@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.integrations.providers.opencti import posture_reads as octi_posture
 from app.services import ctem_metrics_collector as collector
 from app.services.ctem_funnel import LIVE, build_funnel
 
@@ -36,7 +37,7 @@ def _wire(monkeypatch, *, by_cve, software_ids, counts=None):
 
     monkeypatch.setattr(collector, "_aev_cve_assets", fake_aev)
     monkeypatch.setattr(collector, "_inventory_software_ids", fake_ids)
-    monkeypatch.setattr(collector, "_octi_multi_counts", fake_counts)
+    monkeypatch.setattr(octi_posture, "_octi_multi_counts", fake_counts)
     return sent
 
 

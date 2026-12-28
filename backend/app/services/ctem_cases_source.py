@@ -45,10 +45,15 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
-from app.integrations.providers.openaev._common import Finding, _api, _search_body, parse_finding
-from app.integrations.providers.opencti._common import _graphql
+from app.integrations.providers.openaev import _common as openaev_common
+from app.integrations.providers.openaev import cve_findings
+from app.integrations.providers.openaev._common import Finding, _search_body, parse_finding
+from app.integrations.providers.opencti import _common as opencti_common
+from app.integrations.providers.opencti import vulnerability_reads
 from app.integrations.providers.opencti.capabilities import attach_probe
 from app.integrations.providers.opencti.cvss import opencti_cvss as shared_opencti_cvss
+from app.integrations.providers.opencti.filters import filter_group as _fg
+from app.integrations.providers.opencti.stack_reads import _read_stack_software
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_fixed_version as fixed_versions
@@ -57,9 +62,7 @@ from app.services.ctem_cases import VERSION_AFFECTED, VERSION_NOT_AFFECTED, VERS
 from app.services.ctem_metrics_collector import (
     _AEV_VALIDATION_WINDOW_DAYS,
     StackMatcher,
-    _fg,
     _organization_software,
-    _read_stack_software,
     _user_creds,
 )
 from app.services.ctem_verticals import VERTICAL_CYBER, normalize_vertical
@@ -251,110 +254,13 @@ def _clear_read_context() -> None:
     structlog.contextvars.unbind_contextvars("ctem_read_user_id", "ctem_read_provider", *_INTEGRATION_LOG_KEYS)
 
 
-#: Most vulnerability memberships (software x vulnerability) read from OpenCTI.
-OCTI_ISSUE_CAP = 2000
 #: Most open CVE findings read from OpenAEV. Since OpenAEV #9233 a finding is one per CVE and
-#: asset, so this counts (CVE, asset) pairs open in the window: ten pages of :data:`_PAGE`.
+#: asset, so this counts (CVE, asset) pairs open in the window: ten pages of :data:`vulnerability_reads.PAGE`.
 AEV_FINDING_CAP = 5000
-_PAGE = 500
-#: Software ids per ``fromId`` list of the stack vulnerabilities read (#1811).
-_STACK_IDS_CHUNK = 200
-#: Remediation batches (courses of action and remediating Software) sent to OpenCTI at once (#4152).
-_REMEDIATION_CONCURRENCY = 4
 #: Stack lookup batches a case view read keeps in flight (#4152): an 8,189-row stack is 82 name
 #: and CPE batches, read four at a time in 3 to 6 s on ctem.one.
 _STACK_READ_CONCURRENCY = 8
-#: ``fromId`` chunks of the stack vulnerabilities read at once (#4152).
-_STACK_VULNS_CONCURRENCY = 4
 
-# The stack's Software observables with their version (CTEM-11, #946): the
-# declared version of a stack entry is the Software node of that version.
-_OCTI_STACK_SOFTWARE = """
-query CtemCaseStackSoftware($filters: FilterGroup, $first: Int, $after: ID) {
-  stixCyberObservables(types: ["Software"], filters: $filters, first: $first, after: $after) {
-    pageInfo { hasNextPage endCursor }
-    edges { node { id ... on Software { name vendor version cpe x_opencti_purl } } }
-  }
-}
-"""
-
-# The Software versions OpenCTI says remediate each vulnerability (CTEM-11, #946):
-# the fixed version is read from OpenCTI, never computed from ranges here.
-_OCTI_SOFTWARE_REMEDIATES = """
-query CtemCaseSoftwareRemediates($to: [String], $first: Int) {
-  stixCoreRelationships(toId: $to, relationship_type: ["remediates"], fromTypes: ["Software"], first: $first) {
-    edges { node {
-      from { ... on Software { id name vendor version cpe x_opencti_purl } }
-      to { ... on Vulnerability { id } }
-    } }
-  }
-}
-"""
-
-_OCTI_STACK_VULNS = """
-query CtemCaseStackVulns($from: [String], $first: Int, $after: ID) {
-  stixCoreRelationships(fromId: $from, relationship_type: ["has"], toTypes: ["Vulnerability"], first: $first, after: $after) {
-    pageInfo { hasNextPage endCursor }
-    edges { node {
-      from { ... on StixCyberObservable { id } }
-      to { ... on Vulnerability {
-        id standard_id name created_at
-        x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_cvss_v2_base_score x_opencti_epss_score x_opencti_cisa_kev
-      } }
-    } }
-  }
-}
-"""
-
-# The ``has`` relations of the stack to the vulnerabilities of one case (#1986): the case read's scope.
-_OCTI_CASE_VULNS = """
-query CtemCaseScopedVulns($from: [String], $to: [String], $first: Int, $after: ID) {
-  stixCoreRelationships(fromId: $from, toId: $to, relationship_type: ["has"], toTypes: ["Vulnerability"], first: $first, after: $after) {
-    pageInfo { hasNextPage endCursor }
-    edges { node {
-      from { ... on StixCyberObservable { id } }
-      to { ... on Vulnerability {
-        id standard_id name created_at
-        x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_cvss_v2_base_score x_opencti_epss_score x_opencti_cisa_kev
-      } }
-    } }
-  }
-}
-"""
-
-_OCTI_REMEDIATIONS = """
-query CtemCaseRemediations($to: [String], $first: Int) {
-  stixCoreRelationships(toId: $to, relationship_type: ["remediates", "mitigates"], fromTypes: ["Course-Of-Action"], first: $first) {
-    edges { node {
-      from { ... on CourseOfAction { id standard_id name } }
-      to { ... on Vulnerability { id } }
-    } }
-  }
-}
-"""
-
-_OCTI_VULNS_BY_ID = """
-query CtemCaseVulnsById($filters: FilterGroup, $first: Int) {
-  vulnerabilities(filters: $filters, first: $first) {
-    edges { node {
-      id name created_at
-      x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_cvss_v2_base_score x_opencti_epss_score x_opencti_cisa_kev
-    } }
-  }
-}
-"""
-
-# The vulnerabilities a signal member names (#2041): looked up by CVE name, with the viewer's own read.
-_OCTI_VULNS_BY_NAME = """
-query CtemCaseSignalVulns($filters: FilterGroup, $first: Int) {
-  vulnerabilities(filters: $filters, first: $first) {
-    edges { node {
-      id name
-      x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_cvss_v2_base_score x_opencti_epss_score x_opencti_cisa_kev
-    } }
-  }
-}
-"""
 
 #: Most CVE ids one signal enrichment looks up (#2041): past it the rest stays unenriched, never guessed.
 SIGNAL_CVE_CAP = 500
@@ -370,18 +276,7 @@ AEV_LOOKUP_CONCURRENCY = 8
 #: The product names of the log lines.
 _PRODUCT_LABELS = {"opencti": "OpenCTI", "openaev": "OpenAEV"}
 
-_AEV_CVE_FINDINGS_FILTER = {
-    "mode": "and",
-    "filters": [{"key": "finding_type", "mode": "or", "operator": "eq", "values": ["cve"]}],
-}
 
-#: The server-side window of ``/api/findings/search``: ``finding_updated_at`` is the queryable
-#: time (OpenAEV #9233 moves it on each occurrence). Any later write moves it too, so the rows it
-#: keeps are a superset; :func:`_seen_since` then keeps a finding by its last detection,
-#: ``finding_last_seen``, when OpenAEV answers it (OpenAEV #9846).
-_AEV_FINDING_UPDATED_AT = "finding_updated_at"
-#: Only the findings still open at source join a case (``finding_status`` is ``@Queryable``).
-_AEV_OPEN_FINDING = {"key": "finding_status", "mode": "or", "operator": "eq", "values": ["OPEN"]}
 #: The re-test statuses that close a member at source; anything else, a 404 included, never does.
 _AEV_CLOSED_RETEST = frozenset({"not_reproduced", "resolved"})
 #: The history line of a member whose finding OpenAEV's identity migration replaced by nothing.
@@ -1298,9 +1193,9 @@ async def _lookup_stack_software(
         client,
         base_url,
         headers,
-        _OCTI_STACK_SOFTWARE,
+        vulnerability_reads._OCTI_STACK_SOFTWARE,
         stack,
-        graphql=_graphql,
+        graphql=opencti_common._graphql,
         concurrency=_STACK_READ_CONCURRENCY,
     )
 
@@ -1589,19 +1484,23 @@ async def _read_opencti_live(
         return OpenCtiRead([], complete)
     # The remediations of each relation chunk are read as soon as that chunk answers (#4152): read
     # after every chunk, they were 0.7 to 1.0 s more of a view build on ctem.one (1,383 relations).
-    gate = asyncio.Semaphore(_REMEDIATION_CONCURRENCY)
+    gate = asyncio.Semaphore(vulnerability_reads._REMEDIATION_CONCURRENCY)
     asked: set[str] = set()
     pending: list[asyncio.Future[tuple[list[dict[str, Any]], list[dict[str, Any]]]]] = []
 
     def remediate(found: list[dict[str, Any]]) -> None:
-        fresh = [vid for vid in _vulnerability_ids(found) if vid not in asked]
+        fresh = [vid for vid in vulnerability_reads._vulnerability_ids(found) if vid not in asked]
         asked.update(fresh)
-        for start in range(0, len(fresh), _PAGE):
-            batch = fresh[start : start + _PAGE]
-            pending.append(asyncio.ensure_future(_remediation_batch(client, base_url, headers, batch, gate)))
+        for start in range(0, len(fresh), vulnerability_reads.PAGE):
+            batch = fresh[start : start + vulnerability_reads.PAGE]
+            pending.append(
+                asyncio.ensure_future(vulnerability_reads._remediation_batch(client, base_url, headers, batch, gate))
+            )
 
     try:
-        relations, rel_complete, err = await _stack_relations(client, base_url, headers, ids, on_chunk=remediate)
+        relations, rel_complete, err = await vulnerability_reads._stack_relations(
+            client, base_url, headers, ids, on_chunk=remediate
+        )
         if err:
             logger.info("CTEM cases: OpenCTI stack vulnerabilities unavailable: %s", err)
             _failed(err)
@@ -1637,133 +1536,7 @@ async def _read_opencti_live(
         (time.perf_counter() - built_at) * 1000,
         len(issues),
     )
-    return OpenCtiRead(issues, complete and len(issues) < OCTI_ISSUE_CAP)
-
-
-async def _stack_relations(
-    client: httpx.AsyncClient,
-    base_url: str,
-    headers: dict[str, str],
-    ids: list[str],
-    *,
-    on_chunk: Callable[[list[dict[str, Any]]], None] | None = None,
-) -> tuple[list[dict[str, Any]], bool, str | None]:
-    """The ``has`` relations of the stack Software *ids* to their vulnerabilities, at most
-    :data:`OCTI_ISSUE_CAP`: ``(relations, complete, error)``.
-
-    The ``fromId`` chunks (#1811) are read at once, :data:`_STACK_VULNS_CONCURRENCY` in flight
-    (#4152); the pages of one chunk follow its cursor. The relations keep the chunk order, so the
-    cap keeps the same relations as a read one chunk after another.
-
-    The ids are spread over the concurrency (:func:`_relation_chunks`): a stack that matches fewer
-    Software than one chunk holds was one chunk whose pages followed one another (ctem.one, 46
-    Software and 1,382 relations: three pages, 1.2 to 2.7 s); each smaller chunk now reads its own.
-
-    *on_chunk* is given the relations of each chunk read in full, as soon as it answers (#4152), so
-    the caller starts the reads that depend on them while the other chunks are still in flight.
-    """
-    gate = asyncio.Semaphore(_STACK_VULNS_CONCURRENCY)
-
-    async def chunk(from_ids: list[str]) -> tuple[list[dict[str, Any]], bool, str | None]:
-        found: list[dict[str, Any]] = []
-        after: str | None = None
-        async with gate:
-            while len(found) < OCTI_ISSUE_CAP:
-                variables = {"from": from_ids, "first": _PAGE, "after": after}
-                data, err = await _graphql(client, base_url, headers, _OCTI_STACK_VULNS, variables)
-                if err:
-                    return [], False, err
-                conn = (data or {}).get("stixCoreRelationships") or {}
-                found.extend((e or {}).get("node") or {} for e in conn.get("edges") or [])
-                info = conn.get("pageInfo") or {}
-                after = info.get("endCursor")
-                if not info.get("hasNextPage") or not after:
-                    if on_chunk is not None:
-                        on_chunk(found)
-                    return found, True, None
-        return found, False, None
-
-    tasks = [asyncio.ensure_future(chunk(c)) for c in _relation_chunks(ids)]
-    relations: list[dict[str, Any]] = []
-    try:
-        for task in tasks:
-            found, done, err = await task
-            if err:
-                return [], False, err
-            relations.extend(found)
-            if len(relations) >= OCTI_ISSUE_CAP:
-                return relations[:OCTI_ISSUE_CAP], False, None
-            if not done:
-                return relations, False, None
-        return relations, True, None
-    finally:
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-
-
-def _relation_chunks(ids: list[str]) -> list[list[str]]:
-    """*ids* in order, in ``fromId`` chunks of at most :data:`_STACK_IDS_CHUNK` (#1811), and at least
-    :data:`_STACK_VULNS_CONCURRENCY` chunks when there are that many ids (#4152)."""
-    size = min(_STACK_IDS_CHUNK, max(1, -(-len(ids) // _STACK_VULNS_CONCURRENCY)))
-    return [ids[start : start + size] for start in range(0, len(ids), size)]
-
-
-def _vulnerability_ids(relations: list[dict[str, Any]]) -> list[str]:
-    return sorted({str(vid) for r in relations if (vid := (r.get("to") or {}).get("id"))})
-
-
-async def _remediations_of(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], vuln_ids: list[str]
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The courses of action and the remediating Software of *vuln_ids*; a failed read is a known empty state."""
-    remediations: list[dict[str, Any]] = []
-    fixes: list[dict[str, Any]] = []
-    gate = asyncio.Semaphore(_REMEDIATION_CONCURRENCY)
-    # The batches are read at once too (#4152): one after another they were 1.5 to 2.1 s of a view
-    # build on ctem.one (1,378 vulnerabilities, three batches). The answers keep the batch order.
-    batches = [vuln_ids[start : start + _PAGE] for start in range(0, len(vuln_ids), _PAGE)]
-    for found_coa, found_fixes in await asyncio.gather(
-        *(_remediation_batch(client, base_url, headers, b, gate) for b in batches)
-    ):
-        remediations.extend(found_coa)
-        fixes.extend(found_fixes)
-    return remediations, fixes
-
-
-async def _remediation_batch(
-    client: httpx.AsyncClient,
-    base_url: str,
-    headers: dict[str, str],
-    ids: list[str],
-    gate: asyncio.Semaphore,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The courses of action and the remediating Software of one batch of vulnerability *ids*, at most
-    :data:`_REMEDIATION_CONCURRENCY` batches in flight under *gate*; a failed read is a known empty state."""
-    batch = {"to": ids, "first": _PAGE * 2}
-    async with gate:
-        # The courses of action and the remediating Software of a batch are independent reads (#1986).
-        (data, err), (fix_data, fix_err) = await asyncio.gather(
-            _graphql(client, base_url, headers, _OCTI_REMEDIATIONS, batch),
-            _graphql(client, base_url, headers, _OCTI_SOFTWARE_REMEDIATES, batch),
-        )
-    remediations: list[dict[str, Any]] = []
-    fixes: list[dict[str, Any]] = []
-    if err:  # no course of action is a known state: R2 still answers
-        logger.info("CTEM cases: OpenCTI courses of action unavailable: %s", err)
-    else:
-        remediations.extend(
-            (e or {}).get("node") or {} for e in ((data or {}).get("stixCoreRelationships") or {}).get("edges") or []
-        )
-    if fix_err:  # no remediating Software is a known state: the fixed version stays unknown
-        logger.info("CTEM cases: OpenCTI remediating software unavailable: %s", fix_err)
-    else:
-        fixes.extend(
-            (e or {}).get("node") or {}
-            for e in ((fix_data or {}).get("stixCoreRelationships") or {}).get("edges") or []
-        )
-    return remediations, fixes
+    return OpenCtiRead(issues, complete and len(issues) < vulnerability_reads.OCTI_ISSUE_CAP)
 
 
 async def _read_opencti_scoped(
@@ -1793,11 +1566,18 @@ async def _read_opencti_scoped(
     if not ids or not vuln_ids:
         return OpenCtiRead([], complete)
     relations: list[dict[str, Any]] = []
-    for start in range(0, len(ids), _STACK_IDS_CHUNK):
+    for start in range(0, len(ids), vulnerability_reads._STACK_IDS_CHUNK):
         after: str | None = None
         while True:
-            variables = {"from": ids[start : start + _STACK_IDS_CHUNK], "to": vuln_ids, "first": _PAGE, "after": after}
-            data, err = await _graphql(client, base_url, headers, _OCTI_CASE_VULNS, variables)
+            variables = {
+                "from": ids[start : start + vulnerability_reads._STACK_IDS_CHUNK],
+                "to": vuln_ids,
+                "first": vulnerability_reads.PAGE,
+                "after": after,
+            }
+            data, err = await opencti_common._graphql(
+                client, base_url, headers, vulnerability_reads._OCTI_CASE_VULNS, variables
+            )
             if err:
                 logger.info("CTEM cases: OpenCTI case vulnerabilities unavailable: %s", err)
                 _failed(err)
@@ -1808,7 +1588,9 @@ async def _read_opencti_scoped(
             after = info.get("endCursor")
             if not info.get("hasNextPage") or not after:
                 break
-    remediations, fixes = await _remediations_of(client, base_url, headers, _vulnerability_ids(relations))
+    remediations, fixes = await vulnerability_reads._remediations_of(
+        client, base_url, headers, vulnerability_reads._vulnerability_ids(relations)
+    )
     issues = await asyncio.to_thread(opencti_issues, software, stack, relations, remediations, fixes)
     return OpenCtiRead(issues, complete)
 
@@ -1821,21 +1603,21 @@ async def _read_openaev(
     window = {
         "mode": "and",
         "filters": [
-            *_AEV_CVE_FINDINGS_FILTER["filters"],
-            _AEV_OPEN_FINDING,
-            {"key": _AEV_FINDING_UPDATED_AT, "mode": "and", "operator": "gte", "values": [since]},
+            *cve_findings._AEV_CVE_FINDINGS_FILTER["filters"],
+            cve_findings._AEV_OPEN_FINDING,
+            {"key": cve_findings._AEV_FINDING_UPDATED_AT, "mode": "and", "operator": "gte", "values": [since]},
         ],
     }
     findings: list[dict[str, Any]] = []
     page = 0
     while len(findings) < AEV_FINDING_CAP:
-        resp, err = await _api(
+        resp, err = await openaev_common._api(
             base_url,
             headers,
             "post",
             "/api/findings/search",
             "search CVE findings",
-            json=_search_body(page=page, size=_PAGE, filter_group=window),
+            json=_search_body(page=page, size=vulnerability_reads.PAGE, filter_group=window),
             client=client,
             retry_transient=True,
         )
@@ -1945,13 +1727,13 @@ async def _read_opencti_by_id(
 ) -> list[rules.SourceIssue] | None:
     """The vulnerabilities among *ids* the reader can read (no product: they are closed members)."""
     out: list[rules.SourceIssue] = []
-    for start in range(0, len(ids), _PAGE):
-        chunk = ids[start : start + _PAGE]
-        data, err = await _graphql(
+    for start in range(0, len(ids), vulnerability_reads.PAGE):
+        chunk = ids[start : start + vulnerability_reads.PAGE]
+        data, err = await opencti_common._graphql(
             client,
             base_url,
             headers,
-            _OCTI_VULNS_BY_ID,
+            vulnerability_reads._OCTI_VULNS_BY_ID,
             {"filters": _fg([{"key": ["id"], "values": chunk}]), "first": len(chunk)},
         )
         if err:
@@ -1992,7 +1774,7 @@ async def _read_openaev_by_id(
 
     async def lookup(fid: str) -> tuple[Any, str | None]:
         async with gate:
-            return await _api(
+            return await openaev_common._api(
                 base_url, headers, "get", f"/api/findings/{fid}", "get finding", client=client, retry_transient=True
             )
 
@@ -2362,17 +2144,17 @@ async def _search_cve_findings(
     group = {
         "mode": "and",
         "filters": [
-            *_AEV_CVE_FINDINGS_FILTER["filters"],
+            *cve_findings._AEV_CVE_FINDINGS_FILTER["filters"],
             {"key": "finding_value", "mode": "or", "operator": "eq", "values": [cve]},
         ],
     }
-    resp, err = await _api(
+    resp, err = await openaev_common._api(
         base_url,
         headers,
         "post",
         "/api/findings/search",
         "search CVE findings",
-        json=_search_body(page=0, size=_PAGE, filter_group=group),
+        json=_search_body(page=0, size=vulnerability_reads.PAGE, filter_group=group),
         client=client,
         retry_transient=True,
     )
@@ -3545,34 +3327,6 @@ def enrich_signal_issues(
     return out
 
 
-async def _read_opencti_by_name(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
-    """The OpenCTI Vulnerabilities named *cves* and their courses of action, ``None`` when OpenCTI fails."""
-    nodes: list[dict[str, Any]] = []
-    for start in range(0, len(cves), _PAGE):
-        chunk = cves[start : start + _PAGE]
-        data, err = await _graphql(
-            client,
-            base_url,
-            headers,
-            _OCTI_VULNS_BY_NAME,
-            {"filters": _fg([{"key": ["name"], "values": chunk}]), "first": len(chunk) * 2},
-        )
-        if err:
-            logger.info("CTEM cases: OpenCTI signal CVE lookup unavailable: %s", err)
-            return None
-        nodes.extend(
-            node
-            for e in ((data or {}).get("vulnerabilities") or {}).get("edges") or []
-            if (node := (e or {}).get("node"))
-        )
-    remediations, _fixes = await _remediations_of(
-        client, base_url, headers, sorted({str(n["id"]) for n in nodes if n.get("id")})
-    )
-    return nodes, remediations
-
-
 #: How long a viewer's OpenCTI lookup of the signal CVEs answers the next view builds of this worker
 #: (#4152), as fresh as :data:`OPENCTI_READ_TTL_SECONDS` keeps the OpenCTI issues read.
 _SIGNAL_CVE_MEMO_SECONDS = float(OPENCTI_READ_TTL_SECONDS)
@@ -3607,7 +3361,9 @@ def _hold_signal_cves(key: tuple[str, str, str], at: float, found: SignalCveLook
 async def _lookup_signal_cves(base_url: str, headers: dict[str, str], wanted: list[str]) -> SignalCveLookup | None:
     try:
         async with httpx.AsyncClient(timeout=30) as client:
-            return await _read_opencti_by_name(client, base_url, attach_probe(headers, base_url), wanted)
+            return await vulnerability_reads._read_opencti_by_name(
+                client, base_url, attach_probe(headers, base_url), wanted
+            )
     except Exception as exc:
         logger.warning("CTEM cases: OpenCTI signal CVE lookup failed: %s", format_exception_message(exc))
         return None

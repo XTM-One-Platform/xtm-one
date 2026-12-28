@@ -28,19 +28,25 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.integrations.providers.opencrq import _common
 from app.services.organization.profile import ASSET_CATEGORIES, ASSET_CRITICALITIES, ASSET_SUBCATEGORIES
 
 logger = logging.getLogger(__name__)
 
 #: The filters of the source, in the order the Sources panel shows them.
 FILTERS: tuple[str, ...] = ("tenant_id", "search", "category", "subcategory", "min_criticality")
+
 #: OpenCRQ criticality, lowest first; ``min_criticality`` keeps a level and everything above it.
 LEVELS: tuple[str, ...] = ("low", "medium", "high", "very_high")
+
 #: Supporting assets read per list page, and pages read at most (a large tenant read whole, #3923).
 PAGE_SIZE = 500
+
 MAX_PAGES = 200
+
 #: Details read at once (every kept asset's detail is read, #5458).
 DETAIL_CONCURRENCY = 16
+
 #: OpenCRQ exposure -> ``internet_facing``.
 EXPOSURE: dict[str, str] = {"internet_facing": "yes", "internal": "no"}
 
@@ -191,12 +197,10 @@ def detail_order(items: Sequence[Mapping[str, Any]]) -> list[str]:
 
 async def read_assets(base_url: str, headers: Any, tenant: str, filters: Mapping[str, Any]) -> AssetsRead:
     """The tenant's supporting assets as ``assets`` rows, every page, every detail (#5458)."""
-    from app.integrations.providers.opencrq._common import _trpc
-
     read = AssetsRead()
     items: list[dict[str, Any]] = []
     for page in range(1, MAX_PAGES + 1):
-        result, err = await _trpc(
+        result, err = await _common._trpc(
             base_url,
             headers,
             "supportingAssets.listSupportingAssets",
@@ -221,7 +225,7 @@ async def read_assets(base_url: str, headers: Any, tenant: str, filters: Mapping
 
     async def one(asset_id: str) -> tuple[str, dict[str, Any] | None]:
         async with semaphore:
-            detail, err = await _trpc(
+            detail, err = await _common._trpc(
                 base_url,
                 headers,
                 "supportingAssets.getSupportingAsset",
@@ -241,3 +245,31 @@ async def read_assets(base_url: str, headers: Any, tenant: str, filters: Mapping
         if row:
             read.rows.append(row)
     return read
+
+
+#: Links read at most per sync.
+MAX_LINKS = 5000
+
+
+async def _read_links(
+    base_url: str, headers: Any, tenant: str, primary_ids: list[str]
+) -> tuple[list[dict[str, Any]], str | None, bool]:
+    """``(links, error, complete)``: *complete* is False when the read stopped at :data:`MAX_LINKS`."""
+    links: list[dict[str, Any]] = []
+    for index, primary_id in enumerate(primary_ids):
+        items, err = await _common._trpc(
+            base_url,
+            headers,
+            "assetDependencies.getSupportToPrimaryLinksByPrimaryAssetId",
+            "list primary asset links",
+            input={"primaryAssetId": primary_id},
+            tenant_id=tenant,
+        )
+        if err:
+            return links, err, False
+        for item in items or []:
+            if isinstance(item, dict):
+                links.append({**item, "primaryAssetId": item.get("primaryAssetId") or primary_id})
+        if len(links) > MAX_LINKS or (len(links) == MAX_LINKS and index < len(primary_ids) - 1):
+            return links[:MAX_LINKS], None, False
+    return links, None, True

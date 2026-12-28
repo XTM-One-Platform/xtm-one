@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_cve_software as cve
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
@@ -68,7 +69,7 @@ async def test_bulk_reads_finish_well_under_one_read_per_row(monkeypatch: pytest
     from app.services import ctem_metrics_collector
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
-    monkeypatch.setattr(cve, "read_cves_bulk", _bulk)
+    monkeypatch.setattr(cve_reads, "read_cves_bulk", _bulk)
     monkeypatch.setattr("app.integrations.providers.opencti.capabilities.attach_probe", lambda h, _u: h)
     rows = [SimpleNamespace(id=f"row-{n}", organization_id="org", state="new", n=n) for n in range(rows_n)]
     monkeypatch.setattr(store, "facts_of", lambda row: _facts(row.n))
@@ -118,8 +119,8 @@ async def test_a_full_relation_page_leaves_only_the_cut_cve_to_the_rows(monkeypa
     answers = iter(
         [
             ({"vulnerabilities": {"edges": [{"node": node}]}}, None),
-            ({"stixCoreRelationships": {"edges": [{"node": {}}] * cve.MAX_RELATIONS}}, None),
-            ({"stixCoreRelationships": {"edges": [{"node": {}}] * (cve.MAX_RELATIONS + 1)}}, None),
+            ({"stixCoreRelationships": {"edges": [{"node": {}}] * cve_reads.MAX_RELATIONS}}, None),
+            ({"stixCoreRelationships": {"edges": [{"node": {}}] * (cve_reads.MAX_RELATIONS + 1)}}, None),
         ]
     )
 
@@ -127,5 +128,5 @@ async def test_a_full_relation_page_leaves_only_the_cut_cve_to_the_rows(monkeypa
         return next(answers)
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", _graphql)
-    found = await cve.read_cves_bulk(None, "", {}, ["CVE-2026-0001"])  # type: ignore[arg-type]
+    found = await cve_reads.read_cves_bulk(None, "", {}, ["CVE-2026-0001"])  # type: ignore[arg-type]
     assert found == {"CVE-2026-0001": (None, [node])}

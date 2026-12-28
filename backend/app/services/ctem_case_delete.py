@@ -54,6 +54,7 @@ from typing import Any
 from sqlalchemy import or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.providers.opencti import package_reads
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 
 logger = logging.getLogger(__name__)
@@ -79,8 +80,6 @@ PACKAGE_LEFT = (
 COVERAGE_DISABLED = "auto enrichment turned off: the validation module builds no scenario from it"
 #: The outcome a dry run names for a coverage (#2397).
 COVERAGE_WOULD_DISABLE = "would turn auto enrichment off; nothing was called"
-#: How long one coverage write may take before the delete goes on without it (#2397).
-COVERAGE_TIMEOUT = 15
 #: How many levels of ``blocked_on`` a case's work follows (#4202): an advisory on a gate release on a gate item is 2.
 WAITING_DEPTH = 3
 #: Most blocker ids one ``blocked_on`` read names (#4202).
@@ -992,26 +991,6 @@ def _package_draft(url: Any) -> str:
     return page.rstrip("/").split("/data/import/draft/", 1)[1].split("/", 1)[0].lower()
 
 
-async def _patch_coverage(base_url: str, headers: dict[str, str], coverage_id: str, draft_id: str) -> str | None:
-    """Set ``auto_enrichment_disable`` true on *coverage_id* in *draft_id* (live when empty); the error or ``None``."""
-    from app.core.egress import egress_client
-    from app.integrations.providers.opencti._common import _DRAFT_HEADER, _graphql
-    from app.integrations.providers.opencti.capabilities import attach_probe
-    from app.integrations.providers.opencti.security_coverage import _PATCH_MUTATION
-
-    sent = {k: v for k, v in headers.items() if k != _DRAFT_HEADER}
-    if draft_id:
-        sent[_DRAFT_HEADER] = draft_id
-    variables = {"id": coverage_id, "input": [{"key": "auto_enrichment_disable", "value": [True]}]}
-    async with egress_client(timeout=COVERAGE_TIMEOUT) as client:
-        data, err = await _graphql(client, base_url, attach_probe(sent, base_url), _PATCH_MUTATION, variables)
-    if err:
-        return err
-    if not ((data or {}).get("securityCoverageFieldPatch") or {}).get("id"):
-        return f"OpenCTI answered no coverage {coverage_id}"
-    return None
-
-
 #: Most coverage writes one delete runs at once (#2397).
 COVERAGE_CONCURRENCY = 8
 #: What the summary says when the administrator has no OpenCTI access (#2397).
@@ -1043,7 +1022,7 @@ async def retire_coverage(
     errors: list[str] = []
     for context in [draft_id, ""] if draft_id else [""]:
         try:
-            err = await _patch_coverage(base_url, headers, coverage_id, context)
+            err = await package_reads.disable_coverage_enrichment(base_url, headers, coverage_id, context)
         except Exception as exc:
             err = format_exception_message(exc)
         if err is None:

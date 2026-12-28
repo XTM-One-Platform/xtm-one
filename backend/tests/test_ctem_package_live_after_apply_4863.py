@@ -19,6 +19,8 @@ from typing import Any, cast
 
 import pytest
 
+from app.integrations.providers.opencti import _common as opencti_common
+from app.integrations.providers.opencti import package_reads
 from app.services import ctem_cases as rules
 from app.services import ctem_threat_package_live as package_live
 
@@ -57,7 +59,7 @@ def _opencti(
         return BASE, {"Authorization": "Bearer t"}
 
     async def graphql(client: Any, base_url: str, headers: dict[str, str], query: str, variables: dict, **_: Any):
-        draft = headers.get(package_live._DRAFT_HEADER, "")
+        draft = headers.get(opencti_common._DRAFT_HEADER, "")
         if "draftWorkspace(" in query:
             reads.append(("draft", variables["id"]))
             status = (drafts or {}).get(variables["id"])
@@ -70,8 +72,8 @@ def _opencti(
 
     monkeypatch.setattr(package_live, "grouping_placement", placed)
     monkeypatch.setattr(package_live, "_user_creds", creds)
-    monkeypatch.setattr(package_live, "_graphql", graphql)
-    monkeypatch.setattr(package_live, "attach_probe", lambda headers, base_url: headers)
+    monkeypatch.setattr(opencti_common, "_graphql", graphql)
+    monkeypatch.setattr(package_reads, "attach_probe", lambda headers, base_url: headers)
     return reads
 
 

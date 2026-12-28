@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_cve_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
@@ -79,7 +80,7 @@ def test_software_names_keeps_each_name_and_cpe_once():
         {"from": {}},
         {},
     ]
-    assert ctem_cve_software.software_names(relations) == [
+    assert cve_reads.software_names(relations) == [
         "Metabase",
         "cpe:2.3:a:metabase:metabase:0.46.6:*:*:*:*:*:*:*",
     ]
@@ -98,7 +99,7 @@ async def test_read_cve_software_follows_the_vulnerability_to_its_software(monke
         return {"stixCoreRelationships": {"edges": [{"node": {"from": {"name": "Metabase", "cpe": ""}}}]}}, None
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", fake_graphql)
-    found = await ctem_cve_software.read_cve_software(None, "https://octi", {}, ["CVE-2023-38646"])
+    found = await cve_reads.read_cve_software(None, "https://octi", {}, ["CVE-2023-38646"])
     assert found == ["Metabase"] and len(calls) == 2
 
 
@@ -108,7 +109,7 @@ async def test_read_cve_software_answers_none_when_opencti_fails(monkeypatch):
         return {}, "boom"
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", fake_graphql)
-    assert await ctem_cve_software.read_cve_software(None, "https://octi", {}, ["CVE-2023-38646"]) is None
+    assert await cve_reads.read_cve_software(None, "https://octi", {}, ["CVE-2023-38646"]) is None
 
 
 @pytest.mark.asyncio

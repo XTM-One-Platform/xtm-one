@@ -45,6 +45,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.failures import failure
+from app.integrations.providers.opencrq import supporting_assets
 from app.models.organization_asset_record import (
     OrganizationAssetIdentifier,
     OrganizationAssetRecord,
@@ -72,8 +73,6 @@ LINK_ROLE_INHERITANCE: dict[str, dict[str, str]] = {
     "performs": {"availability": "full", "integrity": "full", "confidentiality": "lower", "traceability": "lower"},
     "unknown": {"availability": "full", "integrity": "full", "confidentiality": "full", "traceability": "full"},
 }
-#: Links read at most per sync.
-MAX_LINKS = 5000
 #: Supporting asset details read at most per sync, for the links no key placed (#2832).
 MAX_DETAIL_READS = 300
 
@@ -291,7 +290,7 @@ def plan_links(
     *records_by_name* holds the exact keys (name, hostname, FQDN),
     *records_by_loose_name* the :func:`loose_key` ones, *asset_of* the merged
     asset of each record: candidates count per asset, never per record.
-    *complete* False (a read cut at :data:`MAX_LINKS`) plans no removal (#2629);
+    *complete* False (a read cut at :data:`supporting_assets.MAX_LINKS`) plans no removal (#2629);
     a stored link is removed only when its primary asset was read, or when its
     primary asset is no longer in the profile at all (*profile_keys*, the keys of
     every profile primary asset; ``None`` reads as the OpenCRQ ones).
@@ -428,32 +427,6 @@ async def apply_links(db: AsyncSession, organization_id: uuid.UUID, plan: LinkPl
     return len(plan.add) + len(plan.update) + len(plan.delete)
 
 
-async def _read_links(
-    base_url: str, headers: Any, tenant: str, primary_ids: list[str]
-) -> tuple[list[dict[str, Any]], str | None, bool]:
-    """``(links, error, complete)``: *complete* is False when the read stopped at :data:`MAX_LINKS`."""
-    from app.integrations.providers.opencrq._common import _trpc
-
-    links: list[dict[str, Any]] = []
-    for index, primary_id in enumerate(primary_ids):
-        items, err = await _trpc(
-            base_url,
-            headers,
-            "assetDependencies.getSupportToPrimaryLinksByPrimaryAssetId",
-            "list primary asset links",
-            input={"primaryAssetId": primary_id},
-            tenant_id=tenant,
-        )
-        if err:
-            return links, err, False
-        for item in items or []:
-            if isinstance(item, dict):
-                links.append({**item, "primaryAssetId": item.get("primaryAssetId") or primary_id})
-        if len(links) > MAX_LINKS or (len(links) == MAX_LINKS and index < len(primary_ids) - 1):
-            return links[:MAX_LINKS], None, False
-    return links, None, True
-
-
 async def sync_links(
     db: AsyncSession, organization_id: uuid.UUID, *, base_url: str, headers: Any, tenant: str, pa_rows: list[Any]
 ) -> tuple[LinkPlan | None, str | None]:
@@ -466,7 +439,7 @@ async def sync_links(
     }
     if not pa_row_names:
         return LinkPlan(), None
-    links, err, complete = await _read_links(base_url, headers, tenant, list(pa_row_names))
+    links, err, complete = await supporting_assets._read_links(base_url, headers, tenant, list(pa_row_names))
     if err:
         return None, err
     rows = (

@@ -11,6 +11,9 @@ from __future__ import annotations
 import pytest
 
 from app.api.v1.ctem_metrics import _numeric_metrics, _stage_viz
+from app.integrations.providers.openaev import _common as openaev_common
+from app.integrations.providers.opencti import posture_reads as octi_posture
+from app.integrations.providers.opencti import stack_reads
 from app.services import ctem_metrics_collector as collector
 from app.services.asset_reachability import exposed_count, reachability_split
 from app.services.ctem_funnel import (
@@ -347,8 +350,8 @@ async def test_scope_counts_send_one_call_with_the_policy_filters(monkeypatch):
         sent.extend(spec)
         return {name: n for (name, _t, _f), n in zip(spec, (14, 6), strict=False)}
 
-    monkeypatch.setattr(collector, "_read_stack_software", fake_read)
-    monkeypatch.setattr(collector, "_octi_multi_counts", fake_counts)
+    monkeypatch.setattr(stack_reads, "_read_stack_software", fake_read)
+    monkeypatch.setattr(octi_posture, "_octi_multi_counts", fake_counts)
     counts = await collector._octi_scope_counts(None, "http://x", {}, _STACK, scope, "u1")
     assert counts == {"business": 14, "policy": 6}
     business_filter, policy_filter = sent[0][2], sent[1][2]
@@ -546,8 +549,8 @@ def _wire_join(monkeypatch, findings, *, named_total=1, total=None):
         return {key: named_total for key, _t, _f in specs}
 
     _wire(monkeypatch, stack=[], tailored=None, openaev=True, reachability=_SPLIT, rows=(_JOIN_ASSETS, []))
-    monkeypatch.setattr(collector, "_api", fake_api)
-    monkeypatch.setattr(collector, "_octi_multi_counts", fake_counts)
+    monkeypatch.setattr(openaev_common, "_api", fake_api)
+    monkeypatch.setattr(octi_posture, "_octi_multi_counts", fake_counts)
     return sent
 
 
@@ -616,7 +619,7 @@ async def test_the_exposed_join_reads_open_cve_findings_only(monkeypatch):
         bodies.append(json or {})
         return _Resp({"content": [], "totalElements": 0, "totalPages": 0}), None
 
-    monkeypatch.setattr(collector, "_api", fake_api)
+    monkeypatch.setattr(openaev_common, "_api", fake_api)
     assert await collector._aev_cve_assets("https://aev", {}, None) == {}
     keys = {f["key"]: f["values"] for f in bodies[0]["filterGroup"]["filters"]}
     assert keys == {"finding_type": ["cve"], "finding_status": ["OPEN"]}

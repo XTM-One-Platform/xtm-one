@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import inventory_reads
 from app.services.inventory import outbound, outbound_openaev, outbound_opencrq_primary_assets
 from app.services.inventory import platform_import as imp
 from app.services.inventory import sync as osync
-from app.services.inventory.connectors import openaev
 from app.services.organization import profile as oc
 
 OK: dict[str, Any] = {"frequency": "daily", "hour": 6, "minute": 0, "weekday": 0, "timezone": "UTC"}
@@ -277,7 +277,7 @@ async def test_an_ai_target_outbound_run_writes_openaev_and_records_ids(monkeypa
         )
 
     monkeypatch.setattr(cmc, "_user_creds", creds)
-    monkeypatch.setattr(openaev, "_openaev_search", search)
+    monkeypatch.setattr(inventory_reads, "_openaev_search", search)
     monkeypatch.setattr(oaev, "_api", api)
     monkeypatch.setattr(oc, "current_version", current_version)
     sync = SimpleNamespace(section="assets", source="openaev", outbound_ids={"old": "gone-id"}, filters={})

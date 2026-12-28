@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_cve_software
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
@@ -156,9 +157,9 @@ def test_remediating_versions_and_course_of_action_versions_are_parsed() -> None
         {"from": {}},
         {},
     ]
-    assert ctem_cve_software.remediating_versions(relations) == ["24.09"]
+    assert cve_reads.remediating_versions(relations) == ["24.09"]
     courses = [{"from": {"name": "Upgrade 7-Zip to 24.09"}}, {"from": {"name": "Disable the feature"}}]
-    assert ctem_cve_software.course_of_action_versions(courses) == ["24.09"]
+    assert cve_reads.course_of_action_versions(courses) == ["24.09"]
 
 
 @pytest.mark.asyncio
@@ -176,7 +177,7 @@ async def test_read_cve_fixes_reads_remediates_then_courses_of_action(monkeypatc
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", fake_graphql)
     client: Any = None
-    found = await ctem_cve_software.read_cve_fixes(client, "https://octi", {}, ["CVE-2024-11477"])
+    found = await cve_reads.read_cve_fixes(client, "https://octi", {}, ["CVE-2024-11477"])
     # The vulnerability, its fixes, its affected ranges (#6750), then the courses of action.
     assert found == (("24.09",), "course_of_action") and len(calls) == 4
 
@@ -188,7 +189,7 @@ async def test_read_cve_fixes_answers_none_when_opencti_fails(monkeypatch: pytes
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", fake_graphql)
     client: Any = None
-    assert await ctem_cve_software.read_cve_fixes(client, "https://octi", {}, ["CVE-2024-11477"]) is None
+    assert await cve_reads.read_cve_fixes(client, "https://octi", {}, ["CVE-2024-11477"]) is None
 
 
 class _Nested:

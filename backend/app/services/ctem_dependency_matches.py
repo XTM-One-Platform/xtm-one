@@ -32,6 +32,8 @@ from urllib.parse import unquote
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.providers.opencti import vulnerability_reads
+
 logger = logging.getLogger(__name__)
 
 PROVIDER = "opencti"
@@ -43,28 +45,6 @@ MAX_COMPONENTS = 2000
 #: Most vulnerability relations read per sync.
 MAX_RELATIONS = 2000
 _PAGE = 200
-
-_OCTI_SOFTWARE_BY_PURL = """
-query CtemDependencySoftware($filters: FilterGroup, $first: Int) {
-  stixCyberObservables(types: ["Software"], filters: $filters, first: $first) {
-    edges { node { id ... on Software { name version x_opencti_purl } } }
-  }
-}
-"""
-
-# The Software OpenCTI says remediates each vulnerability, with its PURL so a fixed
-# version is only ever taken from the same package (the CTEM-11 query of
-# ctem_cases_source selects no PURL).
-_OCTI_SOFTWARE_REMEDIATES_PURL = """
-query CtemDependencySoftwareRemediates($to: [String], $first: Int) {
-  stixCoreRelationships(toId: $to, relationship_type: ["remediates"], fromTypes: ["Software"], first: $first) {
-    edges { node {
-      from { ... on Software { id name version x_opencti_purl } }
-      to { ... on Vulnerability { id } }
-    } }
-  }
-}
-"""
 
 
 @dataclass(frozen=True)
@@ -218,8 +198,8 @@ async def read_matches(
 ) -> list[tuple[Component, dict[str, Any], str | None]] | None:
     """The ``(component, vulnerability, fixed version)`` OpenCTI knows; ``None`` when it could not answer."""
     from app.integrations.providers.opencti._common import _graphql
-    from app.services.ctem_cases_source import _OCTI_STACK_VULNS
-    from app.services.ctem_metrics_collector import _fg
+    from app.integrations.providers.opencti.filters import filter_group as _fg
+    from app.integrations.providers.opencti.vulnerability_reads import _OCTI_STACK_VULNS
 
     purls = sorted({c.purl for c in wanted} | {purl_parts(c.purl)[0] for c in wanted})
     found: list[dict[str, Any]] = []
@@ -229,7 +209,7 @@ async def read_matches(
             client,
             base_url,
             headers,
-            _OCTI_SOFTWARE_BY_PURL,
+            vulnerability_reads._OCTI_SOFTWARE_BY_PURL,
             {"filters": _fg([{"key": ["x_opencti_purl"], "values": chunk}]), "first": _PAGE * 4},
         )
         if err:
@@ -269,7 +249,7 @@ async def read_matches(
             client,
             base_url,
             headers,
-            _OCTI_SOFTWARE_REMEDIATES_PURL,
+            vulnerability_reads._OCTI_SOFTWARE_REMEDIATES_PURL,
             {"to": vuln_ids[start : start + _PAGE], "first": _PAGE * 2},
         )
         if err:  # no remediating Software is a known state: the fixed version stays unknown

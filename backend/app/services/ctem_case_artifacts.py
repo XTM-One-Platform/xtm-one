@@ -32,6 +32,8 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.integrations.providers.opencti import package_reads
+
 logger = logging.getLogger(__name__)
 
 #: The purge option values; ``keep`` (default) leaves every artifact in the modules.
@@ -42,16 +44,6 @@ MODES: tuple[str, ...] = (KEEP, REMOVE)
 EDIT_GRACE = timedelta(minutes=10)
 #: Most artifact outcomes the job status lists by name (the counts cover them all).
 DETAIL_CAP = 200
-
-_GROUPING_READ = "query CtemArtifactGrouping($id: String!) { grouping(id: $id) { id created_at updated_at } }"
-_COVERAGE_READ = "query CtemArtifactCoverage($id: String!) { securityCoverage(id: $id) { id created_at updated_at } }"
-_DRAFT_READ = "query CtemArtifactDraft($id: String!) { draftWorkspace(id: $id) { id draft_status } }"
-_DELETES = {
-    "grouping": "mutation CtemArtifactGroupingDelete($id: ID!) { groupingDelete(id: $id) }",
-    "security_coverage": "mutation CtemArtifactCoverageDelete($id: ID!) { securityCoverageDelete(id: $id) }",
-    "draft": "mutation CtemArtifactDraftDelete($id: ID!) { draftWorkspaceDelete(id: $id) }",
-}
-_READS = {"grouping": ("grouping", _GROUPING_READ), "security_coverage": ("securityCoverage", _COVERAGE_READ)}
 
 
 def _at(value: Any) -> datetime | None:
@@ -166,24 +158,13 @@ def count_by_module(artifacts: list[dict[str, Any]]) -> dict[str, int]:
     return out
 
 
-async def _opencti(
-    cred: tuple[str, dict[str, str]], query: str, variables: dict[str, Any]
-) -> tuple[dict[str, Any], str | None]:
-    from app.core.egress import egress_client
-    from app.integrations.providers.opencti._common import _graphql
-
-    base_url, headers = cred
-    async with egress_client(timeout=20) as client:
-        return await _graphql(client, base_url, headers, query, variables, live=True)
-
-
 async def _remove_opencti(cred: tuple[str, dict[str, str]], art: dict[str, Any], gone: set[str]) -> str:
     """Delete one OpenCTI artifact; ``removed`` or why it was kept."""
     kind = art["type"]
     if kind != "draft" and art.get("draft") and art["draft"] in gone:
         return "removed"  # it lived in the draft just deleted
     if kind == "draft":
-        data, err = await _opencti(cred, _DRAFT_READ, {"id": art["id"]})
+        data, err = await package_reads.live_query(cred, package_reads._DRAFT_READ, {"id": art["id"]})
         if err:
             return f"kept: draft not read ({err})"[:300]
         draft = (data or {}).get("draftWorkspace")
@@ -193,8 +174,8 @@ async def _remove_opencti(cred: tuple[str, dict[str, str]], art: dict[str, Any],
         if str(draft.get("draft_status") or "").lower() != "open":
             return f"kept: draft is {draft.get('draft_status')}"
     else:
-        root, query = _READS[kind]
-        data, err = await _opencti(cred, query, {"id": art["id"]})
+        root, query = package_reads._READS[kind]
+        data, err = await package_reads.live_query(cred, query, {"id": art["id"]})
         if err:
             return f"kept: not read ({err})"[:300]
         obj = (data or {}).get(root)
@@ -203,7 +184,7 @@ async def _remove_opencti(cred: tuple[str, dict[str, str]], art: dict[str, Any],
         why = _verdict(obj.get("created_at"), obj.get("updated_at"), art)
         if why:
             return why
-    _, err = await _opencti(cred, _DELETES[kind], {"id": art["id"]})
+    _, err = await package_reads.live_query(cred, package_reads._DELETES[kind], {"id": art["id"]})
     if err:
         return f"kept: delete refused ({err})"[:300]
     if kind == "draft":

@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services.organization import profile as oc
@@ -319,14 +320,13 @@ def test_2631_no_minimum_set_reads_nothing_and_holds_nothing():
 
 
 def test_2631_the_highest_opencti_score_of_the_named_cves_is_kept():
-    from app.services import ctem_cve_software
 
     nodes: list[dict[str, object]] = [
         {"x_opencti_cvss_base_score": 5.3, "x_opencti_epss_score": None, "x_opencti_cisa_kev": False},
         {"x_opencti_cvss_base_score": "8.8", "x_opencti_epss_score": 0.4, "x_opencti_cisa_kev": True},
     ]
-    assert ctem_cve_software.highest_scores(nodes) == (8.8, 0.4, True)
-    assert ctem_cve_software.highest_scores([]) == (None, None, False)
+    assert cve_reads.highest_scores(nodes) == (8.8, 0.4, True)
+    assert cve_reads.highest_scores([]) == (None, None, False)
 
 
 def test_internet_exposure_and_primary_asset_minimum_are_honoured():

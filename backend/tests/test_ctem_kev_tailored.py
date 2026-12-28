@@ -8,6 +8,8 @@ No DB / network: the profile read, ``_user_creds``, the collectors and
 
 from __future__ import annotations
 
+from app.integrations.providers.opencti import _common as opencti_common
+from app.integrations.providers.opencti import stack_reads
 from app.services import ctem_metrics_collector as collector
 
 STACK = [
@@ -44,7 +46,7 @@ async def test_kev_tailored_counts_kev_related_to_matched_software(monkeypatch):
 
     async def fake_graphql(client, base_url, headers, query, variables=None):
         calls.append((query, variables or {}))
-        if query is collector._OCTI_STACK_SOFTWARE:
+        if query is stack_reads._OCTI_STACK_SOFTWARE:
             return {
                 "stixCyberObservables": {
                     "edges": [
@@ -56,7 +58,7 @@ async def test_kev_tailored_counts_kev_related_to_matched_software(monkeypatch):
             }, None
         return {"entities": [{"total": 4}]}, None
 
-    monkeypatch.setattr(collector, "_graphql", fake_graphql)
+    monkeypatch.setattr(opencti_common, "_graphql", fake_graphql)
 
     out = await collector._octi_kev_tailored(None, "http://x", {}, STACK, "u1")
 
@@ -67,10 +69,10 @@ async def test_kev_tailored_counts_kev_related_to_matched_software(monkeypatch):
         "funnel_tailored": None,
     }
     # The stack lookup goes one key per OR filter (#1811): the names, then the CPEs.
-    software_calls = [v for q, v in calls if q is collector._OCTI_STACK_SOFTWARE]
+    software_calls = [v for q, v in calls if q is stack_reads._OCTI_STACK_SOFTWARE]
     keys = [[f["key"] for f in v["filters"]["filters"]] for v in software_calls]
     assert keys == [[["name"]], [["cpe"]]]
-    assert all(v["first"] == collector._STACK_SOFTWARE_CAP for v in software_calls)
+    assert all(v["first"] == stack_reads._STACK_SOFTWARE_CAP for v in software_calls)
     params = calls[len(software_calls)][1]["params"][0]
     regarding = params["filters"]["filters"][1]
     assert regarding["key"] == ["regardingOf"]
@@ -84,7 +86,7 @@ async def test_kev_tailored_is_zero_when_no_software_matches(monkeypatch):
         queries.append(query)
         return {"stixCyberObservables": {"edges": []}}, None
 
-    monkeypatch.setattr(collector, "_graphql", fake_graphql)
+    monkeypatch.setattr(opencti_common, "_graphql", fake_graphql)
 
     out = await collector._octi_kev_tailored(None, "http://x", {}, STACK, "u1")
 
@@ -93,14 +95,14 @@ async def test_kev_tailored_is_zero_when_no_software_matches(monkeypatch):
         "kev_tailored_products": [],
         "funnel_tailored": {"relevant": 0, "exploitable": 0},
     }
-    assert set(queries) == {collector._OCTI_STACK_SOFTWARE}
+    assert set(queries) == {stack_reads._OCTI_STACK_SOFTWARE}
 
 
 async def test_kev_tailored_is_none_when_opencti_cannot_answer(monkeypatch):
     async def fake_graphql(client, base_url, headers, query, variables=None):
         return None, "forbidden"
 
-    monkeypatch.setattr(collector, "_graphql", fake_graphql)
+    monkeypatch.setattr(opencti_common, "_graphql", fake_graphql)
 
     assert await collector._octi_kev_tailored(None, "http://x", {}, STACK, "u1") is None
 

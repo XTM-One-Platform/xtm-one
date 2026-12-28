@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencrq import supporting_assets
 from app.services.inventory import asset_identity as ident
 from app.services.inventory import platform_import as imp
-from app.services.inventory.connectors import opencrq_assets as crq
 from app.services.organization.profile import AssetEntry
 
 DATA = Path(__file__).parent / "data" / "opencrq"
@@ -24,7 +24,7 @@ def _recorded(name: str) -> dict[str, Any]:
 
 
 def _row(item: dict[str, Any], detail: dict[str, Any] | None = None) -> dict[str, Any]:
-    row = crq.supporting_asset_row(item, detail)
+    row = supporting_assets.supporting_asset_row(item, detail)
     assert row is not None
     return row
 
@@ -32,7 +32,7 @@ def _row(item: dict[str, Any], detail: dict[str, Any] | None = None) -> dict[str
 def test_opencrq_feeds_assets_with_its_filters() -> None:
     assert "opencrq" in imp.SECTION_SOURCES["assets"]
     assert imp.SECTION_SOURCES["primary_assets"] == ("opencrq",)
-    assert imp.SOURCE_FILTERS[("assets", "opencrq")] == crq.FILTERS
+    assert imp.SOURCE_FILTERS[("assets", "opencrq")] == supporting_assets.FILTERS
 
 
 def test_recorded_list_rows_map_to_asset_entries() -> None:
@@ -94,8 +94,8 @@ def test_off_taxonomy_values_fall_back() -> None:
         {"id": "a2", "name": "x", "categoryId": "spaceship", "subcategoryId": "server", "criticality": "extreme"}
     )
     assert (row["category"], row["subcategory"], row["criticality"]) == ("generic_asset", "", "unknown")
-    assert crq.supporting_asset_row({"id": "a3"}) is None
-    assert crq.supporting_asset_row({"name": "no id"}) is None
+    assert supporting_assets.supporting_asset_row({"id": "a3"}) is None
+    assert supporting_assets.supporting_asset_row({"name": "no id"}) is None
 
 
 @pytest.mark.parametrize(
@@ -109,23 +109,23 @@ def test_off_taxonomy_values_fall_back() -> None:
     ],
 )
 def test_min_criticality(criticality: str, level: str, expected: bool) -> None:
-    assert crq.criticality_kept(criticality, level) is expected
+    assert supporting_assets.criticality_kept(criticality, level) is expected
 
 
 def test_filters_and_list_input() -> None:
     item = {"id": "a", "categoryId": "host", "subcategoryId": "server", "criticality": "medium"}
-    assert crq.kept(item, {})
-    assert not crq.kept(item, {"category": ["identity"]})
-    assert not crq.kept(item, {"subcategory": "laptop"})
-    assert not crq.kept(item, {"min_criticality": "high"})
-    assert crq.list_input({"search": " srv ", "category": ["host"]}, 2) == {
+    assert supporting_assets.kept(item, {})
+    assert not supporting_assets.kept(item, {"category": ["identity"]})
+    assert not supporting_assets.kept(item, {"subcategory": "laptop"})
+    assert not supporting_assets.kept(item, {"min_criticality": "high"})
+    assert supporting_assets.list_input({"search": " srv ", "category": ["host"]}, 2) == {
         "page": 2,
-        "limit": crq.PAGE_SIZE,
+        "limit": supporting_assets.PAGE_SIZE,
         "sortDesc": False,
         "search": "srv",
         "categoryId": "host",
     }
-    assert "categoryId" not in crq.list_input({"category": ["host", "identity"]}, 1)
+    assert "categoryId" not in supporting_assets.list_input({"category": ["host", "identity"]}, 1)
 
 
 def test_details_read_most_critical_first() -> None:
@@ -134,13 +134,13 @@ def test_details_read_most_critical_first() -> None:
         {"id": "l", "criticality": "low"},
         {"id": "v", "criticality": "very_high"},
     ]
-    assert crq.detail_order(items) == ["v", "l", "u"]
+    assert supporting_assets.detail_order(items) == ["v", "l", "u"]
 
 
 async def test_read_assets_pages_filters_and_details(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
     page_one = [
-        {"id": f"p{i}", "name": f"srv-{i}", "categoryId": "host", "criticality": "low"} for i in range(crq.PAGE_SIZE)
+        {"id": f"p{i}", "name": f"srv-{i}", "categoryId": "host", "criticality": "low"} for i in range(supporting_assets.PAGE_SIZE)
     ]
     page_two = [{"id": "hi", "name": "crown", "categoryId": "host", "criticality": "very_high"}]
 
@@ -149,14 +149,14 @@ async def test_read_assets_pages_filters_and_details(monkeypatch: pytest.MonkeyP
     ) -> tuple[Any, str | None]:
         calls.append((procedure, input))
         if procedure == "supportingAssets.listSupportingAssets":
-            return {"items": page_one if input["page"] == 1 else page_two, "total": crq.PAGE_SIZE + 1}, None
+            return {"items": page_one if input["page"] == 1 else page_two, "total": supporting_assets.PAGE_SIZE + 1}, None
         if input["id"] == "hi":
             return {"id": "hi", "properties": {"hostname": "crown.corp.example.com"}}, None
         return None, "boom"
 
     monkeypatch.setattr("app.integrations.providers.opencrq._common._trpc", fake_trpc)
-    read = await crq.read_assets("https://crq", {}, "t", {"min_criticality": "high"})
-    assert read.error is None and read.total == crq.PAGE_SIZE + 1
+    read = await supporting_assets.read_assets("https://crq", {}, "t", {"min_criticality": "high"})
+    assert read.error is None and read.total == supporting_assets.PAGE_SIZE + 1
     assert [r["external_id"] for r in read.rows] == ["hi"]
     assert read.rows[0]["fqdn"] == "crown.corp.example.com"
     assert read.detailed == 1

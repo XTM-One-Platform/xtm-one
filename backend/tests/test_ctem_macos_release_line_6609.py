@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_case_versions as versions
-from app.services import ctem_cve_software
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services.inventory import platform_import, sync, systems
@@ -266,7 +266,7 @@ async def test_the_fix_read_keeps_the_product_of_each_software(monkeypatch: pyte
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", graphql)
     client: Any = None
-    found = await ctem_cve_software.read_cve_fixes(client, "https://octi", {}, [CVE])
+    found = await cve_reads.read_cve_fixes(client, "https://octi", {}, [CVE])
     assert found == (
         ("26.7.3", "26.7.2", "1.0"),
         "opencti_remediates",

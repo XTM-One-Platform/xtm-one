@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import inventory_reads
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_consistency as consistency
 from app.services import ctem_case_unaffected_close as close
@@ -17,7 +18,6 @@ from app.services import ctem_old_reading as old_reading
 from app.services.ctem_old_reading import Contact
 from app.services.inventory import asset_records as records
 from app.services.inventory import platform_import as imp
-from app.services.inventory.connectors import openaev
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 FIX = "10.0.26200.8000"
@@ -194,7 +194,7 @@ def test_a_last_reading_below_the_fix_is_never_closed_by_the_stale_rule() -> Non
 
 
 def _entry(external_id: str) -> Any:
-    row = openaev.openaev_asset({"asset_id": external_id, "asset_name": external_id})
+    row = inventory_reads.openaev_asset({"asset_id": external_id, "asset_name": external_id})
     assert row is not None
     return row
 

@@ -12,11 +12,11 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev.inventory_reads import openaev_asset
 from app.services.inventory import asset_identity as ident
 from app.services.inventory import asset_store as store
 from app.services.inventory.asset_identity import Decisions, RecordRef, SourceRecord
 from app.services.inventory.connectors.microsoft import defender_machine_row
-from app.services.inventory.connectors.openaev import openaev_asset
 
 DEVICE = "aad-1"
 NULL = "00000000-0000-0000-0000-000000000000"

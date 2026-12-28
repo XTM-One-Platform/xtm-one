@@ -9,19 +9,19 @@ import itertools
 import uuid
 from typing import Any
 
+from app.integrations.providers.openaev import inventory_reads
 from app.services.inventory import asset_identity as ident
 from app.services.inventory import asset_records as records
 from app.services.inventory import platform_import as imp
 from app.services.inventory import rows
 from app.services.inventory.asset_identity import SourceRecord
-from app.services.inventory.connectors import openaev
 from app.services.organization import profile as oc
 
 ORG = uuid.uuid4()
 
 
 def _row(asset_id: str, name: str) -> Any:
-    row = openaev.openaev_asset({"asset_id": asset_id, "asset_name": name})
+    row = inventory_reads.openaev_asset({"asset_id": asset_id, "asset_name": name})
     assert row is not None
     return row
 
