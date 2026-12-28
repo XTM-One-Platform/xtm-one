@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import package_reads
 from app.services import ctem_case_artifacts as artifacts
 from app.services import ctem_signal_purge as purge
 
@@ -134,7 +135,7 @@ class _Modules:
 @pytest.fixture
 def modules(monkeypatch: pytest.MonkeyPatch) -> _Modules:
     fake = _Modules()
-    monkeypatch.setattr(artifacts, "_opencti", fake.opencti)
+    monkeypatch.setattr(package_reads, "live_query", fake.opencti)
     monkeypatch.setattr("app.integrations.providers.openaev._common._api", fake.openaev)
     return fake
 

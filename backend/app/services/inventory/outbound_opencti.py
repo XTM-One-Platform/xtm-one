@@ -672,7 +672,7 @@ def _ids_filter(ids: list[str]) -> dict[str, Any]:
 
 
 async def _taxonomy(gql: Any) -> tuple[bool, str | None]:
-    from app.services.inventory.connectors.opencti import _OCTI_SYSTEM_PROBE, opencti_lacks_system_taxonomy
+    from app.integrations.providers.opencti.systems import _OCTI_SYSTEM_PROBE, opencti_lacks_system_taxonomy
 
     _, err = await gql(_OCTI_SYSTEM_PROBE, None)
     if not err:

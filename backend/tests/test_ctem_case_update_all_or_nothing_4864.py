@@ -20,6 +20,8 @@ from typing import Any, cast
 
 import pytest
 
+from app.integrations.providers.opencti import _common as opencti_common
+from app.integrations.providers.opencti import package_reads
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_threat_package_live as package_live
 from tests.test_ctem_case_tools import _Db, env  # noqa: F401  (fixture)
@@ -84,8 +86,8 @@ def _opencti(monkeypatch: pytest.MonkeyPatch, world: dict[str, bool]) -> list[bo
         return {"grouping": {"id": variables["id"]} if world["live"] else None}, None
 
     monkeypatch.setattr(package_live, "_user_creds", creds)
-    monkeypatch.setattr(package_live, "_graphql", graphql)
-    monkeypatch.setattr(package_live, "attach_probe", lambda headers, base_url: headers)
+    monkeypatch.setattr(opencti_common, "_graphql", graphql)
+    monkeypatch.setattr(package_reads, "attach_probe", lambda headers, base_url: headers)
     return releases
 
 

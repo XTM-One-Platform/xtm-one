@@ -8,8 +8,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import _common as opencti
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_case_versions as case_versions
-from app.services import ctem_cve_software as software
 from app.services import ctem_scope_gate as gate
 
 
@@ -31,7 +31,7 @@ def _answers(monkeypatch: pytest.MonkeyPatch, *pages: tuple[Any, str | None]) ->
 
 
 async def _read() -> Any:
-    return await software.read_cve_ranges(None, "https://octi.example", {}, ["v1"])  # type: ignore[arg-type]
+    return await cve_reads.read_cve_ranges(None, "https://octi.example", {}, ["v1"])  # type: ignore[arg-type]
 
 
 async def test_every_page_is_read_and_a_software_without_a_range_is_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -47,7 +47,7 @@ async def test_a_failed_page_is_not_an_empty_list(monkeypatch: pytest.MonkeyPatc
 
 
 async def test_a_list_past_the_bound_states_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(software, "BULK_PAGED_RELATIONS_MAX", 1)
+    monkeypatch.setattr(cve_reads, "BULK_PAGED_RELATIONS_MAX", 1)
     _answers(monkeypatch, (_page(("OpenSSL 3.0.0", "<3.0.21"), after="c1"), None))
     assert await _read() == ()
 
@@ -58,7 +58,7 @@ async def test_several_flaws_state_ranges_only_when_each_does(monkeypatch: pytes
     for edge, target in zip(edges, ("v1", "v2"), strict=True):
         edge["node"]["to"] = {"id": target}
     _answers(monkeypatch, (page, None), (page, None))
-    read = software.read_cve_ranges
+    read = cve_reads.read_cve_ranges
     assert len(await read(None, "https://octi.example", {}, ["v1", "v2"]) or ()) == 2  # type: ignore[arg-type]
     assert await read(None, "https://octi.example", {}, ["v1", "v3"]) == ()  # type: ignore[arg-type]
 

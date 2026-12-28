@@ -2,7 +2,7 @@
 
 """#5458: run the OpenCRQ supporting-asset syncs again, once at upgrade, so the split hosts merge.
 
-Before #5458 ``connectors/opencrq_assets.read_assets`` read the detail (the identity properties)
+Before #5458 ``supporting_assets.read_assets`` read the detail (the identity properties)
 of at most 500 supporting assets per run. Every other OpenCRQ record was stored with its name as
 its only key (``apac-au-worker-028``), which never equals the hostname or FQDN another source holds
 for the same machine (``worker-028.apac-au.example.io``): the store kept one OpenAEV asset and one

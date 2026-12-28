@@ -16,10 +16,10 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads, threat_reads
 from app.services import ctem_cve_software as cve
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
-from app.services import ctem_threat_software as threat
 
 
 class _Session:
@@ -128,7 +128,7 @@ async def test_the_rows_threats_and_fixes_are_read_in_bulk_and_seeded(
 
     async def _fixes(_client: Any, _url: str, _headers: Any, cves: list[str]) -> tuple[tuple[str, ...], str]:
         fixes.append(cves)
-        return ("2.0",), cve.FIX_SOURCE_REMEDIATES
+        return ("2.0",), cve_reads.FIX_SOURCE_REMEDIATES
 
     async def _unresolved(_profile: Any, _facts: Any, _assets: Any) -> Any:
         return SimpleNamespace(resolved=False)
@@ -140,8 +140,8 @@ async def test_the_rows_threats_and_fixes_are_read_in_bulk_and_seeded(
     rows += [SimpleNamespace(id=f"v{n}", organization_id="org", state="new", facts=_vuln_facts(n)) for n in range(4)]
     # Two rows on one threat: one read.
     rows.append(SimpleNamespace(id="t0-again", organization_id="org", state="new", facts=_threat_facts(0)))
-    monkeypatch.setattr(threat, "read_threat_software", _threat)
-    monkeypatch.setattr(cve, "read_cve_fixes", _fixes)
+    monkeypatch.setattr(threat_reads, "read_threat_software", _threat)
+    monkeypatch.setattr(cve_reads, "read_cve_fixes", _fixes)
     monkeypatch.setattr(store, "facts_of", lambda row: row.facts)
     monkeypatch.setattr(store, "scenario_reader", lambda _row, _fallback: "reader")
     monkeypatch.setattr(
@@ -171,7 +171,7 @@ async def test_the_rows_threats_and_fixes_are_read_in_bulk_and_seeded(
         gate.LOOKUP_READ,
     )
     assert store._session_hit(db, ("cve_fixes", "reader", ("CVE-2026-0002",))) == (
-        (("2.0",), cve.FIX_SOURCE_REMEDIATES),
+        (("2.0",), cve_reads.FIX_SOURCE_REMEDIATES),
         gate.LOOKUP_READ,
     )
     assert stats["row_keys_seeded"] == 7
@@ -190,7 +190,7 @@ async def test_a_failed_bulk_read_is_kept_as_the_rows_failure(
         return []
 
     rows = [SimpleNamespace(id="t", organization_id="org", state="new", facts=_threat_facts(1))]
-    monkeypatch.setattr(threat, "read_threat_software", _threat)
+    monkeypatch.setattr(threat_reads, "read_threat_software", _threat)
     monkeypatch.setattr(store, "facts_of", lambda row: row.facts)
     monkeypatch.setattr(store, "scenario_reader", lambda _row, _fallback: "reader")
     monkeypatch.setattr(store, "threat_opencti_id", lambda facts: facts.subject_ref)
@@ -223,7 +223,7 @@ async def test_a_resolved_row_reads_no_threat(access: dict[str, int], monkeypatc
         return []
 
     rows = [SimpleNamespace(id="t", organization_id="org", state="new", facts=_threat_facts(1))]
-    monkeypatch.setattr(threat, "read_threat_software", _never)
+    monkeypatch.setattr(threat_reads, "read_threat_software", _never)
     monkeypatch.setattr(store, "facts_of", lambda row: row.facts)
     monkeypatch.setattr(store, "scenario_reader", lambda _row, _fallback: "reader")
     monkeypatch.setattr(store, "threat_opencti_id", lambda facts: facts.subject_ref)

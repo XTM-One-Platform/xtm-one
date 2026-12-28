@@ -13,6 +13,7 @@ from typing import Any, cast
 
 import pytest
 
+from app.integrations.providers.opencti import _common as opencti_common
 from app.services import ctem_cases as cc
 from app.services import ctem_cases_source as source
 from app.services import ctem_fixed_version as fv
@@ -416,7 +417,7 @@ async def _octi_issues(headers: dict[str, str], stack: list[dict[str, str]]) -> 
 @pytest.mark.asyncio
 async def test_the_opencti_read_takes_the_fixed_version_from_remediates(monkeypatch):
     fake = _FakeOpenCti()
-    monkeypatch.setattr(source, "_graphql", fake)
+    monkeypatch.setattr(opencti_common, "_graphql", fake)
     issues = await _octi_issues({"Authorization": "Bearer user"}, _stack("9.0.90"))
     assert {(i.external_id, i.fixed_version) for i in issues if not i.not_affected} == {
         ("v1", "9.0.98"),
@@ -430,7 +431,7 @@ async def test_the_opencti_read_takes_the_fixed_version_from_remediates(monkeypa
 @pytest.mark.asyncio
 async def test_a_restricted_user_gets_only_what_opencti_lets_them_read(monkeypatch):
     """KB 34 s.6.2: a user whose markings hide sw-98 and v2 sees no fix from it and no v2 member."""
-    monkeypatch.setattr(source, "_graphql", _FakeOpenCti(visible={"sw-90", "sw-80", "v1", "v3", "sw-99"}))
+    monkeypatch.setattr(opencti_common, "_graphql", _FakeOpenCti(visible={"sw-90", "sw-80", "v1", "v3", "sw-99"}))
     issues = await _octi_issues({"Authorization": "Bearer restricted"}, _stack("9.0.90"))
     assert {i.external_id for i in issues} == {"v1", "v3"}
     v1 = next(i for i in issues if i.external_id == "v1")
@@ -447,7 +448,7 @@ async def test_an_unreadable_remediates_read_keeps_the_issues(monkeypatch):
             return None, "OpenCTI: 500"
         return await fake(client, base_url, headers, query, variables)
 
-    monkeypatch.setattr(source, "_graphql", _graphql)
+    monkeypatch.setattr(opencti_common, "_graphql", _graphql)
     issues = await _octi_issues({}, _stack())
     assert {i.external_id for i in issues} == {"v1", "v2", "v3"}
     assert all(i.fixed_version is None for i in issues)

@@ -40,7 +40,7 @@ def plan_primary_assets(
     created whose row is gone, or no longer kept, is deleted. ``bodies`` holds the OpenCRQ
     fields of each created or updated row, keyed on its name.
     """
-    from app.services.inventory.connectors.opencrq import OPENCRQ_SECURITY_NEEDS
+    from app.integrations.providers.opencrq.primary_assets import OPENCRQ_SECURITY_NEEDS
     from app.services.inventory.opencrq_primary_assets import TO_OPENCRQ, _asset_name
 
     by_id = {str(a.get("id")): a for a in primary_assets if a.get("id")}

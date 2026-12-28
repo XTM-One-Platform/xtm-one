@@ -12,10 +12,11 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import inventory_reads
+from app.integrations.providers.opencti import systems
 from app.services import ctem_evidence_health as health
 from app.services import ctem_signal_listeners as listeners
 from app.services import xtm_one_authorship as authorship
-from app.services.inventory.connectors import openaev, opencti
 from app.services.inventory.outbound_opencti import SYSTEM_DESCRIPTION
 
 XTM_REF = {"source_name": "xtm-one", "external_id": "finding-1"}
@@ -86,11 +87,11 @@ def test_opencti_a_vulnerability_xtm_one_pushed_records_nothing() -> None:
 
 def test_opencti_a_system_xtm_one_pushed_is_never_imported_back() -> None:
     node = {"id": "s-1", "name": "web-01"}
-    assert opencti.opencti_system(node, "") is not None
-    assert opencti.opencti_system({**node, "description": SYSTEM_DESCRIPTION}, "") is None
+    assert systems.opencti_system(node, "") is not None
+    assert systems.opencti_system({**node, "description": SYSTEM_DESCRIPTION}, "") is None
     refs = {"edges": [{"node": {"source_name": "xtm-one"}}]}
-    assert opencti.opencti_system({**node, "externalReferences": refs}, "") is None
-    assert "externalReferences" in opencti.opencti_systems_query(False)
+    assert systems.opencti_system({**node, "externalReferences": refs}, "") is None
+    assert "externalReferences" in systems.opencti_systems_query(False)
 
 
 # --------------------------------------------------------------------------- OpenAEV
@@ -119,9 +120,9 @@ def test_openaev_a_finding_xtm_one_pushed_records_nothing() -> None:
 
 def test_openaev_an_asset_xtm_one_pushed_is_never_imported_back() -> None:
     asset = {"asset_id": "a-1", "asset_name": "web-01"}
-    assert openaev.openaev_asset(asset) is not None
-    assert openaev.openaev_asset({**asset, "asset_tags": ["xtm-one"]}) is None
-    assert openaev.openaev_asset({**asset, "asset_external_reference": "xtm-one:asset-9"}) is None
+    assert inventory_reads.openaev_asset(asset) is not None
+    assert inventory_reads.openaev_asset({**asset, "asset_tags": ["xtm-one"]}) is None
+    assert inventory_reads.openaev_asset({**asset, "asset_external_reference": "xtm-one:asset-9"}) is None
 
 
 # --------------------------------------------------------------------------- OpenCRQ

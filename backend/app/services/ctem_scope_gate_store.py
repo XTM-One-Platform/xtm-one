@@ -59,6 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db_availability import is_aborted_transaction, recover_session, session_needs_rollback
 from app.core.db_limit import limited
+from app.integrations.providers.opencti import cve_reads, threat_reads
 from app.models.ctem_signal import (
     HOLD_RULE_KEY,
     PARKED_PROOF,
@@ -2883,7 +2884,7 @@ async def _prefetch_cves_bulk(
                 _session_put(db, (kind, reader, cves), (tuple(names), gate.LOOKUP_READ))
             else:
                 nodes = [node for _software, part in parts for node in part]  # type: ignore[misc]
-                _session_put(db, (kind, reader, cves), (ctem_cve_software.highest_scores(nodes), gate.LOOKUP_READ))
+                _session_put(db, (kind, reader, cves), (cve_reads.highest_scores(nodes), gate.LOOKUP_READ))
             seeded += 1
         _add("bulk_keys_seeded", seeded)
         return seeded
@@ -3014,7 +3015,7 @@ async def _prefetch_rows_bulk(
     the reads are in flight (#1953): only the credential lookup touches it. A key not answered stays
     unread: its row reads it one by one, as before. Answers the number of keys seeded.
     """
-    from app.services import ctem_cve_software, ctem_threat_software
+    from app.services import ctem_cve_software
 
     stats = {} if stats is None else stats
     started = time.monotonic()
@@ -3074,7 +3075,7 @@ async def _prefetch_rows_bulk(
             threat_id = threat_opencti_id(facts)
             key = ("threat_software", reader, threat_id)
             if unresolved and _software_hit(db, key) is None:
-                threats.setdefault(reader, {})[key] = partial(_threat_read, ctem_threat_software, threat_id)
+                threats.setdefault(reader, {})[key] = partial(_threat_read, threat_id)
         seeded = 0
         if threats:
             for key, answer in (await _read(threats)).items():
@@ -3098,9 +3099,9 @@ async def _prefetch_rows_bulk(
             for (_row, _facts, _profile, _assets, reader), cves in zip(versioned, wanted, strict=True):
                 fix_key = ("cve_fixes", reader, tuple(cves))
                 if cves and _software_hit(db, fix_key) is None:
-                    fixes.setdefault(reader, {})[fix_key] = partial(_fixes_read, ctem_cve_software, list(cves))
+                    fixes.setdefault(reader, {})[fix_key] = partial(_fixes_read, list(cves))
         if fixes:
-            failed = (((), ctem_cve_software.FIX_SOURCE_NONE), ctem_cve_software.LOOKUP_FAILED)
+            failed = (((), cve_reads.FIX_SOURCE_NONE), ctem_cve_software.LOOKUP_FAILED)
             for key, answer in (await _read(fixes)).items():
                 found = (answer, gate.LOOKUP_READ) if answer is not None else None
                 seeded += _seed_read(db, key, found, failed)
@@ -3161,16 +3162,12 @@ async def _prefetch_row_cves(
             cves = gate.matched_cve_ids(facts)
             key = ("cve_software", reader, tuple(cves))
             if cves and _software_hit(db, key) is None:
-                wanted.setdefault(reader, {})[key] = partial(
-                    _cve_list_read, ctem_cve_software.read_cve_software, list(cves)
-                )
+                wanted.setdefault(reader, {})[key] = partial(_cve_list_read, cve_reads.read_cve_software, list(cves))
             profile = (profiles or {}).get(row.organization_id)
             scored = _needs_scores(profile, facts) if profile is not None else []
             key = ("cve_scores", reader, tuple(scored))
             if scored and _software_hit(db, key) is None:
-                wanted.setdefault(reader, {})[key] = partial(
-                    _cve_list_read, ctem_cve_software.read_cve_scores, list(scored)
-                )
+                wanted.setdefault(reader, {})[key] = partial(_cve_list_read, cve_reads.read_cve_scores, list(scored))
         if not wanted:
             return 0
         window = None
@@ -3203,14 +3200,16 @@ def _cve_list_read(read: Any, cves: list[str], client: Any, base_url: str, heade
     return read(client, base_url, headers, cves[:MAX_CVES])
 
 
-def _threat_read(module: Any, threat_id: str, client: Any, base_url: str, headers: dict[str, str]) -> Any:
+def _threat_read(threat_id: str, client: Any, base_url: str, headers: dict[str, str]) -> Any:
     """#4524: one threat's software read on a shared client (:func:`_prefetch_rows_bulk`)."""
-    return module.read_threat_software(client, base_url, headers, threat_id)
+    return threat_reads.read_threat_software(client, base_url, headers, threat_id)
 
 
-def _fixes_read(module: Any, cves: list[str], client: Any, base_url: str, headers: dict[str, str]) -> Any:
+def _fixes_read(cves: list[str], client: Any, base_url: str, headers: dict[str, str]) -> Any:
     """#4524: one CVE list's fixed versions read on a shared client (:func:`_prefetch_rows_bulk`)."""
-    return module.read_cve_fixes(client, base_url, headers, cves[: module.MAX_CVES])
+    from app.services.ctem_cve_software import MAX_CVES
+
+    return cve_reads.read_cve_fixes(client, base_url, headers, cves[:MAX_CVES])
 
 
 def _seed_read(db: AsyncSession, key: tuple[Any, ...], found: Any, failed: Any) -> int:
@@ -5742,7 +5741,7 @@ async def _screen_scores(
                     continue
             elif cves:
                 held = [node for part in parts for node in part or ()]
-                found = (*ctem_cve_software.highest_scores(held), ctem_cve_software.highest_cvss_of(held).version)
+                found = (*cve_reads.highest_scores(held), cve_reads.highest_cvss_of(held).version)
                 _session_put(db, ("cve_scores", reader, tuple(cves)), (found, gate.LOOKUP_READ))
             facts = await _with_cve_scores(db, row, facts, profiles[row.organization_id], remote=False)
             if not gate.held_for_missing_score(policy, facts):

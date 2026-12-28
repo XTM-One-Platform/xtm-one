@@ -96,7 +96,6 @@ OTHER_MEANINGS: dict[tuple[str, str], str] = {
     ("services/ctem_case_stall.py", "someone"): "the pronoun, a vendor in a fixture",
     ("services/ctem_detection_platform.py", "flow"): "the common word, never a platform by itself",
     ("services/ctem_detection_platform.py", "xdr"): "a class of tool (EDR, XDR, SIEM), not one product",
-    ("services/ctem_metrics_collector.py", "mitre attack"): "the public knowledge base of attack techniques",
     ("services/ctem_pass_runs.py", "slack"): "spare time before a limit",
     ("services/ctem_primary_assets.py", "installer"): "the common noun",
     ("services/ctem_signal_inbox_metrics.py", "windows"): _TIME,

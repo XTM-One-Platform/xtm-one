@@ -97,7 +97,6 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/inventory/connectors/okta.py",
         "services/inventory/connectors/openaev.py",
         "services/inventory/connectors/opencrq.py",
-        "services/inventory/connectors/opencrq_assets.py",
         "services/inventory/connectors/opencrq_links.py",
         "services/inventory/connectors/opencti.py",
         "services/inventory/connectors/prisma.py",

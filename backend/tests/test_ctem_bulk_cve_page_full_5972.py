@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_cve_software as cve
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
@@ -185,7 +186,7 @@ async def test_a_failed_re_read_costs_only_its_own_cve(monkeypatch: pytest.Monke
                     "edges": [{"node": {"id": "a", "name": "CVE-1"}}, {"node": {"id": "b", "name": "CVE-2"}}]
                 }
             }, None
-        if variables["first"] > cve.MAX_RELATIONS + 1:
+        if variables["first"] > cve_reads.MAX_RELATIONS + 1:
             return {"stixCoreRelationships": {"edges": [{"node": {}}] * variables["first"]}}, None
         if variables["to"] == ["a"]:
             raise RuntimeError("connection reset")
@@ -194,7 +195,7 @@ async def test_a_failed_re_read_costs_only_its_own_cve(monkeypatch: pytest.Monke
         }, None
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", _graphql)
-    found = await cve.read_cves_bulk(None, "", {}, ["CVE-1", "CVE-2"])  # type: ignore[arg-type]
+    found = await cve_reads.read_cves_bulk(None, "", {}, ["CVE-1", "CVE-2"])  # type: ignore[arg-type]
     assert found is not None
     assert found["CVE-1"][0] is None and found["CVE-2"][0] == ["nginx"]
 

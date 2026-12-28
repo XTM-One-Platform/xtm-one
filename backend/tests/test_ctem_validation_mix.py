@@ -8,6 +8,8 @@ No DB / network: ``_graphql`` is monkeypatched.
 from __future__ import annotations
 
 from app.api.v1 import ctem_metrics
+from app.integrations.providers.opencti import _common as opencti_common
+from app.integrations.providers.opencti import posture_reads as octi_posture
 from app.services import ctem_metrics_collector as collector
 
 
@@ -38,9 +40,9 @@ async def test_tcode_walk_collects_each_tactics_technique_ids(monkeypatch):
     async def fake_graphql(client, base_url, headers, query, variables=None):
         return pages.pop(0), None
 
-    monkeypatch.setattr(collector, "_graphql", fake_graphql)
+    monkeypatch.setattr(opencti_common, "_graphql", fake_graphql)
     ids: dict[str, set[str]] = {}
-    await collector._octi_threat_tcodes(None, "http://x", {}, {}, {}, ids)
+    await octi_posture._octi_threat_tcodes(None, "http://x", {}, {}, {}, ids)
 
     assert ids == {"execution": {"a", "b"}, "persistence": {"b"}}
 

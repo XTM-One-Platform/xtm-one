@@ -8,7 +8,8 @@ No DB / network: ``_graphql`` is monkeypatched.
 from __future__ import annotations
 
 from app.api.v1 import ctem_metrics
-from app.services import ctem_metrics_collector as collector
+from app.integrations.providers.opencti import _common as opencti_common
+from app.integrations.providers.opencti import posture_reads as octi_posture
 
 
 def _node(code: str, *phases: str) -> dict:
@@ -41,9 +42,9 @@ async def test_tcode_walk_counts_distinct_techniques_per_tactic(monkeypatch):
     async def fake_graphql(client, base_url, headers, query, variables=None):
         return pages.pop(0), None
 
-    monkeypatch.setattr(collector, "_graphql", fake_graphql)
+    monkeypatch.setattr(opencti_common, "_graphql", fake_graphql)
     tactics: dict[str, int] = {}
-    codes = await collector._octi_threat_tcodes(None, "http://x", {}, tactics)
+    codes = await octi_posture._octi_threat_tcodes(None, "http://x", {}, tactics)
 
     assert codes == ["T1", "T2", "T3"]
     assert tactics == {"execution": 2, "persistence": 1, "discovery": 1}
@@ -69,10 +70,10 @@ async def test_tcode_walk_reads_each_tactic_order_from_opencti(monkeypatch):
     async def fake_graphql(client, base_url, headers, query, variables=None):
         return pages.pop(0), None
 
-    monkeypatch.setattr(collector, "_graphql", fake_graphql)
+    monkeypatch.setattr(opencti_common, "_graphql", fake_graphql)
     tactics: dict[str, int] = {}
     order: dict[str, int] = {}
-    await collector._octi_threat_tcodes(None, "http://x", {}, tactics, order)
+    await octi_posture._octi_threat_tcodes(None, "http://x", {}, tactics, order)
 
     assert order == {"impact": 40, "execution": 4}
     assert tactics == {"impact": 1, "execution": 1, "custom": 1}
@@ -82,14 +83,14 @@ async def test_tcode_walk_without_tactics_is_unchanged(monkeypatch):
     async def fake_graphql(client, base_url, headers, query, variables=None):
         return {"stixCoreObjects": {"pageInfo": {"hasNextPage": False}, "edges": [_node("T9", "impact")]}}, None
 
-    monkeypatch.setattr(collector, "_graphql", fake_graphql)
-    assert await collector._octi_threat_tcodes(None, "http://x", {}) == ["T9"]
+    monkeypatch.setattr(opencti_common, "_graphql", fake_graphql)
+    assert await octi_posture._octi_threat_tcodes(None, "http://x", {}) == ["T9"]
 
 
 async def test_discovery_tops_names_rows_and_drops_unnamed(monkeypatch):
     async def fake_graphql(client, base_url, headers, query, variables=None):
-        assert query is collector._OCTI_DISCOVERY_TOPS
-        assert variables == {"threats": collector._THREAT_TYPES}
+        assert query is octi_posture._OCTI_DISCOVERY_TOPS
+        assert variables == {"threats": octi_posture._THREAT_TYPES}
         return {
             "topThreats": [
                 {"label": "a", "value": 142, "entity": {"name": "APT29"}},
@@ -99,8 +100,8 @@ async def test_discovery_tops_names_rows_and_drops_unnamed(monkeypatch):
             "countries": [{"label": "c", "value": 0, "entity": {"name": "France"}}],
         }, None
 
-    monkeypatch.setattr(collector, "_graphql", fake_graphql)
-    out = await collector._octi_discovery_tops(None, "http://x", {})
+    monkeypatch.setattr(opencti_common, "_graphql", fake_graphql)
+    out = await octi_posture._octi_discovery_tops(None, "http://x", {})
 
     assert out["top_threats"] == [{"name": "APT29", "value": 142}]
     assert out["target_sectors"] == [{"name": "Technology", "value": 12}]
@@ -112,8 +113,8 @@ async def test_discovery_tops_error_is_empty(monkeypatch):
     async def fake_graphql(client, base_url, headers, query, variables=None):
         return None, "boom"
 
-    monkeypatch.setattr(collector, "_graphql", fake_graphql)
-    assert await collector._octi_discovery_tops(None, "http://x", {}) == {}
+    monkeypatch.setattr(opencti_common, "_graphql", fake_graphql)
+    assert await octi_posture._octi_discovery_tops(None, "http://x", {}) == {}
 
 
 def test_discovery_viz_carries_only_answered_lists():

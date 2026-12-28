@@ -287,9 +287,9 @@ async def run_ai_targets(
 ) -> tuple[OutboundPlan, dict[str, str]]:
     """The AI target assets to OpenAEV (#1501): plan and, with *apply*, write with *user_id*'s token."""
     from app.integrations.providers.openaev._common import _api
+    from app.integrations.providers.openaev.inventory_reads import _openaev_search
     from app.services import exposure_distribution_openaev as aev_findings
     from app.services.ctem_metrics_collector import _user_creds
-    from app.services.inventory.connectors.openaev import _openaev_search
     from app.services.organization import profile as org_context
 
     creds = await _user_creds(db, str(user_id), OPENAEV)

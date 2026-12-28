@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.failures import FailureKind, FailureText
+from app.integrations.providers.openaev import inventory_reads
 from app.services.inventory import platform_import as imp
 from app.services.inventory import sync as osync
 from app.services.inventory.connectors import openaev, opencrq
@@ -192,7 +193,7 @@ def _reader(rows=None, error=None):
 @pytest.mark.asyncio
 async def test_a_run_saves_a_version_with_the_sync_provenance(monkeypatch, stubs):
     monkeypatch.setattr(
-        openaev, "_read_openaev", _reader([openaev.openaev_asset({"asset_id": "a1", "asset_name": "web-01"})])
+        openaev, "_read_openaev", _reader([inventory_reads.openaev_asset({"asset_id": "a1", "asset_name": "web-01"})])
     )
     sync = _sync()
     result = await osync.run_sync(_Db(_admin()), sync, trigger="schedule")

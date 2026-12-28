@@ -13,12 +13,12 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencrq import supporting_assets
 from app.services import ctem_upgrade_repairs
 from app.services.inventory import asset_identity as ident
 from app.services.inventory import asset_store as store
 from app.services.inventory import opencrq_detail_repair as repair
 from app.services.inventory import query as q
-from app.services.inventory.connectors import opencrq_assets as crq
 from app.services.organization.profile import AssetEntry
 
 CRQ_ITEM = {
@@ -45,7 +45,7 @@ AEV_ROW = AssetEntry(
 
 
 def _crq_row(detail: dict[str, Any] | None) -> dict[str, Any]:
-    row = crq.supporting_asset_row(CRQ_ITEM, detail)
+    row = supporting_assets.supporting_asset_row(CRQ_ITEM, detail)
     assert row is not None
     return AssetEntry.model_validate(row).model_dump()
 
@@ -69,9 +69,9 @@ def test_with_its_detail_the_opencrq_record_merges_on_the_fqdn() -> None:
 
 def test_every_detail_is_read_whatever_the_tenant_size() -> None:
     items = [{"id": f"a{i:05d}", "criticality": "low"} for i in range(3639)]
-    order = crq.detail_order(items)
+    order = supporting_assets.detail_order(items)
     assert len(order) == 3639 and len(set(order)) == 3639
-    assert not hasattr(crq, "MAX_DETAIL_READS")
+    assert not hasattr(supporting_assets, "MAX_DETAIL_READS")
 
 
 async def test_read_assets_reads_the_detail_past_the_old_cap(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -83,11 +83,11 @@ async def test_read_assets_reads_the_detail_past_the_old_cap(monkeypatch: pytest
         base_url: str, headers: Any, procedure: str, what: str, *, input: Any = None, tenant_id: Any = None
     ) -> tuple[Any, str | None]:
         if procedure == "supportingAssets.listSupportingAssets":
-            return {"items": listed[(input["page"] - 1) * crq.PAGE_SIZE : input["page"] * crq.PAGE_SIZE]}, None
+            return {"items": listed[(input["page"] - 1) * supporting_assets.PAGE_SIZE : input["page"] * supporting_assets.PAGE_SIZE]}, None
         return {"id": input["id"], "properties": {"hostname": f"{input['id']}.example.io"}}, None
 
     monkeypatch.setattr("app.integrations.providers.opencrq._common._trpc", fake_trpc)
-    read = await crq.read_assets("https://crq", {}, "t", {})
+    read = await supporting_assets.read_assets("https://crq", {}, "t", {})
     assert read.detailed == 600
     assert all(r.get("fqdn") for r in read.rows)
 

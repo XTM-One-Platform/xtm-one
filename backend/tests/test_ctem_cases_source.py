@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from app.api import deps
 from app.api.v1 import ctem_cases as api_module
 from app.core.database import get_db
+from app.integrations.providers.openaev import _common as openaev_common
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 
@@ -269,7 +270,7 @@ def _aev_findings_api(sent: list[dict]):
 async def test_openaev_findings_search_filters_only_on_keys_finding_accepts(monkeypatch):
     """#12134: every filter key sent to /api/findings/search is a queryable field of Finding."""
     sent: list[dict] = []
-    monkeypatch.setattr(source, "_api", _aev_findings_api(sent))
+    monkeypatch.setattr(openaev_common, "_api", _aev_findings_api(sent))
     async with httpx.AsyncClient() as client:
         issues = await source._read_openaev(client, "https://aev", {}, source.datetime.now(source.UTC))
     assert issues is not None and [i.external_id for i in issues] == ["f-1"]
@@ -309,7 +310,7 @@ async def test_recompute_applies_when_opencti_and_openaev_answer(monkeypatch):
     monkeypatch.setattr(source, "_user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti", read_opencti)
     monkeypatch.setattr(source, "attach_probe", lambda headers, base_url: headers)
-    monkeypatch.setattr(source, "_api", _aev_findings_api([]))
+    monkeypatch.setattr(openaev_common, "_api", _aev_findings_api([]))
     monkeypatch.setattr(source.store, "member_ids", members)
     monkeypatch.setattr(source.store, "apply_recompute", apply)
     monkeypatch.setattr("app.services.ctem_cases_view.forget_view", forget)

@@ -9,6 +9,7 @@ from typing import Any, cast
 import httpx
 import pytest
 
+from app.integrations.providers.opencti import package_reads
 from app.integrations.providers.opencti._common import _context_failure_message
 from app.services import ctem_case_delete as case_delete
 
@@ -40,7 +41,7 @@ def patched(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     async def creds(db: Any, user_id: str, provider: str) -> tuple[str, dict[str, str]]:
         return CRED
 
-    monkeypatch.setattr(case_delete, "_patch_coverage", patch)
+    monkeypatch.setattr(package_reads, "disable_coverage_enrichment", patch)
     monkeypatch.setattr("app.services.ctem_metrics_collector._user_creds", creds)
     return calls
 
@@ -85,7 +86,7 @@ async def test_a_live_package_is_patched_live_and_a_gone_draft_falls_back_live(
         patched.append((coverage_id, draft_id))
         return "Error: the OpenCTI draft is no longer usable" if draft_id else None
 
-    monkeypatch.setattr(case_delete, "_patch_coverage", draft_gone)
+    monkeypatch.setattr(package_reads, "disable_coverage_enrichment", draft_gone)
     [coverage] = await _retire([_package(DRAFT_PAGE)], dry_run=False)
     assert patched == [("e28341aa", DRAFT), ("e28341aa", "")]
     assert coverage["action"].endswith("(live)")
@@ -100,7 +101,7 @@ async def test_no_coverage_no_call_and_a_failure_is_named_not_raised(
     async def refused(*_: Any) -> str | None:
         raise httpx.ConnectError("down")
 
-    monkeypatch.setattr(case_delete, "_patch_coverage", refused)
+    monkeypatch.setattr(package_reads, "disable_coverage_enrichment", refused)
     [coverage] = await _retire([_package(GROUPING_PAGE)], dry_run=False)
     assert coverage["action"].startswith("not turned off, turn it off in OpenCTI")
 
@@ -125,8 +126,14 @@ async def test_the_coverage_write_sends_the_package_draft_and_the_flag(monkeypat
         return {"securityCoverageFieldPatch": {"id": variables["id"]}}, None
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", graphql)
-    assert await case_delete._patch_coverage(CRED[0], {**CRED[1], "opencti-draft-id": "other"}, "cov", DRAFT) is None
-    assert await case_delete._patch_coverage(CRED[0], {**CRED[1], "opencti-draft-id": "other"}, "cov", "") is None
+    assert (
+        await package_reads.disable_coverage_enrichment(CRED[0], {**CRED[1], "opencti-draft-id": "other"}, "cov", DRAFT)
+        is None
+    )
+    assert (
+        await package_reads.disable_coverage_enrichment(CRED[0], {**CRED[1], "opencti-draft-id": "other"}, "cov", "")
+        is None
+    )
     assert sent[0][0]["opencti-draft-id"] == DRAFT
     assert "opencti-draft-id" not in sent[1][0]
     assert sent[0][1]["input"] == [{"key": "auto_enrichment_disable", "value": [True]}]

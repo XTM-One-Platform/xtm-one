@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_background_passes as passes
 from app.services import ctem_cve_software as cve
 from app.services import ctem_pass_runs
@@ -245,11 +246,11 @@ async def test_the_bulk_score_read_answers_every_cve_with_v4_v3_and_v2(monkeypat
         return {"vulnerabilities": {"edges": [{"node": {"name": "CVE-2026-1001", **_node(v4=9.3)}}]}}, None
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", graphql)
-    found = await cve.read_scores_bulk(None, "", {}, ["cve-2026-1001", "CVE-2026-1002"])  # type: ignore[arg-type]
+    found = await cve_reads.read_scores_bulk(None, "", {}, ["cve-2026-1001", "CVE-2026-1002"])  # type: ignore[arg-type]
     assert found is not None and set(found) == {"CVE-2026-1001", "CVE-2026-1002"} and found["CVE-2026-1002"] == []
-    assert cve.highest_scores(found["CVE-2026-1001"])[0] == 9.3
+    assert cve_reads.highest_scores(found["CVE-2026-1001"])[0] == 9.3
     # The bulk prefetch of the other passes reads the same versions: a CVE scored in v4 alone read as unscored.
-    for query in (*queries, cve._OCTI_VULNS_BULK):
+    for query in (*queries, cve_reads._OCTI_VULNS_BULK):
         for field in ("x_opencti_cvss_v4_base_score", "x_opencti_cvss_base_score", "x_opencti_cvss_v2_base_score"):
             assert field in query
 
@@ -269,7 +270,7 @@ async def test_the_bulk_score_read_keeps_the_round_trips_answered_before_its_dea
 
     monkeypatch.setattr(cve, "opencti_access", access)
     monkeypatch.setattr("app.integrations.providers.opencti.capabilities.attach_probe", lambda h, _u: h)
-    monkeypatch.setattr(cve, "read_scores_bulk", read)
+    monkeypatch.setattr(cve_reads, "read_scores_bulk", read)
     cves = [f"CVE-{n}" for n in range(cve.BULK_CVES * 2)]
     with cve.read_deadline(time.monotonic() + 0.2):
         found, how, late = await cve.scores_bulk(None, uuid.uuid4(), cves)  # type: ignore[arg-type]

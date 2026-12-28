@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_cve_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
@@ -281,7 +282,7 @@ async def test_a_25_row_batch_reads_its_missing_cves_together_under_5_seconds(mo
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
     monkeypatch.setattr(capabilities, "attach_probe", lambda headers, _base: headers)
-    monkeypatch.setattr(ctem_cve_software, "read_cve_software", _software)
+    monkeypatch.setattr(cve_reads, "read_cve_software", _software)
     monkeypatch.setattr(store, "scenario_reader", lambda _row, _fallback: "reader")
     monkeypatch.setattr(store, "facts_of", lambda row: _facts(row.n))
     monkeypatch.setattr(gate, "matched_cve_ids", lambda facts: [facts.subject_ref])

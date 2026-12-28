@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_cve_software as cve
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
@@ -63,7 +64,7 @@ async def test_the_bulk_prefetch_reports_what_it_asked_and_what_answered(monkeyp
     from app.services import ctem_metrics_collector
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
-    monkeypatch.setattr(cve, "read_cves_bulk", _bulk)
+    monkeypatch.setattr(cve_reads, "read_cves_bulk", _bulk)
     monkeypatch.setattr("app.integrations.providers.opencti.capabilities.attach_probe", lambda h, _u: h)
     monkeypatch.setattr(store, "facts_of", lambda row: _facts(row.n))
     monkeypatch.setattr(store, "scenario_reader", lambda _row, _fallback: "reader")
@@ -98,7 +99,7 @@ async def test_a_window_spent_by_the_credential_lookup_reads_nothing(monkeypatch
     from app.services import ctem_metrics_collector
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
-    monkeypatch.setattr(cve, "read_cves_bulk", _bulk)
+    monkeypatch.setattr(cve_reads, "read_cves_bulk", _bulk)
     stats: dict[str, float] = {}
     with cve.read_deadline(time.monotonic() + 0.05):
         answer, how = await cve.cves_bulk(None, "reader", ["CVE-2026-0001"], stats=stats)  # type: ignore[arg-type]

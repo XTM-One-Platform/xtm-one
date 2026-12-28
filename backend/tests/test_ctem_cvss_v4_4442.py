@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.integrations.providers.github import dependabot_gone as gone
+from app.integrations.providers.opencti import vulnerability_reads
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
@@ -152,10 +153,10 @@ def test_a_legacy_advisory_score_takes_its_version_from_the_vector() -> None:
 
 def test_the_opencti_read_queries_select_the_v4_score() -> None:
     for query in (
-        source._OCTI_STACK_VULNS,
-        source._OCTI_CASE_VULNS,
-        source._OCTI_VULNS_BY_ID,
-        source._OCTI_VULNS_BY_NAME,
+        vulnerability_reads._OCTI_STACK_VULNS,
+        vulnerability_reads._OCTI_CASE_VULNS,
+        vulnerability_reads._OCTI_VULNS_BY_ID,
+        vulnerability_reads._OCTI_VULNS_BY_NAME,
     ):
         assert "x_opencti_cvss_v4_base_score" in query
 
