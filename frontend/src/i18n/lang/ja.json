@@ -16382,7 +16382,7 @@
   "The first part of the Purview address, for example mycompany for mycompany.purview.azure.com. Empty: the Data Map and data catalog tools are not available.": "Purview のアドレスの先頭部分 (例: mycompany.purview.azure.com の mycompany)。空の場合: Data Map とデータカタログのツールは使えません。",
   "Whether the agents post as a person or as a page.": "エージェントが個人として投稿するか、ページとして投稿するか。",
   "Personal account posts as the user who connects {provider}. Page posts as a page or organisation that user manages.": "個人アカウントは {provider} を接続したユーザーとして投稿します。ページはそのユーザーが管理するページまたは組織として投稿します。",
-  "How long audit log entries are kept, in days. For example, 365 keeps one year. Each user's last sign-in is kept past this window, so the Users page last login and the Security Audit dormant-account check keep their 30 days. Empty goes back to 90 days.": "監査ログのエントリを保持する日数です。たとえば365は1年間保持します。各ユーザーの最後のサインインはこの期間を過ぎても保持されるため、ユーザーページの最終ログインとセキュリティ監査の休眠アカウントチェックは30日分を維持します。空欄の場合は90日に戻ります。",
+  "How long audit log entries and webhook calls are kept, in days. For example, 365 keeps one year. Each user's last sign-in is kept past this window, so the Users page last login and the Security Audit dormant-account check keep their 30 days. Empty goes back to 90 days.": "監査ログのエントリと Webhook 呼び出しを保持する日数です。たとえば365は1年間保持します。各ユーザーの最後のサインインはこの期間を過ぎても保持されるため、ユーザーページの最終ログインとセキュリティ監査の休眠アカウントチェックは30日分を維持します。空欄の場合は90日に戻ります。",
   "Enter a number of days from {min} to {max}.": "{min}〜{max}の日数を入力してください。",
   "Entry port: a handover from outside the fleet arrives at its orchestrator": "エントリーポート: フリート外からのハンドオーバーがオーケストレーターに届く地点",
   "Model usage": "モデルの使用状況",
@@ -16540,7 +16540,7 @@
   "The address of the Langfuse server. Empty uses {host}.": "Langfuseサーバーのアドレスです。空欄の場合は{host}を使用します。",
   "The Langfuse server the traces are sent to, with its scheme. For example, https://langfuse.example.com for a server you host.": "トレースの送信先のLangfuseサーバー（スキームを含む）です。たとえば、自社でホストするサーバーならhttps://langfuse.example.comです。",
   "What the platform stores of each run, and for how long.": "各実行についてプラットフォームが保存する内容と保存期間です。",
-  "How long the record of user and administrator actions is kept.": "ユーザーと管理者の操作記録を保持する期間です。",
+  "How long the record of user and administrator actions and of webhook calls is kept.": "ユーザーと管理者の操作、および Webhook 呼び出しの記録を保持する期間です。",
   "Sends each model call to a Langfuse server, in addition to the local traces.": "ローカルのトレースに加えて、各モデル呼び出しをLangfuseサーバーに送信します。",
   "On: each trace also keeps the prompts, answers, tool arguments and tool results, which the Traces pages show to debug a run. Off: a failed run is harder to debug. The Langfuse export is not affected.": "オン：各トレースにプロンプト、回答、ツールの引数と結果も保存され、トレースページで実行のデバッグに使えます。オフ：失敗した実行のデバッグが難しくなります。Langfuseエクスポートには影響しません。",
   "The public key of the Langfuse project that receives the traces, in that project's API keys settings. It starts with pk-lf-. Empty keeps the key already stored. Only the Langfuse export reads it.": "トレースを受け取るLangfuseプロジェクトの公開キーです。そのプロジェクトのAPIキー設定で確認できます。pk-lf-で始まります。空欄の場合は保存済みのキーを維持します。Langfuseエクスポートだけが読み取ります。",
@@ -25705,9 +25705,6 @@
   "The findings of this source never close by themselves: it has no closed state to read.": "このソースの検出事項は自動では閉じません。読み取れる終了状態がありません。",
   "{source} deleted the finding: nothing proves it fixed": "{source} が検出事項を削除しました: 修正は証明されていません",
   "{source} ignored the finding: nothing proves it fixed": "{source} が検出事項を無視しました: 修正は証明されていません",
-  "Deleted integration": "削除された連携",
-  "Field to fill in:": "入力するフィールド:",
-  "Path to block:": "ブロックするパス:",
   "not listed": "件は一覧にありません",
   "Why some calls are not listed": "一部の呼び出しが一覧にない理由",
   "Counted without a row of their own (at most {max} rows of each kind per hour): {count}.": "個別の行がなく集計のみ (種類ごとに1時間あたり最大 {max} 行): {count}",
@@ -25772,5 +25769,8 @@
   "Not verified": "未検証",
   "Sender": "送信元",
   "Received twice": "重複受信",
-  "Passed on": "引き渡し済み"
+  "Passed on": "引き渡し済み",
+  "Deleted integration": "削除された連携",
+  "Field to fill in:": "入力するフィールド:",
+  "Path to block:": "ブロックするパス:"
 }
