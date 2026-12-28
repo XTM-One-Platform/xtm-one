@@ -1823,16 +1823,13 @@ def _identity_values(item: dict[str, Any]) -> set[str]:
     return values
 
 
-def _call_values(arguments: dict[str, Any], skip: str) -> set[str]:
-    """The string values (and string list elements) of a call's arguments other than *skip*."""
-    values: set[str] = set()
-    for arg, value in arguments.items():
-        if arg == skip:
-            continue
-        for one in value if isinstance(value, list) else [value]:
-            if isinstance(one, str) and one:
-                values.add(one)
-    return values
+def _call_values(arguments: dict[str, Any], skip: str) -> dict[str, str]:
+    """The plain string arguments of a call other than *skip*: ``{argument: value}``.
+
+    A list is left out: it says what the written object contains or links to
+    (the members of a container), a single value says which item is written.
+    """
+    return {arg: value for arg, value in arguments.items() if arg != skip and isinstance(value, str) and value}
 
 
 def _resembles(typed: str, stored: str) -> bool:
@@ -1844,6 +1841,21 @@ def _resembles(typed: str, stored: str) -> bool:
     if matcher.real_quick_ratio() < _COLLECTED_RESEMBLANCE or matcher.quick_ratio() < _COLLECTED_RESEMBLANCE:
         return False
     return matcher.ratio() >= _COLLECTED_RESEMBLANCE
+
+
+def _target_match(
+    typed: str, others: dict[str, str], candidates: list[tuple[str, dict[str, Any], str]], segment: str
+) -> str | None:
+    """Why a typed text targets one of the *candidates* (the argument that names it, or the resemblance), or None."""
+    for path, item, stored in candidates:
+        item_path = path[: -len(segment)]
+        identity = _identity_values(item)
+        for arg, value in others.items():
+            if value in identity or (value.startswith("$collected") and value.startswith(item_path)):
+                return f"argument '{arg}' ({value[:80]!r}) names the collected item {item_path}"
+        if _resembles(typed, stored):
+            return f"the text resembles {path}"
+    return None
 
 
 def _guarded_fields(argument: str, arguments: dict[str, Any]) -> str | None:
@@ -1863,12 +1875,13 @@ def collected_literal_check(
     Returns ``(bound, error)``: ``bound`` maps an argument whose literal is
     byte-identical to one item's field to ``(path, value)`` (the caller binds
     it and reports it); ``error`` is the refusal for a long literal on
-    a collected field that targets an item: the call names the item (an
-    identifying value of the item, e.g. its ``source_indicator_ids`` or its
-    name, appears in another argument) or the literal resembles the item's
-    field. A literal on a field that merely shares a name with an item field
-    (a container description written by the agent) passes. The refusal names
-    the candidate paths, the bulk tool and the opt-out.
+    a collected field that targets an item: the call names the item (another
+    plain string argument, e.g. ``id`` or ``name``, holds an identifying value
+    of the item or a path into it) or the literal resembles the item's field.
+    The elements of a list argument name nothing: a literal on a field that
+    merely shares a name with an item field (a container description written
+    by the agent) passes, whatever the container's ``object_ids``. The refusal
+    says what matched, the candidate paths, the bulk tool and the opt-out.
     """
     bound: dict[str, tuple[str, Any]] = {}
     if not arguments or not session_vars or "$collected" not in session_vars:
@@ -1895,14 +1908,8 @@ def collected_literal_check(
         if same is not None:
             bound[arg] = (same, typed)
             continue
-        others = _call_values(arguments, arg)
-        targeted = any(
-            (_identity_values(item) & others)
-            or any(value.startswith(path[: -len(segment)]) for value in others if value.startswith("$collected"))
-            or _resembles(typed, stored)
-            for path, item, stored in candidates
-        )
-        if not targeted:
+        matched = _target_match(typed, _call_values(arguments, arg), candidates, segment)
+        if matched is None:
             continue
         listed = "\n".join(
             f"  {path}" + (f" ({ident})" if (ident := _item_identity(item)) else "")
@@ -1914,7 +1921,8 @@ def collected_literal_check(
         return bound, (
             f"Argument '{arg}' carries the collected field '{field}' as typed text: in a run "
             f"holding $collected that field is passed by reference only, never typed. The tool "
-            f"was NOT executed. Pass the path of the item as the value of '{arg}' (the platform "
+            f"was NOT executed. What matched: {matched}. "
+            f"Pass the path of the item as the value of '{arg}' (the platform "
             f"writes the collected text verbatim), or write every item at once with the bulk "
             f"tool (e.g. create_opencti_indicators_from_collected, mode create or update). "
             f"Text of your own (a summary) is accepted when the call names no collected item "
