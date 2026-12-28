@@ -226,6 +226,7 @@ async def _persist_generated_file(
     image_meta: dict | None = None,
     match_filename: bool = False,
     description: str | None = None,
+    stored_by_agent_id: uuid.UUID | None = None,
 ) -> object:
     """Persist an agent-generated file artifact to S3 + the DB.
 
@@ -278,12 +279,15 @@ async def _persist_generated_file(
     reused byte-identical row that was stored without it. *description* is
     what the file shows, for a reader who cannot see it (the column
     ``annotate_file`` writes, read back as the file's notes): stored the same
-    way, a reused row's own description kept.
+    way, a reused row's own description kept. *stored_by_agent_id* names the
+    agent for a write made after its call ended (a machine returning a result);
+    without it the row records the agent whose tool is running, if any.
     """
     del db  # persistence uses an independent short-lived session
 
     from app.models.file_attachment import FileAttachment
     from app.services.file_storage import file_storage, guess_content_type
+    from app.tools.base import note_ingest_stored, storing_agent_id
 
     conv_uuid = safe_uuid(conversation_id)
     run_uuid = safe_uuid(assignment_run_id)
@@ -342,6 +346,7 @@ async def _persist_generated_file(
         user_id=user_uuid,
         conversation_id=conv_uuid,
         assignment_run_id=run_uuid,
+        stored_by_agent_id=stored_by_agent_id or storing_agent_id(),
         filename=filename,
         content_type=effective_content_type,
         size=len(raw_bytes),
@@ -356,8 +361,6 @@ async def _persist_generated_file(
         await own_db.commit()
     # A ``to_workspace_path`` call deletes the rows it stored once the bytes
     # are in the workspace (#3168): a reused row above is never named here.
-    from app.tools.base import note_ingest_stored
-
     note_ingest_stored(file_att.id)
     return file_att
 

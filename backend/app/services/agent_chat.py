@@ -148,6 +148,7 @@ from app.tools.base import (
     ToolResult,
     finalizing_after,
     inlined_user_message_file_ids,
+    storing_files_as,
 )
 from app.tools.effects import Effects
 
@@ -682,7 +683,7 @@ async def _load_pipeline_tool_standalone(
     if loaded is None:
         return None
     definitions, executor = loaded
-    return definitions, InterceptedExecutor(definitions, executor)
+    return definitions, InterceptedExecutor(definitions, executor, agent_id=agent.id)
 
 
 async def _load_pipeline_tool_unbound(
@@ -4889,7 +4890,7 @@ async def run_agent_chat(
             )
 
         # Build tool executor
-        composite = CompositeToolExecutor()
+        composite = CompositeToolExecutor(agent_id=agent.id)
         if read_record is not None:
             read_record.watch(composite)
             if agent.prepare_tool_ref or agent.finalize_tool_ref:
@@ -5888,7 +5889,11 @@ async def run_agent_chat(
                 READ_ONLY_CONTEXT_KEY,
                 read_only_integration_ids,
             )
-            from app.services.integration_tools import ATTACK_SOURCES_CONTEXT_KEY, PLATFORM_NAMES_CONTEXT_KEY
+            from app.services.integration_tools import (
+                ATTACK_SOURCES_CONTEXT_KEY,
+                FILE_RUN_CONTEXT_KEY,
+                PLATFORM_NAMES_CONTEXT_KEY,
+            )
 
             if conversation_id is None and not _evaluation_chain:
                 _turn_partner_tasks = TurnPartnerTasks(consult_partner_tasks, run_id=parent_run_id)
@@ -5901,6 +5906,7 @@ async def run_agent_chat(
                 "agent_id": str(agent.id),
                 "user_id": user_id,
                 "conversation_id": conversation_id,
+                FILE_RUN_CONTEXT_KEY: parent_run_id,
                 "binding_origin_map": binding_origin_map,
                 "scope_headers": scope_headers,
                 # The run's enforced Scope(s) is a hard boundary on the
@@ -7773,19 +7779,21 @@ async def run_agent_chat(
                     and str(event.get("content") or "").strip()
                 ):
                     try:
-                        event = {
-                            **event,
-                            "content": await finalize_segment_content(
-                                str(event.get("content") or ""),
-                                code_images=code_images,
-                                charts=turn_charts,
-                                resolve_base_urls=_resolve_seg_base_urls,
-                                db=db,
-                                user_id=user_id,
-                                conversation_id=conversation_id,
-                                assignment_run_id=parent_run_id,
-                            ),
-                        }
+                        # The figures it stores are the agent's, though no call runs.
+                        with storing_files_as(agent.id):
+                            event = {
+                                **event,
+                                "content": await finalize_segment_content(
+                                    str(event.get("content") or ""),
+                                    code_images=code_images,
+                                    charts=turn_charts,
+                                    resolve_base_urls=_resolve_seg_base_urls,
+                                    db=db,
+                                    user_id=user_id,
+                                    conversation_id=conversation_id,
+                                    assignment_run_id=parent_run_id,
+                                ),
+                            }
                     except Exception:
                         # Deliver the raw report rather than dropping a
                         # segment the user already read on screen.
@@ -9472,14 +9480,15 @@ async def run_agent_chat(
 
                 # The call also stores the figures: made for a JSON answer too,
                 # which keeps its own text.
-                _with_figures = await inject_code_images(
-                    result,
-                    code_images,
-                    db=db,
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    assignment_run_id=parent_run_id,
-                )
+                with storing_files_as(agent.id):
+                    _with_figures = await inject_code_images(
+                        result,
+                        code_images,
+                        db=db,
+                        user_id=user_id,
+                        conversation_id=conversation_id,
+                        assignment_run_id=parent_run_id,
+                    )
                 if not _json_answer:
                     result = _with_figures
 

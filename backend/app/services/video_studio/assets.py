@@ -41,6 +41,7 @@ from app.core.database import async_session
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.file_attachment import FileAttachment
 from app.services.file_storage import file_storage, guess_content_type
+from app.tools.base import storing_agent_id
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +160,7 @@ async def _record(
         sha256=sha256,
         source=source,
         description=description,
+        stored_by_agent_id=storing_agent_id(),
     )
     async with async_session() as db:
         db.add(row)
