@@ -789,7 +789,7 @@ export function ObservabilitySection() {
               <SettingsField
                 id="observability-audit-log-retention-days"
                 label={t_i18n("Audit log retention (days)")}
-                helper={t_i18n("Audit log entries older than this are deleted automatically, every hour. Allowed range: {min} to {max}.", {
+                helper={t_i18n("Audit log entries and webhook calls older than this are deleted automatically, every hour. Allowed range: {min} to {max}.", {
                   min: MIN_AUDIT_LOG_RETENTION_DAYS,
                   max: MAX_AUDIT_LOG_RETENTION_DAYS,
                 })}

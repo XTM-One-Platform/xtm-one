@@ -1324,12 +1324,11 @@ class Settings(BaseSettings):
     # ``Idempotency-Key``. Clamped to ``>= 1`` at use time.
     webhook_dedup_ttl_seconds: int = 300
     # The record of inbound webhook calls (Audit logs > Webhook calls,
-    # ``services/webhook_deliveries.py``), kept in Redis: how many days, 1 to 30,
-    # and how many records of each kind (refused, accepted unverified, runs
-    # started, other), 100 to 100,000. Each record holds the sender's address.
-    # Every call is also counted per hour, past the cap too.
-    webhook_calls_retention_days: int = 7
-    webhook_calls_max_records: int = 10_000
+    # ``services/webhook_call_store.py``) follows the audit log retention. This
+    # ceiling only bounds a flood: how many calls of each kind (refused, accepted
+    # unverified, runs started, other) get a row of their own in one hour, 100 to
+    # 100,000. Every call is counted per hour, past it too.
+    webhook_calls_max_rows_per_hour: int = 10_000
 
     # An OLE2 container with no dedicated extractor (a legacy Word ``.doc``,
     # an Outlook ``.msg``, an ``.xls`` xlrd cannot parse) is decoded as text:

@@ -19,7 +19,7 @@ from app.channels import discord, google_chat, teams, telegram, whatsapp
 from app.core.config import settings
 from app.core.redis import redis_client
 from app.models.ctem_signal_source import CtemSignalSource
-from app.services import ctem_signal_inbox, webhook_deliveries
+from app.services import ctem_signal_inbox, webhook_call_store, webhook_deliveries
 from app.services.graph_notification_auth import GRAPH_SUBSCRIPTION_KEY_PREFIX
 from app.services.webhook_call_views import checked_filter
 from tests.inbound_webhook_world import OTHER, SECRET, World, _github, _issue, _listener, _post, _world
@@ -35,7 +35,7 @@ def _default_options(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _recorded(world: World) -> list[tuple[str, str, str, list[str]]]:
-    calls = await webhook_deliveries.read_calls(checked_filter(addresses=[world.address]), limit=200)
+    calls = await webhook_call_store.read_calls(checked_filter(addresses=[world.address]), limit=200)
     return [(row["route"], row["verdict"], row["outcome"], row["proofs"]) for row in calls.rows]
 
 

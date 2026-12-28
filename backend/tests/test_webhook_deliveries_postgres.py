@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import integration_notifications, webhook_calls, webhooks
@@ -34,7 +34,7 @@ from app.models.ctem_signal_source import CtemSignalSource
 from app.models.flow_run import FlowRun
 from app.models.integration import Integration
 from app.models.user import User
-from app.services import assignment_engine, ctem_signal_inbox, slack_events, webhook_deliveries
+from app.services import assignment_engine, ctem_signal_inbox, slack_events, webhook_call_store
 from app.services.webhook_call_views import checked_filter
 from tests.agentic_gate_stub import stub_agentic_gate
 from tests.inbound_webhook_world import (
@@ -66,11 +66,11 @@ def _really_trigger(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(webhooks, "trigger_or_queue_assignment", assignment_engine.trigger_or_queue_assignment)
 
 
-async def _calls(world: World, **wanted: Any) -> webhook_deliveries.Calls:
-    return await webhook_deliveries.read_calls(checked_filter(addresses=[world.address], **wanted), limit=200)
+async def _calls(world: World, **wanted: Any) -> webhook_call_store.Calls:
+    return await webhook_call_store.read_calls(checked_filter(addresses=[world.address], **wanted), limit=200)
 
 
-def _facts(calls: webhook_deliveries.Calls) -> list[tuple[str, str, int]]:
+def _facts(calls: webhook_call_store.Calls) -> list[tuple[str, str, int]]:
     """``(verdict, outcome, count)`` of each row, whatever their order."""
     return sorted((row["verdict"], row["outcome"], row["count"]) for row in calls.rows)
 
@@ -113,7 +113,7 @@ async def test_each_route_records_a_verified_a_refused_and_an_unmatched_call(mon
                 run = await db.get(AssignmentRun, uuid.UUID(started["runs"][0]))
             assert run is not None
             assert (run.trigger_context or {})["webhook_call_id"] == started["id"]
-            by_run = await webhook_deliveries.read_calls(checked_filter(run_id=started["runs"][0]))
+            by_run = await webhook_call_store.read_calls(checked_filter(run_id=started["runs"][0]))
             assert [row["id"] for row in by_run.rows] == [started["id"]]
 
 
@@ -400,25 +400,23 @@ async def test_no_secret_header_or_body_reaches_the_record_the_answers_or_the_lo
 
         calls = await _calls(world)
         assert next(row for row in calls.rows if row["runs"])["proofs"] == ["token"]
-        redis = await webhook_deliveries_redis()
-        stored = [
-            repr(await redis.xrange(name)) if "records" in name else repr(await redis.hgetall(name))
-            for name in [n async for n in redis.scan_iter(match="webhook_calls:*") if ":lost:" not in str(n)]
-        ]
+        async with world.sessions() as db:
+            stored = [
+                str((await db.execute(text(query))).scalar_one())
+                for query in (
+                    "SELECT json_agg(t)::text FROM webhook_calls t",
+                    "SELECT json_agg(t)::text FROM webhook_call_counts t",
+                )
+            ]
+        assert world.address in stored[0]
         async with async_session() as db:
             answer = await _tool(db, admin, address=[world.address])
-        for text in (*stored, json.dumps(answer), repr(calls)):
+        for kept in (*stored, json.dumps(answer), repr(calls)):
             for secret in (SECRET, OTHER, body_marker, header_marker):
-                assert secret not in text
+                assert secret not in kept
         ours = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("app."))
         for secret in (SECRET, OTHER, body_marker, header_marker):
             assert secret not in ours
-
-
-async def webhook_deliveries_redis() -> Any:
-    from app.core.redis import redis_client
-
-    return await redis_client()
 
 
 async def _tool(db: AsyncSession, user: User, **args: Any) -> dict[str, Any]:

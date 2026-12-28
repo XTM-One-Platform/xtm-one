@@ -26,7 +26,7 @@ from app.models.assignment import Assignment
 from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
 from app.models.user import User
-from app.services import slack_events
+from app.services import slack_events, webhook_deliveries
 from app.services.assignment_engine import QueuedTriggerResult
 from app.services.slack_notification_auth import invalidate_slack_signing_secrets
 from tests.agentic_gate_stub import stub_agentic_gate
@@ -87,6 +87,8 @@ async def _world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
     invalidate_slack_signing_secrets()
     # The shared client's connections belong to the event loop of the test before: dropped, not closed on it.
     (await redis_client()).connection_pool.reset()  # type: ignore[no-untyped-call]
+    # Calls another test left in the queue are not of this database.
+    webhook_deliveries._pending.clear()
     application = FastAPI()
     application.include_router(webhooks.router, prefix="/api/hooks")
     application.include_router(integration_notifications.notification_router, prefix="/api/v1/integrations")
@@ -98,6 +100,7 @@ async def _world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
         transport = httpx.ASGITransport(app=application, client=(address, 4242))
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             yield World(client, scratch.sessions, started, address)
+        await webhook_deliveries.flush()
     webhooks._invalidate_provider_routing_cache()
     invalidate_slack_signing_secrets()
     await (await redis_client()).connection_pool.disconnect(inuse_connections=True)

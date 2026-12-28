@@ -72,8 +72,8 @@ const DATA: WebhookCallsResponse = {
   since: "2026-12-21T01:00:00+00:00",
   until: "2026-12-28T01:00:00+00:00",
   counts_since: "2026-12-21T01:00:00+00:00",
-  retention_days: 7,
-  max_records: 10000,
+  retention_days: 90,
+  max_rows_per_hour: 10000,
   calls: [CALL, REFUSED],
   total: 2,
   verdicts: { verified: 1, unverified: 0, refused: 1, url_check: 0 },
@@ -154,10 +154,10 @@ describe("the webhook calls of the audit logs", () => {
     expect(detail).not.toHaveTextContent("not_authenticated");
   });
 
-  it("says that the call of a run is no longer kept, unless another filter may hide it", () => {
+  it("says that the call of a run is not listed, unless another filter may hide it", () => {
     useWebhookCalls.mockReturnValue({ data: { ...DATA, calls: [], total: 0 }, isLoading: false, isError: false, refetch: vi.fn() });
     draw("/logs/webhook-calls?run=r1");
-    expect(screen.getByText(/no longer kept\. Calls are deleted after 7 days/)).toBeInTheDocument();
+    expect(screen.getByText(/not listed\. Calls are deleted after 90 days, and past 10,000 calls/)).toBeInTheDocument();
     cleanup();
     draw("/logs/webhook-calls?run=r1&verdict=refused");
     expect(screen.getByText("No webhook call matches your filters.")).toBeInTheDocument();

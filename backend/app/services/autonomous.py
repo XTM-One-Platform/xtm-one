@@ -3606,9 +3606,16 @@ async def _run_trace_storage_maintenance(db: AsyncSession) -> None:
         except Exception as e:
             logger.error("Audit log retention purge error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
-        from app.services import webhook_deliveries
+        # The webhook calls follow the audit log's setting, and fail apart from it.
+        try:
+            from app.api.v1.platform_settings_helpers import get_platform_settings
+            from app.services.audit_retention import purge_expired_webhook_calls
 
-        await webhook_deliveries.purge()
+            ps = await get_platform_settings(db)
+            await purge_expired_webhook_calls(db, getattr(ps, "audit_log_retention_days", None))
+        except Exception as e:
+            logger.error("Webhook call retention purge error: %s", format_exception_message(e), exc_info=True)
+            await db.rollback()
 
 
 async def _run_scheduled_evaluations(db: AsyncSession, *, ai_on: bool) -> int:

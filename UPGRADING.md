@@ -7,11 +7,11 @@ releases that need special attention.
 
 ## Inbound webhook calls are recorded
 
-**No migration. No action needed; every call accepted before is still accepted.** Audit logs > Webhook calls lists the calls received on the platform's webhook URLs, with the sender's IP address, for administrators only.
+**The migration `w7136whcalls1` runs by itself: it creates two empty tables, `webhook_calls` and `webhook_call_counts`. No action needed; every call accepted before is still accepted.** Audit logs > Webhook calls lists the calls received on the platform's webhook URLs, with the sender's IP address, for administrators only.
 
-- **Personal data**: a sender address can identify a person. Records are kept 7 days in Redis; set `WEBHOOK_CALLS_RETENTION_DAYS` (1 to 30) to match your data protection policy.
+- **Personal data**: a sender address can identify a person. The calls are kept as long as the audit log, 90 days by default: `Audit log retention (days)` in **Settings > Observability** (30 to 3650) applies to both. Set it to match your data protection policy.
 - **Behind a proxy**: the address is the caller's only when `TRUST_PROXY_HEADERS` is set for that proxy.
-- **Redis memory**: at most `WEBHOOK_CALLS_MAX_RECORDS` records (10,000 by default) of each of four kinds, plus hourly counts.
+- **Database size**: refused and unverified calls, and those that started a run, have a row each; other verified calls are counted per hour. In one hour, at most `WEBHOOK_CALLS_MAX_ROWS_PER_HOUR` calls (10,000 by default) of each of four kinds get a row; the rest is counted.
 
 ## MCP client self-registration is off by default: `MCP_DCR_ENABLED`
 

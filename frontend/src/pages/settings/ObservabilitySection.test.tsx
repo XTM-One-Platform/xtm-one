@@ -97,7 +97,7 @@ describe("ObservabilitySection audit log retention field", () => {
   it("labels each field at body size with its help line tied to the field", () => {
     openConfigure();
     for (const [name, help] of [
-      ["Audit log retention (days)", /Audit log entries older than this/],
+      ["Audit log retention (days)", /Audit log entries and webhook calls older than this/],
       ["Trace retention (days)", /Traces older than this are deleted automatically/],
     ] as const) {
       const input = screen.getByRole("spinbutton", { name });

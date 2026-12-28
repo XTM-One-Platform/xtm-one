@@ -55,7 +55,7 @@ export interface WebhookCallsResponse {
   until: string;
   counts_since: string;
   retention_days: number;
-  max_records: number;
+  max_rows_per_hour: number;
   calls: WebhookCall[];
   total: number;
   verdicts: Record<string, number>;

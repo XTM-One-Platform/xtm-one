@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services import webhook_call_views
 from app.services.content_safety import wrap_untrusted
 from app.services.platform_insights.scope import InsightRefusedError, InsightScope, as_list, parse_instant
-from app.services.webhook_deliveries import CallsUnavailableError
+from app.services.webhook_call_store import CallsUnavailableError
 
 MAX_LIMIT = 200
 DEFAULT_LIMIT = 50
@@ -78,7 +78,7 @@ async def query_webhook_calls(db: AsyncSession, scope: InsightScope, args: dict[
         result = await webhook_call_views.read(db, wanted, limit=limit, offset=offset, senders=MAX_SENDERS)
     except CallsUnavailableError:
         raise InsightRefusedError(
-            "Error: the webhook calls cannot be read right now (Redis does not answer). This is not an empty list."
+            "Error: the webhook calls cannot be read right now (the database does not answer). This is not an empty list."
         ) from None
     rows = result.pop("calls")
     result.pop("targets")
@@ -87,7 +87,7 @@ async def query_webhook_calls(db: AsyncSession, scope: InsightScope, args: dict[
         "calls that started nothing.",
     ]
     if result["left_out"]:
-        caveats.append(f"{result['left_out']} calls are counted but their own record is gone (max_records per kind).")
+        caveats.append(f"{result['left_out']} calls are counted without a row of their own (past max_rows_per_hour).")
     if result["not_attributed"]:
         caveats.append(
             f"{result['not_attributed']} calls could not be matched with the filters: too many distinct senders "

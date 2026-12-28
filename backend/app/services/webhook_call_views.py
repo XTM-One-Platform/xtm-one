@@ -13,7 +13,7 @@
 
 """The recorded webhook calls as an administrator reads them, on the page and through an agent.
 
-``webhook_deliveries`` keeps ids; this names them: the integration, assignment,
+``webhook_call_store`` keeps ids; this names them: the integration, assignment,
 flow or signal source each call was sent to. One reading for both surfaces, so
 they never disagree. The callers check that the reader is an administrator.
 """
@@ -28,13 +28,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import canonical_ip, safe_uuid
-from app.services import webhook_deliveries
-from app.services.webhook_deliveries import OUTCOMES, VERDICTS, CallFilter
+from app.services import webhook_call_store
+from app.services.webhook_call_store import CallFilter
+from app.services.webhook_deliveries import OUTCOMES, VERDICTS
 
 #: The most values one filter may name.
 MAX_FILTER_VALUES = 50
-#: The most targets a page offers as filter choices, the most called first.
-MAX_TARGET_CHOICES = 200
 
 
 class InvalidCallFilterError(ValueError):
@@ -156,18 +155,17 @@ async def read(
     descending: bool = True,
 ) -> dict[str, Any]:
     """The calls *wanted* keeps, named, with their counts. Raises ``CallsUnavailableError``."""
-    calls = await webhook_deliveries.read_calls(
+    calls = await webhook_call_store.read_calls(
         wanted, limit=limit, offset=offset, senders=senders, sort=sort, descending=descending
     )
-    targets = dict(list(calls.targets.items())[:MAX_TARGET_CHOICES])
-    names = await _target_names(db, {*targets, *(row["target"] for row in calls.rows)})
+    names = await _target_names(db, {*calls.targets, *(row["target"] for row in calls.rows)})
     links = await _run_links(db, (run_id for row in calls.rows for run_id in row["runs"]))
     return {
         "since": calls.since.isoformat(),
         "until": calls.until.isoformat(),
         "counts_since": calls.counts_since.isoformat(),
-        "retention_days": webhook_deliveries.retention_days(),
-        "max_records": webhook_deliveries.max_records(),
+        "retention_days": calls.retention_days,
+        "max_rows_per_hour": webhook_call_store.max_rows_per_hour(),
         "calls": [
             {
                 **row,
@@ -183,7 +181,7 @@ async def read(
         "providers": [
             {"provider": key, "name": provider_name(key), "count": count} for key, count in calls.providers.items()
         ],
-        "targets": [{"target": key, "name": names.get(key), "count": count} for key, count in targets.items()],
+        "targets": [{"target": key, "name": names.get(key), "count": count} for key, count in calls.targets.items()],
         "senders": calls.senders,
         "senders_total": calls.senders_total,
         "left_out": calls.left_out,

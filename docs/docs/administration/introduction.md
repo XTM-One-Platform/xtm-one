@@ -92,15 +92,15 @@ The `Webhook calls` tab lists every call received on a webhook URL of the platfo
 
 The outcome `Passed on` means the call went to a channel conversation or an inbox instead of starting a run.
 
-`Filters` narrows the list by verdict, outcome, provider, `Sent to` and time range; the search box matches a sender address. Select a call to open it, with links to the runs it started. A run started by a webhook has the reverse link, `Webhook call that started this run`: on the page of an assignment's run, and in the run history of a flow. Once that call is no longer kept, the link opens an empty list that says so. The `Webhook senders` tab groups the same calls by sender address; select an address to see its calls.
+`Filters` narrows the list by verdict, outcome, provider, `Sent to` and time range; the search box matches a sender address. Select a call to open it, with links to the runs it started. A run started by a webhook has the reverse link, `Webhook call that started this run`: on the page of an assignment's run, and in the run history of a flow. When that call has no row any more, the link opens an empty list that says why. The `Webhook senders` tab groups the same calls by sender address; select an address to see its calls.
 
-Refused and unverified calls are listed one by one, as are the calls that started a run. Verified calls that started nothing (no match, dropped by a filter, received twice) are counted per hour, on one row with their number. Up to 10,000 calls of each kind (refused, accepted without verification, that started a run, other) keep a row of their own. Past that the oldest rows leave first, still counted, and the page says how many are not listed. When more than 500 different senders and targets call in the same hour, the calls past that number are counted together, as `Other addresses` and `Several webhook URLs`.
+Refused and unverified calls are listed one by one, as are the calls that started a run. Verified calls that started nothing (no match, dropped by a filter, received twice) are counted per hour, on one row with their number. In one hour, up to 10,000 calls of each kind (refused, accepted without verification, that started a run, other) get a row of their own (`WEBHOOK_CALLS_MAX_ROWS_PER_HOUR`). The calls past that are still counted, and the page says how many are not listed. When more than 500 different senders and targets call in the same hour, the calls past that number are counted together, as `Other addresses` and `Several webhook URLs`.
 
 A record never holds the content of the call, its headers other than the user agent, a secret or the webhook URL. The sender address is read through the trusted proxy setting (`TRUST_PROXY_HEADERS`, see [Configuration](../deployment/configuration.md)): behind a proxy the platform does not trust, every call shows the address of the proxy.
 
 !!! warning "Personal data"
 
-    A sender address can identify a person. The calls are visible to administrators only, and are deleted after 7 days by default. Set `WEBHOOK_CALLS_RETENTION_DAYS` (1 to 30) to what your data protection policy allows.
+    A sender address can identify a person. The calls are visible to administrators only, and are kept as long as the audit log: `Audit log retention (days)` in [Settings > Observability](settings.md#observability), 90 days by default. The same hourly job deletes the older ones. Set it to what your data protection policy allows.
 
 Scripts read the calls with `GET /api/v1/audit-logs/webhook-calls` (administrators only), and an administrator's agent with the `query_webhook_calls` tool of [Platform insights](../usage/platform-insights.md).
 

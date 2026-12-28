@@ -24,7 +24,7 @@ from app.api.v1.audit_logs import _parse_iso_datetime, filter_values
 from app.core.database import get_db
 from app.models.user import User
 from app.services import webhook_call_views
-from app.services.webhook_deliveries import CallsUnavailableError
+from app.services.webhook_call_store import CallsUnavailableError
 
 router = APIRouter()
 
@@ -100,8 +100,9 @@ class WebhookCallsResponse(BaseModel):
     until: str
     #: The counts are per hour: they start with the hour ``since`` falls in.
     counts_since: str
+    #: The audit log retention, which the calls follow.
     retention_days: int
-    max_records: int
+    max_rows_per_hour: int
     calls: list[WebhookCall]
     total: int
     verdicts: dict[str, int]
@@ -110,7 +111,7 @@ class WebhookCallsResponse(BaseModel):
     targets: list[WebhookCallTarget]
     senders: list[WebhookCallSender]
     senders_total: int
-    #: Calls that had a record of their own and no longer do, past the cap.
+    #: Calls with no row of their own: past ``max_rows_per_hour`` of their kind.
     left_out: int
     not_attributed: int
     not_recorded: int

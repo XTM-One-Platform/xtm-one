@@ -71,8 +71,8 @@ export function WebhookCallGaps({ data, crowded = false }: { data: WebhookCallsR
           <span className="space-y-1">
             {data.left_out > 0 && (
               <span className="block">
-                {t_i18n("Counted, their own row removed (at most {max} rows of each kind are kept): {count}.", {
-                  max: exactCount(locale, data.max_records),
+                {t_i18n("Counted without a row of their own (at most {max} rows of each kind per hour): {count}.", {
+                  max: exactCount(locale, data.max_rows_per_hour),
                   count: exactCount(locale, data.left_out),
                 })}
               </span>
@@ -180,7 +180,7 @@ function WebhookCallDialog({ call, onClose }: { call: WebhookCall | null; onClos
 }
 
 export function WebhookCallList() {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, locale } = useFormatter();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selected, setSelected] = useState<WebhookCall | null>(null);
 
@@ -381,8 +381,8 @@ export function WebhookCallList() {
         noResultsLabel={
           onlyRun && data
             ? t_i18n(
-                "The call that started this run is no longer kept. Calls are deleted after {count, plural, one {# day} other {# days}}, or sooner when many arrive.",
-                { count: data.retention_days },
+                "The call that started this run is not listed. Calls are deleted after {count, plural, one {# day} other {# days}}, and past {max} calls of one kind in an hour the others are only counted.",
+                { count: data.retention_days, max: exactCount(locale, data.max_rows_per_hour) },
               )
             : t_i18n("No webhook call matches your filters.")
         }
