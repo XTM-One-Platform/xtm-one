@@ -179,6 +179,7 @@ if TYPE_CHECKING:
     from app.services.agentic_gate import AgenticVerdict
     from app.services.assignment_activation_check import ActivationCheckOutcome
     from app.services.builtin_tools import ResolvedSkill
+    from app.services.fleet_oversight import OversightTurn
     from app.services.quota import QuotaExceededError
 
 logger = logging.getLogger(__name__)
@@ -4212,6 +4213,19 @@ def _resolve_run_file_owner_id(run: AssignmentRun) -> str | None:
     return str(run.user_id) if run.user_id else None
 
 
+def _run_oversight(run: AssignmentRun, assignment: Assignment | None) -> OversightTurn | None:
+    """What lets the run clean up any agent when it acts for an administrator (#7124).
+
+    ``None`` for a run with no acting person, and for a company-managed run
+    whose person nobody chose: its owner only stands in.
+    """
+    from app.services.fleet_oversight import OversightTurn
+
+    if not run.user_id or (run.is_company_managed and not _run_person_chosen(run, assignment)):
+        return None
+    return OversightTurn(person_id=str(run.user_id), agent_id=str(run.agent_id), run_id=str(run.id))
+
+
 def _run_person_chosen(run: AssignmentRun, assignment: Assignment | None) -> bool:
     """Whether ``run.user_id`` was chosen: its triggering user or the run-as user (#2422).
 
@@ -7096,6 +7110,7 @@ async def execute_assignment_run(
                     getattr(await db.get(_CoordActingUser, effective_user_id), "is_admin", False)
                 )
 
+            _oversight = _run_oversight(run, assignment)
             # --- Work-item queue tools (built-in, opt-in) ---
             if "work_items" in agent_builtin_tool_ids:
                 from app.services.builtin_tools import (
@@ -7121,6 +7136,7 @@ async def execute_assignment_run(
                     # file owner above stays empty for a company-managed run.
                     run_person_id=str(run.user_id) if run.user_id else None,
                     run_person_chosen=_run_person_chosen(run, assignment),
+                    oversight=_oversight,
                 )
                 composite.add_tools(wi_defs, wi_exec)
                 # An administrator's decision delegation offers its answer tool (#2878).
@@ -7144,6 +7160,7 @@ async def execute_assignment_run(
                     agent_name=agent.name,
                     # An agent's run: its one-offs are silent unless they escalate.
                     caller_is_person=False,
+                    oversight=_oversight,
                 )
                 composite.add_tools(_sched_defs, _sched_exec)
 
@@ -7243,6 +7260,7 @@ async def execute_assignment_run(
                             caller_is_admin=_ua_acting_admin,
                             agent_name=agent.name,
                             run_id=str(run.id),
+                            oversight=_oversight,
                         )
                     )
 
@@ -9035,6 +9053,7 @@ async def execute_assignment_run(
                                 str(agent.id),
                                 str(effective_user_id),
                                 run_id=str(run.id),
+                                oversight=_oversight,
                             )
                             if effective_user_id
                             else None

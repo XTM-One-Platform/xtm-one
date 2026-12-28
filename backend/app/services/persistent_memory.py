@@ -1703,13 +1703,13 @@ def memory_content_restricted(agent: Any, user: Any) -> bool:
 def memory_full_visibility(agent: Any, user: Any) -> bool:
     """Whether *user* reads every pool of *agent*'s memory, other users' included.
 
-    The owner of the agent does, and an administrator on a company-managed
-    agent. Anyone else reads the agent-level pool and their own entries
-    (the runtime rule of :func:`search_agent_memories`).
+    The owner of the agent does, and an administrator on any agent, a private
+    one included (Sam, 28 Dec 2026, #7124): each administrator read of another
+    person's agent is audited (``memory_cleanup.audit_memory_read``). Anyone
+    else reads the agent-level pool and their own entries (the runtime rule of
+    :func:`search_agent_memories`).
     """
-    if agent.user_id == user.id:
-        return True
-    return bool(user.is_admin and agent.is_company_managed)
+    return bool(agent.user_id == user.id or user.is_admin)
 
 
 class MemoryCopyRefusedError(PermissionError):

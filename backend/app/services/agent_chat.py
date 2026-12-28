@@ -2219,6 +2219,11 @@ async def run_agent_chat(
     # the message to one of them) and appended to the message the agent reads
     # like the reference brief - never stored, never in the system prompt.
     agents_after: list | None = None,
+    # The surface lets the turn clean up any agent when *user_id* is an
+    # administrator (``fleet_oversight.OversightTurn``, #7124): the web chat and
+    # a scheduled one-off pass it. Never an embedded, channel, API or partner
+    # turn, nor a turn this one hands work to.
+    oversight_surface: bool = False,
 ) -> tuple[str, str | None]:
     """Run a chat message through the agent's full agentic context.
 
@@ -2344,6 +2349,15 @@ async def run_agent_chat(
     # no memory, and the evaluation's prompt guard and tool approval
     # settings.
     _evaluation_chain = evaluation_mode or evaluation_chain
+    from app.services.fleet_oversight import OversightTurn
+
+    _oversight = (
+        OversightTurn(
+            person_id=str(user_id), agent_id=str(agent.id), run_id=str(parent_run_id) if parent_run_id else None
+        )
+        if oversight_surface and not _evaluation_chain and not identity_from_platform and is_valid_uuid(user_id)
+        else None
+    )
     # Only a turn with no person of its own is judged as no one.
     _for_no_one = for_no_one and not is_valid_uuid(user_id)
     _hands_down_no_one = hands_down_no_one(agent, user_id, for_no_one=_for_no_one)
@@ -4973,6 +4987,7 @@ async def run_agent_chat(
                 # A turn under a run (a background task, a delegated turn) is
                 # an agent's: its one-offs are silent unless they escalate.
                 caller_is_person=parent_run_id is None,
+                oversight=_oversight,
             )
             composite.add_tools(_sched_defs, _sched_exec)
             # The organization profile (core, read-only): every agent ranks
@@ -5023,7 +5038,9 @@ async def run_agent_chat(
 
             if offers_user_admin(agent_builtin_tool_ids, acting_user_id=user_id, acting_is_admin=_caller_admin):
                 composite.add_tools(
-                    *build_user_admin_tools(user_id=user_id, caller_is_admin=_caller_admin, agent_name=agent.name)
+                    *build_user_admin_tools(
+                        user_id=user_id, caller_is_admin=_caller_admin, agent_name=agent.name, oversight=_oversight
+                    )
                 )
             # No CTEM tool of any kind for a person with no CTEM right (#2441): the
             # built-in CTEM agents' tools and the ctem group (#2443).
@@ -5428,6 +5445,7 @@ async def run_agent_chat(
                 # An administrator's turn reads past every creator narrowing (#2161).
                 acting_admin=bool(getattr(user_record, "is_admin", False)),
                 run_item_id=session_run_item_id,
+                oversight=_oversight,
             )
             composite.add_tools(wi_defs, wi_exec)
             if session_run_item_id:
@@ -8361,6 +8379,7 @@ async def run_agent_chat(
                             str(agent.id),
                             str(user_id),
                             conversation_id=str(conversation_id) if conversation_id else None,
+                            oversight=_oversight,
                         )
                     ),
                 )

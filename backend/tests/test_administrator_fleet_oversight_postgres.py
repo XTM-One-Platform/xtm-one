@@ -7,8 +7,9 @@
   access for agent tools keeps it out.
 * **Actions:** an administrator cancels, reassigns and deletes on those rows, each
   recorded in the audit log under their name.
-* **Unchanged:** a row of no fleet stays private to its owner, and a person who
-  is not an administrator reads nothing more.
+* **No fleet:** an administrator opens and changes any agent's item by id, audited
+  (#7124); it stays out of their lists, and its shared state stays private.
+* **Unchanged:** a person who is not an administrator reads nothing more.
 """
 
 from __future__ import annotations
@@ -213,14 +214,23 @@ async def test_an_administrator_acts_on_the_items_of_a_fleet_and_each_action_is_
         ]
 
 
-async def test_rows_of_no_fleet_stay_private_and_a_person_gains_nothing() -> None:
+async def test_an_administrator_deletes_the_item_of_an_agent_in_no_fleet_audited() -> None:
+    async with _world() as world:
+        read = await wi_api.get_work_item(world.loose_item, user=world.admin)
+        assert read["can_write"] is True
+        assert world.loose_item not in await _items(world.admin)
+        await wi_api.delete_work_item(world.loose_item, user=world.admin)
+        assert await _audited(world) == [("delete", world.admin.id, world.loose_item)]
+
+
+async def test_state_of_no_fleet_stays_private_and_a_person_gains_nothing() -> None:
     from fastapi import HTTPException
 
     async with _world() as world:
         await world.give_to_bob()
         for call in (
-            wi_api.get_work_item(world.loose_item, user=world.admin),
-            wi_api.delete_work_item(world.loose_item, user=world.admin),
+            wi_api.get_work_item(world.loose_item, user=world.bob),
+            wi_api.delete_work_item(world.loose_item, user=world.bob),
             state_api.get_shared_state(world.loose_state, user=world.admin),
             state_api.delete_shared_state(world.loose_state, user=world.admin),
             wi_api.get_work_item(world.fleet_item, user=world.bob),

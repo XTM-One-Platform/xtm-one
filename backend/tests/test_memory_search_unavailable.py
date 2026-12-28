@@ -114,6 +114,7 @@ async def test_the_endpoint_returns_the_text_matches_and_says_so(monkeypatch):
     results = await agent_memory.search_agent_memory(
         agent_id=AGENT_ID,
         response=response,
+        request=None,
         query="Samuel",
         user=SimpleNamespace(id=uuid.UUID(USER_ID), is_admin=False),
         db=_Db([(hit, False)]),

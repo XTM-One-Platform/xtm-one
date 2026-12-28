@@ -160,15 +160,11 @@ class TestMemoryScopeFilter:
         # SQLAlchemy implementation detail.
         assert "agent_memory_entries.user_id =" in str(clause)
 
-    def test_admin_on_group_shared_private_agent_is_scoped(self):
-        """Conservative choice: admin role does not grant access to other
-        users' personal memory on a private (group-shared) agent the admin
-        neither owns nor curates via company-managed status."""
+    def test_admin_on_another_persons_private_agent_gets_full_visibility(self):
+        """An administrator cleans up any agent's memory, audited (#7124)."""
         user = _fake_user(role="admin")
         agent = _fake_agent(owner_id=uuid.uuid4(), is_company_managed=False)
-        clause = agent_memory_api._memory_scope_filter(agent, user)
-        assert clause is not None
-        assert SCOPE_CLAUSE in str(clause)
+        assert agent_memory_api._memory_scope_filter(agent, user) is None
 
     def test_non_admin_on_company_managed_is_scoped(self):
         user = _fake_user()
@@ -192,7 +188,9 @@ class TestListEndpointScoping:
             ]
         )
         with patch.object(agent_memory_api, "get_user_agent", new=AsyncMock(return_value=agent)):
-            await agent_memory_api.list_agent_memories(str(agent.id), user=user, db=db, memory_type=None, limit=50)
+            await agent_memory_api.list_agent_memories(
+                str(agent.id), None, user=user, db=db, memory_type=None, limit=50
+            )
         return db
 
     async def test_group_member_queries_are_scoped(self):
