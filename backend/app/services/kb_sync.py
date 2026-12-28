@@ -42,8 +42,10 @@ import httpx
 from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.egress import EgressRoute, egress_client
+from app.core.egress import EgressRoute
+from app.core.pinned_transport import is_policy_refusal
 from app.core.security import decrypt_value
+from app.core.user_destinations import guarded_client
 from app.core.utils import format_exception_message
 from app.services.integration_credentials import oauth_credentials_usable_clause
 from app.services.integration_user_credentials import (
@@ -934,6 +936,10 @@ async def _fetch_with_retry(
             )
             return None, True, observed_transient
         except httpx.HTTPError as e:
+            if is_policy_refusal(e):
+                # An address the platform does not connect to: refused again on every retry.
+                logger.warning("%s: %s was not fetched: %s", log_label, url, format_exception_message(e))
+                return None, True, observed_transient
             # Connection reset / timeout / DNS — transient: retry, then give up
             # on this page WITHOUT counting it as permanent.
             observed_transient = True
@@ -1038,12 +1044,10 @@ async def sync_website(
         raise ValueError("Website source URL is empty")
     if not _URL_SCHEME_RE.match(url):
         url = "https://" + url
-    # NOTE: unlike the agent-driven web_fetch tool, this crawl intentionally
-    # does NOT go through web_fetch.validate_outbound_url — KB sync sources
-    # are manage-gated and may legitimately point at internal mirrors or
-    # airgapped hosts (see create_sync_source in api/v1/knowledge_bases.py).
-    # Prepending "https://" grants nothing a fully-qualified URL could not
-    # already reach on this path.
+    # A source may point at an internal mirror or an airgapped host (see
+    # create_sync_source in api/v1/knowledge_bases.py), so the crawl follows
+    # core/user_destinations.py on every connection, not the public-only rule
+    # of the agent-driven web_fetch tool.
 
     parsed_base = urlparse(url)
     if parsed_base.scheme not in ("http", "https"):
@@ -1120,7 +1124,7 @@ async def sync_website(
     # instead of tripping the limiter and aborting.
     request_delay = _WEBSITE_REQUEST_DELAY
 
-    async with egress_client(
+    async with guarded_client(
         follow_redirects=True,
         timeout=30,
         headers={"User-Agent": PLATFORM_USER_AGENT},
@@ -1344,7 +1348,8 @@ async def sync_website(
                 f"Website source returned no content and "
                 f"{WEBSITE_ALL_PERMANENT_FAILURES_MARKER} "
                 f"({total_permanent_failures} URL(s) hit 404/403/401, a "
-                "malformed URL, or a redirect loop) — the configured URL "
+                "malformed URL, a redirect loop, or an address the platform does "
+                "not connect to) — the configured URL "
                 "appears to be broken or gone. Update the source URL and "
                 "use Force Re-sync to retry."
             )

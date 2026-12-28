@@ -5,6 +5,15 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## MCP client self-registration is off by default: `MCP_DCR_ENABLED`
+
+**The migration `w7117dcroff1` runs by itself. Action needed only where MCP clients must register themselves.**
+
+- **What changes**: an MCP client can no longer register itself (`POST /mcp/oauth/register`) unless an administrator allows it. The endpoint answers 403, and the server metadata no longer advertises it. This applies to a new installation and to an upgraded one: the migration clears a stored `true` once. A stored `false` and the other security options are left as they are.
+- **What keeps working**: clients already registered sign in and refresh their access as before. Clients that sign in with a client metadata document (claude.ai, Claude Code, VS Code) and clients that use a personal API key are not affected.
+- **To allow it again**: turn on `MCP client self-registration` in **Settings > Access and security > Security options** after the upgrade; later upgrades keep that choice. A client that signs in with OAuth and has no client metadata document needs it, another XTM One connecting to this one for the first time included; an API key is the alternative.
+- **`MCP_DCR_ENABLED=true` in the environment** wins over the default and over the setting: such a deployment keeps registration on after the upgrade. Remove the variable to follow the new default. The Security audit warns while registration is on.
+
 ## The included agentic allowance: 3,000 a year, no daily or monthly ceiling
 
 **No migration. No action needed; a Filigran license already installed keeps its ceilings.**

@@ -82,6 +82,7 @@ from app.api.v1.helpers import (
     parse_uuid,
     require_admin_for_company_managed,
     resolve_owner_names,
+    share_grants_held,
     user_visible_filter,
     user_visible_query,
     wants_access_restriction,
@@ -753,8 +754,9 @@ async def update_knowledge_base(
     if body.describe_figures is not None:
         kb.describe_figures = body.describe_figures
 
+    grants_before = share_grants_held(kb)
     # Group sharing
-    await apply_group_share_fields(db, kb, body, partial=True)
+    await apply_group_share_fields(db, kb, body, partial=True, acting_user_id=user.id)
 
     # Toggle company-managed status (admin only)
     await handle_company_managed_toggle(
@@ -768,7 +770,7 @@ async def update_knowledge_base(
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, kb, body, partial=True)
+    await apply_user_share_fields(db, kb, body, partial=True, acting_user_id=user.id, grants_before=grants_before)
 
     # Owner transfer (admin only)
     await apply_owner_transfer(

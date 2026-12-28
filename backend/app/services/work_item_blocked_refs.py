@@ -1468,23 +1468,40 @@ async def _apply_to_item(item_id: uuid.UUID, event: PullRequestEvent, now: datet
 _MAX_DEQUEUE_DELIVERIES = 10
 
 
-def _removal_told(ref: dict[str, Any], event: PullRequestEvent, stamp: str) -> bool:
-    """Whether the merge queue removal *event* was already reported on *ref*. Pure.
+def record_removal(record: dict[str, Any], event: PullRequestEvent) -> bool:
+    """Record the merge queue removal *event* on *record*; whether it was not told yet.
 
-    A delivery is told by its id: two removals may be given the same time, and a
-    repeated delivery another one (#7031). Only a removal the polling fallback read
-    first, which has no id, is matched to its delivery by time. A removal read (or
-    delivered without an id) is told when the reference records one as late.
+    *record* is a reference or a payload's pull request, updated in place: the latest
+    removal told (``dequeued_at``), whether it was read rather than delivered
+    (``dequeued_read``) and the deliveries seen (``dequeued_deliveries``).
+
+    A delivery is known by its id: two removals may be given the same time, and a
+    repeated delivery another one (#7031). A removal the platform read first has no
+    id: its own delivery, coming late, is matched by time, or taken for it once when
+    that time could not be read (#7063); were it another removal, the next read tells
+    it by its time. A removal read (or delivered without an id) is told when the
+    record holds one as late.
     """
-    known = ref.get("dequeued_at")
-    if event.delivery_id:
-        if event.delivery_id in (ref.get("dequeued_deliveries") or []):
-            return True
-        return known == stamp and ref.get("dequeued_read") is True
-    if known == stamp:
-        return True
+    stamp = event.closed_at or event.conclusion or "removed"
+    known = record.get("dequeued_at")
     told, removed = _parse_stamp(known), _parse_stamp(stamp)
-    return told is not None and removed is not None and removed <= told
+    not_later = known == stamp or (told is not None and removed is not None and removed <= told)
+    if event.delivery_id is None:
+        if not_later:
+            return False
+        record["dequeued_read"] = True
+    else:
+        deliveries = list(record.get("dequeued_deliveries") or [])
+        if event.delivery_id in deliveries:
+            return False
+        record["dequeued_deliveries"] = [*deliveries, event.delivery_id][-_MAX_DEQUEUE_DELIVERIES:]
+        if record.get("dequeued_read") is True and not_later:
+            return False
+        if record.pop("dequeued_read", None) is True and not removal_time_read(event):
+            return False
+    if not not_later:
+        record["dequeued_at"] = stamp
+    return True
 
 
 def apply_dequeue_event(refs: list[dict[str, Any]], event: PullRequestEvent) -> tuple[list[dict[str, Any]], list[str]]:
@@ -1494,11 +1511,10 @@ def apply_dequeue_event(refs: list[dict[str, Any]], event: PullRequestEvent) -> 
     request the queue dropped (a pull request, or the merge stage of a
     deployment). The removal is recorded on the reference (``dequeued_at``, its
     delivery in ``dequeued_deliveries``), so a redelivery names nothing and another
-    removal of the same pull request does (:func:`_removal_told`).
+    removal of the same pull request does (:func:`record_removal`).
     """
     if event.kind != "dequeued":
         return refs, []
-    stamp = event.closed_at or event.conclusion or "removed"
     removed: list[str] = []
     out: list[dict[str, Any]] = []
     for ref in refs:
@@ -1511,15 +1527,8 @@ def apply_dequeue_event(refs: list[dict[str, Any]], event: PullRequestEvent) -> 
             and ref.get("repo") == event.repo
             and ref.get("number") in event.pr_numbers
             and not _satisfied(ref)
-            and not _removal_told(ref, event, stamp)
+            and record_removal(ref, event)
         ):
-            ref["dequeued_at"] = stamp
-            if event.delivery_id is None:
-                ref["dequeued_read"] = True
-            else:
-                ref.pop("dequeued_read", None)
-                told = [*(ref.get("dequeued_deliveries") or []), event.delivery_id]
-                ref["dequeued_deliveries"] = told[-_MAX_DEQUEUE_DELIVERIES:]
             removed.append(ref_label(ref))
         out.append(ref)
     return out, removed
@@ -1534,6 +1543,19 @@ def removal_after(removed_at: str | None, last_activity_at: datetime | None) -> 
         return True
     since = last_activity_at if last_activity_at.tzinfo else last_activity_at.replace(tzinfo=UTC)
     return when > since
+
+
+def removal_since_blocked(item: Any, removed_at: str | None) -> bool:
+    """Whether a removal stamped *removed_at* came while *item* was blocked. Pure; unreadable is ``False``.
+
+    An item blocked before ``blocked_at`` was recorded is compared with its last
+    activity, which is never earlier. The code host dates a removal to the second:
+    one in the second of the block counts.
+    """
+    since = getattr(item, "blocked_at", None) or getattr(item, "last_activity_at", None)
+    if since is not None:
+        since = since.replace(microsecond=0) - timedelta(microseconds=1)
+    return removal_after(removed_at, since)
 
 
 def dequeued_note(removed: list[str], event: PullRequestEvent, now: datetime, *, still_blocked: bool) -> str:
@@ -1580,6 +1602,10 @@ async def _apply_dequeue_to_item(
             return None
         refs, removed = apply_dequeue_event(list(item.blocked_on_refs), event)
         if not removed:
+            if refs != item.blocked_on_refs:
+                # The late delivery of a removal already told: known by its id from now on.
+                item.blocked_on_refs = refs
+                await db.commit()
             return None
         item.blocked_on_refs = refs
         still_blocked = bool(item.blocked_on)

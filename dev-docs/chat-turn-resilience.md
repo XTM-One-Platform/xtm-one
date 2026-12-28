@@ -411,11 +411,11 @@ On that cancellation, and only that one (`is_graceful_shutdown_cancellation`):
 A client disconnect, a Stop and a cancellation without uvicorn's drain message
 store nothing, as before. Not covered: a turn cut in its persistence phase
 (after the loop returned, before its answer committed); a process killed
-(`SIGKILL`, out of memory); the reply of a platform chat API turn, whose memory
-is recorded (it runs `run_agent_chat`) but whose stream stores no partial
-reply. Background turns (parent wakes, channel turns) store no reply: section 8
-ends them with the drain's message, so they close as interrupted and record
-their memory note.
+(`SIGKILL`, out of memory). A streaming platform chat API turn is queued for
+resume and stores no reply; one that cannot be queued stores the interrupted
+reply (`platform.store_cut_platform_reply`, #7111). Background turns (parent
+wakes, channel turns) store no reply: section 8 ends them with the drain's
+message, so they close as interrupted and record their memory note.
 
 ---
 
@@ -1030,7 +1030,7 @@ paths queue). Slack and Teams keep section 10's hand-on.
 | Entry | Cut caught in | Queued with | Resumed as |
 |---|---|---|---|
 | Parent wake (`parent_wake._run_parent_wake_turn`) | its outer `finally`, cancelled by the background-turn drain | `_queue_cut_wake`: the stored wake message, entry `wake` | `wake_from_platform=True`: the wake's secret markers restored as on its first run |
-| Platform API stream (`api/v1/platform.py`, channel `api`, `stream: true`) | the SSE generator's `CancelledError` when `is_graceful_shutdown_cancellation` (a client that leaves is not a cut) | `queue_cut_platform_turn`: the stored user message, entry `platform_api` | a person's message (markers defused); the platform's session restore reads the reply; dropped again (`forget_cut_platform_turn`) when the turn answered during the drain |
+| Platform API stream (`api/v1/platform.py`, channel `api`, `stream: true`) | the SSE generator's `CancelledError` when `is_graceful_shutdown_cancellation` (a client that leaves is not a cut: its turn runs on, or is stopped with a stored reply when the client has no other Stop, #7111) | `queue_cut_platform_turn`: the stored user message, entry `platform_api` | a person's message (markers defused); the platform's session restore reads the reply; dropped again (`forget_cut_platform_turn`) when the turn answered during the drain |
 | Agent account (e-mail, Teams, Slack as the person: `agent_accounts.pipeline._answer`) | `run_agent_chat`'s `CancelledError`, nothing posted yet | `_park_cut_turn`: parked due now in `agent_account:pending` | the scheduler's `state.overdue` sweep runs it like a message past its grace period, so a message the owner answered meanwhile is left (`owner_replied`, `_owner_replied_since`); never on the agent's own account (`ai_user`) without a grace period, where no person writes and the resumed turn always posts its reply (#10779) |
 
 The agent account counter is the channels' one

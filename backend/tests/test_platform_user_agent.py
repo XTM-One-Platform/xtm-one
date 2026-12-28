@@ -43,7 +43,8 @@ def _answer_with(monkeypatch: pytest.MonkeyPatch, handler) -> None:
     real = httpx.AsyncClient
 
     def _client(**kwargs):
-        return real(transport=httpx.MockTransport(handler), **kwargs)
+        # In place of the transports the code under test chose: its proxies are the environment's.
+        return real(**{**kwargs, "transport": httpx.MockTransport(handler), "mounts": {}})
 
     monkeypatch.setattr(httpx, "AsyncClient", _client)
 

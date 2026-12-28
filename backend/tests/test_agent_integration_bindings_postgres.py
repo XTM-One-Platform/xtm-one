@@ -426,18 +426,42 @@ async def test_the_owner_s_run_resolves_every_binding(session):
     assert withheld == []
 
 
-async def test_an_assignment_s_own_binding_is_not_judged_as_the_agent_s(session):
+@pytest.mark.parametrize("still_bound", [True, False])
+async def test_an_assignment_s_own_binding_of_a_withheld_integration_is_dropped_for_a_colleague(session, still_bound):
     from app.services.assignment_engine import resolve_run_integration_bindings
 
+    agent = _shared_agent()
+    if not still_bound:
+        agent.integration_bindings = {"jira": [str(_LENT)]}
+    assignment = _assignment({"github": [str(_PERSONAL)], "jira": [str(_LENT)]})
+
     bindings, origins, withheld = await resolve_run_integration_bindings(
-        session,
-        agent=_shared_agent(),
-        assignment=_assignment({"github": [str(_PERSONAL)]}),
-        effective_user_id=_COLLEAGUE,
+        session, agent=agent, assignment=assignment, effective_user_id=_COLLEAGUE
+    )
+    assert bindings == {"jira": str(_LENT)}
+    assert origins == {"jira": "assignment_binding_override"}
+    assert [entry["provider"] for entry in withheld] == ["github"]
+
+    # A scheduled run acts as the agent's owner: it keeps both.
+    bindings, _origins, withheld = await resolve_run_integration_bindings(
+        session, agent=agent, assignment=assignment, effective_user_id=_OWNER
+    )
+    assert bindings == {"github": str(_PERSONAL), "jira": str(_LENT)}
+    assert withheld == []
+
+
+async def test_an_assignment_keeps_an_integration_merely_unbound_from_the_agent(session):
+    from app.services.assignment_engine import resolve_run_integration_bindings
+
+    agent = _shared_agent()
+    agent.integration_bindings = {}
+    agent.integration_withholding = None
+
+    bindings, _origins, withheld = await resolve_run_integration_bindings(
+        session, agent=agent, assignment=_assignment({"jira": [str(_LENT)]}), effective_user_id=_COLLEAGUE
     )
 
-    assert bindings == {"github": str(_PERSONAL)}
-    assert origins == {"github": "assignment_binding_override"}
+    assert bindings == {"jira": str(_LENT)}
     assert withheld == []
 
 

@@ -602,23 +602,26 @@ def format_field_value(value: Any) -> str:
     return str(value)
 
 
-def _format_custom_fields(fields: dict[str, Any], names: dict[str, str] | None) -> list[str]:
+def _format_custom_fields(
+    fields: dict[str, Any], names: dict[str, str] | None, named: list[str] | None = None
+) -> list[str]:
     """Render every populated ``customfield_*`` value as ``Label: value`` lines.
 
     This is what makes custom fields (e.g. a "Github url" field) actually
     surface to the agent. ``names`` maps field IDs to human labels and is
     present when the issue was fetched with ``expand=names``; without it the
-    field ID is shown so the agent can still cross-reference it.
+    field ID is shown so the agent can still cross-reference it. An empty value
+    is skipped, unless the caller named the field: then it reads ``none``.
     """
     lines: list[str] = []
     for key, raw in fields.items():
         if not key.startswith("customfield_"):
             continue
-        if raw is None or raw == [] or raw == "":
-            continue
         rendered = truncate(format_field_value(raw))
-        if not rendered:
-            continue
+        if not rendered.strip():
+            if key not in (named or []):
+                continue
+            rendered = "none"
         label = (names or {}).get(key, key)
         lines.append(f"  {label}: {rendered}")
     return lines
@@ -637,27 +640,174 @@ def format_attachment(a: dict[str, Any]) -> str:
     return line
 
 
-def format_issue(issue: dict[str, Any], *, detail: bool = False) -> str:
+# Long text in a list of up to 50 issues; get_jira_issue reads it whole.
+_MAX_LIST_TEXT_CHARS = 300
+
+# Standard fields a list row lays out by itself, in the order it shows them.
+_LIST_HEAD_FIELDS = (("Type", "issuetype"), ("Status", "status"), ("Priority", "priority"))
+_LIST_OWNER_FIELDS = (("Assignee", "assignee"), ("Reporter", "reporter"))
+_LIST_FACT_FIELDS = (
+    ("Labels", "labels"),
+    ("Components", "components"),
+    ("Fix Versions", "fixVersions"),
+    ("Created", "created"),
+    ("Updated", "updated"),
+    ("Due", "duedate"),
+    ("Resolution", "resolution"),
+    ("Resolved", "resolutiondate"),
+    ("Parent", "parent"),
+    ("Description", "description"),
+)
+_LIST_FIELDS = frozenset(
+    {"summary"} | {field for _, field in (*_LIST_HEAD_FIELDS, *_LIST_OWNER_FIELDS, *_LIST_FACT_FIELDS)}
+)
+# Asked for as fields, answered beside them: at the top level of the issue.
+_TOP_LEVEL_FIELDS = frozenset({"id", "key", "issuekey"})
+
+
+def named_fields(requested: list[str] | None) -> list[str]:
+    """The field ids a caller named one by one, without wildcards and exclusions.
+
+    ``*all`` / ``*navigable`` name no field, and ``-comment`` takes one out, so
+    a field both named and excluded is not expected in the answer.
+    """
+    requested = requested or []
+    excluded = {field[1:] for field in requested if field.startswith("-")}
+    return [f for f in dict.fromkeys(requested) if not f.startswith(("*", "-")) and f not in excluded]
+
+
+def _parent_text(parent: dict[str, Any]) -> str:
+    return f"{parent.get('key', '?')} - {(parent.get('fields') or {}).get('summary', '?')}"
+
+
+def _link_text(link: dict[str, Any]) -> str:
+    kind = link.get("type") or {}
+    for side in ("outward", "inward"):
+        other = link.get(f"{side}Issue")
+        if other:
+            return f"{kind.get(side) or kind.get('name') or 'linked to'} {other.get('key', '?')}"
+    return ""
+
+
+def _list_value(field: str, value: Any) -> str:
+    """One field as single-line text for a list row; "" when it holds nothing."""
+    if value is None or value in ("", [], {}):
+        return ""
+    if field == "parent" and isinstance(value, dict):
+        return _parent_text(value)
+    if field == "issuelinks" and isinstance(value, list):
+        return truncate(", ".join(filter(None, map(_link_text, value))))
+    if field == "attachment" and isinstance(value, list):
+        return truncate(", ".join(str(a.get("filename", "?")) for a in value))
+    if field == "comment" and isinstance(value, dict):
+        return f"{value.get('total', '?')} (read with get_jira_issue)"
+    if field == "worklog" and isinstance(value, dict):
+        return f"{value.get('total', '?')} entries"
+    if field == "votes" and isinstance(value, dict):
+        return str(value.get("votes", "?"))
+    if field == "watches" and isinstance(value, dict):
+        return str(value.get("watchCount", "?"))
+    text = " ".join(format_field_value(value).split())
+    if field == "description":
+        return truncate_body(text, _MAX_LIST_TEXT_CHARS, read_more="read it with get_jira_issue")
+    return truncate(text)
+
+
+def _format_list_issue(issue: dict[str, Any], named: list[str]) -> str:
+    """One issue of a list, showing only what Jira returned.
+
+    A field absent from the answer is unknown, never empty, so it is left out.
+    An empty field reads ``none`` when the caller named it, else stays quiet;
+    an empty assignee always reads ``Unassigned``.
+    """
+    fields = issue.get("fields") or {}
+    key = issue.get("key", "?")
+    summary = _list_value("summary", fields.get("summary"))
+
+    def shown(label: str, field: str) -> str | None:
+        if field not in fields:
+            return None
+        text = _list_value(field, fields[field])
+        if not text and field == "assignee":
+            text = "Unassigned"
+        elif not text and field in named:
+            text = "none"
+        return f"{label}: {text}" if text else None
+
+    lines = [f"{key}: {summary}" if summary else str(key)]
+    if "id" in named and issue.get("id"):
+        lines.append(f"  Id: {issue['id']}")
+    for group in (_LIST_HEAD_FIELDS, _LIST_OWNER_FIELDS):
+        parts = [part for label, field in group if (part := shown(label, field))]
+        if parts:
+            lines.append(f"  {' | '.join(parts)}")
+    others = [(f, f) for f in named if f not in _LIST_FIELDS and not f.startswith("customfield_")]
+    lines.extend(f"  {part}" for label, field in (*_LIST_FACT_FIELDS, *others) if (part := shown(label, field)))
+    lines.extend(_format_custom_fields(fields, issue.get("names") or None, named))
+    return "\n".join(lines)
+
+
+def list_field_notes(issues: list[dict[str, Any]], named: list[str]) -> list[str]:
+    """What a list of issues does not show: named fields Jira left out, and returned ones not rendered."""
+    notes: list[str] = []
+    nowhere: list[str] = []
+    partly: list[str] = []
+    for field in named:
+        if field in _TOP_LEVEL_FIELDS:
+            continue
+        without = [str(i.get("key", "?")) for i in issues if field not in (i.get("fields") or {})]
+        if len(without) == len(issues):
+            nowhere.append(field)
+        elif without:
+            partly.append(f"{field} ({', '.join(without)})")
+    if nowhere:
+        notes.append(
+            f"[Not returned by Jira: {', '.join(nowhere)}. The id may be wrong (ids are case-sensitive, see "
+            "list_jira_fields), or the field hidden or without a value on these issues.]"
+        )
+    if partly:
+        notes.append(f"[Not returned by Jira for some issues, hidden or without a value there: {'; '.join(partly)}.]")
+    unshown = {
+        field
+        for issue in issues
+        for field, value in (issue.get("fields") or {}).items()
+        if field not in _LIST_FIELDS
+        and field not in named
+        and not field.startswith("customfield_")
+        and _list_value(field, value)
+    }
+    if unshown:
+        notes.append(f"[Returned but not shown, name them in 'fields' to read them: {', '.join(sorted(unshown))}.]")
+    return notes
+
+
+def format_issue(issue: dict[str, Any], *, detail: bool = False, named: list[str] | None = None) -> str:
     """Format a Jira issue dict into a readable string.
 
     When ``detail`` is set, includes description, resolution, parent, time
     tracking and (crucially) every populated custom field. The custom-field
     labels are resolved from the issue's ``names`` map when it was fetched with
-    ``expand=names``.
+    ``expand=names``. Without it, a compact list row of the returned fields;
+    ``named`` holds the fields the caller asked for one by one, whose empty
+    values are said.
     """
+    if not detail:
+        return _format_list_issue(issue, named or [])
     fields = issue.get("fields") or {}
     names = issue.get("names") or None
     key = issue.get("key", "?")
-    summary = fields.get("summary", "No summary")
     status = (fields.get("status") or {}).get("name", "?")
     issue_type = (fields.get("issuetype") or {}).get("name", "?")
     priority = (fields.get("priority") or {}).get("name", "?")
-    assignee = (fields.get("assignee") or {}).get("displayName", "Unassigned")
     reporter = (fields.get("reporter") or {}).get("displayName", "?")
 
-    lines = [f"{key}: {summary}"]
+    lines = [f"{key}: {fields['summary']}" if "summary" in fields else str(key)]
     lines.append(f"  Type: {issue_type} | Status: {status} | Priority: {priority}")
-    lines.append(f"  Assignee: {assignee} | Reporter: {reporter}")
+    # An assignee Jira left out is unknown, not "Unassigned".
+    owner = ""
+    if "assignee" in fields:
+        owner = f"Assignee: {(fields['assignee'] or {}).get('displayName', 'Unassigned')} | "
+    lines.append(f"  {owner}Reporter: {reporter}")
 
     labels = fields.get("labels")
     if labels:
@@ -671,33 +821,27 @@ def format_issue(issue: dict[str, Any], *, detail: bool = False) -> str:
     if fix_versions:
         lines.append(f"  Fix Versions: {', '.join(v.get('name', '') for v in fix_versions)}")
 
-    if detail:
-        lines.append(f"  Created: {fields.get('created', '?')} | Updated: {fields.get('updated', '?')}")
-        due = fields.get("duedate")
-        if due:
-            lines.append(f"  Due: {due}")
-        resolution = (fields.get("resolution") or {}).get("name")
-        if resolution:
-            lines.append(f"  Resolution: {resolution}")
-        parent = fields.get("parent")
-        if parent:
-            lines.append(f"  Parent: {parent.get('key', '?')} - {(parent.get('fields') or {}).get('summary', '?')}")
-        desc = fields.get("description")
-        if desc:
-            lines.append(f"\n  Description: {truncate(body_text(desc), _MAX_BODY_CHARS)}")
-        attachments = [a for a in fields.get("attachment") or [] if isinstance(a, dict)]
-        if attachments:
-            lines.append(f"  Attachments ({len(attachments)}):")
-            lines.extend(f"    {format_attachment(a)}" for a in attachments)
-        # Custom fields - the whole point of the deep dive.
-        custom_lines = _format_custom_fields(fields, names)
-        if custom_lines:
-            lines.append("  Custom fields:")
-            lines.extend(custom_lines)
-    else:
-        # In list/search context, still surface any custom fields the caller
-        # explicitly requested (they will not be present otherwise).
-        custom_lines = _format_custom_fields(fields, names)
+    lines.append(f"  Created: {fields.get('created', '?')} | Updated: {fields.get('updated', '?')}")
+    due = fields.get("duedate")
+    if due:
+        lines.append(f"  Due: {due}")
+    resolution = (fields.get("resolution") or {}).get("name")
+    if resolution:
+        lines.append(f"  Resolution: {resolution}")
+    parent = fields.get("parent")
+    if parent:
+        lines.append(f"  Parent: {_parent_text(parent)}")
+    desc = fields.get("description")
+    if desc:
+        lines.append(f"\n  Description: {truncate(body_text(desc), _MAX_BODY_CHARS)}")
+    attachments = [a for a in fields.get("attachment") or [] if isinstance(a, dict)]
+    if attachments:
+        lines.append(f"  Attachments ({len(attachments)}):")
+        lines.extend(f"    {format_attachment(a)}" for a in attachments)
+    # Custom fields - the whole point of the deep dive.
+    custom_lines = _format_custom_fields(fields, names)
+    if custom_lines:
+        lines.append("  Custom fields:")
         lines.extend(custom_lines)
 
     return "\n".join(lines)

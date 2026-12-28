@@ -139,7 +139,12 @@ export function CaseAssetFindingDrawer({ row, onClose }: { row: CtemCaseAssetRow
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 content-base">
             {row.check && <CheckEvidence check={row.check} />}
             {!row.check && row.sources.length === 0 && (row.other_products ?? []).length === 0 && (
-              <p className="content-compact text-default-secondary">{t_i18n("No source reports a finding on this device.")}</p>
+              <p className="content-compact text-default-secondary" data-testid="ctem-case-asset-drawer-no-finding">
+                {/* The case's own signal reports the device: never "no source" under a header that says so (UX round 1 on #7086, B2). */}
+                {row.signal_version
+                  ? t_i18n("Beyond the signal of this case, no source reports a finding on this device.")
+                  : t_i18n("No source reports a finding on this device.")}
+              </p>
             )}
             {sourcesByState(row.sources).map((source) => (
               <SourceFinding key={`${source.provider}:${source.product ?? ""}`} source={source} product={null} />
