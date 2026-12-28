@@ -25671,5 +25671,8 @@
   "Last check failed: {error}": "La última comprobación falló: {error}",
   "The findings of this source never close by themselves: it has no closed state to read.": "Los hallazgos de esta fuente nunca se cierran por sí solos: no tiene un estado cerrado que leer.",
   "{source} deleted the finding: nothing proves it fixed": "{source} eliminó el hallazgo: no hay corrección probada",
-  "{source} ignored the finding: nothing proves it fixed": "{source} ignoró el hallazgo: no hay corrección probada"
+  "{source} ignored the finding: nothing proves it fixed": "{source} ignoró el hallazgo: no hay corrección probada",
+  "Deleted integration": "Integración eliminada",
+  "Field to fill in:": "Campo que rellenar:",
+  "Path to block:": "Ruta que bloquear:"
 }
