@@ -222,9 +222,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: ``tighten_security_option`` (#7055: platform_insights +1,834, admin only, total 525,729 on 28 Dec 2026).
 #: Raised to 527_900 for the cleanup tools of the ``user_admin`` group (#7124: list and change any agent's memory,
 #: list and delete any agent's work items, opt-in and administrator-only, total 527,821 on 28 Dec 2026).
-#: Raised to 529_100 for ``query_webhook_calls`` (who called the platform's webhooks: platform_insights +1,164,
-#: admin only, total 528,972 on 28 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 529_100
+#: Raised to 528_000 for ``priority`` on ``update_ctem_case`` (#7180: an agent sets the priority it judged right,
+#: with its reason, total 527,913 on 28 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 528_000
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

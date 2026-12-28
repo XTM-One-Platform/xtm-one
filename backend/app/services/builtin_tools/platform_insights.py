@@ -151,8 +151,6 @@ def build_platform_insights_tools(
     from app.services.platform_insights.objects import query_platform_objects
     from app.services.platform_insights.overview import get_platform_overview
     from app.services.platform_insights.traces import list_platform_sessions, list_platform_traces
-    from app.services.platform_insights.webhook_calls import query_webhook_calls
-    from app.services.webhook_deliveries import OUTCOMES, VERDICTS
 
     async def _release_history(db, scope, args):
         from app.services.platform_builds import (
@@ -289,6 +287,7 @@ def build_platform_insights_tools(
             source="builtin:platform_insights",
             name="query_platform_analytics",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "LLM usage as the LLM Analytics dashboard computes it (same totals). METRICS: "
                 "cost (USD), tokens, input_tokens, output_tokens, cached_tokens, traces, errors, error_rate (%), "
@@ -384,6 +383,7 @@ def build_platform_insights_tools(
             source="builtin:platform_insights",
             name="list_platform_traces",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The LLM traces of this platform as the Traces page lists them (the same read path, filters and "
                 "order), newest first by default: one row per agent run, chat turn or LLM call with when it "
@@ -401,6 +401,7 @@ def build_platform_insights_tools(
             source="builtin:platform_insights",
             name="list_platform_sessions",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The trace sessions of this platform as the Sessions page lists them: one row per conversation "
                 "with its user, first and last activity, trace and error counts, how many agents and models it "
@@ -415,6 +416,7 @@ def build_platform_insights_tools(
             source="builtin:platform_insights",
             name="query_platform_objects",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The objects of this platform as the Admin Objects browser unions them (agents, runs, "
                 "conversations, files, flows, work items, ...): listed newest first (at most "
@@ -448,6 +450,7 @@ def build_platform_insights_tools(
             source="builtin:platform_insights",
             name="get_platform_release_history",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The builds this platform has run (the About dialog's version and commit), each with when it "
                 "was first and last seen and until when it was deployed, and the 'rollout' of the newest "
@@ -483,6 +486,7 @@ def build_platform_insights_tools(
             source="builtin:platform_insights",
             name="query_ai_adoption",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The AI Adoption dashboard (agentic AI on this platform): view overview (active users, top "
                 "users) or gaps (inactive and low-activity people, monthly adoption rate), over 'days', "
@@ -508,6 +512,7 @@ def build_platform_insights_tools(
             source="builtin:platform_insights",
             name="query_audit_log",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Entries of the audit log, newest first, at most 200 a call (paged with next_offset): filter by "
                 "actor (id or email), action, entity_type, entity_id, period (7d / 30d / 90d) or date_from / date_to, "
@@ -534,35 +539,9 @@ def build_platform_insights_tools(
         ),
         ToolDefinition(
             source="builtin:platform_insights",
-            name="query_webhook_calls",
-            effects=Effects.READ,
-            description=(
-                "Who called the platform's webhooks: each inbound call with its sender address, verdict (sender "
-                "verified and how, unverified, refused and why), outcome and the runs it started, newest first, with "
-                "counts per verdict and per sender address. Default: the last 24 hours. Administrators only."
-            ),
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "verdict": {"type": "array", "items": {"type": "string", "enum": list(VERDICTS)}},
-                    "outcome": {"type": "array", "items": {"type": "string", "enum": list(OUTCOMES)}},
-                    "address": _list_of("Sender IPs."),
-                    "provider": _list_of("Provider keys."),
-                    "target": _list_of("kind:id, as rows show it."),
-                    "run_id": {"type": "string", "description": "The call behind a run."},
-                    "call_id": {"type": "string"},
-                    "date_from": {"type": "string"},
-                    "date_to": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
-                    "offset": {"type": "integer", "minimum": 0, "default": 0},
-                },
-                "additionalProperties": False,
-            },
-        ),
-        ToolDefinition(
-            source="builtin:platform_insights",
             name="get_platform_overview",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "What this platform holds today, in one call: its identity (Instance ID, name, URL), objects per "
                 "type (the Admin Objects counts), agents by state, assignments by trigger type and state, "
@@ -580,6 +559,7 @@ def build_platform_insights_tools(
             source="builtin:platform_insights",
             name="query_platform_metrics",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The backend's own xtmone_* Prometheus series (sandbox create histogram, rollout counters, queue "
                 "gauges) from the process registry. Without 'series': the served series with type and labels. A "
@@ -608,6 +588,7 @@ def build_platform_insights_tools(
             source="builtin:platform_insights",
             name="query_platform_frictions",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The friction ledger counted: what agent runs struggled with (tool errors, retries, approval "
                 "pauses, sandbox and runner failures, resumed turns, self-recorded frictions) and whether each "
@@ -637,6 +618,7 @@ def build_platform_insights_tools(
             source="builtin:platform_insights",
             name="get_user_default_agents",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Each person's OWN default chat agent (none named: yours): status chosen (agent, fleet, "
                 "set_at), general_assistant, platform_wired (not a choice) or none. Admin: anyone; else the "
@@ -721,7 +703,6 @@ def build_platform_insights_tools(
     executor.register("get_platform_release_history", _handler(_release_history))
     executor.register("query_ai_adoption", _handler(query_ai_adoption))
     executor.register("query_audit_log", _handler(query_audit_log))
-    executor.register("query_webhook_calls", _handler(query_webhook_calls))
     executor.register("get_platform_overview", _handler(get_platform_overview))
     executor.register("query_platform_metrics", _handler(query_platform_metrics))
     executor.register("query_platform_frictions", _handler(query_platform_frictions))
