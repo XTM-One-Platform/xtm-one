@@ -2430,6 +2430,8 @@ class ShodanSurfaceReader:
 
     @staticmethod
     def _banners(matches: list[dict[str, Any]], host: Any) -> None:
+        from app.integrations.providers.shodan.crypto import from_shodan
+
         for match in matches:
             ip = str(match.get("ip_str") or "")
             names = [str(h) for h in match.get("hostnames") or []] or ([ip] if ip else [])
@@ -2442,7 +2444,7 @@ class ShodanSurfaceReader:
                     str(match.get("product") or ""),
                     # #3832: the TLS posture the banner states (versions, leaf key, signature, chain),
                     # #3956: read on the address, so counted once per address and port.
-                    _located(crypto.from_shodan(match.get("ssl")), ip, "shodan", names, cert),
+                    _located(from_shodan(match.get("ssl")), ip, "shodan", names, cert),
                 )
             except (TypeError, ValueError):
                 continue
@@ -2488,6 +2490,8 @@ def _located(
 def _censys_port(
     service: dict[str, Any], chain_keys: dict[str, str], ip: str = "", names: list[str] | None = None
 ) -> Port | None:
+    from app.integrations.providers.censys.crypto import from_censys
+
     try:
         number = int(str(service.get("port")))
     except (TypeError, ValueError):
@@ -2499,9 +2503,7 @@ def _censys_port(
         (str(s.get("product")) for s in software if isinstance(s, dict) and s.get("product")),
         str(service.get("protocol") or ""),
     )
-    posture = _located(
-        crypto.from_censys(service, chain_keys), ip, "censys", names or [], crypto.obj(service.get("cert"))
-    )
+    posture = _located(from_censys(service, chain_keys), ip, "censys", names or [], crypto.obj(service.get("cert")))
     return Port(number, transport, product[:100], posture)
 
 
@@ -2624,8 +2626,9 @@ class CensysSurfaceReader:
     async def _chain_keys(self, services: list[Any]) -> dict[str, str]:
         """The key label of every CA certificate the services presented, in one bulk read."""
         from app.integrations.providers.censys import ACCEPT_CERTIFICATE
+        from app.integrations.providers.censys.crypto import censys_chain_fingerprints, censys_key
 
-        fingerprints = list(dict.fromkeys(f for s in services for f in crypto.censys_chain_fingerprints(s)))
+        fingerprints = list(dict.fromkeys(f for s in services for f in censys_chain_fingerprints(s)))
         if not fingerprints:
             return {}
         try:
@@ -2643,7 +2646,7 @@ class CensysSurfaceReader:
         for asset in result or []:
             cert = asset.get("resource") if isinstance(asset, dict) else None
             if isinstance(cert, dict):
-                label = crypto.censys_key(cert)
+                label = censys_key(cert)
                 if label and cert.get("fingerprint_sha256"):
                     out[str(cert["fingerprint_sha256"]).lower()] = label
         return out

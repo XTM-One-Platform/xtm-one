@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.dml import Delete
 
+from app.integrations.providers.tenable.crypto import TENABLE_CERTIFICATE
 from app.services import ctem_crypto_inventory as inventory
 from app.services import ctem_crypto_store, ctem_scanner_findings, ctem_signals
 
@@ -155,7 +156,7 @@ Signature Algorithm: SHA-256 With RSA Encryption
 def _cert_row(state: str = "OPEN") -> dict[str, Any]:
     return {
         "asset": {"uuid": "a-1", "fqdn": [HOST], "hostname": "pay"},
-        "plugin": {"id": inventory.TENABLE_CERTIFICATE, "name": "SSL Certificate Information", "cve": []},
+        "plugin": {"id": TENABLE_CERTIFICATE, "name": "SSL Certificate Information", "cve": []},
         "port": {"port": 443, "protocol": "TCP"},
         "state": state,
         "output": CERT_OUTPUT,

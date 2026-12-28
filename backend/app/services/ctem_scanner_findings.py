@@ -227,7 +227,8 @@ def scanner_spec(provider: str) -> FindingSpec:
 
 def tenable_crypto(rows: list[Mapping[str, Any]]) -> list[Any]:
     """The cryptographic components the export's certificate, TLS and SSH plugin outputs state (pure, #3976)."""
-    from app.services.ctem_crypto_inventory import from_tenable, unique
+    from app.integrations.providers.tenable.crypto import from_tenable
+    from app.services.ctem_crypto_inventory import unique
 
     return unique(
         c for row in rows if str(row.get("state") or "open").strip().lower() in OPEN_STATES for c in from_tenable(row)

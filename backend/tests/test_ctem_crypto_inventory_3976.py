@@ -10,6 +10,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.integrations.providers.cloudflare.crypto import CLOUDFLARE_EDGE_HYBRID, from_cloudflare
+from app.integrations.providers.crowdstrike.crypto import from_crowdstrike
+from app.integrations.providers.tenable.crypto import (
+    TENABLE_CERTIFICATE,
+    TENABLE_CIPHER_SUITES,
+    TENABLE_SSH_ALGORITHMS,
+    TENABLE_TLS_VERSIONS,
+    from_tenable,
+)
+from app.integrations.providers.wiz.crypto import from_wiz
 from app.services import ctem_crypto_inventory as inv
 from app.services import ctem_pqc_readiness as readiness
 from app.services.ctem_surface_crypto import TlsPosture
@@ -146,7 +156,7 @@ def test_tenable_certificate() -> None:
         "Public Key Algorithm: RSA Encryption\nKey Length: 2048 bits\n"
         "Signature Algorithm: SHA-256 With RSA Encryption\n"
     )
-    [cert] = inv.from_tenable(_tenable(inv.TENABLE_CERTIFICATE, output))
+    [cert] = from_tenable(_tenable(TENABLE_CERTIFICATE, output))
     assert cert.kind == inv.CERTIFICATE
     assert cert.asset_ref == "vpn.corp.example"
     assert cert.key_size == 2048
@@ -156,7 +166,7 @@ def test_tenable_certificate() -> None:
 
 
 def test_tenable_tls_versions_and_ciphers() -> None:
-    versions = inv.from_tenable(_tenable(inv.TENABLE_TLS_VERSIONS, "This port supports TLSv1.2 and TLSv1.3."))
+    versions = from_tenable(_tenable(TENABLE_TLS_VERSIONS, "This port supports TLSv1.2 and TLSv1.3."))
     assert [(c.name, c.quantum_vulnerable) for c in versions] == [("TLS 1.2", inv.QV_YES), ("TLS 1.3", inv.QV_UNKNOWN)]
     output = (
         "Here is the list of SSL / TLS ciphers supported by the remote server :\n\n"
@@ -170,13 +180,13 @@ def test_tenable_tls_versions_and_ciphers() -> None:
         "  High Strength Ciphers (>= 112-bit key)\n\n"
         "    TLS_AES_256_GCM_SHA384        0x13, 0x02       -             -        AES-GCM(256)           AEAD\n"
     )
-    found = inv.from_tenable(_tenable(inv.TENABLE_CIPHER_SUITES, output))
+    found = from_tenable(_tenable(TENABLE_CIPHER_SUITES, output))
     assert {c.name: (c.quantum_vulnerable, c.protocol) for c in found} == {
         "ECDHE-RSA-AES128-SHA256": (inv.QV_YES, "TLS 1.2"),
         "AES128-GCM-SHA256": (inv.QV_YES, "TLS 1.2"),
         "TLS_AES_256_GCM_SHA384": (inv.QV_NO, "TLS 1.3"),
     }
-    undotted = inv.from_tenable(_tenable(inv.TENABLE_TLS_VERSIONS, "This port supports TLSv12 and TLSv13."))
+    undotted = from_tenable(_tenable(TENABLE_TLS_VERSIONS, "This port supports TLSv12 and TLSv13."))
     assert [c.name for c in undotted] == ["TLS 1.2", "TLS 1.3"]
 
 
@@ -190,7 +200,7 @@ def test_tenable_ssh_algorithms() -> None:
         "The server supports the following options for encryption_algorithms_client_to_server :\n\n"
         "  aes256-gcm@openssh.com\n"
     )
-    found = {c.name: c.quantum_vulnerable for c in inv.from_tenable(_tenable(inv.TENABLE_SSH_ALGORITHMS, output, 22))}
+    found = {c.name: c.quantum_vulnerable for c in from_tenable(_tenable(TENABLE_SSH_ALGORITHMS, output, 22))}
     assert found == {
         "curve25519-sha256": inv.QV_YES,
         "sntrup761x25519-sha512@openssh.com": inv.QV_NO,
@@ -199,8 +209,8 @@ def test_tenable_ssh_algorithms() -> None:
 
 
 def test_tenable_other_plugins_and_missing_asset_give_nothing() -> None:
-    assert inv.from_tenable(_tenable(19506, "Nessus version : 10")) == []
-    assert inv.from_tenable({"plugin": {"id": inv.TENABLE_TLS_VERSIONS}, "output": "TLSv1.2"}) == []
+    assert from_tenable(_tenable(19506, "Nessus version : 10")) == []
+    assert from_tenable({"plugin": {"id": TENABLE_TLS_VERSIONS}, "output": "TLSv1.2"}) == []
 
 
 def test_cloudflare_zone() -> None:
@@ -214,11 +224,11 @@ def test_cloudflare_zone() -> None:
     packs = {
         "result": [{"certificates": [{"hosts": ["corp.example", "*.corp.example"], "signature": "ECDSAWithSHA256"}]}]
     }
-    items = inv.from_cloudflare(zone, settings, packs)
+    items = from_cloudflare(zone, settings, packs)
     found = {(c.kind, c.name): c.quantum_vulnerable for c in items}
     assert found == {
         (inv.PROTOCOL, "TLS 1.0"): inv.QV_YES,
-        (inv.ALGORITHM, inv.CLOUDFLARE_EDGE_HYBRID): inv.QV_NO,
+        (inv.ALGORITHM, CLOUDFLARE_EDGE_HYBRID): inv.QV_NO,
         (inv.CERTIFICATE, "ECDSAWithSHA256"): inv.QV_YES,
     }
     assert {c.asset_ref for c in items} == {"corp.example"}
@@ -237,21 +247,21 @@ def test_wiz_certificate_and_keys() -> None:
             "region": "eu-west-1",
         },
     }
-    (found,) = inv.from_wiz(cert)
+    (found,) = from_wiz(cert)
     assert found.kind == inv.CERTIFICATE
     assert found.asset_ref == "arn:aws:acm:eu-west-1:1:certificate/abc"
     assert found.certificate == "api.corp.example"
     assert found.quantum_vulnerable == inv.QV_YES
     rsa_key = {"id": "g2", "name": "k", "type": "ENCRYPTION_KEY", "properties": {"keySpec": "RSA_4096"}}
-    (key,) = inv.from_wiz(rsa_key)
+    (key,) = from_wiz(rsa_key)
     # #3991 review: no cloud id, the key Wiz alone writes (wiz:<graph id>), never the entity name.
     assert (key.kind, key.key_size, key.quantum_vulnerable, key.asset_ref) == (inv.KEY, 4096, inv.QV_YES, "wiz:g2")
     sym = {"id": "g3", "name": "s", "type": "ENCRYPTION_KEY", "properties": {"keySpec": "SYMMETRIC_DEFAULT"}}
-    assert inv.from_wiz(sym)[0].quantum_vulnerable == inv.QV_NO
+    assert from_wiz(sym)[0].quantum_vulnerable == inv.QV_NO
     pqc = {"id": "g4", "name": "p", "type": "ENCRYPTION_KEY", "properties": {"keySpec": "ML_DSA_65"}}
-    assert inv.from_wiz(pqc)[0].quantum_vulnerable == inv.QV_NO
-    assert inv.from_wiz({"type": "VIRTUAL_MACHINE", "name": "vm"}) == []
-    assert inv.from_wiz({"type": "CERTIFICATE", "name": "c", "properties": {}}) == []
+    assert from_wiz(pqc)[0].quantum_vulnerable == inv.QV_NO
+    assert from_wiz({"type": "VIRTUAL_MACHINE", "name": "vm"}) == []
+    assert from_wiz({"type": "CERTIFICATE", "name": "c", "properties": {}}) == []
 
 
 def test_wiz_asset_ref_keeps_the_cloud_id_case_and_needs_an_id() -> None:
@@ -263,12 +273,12 @@ def test_wiz_asset_ref_keeps_the_cloud_id_case_and_needs_an_id() -> None:
         "type": "ENCRYPTION_KEY",
         "properties": {"providerUniqueId": azure, "keyType": "RSA-HSM", "keySize": 3072},
     }
-    (key,) = inv.from_wiz(entity)
+    (key,) = from_wiz(entity)
     assert key.asset_ref == azure
     assert key.key_size == 3072
     assert inv.CryptoComponent.from_dict(key.as_dict()) == key
     nameless = {"name": "orphan", "type": "ENCRYPTION_KEY", "properties": {"keySpec": "RSA_2048"}}
-    assert inv.from_wiz(nameless) == []
+    assert from_wiz(nameless) == []
 
 
 def test_host_refs_are_still_lower_cased() -> None:
@@ -296,7 +306,7 @@ def test_crowdstrike_external_asset_services() -> None:
             {"port": 80, "transport": "tcp"},
         ],
     }
-    found = {(c.kind, c.name): c for c in inv.from_crowdstrike(asset)}
+    found = {(c.kind, c.name): c for c in from_crowdstrike(asset)}
     assert set(found) == {
         (inv.PROTOCOL, "TLS 1.2"),
         (inv.ALGORITHM, "ECDHE-RSA-AES128-GCM-SHA256"),
@@ -310,7 +320,7 @@ def test_crowdstrike_external_asset_services() -> None:
         inv.QV_YES,
     )
     assert found[(inv.ALGORITHM, "ECDHE-RSA-AES128-GCM-SHA256")].protocol == "TLS 1.2"
-    assert inv.from_crowdstrike({"services": [{"port": 443}]}) == []
+    assert from_crowdstrike({"services": [{"port": 443}]}) == []
 
 
 def test_drift_only_on_new_vulnerable_components() -> None:

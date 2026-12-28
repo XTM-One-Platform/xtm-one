@@ -11,7 +11,8 @@ with the previous pass and raises a signal on a regression only (:func:`regressi
 Passive data is the provider's claim, never a proof. A hybrid or post-quantum key exchange is
 named only when the source states the group (:attr:`TlsPosture.kex_class`); a source that does
 not probe for it leaves the key exchange ``unknown``, a blind spot the OpenAEV TLS readiness
-injector closes with an active handshake. Design: ``dev-docs/ctem-attack-surface.md``.
+injector closes with an active handshake. What a provider's record states is read in its package
+(``integrations/providers/<provider>/crypto.py``, #7208). Design: ``dev-docs/ctem-attack-surface.md``.
 """
 
 from __future__ import annotations
@@ -367,104 +368,6 @@ def _int(value: object) -> int:
         return int(str(value))
     except (TypeError, ValueError):
         return 0
-
-
-def from_shodan(ssl: object) -> TlsPosture | None:
-    """The posture a Shodan banner's ``ssl`` block states (``None`` without one).
-
-    ``versions`` lists the protocols tried, a leading ``-`` marking one refused; ``cert.pubkey``
-    names the leaf key, ``cert.sig_alg`` its signature and ``chain`` the presented PEMs, leaf
-    first. Shodan names no key exchange group: the class is ``classical`` only when no TLS 1.3
-    answered, else ``unknown``.
-    """
-    if not isinstance(ssl, dict):
-        return None
-    versions = [tls_version(v) for v in ssl.get("versions") or [] if isinstance(v, str) and not v.startswith("-")]
-    cert = obj(ssl.get("cert"))
-    pubkey = obj(cert.get("pubkey"))
-    chain = [p for p in ssl.get("chain") or [] if isinstance(p, str)]
-    ca_keys = [label for label in (pem_key_label(p) for p in chain[1 : _CHAIN_MAX + 1]) if label]
-    posture = TlsPosture(
-        versions=tuple(sorted({v for v in versions if v}, key=lambda v: _VERSION_RANK[v])),
-        leaf_key_type=key_type(pubkey.get("type")),
-        leaf_key_bits=_int(pubkey.get("bits")),
-        signature_algorithm=str(cert.get("sig_alg") or "")[:60],
-        chain_ca_keys=tuple(dict.fromkeys(ca_keys)),
-    )
-    return None if posture.empty else posture
-
-
-def censys_chain_fingerprints(service: object) -> list[str]:
-    """The SHA-256 fingerprints of the CA certificates a Censys service presented (the leaf left out)."""
-    if not isinstance(service, dict):
-        return []
-    tls = obj(service.get("tls"))
-    cert = obj(service.get("cert"))
-    leaf = {str(tls.get("fingerprint_sha256") or ""), str(cert.get("fingerprint_sha256") or "")} - {""}
-    out: list[str] = []
-    for link in tls.get("presented_chain") or []:
-        fingerprint = str(link.get("fingerprint_sha256") or "").lower() if isinstance(link, dict) else ""
-        if fingerprint and fingerprint not in leaf and fingerprint not in out:
-            out.append(fingerprint)
-    return out[:_CHAIN_MAX]
-
-
-def censys_key(certificate: object) -> str:
-    """The key label of a Censys certificate record (``Certificate`` or its ``parsed`` block)."""
-    if not isinstance(certificate, dict):
-        return ""
-    parsed = obj(certificate.get("parsed")) or certificate
-    info = obj(parsed.get("subject_key_info"))
-    algorithm = obj(info.get("key_algorithm"))
-    kind = key_type(algorithm.get("name"))
-    if kind == "RSA":
-        rsa_key = obj(info.get("rsa"))
-        return key_label(kind, _int(rsa_key.get("length")))
-    if kind == "ECDSA":
-        ec_key = obj(info.get("ecdsa"))
-        return key_label(kind, _int(ec_key.get("length")), curve_label(ec_key.get("curve")))
-    return kind
-
-
-def from_censys(service: object, chain_keys: dict[str, str] | None = None) -> TlsPosture | None:
-    """The posture a Censys Platform service record states (``None`` without TLS or certificate).
-
-    ``tls.versions`` lists the versions, ``tls.key_exchange_group`` the group the server picked and
-    ``tls.pqc_groups`` the post-quantum groups it accepts: a present ``pqc_groups`` field makes an
-    empty list a statement. *chain_keys* maps a chain fingerprint to its key label (read apart).
-    """
-    if not isinstance(service, dict):
-        return None
-    tls = obj(service.get("tls"))
-    cert = obj(service.get("cert"))
-    if not tls and not cert:
-        return None
-    versions = {tls_version(v.get("version")) for v in tls.get("versions") or [] if isinstance(v, dict)}
-    parsed = obj(cert.get("parsed"))
-    info = obj(parsed.get("subject_key_info"))
-    algorithm = obj(info.get("key_algorithm"))
-    kind = key_type(algorithm.get("name"))
-    bits = 0
-    if kind == "RSA":
-        bits = _int(obj(info.get("rsa")).get("length"))
-    elif kind == "ECDSA":
-        bits = _int(obj(info.get("ecdsa")).get("length"))
-    signature = obj(parsed.get("signature"))
-    sig_alg = obj(signature.get("signature_algorithm"))
-    keys = chain_keys or {}
-    ca_keys = [keys[f] for f in censys_chain_fingerprints(service) if keys.get(f)]
-    groups = [str(g) for g in tls.get("pqc_groups") or [] if isinstance(g, str) and g]
-    posture = TlsPosture(
-        versions=tuple(sorted({v for v in versions if v}, key=lambda v: _VERSION_RANK[v])),
-        key_exchange=str(tls.get("key_exchange_group") or "")[:60],
-        pqc_groups=tuple(groups),
-        pqc_probed="pqc_groups" in tls,
-        leaf_key_type=kind,
-        leaf_key_bits=bits,
-        signature_algorithm=str(sig_alg.get("name") or "")[:60],
-        chain_ca_keys=tuple(dict.fromkeys(ca_keys)),
-    )
-    return None if posture.empty else posture
 
 
 # ── the drift rules ──────────────────────────────────────────────────────
