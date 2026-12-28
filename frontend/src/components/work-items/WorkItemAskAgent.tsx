@@ -31,7 +31,7 @@ import { useId, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CheckCheck, CircleHelp, RefreshCw, Send, Wand2 } from "lucide-react";
 
-import { heldAnswerToast, holdsAnswer } from "@/components/decisions/held-answer";
+import { changedDecisionToast, heldAnswerToast, holdsAnswer } from "@/components/decisions/held-answer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -226,6 +226,11 @@ export function useAskTheAgent(onDone?: () => void) {
     } catch (e) {
       // The backend detail is untranslated: log it, show a translated hint.
       console.error("work item ask failed", e);
+      const changed = changedDecisionToast(t_i18n, e);
+      if (changed) {
+        toast(changed);
+        return false;
+      }
       const refusal = askRefusal(e instanceof Error ? e.message : "");
       const already = refusal === "already";
       const decide = refusal === "decide";

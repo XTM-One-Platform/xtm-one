@@ -50,7 +50,7 @@ import {
   useRespondToHumanInput,
   useSubmitApprovalDecisions,
 } from "@/hooks/api/useAssignmentApi";
-import { heldAnswerToast } from "@/components/decisions/held-answer";
+import { changedDecisionToast, heldAnswerToast } from "@/components/decisions/held-answer";
 import { useAnswerDecision, useWaitingDecisions, type WaitingDecision } from "@/hooks/api/useDecisionApi";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
@@ -146,11 +146,13 @@ function FleetDecisionPanel({ row, onAnswered }: { row: WaitingDecision; onAnswe
       onAnswered();
     } catch (e) {
       console.error("decision answer failed", e);
-      toast({
-        title: t_i18n("Failed to send the answer"),
-        description: t_i18n("Try again, or reload the item if it changed."),
-        variant: "error",
-      });
+      toast(
+        changedDecisionToast(t_i18n, e) ?? {
+          title: t_i18n("Failed to send the answer"),
+          description: t_i18n("Try again, or reload the item if it changed."),
+          variant: "error",
+        },
+      );
     }
   };
   return (

@@ -63,7 +63,7 @@ import {
   type DecisionOption,
   type DecisionView,
 } from "@/components/decisions/DecisionCard";
-import { heldAnswered, isHeldAnswer } from "@/components/decisions/held-answer";
+import { changedDecisionToast, heldAnswered, isHeldAnswer } from "@/components/decisions/held-answer";
 import { useToast } from "@/components/ui/toast";
 import { useOpenAcceptedRisk } from "@/hooks/useOpenAcceptedRisk";
 import { formatEndDay } from "@/lib/accepted-risk-end-day";
@@ -327,11 +327,13 @@ export function WorkItemDecisionCard({
         setAnswerError(refusal);
         return;
       }
-      toast({
-        title: t_i18n("Failed to send the answer"),
-        description: t_i18n("Try again, or reload the item if it changed."),
-        variant: "error",
-      });
+      toast(
+        changedDecisionToast(t_i18n, e) ?? {
+          title: t_i18n("Failed to send the answer"),
+          description: t_i18n("Try again, or reload the item if it changed."),
+          variant: "error",
+        },
+      );
     }
   };
 
