@@ -12,14 +12,21 @@ export function useMcpClientAccess() {
   return useQuery<AuthorizedMcpClient[]>({
     queryKey: QUERY_KEY,
     queryFn: () => api.get("/mcp-client-access"),
+    // One card of the page: its table says the read failed and offers Retry,
+    // where the app-wide policy would replace the whole page.
+    throwOnError: false,
   });
 }
 
-/** Ends one client's access; settled either way, the list is read again (another tab may have ended it). */
+/**
+ * Ends one client's access; settled either way, the list is read again (another
+ * tab may have ended it). The caller says what went wrong, in the reader's language.
+ */
 export function useEndMcpClientAccess() {
   const qc = useQueryClient();
   return useMutation<void, Error, string>({
     mutationFn: (clientId) => api.delete(`/mcp-client-access?client_id=${encodeURIComponent(clientId)}`),
     onSettled: () => qc.invalidateQueries({ queryKey: QUERY_KEY }),
+    meta: { suppressGlobalErrorToast: true },
   });
 }

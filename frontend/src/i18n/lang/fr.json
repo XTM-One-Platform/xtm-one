@@ -1179,6 +1179,8 @@
   "What this list holds": "Ce que contient cette liste",
   "Authorized applications": "Applications autorisées",
   "Access ended": "Accès terminé",
+  "This access had already ended": "Cet accès était déjà terminé",
+  "The access could not be ended. Try again.": "Impossible de mettre fin à l'accès. Réessayez.",
   "End access": "Mettre fin à l'accès",
   "\"{name}\" is signed out at once and must ask for your authorization to connect again. Your other applications, sessions and API keys keep working.": "\"{name}\" est déconnectée immédiatement et devra demander votre autorisation pour se reconnecter. Vos autres applications, sessions et clés API continuent de fonctionner.",
   "End this access": "Mettre fin à cet accès",
