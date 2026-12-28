@@ -771,6 +771,14 @@ class AssignmentRun(Base):
     # run carrying it is degraded: its result was produced without that data.
     integration_auth_failures: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
 
+    # --- What the integration calls read (#7067) ---
+    # ``{integration: calls that succeeded}`` for each integration the run
+    # called, ``{}`` when it called none. NULL when the platform cannot tell:
+    # a run stored before this column, or one whose data may have come another
+    # way (``IntegrationAuthGuard.integration_reads``). Nothing is concluded
+    # from NULL.
+    integration_reads: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
+
     # Retry tracking – how many times this run has been retried
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
 

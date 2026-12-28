@@ -6388,6 +6388,14 @@ async def execute_assignment_run(
             from app.services.integration_auth_guard import AuthGuardedExecutor, IntegrationAuthGuard
 
             auth_guard = IntegrationAuthGuard()
+            # The same record says which integrations returned data (#7067). A
+            # resumed attempt goes on from the one its checkpoint kept; a run
+            # resumed after a person's answer kept none.
+            auth_guard.watch(composite)
+            if _hitl_resume or getattr(run, "human_input_history", None):
+                auth_guard.mark_reads_unknown()
+            elif _run_replay is not None and _run_replay.resumed.found:
+                auth_guard.restore_reads(_run_replay.integration_reads)
 
             from app.services.builtin_tools import load_custom_tools, load_mcp_tools
 
@@ -9020,6 +9028,7 @@ async def execute_assignment_run(
                 loop_kwargs["on_checkpoint"] = _run_checkpoint.offer
                 # Every snapshot keeps the run's write contexts, for its resume (#4036).
                 _run_checkpoint.run_scope = _run_scope_headers
+                _run_checkpoint.read_record = auth_guard
                 # The run's own build and narrowing, replayed by the loop when a
                 # tool of the run changes an integration it is bound to (#1874).
                 if loop_kwargs["executor"] is not None and _rebuild_integration_tools is not None:
@@ -9479,6 +9488,7 @@ async def execute_assignment_run(
             # never a plain success: the record names the integrations, and
             # the result says which data it had (#1454).
             run.integration_auth_failures = auth_guard.failures() or None
+            run.integration_reads = auth_guard.integration_reads()
             _coverage_notice = auth_guard.coverage_notice()
             if _coverage_notice and agent.output_format != "json":
                 run.result_summary = (

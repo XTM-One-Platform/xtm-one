@@ -62,9 +62,10 @@ from sqlalchemy.orm import InstanceState
 from app.channels.profile import channel_profiles
 from app.core.config import settings
 from app.core.database import async_session
-from app.core.egress import egress_client, egress_route
+from app.core.egress import egress_route
 from app.core.failures import FailureKind, FailureText, failure
 from app.core.metrics import get_or_create_counter
+from app.core.user_destinations import guarded_client
 from app.core.utils import (
     chat_processing_key,
     format_exception_message,
@@ -5095,7 +5096,7 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
     failed = 0
     auth_failed = 0
     fetched: list[AgentSkill] = []
-    async with egress_client(timeout=30, follow_redirects=True) as client:
+    async with guarded_client(timeout=30, follow_redirects=True) as client:
         for plan in plans:
             skill = plan.skill
             # Always log the skill's own URL, never the rewritten API URL —

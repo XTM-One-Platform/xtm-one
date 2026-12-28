@@ -135,6 +135,7 @@ async def offer(
     writer_run_ids: Sequence[object] | None = None,
     any_item: bool = False,
     kind: str | None = None,
+    from_person: bool = False,
 ) -> bool:
     """Push *note* to the live run holding *item_id*; ``True`` when it was pushed.
 
@@ -143,7 +144,8 @@ async def offer(
     on the item only, as before. With *any_item* (a stop, an answer), a live
     session of the holder opened on another item, or on none, takes it too.
     *kind* tags the entry (``ANSWER_KIND``: an answer, see
-    :func:`unseen_notes`). Never raises.
+    :func:`unseen_notes`). *from_person*: a person wrote the note, so the loop
+    counts it as a person steering the run. Never raises.
     """
     if not note or not str(note).strip() or not holder_run_id or not item_id:
         return False
@@ -155,9 +157,16 @@ async def offer(
         live = _decode(await redis.get(live_key(holder)))
         if not live or (not any_item and str(live.get("item") or "") != str(item_id)):
             return False
-        fields = {"id": uuid.uuid4().hex, "item": str(item_id), "title": title or "", "note": str(note)}
+        fields: dict[str, Any] = {
+            "id": uuid.uuid4().hex,
+            "item": str(item_id),
+            "title": title or "",
+            "note": str(note),
+        }
         if kind:
             fields["kind"] = kind
+        if from_person:
+            fields["from_person"] = True
         entry = json.dumps(fields, default=str)
         inbox = inbox_key(holder)
         await redis.rpush(inbox, entry)
@@ -193,7 +202,7 @@ async def relay_answer(
         return 0
     told = 0
     for run in dict.fromkeys(str(r) for r in run_ids or () if r):
-        if await offer(item_id, run, note, title=title, any_item=True, kind=ANSWER_KIND):
+        if await offer(item_id, run, note, title=title, any_item=True, kind=ANSWER_KIND, from_person=True):
             told += 1
             continue
         try:
@@ -317,7 +326,7 @@ class HeldItemNoteQueue(SteeringQueue):
         if entry_id:
             self._seen.add(entry_id)
         self.taken += 1
-        message = SteeringMessage(text=steer_text(entry))
+        message = SteeringMessage(text=steer_text(entry), from_person=entry.get("from_person") is True)
         if entry_id:
             self._entry_of[id(message)] = entry_id
         self.put_nowait(message)

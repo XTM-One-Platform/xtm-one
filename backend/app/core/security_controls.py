@@ -1325,8 +1325,9 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         enforced=_is_true("user_urls_public_only"),
         impact=(
             "A website source of a knowledge base whose host is, or resolves to, an address that is not "
-            "publicly routable (a private network, the platform's own host) no longer syncs; the pages "
-            "already synced stay. Cloud metadata addresses are refused in both modes."
+            "publicly routable (a private network, the platform's own host) no longer syncs, and a skill "
+            "whose URL leads there is no longer fetched or refreshed; the pages already synced and the "
+            "skill's last content stay. Cloud metadata addresses are refused in both modes."
         ),
         evidence="Each refused connection is logged at WARNING with the host and the kind of address.",
     ),
