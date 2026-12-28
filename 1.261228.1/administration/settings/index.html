@@ -6212,7 +6212,7 @@ used.</p>
 <li><code>Enable local trace storage</code>: whether LLM traces are stored at all. Traces are kept in PostgreSQL, or in ClickHouse when the deployment configures one (see <a href="../../deployment/configuration/#observability">Configuration</a>); the card says which, and whether the store answers.</li>
 <li><code>Store full payloads</code>: whether a trace keeps what was said (prompts, answers, tool arguments and tool results) or only its timings, token counts, cost, model, tool names and status</li>
 <li><code>Trace retention (days)</code>: how long stored traces are kept</li>
-<li><code>Audit log retention (days)</code>: how long audit log entries are kept, 90 days by default, from 30 to 3650 days. An hourly job deletes the older entries in batches, and keeps each user's most recent sign-in so their last login stays known, and the sign-ins their <a href="../../deployment/authentication/#login-history">login history</a> shows. See <a href="../introduction/#logs">Logs</a>.</li>
+<li><code>Audit log retention (days)</code>: how long audit log entries and <a href="../introduction/#webhook-calls">webhook calls</a> are kept, 90 days by default, from 30 to 3650 days. An hourly job deletes the older entries in batches, and keeps each user's most recent sign-in so their last login stays known, and the sign-ins their <a href="../../deployment/authentication/#login-history">login history</a> shows. See <a href="../introduction/#logs">Logs</a>.</li>
 <li>
 <p><code>Coordination retention</code>: how long the coordination records are kept, each from 0 to 3650 days, 0 keeping them forever:</p>
 <ul>
@@ -6280,7 +6280,7 @@ used.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 18:02:15 UTC"><span class="timeago" datetime="2026-12-28T18:02:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 18:02:15 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 20:06:51 UTC"><span class="timeago" datetime="2026-12-28T20:06:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 20:06:51 UTC">2026-12-28</span>
   </span>
 
     
