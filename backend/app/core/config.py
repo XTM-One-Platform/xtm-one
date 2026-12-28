@@ -2359,18 +2359,6 @@ class Settings(BaseSettings):
     # Also in Settings > Access and security: the variable, when set, wins and locks the
     # field.
     mcp_cimd_enabled: bool = True
-    # Three limits on the access a person gave an MCP client by signing in, off
-    # by default because each one makes some client ask for authorization again.
-    # Also in Settings > Access and security: a variable, when set, wins and
-    # locks its field.
-    # A password change ends the accesses given before it, like web sessions.
-    mcp_end_access_on_password_change: bool = False
-    # The 90-day limit of metadata-document clients covers the clients that
-    # registered themselves too.
-    mcp_registered_client_access_limit: bool = False
-    # An authorization must name its MCP server (``resource``, RFC 8707), and a
-    # token that names none is refused.
-    mcp_require_resource: bool = False
 
     # Token-endpoint requests per hour, bucketed per client IP. A ceiling on
     # bcrypt work from one source, not a tight quota — and the bucket key
@@ -2994,6 +2982,11 @@ class Settings(BaseSettings):
     # the step runs, the save warns, and the Security Audit lists the flows.
     # Read from the environment only.
     flow_targets_owner_reach_strict: bool = False
+    # Before sign-in, GET /platform/config answers only what the sign-in page
+    # reads: no version, instance id, license details, quotas, connection status
+    # or security switches. False by default: it answers every field to anyone,
+    # and the Security Audit warns. Read from the environment only.
+    platform_config_requires_sign_in: bool = False
     # While local sign-in is off (SSO only), no password is reset by a link: none
     # is sent, by the person or by an administrator, and those already sent are
     # refused. False by default: a reset works whether local sign-in is on or
