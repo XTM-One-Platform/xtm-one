@@ -7,6 +7,7 @@ the CustomDetection permission to grant.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -131,6 +132,241 @@ def test_the_existing_tools_are_kept():
     # plus get_defender_indicator (#5022).
     assert len([n for n in names if n not in _NEW_TOOLS]) == 55
     assert {"create_defender_indicator", "run_defender_hunting_query"} <= set(names)
+
+
+class _PagedGraph:
+    """A tenant of *total* rules served by pages of 100, each reached by an opaque $skiptoken link."""
+
+    def __init__(self, total: int, *, page_size: int = 100, fail_on: int = 0, next_link: str = ""):
+        self.rules = [{**_STORED_RULE, "id": f"r{i}", "displayName": f"Rule {i}"} for i in range(total)]
+        self.page_size, self.fail_on, self.next_link = page_size, fail_on, next_link
+        self.links: dict[str, tuple[int, int, str]] = {}
+        self.calls: list[dict[str, Any]] = []
+        self.reads: list[str] = []
+        self.filters: list[str] = []
+
+    async def __call__(self, _client, method, url, provider, action, **kwargs):
+        self.calls.append({"method": method, "url": url, **kwargs})
+        if url.endswith("/runHuntingQuery"):
+            return _Response(200, {}), None
+        if method == "post":
+            return None, f"Error: {provider} HTTP 409 while trying to {action}."
+        self.reads.append(url)
+        if len(self.reads) == self.fail_on:
+            return None, f"Error: {provider} HTTP 500 while trying to {action}."
+        if url == _RULES:
+            params = kwargs["params"]
+            start, size, odata_filter = 0, min(params["$top"], self.page_size), params.get("$filter", "")
+        else:
+            assert "params" not in kwargs
+            start, size, odata_filter = self.links[url]
+        self.filters.append(odata_filter)
+        body: dict[str, Any] = {"value": self.rules[start : start + size]}
+        if start + size < len(self.rules):
+            link = self.next_link or f"{_RULES}?$skiptoken=opaque-{start + size}"
+            self.links[link] = (start + size, size, odata_filter)
+            body["@odata.nextLink"] = link
+        return _Response(200, body), None
+
+
+def _ids(answer: str) -> list[int]:
+    """The rules an answer lists, by number, in order."""
+    return [int(n) for n in re.findall(r"\bRule (\d+)\b", answer)]
+
+
+def _page_token(answer: str) -> str:
+    found = re.search(r"page_token=(\S+)$", answer)
+    assert found, answer[-400:]
+    return found.group(1)
+
+
+@pytest.mark.asyncio
+async def test_list_follows_every_page_up_to_count(monkeypatch):
+    graph = _PagedGraph(250)
+    executor = _executor(monkeypatch, graph)
+
+    answer = await _call(executor, "list_defender_detection_rules", count=500, odata_filter="isEnabled eq true")
+
+    assert answer.startswith("Found 250 custom detection rules")
+    assert _ids(answer) == list(range(250))
+    assert "remain" not in answer and "artial" not in answer
+    assert graph.filters == ["isEnabled eq true"] * 3
+
+
+@pytest.mark.asyncio
+async def test_list_cut_inside_a_page_resumes_without_a_gap_or_a_repeat(monkeypatch):
+    graph = _PagedGraph(250)
+    executor = _executor(monkeypatch, graph)
+
+    first = await _call(executor, "list_defender_detection_rules", count=120, odata_filter="isEnabled eq true")
+    second = await _call(executor, "list_defender_detection_rules", count=30, page_token=_page_token(first))
+    third = await _call(executor, "list_defender_detection_rules", count=500, page_token=_page_token(second))
+
+    assert "More custom detection rules remain" in first and "remain" not in third
+    assert (len(_ids(first)), len(_ids(second)), len(_ids(third))) == (120, 30, 100)
+    assert _ids(first) + _ids(second) + _ids(third) == list(range(250))
+    assert set(graph.filters) == {"isEnabled eq true"}
+    # The position is the tool's own: Graph never receives it.
+    assert not any("#" in url for url in graph.reads)
+
+
+@pytest.mark.asyncio
+async def test_list_cut_at_the_end_of_a_page_resumes_at_the_next_one(monkeypatch):
+    executor = _executor(monkeypatch, _PagedGraph(120))
+
+    first = await _call(executor, "list_defender_detection_rules")
+    second = await _call(executor, "list_defender_detection_rules", count=1000, page_token=_page_token(first))
+
+    assert _ids(first) == list(range(50)) and _ids(second) == list(range(50, 120))
+
+
+@pytest.mark.asyncio
+async def test_list_returns_the_rules_read_before_a_failed_page(monkeypatch):
+    graph = _PagedGraph(250, fail_on=2)
+    executor = _executor(monkeypatch, graph)
+
+    answer = await _call(executor, "list_defender_detection_rules", count=500)
+    rest = await _call(executor, "list_defender_detection_rules", count=500, page_token=_page_token(answer))
+
+    assert _ids(answer) == list(range(100))
+    assert "Partial result" in answer and "HTTP 500" in answer
+    assert _ids(rest) == list(range(100, 250))
+
+
+@pytest.mark.asyncio
+async def test_list_answers_a_failed_first_page_with_the_error_alone(monkeypatch):
+    executor = _executor(monkeypatch, _PagedGraph(250, fail_on=1))
+
+    answer = await _call(executor, "list_defender_detection_rules", count=500)
+
+    assert answer.startswith("Error:") and "HTTP 500" in answer and "artial" not in answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "page_token",
+    [
+        "https://attacker.example/beta/security/rules/detectionRules?$skiptoken=x",
+        "https://graph.microsoft.com.attacker.example/beta/security/rules/detectionRules?$skiptoken=x",
+        "https://graph.microsoft.com/beta/users?$top=5",
+        f"{_RULES}/72?$top=5",
+        _RULES,
+        f"{_RULES}?$skiptoken=x#after=-1",
+        f"{_RULES}?$skiptoken=x#after=1001",
+        f"{_RULES}?$skiptoken=x#after=",
+        f"{_RULES}?$skiptoken=x#after=5#after=6",
+        f"{_RULES}?$skiptoken=x#other",
+    ],
+)
+async def test_list_refuses_a_foreign_page_token_before_any_request(monkeypatch, page_token):
+    graph = _PagedGraph(250)
+    executor = _executor(monkeypatch, graph)
+
+    answer = await _call(executor, "list_defender_detection_rules", page_token=page_token)
+
+    assert answer.startswith("Error: page_token must be")
+    assert graph.calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_next_link_outside_the_rules_endpoint_is_never_followed(monkeypatch):
+    graph = _PagedGraph(250, next_link="https://attacker.example/beta/security/rules/detectionRules?$skiptoken=x")
+    executor = _executor(monkeypatch, graph)
+
+    listed = await _call(executor, "list_defender_detection_rules", count=500)
+    checked = await _create_new(executor, validate=True)
+
+    assert _ids(listed) == list(range(100))
+    assert "not followed" in listed and "attacker.example" not in listed
+    assert "not all read (100 read)" in checked
+    assert graph.reads == [_RULES, _RULES]
+
+
+@pytest.mark.asyncio
+async def test_a_full_page_without_a_link_is_not_taken_for_the_whole_list(monkeypatch):
+    page = {"value": [_STORED_RULE] * 100}
+    executor = _executor(monkeypatch, _Graph((200, page), (200, page)))
+
+    answer = await _call(executor, "list_defender_detection_rules", count=500)
+    checked = await _create_new(executor, validate=True)
+
+    assert answer.startswith("Found 100 custom detection rules") and "Possibly partial" in answer
+    assert "may not all have been read (100 read)" in checked
+
+
+@pytest.mark.asyncio
+async def test_list_without_arguments_on_a_small_tenant_answers_as_before(monkeypatch):
+    graph = _PagedGraph(3)
+    executor = _executor(monkeypatch, graph)
+
+    answer = await _call(executor, "list_defender_detection_rules")
+
+    rules = df.format_entity_list(graph.rules, df._fmt_detection_rule, noun="custom detection rule")
+    assert answer == f"{rules}\n\n{df._NO_RUN_HISTORY}"
+    assert [(c["url"], c["params"]) for c in graph.calls] == [(_RULES, {"$top": 50})]
+
+
+@pytest.mark.asyncio
+async def test_list_stops_at_1000_rules_and_says_so(monkeypatch):
+    graph = _PagedGraph(1100)
+    executor = _executor(monkeypatch, graph)
+
+    answer = await _call(executor, "list_defender_detection_rules", count=5000)
+    rest = await _call(executor, "list_defender_detection_rules", count=5000, page_token=_page_token(answer))
+
+    assert _ids(answer) == list(range(1000)) and _ids(rest) == list(range(1000, 1100))
+
+
+async def _create_new(executor: CallableToolExecutor, **arguments: Any) -> str:
+    """A rule that clashes with none of the stored ones."""
+    return await _call(
+        executor,
+        "create_defender_detection_rule",
+        display_name="Brand new",
+        query="DeviceNetworkEvents | project Timestamp, DeviceId, ReportId",
+        alert_title="Brand new title",
+        **arguments,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("total", "fail_on", "read"), [(1100, 0, 1000), (250, 2, 100)])
+async def test_the_create_check_says_when_the_rules_were_not_all_read(monkeypatch, total, fail_on, read):
+    executor = _executor(monkeypatch, _PagedGraph(total, fail_on=fail_on))
+
+    answer = await _create_new(executor, validate=True)
+
+    assert answer.startswith("Applicable"), answer
+    assert f"The existing rules were not all read ({read} read)" in answer
+
+
+@pytest.mark.asyncio
+async def test_the_create_check_adds_nothing_when_every_rule_was_read(monkeypatch):
+    executor = _executor(monkeypatch, _PagedGraph(250))
+
+    answer = await _create_new(executor, validate=True)
+
+    assert answer.startswith("Applicable") and answer.endswith("(nothing written)."), answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("total", "fail_on", "read"), [(1100, 0, 1000), (250, 2, 100), (250, 1, 0)])
+async def test_a_409_says_when_the_rules_were_not_all_read(monkeypatch, total, fail_on, read):
+    executor = _executor(monkeypatch, _PagedGraph(total, fail_on=fail_on))
+
+    answer = await _create_new(executor)
+
+    assert "HTTP 409" in answer and f"not all read ({read} read)" in answer
+    assert "no existing rule" not in answer
+
+
+@pytest.mark.asyncio
+async def test_a_409_with_every_rule_read_says_that_none_matches(monkeypatch):
+    executor = _executor(monkeypatch, _PagedGraph(250))
+
+    answer = await _create_new(executor)
+
+    assert "no existing rule reads as the display name" in answer and "not all read" not in answer
 
 
 @pytest.mark.asyncio
