@@ -18,7 +18,9 @@ import httpx
 import pytest
 
 from app.services.pii_redactor import (
+    _RULES,
     ALL_ENTITY_TYPES,
+    NON_SECRET_WORDS,
     RedactionConfig,
     RedactionResult,
     redact_pii,
@@ -491,6 +493,106 @@ def test_was_redacted_false_when_clean():
 
 
 # ---------------------------------------------------------------------------
+# Literals and type names after a secret key are not passwords (#7017)
+# ---------------------------------------------------------------------------
+
+_KEPT_WORDS = ["true", "false", "null", "none", "undefined", "bool", "boolean", "str", "string"]
+
+
+def test_the_kept_words_are_a_closed_list() -> None:
+    assert sorted(NON_SECRET_WORDS) == sorted(_KEPT_WORDS)
+
+
+@pytest.mark.parametrize("word", _KEPT_WORDS)
+@pytest.mark.parametrize("key", ["secret", "hide_secret", "password"])
+def test_a_literal_or_type_name_is_kept_after_a_secret_key(key: str, word: str) -> None:
+    for value in (word, word.upper(), word.capitalize()):
+        for separator in ("=", ": ", " = "):
+            for quote in ("", "'", '"'):
+                text = f"set {key}{separator}{quote}{value}{quote} here"
+                result = redact_pii(text)
+                assert result.redacted_text == text
+                assert result.events == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "def f(secret: bool, name: str)",
+        "def f(name: str, secret: bool)",
+        "password: str, other",
+        "`hide_secret=true`",
+        "Set secret=none.",
+        "password: null;",
+        '"hide_secret=true"',
+        'f(secret="none", x=1)',
+        "secret: true",
+    ],
+)
+def test_the_punctuation_that_closes_a_kept_word_is_ignored(text: str) -> None:
+    assert redact_pii(text).redacted_text == text
+
+
+@pytest.mark.parametrize("key", ["secret", "password", "client_secret", "db_password", "api_key", "access_token"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "sunflower42",
+        "true1234",
+        "true-blue-77",
+        "true.blue",
+        "true,blue",
+        "nonesuch",
+        "stringent",
+        "nulls",
+        "xtrue",
+        "!true",
+        "true!",
+        "required",
+        "Horizon3",
+    ],
+)
+def test_any_other_value_after_a_secret_key_is_still_replaced(key: str, value: str) -> None:
+    for quote in ("", "'", '"'):
+        for separator in ("=", ": "):
+            result = redact_pii(f"The {key}{separator}{quote}{value}{quote} for the lab")
+            assert result.redacted_text == f"The {key}{separator}{quote}[PASSWORD]{quote} for the lab"
+            assert result.summary == {"PASSWORD": 1}
+
+
+@pytest.mark.parametrize("tail", ['"blue42', "'blue42", '"!blue42', '",blue42'])
+def test_a_word_that_continues_after_a_quote_is_not_a_whole_value(tail: str) -> None:
+    assert redact_pii(f"password=true{tail}").redacted_text == f"password=[PASSWORD]{tail}"
+
+
+def test_only_the_assignment_rule_keeps_the_words() -> None:
+    assert [rule.entity_type for rule in _RULES if rule.keep_non_secret_words] == ["PASSWORD"]
+
+
+# ---------------------------------------------------------------------------
+# The position of an event is the one in the original text (#7017)
+# ---------------------------------------------------------------------------
+
+
+def test_event_positions_are_offsets_in_the_original_text() -> None:
+    pem = "-----BEGIN PRIVATE KEY-----\nabc\ndef\n-----END PRIVATE KEY-----"
+    text = (
+        f"password=first-one\n{pem}\nid AKIAIOSFODNN7EXAMPLE then api_key='second-one'\n"
+        f"{pem}\nBearer {'x' * 24}\nhide_secret: true\nsecret: third-one"
+    )
+    found = {(e.entity_type, e.key, e.position) for e in redact_pii(text).events}
+    assert found == {
+        ("PRIVATE_KEY", "", text.index(pem)),
+        ("PRIVATE_KEY", "", text.rindex(pem)),
+        ("AWS_KEY", "", text.index("AKIA")),
+        ("API_KEY", "Bearer", text.index("xxxx")),
+        ("PASSWORD", "password", text.index("first-one")),
+        ("PASSWORD", "api_key", text.index("second-one")),
+        ("PASSWORD", "secret", text.index("third-one")),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Integration: create_github_issue redacts secrets only (#5433)
 # ---------------------------------------------------------------------------
 
@@ -603,7 +705,7 @@ async def test_create_github_issue_logs_warning_on_secret(caplog):
     message = warning_records[0].getMessage()
     assert "AWS_KEY: 1" in message
     assert "AKIAIOSFODNN7EXAMPLE" not in message
-    assert "1 value redacted before writing (AWS_KEY: 1)" in result
+    assert "1 value redacted before writing (AWS_KEY: 1): body line 1" in result
     sent_payload = mock_req.call_args[1]["json"]
     assert "AKIAIOSFODNN7EXAMPLE" not in sent_payload["body"]
     assert sent_payload["title"] == "Incident for alice@corp.com"

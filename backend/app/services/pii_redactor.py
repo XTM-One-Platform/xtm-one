@@ -25,7 +25,9 @@ API_KEY      – HTTP Bearer / Token / ``X-API-Key`` / ``X-Auth-Token`` /
                (``api_key=...``) are handled by the PASSWORD rule, not here.
 PRIVATE_KEY  – PEM-encoded private key blocks
 PASSWORD     – Password/secret/``api_key``/``api_token`` assignments
-               (``password=…``, ``secret: '…'``, ``api_key=…``, etc.)
+               (``password=…``, ``secret: '…'``, ``api_key=…``, etc.). A value
+               that is exactly one of :data:`NON_SECRET_WORDS` (``true``,
+               ``null``, ``bool``, ...) is kept.
 
 Usage::
 
@@ -47,6 +49,7 @@ Configuration::
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from typing import ClassVar
 
@@ -83,6 +86,20 @@ ALL_ENTITY_TYPES: frozenset[str] = frozenset(PLACEHOLDERS)
 #: inflating the event count.
 _PLACEHOLDER_VALUES: frozenset[str] = frozenset(PLACEHOLDERS.values())
 
+#: The whole values an assignment rule keeps (#7017): literals and type names
+#: that are never a password. Closed on purpose: a product name or an ordinary
+#: word after ``secret:`` cannot be told apart from a weak password.
+NON_SECRET_WORDS: frozenset[str] = frozenset(
+    {"true", "false", "null", "none", "undefined", "bool", "boolean", "str", "string"}
+)
+
+#: What may close a kept word: ``secret: bool,`` or ``(hide_secret=true)``.
+_CLOSERS = ",;.)]}`"
+
+#: What must follow a kept value: the end of the word, possibly after the quote
+#: that closes an outer string. ``true"abc`` is a longer value, never kept.
+_VALUE_ENDS = re.compile(rf"['\"]?[{re.escape(_CLOSERS)}]*(?:\s|$)")
+
 
 # ---------------------------------------------------------------------------
 # Detection rules
@@ -96,6 +113,8 @@ class _Rule:
     # When set, only this 1-indexed capture group is replaced; surrounding
     # context (e.g. the key name in ``password=<secret>``) is kept.
     replace_group: int | None = None
+    # When set, a value that is exactly one of ``NON_SECRET_WORDS`` is kept.
+    keep_non_secret_words: bool = False
 
 
 # Rules are evaluated in order – more specific (lower false-positive risk)
@@ -200,6 +219,7 @@ _RULES: list[_Rule] = [
             re.IGNORECASE,
         ),
         replace_group=2,
+        keep_non_secret_words=True,
     ),
     # ── HTTP Bearer / Token header values ──────────────────────────────────
     _Rule(
@@ -280,6 +300,13 @@ class RedactionEvent:
     end: int
     """End offset (exclusive) in the text at the time this rule was applied."""
 
+    position: int
+    """Offset of the replaced value in the *original* text, whatever was replaced before it."""
+
+    key: str
+    """The word of the rule that announced the value (``secret``, ``api_key``, ``Bearer``),
+    never a part of the value; ``""`` for a value recognised by its own shape."""
+
 
 @dataclass
 class RedactionResult:
@@ -304,6 +331,42 @@ class RedactionResult:
 # ---------------------------------------------------------------------------
 # Core redaction function
 # ---------------------------------------------------------------------------
+
+
+class _Edits:
+    """The replacements of one rule, in text order, to map an offset back to before them."""
+
+    def __init__(self) -> None:
+        self._new_starts: list[int] = []
+        self._spans: list[tuple[int, int, int]] = []  # new end, old start, old end
+        self._shift = 0
+
+    def add(self, old_start: int, old_end: int, new_length: int) -> None:
+        new_start = old_start + self._shift
+        self._new_starts.append(new_start)
+        self._spans.append((new_start + new_length, old_start, old_end))
+        self._shift += new_length - (old_end - old_start)
+
+    def before(self, offset: int) -> int:
+        """*offset* in the text before these replacements (inside a placeholder: its value's start)."""
+        index = bisect_right(self._new_starts, offset) - 1
+        if index < 0:
+            return offset
+        new_end, old_start, old_end = self._spans[index]
+        return old_start if offset < new_end else offset - new_end + old_end
+
+
+def _is_non_secret(m: re.Match[str], group: int) -> bool:
+    """Whether the whole value of an assignment is one of ``NON_SECRET_WORDS``."""
+    if m.group(group).rstrip(_CLOSERS).lower() not in NON_SECRET_WORDS:
+        return False
+    return _VALUE_ENDS.match(m.string, m.end()) is not None
+
+
+def _key_of(m: re.Match[str], group: int) -> str:
+    """The rule's own key word in front of the value, without separator or quote."""
+    key = re.match(r"[\w-]+", m.string[m.start() : m.start(group)])
+    return key.group(0) if key else ""
 
 
 def redact_pii(
@@ -334,6 +397,7 @@ def redact_pii(
     in the original input — earlier substitutions may shift later offsets.
     This is intentional: the events are for audit logging only (no raw PII
     is stored), so approximate positions are sufficient.
+    ``RedactionEvent.position`` is the offset in the original input.
     """
     if not text:
         return RedactionResult(
@@ -346,6 +410,7 @@ def redact_pii(
 
     effective_config = config or RedactionConfig()
     events: list[RedactionEvent] = []
+    passes: list[_Edits] = []
     result = text
 
     for rule in _RULES:
@@ -353,12 +418,14 @@ def redact_pii(
             continue
 
         placeholder = PLACEHOLDERS[rule.entity_type]
+        edits = _Edits()
 
         # Build a replacer closure that captures the *current* rule and
         # placeholder to avoid late-binding issues inside the loop.
         def _make_replacer(
             _rule: _Rule = rule,
             _placeholder: str = placeholder,
+            _edits: _Edits = edits,
         ):
             def _replacer(m: re.Match) -> str:  # type: ignore[type-arg]
                 # Partial-replacement rules (those with ``replace_group``)
@@ -372,17 +439,25 @@ def redact_pii(
                 # ``private_key=[PASSWORD]`` — losing the classification
                 # and inflating the event count.  Skip the substitution
                 # (and the event) when the captured value is exactly one
-                # of our own placeholders.
+                # of our own placeholders, or a word that is never a secret.
                 if _rule.replace_group is not None:
                     captured = m.group(_rule.replace_group)
-                    if captured in _PLACEHOLDER_VALUES:
+                    kept_word = _rule.keep_non_secret_words and _is_non_secret(m, _rule.replace_group)
+                    if captured in _PLACEHOLDER_VALUES or kept_word:
                         return m.group(0)
 
+                group = _rule.replace_group or 0
+                position = m.start(group)
+                for earlier in reversed(passes):
+                    position = earlier.before(position)
+                _edits.add(m.start(group), m.end(group), len(_placeholder))
                 events.append(
                     RedactionEvent(
                         entity_type=_rule.entity_type,
                         start=m.start(),
                         end=m.end(),
+                        position=position,
+                        key=_key_of(m, group) if group else "",
                     )
                 )
                 if _rule.replace_group is not None:
@@ -397,6 +472,7 @@ def redact_pii(
             return _replacer
 
         result = rule.pattern.sub(_make_replacer(), result)
+        passes.append(edits)
 
     summary: dict[str, int] = {}
     for ev in events:

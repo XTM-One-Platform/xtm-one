@@ -6,6 +6,7 @@ path: issue create and update, comments, pull request create and update, reviews
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -79,7 +80,7 @@ def test_the_policy_redacts_secrets_only():
     out, note = redact_fields({"title": "t", "body": TEXT}, "a test")
     assert out["title"] == "t"
     _kept_ips_and_redacted_key(out["body"])
-    assert note == "1 value redacted before writing (AWS_KEY: 1)"
+    assert note == "1 value redacted before writing (AWS_KEY: 1): body line 1"
 
 
 def test_nothing_redacted_means_no_note():
@@ -90,7 +91,36 @@ def test_nothing_redacted_means_no_note():
 
 def test_the_ip_types_can_still_be_asked_for():
     _, note = redact_fields({"body": TEXT}, "a test", SECRET_TYPES | {"IP_ADDRESS"})
-    assert note == "3 values redacted before writing (AWS_KEY: 1, IP_ADDRESS: 2)"
+    assert note == (
+        "3 values redacted before writing (AWS_KEY: 1, IP_ADDRESS: 2): body line 1; body line 1; body line 1"
+    )
+
+
+def test_the_note_names_field_line_and_key_never_the_value(caplog: pytest.LogCaptureFixture) -> None:
+    pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\nMIIdef\n-----END RSA PRIVATE KEY-----"
+    body = f"Intro\n{pem}\n\nhide_secret: true\nShort secret: Horizon3\nclient_secret='sunflower42'"
+    with caplog.at_level(logging.WARNING, logger="app.integrations.providers.github.write_redaction"):
+        out, note = redact_fields({"title": "password=moonlight7", "body": body}, "a test")
+    assert out["title"] == "password=[PASSWORD]"
+    assert out["body"] == (
+        "Intro\n[PRIVATE_KEY]\n\nhide_secret: true\nShort secret: [PASSWORD]\nclient_secret='[PASSWORD]'"
+    )
+    located = (
+        "title line 1, after the key `password`; body line 2; "
+        "body line 8, after the key `secret`; body line 9, after the key `secret`"
+    )
+    assert note == f"4 values redacted before writing (PASSWORD: 3, PRIVATE_KEY: 1): {located}"
+    logged = caplog.records[-1].getMessage()
+    assert located in logged
+    for value in ("moonlight7", "Horizon3", "sunflower42", "MIIabc", "MIIdef"):
+        assert value not in note and value not in logged
+
+
+def test_a_note_locates_twenty_values_and_counts_the_rest() -> None:
+    _, note = redact_fields({"title": "secret=abcd1", "body": "secret=abcd1\n" * 25}, "a test")
+    assert note.startswith("26 values redacted before writing (PASSWORD: 26): title line 1, ")
+    assert "body line 19, after the key `secret`; and 6 more" in note
+    assert "body line 20" not in note
 
 
 @pytest.mark.asyncio
