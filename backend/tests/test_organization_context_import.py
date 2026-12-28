@@ -85,15 +85,15 @@ def test_openaev_asset_maps_exposure_and_provenance():
     ) == ("web-01", "cloud_resource", "database", "very_high", "yes", "openaev", "a1")
     # A subcategory of another category is dropped; an unknown category reads generic.
     assert (
-        inventory_reads.openaev_asset(
+        inventory_reads.openaev_asset(  # type: ignore[union-attr]
             _aev_asset("a5", "z", asset_category="HOST", asset_subcategory="ROUTER")
         ).subcategory
         == ""
     )
-    assert inventory_reads.openaev_asset(_aev_asset("a6", "w", asset_category="WHATEVER")).category == "generic_asset"
-    assert inventory_reads.openaev_asset(_aev_asset("a7", "v", endpoint_platform="Linux")).category == "host"
-    assert inventory_reads.openaev_asset(_aev_asset("a2", "db", asset_internet_facing=False)).internet_facing == "no"
-    assert inventory_reads.openaev_asset(_aev_asset("a3", "x")).internet_facing == "unknown"
+    assert inventory_reads.openaev_asset(_aev_asset("a6", "w", asset_category="WHATEVER")).category == "generic_asset"  # type: ignore[union-attr]
+    assert inventory_reads.openaev_asset(_aev_asset("a7", "v", endpoint_platform="Linux")).category == "host"  # type: ignore[union-attr]
+    assert inventory_reads.openaev_asset(_aev_asset("a2", "db", asset_internet_facing=False)).internet_facing == "no"  # type: ignore[union-attr]
+    assert inventory_reads.openaev_asset(_aev_asset("a3", "x")).internet_facing == "unknown"  # type: ignore[union-attr]
     assert inventory_reads.openaev_asset(_aev_asset("", "nameless id")) is None
     # The batch's pick wins over the category; a flat type of #11543 is still read.
     picked = inventory_reads.openaev_asset(_aev_asset("a4", "y", asset_category="HOST"), "cloud_resource/database")
@@ -228,7 +228,7 @@ def test_opencti_system_takes_the_batch_type_labels_and_author():
         "opencti",
         "s1",
     )
-    assert systems.opencti_system(node, "not-a-type").category == "generic_asset"
+    assert systems.opencti_system(node, "not-a-type").category == "generic_asset"  # type: ignore[union-attr]
 
 
 def test_a_source_code_asset_is_read_from_openaev_and_opencti_once_they_carry_it():
@@ -270,7 +270,7 @@ def test_opencti_system_maps_the_asset_taxonomy_of_opencti_19943():
     # The platform and the markings have no profile field: kept as tags.
     assert row.tags == ["dmz", "platform:Linux", "marking:TLP:AMBER"]
     # A subcategory of another category is dropped; a subcategory alone gives its category.
-    assert systems.opencti_system({**node, "x_opencti_system_subcategory": "ROUTER"}, "").subcategory == ""
+    assert systems.opencti_system({**node, "x_opencti_system_subcategory": "ROUTER"}, "").subcategory == ""  # type: ignore[union-attr]
     alone = systems.opencti_system(
         {**node, "x_opencti_system_category": None, "x_opencti_system_subcategory": "ROUTER"}, ""
     )

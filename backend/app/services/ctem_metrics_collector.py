@@ -201,7 +201,7 @@ _F_CRIT_OR_KEV = filter_group(
     mode="or",
 )
 # Funnel "exploitable" layer (#11546): known-exploited or EPSS above the threshold.
-_F_EXPLOITABLE_FILTERS = [
+_F_EXPLOITABLE_FILTERS: list[dict[str, Any]] = [
     {"key": ["x_opencti_cisa_kev"], "values": ["true"]},
     {"key": ["x_opencti_epss_score"], "values": [str(FUNNEL_EPSS_THRESHOLD)], "operator": "gt"},
 ]
@@ -414,7 +414,7 @@ async def _octi_kev_tailored(
             {"key": "id", "values": ids},
         ],
     }
-    spec = [
+    spec: list[tuple[str, list[str], dict[str, Any] | None]] = [
         (
             "kev_tailored",
             ["Vulnerability"],

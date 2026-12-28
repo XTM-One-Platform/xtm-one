@@ -42,7 +42,7 @@ async def test_tcode_walk_collects_each_tactics_technique_ids(monkeypatch):
 
     monkeypatch.setattr(opencti_common, "_graphql", fake_graphql)
     ids: dict[str, set[str]] = {}
-    await octi_posture._octi_threat_tcodes(None, "http://x", {}, {}, {}, ids)
+    await octi_posture._octi_threat_tcodes(None, "http://x", {}, {}, {}, ids)  # type: ignore[arg-type]
 
     assert ids == {"execution": {"a", "b"}, "persistence": {"b"}}
 

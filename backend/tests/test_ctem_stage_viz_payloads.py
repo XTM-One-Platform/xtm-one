@@ -107,9 +107,9 @@ async def test_domain_coverage_breakdown_lists_every_core_domain(monkeypatch):
         raise AssertionError(path)
 
     monkeypatch.setattr(openaev_common, "_api", fake_api)
-    covered, total, breakdown = await aev_posture._aev_domain_coverage("http://fake", {}, None)
+    covered, total, breakdown = await aev_posture._aev_domain_coverage("http://fake", {}, None)  # type: ignore[arg-type]
     assert (covered, total) == (1, 7)
-    assert [d["name"] for d in breakdown] == list(aev_posture._AEV_CORE_DOMAINS)
+    assert [d["name"] for d in breakdown] == list(aev_posture._AEV_CORE_DOMAINS)  # type: ignore[union-attr]
     assert sum(1 for d in breakdown if d["covered"]) == covered
     endpoint = next(d for d in breakdown if d["name"] == "Endpoint")
     assert endpoint == {"name": "Endpoint", "covered": True, "contracts": 12}
@@ -122,7 +122,7 @@ async def test_domain_coverage_breakdown_none_when_unresolved(monkeypatch):
         return _FakeResp([{"domain": "uuid-x", "count": 3}]), None
 
     monkeypatch.setattr(openaev_common, "_api", fake_api)
-    covered, _total, breakdown = await aev_posture._aev_domain_coverage("http://fake", {}, None)
+    covered, _total, breakdown = await aev_posture._aev_domain_coverage("http://fake", {}, None)  # type: ignore[arg-type]
     assert covered is None and breakdown is None
 
 
