@@ -335,7 +335,9 @@ async def test_a_click_answers_through_the_router_as_the_clicker(monkeypatch):
     data = {"kind": "decision", "id": f"work_item:{SOURCE_ID}", "d": str(ROW_ID), "option": "A", "text": " ok "}
     card = await teams_link_cards.act(db, cards.VERB_DECISION_ANSWER, data, clicker, "en")
 
-    answer.assert_awaited_once_with(db, f"work_item:{SOURCE_ID}", clicker, option="A", text="ok", surface="teams_card")
+    answer.assert_awaited_once_with(
+        db, f"work_item:{SOURCE_ID}", clicker, option="A", text="ok", surface="teams_card", ask_revision=0
+    )
     assert db.commit.await_count == 1
     assert notice("card_answer_sent", "en") in _texts(card)
     sent = [n for n in _walk(card) if n.get("type") == "TextRun" and n.get("text") == notice("card_answer_sent", "en")]

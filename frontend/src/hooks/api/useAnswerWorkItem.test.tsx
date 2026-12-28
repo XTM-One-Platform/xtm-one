@@ -33,6 +33,20 @@ describe("useAnswerWorkItem", () => {
     expect(client.getQueryState(["work-items"])?.isInvalidated).toBe(true);
   });
 
+  it("sends the revision of the card that was read, and reads a refused card again (#7131)", async () => {
+    const client = testQueryClient({ appMutationCache: true });
+    client.setQueryData(["work-items"], { seeded: true });
+    post.mockRejectedValue(new Error("this decision changed since you read it"));
+    const { result } = renderHook(() => useAnswerWorkItem(), { wrapper: withProviders(client) });
+
+    await expect(
+      act(() => result.current.mutateAsync({ id: "wi-1", option: "B", ask_revision: 1 })),
+    ).rejects.toThrow("changed since you read it");
+
+    expect(post).toHaveBeenCalledWith("/work-items/wi-1/answer", { option: "B", ask_revision: 1 });
+    expect(client.getQueryState(["work-items"])?.isInvalidated).toBe(true);
+  });
+
   it.each([
     ["409", "this work item is not waiting for a person's answer"],
     ["500", "500 Internal Server Error: database unavailable"],

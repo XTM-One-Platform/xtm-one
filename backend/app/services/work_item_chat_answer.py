@@ -139,9 +139,7 @@ async def _card_revision_answered(db: Any, item_id: uuid.UUID, conversation_id: 
         return revision
     since = await db.execute(
         select(Message.content)
-        .where(
-            Message.conversation_id == conversation_id, Message.role == "user", Message.created_at >= widened_at
-        )
+        .where(Message.conversation_id == conversation_id, Message.role == "user", Message.created_at >= widened_at)
         .order_by(Message.sequence.desc())
         .limit(QUOTE_MESSAGES)
     )

@@ -301,7 +301,9 @@ async def test_a_reply_answers_through_the_router_as_the_linked_account(monkeypa
     db = _Db(_row())
     text = await wa.answer_reply(db, "33600000000", f"xtm.d:{ROW_ID}:B", "en")
     resolve.assert_awaited_once_with(db, "whatsapp", "33600000000")
-    answer.assert_awaited_once_with(db, f"work_item:{SOURCE_ID}", user, option="B", surface="whatsapp_card")
+    answer.assert_awaited_once_with(
+        db, f"work_item:{SOURCE_ID}", user, option="B", surface="whatsapp_card", ask_revision=0
+    )
     db.commit.assert_awaited_once()
     assert text == notice("card_decided_option", "en", name="Ada Lovelace", option="Option 1")
 
