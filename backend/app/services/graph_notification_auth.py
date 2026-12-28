@@ -21,7 +21,6 @@ from redis.asyncio import Redis
 
 from app.core.security import decrypt_value, encrypt_value, timing_safe_str_eq
 from app.core.utils import format_exception_message, is_valid_uuid
-from app.services import webhook_deliveries
 from app.services.integration_notification_auth import log_across_processes, log_rate_limited, verification_required
 
 GRAPH_NOTIFICATION_PATH = "/api/v1/integrations/notifications/microsoft"
@@ -165,6 +164,35 @@ def _legacy_graph_assignment(raw: str | bytes) -> str | None:
     return raw if is_valid_uuid(raw) else None
 
 
+async def legacy_graph_subscription_assignments(redis: Redis) -> tuple[int, list[str]]:
+    """How many records are stored, and the assignments of those holding only an assignment id, sorted and unique.
+
+    A notification for such a subscription is accepted without a ``clientState``
+    unless verification is required (:func:`_expected_client_state`). Read for the
+    Security Audit.
+    """
+    found: set[str] = set()
+    total = 0
+
+    async def _read(keys: list[str | bytes]) -> None:
+        for raw in await redis.mget(keys):
+            if isinstance(raw, (str, bytes)) and _parse_graph_record(raw) is None:
+                legacy = _legacy_graph_assignment(raw)
+                if legacy is not None:
+                    found.add(legacy)
+
+    chunk: list[str | bytes] = []
+    async for key in redis.scan_iter(match=f"{GRAPH_SUBSCRIPTION_KEY_PREFIX}*", count=1000):
+        total += 1
+        chunk.append(key)
+        if len(chunk) >= GRAPH_RECORD_FETCH_CHUNK:
+            await _read(chunk)
+            chunk = []
+    if chunk:
+        await _read(chunk)
+    return total, sorted(found)
+
+
 def _expected_client_state(raw: str | bytes | None, strict: bool) -> tuple[str, str | None] | None:
     """``(assignment id, clientState)`` of a subscription record, ``None`` when unusable.
 
@@ -220,7 +248,6 @@ def _matched_assignment(notification: dict[str, Any], record: tuple[str, str | N
         return None
     assignment_id, expected = record
     if expected is None:
-        webhook_deliveries.note_unproven()
         return assignment_id
     provided = notification.get("clientState")
     if not isinstance(provided, str) or not timing_safe_str_eq(provided, expected):
@@ -233,5 +260,4 @@ def _matched_assignment(notification: dict[str, Any], record: tuple[str, str | N
             GRAPH_NOTIFICATION_PATH,
         )
         return None
-    webhook_deliveries.note_proof(webhook_deliveries.SUBSCRIPTION)
     return assignment_id
