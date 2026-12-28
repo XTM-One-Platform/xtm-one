@@ -35,6 +35,9 @@ from typing import Any
 
 import redis.asyncio as redis_asyncio
 import redis.asyncio.sentinel as redis_sentinel
+from redis.asyncio.retry import Retry as AsyncRetry
+from redis.backoff import ExponentialWithJitterBackoff
+from redis.retry import Retry
 
 from app.core.cancellation import run_to_completion
 from app.core.config import settings
@@ -89,6 +92,12 @@ def _ssl_kwargs() -> dict[str, Any]:
     return kwargs
 
 
+#: Retries of a command sent to a Sentinel node. Set explicitly: redis-py gives
+#: Sentinel clients none, and behind one Sentinel address there is no other node
+#: to move on to, so a transient error would read as "no master".
+_SENTINEL_RETRIES = 3
+
+
 def _data_plane_auth() -> dict[str, Any]:
     """Username/password/db for master & replica connections."""
     kwargs: dict[str, Any] = {}
@@ -138,6 +147,7 @@ def _build_sentinel() -> tuple[redis_asyncio.Redis, redis_sentinel.Sentinel]:
     sentinel_kwargs: dict[str, Any] = {
         "socket_connect_timeout": settings.redis_socket_connect_timeout,
         "socket_timeout": settings.redis_socket_timeout,
+        "retry": AsyncRetry(ExponentialWithJitterBackoff(base=1, cap=10), _SENTINEL_RETRIES),
         **_ssl_kwargs(),
     }
     if settings.redis_sentinel_password:
@@ -347,6 +357,7 @@ def sync_client() -> Any:
         sentinel_kwargs: dict[str, Any] = {
             "socket_connect_timeout": settings.redis_socket_connect_timeout,
             "socket_timeout": settings.redis_socket_timeout,
+            "retry": Retry(ExponentialWithJitterBackoff(base=1, cap=10), _SENTINEL_RETRIES),
             **_ssl_kwargs(),
         }
         if settings.redis_sentinel_password:
