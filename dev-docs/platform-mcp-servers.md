@@ -103,8 +103,10 @@ Requests are authenticated with a bearer token, exactly like `/mcp/user`:
 - a personal API key (`fcp-...`, created in *Profile > API Keys*), or
 - an OAuth 2.1 access token (RFC 9728 discovery: an unauthenticated request
   receives `401` with a `WWW-Authenticate` header pointing at
-  `/.well-known/oauth-protected-resource/mcp/{platform}`). The client
-  registers at `POST /mcp/oauth/register` and obtains the token at
+  `/.well-known/oauth-protected-resource/mcp/{platform}`). A client
+  registers at `POST /mcp/oauth/register` where `MCP_DCR_ENABLED` allows it
+  (off by default: the endpoint answers `403` and the metadata has no
+  `registration_endpoint`), and obtains the token at
   `POST /mcp/oauth/token`; under `CREDENTIAL_TRANSPORT_STRICT` both refuse a
   request the platform cannot confirm arrived over HTTPS (`400`, error
   `invalid_client_metadata` and `invalid_request`, description

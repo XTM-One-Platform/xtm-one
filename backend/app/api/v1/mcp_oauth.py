@@ -134,8 +134,8 @@ ID_TOKEN_EXPIRE_MINUTES = 10
 MAX_SCOPE_LENGTH = 500
 MAX_NONCE_LENGTH = 255
 
-# RFC 7591 / the MCP spec require Dynamic Client Registration to stay
-# unauthenticated (clients self-register before any user session exists),
+# Dynamic Client Registration (RFC 7591), off by default, takes no
+# authentication when on (clients self-register before any user session exists),
 # so abuse resistance comes from per-IP throttling
 # (``settings.mcp_dcr_rate_limit`` per hour) + a bounded client table
 # (``settings.mcp_dcr_max_clients``) instead of a login gate.
@@ -583,18 +583,17 @@ def _authorization_server_document(path: str) -> dict[str, Any]:
     suffix = path.strip("/")
     if suffix and suffix != _issuer_path_segments():
         raise HTTPException(status_code=404, detail="Not Found")
+    from app.core.security_options import security_option
+
     base = _base_url()
-
-    def _cimd_enabled() -> bool:
-        from app.core.security_options import security_option
-
-        return bool(security_option("mcp_cimd_enabled"))
-
+    # Advertised only while it accepts a registration: a client that finds none
+    # signs in with its metadata document or says it needs a client ID.
+    registration = {"registration_endpoint": f"{base}/mcp/oauth/register"} if security_option("mcp_dcr_enabled") else {}
     return {
         "issuer": base,
         "authorization_endpoint": f"{base}/mcp/oauth/authorize",
         "token_endpoint": f"{base}/mcp/oauth/token",
-        "registration_endpoint": f"{base}/mcp/oauth/register",
+        **registration,
         "revocation_endpoint": f"{base}/mcp/oauth/revoke",
         "response_types_supported": ["code"],
         # Registered grants are advertised alongside the built-ins, so a
@@ -613,7 +612,7 @@ def _authorization_server_document(path: str) -> dict[str, Any]:
         "authorization_response_iss_parameter_supported": True,
         # Client ID Metadata Documents (MCP 2025-11-25): a client may name
         # its own HTTPS metadata document instead of registering.
-        "client_id_metadata_document_supported": _cimd_enabled(),
+        "client_id_metadata_document_supported": bool(security_option("mcp_cimd_enabled")),
         "service_documentation": f"{base}/docs",
     }
 
@@ -689,8 +688,8 @@ async def _evict_oldest_clients_if_full(db: AsyncSession) -> None:
     A misconfigured cap (0 or negative ``MCP_DCR_MAX_CLIENTS``) is clamped
     to 1: the overflow math (``count - cap + 1``) would otherwise evict
     essentially the whole table on every registration, which defeats the
-    point of a *bounded* table. Operators who want to turn registration
-    off entirely have the explicit ``MCP_DCR_ENABLED`` kill switch.
+    point of a *bounded* table. Registration itself is turned on and off by
+    ``MCP_DCR_ENABLED``.
     """
     # Serialize the count → evict → insert critical section across
     # concurrent registrations. Without a lock, N concurrent requests can
@@ -779,21 +778,25 @@ async def register_client(
     ``client_secret`` for confidential clients) before starting the
     authorization flow.
 
-    The endpoint is intentionally unauthenticated (the MCP spec relies on
-    open DCR for client onboarding), so it is hardened against abuse
-    instead: an operator kill switch (Settings > Access and security, or
-    ``MCP_DCR_ENABLED``, which wins), a per-IP rate limit, and a bounded
-    client table with oldest-first eviction (see
+    Off by default (Settings > Access and security, or ``MCP_DCR_ENABLED``,
+    which wins): the MCP specification allows open registration without
+    requiring it. On, the endpoint is unauthenticated, so it is hardened
+    against abuse with a per-IP rate limit and a bounded client table with
+    oldest-first eviction (see
     ``_evict_oldest_clients_if_full``). Under ``CREDENTIAL_TRANSPORT_STRICT``
     its route (``_TransportFirstRoute``) refuses a transport the platform
     cannot confirm encrypted before any of them runs.
     """
-    from app.core.security_options import security_option
+    from app.core.security_options import SECURITY_OPTIONS, SECURITY_OPTIONS_PATH, security_option
 
     if not security_option("mcp_dcr_enabled"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Dynamic client registration is disabled on this platform",
+            detail=(
+                "Dynamic client registration is disabled on this platform. Connect with a personal API key, or ask "
+                f'an administrator to turn on "{SECURITY_OPTIONS["mcp_dcr_enabled"].label}" (MCP_DCR_ENABLED) in '
+                f"{SECURITY_OPTIONS_PATH}."
+            ),
         )
 
     # Throttle before any DB work so a registration flood is rejected with
