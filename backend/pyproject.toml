@@ -14,8 +14,8 @@ requires-python = ">=3.14"
 dependencies = [
   # Web framework
   "fastapi==0.136.1",
-  "uvicorn[standard]==0.56.0",
-  "python-multipart==0.0.34",
+  "uvicorn[standard]==0.58.0",
+  "python-multipart==0.0.37",
 
   # Database
   "sqlalchemy[asyncio]==2.1.10",
@@ -35,7 +35,7 @@ dependencies = [
   # outbound A2A registration impersonates a partner's service account
   # (app/a2a/client/credentials.py). Already present transitively; pinned here
   # because it is now depended on by name.
-  "google-auth==2.63.5",
+  "google-auth==2.63.7",
   "boto3>=1.35.0",  # AWS Bedrock (optional — only needed for bedrock provider)
 
   # MCP (Model Context Protocol) – tool calling support
@@ -46,9 +46,9 @@ dependencies = [
   "cryptography==50.0.2",
   # Web Push payload encryption (RFC 8188 / 8291) for linked phones
   # (services/mobile_push.py); VAPID is signed with pyjwt above.
-  "http-ece==1.2.2",
+  "http-ece==1.2.3",
   "bcrypt==5.1.0",
-  "authlib==1.9.11",
+  "authlib==1.10.0",
   "defusedxml==0.7.1",  # untrusted XML parsing (template asset SVG sanitizer)
   "httpx==0.29.0",
   "python3-saml==1.16.0",
@@ -65,15 +65,15 @@ dependencies = [
   "croniter==6.2.4",
 
   # Document processing + web crawling
-  "tiktoken==0.13.0",
-  "pypdf==6.21.4",
+  "tiktoken==0.14.0",
+  "pypdf==7.4.2",
   # PDF -> PNG rasterization for the ``document_vision`` tools: an agent studying
   # a source deck needs to SEE the page, not read its extracted words. pypdfium2
   # bundles Google's PDFium as a self-contained wheel (manylinux/musllinux/macOS/
   # Windows) and needs NO system libraries — the same constraint that picked
   # resvg-py over the Cairo-backed renderers. PyMuPDF was avoided on purpose (AGPL)
   # and pdf2image too (it shells out to a poppler binary this image does not ship).
-  "pypdfium2==5.15.2",
+  "pypdfium2==5.16.0",
   "python-docx==1.2.0",
   "python-pptx==1.0.2",
   "openpyxl==3.1.5",
@@ -86,7 +86,7 @@ dependencies = [
 
   # Observability
   "langfuse==4.6.1",
-  "prometheus_client==0.26.0",
+  "prometheus_client==0.27.0",
   # Usage telemetry — anonymous adoption metrics exported via OTLP/HTTP to the
   # Filigran telemetry collector (see services/telemetry.py). Already pulled in
   # transitively by langfuse; pinned explicitly so telemetry is a first-class
@@ -97,7 +97,7 @@ dependencies = [
   "opentelemetry-exporter-otlp-proto-http==1.35.0",
 
   # Logging
-  "structlog==25.5.0",
+  "structlog==26.1.0",
 
   # Channel adapters (optional — only needed if the channel is used)
   "discord.py>=2.4.0",  # Discord Gateway bot
@@ -112,7 +112,7 @@ dependencies = [
   # MITRE ATLAS data parsing (integrations/providers/mitre_atlas.py) — the
   # provider imports yaml directly; pinned explicitly instead of relying on
   # the transitive dependency other packages happen to pull in.
-  "PyYAML==6.0.4",
+  "PyYAML==6.0.5",
 
   # Image processing (LLM vision optimization — resize before sending to providers)
   "Pillow>=11.0.0",
@@ -123,7 +123,7 @@ dependencies = [
   # (Cairo/freetype) required. svglib+reportlab were avoided on purpose: their
   # renderPM PNG path pulls rlPyCairo -> pycairo -> system Cairo, which has no
   # Linux wheel and fails to build in CI with `Dependency "cairo" not found`.
-  "resvg-py==0.5.0",
+  "resvg-py==0.6.0",
 
   # Code interpreter (sandboxed Python execution in chat)
   "matplotlib==3.11.2",
@@ -142,7 +142,7 @@ dependencies = [
   "minio==7.2.20",
 
   # API documentation
-  "scalar-fastapi==1.14.0",
+  "scalar-fastapi==1.15.0",
 
   # Utilities
   "pydantic[email]==2.14.4",
@@ -152,7 +152,7 @@ dependencies = [
   "jsonschema==4.26.0",
 
   # Filigran
-  "pycti==7.261210.0",
+  "pycti==7.261223.0",
 
   # Evaluation metric suite (vendored). The suite itself lives at
   # app/evaluation_metrics/; these are the third-party packages it imports.
@@ -169,20 +169,20 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-  "pytest==9.0.3",
+  "pytest==9.2.0",
   "pytest-asyncio==1.5.0",
   "pytest-cov==7.1.0",
-  "pytest-randomly==4.1.0",
+  "pytest-randomly==5.1.0",
   "pytest-xdist==3.9.0",
   # Linting (dev/CI only — not shipped in production images)
   "ruff==0.17.7",
   "vulture==2.16",
   # Type checking (dev/CI only). Scoped strictly to app/services/evaluation/extraction
   # by [tool.mypy] below; the legacy backend is deliberately not checked.
-  "mypy==1.20.2",
+  "mypy==2.5.0",
   # PyYAML's typeshed stubs: without them mypy reports every `import yaml` as
   # import-untyped on the lines the sandbox's backend-types check reads.
-  "types-PyYAML==6.0.12.20261206",
+  "types-PyYAML==6.0.12.20261223",
   # Parses the chat commands' Markdown in their tests, as a CommonMark
   # renderer would (dev/CI only).
   "markdown-it-py==4.0.0",

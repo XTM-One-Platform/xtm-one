@@ -93,7 +93,7 @@ async def _tenant(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Tenant]:
     from app.core import database
 
     # No option comes from this process's own environment.
-    monkeypatch.setattr(settings, "_environment_fields", frozenset())
+    monkeypatch.setitem(settings.__pydantic_private__, "_environment_fields", frozenset())
     so.reset_snapshot()
     async with scratch_database("admin_security_tools", tables=_TABLES, extensions=("vector",)) as db:
         async with db.engine.begin() as conn:
@@ -273,7 +273,7 @@ async def test_a_removal_takes_one_to_a_hundred_explicit_ids(monkeypatch: pytest
 
 async def test_the_options_say_their_value_their_source_and_their_lock(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _tenant(monkeypatch) as tenant:
-        monkeypatch.setattr(settings, "_environment_fields", frozenset({"min_password_length"}))
+        monkeypatch.setitem(settings.__pydantic_private__, "_environment_fields", frozenset({"min_password_length"}))
         await tenant.store({"invitation_expire_hours": 24})
         options = {option["key"]: option for option in (await tenant.read("get_security_options"))["options"]}
         assert set(options) == set(so.SECURITY_OPTIONS)
@@ -357,7 +357,7 @@ async def test_a_stricter_value_saved_elsewhere_is_never_undone(monkeypatch: pyt
 
 async def test_a_locked_option_is_refused_with_what_locks_it(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _tenant(monkeypatch) as tenant:
-        monkeypatch.setattr(settings, "_environment_fields", frozenset({"mcp_dcr_enabled"}))
+        monkeypatch.setitem(settings.__pydantic_private__, "_environment_fields", frozenset({"mcp_dcr_enabled"}))
         assert "MCP_DCR_ENABLED" in await tenant.ask("tighten_security_option", key="mcp_dcr_enabled", value=False)
         monkeypatch.setattr(settings, "platform_mode", "xtm_one")
         refused = await tenant.ask("tighten_security_option", key="quota_fail_mode", value="closed")

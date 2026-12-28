@@ -81,7 +81,7 @@ def _copilot_open(monkeypatch):
     """Copilot mode with ``QUOTA_FAIL_MODE=open``: an outage runs unmetered."""
     monkeypatch.setattr(settings, "platform_mode", "copilot")
     monkeypatch.setattr(settings, "quota_fail_mode", "open")
-    monkeypatch.setattr(settings, "_environment_fields", frozenset({"quota_fail_mode"}))
+    monkeypatch.setitem(settings.__pydantic_private__, "_environment_fields", frozenset({"quota_fail_mode"}))
     _pin(monkeypatch, **ENTERPRISE)
 
 

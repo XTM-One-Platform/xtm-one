@@ -128,7 +128,7 @@ async def test_an_upgraded_installation_keeps_its_clients_and_an_administrator_m
     monkeypatch.setattr(mcp_oauth, "_consume_auth_code", _code)
     monkeypatch.setattr(mcp_oauth, "_consume_refresh_token", _refresh)
     monkeypatch.setattr("app.services.audit.log_audit", _no_op)
-    monkeypatch.setattr(settings, "_environment_fields", frozenset())
+    monkeypatch.setitem(settings.__pydantic_private__, "_environment_fields", frozenset())
     monkeypatch.setattr(settings, _OPTION, type(settings).model_fields[_OPTION].default)
 
     async with scratch_database("dcr_off_upgrade", tables=_TABLES, extensions=("vector",)) as db:
