@@ -3561,6 +3561,43 @@ async def _check_trigger_integration_delivery(db: AsyncSession, findings: list[A
         )
 
 
+def _check_platform_config_before_sign_in(findings: list[AuditFinding]) -> None:
+    """What ``GET /platform/config`` answers to a caller who is not signed in."""
+    if settings.platform_config_requires_sign_in:
+        findings.append(
+            AuditFinding(
+                id="access.platform_config_short_before_sign_in",
+                category="access",
+                severity="pass",
+                title="The platform configuration is short before sign-in",
+                description=(
+                    "PLATFORM_CONFIG_REQUIRES_SIGN_IN is true: without signing in, the platform configuration "
+                    "holds only what the sign-in page reads."
+                ),
+                control="access.platform_config_requires_sign_in",
+            )
+        )
+        return
+    findings.append(
+        AuditFinding(
+            id="access.platform_config_before_sign_in",
+            category="access",
+            severity="warning",
+            title="The platform configuration is readable without signing in",
+            description=(
+                "GET /api/v1/platform/config answers anyone who can reach the platform with its version, its "
+                "instance ID, its license details and quotas, the status of its connected products and its "
+                "security switches. It holds no secret and no user data."
+            ),
+            recommendation=(
+                "To keep them for signed-in people, set PLATFORM_CONFIG_REQUIRES_SIGN_IN=true on the platform. "
+                "Give an API key first to any monitoring probe that reads this address."
+            ),
+            control="access.platform_config_requires_sign_in",
+        )
+    )
+
+
 async def _check_assignment_unbound_integrations(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """The enabled assignments of a shared agent that still use a personal
     integration of its owner the agent no longer binds."""
@@ -6381,6 +6418,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_relays(db, findings)
     await _check_assignments(db, findings)
     await _check_trigger_integration_delivery(db, findings)
+    _check_platform_config_before_sign_in(findings)
     await _check_assignment_unbound_integrations(db, findings)
     await _check_flow_target_reach(db, findings)
     await _check_event_matching(db, findings)
