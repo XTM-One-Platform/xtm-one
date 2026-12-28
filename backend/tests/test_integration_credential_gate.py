@@ -262,14 +262,22 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the token
         # goes to the provider's own reader, which only reads.
         "services/ctem/sources/connected.py",
-        # CTEM SecurityScorecard sync (#3927 S5): each connected SecurityScorecard integration the
-        # signal sources drawer keeps on (securityscorecard:sync), for its owner (integration.user_id);
-        # the token only reads the portfolios and their companies' ratings (read_securityscorecard).
-        "integrations/providers/securityscorecard/signals.py",
+        # CTEM Entra ID Protection sync (#3927 S3): each connected Entra ID integration the signal
+        # sources drawer keeps on (entra:sync), for its owner (integration.user_id); the token only
+        # reads the risky users and leaked-credentials detections (read_entra).
+        "integrations/providers/entra/signals.py",
         # CTEM Wiz findings pass (#3925 S3b): the first connected Wiz integration not
         # taken off the source, for its owner (integration.user_id); the token only
         # reads the open and resolved vulnerability findings (read-only GraphQL).
         "integrations/providers/wiz/signals.py",
+        # CTEM Okta credential leak pass (#3929): each connected Okta integration the signal
+        # sources drawer keeps on (okta:sync), for its owner (integration.user_id); the token
+        # only reads the System Log risk and ThreatInsight events (read-only).
+        "integrations/providers/okta/signals.py",
+        # CTEM Snyk code flaw pass (#3929): each connected Snyk integration the signal sources
+        # drawer keeps on (snyk:sync), for its owner (integration.user_id); the token only
+        # reads the orgs, projects and open issues (read-only REST).
+        "integrations/providers/snyk/signals.py",
         # CTEM Dependabot close guard (#4207): before a fixed / auto_dismissed delivery closes a
         # case, the GitHub integration the delivery came on (else a connected one), for its owner
         # (integration.user_id); the token only reads the default branch commit and one manifest.
@@ -287,10 +295,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # token only reads the open Dependabot and code scanning alerts and the GitLab dependency
         # vulnerabilities (read_code_findings, read-only), apart from every inventory sync.
         "services/ctem_code_findings_sync.py",
-        # CTEM Prisma Cloud alerts pass (#3929): each connected Prisma Cloud integration the signal
-        # sources drawer keeps on (prisma_cloud:sync), for its owner (integration.user_id); the
-        # token only logs in and reads the open policy alerts and Code Security secrets (read-only).
-        "integrations/providers/prisma_cloud/signals.py",
+        # CTEM validation platform reads (#6849): each connected NodeZero, Picus or AttackIQ integration
+        # the signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the
+        # token only reads findings and run results.
+        "services/ctem/sources/reads.py",
         # CTEM case re-test (#6849): to scope and start one test, an integration the acting agent holds
         # with write access, for the person the turn or run acts for (acting_token, after the case's
         # validation gate); to read that run's result, the same integration for its owner.
