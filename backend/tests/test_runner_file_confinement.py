@@ -333,6 +333,7 @@ async def test_an_empty_file_result_fits_a_limit_of_zero_as_before(monkeypatch, 
         status="dispatched",
         conversation_id=None,
         assignment_run_id=None,
+        agent_id=None,
         user_id=None,
     )
 
