@@ -31,6 +31,7 @@ from sqlalchemy.sql.elements import BinaryExpression, BindParameter, False_, Nul
 
 import app.api.oauth_callbacks as callbacks
 import app.core.rate_limit as rate_limit_module
+import app.integrations.providers.github.app_installations as installs
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit as real_enforce_rate_limit
 from app.core.security import decrypt_value, encrypt_value
@@ -271,7 +272,7 @@ def github(monkeypatch):
         kwargs.pop("limits", None)
         return real_client(*args, transport=httpx.MockTransport(holder["gh"].handler), **kwargs)
 
-    monkeypatch.setattr(callbacks.httpx, "AsyncClient", _client)
+    monkeypatch.setattr(httpx, "AsyncClient", _client)
 
     def _configure(**kwargs):
         holder["gh"] = _GitHub(**kwargs)
@@ -288,7 +289,7 @@ def audits(monkeypatch):
     async def _record(_db, **kwargs):
         entries.append(kwargs)
 
-    monkeypatch.setattr(callbacks, "log_system_audit", _record)
+    monkeypatch.setattr(installs, "log_system_audit", _record)
     return entries
 
 
@@ -300,7 +301,7 @@ def rate_limits(monkeypatch):
     async def _record(_request, name, **kwargs):
         calls.append((name, kwargs.get("bucket")))
 
-    monkeypatch.setattr(callbacks, "enforce_rate_limit", _record)
+    monkeypatch.setattr(installs, "enforce_rate_limit", _record)
     return calls
 
 
@@ -535,7 +536,7 @@ async def test_an_owner_less_integration_with_no_admin_to_anchor_on_is_logged(gi
     shared = _integration(None, token="ghu_admin", installations=[111], company_managed=True)
     shared.oauth_token_owner_id = uuid.uuid4()  # a deleted user
 
-    with caplog.at_level("WARNING", logger=callbacks.logger.name):
+    with caplog.at_level("WARNING", logger=installs.logger.name):
         await _install(_Session([shared], _default(), users=[_user("user", 0)]))
 
     assert _recorded(shared) == ["111", "222"]
@@ -652,7 +653,7 @@ async def test_an_integration_reconnected_with_another_account_during_the_proof_
         on_user=_reconnect,
     )
 
-    with caplog.at_level("INFO", logger=callbacks.logger.name):
+    with caplog.at_level("INFO", logger=installs.logger.name):
         response = await _install(_Session([own], _default()))
 
     assert _recorded(own) == ["111"]
@@ -720,7 +721,7 @@ async def test_a_token_that_changes_again_during_the_second_proof_is_left_alone(
         on_user=_refresh,
     )
 
-    with caplog.at_level("INFO", logger=callbacks.logger.name):
+    with caplog.at_level("INFO", logger=installs.logger.name):
         response = await _install(_Session([own], _default()))
 
     assert _recorded(own) == ["111"]
@@ -752,7 +753,7 @@ async def test_an_integration_marked_during_the_proof_is_left_alone(github, audi
 
 
 async def test_a_candidate_github_does_not_answer_for_in_time_is_left_alone(github, monkeypatch):
-    monkeypatch.setattr(callbacks, "_INSTALL_PROOF_BUDGET_SECS", 0.5)
+    monkeypatch.setattr(installs, "_INSTALL_PROOF_BUDGET_SECS", 0.5)
     github(
         accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_alice": INSTALLER_ACCOUNT},
         visible={"ghu_installer": [222]},
@@ -770,7 +771,7 @@ async def test_a_candidate_github_does_not_answer_for_in_time_is_left_alone(gith
 
 
 async def test_one_deadline_bounds_the_whole_proof(github, monkeypatch):
-    monkeypatch.setattr(callbacks, "_INSTALL_PROOF_BUDGET_SECS", 0.2)
+    monkeypatch.setattr(installs, "_INSTALL_PROOF_BUDGET_SECS", 0.2)
     github(
         accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_alice": INSTALLER_ACCOUNT},
         visible={"ghu_installer": [222]},
@@ -853,16 +854,16 @@ class _FakeRedis:
 @pytest.fixture
 def real_rate_limit(monkeypatch):
     redis = _FakeRedis()
-    monkeypatch.setattr(callbacks, "enforce_rate_limit", real_enforce_rate_limit)
+    monkeypatch.setattr(installs, "enforce_rate_limit", real_enforce_rate_limit)
     monkeypatch.setattr(rate_limit_module, "redis_client", AsyncMock(return_value=redis))
     return redis
 
 
 def test_the_limits_are_far_above_a_legitimate_install():
     """One install is one callback; a retried one a few."""
-    assert callbacks._INSTALL_CALLBACKS_PER_INSTALLATION >= 10
-    assert callbacks._INSTALL_CALLBACKS_PER_CLIENT >= 30
-    assert callbacks._INSTALL_CALLBACK_WINDOW_SECS <= 600
+    assert installs._INSTALL_CALLBACKS_PER_INSTALLATION >= 10
+    assert installs._INSTALL_CALLBACKS_PER_CLIENT >= 30
+    assert installs._INSTALL_CALLBACK_WINDOW_SECS <= 600
 
 
 @pytest.mark.parametrize(
@@ -876,7 +877,7 @@ def test_the_limits_are_far_above_a_legitimate_install():
 async def test_a_callback_past_the_limit_is_answered_429_before_github_is_asked(
     github, monkeypatch, real_rate_limit, limit_name, installation_ids
 ):
-    monkeypatch.setattr(callbacks, limit_name, 2)
+    monkeypatch.setattr(installs, limit_name, 2)
     gh = github(
         accounts={"ghu_installer": INSTALLER_ACCOUNT, "ghu_alice": INSTALLER_ACCOUNT},
         visible={"ghu_installer": [222, 333, 444]},

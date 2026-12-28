@@ -121,7 +121,8 @@ def test_defaults_are_exactly_todays_defaults():
         "session_idle_timeout_minutes": 0,
         # No maximum, keys may live without an expiry as before.
         "api_key_max_lifetime_days": 0,
-        "mcp_dcr_enabled": True,
+        # An MCP client registers itself only where an administrator allows it (#7117).
+        "mcp_dcr_enabled": False,
         "mcp_cimd_enabled": True,
         "mcp_outbound_dcr_enabled": True,
         "oauth_token_url_strict": False,
@@ -816,7 +817,8 @@ async def test_the_refresh_loop_survives_an_error_and_stops_on_cancel(monkeypatc
 def test_a_process_that_never_read_the_database_uses_the_environment_and_default(env):
     so.reset_snapshot()
     assert not so.snapshot_loaded()
-    assert security_option("mcp_dcr_enabled") is True
+    assert security_option("mcp_dcr_enabled") is False
+    assert security_option("mcp_cimd_enabled") is True
 
 
 # ---------------------------------------------------------------------------
@@ -1002,6 +1004,29 @@ async def test_invitations_default_to_the_stored_lifetime(env, monkeypatch):
     assert minted == [168, 3, 48]
 
 
+@pytest.mark.parametrize(
+    ("variable", "stored", "on", "source"),
+    [
+        (None, {}, False, SOURCE_DEFAULT),
+        # What docker-compose.yml passes when the deployment sets nothing.
+        ("", {}, False, SOURCE_DEFAULT),
+        (None, {"mcp_dcr_enabled": True}, True, SOURCE_DATABASE),
+        (None, {"mcp_dcr_enabled": False}, False, SOURCE_DATABASE),
+        ("true", {}, True, SOURCE_ENVIRONMENT),
+        ("true", {"mcp_dcr_enabled": False}, True, SOURCE_ENVIRONMENT),
+        ("false", {"mcp_dcr_enabled": True}, False, SOURCE_ENVIRONMENT),
+    ],
+)
+def test_mcp_self_registration_is_off_until_someone_turns_it_on(
+    env: _Environment, variable: str | None, stored: dict[str, bool], on: bool, source: str
+) -> None:
+    if variable is not None:
+        env("MCP_DCR_ENABLED", variable)
+    so.publish_stored(stored)
+    assert security_option("mcp_dcr_enabled") is on
+    assert security_option_source("mcp_dcr_enabled") == source
+
+
 @pytest.mark.asyncio
 async def test_mcp_client_registration_follows_the_stored_switch(env):
     from app.api.v1.mcp_oauth import register_client
@@ -1075,11 +1100,8 @@ def test_every_trigger_matches_exactly_with_the_stored_switch(env):
 
 
 def test_notification_verification_follows_the_stored_switch(env):
-    from app.services.integration_notification_auth import (
-        SlackSigningSecrets,
-        admin_app_scoping_required,
-        check_slack_delivery,
-    )
+    from app.services.integration_notification_auth import admin_app_scoping_required
+    from app.services.slack_notification_auth import SlackSigningSecrets, check_slack_delivery
 
     unsigned = (SlackSigningSecrets(), b"{}", "", "")
     assert check_slack_delivery(*unsigned).compatible  # accepted, as before

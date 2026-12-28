@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +41,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.helpers import user_visible_filter
 from app.models.flow import Flow
 from app.models.user import User
+
+if TYPE_CHECKING:
+    from app.services.flow_runner import CustomToolScope
 
 CALL_KIND = "flow.call"
 
@@ -781,6 +784,117 @@ async def check_source_references(
         )
     # Every flow write calls this check, so trace inspection is held here too.
     return issues + await check_trace_tool_references(db, user, graph=graph, previous_graph=previous_graph)
+
+
+#: The node kinds whose target is checked against the flow's reach, and the field naming it.
+_OWNER_REACH_TARGETS = {"agent": ("agent_id", "agent"), "action.trigger_assignment": ("assignment_id", "assignment")}
+
+
+async def check_owner_reach_references(
+    db: AsyncSession,
+    user: User,
+    *,
+    graph: Any,
+    flow_owner_id: Any,
+    is_company_managed: bool,
+) -> list[dict[str, Any]]:
+    """Warn about an agent node's agent or a Trigger assignment node's
+    assignment that the flow's reach does not hold.
+
+    The reach is that of the flow's writers (``flow_custom_tool_scope``),
+    whoever writes or runs it, so a co-editor's or an admin's pick may be
+    outside it. The step still runs, unless ``flow_targets_owner_reach_strict``
+    is on. An id naming no row is left to the run, as for an imported flow.
+    """
+    from app.core.config import settings
+    from app.services.flow_runner import custom_tool_scope_for_flow
+
+    refs = _owner_reach_refs(graph)
+    if not refs:
+        return []
+    owner = _as_uuid(str(flow_owner_id)) if flow_owner_id is not None else None
+    scope = await custom_tool_scope_for_flow(db, owner_id=owner, is_company_managed=is_company_managed, fallback=user)
+    _existing, outside = await _targets_outside(db, refs, scope)
+    strict = settings.flow_targets_owner_reach_strict
+    effect = "so this step fails when the flow runs" if strict else "but this step still runs"
+    return [
+        {
+            "code": "reference.outside_owner_reach",
+            "message": (
+                f"The flow's owner cannot see this {kind}, {effect}. Pick one the owner can see, or share it with them."
+            ),
+            "severity": "warning",
+            "node_id": node_id,
+            "edge_id": None,
+            "field": field,
+        }
+        for node_id, field, kind, value in refs
+        if value in outside
+    ]
+
+
+def _owner_reach_refs(graph: Any) -> list[tuple[Any, str, str, uuid.UUID]]:
+    """``(node id, field, kind, target id)`` of each node of :data:`_OWNER_REACH_TARGETS`."""
+    refs: list[tuple[Any, str, str, uuid.UUID]] = []
+    for node in (graph.get("nodes") or []) if isinstance(graph, dict) else []:
+        if not isinstance(node, dict) or node.get("kind") not in _OWNER_REACH_TARGETS:
+            continue
+        field, kind = _OWNER_REACH_TARGETS[node["kind"]]
+        parsed = _as_uuid(str((node.get("config") or {}).get(field) or ""))
+        if parsed is not None:
+            refs.append((node.get("id"), field, kind, parsed))
+    return refs
+
+
+async def _targets_outside(
+    db: AsyncSession, refs: list[tuple[Any, str, str, uuid.UUID]], scope: CustomToolScope
+) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+    """The targets of *refs* that exist, and those of them out of *scope*."""
+    from app.models.agent import Agent
+    from app.models.assignment import Assignment
+    from app.services.flow_runner import agent_reach_filter, assignment_reach_filter
+
+    existing: set[uuid.UUID] = set()
+    outside: set[uuid.UUID] = set()
+    for model, reach, kind in (
+        (Agent, agent_reach_filter(scope), "agent"),
+        (Assignment, assignment_reach_filter(scope), "assignment"),
+    ):
+        ids = {ref[3] for ref in refs if ref[2] == kind}
+        if ids:
+            found = set((await db.execute(select(model.id).where(model.id.in_(ids)))).scalars())
+            existing |= found
+            outside |= found - set((await db.execute(select(model.id).where(model.id.in_(ids), reach))).scalars())
+    return existing, outside
+
+
+async def flow_target_visibility(db: AsyncSession) -> tuple[int, list[tuple[uuid.UUID, str]]]:
+    """How many active flows have an agent or Trigger assignment node with an
+    existing target, and the ``(id, name)`` of those with one out of the
+    flow's reach, by name. A flow with no owner is held to its runner's reach,
+    so it is not counted."""
+    from app.models.flow import FLOW_STATUS_ACTIVE
+    from app.services.flow_runner import CustomToolScope, custom_tool_scope_of
+
+    flows = (await db.execute(select(Flow).where(Flow.status == FLOW_STATUS_ACTIVE))).scalars().all()
+    refs_of = {flow.id: refs for flow in flows if (refs := _owner_reach_refs(flow.graph))}
+    owner_ids = {flow.user_id for flow in flows if flow.id in refs_of and not flow.is_company_managed and flow.user_id}
+    owners = (await db.execute(select(User).where(User.id.in_(owner_ids)))).scalars().all() if owner_ids else []
+    scopes = {owner.id: await custom_tool_scope_of(db, owner) for owner in owners}
+    checked = 0
+    unseen: list[tuple[uuid.UUID, str]] = []
+    for flow in flows:
+        if flow.is_company_managed:
+            scope: CustomToolScope | None = CustomToolScope(None, (), True)
+        else:
+            scope = scopes.get(flow.user_id) if flow.user_id else None
+        if scope is None or flow.id not in refs_of:
+            continue
+        existing, outside = await _targets_outside(db, refs_of[flow.id], scope)
+        checked += bool(existing)
+        if outside:
+            unseen.append((flow.id, flow.name))
+    return checked, sorted(unseen, key=lambda row: (row[1] or "", str(row[0])))
 
 
 def _wired_trace_suites(graph: Any) -> list[tuple[Any, str, set[str]]]:

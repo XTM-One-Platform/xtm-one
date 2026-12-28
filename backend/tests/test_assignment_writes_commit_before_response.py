@@ -108,6 +108,7 @@ async def test_create_assignment_commits_before_responding(monkeypatch):
         is_company_managed=False,
         is_builtin=False,
         name="Agent",
+        integration_bindings=None,
         builtin_tool_ids=[],
     )
 

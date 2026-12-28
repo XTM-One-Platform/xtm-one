@@ -75,6 +75,7 @@ from app.services.audit import log_audit
 from app.services.branding import get_branding, get_cached_branding
 from app.services.mcp_oauth_clients import (
     cached_refusal,
+    displayed_client_name,
     document_host,
     is_metadata_document_url,
     redirect_uri_allowed,
@@ -133,8 +134,8 @@ ID_TOKEN_EXPIRE_MINUTES = 10
 MAX_SCOPE_LENGTH = 500
 MAX_NONCE_LENGTH = 255
 
-# RFC 7591 / the MCP spec require Dynamic Client Registration to stay
-# unauthenticated (clients self-register before any user session exists),
+# Dynamic Client Registration (RFC 7591), off by default, takes no
+# authentication when on (clients self-register before any user session exists),
 # so abuse resistance comes from per-IP throttling
 # (``settings.mcp_dcr_rate_limit`` per hour) + a bounded client table
 # (``settings.mcp_dcr_max_clients``) instead of a login gate.
@@ -582,18 +583,17 @@ def _authorization_server_document(path: str) -> dict[str, Any]:
     suffix = path.strip("/")
     if suffix and suffix != _issuer_path_segments():
         raise HTTPException(status_code=404, detail="Not Found")
+    from app.core.security_options import security_option
+
     base = _base_url()
-
-    def _cimd_enabled() -> bool:
-        from app.core.security_options import security_option
-
-        return bool(security_option("mcp_cimd_enabled"))
-
+    # Advertised only while it accepts a registration: a client that finds none
+    # signs in with its metadata document or says it needs a client ID.
+    registration = {"registration_endpoint": f"{base}/mcp/oauth/register"} if security_option("mcp_dcr_enabled") else {}
     return {
         "issuer": base,
         "authorization_endpoint": f"{base}/mcp/oauth/authorize",
         "token_endpoint": f"{base}/mcp/oauth/token",
-        "registration_endpoint": f"{base}/mcp/oauth/register",
+        **registration,
         "revocation_endpoint": f"{base}/mcp/oauth/revoke",
         "response_types_supported": ["code"],
         # Registered grants are advertised alongside the built-ins, so a
@@ -612,7 +612,7 @@ def _authorization_server_document(path: str) -> dict[str, Any]:
         "authorization_response_iss_parameter_supported": True,
         # Client ID Metadata Documents (MCP 2025-11-25): a client may name
         # its own HTTPS metadata document instead of registering.
-        "client_id_metadata_document_supported": _cimd_enabled(),
+        "client_id_metadata_document_supported": bool(security_option("mcp_cimd_enabled")),
         "service_documentation": f"{base}/docs",
     }
 
@@ -688,8 +688,8 @@ async def _evict_oldest_clients_if_full(db: AsyncSession) -> None:
     A misconfigured cap (0 or negative ``MCP_DCR_MAX_CLIENTS``) is clamped
     to 1: the overflow math (``count - cap + 1``) would otherwise evict
     essentially the whole table on every registration, which defeats the
-    point of a *bounded* table. Operators who want to turn registration
-    off entirely have the explicit ``MCP_DCR_ENABLED`` kill switch.
+    point of a *bounded* table. Registration itself is turned on and off by
+    ``MCP_DCR_ENABLED``.
     """
     # Serialize the count → evict → insert critical section across
     # concurrent registrations. Without a lock, N concurrent requests can
@@ -778,21 +778,25 @@ async def register_client(
     ``client_secret`` for confidential clients) before starting the
     authorization flow.
 
-    The endpoint is intentionally unauthenticated (the MCP spec relies on
-    open DCR for client onboarding), so it is hardened against abuse
-    instead: an operator kill switch (Settings > Access and security, or
-    ``MCP_DCR_ENABLED``, which wins), a per-IP rate limit, and a bounded
-    client table with oldest-first eviction (see
+    Off by default (Settings > Access and security, or ``MCP_DCR_ENABLED``,
+    which wins): the MCP specification allows open registration without
+    requiring it. On, the endpoint is unauthenticated, so it is hardened
+    against abuse with a per-IP rate limit and a bounded client table with
+    oldest-first eviction (see
     ``_evict_oldest_clients_if_full``). Under ``CREDENTIAL_TRANSPORT_STRICT``
     its route (``_TransportFirstRoute``) refuses a transport the platform
     cannot confirm encrypted before any of them runs.
     """
-    from app.core.security_options import security_option
+    from app.core.security_options import SECURITY_OPTIONS, SECURITY_OPTIONS_PATH, security_option
 
     if not security_option("mcp_dcr_enabled"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Dynamic client registration is disabled on this platform",
+            detail=(
+                "Dynamic client registration is disabled on this platform. Connect with a personal API key, or ask "
+                f'an administrator to turn on "{SECURITY_OPTIONS["mcp_dcr_enabled"].label}" (MCP_DCR_ENABLED) in '
+                f"{SECURITY_OPTIONS_PATH}."
+            ),
         )
 
     # Throttle before any DB work so a registration flood is rejected with
@@ -1169,28 +1173,32 @@ async function authorizeWithSession() {
 def _client_presentation(client: OAuthClient, client_id: str, redirect_uri: str) -> dict[str, str]:
     """What the consent page says of the client, by kind.
 
-    A registered client is named by its registration. A metadata-document
-    client is named by the host its document is served from - the one thing
-    no other party can claim - with its ``client_name`` shown as what it says
-    it is, and the host the code goes to, flagged when it is this computer or
-    another site than the document's (MCP 2025-11-25, CIMD security
-    considerations: the redirect host must be shown).
+    A platform's sign-in client is named by its registration. A client that
+    registered itself has no host: it is shown as unverified (empty
+    ``client_host``). A metadata-document client is named by the host its
+    document is served from - the one thing no other party can claim. Both have
+    their ``client_name`` shown as what they say they are, and the host the code
+    goes to, flagged when it is this computer or another site than the
+    document's (MCP 2025-11-25, CIMD security considerations: the redirect host
+    must be shown).
     """
-    if not is_metadata_document_url(client_id):
+    if client_id.startswith(PLATFORM_CLIENT_PREFIX):
         return {"client_name": client.client_name or client_id}
-    host = document_host(client_id)
+    host = document_host(client_id) if is_metadata_document_url(client_id) else ""
     try:
         target = urlparse(redirect_uri).hostname or ""
     except ValueError:
         target = ""
     if target in ("localhost", "127.0.0.1", "::1"):
         note = "an application on this computer. Authorize only if you started this sign-in from it."
+    elif not host:
+        note = "check that you know this address before you authorize."
     elif target.lower() != host.lower():
         note = "a site other than the one the application is served from."
     else:
         note = ""
     return {
-        "client_name": client.client_name or "",
+        "client_name": displayed_client_name(client.client_name),
         "client_host": host,
         "redirect_host": target,
         "redirect_note": note,
@@ -1200,7 +1208,7 @@ def _client_presentation(client: OAuthClient, client_id: str, redirect_uri: str)
 def _consent_html(
     *,
     client_name: str,
-    client_host: str = "",
+    client_host: str | None = None,
     redirect_host: str = "",
     redirect_note: str = "",
     error: str = "",
@@ -1224,9 +1232,10 @@ def _consent_html(
     carries the challenge back instead of asking for the email and password.
     """
     app_name = html_module.escape(app_name or get_cached_branding().name)
-    if client_host:
-        # A metadata-document client: the host is the headline, its name a claim.
-        headline = f"<strong>{html_module.escape(client_host)}</strong>"
+    if client_host is not None:
+        # The name is the client's own claim: the headline is the host of a
+        # metadata document, or says that nothing vouches for the application.
+        headline = f"<strong>{html_module.escape(client_host) or 'An unverified application'}</strong>"
         details = ""
         if client_name:
             details += (
@@ -1332,6 +1341,7 @@ def _consent_html(
   .client-claim {{
     margin-top: 8px;
     font-size: 12px;
+    overflow-wrap: anywhere;
   }}
   label {{
     display: block;

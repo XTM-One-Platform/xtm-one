@@ -12,6 +12,7 @@ const state = {
   role: "admin" as string,
   notice: null as null | { ends_at: string; sso: boolean; scim: boolean },
   enabled: [] as boolean[],
+  xtmOne: true,
 };
 
 vi.mock("@/hooks/api/useAuthApi", () => ({ useMe: () => ({ data: { role: state.role } }) }));
@@ -21,6 +22,8 @@ vi.mock("@/hooks/api/useSsoApi", () => ({
     return { data: enabled ? state.notice : undefined };
   },
 }));
+
+vi.mock("@/hooks/usePlatformConfig", () => ({ useIsXtmOne: () => state.xtmOne }));
 
 const { SsoLicenseBanner } = await import("./SsoLicenseBanner");
 
@@ -38,6 +41,7 @@ beforeEach(() => {
   state.role = "admin";
   state.notice = null;
   state.enabled = [];
+  state.xtmOne = true;
 });
 
 describe("SsoLicenseBanner", () => {
@@ -61,6 +65,13 @@ describe("SsoLicenseBanner", () => {
     expect(banner).toHaveTextContent(/The license ends on/);
     expect(banner).toHaveTextContent("Single sign-on then stops: users sign in with a password.");
     expect(banner).toHaveTextContent("SCIM provisioning then only deactivates and deletes accounts.");
+    expect(screen.getByRole("link", { name: "Renew the license" })).toHaveAttribute("href", "/filigran-experience");
+  });
+
+  it("links to Settings > Platform in Copilot mode, which holds the license card there", () => {
+    state.xtmOne = false;
+    state.notice = { ends_at: "2027-01-01T00:00:00Z", sso: true, scim: false };
+    renderBanner();
     expect(screen.getByRole("link", { name: "Renew the license" })).toHaveAttribute("href", "/settings/platform");
   });
 

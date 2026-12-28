@@ -54,7 +54,7 @@ A client that does not support OAuth connects with a personal API key (`fcp-...`
 - **The client says the server does not exist (404)**: the platform behind it (OpenCTI, OpenAEV, OpenCRQ) is not connected to your instance.
 - **The client is refused (403)**: the server is turned off, AI is off, or, for the agents server, the instance does not run Enterprise Edition. Ask your administrator.
 - **No browser page opens**: your client does not support OAuth sign-in. Use an API key.
-- **The sign-in page refuses the client**: an administrator may have turned off client self-registration or client metadata documents in `Settings` > `Security`. Use an API key, or ask your administrator.
+- **The client cannot register, or the sign-in page refuses it**: client self-registration is off by default, so a client without a client metadata document cannot sign in by itself; an administrator may also have turned client metadata documents off. Use an API key, or ask your administrator (`Settings` > `Access and security` > `Security options`).
 - **A web-based client is refused (403) before it signs in**: XTM One only answers web pages served from its own address or from an address your administrator allows.
 
 ## Next step

@@ -9,9 +9,9 @@ import json
 import httpx
 import pytest
 
-from app.api.v1.webhooks import _hubspot_object_type
 from app.integrations.providers import hubspot
 from app.integrations.providers.hubspot_activity import TOOL_SCOPES
+from app.integrations.webhook_adapters.hubspot import object_type
 from app.services.integration_tools import _SafeIntegrationExecutor
 from tests.integration_file_fakes import call, fake_api
 
@@ -213,4 +213,4 @@ async def test_an_empty_engagement_search_is_an_empty_structured_list():
     ],
 )
 def test_a_generic_event_takes_its_object_type_from_its_type_id(subscription, type_id, expected):
-    assert _hubspot_object_type(subscription, type_id) == expected
+    assert object_type(subscription, type_id) == expected

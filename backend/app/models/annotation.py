@@ -99,7 +99,7 @@ class Annotation(Base):
     #: A platform rater's keyed digest (hex SHA-256), when no XTM One user rated.
     rater_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
     #: Where the rating was given: ``web``, or the platform a reaction came from
-    #: (``services.reaction_feedback.SOURCES``).
+    #: (``services.agent_accounts.reactions.source_of``).
     source: Mapped[str] = mapped_column(String(32), nullable=False, default="web", server_default="web")
     #: The reaction that gave a platform rating (normalized), ``None`` for ``web``.
     emoji: Mapped[str | None] = mapped_column(String(32), nullable=True)

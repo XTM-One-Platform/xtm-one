@@ -256,6 +256,10 @@ _NOT_WRITER_GATED = {
         "count_work_items_by_owner",
         "count_work_items_by_status",
         "count_stale_work_items",
+        # The partner-task scope of a stored item, read for the run it starts.
+        "stored_partner_scope",
+        # The platform cancels the item of a revoked partner; no writer asks for it.
+        "withdraw_revoked_partner_item",
         # The dashboard notice: the caller's own items that wait for them.
         "work_items_waiting_for_person",
         # The bell's rows of the same population (#9437).

@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app.integrations.providers import teams_bot
-from app.services import agent_posts, event_poller
+from app.services import agent_posts, graph_event_polls
 from app.tools.base import CallableToolExecutor
 
 TEAM, CHANNEL = "11111111-2222-3333-4444-555555555555", "19:abc@thread.tacv2"
@@ -142,10 +142,10 @@ async def test_the_poller_skips_the_bot_post_and_keeps_the_typed_message(store):
         ]
     }
     wf = SimpleNamespace(id=POSTING)
-    events = await event_poller._poll_microsoft_teams("tok", [f"{TEAM}:{CHANNEL}"], wf, store, _Http(listing))
+    events = await graph_event_polls.poll_teams("tok", [f"{TEAM}:{CHANNEL}"], wf, store, _Http(listing))
     assert [e["message_id"] for e in events] == ["1700000000999"]
     other = SimpleNamespace(id=OTHER)
-    events = await event_poller._poll_microsoft_teams("tok", [f"{TEAM}:{CHANNEL}"], other, store, _Http(listing))
+    events = await graph_event_polls.poll_teams("tok", [f"{TEAM}:{CHANNEL}"], other, store, _Http(listing))
     assert [e["message_id"] for e in events] == ["1700000000000", "1700000000999"], (
         "another assignment still runs on it"
     )

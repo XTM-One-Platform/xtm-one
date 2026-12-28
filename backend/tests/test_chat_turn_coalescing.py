@@ -15,7 +15,7 @@ import pytest
 from app.services import assignment_dispatch
 from app.services import assignment_engine as ae
 from app.services import chat_turn_coalescing as coalescing
-from app.services.event_poller import teams_chat_payload, teams_reply_payload
+from app.services.graph_event_polls import teams_chat_payload, teams_reply_payload
 from tests.test_assignment_delivery_queue import (
     _ai_enabled,  # noqa: F401 - the autouse fixture of the delivery-queue suite
     _build_agent,

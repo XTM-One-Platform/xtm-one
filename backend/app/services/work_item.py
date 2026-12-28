@@ -57,6 +57,13 @@ from sqlalchemy import String, and_, case, cast, delete, false, func, literal, n
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.a2a.partner_scope import (
+    PARTNER_TASK_PAYLOAD_KEY,
+    carry_partner_scope,
+    in_partner_task,
+    public_partner_scope,
+    reopened_partner_scope,
+)
 from app.core.config import settings
 from app.core.json_sql import when_json_parseable
 from app.core.utils import format_exception_message, normalize_correlation_key, safe_uuid
@@ -771,7 +778,8 @@ def serialize_work_item(
         "created_by_agent_id": (str(item.created_by_agent_id) if item.created_by_agent_id else None),
         "title": item.title,
         "description": item.description,
-        "payload": item.payload or {},
+        # A partner-task scope shows as a flag, never naming the partner (``a2a.partner_scope``).
+        "payload": public_partner_scope(item.payload) or {},
         "attachment_file_ids": list(getattr(item, "attachment_file_ids", None) or []),
         "status": item.status,
         "priority": item.priority,
@@ -2526,6 +2534,11 @@ async def create_work_item(
     from app.core.database import async_session
     from app.services.scheduled_work_items import refuse_generic_action_write
 
+    # An item filed while answering an A2A partner's task keeps that task's
+    # scope, for the run it starts later (``a2a.partner_scope``); its text is
+    # filed as an item of its own, never merged into an existing one.
+    payload = carry_partner_scope(payload)
+    in_partner = in_partner_task()
     # An item a company-managed agent files as itself is the company's (#1499),
     # whatever run path or tool files it: listed under Company, its person kept.
     if not is_company_managed and await _creator_is_company_agent(writer, created_by_agent_id):
@@ -2745,7 +2758,7 @@ async def create_work_item(
 
             # A card replacing one that held a person's close shows that answer and what changed (#6580).
             structured_ask, payload = await with_previous_answer(db, key, structured_ask, payload)
-        if red_key:
+        if red_key and not in_partner:
             await _lock_main_red(db, red_key)
             carriers = await _main_red_carriers(db, user_id, red_key)
             if carriers:
@@ -2759,7 +2772,7 @@ async def create_work_item(
         if launch_refusal:
             raise ValueError(launch_refusal)
         # A re-test launch approval is joined below, never returned unchanged here (#4386).
-        if dedupe and key and not ctem_retest_launches.skips_generic_dedupe(key, needs_human):
+        if dedupe and key and not in_partner and not ctem_retest_launches.skips_generic_dedupe(key, needs_human):
             await _lock_dedupe_scope(db, owner_uuid, user_id, key)
             existing = await _same_open_item(db, user_id, key, match_title, named_workspace)
             if existing is None and workspace_id != named_workspace:
@@ -2876,7 +2889,7 @@ async def create_work_item(
                 and await ctem_execution_failure_link.open_failure_ids(db, group_case)
             ):
                 group_case = None
-            if group_case is not None:
+            if group_case is not None and not in_partner:
                 grouped = await ctem_decision_groups.join_group(
                     db,
                     member_id=new_item_id,
@@ -2903,7 +2916,7 @@ async def create_work_item(
                 reason = f"{ctem_decision_groups.GROUPED_REASON_LEAD}{group_item.id}"
                 # The person is asked by the group's card alone.
                 waits_for, waits_for_groups = None, None
-        if needs_human and key and grouped is None:
+        if needs_human and key and grouped is None and not in_partner:
             # One launch approval per scenario and asset (#4386): a re-test joins the one still waiting.
             joined = await ctem_retest_launches.join_open_launch(
                 db,
@@ -2926,6 +2939,7 @@ async def create_work_item(
         if (
             key
             and grouped is None
+            and not in_partner
             and waits_for_a_person(
                 needs_human=needs_human, owner_agent_id=owner_uuid, status=status, due_at=_parse_due(due_at)
             )
@@ -3746,17 +3760,23 @@ async def update_work_item(
             # A test item may only notify a test recipient.
             # The work_item.past_due mark is the platform's too (#1662).
             # So is the requeue stamp (#3560).
-            item.payload = carry_requeued_at(
-                carry_past_due_mark(
-                    normalize_notify_payload(
-                        payload,
+            # So is the partner-task scope: kept whoever writes, taken when a
+            # partner's task writes the payload (``a2a.partner_scope``).
+            item.payload = carry_partner_scope(
+                carry_requeued_at(
+                    carry_past_due_mark(
+                        normalize_notify_payload(
+                            payload,
+                            item.payload,
+                            correlation_key=item.correlation_key,
+                            title=item.title,
+                        ),
                         item.payload,
-                        correlation_key=item.correlation_key,
-                        title=item.title,
                     ),
                     item.payload,
                 ),
                 item.payload,
+                name_partner=False,
             )
         if due_at is not None:
             new_due = _parse_due(due_at)
@@ -3787,6 +3807,9 @@ async def update_work_item(
                         + "; correlation key unchanged",
                     },
                 ]
+        if in_partner_task():
+            # Its status too: reopening an item starts a run on it.
+            item.payload = carry_partner_scope(item.payload, item.payload, name_partner=False)
         previous_owner = item.owner_agent_id
         if owner_agent_id is not None:
             item.owner_agent_id = safe_uuid(owner_agent_id) if owner_agent_id else None
@@ -6488,6 +6511,9 @@ async def answer_work_item(
     """
     from app.core.database import async_session
 
+    if in_partner_task():
+        # A decision waits for its person: an A2A partner's task does not answer it.
+        raise ValueError("a decision is answered by the person it waits for, not in a partner's task")
     key = " ".join((option or "").split())
     words = (text or "").strip()[:MAX_ANSWER_TEXT_CHARS]
     if not key and not words:
@@ -7292,16 +7318,19 @@ async def ask_work_item(
         from app.services.sub_agent import RUN_ONCE_TRIGGER_TYPE, create_sub_agent_task
         from app.services.work_item_run import ASK_ORIGIN
 
-        task = await create_sub_agent_task(
-            None,
-            user_id=str(uid),
-            parent_agent_id=agent_ref["id"],
-            target_agent_id=agent_ref["id"],
-            task_description=ask_run_prompt(action, str(wid), asked_by, words),
-            allow_self=True,
-            extra_metadata={"origin": ASK_ORIGIN, "work_item_id": str(wid), "action": action},
-            own_run_trigger=RUN_ONCE_TRIGGER_TYPE,
-        )
+        if await withdraw_revoked_partner_item(str(wid)):
+            raise WorkItemAskRefusedError("The partner that filed it was revoked: the item was cancelled.")
+        with reopened_partner_scope(await stored_partner_scope(str(wid))):
+            task = await create_sub_agent_task(
+                None,
+                user_id=str(uid),
+                parent_agent_id=agent_ref["id"],
+                target_agent_id=agent_ref["id"],
+                task_description=ask_run_prompt(action, str(wid), asked_by, words),
+                allow_self=True,
+                extra_metadata={"origin": ASK_ORIGIN, "work_item_id": str(wid), "action": action},
+                own_run_trigger=RUN_ONCE_TRIGGER_TYPE,
+            )
         # The run is tied to the item, so an answer that lands after it read it reaches it (#4626).
         await _record_ask_runs(wid, ask_task_run_ids(task))
     item_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
@@ -9119,6 +9148,54 @@ async def list_dispatchable_work_items(
         )
         items = (await db.execute(query)).scalars().all()
     return [serialize_work_item(i, now=now) for i in items]
+
+
+async def stored_partner_scope(work_item_id: str) -> dict | None:
+    """The partner-task scope the stored item carries, for the run it starts (``a2a.partner_scope``).
+
+    Read from the row, never from a serialized item: a read shows the scope
+    as a flag and never names the partner. ``None`` for an item with none.
+    """
+    from app.a2a.partner_scope import PARTNER_PRINCIPAL_PAYLOAD_KEY, queued_partner_task
+    from app.core.database import async_session
+
+    wid = safe_uuid(work_item_id)
+    if wid is None:
+        return None
+    async with async_session() as db:
+        payload = (await db.execute(select(WorkItem.payload).where(WorkItem.id == wid))).scalar_one_or_none()
+    if payload is None or not queued_partner_task(payload):
+        return None
+    return {PARTNER_TASK_PAYLOAD_KEY: True, PARTNER_PRINCIPAL_PAYLOAD_KEY: payload.get(PARTNER_PRINCIPAL_PAYLOAD_KEY)}
+
+
+async def withdraw_revoked_partner_item(work_item_id: str) -> bool:
+    """Cancel an item whose partner's exposure was revoked, before a run starts on it; whether it did."""
+    from app.a2a.partner_scope import exposure_revoked
+    from app.core.database import async_session
+
+    payload = await stored_partner_scope(work_item_id)
+    if payload is None:
+        return False
+    async with async_session() as db:
+        if not await exposure_revoked(db, payload):
+            return False
+        item = (
+            await db.execute(select(WorkItem).where(WorkItem.id == safe_uuid(work_item_id)).with_for_update())
+        ).scalar_one_or_none()
+        if item is None or item.status in WORK_ITEM_TERMINAL_STATUSES:
+            return True
+        previous = item.status
+        item.status = "cancelled"
+        item.result = "The exposure of the partner that filed it was revoked, so nothing was run."
+        item.needs_human = False
+        item.claimed_by_agent_id = None
+        item.claimed_by_run_id = None
+        item.claimed_at = None
+        item.completed_at = item.last_activity_at = datetime.now(UTC)
+        await db.commit()
+    await publish_transition(safe_uuid(work_item_id), previous_status=previous)
+    return True
 
 
 async def release_work_item_claim(

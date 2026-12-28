@@ -16,11 +16,12 @@ from sqlalchemy import select
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.agents import opencrq_risk_budget_desk as desk
 from app.agents.seed import seed_builtin_assignments
+from app.integrations.poll_adapters import opencrq as opencrq_polls
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.builtin_override import BuiltinAssignmentOverride
 from app.models.user import User
-from app.services import event_poller, opencrq_job_events
+from app.services import opencrq_job_events
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -239,7 +240,7 @@ async def test_a_job_that_finished_during_the_upgrade_is_read_once(
             return runs, "https://crq", "t1", None
 
         monkeypatch.setattr(opencrq_job_events, "list_finished_runs", _list)
-        (event,) = await event_poller._poll_opencrq_job_runs(
+        (event,) = await opencrq_polls._poll_opencrq_job_runs(
             "https://crq||tok",
             opencrq_job_events.RISK_REGISTER_CHANGED,
             row,

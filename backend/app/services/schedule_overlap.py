@@ -44,6 +44,7 @@ Five rules close it:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -246,7 +247,7 @@ def missed_window_runs(
     cron: str,
     now: datetime,
     truncated: bool = False,
-    reason: str | None = None,
+    reason_for: Callable[[list[datetime]], str | None] | None = None,
 ) -> list[dict[str, Any]]:
     """The columns of the ``skipped`` runs recording *missed* windows (#2562).
 
@@ -254,6 +255,8 @@ def missed_window_runs(
     for them all, whatever their number. Each has the shape of a schedule run,
     ``scheduled_at`` the window it records (the first one for a summary),
     ``triggered_at`` *now*, plus :data:`MISSED_WINDOW_KEY`; never executed.
+    *reason_for* answers why the windows of one run were missed, ``None`` when
+    that is not known.
     """
     if not missed:
         return []
@@ -277,7 +280,11 @@ def missed_window_runs(
                     MISSED_WINDOW_KEY: len(group),
                 },
                 "status": "skipped",
-                "result_summary": missed_window_summary(group, truncated=truncated and len(groups) == 1, reason=reason),
+                "result_summary": missed_window_summary(
+                    group,
+                    truncated=truncated and len(groups) == 1,
+                    reason=reason_for(group) if reason_for else None,
+                ),
                 "started_at": now,
                 "completed_at": now,
             }

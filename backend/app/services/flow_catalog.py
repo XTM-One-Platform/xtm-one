@@ -46,6 +46,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from app.channels.profile import channel_profiles
 from app.core.scopes import (
     COORDINATION_SCOPE_DEFAULT,
     COORDINATION_SCOPE_OPTIONS,
@@ -670,6 +671,12 @@ _TRIGGER_PAYLOAD = (
         "Payload",
         "The trigger's raw payload — the same shape assignments receive.",
     ),
+)
+
+#: The messaging channels the Send message step offers.
+_CHANNEL_OPTIONS = tuple(
+    {"value": channel, "label": profile.label}
+    for channel, profile in sorted(channel_profiles().items(), key=lambda item: item[1].flow_position)
 )
 
 NODE_KINDS: tuple[NodeKind, ...] = (
@@ -2182,21 +2189,13 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "Channel",
                 FIELD_SELECT,
                 required=True,
-                options=(
-                    {"value": "slack", "label": "Slack"},
-                    {"value": "teams", "label": "Microsoft Teams"},
-                    {"value": "discord", "label": "Discord"},
-                    {"value": "telegram", "label": "Telegram"},
-                    {"value": "whatsapp", "label": "WhatsApp"},
-                    {"value": "google_chat", "label": "Google Chat"},
-                    {"value": "email", "label": "Email"},
-                ),
+                options=(*_CHANNEL_OPTIONS, {"value": "email", "label": "Email"}),
             ),
             ConfigField("target", "Recipient", FIELD_VARIABLE_TEXT, required=True),
             ConfigField("message", "Message", FIELD_VARIABLE_TEXTAREA, required=True),
         ),
         output_variables=(OutputVariable("result", "Result", "The delivery result."),),
-        searchable_terms=("notify", "slack", "email", "post"),
+        searchable_terms=("notify", *(option["value"] for option in _CHANNEL_OPTIONS), "email", "post"),
     ),
     NodeKind(
         kind="action.notify",

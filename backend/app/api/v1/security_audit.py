@@ -64,10 +64,12 @@ from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.api.v1.webhooks import (
     UnreadableWebhookConfigError,
     decrypt_webhook_config,
-    hubspot_webhook_secret,
     provider_webhook_unverified_reason,
     reveal_webhook_client_secret,
+    stored_webhook_secret,
 )
+from app.channels.profile import channel_profiles
+from app.channels.types import ChannelType
 from app.core.config import settings
 from app.core.csp import permissive_frame_ancestor_sources
 from app.core.database import get_db
@@ -80,7 +82,7 @@ from app.core.registration_token import (
     registration_token_state,
 )
 from app.core.secret_refs import holds_secret_reference
-from app.core.security import UnusableSecretError, configured_secret, decrypt_stored_value
+from app.core.security import UnusableSecretError, decrypt_stored_value
 from app.core.security_controls import (
     UNREADABLE_ROW,
     configured_custom_tool_sandbox,
@@ -110,6 +112,7 @@ from app.core.undeclared_proxy import (
     undeclared_proxy_seen,
 )
 from app.core.utils import format_exception_message
+from app.integrations.webhook_adapter import webhook_adapter, webhook_adapters
 from app.models.a2a import A2AClientTarget, A2AExposure
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
@@ -140,7 +143,7 @@ from app.models.template_container import TemplateContainer
 from app.models.tool_approval import HitlWhitelistOverride
 from app.models.user import User
 from app.models.variable import Variable
-from app.services import api_key_access
+from app.services import api_key_access, slack_events
 from app.services import security_audit_finding_states as finding_states
 from app.services._sandbox_utils import ALWAYS_BLOCKED_MODULES
 from app.services.assignment_pause import owner_not_deactivated
@@ -151,14 +154,16 @@ from app.services.integration_notification_auth import (
     NO_OAUTH_DEFAULT,
     NO_WEBHOOK_SECRET,
     PROVIDER_WEBHOOK_PATH,
-    SLACK_NOTIFICATION_PATH,
-    SLACK_SIGNATURE_SETUP_HINT,
-    load_slack_signing_secrets,
 )
 from app.services.output_schema_validation import references_another_document
 from app.services.registered_platform_origins import registered_platforms_may_frame
 from app.services.runners import RUNNER_INLINE_TEXT_BYTES
 from app.services.schema_guard import REF_KEYWORDS
+from app.services.slack_notification_auth import (
+    SLACK_NOTIFICATION_PATH,
+    SLACK_SIGNATURE_SETUP_HINT,
+    load_slack_signing_secrets,
+)
 from app.services.tool_effects_index import known_tool_type
 from app.tools.approval import platform_gates_tools
 
@@ -327,9 +332,9 @@ class _StoredWebhookConfig:
     #: How a finding names it.
     label: str
     extra_config_enc: str | None
-    #: A HubSpot integration: verified with the app's client secret first.
-    hubspot: bool = False
-    #: The client secret the provider route decrypts too (LinkedIn), if any.
+    #: The provider of an integration, which may sign with a secret of its own; none for an OAuth default.
+    provider: str | None = None
+    #: The client secret the provider route decrypts too, for a provider that signs with it.
     client_secret_enc: str | None = None
 
 
@@ -340,11 +345,11 @@ def _provider_name(provider: str) -> str:
 async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig]:
     """Every stored configuration a webhook gate reads, OAuth defaults first.
 
-    The provider route reads an OAuth default's ``extra_config`` and, for
-    LinkedIn, the client secret LinkedIn signs with
-    (``_verify_linkedin_provider_signature``). The integration routes read an
-    integration's ``extra_config``, HubSpot's client secret first
-    (``_hubspot_secret``).
+    The provider route reads an OAuth default's ``extra_config`` and, for a
+    provider that signs with it, the client secret
+    (``_verify_client_secret_signature``). The integration routes read an
+    integration's ``extra_config``, the provider's own signing secret first
+    (``stored_webhook_secret``).
     """
     defaults = (
         await db.execute(
@@ -365,7 +370,9 @@ async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig
             _StoredWebhookConfig(
                 label=f"{_provider_name(row.provider)} OAuth default",
                 extra_config_enc=row.extra_config_enc,
-                client_secret_enc=row.client_secret_enc if row.provider == "linkedin" else None,
+                client_secret_enc=(
+                    row.client_secret_enc if webhook_adapter(row.provider).client_secret_signature is not None else None
+                ),
             )
             for row in defaults
         ),
@@ -373,7 +380,7 @@ async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig
             _StoredWebhookConfig(
                 label=f"{row.name} ({_provider_name(row.provider)}, {row.id})",
                 extra_config_enc=row.extra_config_enc,
-                hubspot=row.provider == "hubspot",
+                provider=row.provider,
             )
             for row in integrations
         ),
@@ -412,10 +419,7 @@ def _refused_webhook_configs(configs: list[_StoredWebhookConfig]) -> tuple[list[
                 if holds_secret_reference(stored):
                     referenced.append(config.label)
         try:
-            if config.hubspot:
-                hubspot_webhook_secret(extra)
-            else:
-                configured_secret(extra.get("webhook_secret"))
+            stored_webhook_secret(config.provider, extra)
         except UnusableSecretError:
             unusable.append(config.label)
     return unreadable, unusable, referenced
@@ -1003,6 +1007,43 @@ async def _check_sso(findings: list[AuditFinding], sso: object | None) -> None:
                 control="authentication.local_sign_in",
             )
         )
+
+
+async def _check_password_reset_without_local_sign_in(findings: list[AuditFinding], sso: object | None) -> None:
+    """Whether a password reset link signs people in while local sign-in is off."""
+    if sso is UNREADABLE_ROW or stored_value(sso, "sso_config", "local_auth_enabled"):
+        return
+    if settings.password_reset_requires_local_sign_in:
+        findings.append(
+            AuditFinding(
+                id="authentication.password_reset_refused_without_local_sign_in",
+                category="authentication",
+                severity="pass",
+                title="No password is reset while local sign-in is off",
+                description="PASSWORD_RESET_REQUIRES_LOCAL_SIGN_IN is true: reset links are neither sent nor accepted.",
+                control="authentication.password_reset_requires_local_sign_in",
+            )
+        )
+        return
+    findings.append(
+        AuditFinding(
+            id="authentication.password_reset_without_local_sign_in",
+            category="authentication",
+            severity="warning",
+            title="A password reset still signs people in while local sign-in is off",
+            description=(
+                "Local Authentication is off, but a password reset link still works and opens a session for an "
+                "account that has a password: that sign-in does not go through the identity provider. Two-factor "
+                "authentication, where the account has it, is still asked."
+            ),
+            recommendation=(
+                "To refuse resets while Local Authentication is off, set PASSWORD_RESET_REQUIRES_LOCAL_SIGN_IN=true "
+                "on the platform. Keep one administrator who signs in through SSO first: the bootstrap administrator "
+                "cannot reset its password then either."
+            ),
+            control="authentication.password_reset_requires_local_sign_in",
+        )
+    )
 
 
 async def _check_self_registration(findings: list[AuditFinding], sso: object | None) -> None:
@@ -3340,9 +3381,8 @@ async def _check_channel_bots(db: AsyncSession, findings: list[AuditFinding]) ->
             )
         )
 
-    no_receive_restriction = [
-        b for b in bots if not b.allowed_receive_channels and b.provider in ("slack_bot", "teams_bot", "discord_bot")
-    ]
+    hearing = {profile.bot_provider for profile in channel_profiles().values() if profile.hears_shared_channels}
+    no_receive_restriction = [b for b in bots if not b.allowed_receive_channels and b.provider in hearing]
     if no_receive_restriction:
         findings.append(
             AuditFinding(
@@ -3388,16 +3428,16 @@ async def _check_teams_graph_notifications(db: AsyncSession, findings: list[Audi
     switch is the one of the integration notification endpoints.
     """
     strict = bool(security_option("integration_notifications_require_verification"))
+    teams = channel_profiles()[ChannelType.TEAMS.value]
     teams_bots = (
-        await db.execute(select(func.count(ChannelBot.id)).where(ChannelBot.provider == "teams_bot"))
+        await db.execute(select(func.count(ChannelBot.id)).where(ChannelBot.provider == teams.bot_provider))
     ).scalar() or 0
     if not teams_bots and not strict:
         return
     health = None
     try:
-        from app.channels.teams import graph_notification_health
-
-        health = await asyncio.wait_for(graph_notification_health(), timeout=_REDIS_PING_TIMEOUT_SECONDS)
+        if teams.subscription_health is not None:
+            health = await asyncio.wait_for(teams.subscription_health(), timeout=_REDIS_PING_TIMEOUT_SECONDS)
     except Exception as exc:
         logger.warning("Security audit: cannot read the Teams Graph subscriptions: %s", format_exception_message(exc))
     if strict:
@@ -3517,6 +3557,77 @@ async def _check_trigger_integration_delivery(db: AsyncSession, findings: list[A
                     "receive integration events, each for a user who can see the "
                     "integration they come from."
                 ),
+            )
+        )
+
+
+async def _check_assignment_unbound_integrations(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """The enabled assignments of a shared agent that still use a personal
+    integration of its owner the agent no longer binds."""
+    from app.services.integration_credentials import assignments_using_unbound_integrations
+
+    rows = await assignments_using_unbound_integrations(db)
+    if not rows:
+        return
+    findings.append(
+        AuditFinding(
+            id="access.assignment_integration_not_bound",
+            category="access",
+            severity="warning",
+            title=f"{len(rows)} assignment(s) use an integration their agent no longer binds",
+            description=(
+                "The agent is shared, and its owner removed a personal integration from it. These assignments "
+                "list that integration in their own Integrations setting, and their runs still use it. "
+                f"Assignments: {_listed_triggers(rows)}."
+            ),
+            recommendation=(
+                "Remove the integration from the assignment's Integrations setting, or bind it to the agent again "
+                "if the assignment needs it."
+            ),
+        )
+    )
+
+
+async def _check_flow_target_reach(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """The active flows with an agent or Trigger assignment step whose target
+    their owner cannot see: it runs all the same unless
+    ``flow_targets_owner_reach_strict`` is on, which makes that step fail."""
+    from app.services.flow_references import flow_target_visibility
+
+    checked, unseen = await flow_target_visibility(db)
+    strict = settings.flow_targets_owner_reach_strict
+    if unseen:
+        effect = "those steps fail" if strict else "those steps still run"
+        findings.append(
+            AuditFinding(
+                id="access.flow_target_not_visible",
+                category="access",
+                severity="info" if strict else "warning",
+                title=f"{len(unseen)} active flow(s) name an agent or an assignment their owner cannot see",
+                description=(
+                    "The flow's owner cannot see the agent an agent step runs, or the assignment a Trigger "
+                    f"assignment step starts, and {effect}. Flows: {_listed_triggers(unseen)}."
+                ),
+                recommendation=(
+                    "Share the agent with the flow's owner, or pick one they can see."
+                    + (
+                        ""
+                        if strict
+                        else " Then set FLOW_TARGETS_OWNER_REACH_STRICT=true to make such a step fail from then on."
+                    )
+                ),
+                control="access.flow_targets_owner_reach_strict",
+            )
+        )
+    elif checked:
+        findings.append(
+            AuditFinding(
+                id="access.flow_targets_visible",
+                category="access",
+                severity="pass",
+                title="Every active flow names agents and assignments its owner can see",
+                description=f"{checked} active flow(s) run an agent or start an assignment, each one their owner can see.",
+                control="access.flow_targets_owner_reach_strict",
             )
         )
 
@@ -3873,8 +3984,8 @@ async def _check_integration_notifications(db: AsyncSession, findings: list[Audi
                 Assignment.trigger_type == "integration_event",
                 _sql_can_parse(
                     and_(
-                        Assignment.trigger_config["provider"].as_string() == "slack",
-                        Assignment.trigger_config["event"].as_string() == "new_slack_message",
+                        Assignment.trigger_config["provider"].as_string() == slack_events.PROVIDER,
+                        Assignment.trigger_config["event"].as_string() == slack_events.MESSAGE_EVENT,
                     )
                 ),
             )
@@ -3882,7 +3993,9 @@ async def _check_integration_notifications(db: AsyncSession, findings: list[Audi
     ).scalar() or 0
     unparsed = await _unparsed_trigger_configs(db, "integration_event")
     slack_assignments += sum(
-        1 for config in unparsed if config.get("provider") == "slack" and config.get("event") == "new_slack_message"
+        1
+        for config in unparsed
+        if config.get("provider") == slack_events.PROVIDER and config.get("event") == slack_events.MESSAGE_EVENT
     )
     state = await load_slack_signing_secrets(db)
     strict = security_option("integration_notifications_require_verification")
@@ -4011,18 +4124,20 @@ async def _check_unscoped_admin_app_deliveries(
                 control="integrations.notifications_require_verification",
             )
         )
+    # The shared notification URL whose deliveries the OAuth default's client secret signs.
+    signed = [provider for provider, adapter in webhook_adapters() if adapter.client_secret_signature is not None]
     linkedin_assignments = (
         await db.execute(
             select(func.count(Assignment.id)).where(
                 Assignment.enabled.is_(True),
                 Assignment.trigger_type == "integration_event",
-                _sql_can_parse(Assignment.trigger_config["provider"].as_string() == "linkedin"),
+                _sql_can_parse(Assignment.trigger_config["provider"].as_string().in_(signed)),
             )
         )
     ).scalar() or 0
-    linkedin_assignments += sum(1 for config in unparsed if config.get("provider") == "linkedin")
+    linkedin_assignments += sum(1 for config in unparsed if config.get("provider") in signed)
     linkedin_secret = (
-        await db.execute(select(OAuthDefault.client_secret_enc).where(OAuthDefault.provider == "linkedin"))
+        await db.execute(select(OAuthDefault.client_secret_enc).where(OAuthDefault.provider.in_(signed)))
     ).scalar_one_or_none()
     if linkedin_assignments > 0 and not linkedin_secret and strict:
         findings.append(
@@ -4613,6 +4728,106 @@ async def _check_custom_tool_sandbox(findings: list[AuditFinding]) -> None:
         )
 
 
+async def _check_user_urls(findings: list[AuditFinding]) -> None:
+    """Whether the URLs people and agents give the platform may lead to an internal address."""
+    if settings.user_urls_public_only:
+        findings.append(
+            AuditFinding(
+                id="tools.user_urls_public_only_on",
+                category="tools",
+                severity="pass",
+                title="URLs given to the platform lead to public addresses only",
+                description="USER_URLS_PUBLIC_ONLY is on: a website source of a knowledge base on an internal address is refused.",
+                control="tools.user_urls_public_only",
+            )
+        )
+        return
+    findings.append(
+        AuditFinding(
+            id="tools.user_urls_public_only_off",
+            category="tools",
+            severity="warning",
+            title="URLs given to the platform may lead to internal addresses",
+            description=(
+                "USER_URLS_PUBLIC_ONLY is off: anyone who may add a website source to a knowledge base can point it "
+                "at a site of the network the platform runs in, and read its pages there. Cloud metadata addresses "
+                "are refused."
+            ),
+            recommendation=(
+                "If no website source needs an internal site, set USER_URLS_PUBLIC_ONLY=true on the platform and the "
+                "worker. Otherwise, limit what the platform can reach on your network."
+            ),
+            control="tools.user_urls_public_only",
+        )
+    )
+
+
+#: How many stdio servers the finding below names: each one is to be looked at.
+_STDIO_SERVERS_SHOWN = 50
+
+
+async def _check_stdio_mcp_servers(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """The stdio MCP servers owned by people who are not administrators, where stdio servers may run.
+
+    A stdio server runs its owner's command on the platform host. None is
+    stopped here: the finding names them for an administrator to look at.
+    """
+    if settings.disable_stdio_mcp_servers:
+        return
+    rows = (
+        await db.execute(
+            select(MCPServer.id, MCPServer.name, MCPServer.is_company_managed, User.email, User.role)
+            .outerjoin(User, User.id == MCPServer.user_id)
+            .where(MCPServer.transport == "stdio")
+            .order_by(MCPServer.name, MCPServer.id)
+        )
+    ).all()
+    if not rows:
+        return
+    # Administrators alone manage a company-managed server, whoever created it.
+    theirs = [
+        f"{row.name} ({row.email}, {row.id})"
+        for row in rows
+        if row.email and row.role != "admin" and not row.is_company_managed
+    ]
+    if not theirs:
+        findings.append(
+            AuditFinding(
+                id="tools.stdio_mcp_servers_of_administrators",
+                category="tools",
+                severity="pass",
+                title="Every stdio MCP server belongs to an administrator",
+                description=f"{len(rows)} stdio MCP server(s) run on the platform host, none owned by anyone else.",
+                control="tools.stdio_mcp_servers_admin_only",
+            )
+        )
+        return
+    admin_only = settings.stdio_mcp_servers_admin_only
+    findings.append(
+        AuditFinding(
+            id="tools.stdio_mcp_servers_of_other_people",
+            category="tools",
+            severity="warning",
+            title=f"{len(theirs)} stdio MCP server(s) are owned by people who are not administrators",
+            description=(
+                "DISABLE_STDIO_MCP_SERVERS is false, so a stdio MCP server runs the command its owner typed on the "
+                "platform host, with what the platform's own process can reach. These keep running: "
+                f"{_names(theirs, limit=_STDIO_SERVERS_SHOWN)}."
+            ),
+            recommendation=(
+                "Look at the command of each one, then delete those nobody needs or make an administrator their owner."
+                + (
+                    ""
+                    if admin_only
+                    else " To let only administrators add or change one, set STDIO_MCP_SERVERS_ADMIN_ONLY=true on the "
+                    "platform and the worker."
+                )
+            ),
+            control="tools.stdio_mcp_servers_admin_only",
+        )
+    )
+
+
 def _reenabled_modules_text(setting: str, modules: frozenset[str], where: str) -> tuple[list[str], str]:
     """The modules *setting* re-enables, and the sentence naming them (and those that stay blocked)."""
     reenabled = sorted(modules - ALWAYS_BLOCKED_MODULES)
@@ -5069,18 +5284,20 @@ async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: o
             AuditFinding(
                 id="mcp.dynamic_client_registration_on",
                 category="mcp",
-                severity="info",
+                severity="warning",
                 title=f"MCP clients can register themselves ({registered} registered)",
                 description=(
                     "POST /mcp/oauth/register hands an OAuth client to any caller, without "
-                    "authentication, as the MCP specification requires; it is throttled and capped at "
+                    "authentication, which the MCP specification allows and does not require. It is off by "
+                    "default; on, it is throttled and capped at "
                     f"MCP_DCR_MAX_CLIENTS ({settings.mcp_dcr_max_clients}), and a registered client still "
                     "needs a person to sign in and consent."
                 ),
                 recommendation=(
-                    "If no MCP client signs in with OAuth here, "
+                    "Unless an MCP client that has no client metadata document must sign in with OAuth here, "
                     + where_to_set("mcp_dcr_enabled", "false")
-                    + ": MCP clients then connect with an API key."
+                    + ": clients already registered keep working, and a new one signs in with its metadata "
+                    "document or connects with an API key."
                 ),
                 control="mcp.dynamic_client_registration",
             )
@@ -6132,6 +6349,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_secret_vaults(db, findings)
     await _check_authentication(db, findings, sso_row)
     await _check_sso(findings, sso_row)
+    await _check_password_reset_without_local_sign_in(findings, sso_row)
     await _check_self_registration(findings, sso_row)
     await _check_mfa(db, findings, sso_row)
     await _check_sessions(findings)
@@ -6163,11 +6381,15 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_relays(db, findings)
     await _check_assignments(db, findings)
     await _check_trigger_integration_delivery(db, findings)
+    await _check_assignment_unbound_integrations(db, findings)
+    await _check_flow_target_reach(db, findings)
     await _check_event_matching(db, findings)
     await _check_kb_sync_source_integrations(db, findings)
     await _check_shared_personal_credentials(db, findings)
     await _check_restricted_reach_without_account(db, findings)
     await _check_custom_tool_sandbox(findings)
+    await _check_stdio_mcp_servers(db, findings)
+    await _check_user_urls(findings)
     await _check_sandbox_features(findings)
     await _check_tool_call_budget(findings)
     await _check_content_security_policy(findings)

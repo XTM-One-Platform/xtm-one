@@ -377,6 +377,10 @@ Every navigation and every redirect hop goes through
 `web_fetch.validate_outbound_url_async`, the agent browser tool's rule:
 public addresses only (`browser.check_target`, `RedirectGuard` with the
 profile's policy, a route filter for schemes and literal internal addresses).
+The browser's connections open through a `core/connection_gate.ConnectionGate`,
+which resolves each host and holds the address it connects to to the same rule
+(`browser.address_refusal`); behind an outbound proxy of the environment the
+proxy makes the connections and no gate is started.
 An application on a private network needs the `browser_private_targets`
 security option (`SECURITY_OPTIONS`, `SECURITY_CONTROLS`
 `tools.browser_profiles_public_targets_only`; it was

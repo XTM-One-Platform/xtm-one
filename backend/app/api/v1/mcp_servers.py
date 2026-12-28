@@ -62,6 +62,7 @@ from app.api.v1.helpers import (
     require_allowed_mcp_server_url,
     require_allowed_token_url,
     resolve_owner_names,
+    share_grants_held,
     user_visible_query,
     wants_access_restriction,
 )
@@ -119,7 +120,7 @@ from app.services.vault import (
 )
 from app.services.vault.store import principal_from, vault_principal
 from app.services.widget_mcp_servers import widget_blocker
-from app.tools.mcp_client import stdio_server_refusal
+from app.tools.mcp_client import stdio_edit_refusal, stdio_server_refusal
 from app.tools.mcp_destinations import (
     REMOTE_TRANSPORTS,
     MCPServerURLRefusedError,
@@ -185,9 +186,9 @@ def _update_repoints_mcp_server(srv: MCPServer, body: MCPServerUpdate) -> bool:
     return False
 
 
-def _refuse_disabled_stdio(transport: object) -> None:
-    """A 422 when *transport* is stdio and the deployment turns stdio servers off."""
-    if refusal := stdio_server_refusal(transport):
+def _refuse_disabled_stdio(transport: object, user: User) -> None:
+    """A 422 when *transport* is stdio and the deployment refuses *user* a stdio server."""
+    if refusal := stdio_server_refusal(transport, is_admin=user.is_admin):
         raise HTTPException(status_code=422, detail=refusal)
 
 
@@ -376,7 +377,7 @@ async def create_mcp_server(
     """Create a new MCP server configuration."""
     # Only admins can create company-managed servers
     require_admin_for_company_managed(body, user, "Only admins can create company-managed MCP servers")
-    _refuse_disabled_stdio(body.transport)
+    _refuse_disabled_stdio(body.transport, user)
     _refuse_invalid_headers(body.headers)
     await require_vault_writer(db, user, headers=body.headers, env=body.env, client_secret=body.client_secret)
     await require_allowed_token_url(body.token_url)
@@ -486,7 +487,7 @@ async def update_mcp_server(
     # Before anything is written, so a refusal leaves the server untouched.
     if body.transport is not None and body.transport != srv.transport:
         # A server switched to stdio; a saved stdio server can still be edited.
-        _refuse_disabled_stdio(body.transport)
+        _refuse_disabled_stdio(body.transport, user)
     _refuse_invalid_headers(body.headers)
     await require_vault_writer(db, user, headers=body.headers, env=body.env, client_secret=body.client_secret)
     # The arguments and URLs are read masked (``_to_response``): a masked
@@ -505,6 +506,9 @@ async def update_mcp_server(
         ) from None
     if new_args is not None:
         body.args = new_args
+    launch = {"transport": body.transport, "command": body.command, "args": body.args, "env": body.env}
+    if refusal := stdio_edit_refusal(srv, launch, is_admin=user.is_admin):
+        raise HTTPException(status_code=422, detail=refusal)
     urls: dict[str, str | None] = {}
     for field, label in MCP_SERVER_URL_LABELS.items():
         try:
@@ -624,8 +628,9 @@ async def update_mcp_server(
         srv.investigation_tool_name = (body.investigation_tool_name or "").strip() or None
     if "investigation_argument" in body.model_fields_set:
         srv.investigation_argument = (body.investigation_argument or "").strip() or None
+    grants_before = share_grants_held(srv)
     # Group sharing
-    await apply_group_share_fields(db, srv, body, partial=True)
+    await apply_group_share_fields(db, srv, body, partial=True, acting_user_id=user.id)
 
     await handle_company_managed_toggle(
         db,
@@ -638,7 +643,7 @@ async def update_mcp_server(
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, srv, body, partial=True)
+    await apply_user_share_fields(db, srv, body, partial=True, acting_user_id=user.id, grants_before=grants_before)
 
     # Owner transfer (admin only)
     await apply_owner_transfer(
@@ -1525,7 +1530,7 @@ async def import_mcp_config(
         if candidate.transport not in {"stdio", "sse", "streamable_http"}:
             failed.append({"name": name, "error": f"Unknown transport '{candidate.transport}'."})
             continue
-        if refusal := stdio_server_refusal(candidate.transport):
+        if refusal := stdio_server_refusal(candidate.transport, is_admin=user.is_admin):
             failed.append({"name": name, "error": refusal})
             continue
         if candidate.transport == "stdio" and not (candidate.command or "").strip():
@@ -1670,7 +1675,7 @@ async def import_mcp_server(
     transport = data.get("transport", "sse")
     if transport not in {"stdio", "sse", "streamable_http"}:
         raise HTTPException(status_code=422, detail="transport must be one of stdio, sse, streamable_http")
-    _refuse_disabled_stdio(transport)
+    _refuse_disabled_stdio(transport, user)
     if data.get("auth_mode") not in {None, "headers", "oauth"}:
         raise HTTPException(status_code=422, detail="auth_mode must be headers or oauth")
     url = data.get("url")

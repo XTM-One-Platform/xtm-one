@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
+from app.integrations.poll_adapters import netsuite as netsuite_polls
 from app.integrations.providers import netsuite
 from app.services import event_poller, netsuite_events
 from app.services.integration_event_filters import event_filter_reason
@@ -186,9 +187,9 @@ async def test_first_poll_seeds_the_cursor_and_marks_the_records_at_it_seen(monk
         return True
 
     monkeypatch.setattr(netsuite, "read_suiteql", _read)
-    monkeypatch.setattr(event_poller, "claim_seen", _claim)
+    monkeypatch.setattr(netsuite_polls, "claim_seen", _claim)
     redis, wf = _Redis(), _wf()
-    assert await event_poller._poll_netsuite_changes(CREDENTIAL, "vendor_bill_changed", wf, redis) == []
+    assert await netsuite_polls._poll_netsuite_changes(CREDENTIAL, "vendor_bill_changed", wf, redis) == []
     assert redis.values[f"event_cursor:{wf.id}"] == "2026-11-20 09:00:00"
     assert "MAX(t.lastmodifieddate)" in calls[0]
     assert "TO_TIMESTAMP('2026-11-20 09:00:00'" in calls[1]
@@ -209,7 +210,7 @@ async def test_first_poll_keeps_no_cursor_when_the_seed_records_cannot_be_read(m
 
     monkeypatch.setattr(netsuite, "read_suiteql", _read)
     redis, wf = _Redis(), _wf()
-    assert await event_poller._poll_netsuite_changes(CREDENTIAL, "vendor_bill_changed", wf, redis) == []
+    assert await netsuite_polls._poll_netsuite_changes(CREDENTIAL, "vendor_bill_changed", wf, redis) == []
     assert f"event_cursor:{wf.id}" not in redis.values
 
 
@@ -220,7 +221,7 @@ async def test_first_poll_on_an_account_with_no_record_starts_at_the_epoch(monke
 
     monkeypatch.setattr(netsuite, "read_suiteql", _read)
     redis, wf = _Redis(), _wf()
-    assert await event_poller._poll_netsuite_changes(CREDENTIAL, "vendor_bill_changed", wf, redis) == []
+    assert await netsuite_polls._poll_netsuite_changes(CREDENTIAL, "vendor_bill_changed", wf, redis) == []
     assert redis.values[f"event_cursor:{wf.id}"] == netsuite_events.EPOCH
 
 
@@ -235,7 +236,7 @@ async def test_poll_dispatches_oldest_first_and_moves_the_cursor(monkeypatch):
     monkeypatch.setattr(netsuite, "read_suiteql", _read)
     wf = _wf(filter_config={"subsidiary_id": "3"})
     redis = _Redis({f"event_cursor:{wf.id}": b"2026-11-20 09:15:00"})
-    events = await event_poller._poll_netsuite_changes(CREDENTIAL, "vendor_bill_changed", wf, redis)
+    events = await netsuite_polls._poll_netsuite_changes(CREDENTIAL, "vendor_bill_changed", wf, redis)
     assert [e["record_id"] for e in events] == ["8", "9"]
     assert seen["max_rows"] == netsuite_events.PAGE + 1
     assert "TO_TIMESTAMP('2026-11-20 09:15:00'" in seen["sql"] and "tl.subsidiary IN (3)" in seen["sql"]
@@ -251,7 +252,7 @@ async def test_a_failed_poll_keeps_the_cursor(monkeypatch):
     monkeypatch.setattr(netsuite, "read_suiteql", _read)
     wf = _wf()
     redis = _Redis({f"event_cursor:{wf.id}": "2026-11-20 09:15:00"})
-    assert await event_poller._poll_netsuite_changes(CREDENTIAL, "invoice_changed", wf, redis) == []
+    assert await netsuite_polls._poll_netsuite_changes(CREDENTIAL, "invoice_changed", wf, redis) == []
     assert redis.values[f"event_cursor:{wf.id}"] == "2026-11-20 09:15:00"
 
 
@@ -265,13 +266,13 @@ async def test_period_poll_snapshots_first_then_reports_changes(monkeypatch):
 
     monkeypatch.setattr(netsuite, "read_suiteql", _read)
     redis, wf = _Redis(), _wf("accounting_period_changed")
-    assert await event_poller._poll_netsuite_changes(CREDENTIAL, "accounting_period_changed", wf, redis) == []
-    assert await event_poller._poll_netsuite_changes(CREDENTIAL, "accounting_period_changed", wf, redis) == []
+    assert await netsuite_polls._poll_netsuite_changes(CREDENTIAL, "accounting_period_changed", wf, redis) == []
+    assert await netsuite_polls._poll_netsuite_changes(CREDENTIAL, "accounting_period_changed", wf, redis) == []
     state["closed"] = "T"
-    events = await event_poller._poll_netsuite_changes(CREDENTIAL, "accounting_period_changed", wf, redis)
+    events = await netsuite_polls._poll_netsuite_changes(CREDENTIAL, "accounting_period_changed", wf, redis)
     assert [(e["period_id"], e["previous_state"], e["state"]) for e in events] == [("7", "open", "closed")]
     # Read again, the same state is no change.
-    assert await event_poller._poll_netsuite_changes(CREDENTIAL, "accounting_period_changed", wf, redis) == []
+    assert await netsuite_polls._poll_netsuite_changes(CREDENTIAL, "accounting_period_changed", wf, redis) == []
 
 
 @pytest.mark.asyncio

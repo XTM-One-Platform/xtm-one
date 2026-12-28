@@ -116,6 +116,18 @@ def test_the_note_names_field_line_and_key_never_the_value(caplog: pytest.LogCap
         assert value not in note and value not in logged
 
 
+def test_the_note_names_a_quoted_key_without_its_quotes_nor_the_value() -> None:
+    body = (
+        '{\n  "user": "bob",\n  "client_secret": "sunflower42",\n  "enabled": true\n}\naccess_token=Bearer moonlight7'
+    )
+    out, note = redact_fields({"body": body}, "a test")
+    assert out["body"] == body.replace("sunflower42", "[PASSWORD]").replace("moonlight7", "[PASSWORD]")
+    assert note == (
+        "2 values redacted before writing (PASSWORD: 2): "
+        "body line 3, after the key `secret`; body line 6, after the key `access_token`"
+    )
+
+
 def test_a_note_locates_twenty_values_and_counts_the_rest() -> None:
     _, note = redact_fields({"title": "secret=abcd1", "body": "secret=abcd1\n" * 25}, "a test")
     assert note.startswith("26 values redacted before writing (PASSWORD: 26): title line 1, ")

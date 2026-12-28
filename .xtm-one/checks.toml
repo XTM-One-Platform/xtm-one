@@ -603,7 +603,7 @@ restart_target = 120
 lifetime = 7200
 env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_EDITION = "community", LAB_THEME = "light" }
 
-# The Enterprise License card of Settings > Platform on a database-stored licence, on real data.
+# The Enterprise Edition card of Administration > Filigran Experience on a database-stored licence, on real data.
 # LAB_LICENSE_SOURCE = "database" starts the backend with ENTERPRISE_LICENSE blanked and saves the
 # licence the platform hands the lab through PUT /settings/platform before any other seed, then reads
 # license_source "database" and has_db_license true back: the card shows Update License and Remove

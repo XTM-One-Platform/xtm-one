@@ -103,8 +103,10 @@ Requests are authenticated with a bearer token, exactly like `/mcp/user`:
 - a personal API key (`fcp-...`, created in *Profile > API Keys*), or
 - an OAuth 2.1 access token (RFC 9728 discovery: an unauthenticated request
   receives `401` with a `WWW-Authenticate` header pointing at
-  `/.well-known/oauth-protected-resource/mcp/{platform}`). The client
-  registers at `POST /mcp/oauth/register` and obtains the token at
+  `/.well-known/oauth-protected-resource/mcp/{platform}`). A client
+  registers at `POST /mcp/oauth/register` where `MCP_DCR_ENABLED` allows it
+  (off by default: the endpoint answers `403` and the metadata has no
+  `registration_endpoint`), and obtains the token at
   `POST /mcp/oauth/token`; under `CREDENTIAL_TRANSPORT_STRICT` both refuse a
   request the platform cannot confirm arrived over HTTPS (`400`, error
   `invalid_client_metadata` and `invalid_request`, description
@@ -132,6 +134,10 @@ Requests are authenticated with a bearer token, exactly like `/mcp/user`:
   registration budget. The consent page names it by the host its document is
   served from, shows its `client_name` as what it says it is, and says which
   host the code goes to (flagged when it is this computer or another site).
+  A client that registered itself has no such host: the page calls it an
+  unverified application, shows its `client_name` the same way, and says which
+  host the code goes to. A platform's sign-in client (`xtm-platform-`) keeps
+  its registered name.
   `MCP_CIMD_ENABLED` (Settings > Security) turns it off, which also stops its
   refreshes; a client whose document was refused since gets no new token, and
   the refresh tokens of one authorization stop rotating after 90 days. An

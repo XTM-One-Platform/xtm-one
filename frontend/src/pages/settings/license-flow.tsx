@@ -22,8 +22,8 @@ import { FILIGRAN_CONTACT_URL } from "@/lib/constants";
 
 /**
  * The install, update and remove flow of the Filigran license, in one place:
- * the Settings > Platform card and the Filigran Experience Enterprise Edition
- * card both draw their buttons and call `openInstall` / `removeLicense`, and
+ * the Settings > Platform card (Copilot mode) and the Filigran Experience
+ * Enterprise Edition card (XTM One mode) both draw their buttons and call `openInstall` / `removeLicense`, and
  * render `LicenseDialogs` once (the `useConfirm` `[element, action]` pattern).
  *
  * Both go through `PUT /settings/platform { enterprise_license }`, whose 400

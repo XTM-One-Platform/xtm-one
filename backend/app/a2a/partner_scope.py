@@ -55,6 +55,10 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import event, select
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.orm import Session
+
 if TYPE_CHECKING:
     from app.tools.base import CompositeToolExecutor
 
@@ -151,10 +155,7 @@ def partner_scoped_payload(payload: dict | None) -> dict | None:
     assignment worker reopens it (``queued_partner_task``, ``queued_partner_principal``).
     The scope keys a caller's payload carries (a webhook body, a flow's data) are
     dropped first: a principal named there would lend that partner's run history."""
-    if payload is not None and (PARTNER_TASK_PAYLOAD_KEY in payload or PARTNER_PRINCIPAL_PAYLOAD_KEY in payload):
-        payload = {
-            k: v for k, v in payload.items() if k not in (PARTNER_TASK_PAYLOAD_KEY, PARTNER_PRINCIPAL_PAYLOAD_KEY)
-        }
+    payload = _without_scope(payload)
     if not in_partner_task():
         return payload
     return {
@@ -162,6 +163,98 @@ def partner_scoped_payload(payload: dict | None) -> dict | None:
         PARTNER_TASK_PAYLOAD_KEY: True,
         PARTNER_PRINCIPAL_PAYLOAD_KEY: partner_principal_payload(),
     }
+
+
+def _without_scope(payload: dict | None) -> dict | None:
+    if payload is None:
+        return None
+    return {k: v for k, v in payload.items() if k not in (PARTNER_TASK_PAYLOAD_KEY, PARTNER_PRINCIPAL_PAYLOAD_KEY)}
+
+
+def _same_partner(a: PartnerPrincipal | None, b: PartnerPrincipal | None) -> bool:
+    return a is not None and b is not None and (a.exposure_id, a.client_id) == (b.exposure_id, b.client_id)
+
+
+def carry_partner_scope(
+    payload: dict | None, previous: dict | None = None, *, name_partner: bool = True
+) -> dict | None:
+    """*payload* as a work item stores it when it is created or its payload written.
+
+    The scope keys a writer's payload names are dropped. A scope the stored
+    payload (*previous*) carries is kept, whoever writes; when another partner's
+    task writes it, it keeps the scope but names no partner, so the run it
+    starts lends neither partner's run history. Otherwise an item written while
+    answering a partner's task takes that task's scope. A run the item starts
+    later reopens it (:func:`reopened_partner_scope`), as an assignment run
+    does from its trigger payload. *name_partner* False scopes it without
+    naming the partner: an item it edits is not its own."""
+    if previous is None or not queued_partner_task(previous):
+        scoped = partner_scoped_payload(payload)
+        if scoped is not None and not name_partner and queued_partner_task(scoped):
+            scoped = {**scoped, PARTNER_PRINCIPAL_PAYLOAD_KEY: None}
+        return scoped
+    principal = previous.get(PARTNER_PRINCIPAL_PAYLOAD_KEY)
+    if in_partner_task() and not _same_partner(current_partner(), queued_partner_principal(previous)):
+        principal = None
+    return {**(_without_scope(payload) or {}), PARTNER_TASK_PAYLOAD_KEY: True, PARTNER_PRINCIPAL_PAYLOAD_KEY: principal}
+
+
+#: What a run acts on: writing one of these on a work item scopes it.
+_ITEM_CONTENT = ("title", "description", "payload", "attachment_file_ids", "owner_agent_id")
+
+
+def _scope_written_items(session: Session, _context: Any, _instances: Any) -> None:
+    """Scope every work item a partner's task writes, whichever service writes it.
+
+    An item of the run-as identity that a partner's task edits takes the scope
+    but names no partner: editing it never makes it the partner's, and revoking
+    the exposure never cancels it."""
+    if not in_partner_task():
+        return
+    from app.models.work_item import WorkItem
+
+    for item in [*session.new, *session.dirty]:
+        if not isinstance(item, WorkItem):
+            continue
+        created = item in session.new
+        previous = None
+        if not created:
+            attrs = sa_inspect(item).attrs
+            if not any(attrs[name].history.has_changes() for name in _ITEM_CONTENT):
+                continue
+            history = attrs["payload"].history
+            previous = history.deleted[0] if history.deleted else item.payload
+        scoped = carry_partner_scope(item.payload, previous, name_partner=created)
+        if scoped != item.payload:
+            item.payload = scoped
+
+
+event.listen(Session, "before_flush", _scope_written_items)
+
+
+async def exposure_revoked(db: Any, payload: Any) -> bool:
+    """Whether the exposure of the partner *payload* names is revoked or gone."""
+    partner = queued_partner_principal(payload)
+    if partner is None:
+        return False
+    from app.models.a2a import A2AExposure
+
+    live = await db.execute(
+        select(A2AExposure.id).where(A2AExposure.id == partner.exposure_id, A2AExposure.revoked_at.is_(None))
+    )
+    return live.scalar_one_or_none() is None
+
+
+def reopened_partner_scope(payload: Any) -> contextlib.AbstractContextManager[None]:
+    """The partner-task scope a queued payload records, reopened around the run it starts."""
+    return partner_task_scope(queued_partner_task(payload), principal=queued_partner_principal(payload))
+
+
+def public_partner_scope(payload: dict | None) -> dict | None:
+    """*payload* as a read shows it: whether it carries a partner-task scope, never the partner."""
+    if payload is None or PARTNER_PRINCIPAL_PAYLOAD_KEY not in payload:
+        return payload
+    return {k: v for k, v in payload.items() if k != PARTNER_PRINCIPAL_PAYLOAD_KEY}
 
 
 def queued_partner_principal(payload: Any) -> PartnerPrincipal | None:

@@ -6,11 +6,13 @@ import asyncio
 import json
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
-from app.services import decision_card_delivery as delivery
-from app.services import work_item_notify
+from app.channels import microsoft_notify, teams_run_notice
+from app.channels import teams_decision_delivery as delivery
+from app.services import decision_router, work_item_notify
 
 
 class _Redis:
@@ -83,8 +85,8 @@ def test_the_card_message_carries_the_card_and_the_question_as_preview():
     assert message.text == "Ship the fix tonight?"
 
 
-def _item(**fields):
-    values = {"id": uuid.uuid4(), "needs_human": True}
+def _item(**fields: Any) -> Any:
+    values: dict[str, Any] = {"id": uuid.uuid4(), "needs_human": True}
     values.update(fields)
     return SimpleNamespace(**values)
 
@@ -108,7 +110,7 @@ def test_the_bot_target_follows_the_notify_target(monkeypatch, spec, looked_up):
 
     monkeypatch.setattr(delivery, "bot_conversation", _bot)
     monkeypatch.setattr(delivery, "personal_bot_conversation", _personal)
-    asyncio.run(work_item_notify._bot_target(spec))
+    asyncio.run(microsoft_notify._bot_target(spec))
     assert seen == [looked_up]
 
 
@@ -118,23 +120,23 @@ def test_the_accounts_own_chat_never_goes_to_the_bot(monkeypatch):
 
     monkeypatch.setattr(delivery, "bot_conversation", _never)
     spec = {"channel": "teams_dm", "chat_id": work_item_notify.SELF_CHAT_ID}
-    assert asyncio.run(work_item_notify._bot_target(spec)) is None
+    assert asyncio.run(microsoft_notify._bot_target(spec)) is None
 
 
 def test_an_item_waiting_for_nobody_keeps_the_text_path(monkeypatch):
     async def _never(_spec):
         raise AssertionError("no card for an item that waits for no decision")
 
-    monkeypatch.setattr(work_item_notify, "_bot_target", _never)
-    assert asyncio.run(work_item_notify._send_decision_card(_item(needs_human=False), {})) is False
+    monkeypatch.setattr(microsoft_notify, "_bot_target", _never)
+    assert asyncio.run(microsoft_notify._send_decision_card(_item(needs_human=False), {})) is False
 
 
 def test_without_the_bot_in_the_target_the_text_path_stays(monkeypatch):
     async def _none(_spec):
         return None
 
-    monkeypatch.setattr(work_item_notify, "_bot_target", _none)
-    assert asyncio.run(work_item_notify._send_decision_card(_item(), {"user": "a@b.c"})) is False
+    monkeypatch.setattr(microsoft_notify, "_bot_target", _none)
+    assert asyncio.run(microsoft_notify._send_decision_card(_item(), {"user": "a@b.c"})) is False
 
 
 class _Session:
@@ -161,11 +163,11 @@ def test_the_open_decision_goes_as_the_bots_card(monkeypatch):
         sent.append((row, conv, viewer))
         return True
 
-    monkeypatch.setattr(work_item_notify, "_bot_target", _target)
+    monkeypatch.setattr(microsoft_notify, "_bot_target", _target)
     monkeypatch.setattr("app.core.database.async_session", lambda: _Session())
-    monkeypatch.setattr(delivery, "open_decision", _open)
+    monkeypatch.setattr(decision_router, "open_decision", _open)
     monkeypatch.setattr(delivery, "send_decision_card", _send)
-    assert asyncio.run(work_item_notify._send_decision_card(_item(), {"user": "a@b.c"})) is True
+    assert asyncio.run(microsoft_notify._send_decision_card(_item(), {"user": "a@b.c"})) is True
     assert sent == [(decision, conversation, None)]
 
 
@@ -173,25 +175,22 @@ def test_a_failed_card_send_falls_back_to_the_text(monkeypatch):
     async def _target(_spec):
         raise RuntimeError("redis down")
 
-    monkeypatch.setattr(work_item_notify, "_bot_target", _target)
-    assert asyncio.run(work_item_notify._send_decision_card(_item(), {"user": "a@b.c"})) is False
+    monkeypatch.setattr(microsoft_notify, "_bot_target", _target)
+    assert asyncio.run(microsoft_notify._send_decision_card(_item(), {"user": "a@b.c"})) is False
 
 
 def test_a_paused_run_without_a_decision_keeps_its_text(monkeypatch):
-    from app.services import notify
-
     async def _none(_db, _type, _id):
         return None
 
-    monkeypatch.setattr(delivery, "open_decision", _none)
-    run = SimpleNamespace(id=uuid.uuid4())
+    monkeypatch.setattr(decision_router, "open_decision", _none)
+    db: Any = None
+    run: Any = SimpleNamespace(id=uuid.uuid4())
     ref = {"service_url": SERVICE, "conversation_id": "a:1"}
-    assert asyncio.run(notify._send_run_decision_card(None, run, SimpleNamespace(), ref)) is False
+    assert asyncio.run(teams_run_notice._send_run_decision_card(db, run, SimpleNamespace(), ref)) is False
 
 
 def test_a_paused_run_sends_its_card_to_the_owner(monkeypatch):
-    from app.services import notify
-
     decision = SimpleNamespace(public_id="run:x")
     user = SimpleNamespace(language="fr")
     calls = []
@@ -204,9 +203,10 @@ def test_a_paused_run_sends_its_card_to_the_owner(monkeypatch):
         calls.append((row, conv["conversation_id"], viewer))
         return True
 
-    monkeypatch.setattr(delivery, "open_decision", _open)
+    monkeypatch.setattr(decision_router, "open_decision", _open)
     monkeypatch.setattr(delivery, "send_decision_card", _send)
-    run = SimpleNamespace(id=uuid.uuid4())
+    db: Any = None
+    run: Any = SimpleNamespace(id=uuid.uuid4())
     ref = {"service_url": SERVICE, "conversation_id": "a:1"}
-    assert asyncio.run(notify._send_run_decision_card(None, run, user, ref)) is True
+    assert asyncio.run(teams_run_notice._send_run_decision_card(db, run, user, ref)) is True
     assert calls == [(decision, "a:1", user)]

@@ -590,6 +590,18 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         evidence="The audit log records each password sign-in (login_method: local).",
     ),
     SecurityControl(
+        id="authentication.password_reset_requires_local_sign_in",
+        title="No password reset while local sign-in is off",
+        setting="password_reset_requires_local_sign_in",
+        hardened="true",
+        enforced=_is_true("password_reset_requires_local_sign_in"),
+        impact=(
+            "While local sign-in is off, Forgot password sends nothing, an administrator cannot issue "
+            "a reset link, and a link already sent is refused, the bootstrap administrator's included. "
+            "Keep an administrator who signs in through SSO."
+        ),
+    ),
+    SecurityControl(
         id="authentication.min_password_length",
         title="Passwords of 12 characters or more",
         setting="min_password_length",
@@ -706,6 +718,18 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
             "work-items delegation) read, trigger, edit, delete or add assignments only where the "
             "admin's own, group-shared and company-managed objects reach; admins keep full access "
             "through the UI and the REST API."
+        ),
+    ),
+    SecurityControl(
+        id="access.flow_targets_owner_reach_strict",
+        title="Flows run only the agents and assignments their owner can see",
+        setting="flow_targets_owner_reach_strict",
+        hardened="true",
+        enforced=_is_true("flow_targets_owner_reach_strict"),
+        impact=(
+            "An agent step or a Trigger assignment step whose agent or assignment the flow's owner "
+            "cannot see fails when the flow runs, also in a flow that ran before. An administrator's "
+            "flow and a company-managed flow are not affected."
         ),
     ),
     SecurityControl(
@@ -1278,6 +1302,33 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
             "Streamable HTTP and SSE servers are not affected."
         ),
         evidence="Each refused start is logged at WARNING with the server's name and id.",
+    ),
+    SecurityControl(
+        id="tools.stdio_mcp_servers_admin_only",
+        title="Only administrators add stdio MCP servers",
+        setting="stdio_mcp_servers_admin_only",
+        hardened="true",
+        enforced=_is_true("stdio_mcp_servers_admin_only"),
+        # With every stdio server refused there is nothing left to keep to administrators.
+        applies=_is_false("disable_stdio_mcp_servers"),
+        impact=(
+            "Someone who is not an administrator can no longer add or import a stdio MCP server, or change the "
+            "transport, command, arguments or environment of one. The saved servers keep running."
+        ),
+        evidence="The audit names the stdio servers owned by people who are not administrators.",
+    ),
+    SecurityControl(
+        id="tools.user_urls_public_only",
+        title="URLs given to the platform lead to public addresses only",
+        setting="user_urls_public_only",
+        hardened="true",
+        enforced=_is_true("user_urls_public_only"),
+        impact=(
+            "A website source of a knowledge base whose host is, or resolves to, an address that is not "
+            "publicly routable (a private network, the platform's own host) no longer syncs; the pages "
+            "already synced stay. Cloud metadata addresses are refused in both modes."
+        ),
+        evidence="Each refused connection is logged at WARNING with the host and the kind of address.",
     ),
     SecurityControl(
         id="tools.svg_strict_rendering",

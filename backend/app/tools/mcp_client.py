@@ -1098,15 +1098,56 @@ def stdio_mcp_servers_disabled() -> bool:
     return bool(_config.settings.disable_stdio_mcp_servers)
 
 
-def stdio_server_refusal(transport: object) -> str | None:
-    """Why a server of *transport* may not be created now, or ``None``.
+#: Why a stdio MCP server is refused to a person who is not an administrator
+#: while ``STDIO_MCP_SERVERS_ADMIN_ONLY`` is set.
+STDIO_ADMIN_ONLY_MESSAGE = (
+    "only administrators can add a stdio MCP server or change what it runs on this platform. "
+    "Use a Streamable HTTP or SSE server instead."
+)
+
+
+def stdio_mcp_servers_admin_only() -> bool:
+    """Whether the deployment keeps stdio MCP servers to administrators (``STDIO_MCP_SERVERS_ADMIN_ONLY``)."""
+    return bool(_config.settings.stdio_mcp_servers_admin_only)
+
+
+def stdio_server_refusal(transport: object, *, is_admin: bool = False) -> str | None:
+    """Why a server of *transport* may not be created now by this person, or ``None``.
 
     The one check of every path that writes an MCP server (form, imports,
     catalog copies, the agent builder): a stdio server saved while the
-    deployment turns them off could never start.
+    deployment turns them off could never start, and one that keeps them to
+    administrators refuses everyone else's.
     """
-    if transport == "stdio" and stdio_mcp_servers_disabled():
+    if transport != "stdio":
+        return None
+    if stdio_mcp_servers_disabled():
         return STDIO_DISABLED_MESSAGE
+    if stdio_mcp_servers_admin_only() and not is_admin:
+        return STDIO_ADMIN_ONLY_MESSAGE
+    return None
+
+
+def stdio_edit_refusal(server: Any, changes: Mapping[str, Any], *, is_admin: bool) -> str | None:
+    """Why this person may not make *changes* to what *server* runs, or ``None``.
+
+    The counterpart of :func:`stdio_server_refusal` for a saved server, shared
+    by the REST update and the agent builder. *changes* holds the ``transport``,
+    ``command``, ``args`` and ``env`` the edit sets, ``None`` for one it leaves
+    alone. A value equal to the stored one is no change, so a form sent back
+    whole still renames or shares the server.
+    """
+    if is_admin or not stdio_mcp_servers_admin_only():
+        return None
+    if (changes.get("transport") or server.transport) != "stdio":
+        return None
+    moved = any(
+        changes.get(name) is not None and (changes[name] or None) != (getattr(server, name) or None)
+        for name in ("transport", "command", "args")
+    )
+    env = changes.get("env")
+    if moved or (env is not None and (env or server.env_enc)):
+        return STDIO_ADMIN_ONLY_MESSAGE
     return None
 
 

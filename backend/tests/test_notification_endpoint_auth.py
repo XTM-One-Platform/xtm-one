@@ -29,7 +29,7 @@ from fastapi.testclient import TestClient
 from app.api.v1 import integration_notifications as notifications
 from app.core.config import settings
 from app.core.security import encrypt_value
-from app.services.integration_notification_auth import SlackAppSecret, SlackSigningSecrets
+from app.services.slack_notification_auth import SlackAppSecret, SlackSigningSecrets
 
 SLACK_URL = "/api/v1/integrations/notifications/slack"
 GRAPH_URL = "/api/v1/integrations/notifications/microsoft"
@@ -103,7 +103,9 @@ def _reset_process_state() -> None:
     auth = sys.modules.get("app.services.integration_notification_auth")
     if auth is not None:
         auth._log_state.clear()
-        auth.invalidate_slack_signing_secrets()
+    slack_auth = sys.modules.get("app.services.slack_notification_auth")
+    if slack_auth is not None:
+        slack_auth.invalidate_slack_signing_secrets()
 
 
 @pytest.fixture(autouse=True)
@@ -426,9 +428,9 @@ def test_every_notification_of_a_batch_is_checked_on_its_own(env):
 def test_a_large_batch_costs_one_read_per_distinct_subscription_in_chunks(env, monkeypatch):
     """Graph documents no batch size: none is refused, but a batch of tiny forged
     objects must not cost one Redis round-trip each."""
-    from app.services import integration_notification_auth as auth
+    from app.services import graph_notification_auth
 
-    monkeypatch.setattr(auth, "GRAPH_RECORD_FETCH_CHUNK", 3)
+    monkeypatch.setattr(graph_notification_auth, "GRAPH_RECORD_FETCH_CHUNK", 3)
     env.redis.values["graph_sub:sub-1"] = _graph_record(env.graph_assignment.id, "state-1")
     env.session.tables["assignments"] = [env.graph_assignment]
     repeated = [_notification("sub-1", clientState="guess") for _ in range(50)]

@@ -66,14 +66,15 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.channels.profile import channel_profile
 from app.core.egress import egress_client, egress_route
 from app.core.redaction import restore_known_secrets
 from app.core.scopes import (
@@ -2141,10 +2142,12 @@ class FlowWalker:
         from app.models.agent import Agent
         from app.services.agent_chat import run_agent_chat
 
-        agent_id = config.get("agent_id")
-        agent = (await self.db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
+        in_reach = await _strict_target_reach(self, agent_reach_filter)
+        agent = (
+            await self.db.execute(select(Agent).where(Agent.id == config.get("agent_id"), *in_reach))
+        ).scalar_one_or_none()
         if agent is None:
-            return _NodeResult(error="The configured agent no longer exists.")
+            return _NodeResult(error=_missing_target("agent", strict=bool(in_reach)))
 
         # Wired capabilities EXTEND the agent's own. The session_* kwargs
         # REPLACE (chat-session semantics), so the union is built here; None
@@ -2911,7 +2914,8 @@ class FlowWalker:
                 return _NodeResult(error="Email delivery failed or is not configured.")
             return _NodeResult(outputs={"result": "sent", "_tainted": tainted})
 
-        if channel in ("slack", "teams"):
+        profile = channel_profile(channel)
+        if profile is not None and profile.flow_delivery:
             from app.services.sub_agent import _send_proactive_channel_message
 
             await _send_proactive_channel_message(
@@ -4118,11 +4122,12 @@ class FlowWalker:
         from app.models.assignment import Assignment
         from app.services.assignment_engine import trigger_assignment
 
+        in_reach = await _strict_target_reach(self, assignment_reach_filter)
         assignment = (
-            await self.db.execute(select(Assignment).where(Assignment.id == config.get("assignment_id")))
+            await self.db.execute(select(Assignment).where(Assignment.id == config.get("assignment_id"), *in_reach))
         ).scalar_one_or_none()
         if assignment is None:
-            return _NodeResult(error="The configured assignment no longer exists.")
+            return _NodeResult(error=_missing_target("assignment", strict=bool(in_reach)))
         agent = (await self.db.execute(select(Agent).where(Agent.id == assignment.agent_id))).scalar_one_or_none()
         if agent is None:
             return _NodeResult(error="The assignment's agent no longer exists.")
@@ -5814,6 +5819,60 @@ class CustomToolScope:
     is_admin: bool
 
 
+def agent_reach_filter(scope: CustomToolScope) -> Any:
+    """The agents an agent node may name within *scope* (``flow_target_scope``)."""
+    from app.api.v1.helpers import user_visible_filter
+    from app.models.agent import Agent
+
+    return user_visible_filter(Agent, scope.user_id, list(scope.group_ids), is_admin=scope.is_admin)
+
+
+def assignment_reach_filter(scope: CustomToolScope) -> Any:
+    """The assignments a Trigger assignment node may name within *scope*: those
+    whose agent is in reach, the rows no listing shows anyone left out for an
+    admin reach too, as for the agent node."""
+    from app.api.v1.helpers import assignment_visible_filter, hidden_rows_excluded
+    from app.models.agent import Agent
+    from app.models.assignment import Assignment
+
+    clause = assignment_visible_filter(scope.user_id, list(scope.group_ids), is_admin=scope.is_admin)
+    hidden = hidden_rows_excluded(Agent)
+    if hidden is None:
+        return clause
+    return and_(clause, Assignment.agent_id.in_(select(Agent.id).where(hidden)))
+
+
+async def flow_target_scope(db: AsyncSession, flow_id: uuid.UUID, runner: User) -> CustomToolScope:
+    """The reach a flow's agent and assignment nodes are held to: the one its
+    tool names resolve in, a sandbox copy taking that of the flow it copies."""
+    from app.models.sandbox_copy import SandboxCopy
+
+    source_id = (
+        await db.execute(
+            select(SandboxCopy.source_id)
+            .where(SandboxCopy.copy_flow_id == flow_id, SandboxCopy.source_type == "flow")
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return await flow_custom_tool_scope(db, source_id or flow_id, runner)
+
+
+async def _strict_target_reach(walker: FlowWalker, reach: Callable[[CustomToolScope], Any]) -> tuple[Any, ...]:
+    """The clause that keeps a node's target to its flow's reach, with
+    ``flow_targets_owner_reach_strict``. By default none: the node runs what
+    the flow stores, and the save and the Security Audit warn about a target
+    out of reach."""
+    from app.core.config import settings
+
+    if not settings.flow_targets_owner_reach_strict:
+        return ()
+    return (reach(await flow_target_scope(walker.db, walker.run.flow_id, walker.user)),)
+
+
+def _missing_target(kind: str, *, strict: bool) -> str:
+    return f"The configured {kind} no longer exists" + (" or is not visible to the flow's owner." if strict else ".")
+
+
 async def custom_tool_scope_of(db: AsyncSession, user: User) -> CustomToolScope:
     """*user*'s own reach: own, shared with them, company-managed (every tool
     for an admin, the rule of the builder's pickers)."""
@@ -6379,8 +6438,10 @@ async def create_flow_run(
 
     A run created inside ``pinned_models`` (an evaluation's flow run, a flow
     one of its nodes or agents calls) carries the pin, which its bursts
-    reopen (``orchestration_adapters.flow``).
+    reopen (``orchestration_adapters.flow``). So does one created while
+    answering an A2A partner's task, with that task's scope (``a2a.partner_scope``).
     """
+    from app.a2a.partner_scope import partner_scoped_payload
     from app.core.config import settings
     from app.llm.provider_access import with_models_pin
     from app.services import orchestration_engine as engine
@@ -6412,11 +6473,14 @@ async def create_flow_run(
     await engine.create_execution(
         db,
         adapter="flow",
-        payload={
-            "run_id": str(run.id),
-            "flow_id": str(flow.id),
-            "deadline_at": deadline.isoformat(),
-        },
+        payload=partner_scoped_payload(
+            {
+                "run_id": str(run.id),
+                "flow_id": str(flow.id),
+                "deadline_at": deadline.isoformat(),
+            }
+        )
+        or {},
         run_at=run_at,
         deadline_at=deadline,
         dedup_key=f"flow_run:{run.id}",

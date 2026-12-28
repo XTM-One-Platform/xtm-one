@@ -237,7 +237,7 @@ async def licence(db: AsyncSession, now: datetime) -> list[CheckResult]:
                 "values": {"installed": installed, "validated": bool(info.license_validated)},
                 "reason": info.license_refusal_reason if refused else "",
             },
-            recommendation="Install a valid Filigran licence in Settings > Platform, or contact Filigran.",
+            recommendation="Install a valid Filigran licence in Administration > Filigran Experience, or contact Filigran.",
         )
     ]
 

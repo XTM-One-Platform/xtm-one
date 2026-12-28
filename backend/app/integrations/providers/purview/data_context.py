@@ -117,10 +117,11 @@ def data_store(hit: dict[str, Any]) -> DataStore | None:
 
 async def open_data_context(db: AsyncSession, integration: Integration, token: str) -> PurviewDataContext:
     """The provider over *integration*, read with the *token* minted for the caller."""
-    from app.services.integration_tools import _get_extra_config_value, _make_azure_delegated_token_fn
+    from app.integrations.providers.entra_delegated_tokens import delegated_token_fn
+    from app.services.integration_tools import _get_extra_config_value
 
     integration_id = str(integration.id)
-    acquirer = _make_azure_delegated_token_fn(integration_id) if integration.auth_type == "oauth" else None
+    acquirer = delegated_token_fn(integration_id) if integration.auth_type == "oauth" else None
     account = await _get_extra_config_value(db, integration_id, "account_name")
     return PurviewDataContext(PurviewClient(token, token_acquirer=acquirer, account_name=account))
 

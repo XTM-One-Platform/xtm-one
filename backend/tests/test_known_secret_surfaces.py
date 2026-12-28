@@ -297,8 +297,8 @@ def test_the_rest_and_streamed_titles_both_come_from_the_shared_helper():
 
 
 async def test_a_proactive_channel_message_leaves_with_the_display_text(monkeypatch):
-    from app.channels import base, slack
-    from app.services import sub_agent, vault
+    from app.channels import slack
+    from app.services import sub_agent
 
     sent: list = []
 
@@ -315,8 +315,8 @@ async def test_a_proactive_channel_message_leaves_with_the_display_text(monkeypa
     async def _reveal(_entity, _column):
         return "xoxb-test"
 
-    monkeypatch.setattr(base, "get_channel_bot", _bot)
-    monkeypatch.setattr(vault, "reveal_field", _reveal)
+    monkeypatch.setattr(slack, "get_channel_bot", _bot)
+    monkeypatch.setattr(slack, "reveal_field", _reveal)
     monkeypatch.setattr(slack, "SlackChannel", _Slack)
     marker = _marker()
 

@@ -15,6 +15,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
+#: The name of the OIDC sign-in button until an administrator writes another: the default the column has always stored
+#: and the settings API has always answered.
+DEFAULT_OIDC_DISPLAY_NAME = "Microsoft"
+
 
 class SSOConfig(Base):
     __tablename__ = "sso_config"
@@ -23,7 +27,7 @@ class SSOConfig(Base):
 
     # ── OpenID Connect ──────────────────────────────────────────────
     oidc_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
-    oidc_display_name: Mapped[str] = mapped_column(String(100), default="Microsoft")
+    oidc_display_name: Mapped[str] = mapped_column(String(100), default=DEFAULT_OIDC_DISPLAY_NAME)
     oidc_client_id_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     oidc_client_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     oidc_discovery_url: Mapped[str] = mapped_column(Text, default="")

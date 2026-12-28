@@ -69,7 +69,7 @@ import { CaseAcceptedRiskCard } from "./ctem/CaseAcceptedRiskCard";
 import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
 import { CaseExploitation } from "./ctem/CaseExploitation";
-import { acceptedReasonFacts, caseEventLabel, caseEventSubject, evidenceRequestStep, isRetestFinished, retestPlatform } from "./ctem/case-events";
+import { acceptedReasonFacts, caseEventLabel, caseEventSubject, evidenceRequestStep, isRetestFinished, retestPlatform, setApartNote, setApartNoteText } from "./ctem/case-events";
 import {
   PQC_DEADLINE_RISK_LABELS,
   PQC_REQUIREMENT_LABELS,
@@ -417,6 +417,9 @@ export default function CtemCaseDetail() {
   // status label and the requirement, then the deadline and the endpoints, each cut on its own.
   const actionLinesOf = (row: AuditRow): [string, string] | null => {
     if (row.kind !== "event") return null;
+    // A set-apart note keeps its device names on their own line, so they show without hovering (#7056).
+    const apart = setApartNote(row.event, t_i18n);
+    if (apart?.names) return [apart.sentence, apart.names];
     const risk = pqcDeadlineRiskOf(row.event);
     if (!risk) return null;
     return [
@@ -433,6 +436,9 @@ export default function CtemCaseDetail() {
       const target = changeWord("state", e.to);
       return target ? `${eventLabel(e)} ${t_i18n(target)}` : eventLabel(e);
     }
+    // A set-apart note reads from its content, never its stored reason (UX round 1 on #7086, B1).
+    const apart = setApartNoteText(e, t_i18n);
+    if (apart) return apart;
     // Every member event names its member (#1936, #4352: two "Closed an issue" rows of one pass
     // read as a double write), and an evidence request what it asked or why it closed, on
     // screen and in the CSV.
@@ -506,7 +512,7 @@ export default function CtemCaseDetail() {
         {why && <span className="text-default-secondary">{t_i18n(GATE_REASON_LABEL[why.kind], { runbook: why.runbook ?? "" })}</span>}
         {/* A note reads its headline, its body behind "Show more" (#1490); any other reason is short. */}
         {e.kind === "note"
-          ? (e.headline ?? e.reason) && <span className="text-default-secondary" data-testid="ctem-audit-headline">{e.headline ?? e.reason}</span>
+          ? (e.headline ?? e.reason) && <span className="text-default-secondary" data-testid="ctem-audit-headline">{setApartNoteText(e, t_i18n) ?? e.headline ?? e.reason}</span>
           : e.kind !== "gate" &&
             (reasonLabel(e) || personReason(e)) && (
               <span className="text-default-secondary" data-testid="ctem-audit-reason">

@@ -37,7 +37,7 @@ A `resource_link` block carries no content: the result shows it as a `[Resource 
 - `name`: human-readable label
 - `is_company_managed`: shared with all users if true (admin toggle)
 - `transport`: "stdio", "sse", or "streamable_http"
-- `command`, `args`: for stdio (e.g., `npx`, `["-y", "@modelcontextprotocol/server-github"]`). A stdio server starts only when `DISABLE_STDIO_MCP_SERVERS` is false (true by default, environment only): `MCPConnection.connect` reads it before anything starts, the one place an MCP server process is spawned (`tests/test_mcp_stdio_launch_switch.py`)
+- `command`, `args`: for stdio (e.g., `npx`, `["-y", "@modelcontextprotocol/server-github"]`). A stdio server starts only when `DISABLE_STDIO_MCP_SERVERS` is false (true by default, environment only): `MCPConnection.connect` reads it before anything starts, the one place an MCP server process is spawned (`tests/test_mcp_stdio_launch_switch.py`). With `STDIO_MCP_SERVERS_ADMIN_ONLY` (false by default) only an administrator adds one or changes what it runs: `stdio_server_refusal` on every path that creates a server, `stdio_edit_refusal` on the two that edit one (`tests/test_mcp_stdio_admin_only.py`)
 - `env_enc`: encrypted JSON blob of env vars (e.g., `{"GITHUB_TOKEN": "ghp_..."}`)
 - `url`, `headers_enc`: for SSE/streamable_http transport
 - `auth_mode`: `headers` (default) or `oauth`, with the OAuth client and token columns (`client_id_enc`, `access_token_enc`, ...)

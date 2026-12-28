@@ -31,6 +31,8 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
+from app.integrations.webhook_adapter import webhook_adapters
+
 logger = logging.getLogger(__name__)
 
 KEY_PREFIX = "webhook_refusals:"
@@ -39,13 +41,12 @@ REFUSALS_TTL_SECONDS = 7 * 86_400
 MAX_REASON_CHARS = 200
 _REDIS_TIMEOUT_SECONDS = 2.0
 
-#: The headers a delivery authenticates with, named (never valued) in a refusal.
-AUTH_HEADERS: tuple[str, ...] = (
+#: The headers any sender may authenticate with, named (never valued) in a refusal.
+#: A provider adds its own (``WebhookAdapter.refusal_headers``).
+_SHARED_AUTH_HEADERS: tuple[str, ...] = (
     "x-webhook-token",
     "x-webhook-secret",
-    "x-opencti-token",
     "x-hub-signature-256",
-    "x-slack-signature",
     "x-signature",
     "authorization",
 )
@@ -54,7 +55,8 @@ AUTH_HEADERS: tuple[str, ...] = (
 def auth_header_names(headers: Iterable[str]) -> list[str]:
     """The authentication headers among *headers*, lower-case, sorted: names only."""
     present = {str(name).lower() for name in headers}
-    return sorted(name for name in AUTH_HEADERS if name in present)
+    known = {*_SHARED_AUTH_HEADERS, *(name for _, adapter in webhook_adapters() for name in adapter.refusal_headers)}
+    return sorted(known & present)
 
 
 def _reason(detail: Any) -> str:

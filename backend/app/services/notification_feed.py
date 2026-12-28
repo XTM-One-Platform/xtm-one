@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.channels.base import strip_artifact_markers
 from app.models.notification_read_state import NotificationReadState
 from app.services.decision_links import OPERATIONS_HOME, decision_link, flow_run_link, run_link
+from app.services.work_item_notify import WORK_ITEM_MESSAGE_NOT_SENT
 
 #: Activity types an integration auth failure is recorded under (#3218).
 AUTH_FAILURE_ACTIVITY_TYPES: tuple[str, ...] = ("assignment_auth_quarantine", "assignment_auth_failure")
@@ -131,7 +132,7 @@ NOTICE_SOURCES: dict[str, NoticeSource] = {
     "ctem_scanner_egress": NoticeSource("/ctem/cases", "CTEM validation", phone=False),
     "unpriced_models": NoticeSource("/settings/usage/pricing", "Model pricing", phone=False),
     "user_deactivation": NoticeSource("/users-and-groups", "Users", phone=False),
-    "work_item_teams_not_sent": NoticeSource("/tasks/work-items", "Work items", phone=False),
+    WORK_ITEM_MESSAGE_NOT_SENT: NoticeSource("/tasks/work-items", "Work items", phone=False),
 }
 #: A source nobody declared yet: shown, never pushed.
 UNDECLARED_NOTICE = NoticeSource(OPERATIONS_HOME, "Notification", phone=False)

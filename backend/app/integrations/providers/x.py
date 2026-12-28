@@ -41,12 +41,12 @@ from app.integrations.providers.social_media import (
     MediaLimits,
     MediaRule,
     PostMedia,
-    fetch_public_media,
     media_kinds,
     media_type,
     read_post_media,
     with_summaries,
 )
+from app.integrations.public_media import fetch_public_media
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 from app.tools.effects import Effects
 

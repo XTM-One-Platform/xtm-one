@@ -20,7 +20,7 @@ import httpx
 import pytest
 from PIL import Image
 
-from app.integrations import file_delivery
+from app.integrations import file_delivery, public_media
 from app.integrations.providers import bluesky, facebook, linkedin, social_media, x
 from app.integrations.providers.social_media import mp4_geometry
 from app.llm.base import FileRef
@@ -107,7 +107,7 @@ def _no_waits_and_public_urls(monkeypatch):
         return url
 
     monkeypatch.setattr(social_media, "pause", _pause)
-    monkeypatch.setattr(social_media, "check_public_url", _validate)
+    monkeypatch.setattr(public_media, "check_public_url", _validate)
     # fetch_file checks a redirect to another origin against the same policy.
     monkeypatch.setattr(file_delivery, "validate_outbound_url_async", _validate)
     return checked
@@ -119,7 +119,7 @@ def _refused(answer: str) -> bool:
 
 
 #: The real outbound URL policy, kept before the autouse fixture records it.
-_REAL_CHECK_PUBLIC_URL = social_media.check_public_url
+_REAL_CHECK_PUBLIC_URL = public_media.check_public_url
 
 #: What the fake resolver answers; any other name does not resolve.
 _DNS = {
@@ -160,7 +160,7 @@ def real_outbound_policy(monkeypatch):
         "socket",
         types.SimpleNamespace(getaddrinfo=_getaddrinfo, SOCK_STREAM=socket.SOCK_STREAM, gaierror=socket.gaierror),
     )
-    monkeypatch.setattr(social_media, "check_public_url", _REAL_CHECK_PUBLIC_URL)
+    monkeypatch.setattr(public_media, "check_public_url", _REAL_CHECK_PUBLIC_URL)
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +179,7 @@ async def test_a_media_download_stops_at_its_cap_and_keeps_the_link():
     with fake_api(
         lambda r: httpx.Response(200, content=b"x" * (2 * 1024 * 1024), headers={"content-type": "video/mp4"})
     ):
-        answer = await social_media.fetch_public_media(
+        answer = await public_media.fetch_public_media(
             "https://cdn.example.com/v.mp4", source="X", max_bytes=1024 * 1024
         )
     assert isinstance(answer, str)
@@ -193,7 +193,7 @@ async def test_a_media_download_checks_every_redirect_hop(_no_waits_and_public_u
         return httpx.Response(302, headers={"location": "https://internal.example.com/secret"})
 
     with fake_api(responder) as sent:
-        answer = await social_media.fetch_public_media("https://cdn.example.com/a.png", source="LinkedIn")
+        answer = await public_media.fetch_public_media("https://cdn.example.com/a.png", source="LinkedIn")
     assert isinstance(answer, str) and answer.startswith("Error")
     assert "private or non-routable address" in answer
     assert [str(r.url) for r in sent] == ["https://cdn.example.com/a.png"]
@@ -203,7 +203,7 @@ async def test_a_media_download_checks_every_redirect_hop(_no_waits_and_public_u
 @pytest.mark.asyncio
 async def test_a_media_download_refuses_a_redirect_off_https():
     with fake_api(lambda r: httpx.Response(302, headers={"location": "http://cdn.example.com/a.png"})) as sent:
-        answer = await social_media.fetch_public_media("https://cdn.example.com/a.png", source="X")
+        answer = await public_media.fetch_public_media("https://cdn.example.com/a.png", source="X")
     assert isinstance(answer, str) and answer.startswith("Error") and "HTTPS" in answer
     assert len(sent) == 1
 
@@ -218,7 +218,7 @@ async def test_a_trusted_origin_skips_the_policy_for_itself_only(_no_waits_and_p
         return httpx.Response(200, content=b"never")
 
     with fake_api(responder) as sent:
-        answer = await social_media.fetch_public_media(
+        answer = await public_media.fetch_public_media(
             "https://pds.internal.corp/xrpc/com.atproto.sync.getBlob?cid=b",
             source="Bluesky",
             trusted_origin="https://PDS.internal.corp:443/",
@@ -244,7 +244,7 @@ async def test_a_trusted_origin_skips_the_policy_for_itself_only(_no_waits_and_p
     ],
 )
 def test_https_origin_compares_an_exact_origin(url, origin):
-    assert social_media.https_origin(url) == origin
+    assert public_media.https_origin(url) == origin
 
 
 # ---------------------------------------------------------------------------
@@ -1284,7 +1284,7 @@ async def test_a_redirect_back_to_the_trusted_origin_is_checked(_no_waits_and_pu
         return httpx.Response(200, content=b"blob")
 
     with fake_api(responder) as sent:
-        answer = await social_media.fetch_public_media(
+        answer = await public_media.fetch_public_media(
             hops[0], source="Bluesky", trusted_origin="https://pds.internal.corp"
         )
     assert isinstance(answer, str) and _refused(answer)

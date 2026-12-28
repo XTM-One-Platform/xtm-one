@@ -118,8 +118,9 @@ def _wire(monkeypatch, sessionmaker, endpoint: _TokenEndpoint) -> None:
     monkeypatch.setattr(token_refresh, "redis_client", _redis)
     monkeypatch.setattr("app.core.database.async_session", sessionmaker)
     monkeypatch.setattr(integration_tools.httpx, "AsyncClient", _ChatClient)
-    for module in (token_refresh, integration_tools, oauth_callbacks):
+    for module in (token_refresh, integration_tools):
         monkeypatch.setattr(module, "decrypt_value", lambda value: value)
+    for module in (token_refresh, integration_tools, oauth_callbacks):
         monkeypatch.setattr(module, "encrypt_value", lambda value: value)
     # The client secret is read through the vault layer, which reads the stored text here.
     monkeypatch.setattr("app.core.security.decrypt_stored_value", lambda value: value)

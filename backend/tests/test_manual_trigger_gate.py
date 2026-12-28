@@ -407,7 +407,10 @@ _ROLE_GATES = {
     ("services/builtin_tools/agent_builder.py", "_create_custom_tool"): 1,
     ("services/builtin_tools/agent_builder.py", "_create_integration"): 1,
     ("services/builtin_tools/agent_builder.py", "_create_knowledge_base"): 1,
-    ("services/builtin_tools/agent_builder.py", "_create_mcp_server"): 1,
+    # The second: only an administrator adds a stdio server, or changes what one
+    # runs, where the deployment keeps them to administrators.
+    ("services/builtin_tools/agent_builder.py", "_create_mcp_server"): 2,
+    ("services/builtin_tools/agent_builder.py", "_update_mcp_server"): 1,
     ("services/builtin_tools/agent_builder.py", "_create_prompt"): 1,
     ("services/builtin_tools/agent_builder.py", "_create_skill"): 1,
     ("services/builtin_tools/agent_builder.py", "_create_variable"): 1,

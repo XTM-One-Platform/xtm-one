@@ -559,6 +559,10 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "(user_id is the owner), named to that viewer's chat picker by id and provider; "
         "lists nothing to a caller without an account"
     ),
+    ("services/integration_credentials.py", "assignments_using_unbound_integrations"): (
+        "the shared agents' assignments that still use a personal row of the agent's owner, "
+        "named by the administrator's Security Audit; lists nothing to a caller (#7096)"
+    ),
     ("services/fleet_health_signals.py", "_lending_findings"): (
         "which bound rows a shared member's owner could lend (personal, owned by the "
         "agent's owner), a health finding's evidence ids; decides no visibility (#2719)"
