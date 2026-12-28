@@ -13157,6 +13157,8 @@
   "Tool check": "Comprobación por herramienta",
   "Runs when: {condition}": "Se ejecuta cuando: {condition}",
   "Called by the platform with no model call, before the gate prompt. A run whose check fails is skipped with no tokens spent.": "Llamada por la plataforma sin llamar a ningún modelo, antes del prompt de filtro. Una ejecución cuya comprobación falla se omite sin gastar tokens.",
+  "This check may never be evaluated": "Es posible que esta comprobación nunca se evalúe",
+  "May answer plain text only: {tools}. The check is then not evaluated and every run starts. Use a tool that answers data, or a gate prompt.": "Puede responder solo con texto sin formato: {tools}. En ese caso, la comprobación no se evalúa y todas las ejecuciones se inician. Use una herramienta que devuelva datos o un prompt de filtro.",
   "Read-only tool, e.g. list_work_items": "Herramienta de solo lectura, p. ej. list_work_items",
   "Tool arguments (JSON)": "Argumentos de la herramienta (JSON)",
   "Runs when the result is not empty": "Se ejecuta si el resultado no está vacío",
