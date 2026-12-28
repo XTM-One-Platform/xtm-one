@@ -5,13 +5,14 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
-## The shared webhook address serves GitHub and LinkedIn with an OAuth default only
+## MCP client self-registration is off by default: `MCP_DCR_ENABLED`
 
-**No migration. Action needed only if you configured `/api/hooks/providers/<provider>` by hand.**
+**The migration `w7117dcroff1` runs by itself. Action needed only where MCP clients must register themselves.**
 
-- **What changes**: `/api/hooks/providers/<provider>` serves GitHub and LinkedIn only, and only when an OAuth default is configured for that provider. It answers `404` otherwise. Other integrations receive their events on their own address or by polling, as before. GitHub and LinkedIn with an OAuth default need no change.
-- **Action**: if you configured this address by hand, for another service or with no OAuth default, use the address shown on your integration or assignment. For Slack events, that is `/api/v1/integrations/notifications/slack`, shown in `Settings` > `Integrations` > `OAuth Defaults`.
-- **Security Audit**: `integrations.provider_webhook_unverified` and `integrations.provider_webhook_verified` now name GitHub and LinkedIn only, and only with an OAuth default.
+- **What changes**: an MCP client can no longer register itself (`POST /mcp/oauth/register`) unless an administrator allows it. The endpoint answers 403, and the server metadata no longer advertises it. This applies to a new installation and to an upgraded one: the migration clears a stored `true` once. A stored `false` and the other security options are left as they are.
+- **What keeps working**: clients already registered sign in and refresh their access as before. Clients that sign in with a client metadata document (claude.ai, Claude Code, VS Code) and clients that use a personal API key are not affected.
+- **To allow it again**: turn on `MCP client self-registration` in **Settings > Access and security > Security options** after the upgrade; later upgrades keep that choice. A client that signs in with OAuth and has no client metadata document needs it, another XTM One connecting to this one for the first time included; an API key is the alternative.
+- **`MCP_DCR_ENABLED=true` in the environment** wins over the default and over the setting: such a deployment keeps registration on after the upgrade. Remove the variable to follow the new default. The Security audit warns while registration is on.
 
 ## The included agentic allowance: 3,000 a year, no daily or monthly ceiling
 

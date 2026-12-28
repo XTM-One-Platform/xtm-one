@@ -151,6 +151,7 @@ from app.services.csp_reports import RecentViolations, recent_violations
 from app.services.hitl_whitelist import ACTION_ADD
 from app.services.integration_notification_auth import (
     NO_CLIENT_SECRET,
+    NO_OAUTH_DEFAULT,
     NO_WEBHOOK_SECRET,
     PROVIDER_WEBHOOK_PATH,
 )
@@ -3560,6 +3561,33 @@ async def _check_trigger_integration_delivery(db: AsyncSession, findings: list[A
         )
 
 
+async def _check_assignment_unbound_integrations(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """The enabled assignments of a shared agent that still use a personal
+    integration of its owner the agent no longer binds."""
+    from app.services.integration_credentials import assignments_using_unbound_integrations
+
+    rows = await assignments_using_unbound_integrations(db)
+    if not rows:
+        return
+    findings.append(
+        AuditFinding(
+            id="access.assignment_integration_not_bound",
+            category="access",
+            severity="warning",
+            title=f"{len(rows)} assignment(s) use an integration their agent no longer binds",
+            description=(
+                "The agent is shared, and its owner removed a personal integration from it. These assignments "
+                "list that integration in their own Integrations setting, and their runs still use it. "
+                f"Assignments: {_listed_triggers(rows)}."
+            ),
+            recommendation=(
+                "Remove the integration from the assignment's Integrations setting, or bind it to the agent again "
+                "if the assignment needs it."
+            ),
+        )
+    )
+
+
 async def _check_flow_target_reach(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """The active flows with an agent or Trigger assignment step whose target
     their owner cannot see: it runs all the same unless
@@ -4216,13 +4244,12 @@ def _decoded_json(text: str | None) -> object:
 async def _check_provider_webhook_verification(db: AsyncSession, findings: list[AuditFinding], *, strict: bool) -> None:
     """Which providers' ``/api/hooks/providers/<provider>`` deliveries reach assignments unverified.
 
-    Only the providers that URL serves are read: those declaring ``WebhookAdapter.shared_address``
-    that have an OAuth default. It answers 404 for the others.
     The route hands a delivery to what ``_load_provider_routing`` selects - the enabled
     ``integration_event`` assignments on the provider and ``webhook`` ones on that path, of
     enabled agents bound to it - whose owner is active. It verifies the delivery with the
     ``webhook_secret`` of the provider's OAuth default (LinkedIn: its client secret); without
-    one it accepts it as before signatures were checked. Counted per provider in SQL; a
+    one it accepts it as before signatures were checked, and under the verification option a
+    provider without an OAuth default reaches nothing. Counted per provider in SQL; a
     ``trigger_config`` PostgreSQL cannot parse is read as stored text under the same
     predicates, and an agent whose bindings it cannot parse is left out, as the router skips
     it. The count is an upper bound: an event selection no delivery can match, and
@@ -4233,7 +4260,6 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
         (Assignment.trigger_type == "webhook", Assignment.trigger_config["path"].as_string()),
         else_=Assignment.trigger_config["provider"].as_string(),
     )
-    served = [provider for provider, adapter in webhook_adapters() if adapter.shared_address]
     bound = when_json_parseable(Agent.integration_bindings, cast(Agent.integration_bindings, JSONB).has_key(route))
     counted = (
         await db.execute(
@@ -4252,7 +4278,7 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
     ).all()
     reached: dict[str, int] = {}
     for provider, count in counted:
-        if provider in served:
+        if provider:
             reached[provider] = reached.get(provider, 0) + count
     stored = cast(Assignment.trigger_config, Text)
     stored_bindings = cast(Agent.integration_bindings, Text)
@@ -4274,7 +4300,7 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
         config = _decoded_json(row.config_text)
         key = "path" if row.trigger_type == "webhook" else "provider"
         provider = config.get(key) if isinstance(config, dict) else None
-        if provider in served and jsonb_has_key(_decoded_json(row.bindings_text), provider):
+        if isinstance(provider, str) and provider and jsonb_has_key(_decoded_json(row.bindings_text), provider):
             reached[provider] = reached.get(provider, 0) + 1
     if not reached:
         return
@@ -4290,11 +4316,11 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
             )
         ).all()
     }
-    if not defaults:
-        return
     unverified: list[tuple[str, str, int]] = []
-    for provider, default in sorted(defaults.items()):
-        reason = provider_webhook_unverified_reason(provider, default)
+    for provider in sorted(reached):
+        if strict and provider not in defaults:
+            continue  # no admin app: the verification option hands these deliveries to nobody
+        reason = provider_webhook_unverified_reason(provider, defaults.get(provider))
         if reason:
             unverified.append((provider, reason, reached[provider]))
     path = PROVIDER_WEBHOOK_PATH.format(provider="<provider>")
@@ -4306,9 +4332,10 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
                 severity="pass",
                 title="The provider webhook verifies the deliveries it hands out",
                 description=(
-                    f"A delivery to {path} that can trigger an assignment ({', '.join(sorted(defaults))}) "
+                    f"A delivery to {path} that can trigger an assignment ({', '.join(sorted(reached))}) "
                     "must be signed with the webhook secret of the provider's OAuth default (LinkedIn: "
-                    "its client secret)."
+                    "its client secret)"
+                    + (", and without an OAuth default it reaches no assignment." if strict else ".")
                 ),
                 control="integrations.notifications_require_verification",
             )
@@ -4320,17 +4347,32 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
     for provider, reason, _count in unverified:
         by_reason.setdefault(reason, []).append(provider)
     advice: list[str] = []
-    if by_reason.get(NO_WEBHOOK_SECRET):
+    unsigned = by_reason.get(NO_WEBHOOK_SECRET, [])
+    signable = [
+        provider
+        for provider in unsigned
+        if "webhook_secret" in (PROVIDER_CATALOG.get(provider, {}).get("extra_fields") or {})
+    ]
+    unsignable = [provider for provider in unsigned if provider not in signable]
+    if signable:
         advice.append(
-            f"For {', '.join(by_reason[NO_WEBHOOK_SECRET])}, set a webhook secret on the provider's app and the same "
+            f"For {', '.join(signable)}, set a webhook secret on the provider's app and the same "
             "value in Settings > Integrations > OAuth Defaults: deliveries are then verified and "
             "unsigned ones refused."
+        )
+    if unsignable:
+        advice.append(
+            f"{', '.join(unsignable)} cannot sign a delivery to this URL, and their events do not "
+            "arrive through it unless you pointed a webhook at it: block "
+            + ", ".join(PROVIDER_WEBHOOK_PATH.format(provider=provider) for provider in unsignable)
+            + " at your reverse proxy."
         )
     if by_reason.get(NO_CLIENT_SECRET):
         advice.append(
             f"For {', '.join(by_reason[NO_CLIENT_SECRET])}, configure the app's client secret in Settings > "
             "Integrations > OAuth Defaults: its signature is then required."
         )
+    without_default = by_reason.get(NO_OAUTH_DEFAULT, [])
     findings.append(
         AuditFinding(
             id="integrations.provider_webhook_unverified",
@@ -4348,7 +4390,19 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
                     else ""
                 )
             ),
-            recommendation=" ".join(advice),
+            recommendation=" ".join(
+                advice
+                + (
+                    [
+                        f"No admin app of {', '.join(without_default)} delivers to this URL: to keep "
+                        "such deliveries from reaching any assignment, "
+                        + where_to_set("integration_notifications_require_verification", "true")
+                        + "."
+                    ]
+                    if without_default
+                    else []
+                )
+            ),
             control="integrations.notifications_require_verification",
         )
     )
@@ -4672,6 +4726,40 @@ async def _check_custom_tool_sandbox(findings: list[AuditFinding]) -> None:
                 control="tools.custom_tool_sandbox",
             )
         )
+
+
+async def _check_user_urls(findings: list[AuditFinding]) -> None:
+    """Whether the URLs people and agents give the platform may lead to an internal address."""
+    if settings.user_urls_public_only:
+        findings.append(
+            AuditFinding(
+                id="tools.user_urls_public_only_on",
+                category="tools",
+                severity="pass",
+                title="URLs given to the platform lead to public addresses only",
+                description="USER_URLS_PUBLIC_ONLY is on: a website source of a knowledge base on an internal address is refused.",
+                control="tools.user_urls_public_only",
+            )
+        )
+        return
+    findings.append(
+        AuditFinding(
+            id="tools.user_urls_public_only_off",
+            category="tools",
+            severity="warning",
+            title="URLs given to the platform may lead to internal addresses",
+            description=(
+                "USER_URLS_PUBLIC_ONLY is off: anyone who may add a website source to a knowledge base can point it "
+                "at a site of the network the platform runs in, and read its pages there. Cloud metadata addresses "
+                "are refused."
+            ),
+            recommendation=(
+                "If no website source needs an internal site, set USER_URLS_PUBLIC_ONLY=true on the platform and the "
+                "worker. Otherwise, limit what the platform can reach on your network."
+            ),
+            control="tools.user_urls_public_only",
+        )
+    )
 
 
 #: How many stdio servers the finding below names: each one is to be looked at.
@@ -5196,18 +5284,20 @@ async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: o
             AuditFinding(
                 id="mcp.dynamic_client_registration_on",
                 category="mcp",
-                severity="info",
+                severity="warning",
                 title=f"MCP clients can register themselves ({registered} registered)",
                 description=(
                     "POST /mcp/oauth/register hands an OAuth client to any caller, without "
-                    "authentication, as the MCP specification requires; it is throttled and capped at "
+                    "authentication, which the MCP specification allows and does not require. It is off by "
+                    "default; on, it is throttled and capped at "
                     f"MCP_DCR_MAX_CLIENTS ({settings.mcp_dcr_max_clients}), and a registered client still "
                     "needs a person to sign in and consent."
                 ),
                 recommendation=(
-                    "If no MCP client signs in with OAuth here, "
+                    "Unless an MCP client that has no client metadata document must sign in with OAuth here, "
                     + where_to_set("mcp_dcr_enabled", "false")
-                    + ": MCP clients then connect with an API key."
+                    + ": clients already registered keep working, and a new one signs in with its metadata "
+                    "document or connects with an API key."
                 ),
                 control="mcp.dynamic_client_registration",
             )
@@ -6291,6 +6381,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_relays(db, findings)
     await _check_assignments(db, findings)
     await _check_trigger_integration_delivery(db, findings)
+    await _check_assignment_unbound_integrations(db, findings)
     await _check_flow_target_reach(db, findings)
     await _check_event_matching(db, findings)
     await _check_kb_sync_source_integrations(db, findings)
@@ -6298,6 +6389,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_restricted_reach_without_account(db, findings)
     await _check_custom_tool_sandbox(findings)
     await _check_stdio_mcp_servers(db, findings)
+    await _check_user_urls(findings)
     await _check_sandbox_features(findings)
     await _check_tool_call_budget(findings)
     await _check_content_security_policy(findings)

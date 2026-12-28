@@ -65,6 +65,7 @@ from app.api.v1.helpers import (
     require_allowed_base_urls,
     require_allowed_token_url,
     resolve_owner_names,
+    share_grants_held,
     user_visible_query,
     wants_access_restriction,
 )
@@ -145,7 +146,6 @@ from app.integrations.lifecycle import (
     dispatch_on_disconnect,
     dispatch_on_update,
 )
-from app.integrations.webhook_adapter import webhook_adapter
 from app.models.agent import Agent
 from app.models.custom_integration_definition import CustomIntegrationDefinition
 from app.models.integration import Integration
@@ -171,7 +171,6 @@ from app.services.integration_credentials import (
     may_consent_to_share,
     oauth_credentials_usable,
 )
-from app.services.integration_notification_auth import PROVIDER_WEBHOOK_PATH
 from app.services.integration_state import (
     UNREADABLE_ADMIN_CLIENT_ID,
     admin_oauth_app,
@@ -987,9 +986,6 @@ async def list_provider_catalog(
                 element_types=[ProviderElementType(**et) for et in val.get("element_types", [])],
                 webhook_path=val.get("webhook_path"),
                 needs_shared_webhook=val.get("needs_shared_webhook", False),
-                provider_webhook_path=(
-                    PROVIDER_WEBHOOK_PATH.format(provider=key) if webhook_adapter(key).shared_address else None
-                ),
                 supports_assignment_webhooks=val.get("supports_assignment_webhooks", False),
                 supports_webhook_management=val.get("supports_webhook_management", False),
                 setup_guide=guide,
@@ -2989,8 +2985,9 @@ async def update_integration(
     if body.client_id is None:
         await repair_onto_admin_oauth_app(db, integration)
 
+    grants_before = share_grants_held(integration)
     # Group sharing
-    await apply_group_share_fields(db, integration, body, partial=True)
+    await apply_group_share_fields(db, integration, body, partial=True, acting_user_id=user.id)
 
     # Toggle company-managed status (admin only)
     if body.is_company_managed is not None and body.is_company_managed != integration.is_company_managed:
@@ -3007,7 +3004,9 @@ async def update_integration(
     # Per-user sharing is applied before the consent below, so it sees
     # the final grant state: sharing with Alice is a share like sharing with
     # Alice's group.
-    await apply_user_share_fields(db, integration, body, partial=True)
+    await apply_user_share_fields(
+        db, integration, body, partial=True, acting_user_id=user.id, grants_before=grants_before
+    )
 
     # One decision over the fully-updated state, whichever field above shared
     # the integration: a shared OAuth integration shares its
