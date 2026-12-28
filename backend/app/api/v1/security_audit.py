@@ -5323,6 +5323,63 @@ async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: o
                 control="mcp.client_id_metadata_documents",
             )
         )
+    if not security_option("mcp_end_access_on_password_change"):
+        findings.append(
+            AuditFinding(
+                id="mcp.access_kept_on_password_change",
+                category="mcp",
+                severity="warning",
+                title="MCP clients keep their access when a password changes",
+                description=(
+                    "A password change signs a person out of the web app, not out of the MCP clients they "
+                    "authorized. They can end each one in Profile > MCP Endpoint."
+                ),
+                recommendation=(
+                    "To end them with the password, "
+                    + where_to_set("mcp_end_access_on_password_change", "true")
+                    + ": each client then asks for authorization again after a change."
+                ),
+                control="mcp.end_access_on_password_change",
+            )
+        )
+    if not security_option("mcp_registered_client_access_limit"):
+        findings.append(
+            AuditFinding(
+                id="mcp.registered_client_access_unlimited",
+                category="mcp",
+                severity="warning",
+                title="Self-registered MCP clients have no overall access limit",
+                description=(
+                    "An MCP client that registered itself keeps its access for as long as it renews it at "
+                    "least every 30 days. One with a metadata document must be authorized again after 90 days."
+                ),
+                recommendation=(
+                    "To apply the 90 days to both, "
+                    + where_to_set("mcp_registered_client_access_limit", "true")
+                    + ": an access older than that ends at its next renewal."
+                ),
+                control="mcp.registered_client_access_limit",
+            )
+        )
+    if not security_option("mcp_require_resource"):
+        findings.append(
+            AuditFinding(
+                id="mcp.resource_not_required",
+                category="mcp",
+                severity="warning",
+                title="An MCP client may ask for access without naming a server",
+                description=(
+                    "A client that sends no resource parameter (RFC 8707) gets an access every MCP server of "
+                    "the platform accepts, within the person's own rights. The authorization page says so."
+                ),
+                recommendation=(
+                    "If every MCP client in use names its server, "
+                    + where_to_set("mcp_require_resource", "true")
+                    + ": a client that does not is then refused, and needs an API key."
+                ),
+                control="mcp.require_resource",
+            )
+        )
     if platform is not UNREADABLE_ROW and stored_value(platform, "platform_settings", "xtm_mcp_enabled"):
         findings.append(
             AuditFinding(

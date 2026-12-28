@@ -14,8 +14,12 @@ under its hash. This module keeps, beside it and per person:
   given at or before that moment is refused, access tokens included, whether or
   not the index knew the grant. Authorizing the client again starts a new grant.
 
-All three expire with the longest-lived token they describe, so they live in the
-same store as the tokens and need no cleanup.
+Three security options, off by default, end an access without the person's
+click: :func:`grant_deadline`, :func:`ended_by_password_change` and
+:func:`resource_missing` each read one.
+
+All three hashes expire with the longest-lived token they describe, so they live
+in the same store as the tokens and need no cleanup.
 """
 
 from __future__ import annotations
@@ -35,9 +39,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.redis import redis_client
+from app.core.security_options import security_option
 from app.core.suite_products import PRODUCT_IDS
 from app.core.utils import format_exception_message
 from app.models.oauth_client import OAuthClient
+from app.models.user import User
 from app.services.mcp_oauth_clients import displayed_client_name, document_host, is_metadata_document_url
 
 logger = logging.getLogger(__name__)
@@ -49,6 +55,10 @@ ENDED_KEY: Final = "mcp_oauth_ended:{user_id}"
 #: How long the three hashes outlive their last write: longer than any refresh
 #: token (30 days) and the access token minted with it (one hour).
 RETENTION_SECONDS: Final = 31 * 86400
+
+#: How long one authorization can be refreshed, where a limit applies. A
+#: metadata-document client has no row to delete, so it always has one.
+GRANT_LIMIT_DAYS: Final = 90
 
 #: An accepted request waits this long at most for Redis before it is served.
 _REDIS_TIMEOUT_SECONDS: Final = 1.0
@@ -109,6 +119,50 @@ def endpoint_of(resource: str | None) -> str | None:
     base = f"{settings.base_url.rstrip('/')}/mcp/"
     segment = resource.rstrip("/").removeprefix(base)
     return segment if segment in MCP_ENDPOINTS else UNKNOWN_ENDPOINT
+
+
+def grant_deadline(client_id: str, granted_at: float) -> float | None:
+    """When a grant can no longer be refreshed, if ever.
+
+    Always for a metadata-document client; for one that registered itself, only
+    with the ``mcp_registered_client_access_limit`` option.
+    """
+    if is_metadata_document_url(client_id) or security_option("mcp_registered_client_access_limit"):
+        return granted_at + GRANT_LIMIT_DAYS * 86400
+    return None
+
+
+def ended_by_password_change(granted_at: float | None, password_changed_at: datetime | None) -> bool:
+    """Whether a password change ended a grant (``mcp_end_access_on_password_change``).
+
+    A grant whose start is unknown is taken as given before the change.
+    """
+    if password_changed_at is None or not security_option("mcp_end_access_on_password_change"):
+        return False
+    return granted_at is None or granted_at <= password_changed_at.timestamp()
+
+
+def resource_missing(resource: str | None) -> bool:
+    """Whether a request must name the MCP server it is for and does not (``mcp_require_resource``)."""
+    return not resource and bool(security_option("mcp_require_resource"))
+
+
+async def _password_changed_at(db: AsyncSession, user_id: str) -> datetime | None:
+    """Read only while a password change ends anything."""
+    if not security_option("mcp_end_access_on_password_change"):
+        return None
+    return await db.scalar(select(User.password_changed_at).where(User.id == uuid.UUID(user_id)))
+
+
+async def grant_refused(
+    db: AsyncSession, user_id: str, client_id: str, *, resource: str | None, granted_at: float | None
+) -> bool:
+    """Whether the token endpoint gives a grant no further token."""
+    return (
+        resource_missing(resource)
+        or ended_by_password_change(granted_at, await _password_changed_at(db, user_id))
+        or await access_ended(user_id, client_id, granted_at)
+    )
 
 
 def _text(value: Any) -> str:
@@ -207,8 +261,18 @@ async def _live_grants(user_id: str) -> list[dict[str, Any]]:
 
 async def list_authorized_clients(db: AsyncSession, user_id: str) -> list[AuthorizedClient]:
     """The clients holding a live grant of this person, the last used first."""
+    password_changed_at = await _password_changed_at(db, user_id)
+    now = time.time()
     by_client: dict[str, list[dict[str, Any]]] = {}
     for entry in await _live_grants(user_id):
+        deadline = grant_deadline(entry["client_id"], entry["granted_at"])
+        # An option turned on since the last refresh already ended these.
+        if (
+            resource_missing(entry["resource"])
+            or ended_by_password_change(entry["granted_at"], password_changed_at)
+            or (deadline is not None and deadline <= now)
+        ):
+            continue
         by_client.setdefault(entry["client_id"], []).append(entry)
     if not by_client:
         return []

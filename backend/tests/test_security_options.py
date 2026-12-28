@@ -124,6 +124,10 @@ def test_defaults_are_exactly_todays_defaults():
         # An MCP client registers itself only where an administrator allows it (#7117).
         "mcp_dcr_enabled": False,
         "mcp_cimd_enabled": True,
+        # Every access given to an MCP client lasts as before.
+        "mcp_end_access_on_password_change": False,
+        "mcp_registered_client_access_limit": False,
+        "mcp_require_resource": False,
         "mcp_outbound_dcr_enabled": True,
         "oauth_token_url_strict": False,
         "oauth_token_dev_trusted_origins": (),
