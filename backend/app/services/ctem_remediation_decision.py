@@ -779,8 +779,9 @@ def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> 
         parts.append(f"time to apply {option.time_to_apply}")
     if unpriced:
         parts.append(f"not priced: {option.not_priced_reason or NOT_PRICED_DEFAULT}")
-    if option.preapproved:
-        parts.append(f"pre-approved runbook {option.runbook}")
+    if option.runbook:
+        # Always read by the person who decides (#7187): only the head says whether it is pre-approved.
+        parts.append(f"{'pre-approved runbook' if option.preapproved else 'how:'} {option.runbook}")
     if option.tenant_wide:
         parts.append("applies beyond this case")
     if option.irreversible:

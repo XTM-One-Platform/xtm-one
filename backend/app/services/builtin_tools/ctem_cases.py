@@ -5737,7 +5737,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="decide_ctem_case_remediation",
             effects=Effects.ASKS,
             description=(
-                "Remediation decision of a CTEM case (gate ctem.remediation.decision); waits per gate, "
+                "CTEM remediation decision (gate ctem.remediation.decision); waits per gate, "
                 "threshold, tenant_wide, irreversible or preconditions. summary leads the card."
             ),
             input_schema={
@@ -5747,7 +5747,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "options": {
                         "type": "array",
                         "maxItems": _rd.MAX_OPTIONS,
-                        "description": f"Figures as read; effect line max {_MAX_EFFECT_CHARS} chars.",
+                        "description": f"Figures as read; effect max {_MAX_EFFECT_CHARS} chars.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -5758,7 +5758,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 "expected_loss_after": {"type": "number"},
                                 "residual_risk": _option_text("residual_risk"),
                                 "time_to_apply": _option_text("time_to_apply"),
-                                "runbook": _option_text("runbook"),
+                                "runbook": {
+                                    **_option_text("runbook"),
+                                    "description": "How the fix is done, by whom; on the card.",
+                                },
                                 "preapproved": {"type": "boolean"},
                                 "tenant_wide": {"type": "boolean"},
                                 "irreversible": {"type": "boolean"},
@@ -5795,7 +5798,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "currency": {"type": "string"},
                     "answered_by": {"type": "string"},
-                    "answered_option": {"type": "string", "description": "The key a person chose."},
+                    "answered_option": {"type": "string", "description": "Key a person chose."},
                 },
                 "required": ["case_id", "options", "recommendation", "summary"],
             },
