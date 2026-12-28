@@ -117,6 +117,7 @@ async def relabel_openaev_finding_signals(
     Answers ``scanned`` (finding signals of the page), ``candidates`` (needing the read),
     on an apply ``relabelled``, ``re_decided`` (by state after), ``unread`` (OpenAEV did
     not answer, left as is), ``gone`` (OpenAEV no longer has it), ``no_integration``,
+    ``undecided`` (#7021: its related signals were not all read in time, left as is),
     then ``next_cursor`` (``None`` at the end) and a sample.
     """
     after: uuid.UUID | None = None
@@ -196,6 +197,7 @@ async def _apply(
         "unread": 0,
         "gone": 0,
         "no_integration": 0,
+        "undecided": 0,
         "re_decided": {},
     }
     sample: list[dict[str, str]] = []
@@ -216,13 +218,20 @@ async def _apply(
         if finding is None:
             counts["unread"] += 1
             continue
+        held = (row.subject_label, row.evidence)
         name, merged = relabelled(finding, evidence, row.subject_label)
-        if len(sample) < SAMPLE:
-            sample.append({"id": str(row.id), "from": row.subject_label or "", "to": name})
         row.subject_label = name
         row.evidence = merged
+        try:
+            decision = await scope_gate.evaluate_one(db, row, evaluator_id=reader, events=events)
+        except scope_gate.RelatedReadUnfinishedError:
+            # #7021: relabelled but undecided, it would be no candidate any more: put back, a later run takes it.
+            row.subject_label, row.evidence = held
+            counts["undecided"] += 1
+            continue
         counts["relabelled"] += 1
-        decision = await scope_gate.evaluate_one(db, row, evaluator_id=reader, events=events)
+        if len(sample) < SAMPLE:
+            sample.append({"id": str(row.id), "from": held[0] or "", "to": name})
         if decision is not None:
             counts["re_decided"][row.state] = counts["re_decided"].get(row.state, 0) + 1
     counts["sample"] = sample

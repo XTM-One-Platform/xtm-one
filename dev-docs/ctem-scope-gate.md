@@ -589,6 +589,16 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    per-row read runs the same statement under the same time bound, reads on
    when a page is full of look-alikes, and raises
    `RelatedReadUnfinishedError` (the row waits) rather than decide on a part.
+   #7021: on demand, that row alone is left as it was (state, decision, and the
+   ports `evaluate` had just written on it) and the rest of the page is decided.
+   `evaluate_open` and `triage_page` answer `undecided` (count), `undecided_ids`
+   and `undecided_note`; such a row is in no `evaluated` or `matched`, and
+   `next_cursor` moves past it, so a caller that loops always ends and evaluates
+   the named ids again. `preview` counts a case with such a signal under
+   `undecided` (`undecided_case_ids`), never `would_close` or `stay`. One signal
+   (`POST /ctem-signals/{id}/evaluate`) answers 503, and `evaluate_ctem_signals`
+   "Not evaluated", with nothing changed. The OpenAEV relabel puts the old label
+   back (`undecided`), so a later run still finds the signal.
    The cost follows the signals of that device: 0.6 s for 20,000 of them with
    5 KB of evidence each on a test database.
    #4409 sixth reopen: with the bulk read answering in about a second, the

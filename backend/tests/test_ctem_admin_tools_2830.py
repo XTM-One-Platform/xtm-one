@@ -372,6 +372,16 @@ async def test_evaluate_one_signal_and_the_case_owned_refusal(
     assert refused.startswith("Refused: this signal opened a case")
     assert (await _handler(admin, EVALUATE_TOOL)(signal_id="nope")).startswith("Refused: signal_id is not a UUID")
 
+    # #7021: the related read did not finish: said plainly, nothing committed.
+    async def _unread(*_a: Any, **_k: Any) -> Any:
+        raise scope_gate.RelatedReadUnfinishedError(str(row.id))
+
+    commits = world.db.commits
+    monkeypatch.setattr(scope_gate, "evaluate_one", _unread)
+    unread = await _handler(admin, EVALUATE_TOOL)(signal_id=str(row.id))
+    assert unread.startswith("Not evaluated:") and "nothing was changed" in unread
+    assert world.db.commits == commits
+
 
 async def test_counts_by_reason_code(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     admin = _admin()
