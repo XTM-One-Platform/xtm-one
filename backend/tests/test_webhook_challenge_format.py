@@ -12,6 +12,7 @@ import hmac
 import json
 import uuid
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -75,6 +76,11 @@ def routes(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     for module in (webhooks, integration_notifications):
         monkeypatch.setattr(module, "async_session", lambda: _Session(row, reads))
     monkeypatch.setattr("app.core.security.decrypt_stored_value", lambda _enc: SECRET)
+    # The provider route is served while the platform has an OAuth default.
+    served = webhooks._ProviderRouting(
+        oauth_default_exists=True, extra_config_enc=None, client_secret_enc="enc", has_agents=False, matchers=()
+    )
+    monkeypatch.setattr(webhooks, "_get_provider_routing", AsyncMock(return_value=served))
     app = FastAPI()
     app.include_router(webhooks.router, prefix="/api/hooks")
     app.include_router(integration_notifications.notification_router, prefix="/api/v1/integrations")
@@ -97,9 +103,8 @@ def test_any_other_text_is_a_400_and_the_secret_is_not_read(routes: SimpleNamesp
     assert routes.reads == []
 
 
-@pytest.mark.parametrize("provider", ["github", "jira", "slack", "microsoft", "unknown"])
-def test_another_provider_has_no_challenge(routes: SimpleNamespace, provider: str) -> None:
-    response = routes.client.get(f"/api/hooks/providers/{provider}", params={"challengeCode": CODE})
+def test_another_provider_has_no_challenge(routes: SimpleNamespace) -> None:
+    response = routes.client.get("/api/hooks/providers/github", params={"challengeCode": CODE})
     assert (response.status_code, response.json()) == (400, {"detail": "Not a webhook validation challenge"})
     assert routes.reads == []
 

@@ -232,6 +232,9 @@ class WebhookAdapter:
     pushed_entity: Callable[[Mapping[str, Any]], tuple[str, str] | None] | None = None
 
     # Routing
+    #: Whether the provider has one app, set by the administrator, whose events arrive on
+    #: ``/api/hooks/providers/<provider>``. That URL answers 404 for every other name.
+    shared_address: bool = False
     installations: InstallationRules | None = None
     self_echo: SelfEcho | None = None
     #: Why a rule of the platform drops the event before the trigger's own filter.

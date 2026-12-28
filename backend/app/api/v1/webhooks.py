@@ -241,10 +241,10 @@ from app.services.integration_event_filters import (
 )
 from app.services.integration_notification_auth import (
     NO_CLIENT_SECRET,
-    NO_OAUTH_DEFAULT,
     NO_WEBHOOK_SECRET,
     admin_app_scoping_required,
     log_rate_limited,
+    oauth_default_mark,
     warn_unscoped_admin_app_delivery,
     warn_unverified_provider_delivery,
 )
@@ -344,14 +344,10 @@ _DIRECT_WEBHOOK_DRIFT_ALERTED_SECONDS = 86400  # 24 hours
 # the match path always use the fresh DB row: an integration moved off the
 # admin app, a share withdrawn or no longer visible, a binding or pin removed
 # stops the delivery at once; only a NEW reachable integration waits for the
-# next snapshot.
+# next snapshot. An OAuth default saved or deleted ends the snapshot in every
+# process (``mark_oauth_default_changed``): the URL is served only with one.
 
 _PROVIDER_ROUTING_TTL_SECONDS = 30.0
-# ``provider`` is an attacker-controlled path segment — bound the cache so
-# random paths can't grow it without limit. On overflow the OLDEST entry is
-# evicted (see ``_store_provider_routing``) so a churn of bogus paths can't
-# blow away hot providers' snapshots.
-_PROVIDER_ROUTING_MAX_ENTRIES = 256
 
 # Small backpressure gate for webhook DB work (cache loads + match-path
 # triggering): a cache-cold burst queues briefly instead of stampeding the
@@ -400,6 +396,8 @@ class _ProviderRouting:
 
 
 _provider_routing_cache: dict[str, tuple[float, _ProviderRouting]] = {}
+# The ``oauth_default_mark`` each snapshot was loaded under.
+_provider_routing_marks: dict[str, str | None] = {}
 _provider_routing_lock = asyncio.Lock()
 
 
@@ -1002,8 +1000,10 @@ def _invalidate_provider_routing_cache(provider: str | None = None) -> None:
     """Drop cached routing (all providers when *provider* is None). Test seam."""
     if provider is None:
         _provider_routing_cache.clear()
+        _provider_routing_marks.clear()
     else:
         _provider_routing_cache.pop(provider, None)
+        _provider_routing_marks.pop(provider, None)
 
 
 #: The most agent ids one warning about unreadable bindings names.
@@ -1177,20 +1177,25 @@ async def _load_provider_routing(provider: str) -> _ProviderRouting:
         )
 
 
-def _store_provider_routing(provider: str, routing: _ProviderRouting) -> None:
-    """Insert a routing snapshot, evicting the OLDEST entry when full.
+def _current_provider_routing(provider: str, mark: str | None) -> _ProviderRouting | None:
+    """The cached snapshot, unless it is past its TTL or older than the OAuth default change *mark* names."""
+    cached = _provider_routing_cache.get(provider)
+    if cached is None or time.monotonic() - cached[0] >= _PROVIDER_ROUTING_TTL_SECONDS:
+        return None
+    if mark is not None and mark != _provider_routing_marks.get(provider):
+        return None
+    return cached[1]
 
-    Must be called while holding ``_provider_routing_lock``. Evicting a
-    single stale entry (instead of clearing the whole dict) keeps the bound
-    while preserving hot providers' snapshots: the provider path segment is
-    attacker-controlled, and a wholesale clear would let a churn of bogus
-    paths repeatedly blow away the hot ``github`` entry and force DB reloads
-    for legitimate traffic.
-    """
-    if provider not in _provider_routing_cache and len(_provider_routing_cache) >= _PROVIDER_ROUTING_MAX_ENTRIES:
-        oldest = min(_provider_routing_cache, key=lambda k: _provider_routing_cache[k][0])
-        _provider_routing_cache.pop(oldest, None)
+
+async def _reload_provider_routing(provider: str) -> _ProviderRouting:
+    """Load and cache the snapshot; the caller holds ``_provider_routing_lock``."""
+    # Read before the load: a change committed during it leaves an older mark, so the next delivery reloads.
+    mark = await oauth_default_mark(provider)
+    async with _WEBHOOK_DB_SEMAPHORE:
+        routing = await _load_provider_routing(provider)
     _provider_routing_cache[provider] = (time.monotonic(), routing)
+    _provider_routing_marks[provider] = mark
+    return routing
 
 
 async def _get_provider_routing(provider: str) -> _ProviderRouting:
@@ -1199,17 +1204,11 @@ async def _get_provider_routing(provider: str) -> _ProviderRouting:
     Loads are single-flight (one lock) so a cache-cold storm performs one DB
     load instead of N identical ones.
     """
-    cached = _provider_routing_cache.get(provider)
-    if cached and time.monotonic() - cached[0] < _PROVIDER_ROUTING_TTL_SECONDS:
-        return cached[1]
-    async with _provider_routing_lock:
-        cached = _provider_routing_cache.get(provider)
-        if cached and time.monotonic() - cached[0] < _PROVIDER_ROUTING_TTL_SECONDS:
-            return cached[1]
-        async with _WEBHOOK_DB_SEMAPHORE:
-            routing = await _load_provider_routing(provider)
-        _store_provider_routing(provider, routing)
+    mark = await oauth_default_mark(provider)
+    if routing := _current_provider_routing(provider, mark):
         return routing
+    async with _provider_routing_lock:
+        return _current_provider_routing(provider, mark) or await _reload_provider_routing(provider)
 
 
 # Minimum age of a cached routing snapshot before a signature-verification
@@ -1222,7 +1221,7 @@ _PROVIDER_ROUTING_SIG_RETRY_MIN_AGE_SECONDS = 1.0
 async def _refresh_provider_routing_after_auth_failure(
     provider: str,
 ) -> _ProviderRouting | None:
-    """Force-refresh the routing snapshot after a signature failure.
+    """Force-refresh the routing snapshot after a signature failure, or when it names no OAuth default.
 
     A delivery signed with a freshly ROTATED secret would otherwise be
     rejected with 401 until the TTL expires — up to
@@ -1232,16 +1231,13 @@ async def _refresh_provider_routing_after_auth_failure(
     ``_PROVIDER_ROUTING_SIG_RETRY_MIN_AGE_SECONDS`` old, so a storm of
     invalid-signature requests cannot turn the cache back into a
     per-delivery DB load. Returns ``None`` when the entry is too fresh (the
-    caller re-raises the original 401).
+    caller refuses the delivery).
     """
     async with _provider_routing_lock:
         cached = _provider_routing_cache.get(provider)
         if cached and time.monotonic() - cached[0] < _PROVIDER_ROUTING_SIG_RETRY_MIN_AGE_SECONDS:
             return None
-        async with _WEBHOOK_DB_SEMAPHORE:
-            routing = await _load_provider_routing(provider)
-        _store_provider_routing(provider, routing)
-        return routing
+        return await _reload_provider_routing(provider)
 
 
 async def _verify_provider_signatures(
@@ -1263,7 +1259,7 @@ async def _verify_provider_signatures(
     await _verify_client_secret_signature(body, provider, client_secret_enc, request, oauth_default_id)
 
 
-def provider_webhook_unverified_reason(provider: str, oauth_default: object | None) -> str | None:
+def provider_webhook_unverified_reason(provider: str, oauth_default: object) -> str | None:
     """Why ``/api/hooks/providers/<provider>`` accepts deliveries it cannot verify, ``None`` when it accepts none.
 
     The reading of ``_verify_provider_signatures``: the ``webhook_secret`` of the
@@ -1273,8 +1269,6 @@ def provider_webhook_unverified_reason(provider: str, oauth_default: object | No
     (``_read_webhook_config``, ``_usable_secret``): no delivery is accepted
     unverified then.
     """
-    if oauth_default is None:
-        return NO_OAUTH_DEFAULT
     signs_with_client_secret = webhook_adapter(provider).client_secret_signature is not None
     if signs_with_client_secret and getattr(oauth_default, "client_secret_enc", None):
         return None
@@ -2238,7 +2232,9 @@ async def _finalize_dedup(redis_key: str | None, response: dict) -> dict:
 # This endpoint receives that app's events and hands them only to the
 # assignments reachable through an integration on that app (see
 # ``_admin_app_integrations``) - an integration on the user's own app gets
-# its events through ``/api/hooks/integrations/{id}`` instead.
+# its events through ``/api/hooks/integrations/{id}`` instead. Only a provider
+# whose adapter declares ``shared_address``, and that has an OAuth default, has
+# this URL (``_served_provider_routing``).
 
 
 def _verify_signature(
@@ -2796,6 +2792,29 @@ async def _shown_platform_url(db: AsyncSession, integration: Integration, *, con
     return platform.shown(platform_url) if platform else platform_url
 
 
+def _address_not_served() -> HTTPException:
+    """The one answer for an unknown name, an undeclared provider and one with no OAuth default."""
+    return HTTPException(status_code=404, detail="Not Found")
+
+
+async def _served_provider_routing(provider: str) -> _ProviderRouting:
+    """The routing of a provider this URL serves, else a 404.
+
+    It serves a provider whose adapter declares ``shared_address``, while the
+    platform has an OAuth default for it: with none there is no admin app to
+    send anything. A cached absence is read again, at most once a second; a
+    database error is raised, never read as an absence.
+    """
+    if not webhook_adapter(provider).shared_address:
+        raise _address_not_served()
+    routing = await _get_provider_routing(provider)
+    if not routing.oauth_default_exists:
+        routing = await _refresh_provider_routing_after_auth_failure(provider) or routing
+    if not routing.oauth_default_exists:
+        raise _address_not_served()
+    return routing
+
+
 @router.get("/providers/{provider}")
 async def validate_provider_webhook(provider: str, request: Request) -> dict:
     """Answer LinkedIn's webhook validation challenge; no other provider has one.
@@ -2805,8 +2824,9 @@ async def validate_provider_webhook(provider: str, request: Request) -> dict:
     ``challengeCode`` and an HMACSHA256 ``challengeResponse`` computed
     using the app's ``clientSecret``.  This is called during initial
     registration and every 2 hours for re-validation.  A code that is not in
-    the documented format is a 400.
+    the documented format is a 400, a provider this URL does not serve a 404.
     """
+    await _served_provider_routing(provider)
     challenge_code = request.query_params.get("challengeCode", "")
     if not challenge_code:
         return {"status": "ok", "message": "No challenge code provided"}
@@ -2819,9 +2839,11 @@ async def validate_provider_webhook(provider: str, request: Request) -> dict:
         od_result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))
         oauth_default = od_result.scalar_one_or_none()
 
-        if not oauth_default or not oauth_default.client_secret_enc:
+        if not oauth_default:
+            raise _address_not_served()
+        if not oauth_default.client_secret_enc:
             logger.warning(
-                "LinkedIn challenge for provider=%s but no OAuthDefault found",
+                "LinkedIn challenge for provider=%s but its OAuth default has no client secret",
                 provider,
             )
             raise HTTPException(
@@ -2865,17 +2887,23 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
 
     Use this when the admin has pre-configured OAuth credentials for a provider
     (e.g. a single GitHub OAuth App shared by all users).  The webhook URL is
-    ``/api/hooks/providers/{provider}``. Under
+    ``/api/hooks/providers/{provider}``, a 404 for a provider it does not serve
+    (``_served_provider_routing``). Under
     ``INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION`` it reaches the assignments
     whose agent is bound to an integration running on that admin app and usable by
     the agent's owner - never one on another app - and a GitHub App
     delivery only integrations recording its installation or, recording none,
     whose own token sees it. By default it reaches every assignment it
     reached before, and the ones the app / owner / recorded-installation rule
-    would leave out are logged. A delivery it cannot verify - no OAuth default, or
-    one holding no webhook secret - is handed out all the same, and logged once it
+    would leave out are logged. A delivery it cannot verify - the OAuth default
+    holds no webhook secret - is handed out all the same, and logged once it
     triggered assignments.
     """
+    # From the short-TTL per-process cache: repository webhook storms deliver
+    # hundreds of events that mostly match nothing, and re-loading OAuthDefault +
+    # agents + assignments per delivery exhausted the DB pool and shed deliveries
+    # with 429.
+    routing = await _served_provider_routing(provider)
     body = await request.body()
     try:
         payload = json.loads(body)
@@ -2886,15 +2914,6 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
         # than an unauthenticated 500 on the first ``payload.get``.
         payload = {"raw_body": str(payload)}
 
-    # ── Slack URL verification challenge ─────────────────────────────
-    # When configuring Event Subscriptions, Slack sends a POST with
-    # {"type": "url_verification", "challenge": "..."} and expects the
-    # challenge value echoed back immediately.  Must run BEFORE the
-    # dedup layer — Slack uses the response to validate the endpoint
-    # and a cached ``__pending__`` marker would break validation.
-    if payload.get("type") == "url_verification" and "challenge" in payload:
-        return {"challenge": payload["challenge"]}
-
     # ── Authenticate BEFORE consulting the idempotency cache ──────────────
     # The dedup lookup must be bound to an authenticated request: otherwise an
     # unauthenticated replay of a captured body could read the cached response
@@ -2903,46 +2922,41 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
     # re-run below (against the FRESH DB row) as defense in depth on the
     # match path.
     #
-    # Routing comes from the short-TTL per-process cache: repository
-    # webhook storms deliver hundreds of events that mostly match nothing, and
-    # re-loading OAuthDefault + agents + assignments per delivery exhausted
-    # the DB pool and shed deliveries with 429.
-    routing = await _get_provider_routing(provider)
-    if routing.oauth_default_exists:
-        # Generic webhook_secret gate + the fail-closed client secret gate (a
-        # provider that signs with the app's client secret REQUIRES a valid
-        # signature once one is configured, so an unsigned replay can't reach
-        # the dedup cache — see ``_verify_client_secret_signature``).
-        try:
-            await _verify_provider_signatures(
-                body,
-                provider,
-                routing.extra_config_enc,
-                routing.client_secret_enc,
-                request,
-                routing.oauth_default_id,
-            )
-        except HTTPException as sig_err:
-            if sig_err.status_code != 401:
-                raise
-            # The delivery may be signed with a freshly ROTATED secret the
-            # cached snapshot doesn't know yet — force-refresh (rate-limited
-            # to ~1/second/provider so invalid-signature storms can't turn
-            # the cache back into a per-delivery DB load) and retry once
-            # against the fresh secrets before rejecting.
-            refreshed = await _refresh_provider_routing_after_auth_failure(provider)
-            if refreshed is None:
-                raise
-            routing = refreshed
-            if routing.oauth_default_exists:
-                await _verify_provider_signatures(
-                    body,
-                    provider,
-                    routing.extra_config_enc,
-                    routing.client_secret_enc,
-                    request,
-                    routing.oauth_default_id,
-                )
+    # Generic webhook_secret gate + the fail-closed client secret gate (a
+    # provider that signs with the app's client secret REQUIRES a valid
+    # signature once one is configured, so an unsigned replay can't reach
+    # the dedup cache — see ``_verify_client_secret_signature``).
+    try:
+        await _verify_provider_signatures(
+            body,
+            provider,
+            routing.extra_config_enc,
+            routing.client_secret_enc,
+            request,
+            routing.oauth_default_id,
+        )
+    except HTTPException as sig_err:
+        if sig_err.status_code != 401:
+            raise
+        # The delivery may be signed with a freshly ROTATED secret the
+        # cached snapshot doesn't know yet — force-refresh (rate-limited
+        # to ~1/second/provider so invalid-signature storms can't turn
+        # the cache back into a per-delivery DB load) and retry once
+        # against the fresh secrets before rejecting.
+        refreshed = await _refresh_provider_routing_after_auth_failure(provider)
+        if refreshed is None:
+            raise
+        routing = refreshed
+        if not routing.oauth_default_exists:
+            raise _address_not_served() from None
+        await _verify_provider_signatures(
+            body,
+            provider,
+            routing.extra_config_enc,
+            routing.client_secret_enc,
+            request,
+            routing.oauth_default_id,
+        )
 
     # Before the dedup slot: a delivery that cannot be routed must be retried
     # or redelivered once the operator fixes it, not remembered as handled. By
@@ -2985,12 +2999,12 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
         # A change in exposure the CTEM loop listens to, whether or not the
         # event reaches an assignment (#826). Only a delivery verified against
         # a configured webhook secret records one: this route accepts an
-        # unsigned delivery when no OAuth default or no secret is set.
+        # unsigned delivery when no secret is set.
         await _note_ctem_delivery(
             provider,
             event_key,
             payload,
-            verified=routing.oauth_default_exists and _signed_with_webhook_secret(routing.extra_config_enc),
+            verified=_signed_with_webhook_secret(routing.extra_config_enc),
             # #2736: the provider-level route delivers on the OAuth default app.
             integration_id=ctem_signal_sources.OAUTH_DEFAULT_INTEGRATION,
         )
@@ -3010,10 +3024,9 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
 
         # The work items waiting on this pull request, whether or not the
         # event reaches an assignment.
-        if routing.oauth_default_exists:
-            await _route_pull_request_event(
-                provider, event_key, payload, routing.extra_config_enc, delivery_id=_sender_delivery_id(request)
-            )
+        await _route_pull_request_event(
+            provider, event_key, payload, routing.extra_config_enc, delivery_id=_sender_delivery_id(request)
+        )
 
         # ── Fast no-match paths: ZERO DB sessions ────────────────
         if not routing.has_agents:
@@ -3052,15 +3065,17 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
             # before it can trigger work, no matter how fresh the cache is.
             od_result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))
             oauth_default = od_result.scalar_one_or_none()
-            if oauth_default:
-                await _verify_provider_signatures(
-                    body,
-                    provider,
-                    oauth_default.extra_config_enc,
-                    oauth_default.client_secret_enc,
-                    request,
-                    oauth_default.id,
-                )
+            if oauth_default is None:
+                # Deleted since the snapshot: nothing starts, and no slot is kept.
+                raise _address_not_served()
+            await _verify_provider_signatures(
+                body,
+                provider,
+                oauth_default.extra_config_enc,
+                oauth_default.client_secret_enc,
+                request,
+                oauth_default.id,
+            )
             unverified = provider_webhook_unverified_reason(provider, oauth_default)
 
             # Re-load the matched rows fresh: the cache may be up to

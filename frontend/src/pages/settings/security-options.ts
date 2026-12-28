@@ -267,7 +267,7 @@ export const SECURITY_OPTION_FINDINGS: Partial<Record<keyof typeof SECURITY_OPTI
     { id: "integrations.linkedin_notifications_unverified", recommends: true },
     { id: "integrations.graph_subscriptions_unverified", recommends: true },
     { id: "integrations.admin_app_scope_not_applied", recommends: true },
-    { id: "integrations.provider_webhook_unverified", recommends: true },
+    { id: "integrations.provider_webhook_unverified" },
     { id: "integrations.notifications_verified" },
     { id: "integrations.graph_subscriptions_unread" },
     { id: "integrations.graph_subscriptions_verified" },

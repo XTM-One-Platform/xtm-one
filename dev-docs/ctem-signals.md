@@ -654,7 +654,7 @@ evidence names the GHSA and CVE ids, severity, CVSS score, summary, advisory
 link, affected packages with their vulnerable range and patched versions, and
 writes the repository to `evidence.assets` as for a Dependabot alert.
 
-A Wiz Automation Rule delivery (#3925 S3) reaches the provider webhook route
+A Wiz Automation Rule delivery (#3925 S3) reaches the integration webhook route
 with the custom header `X-Wiz-Webhook-Token`, compared in constant time with the
 Wiz integration's `webhook_secret`. Its event key is `wiz_<object>_<trigger>`
 (`integrations/providers/wiz_webhooks.event_key`: `wiz_issue_created`,
