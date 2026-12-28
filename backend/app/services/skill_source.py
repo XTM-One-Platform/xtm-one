@@ -70,8 +70,10 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.egress import EgressRoute, egress_client, egress_route
+from app.core.egress import EgressRoute, egress_route
+from app.core.pinned_transport import is_policy_refusal
 from app.core.security import decrypt_value
+from app.core.user_destinations import REFUSED_DETAIL, guarded_client
 from app.models.integration import Integration
 from app.services import repository_hosts
 from app.services.integration_user_credentials import is_per_user
@@ -408,6 +410,9 @@ async def fetch_skill_content(
     With one, the read is routed through the authenticated GitHub contents API
     so a file in a **private** repository resolves, tracking
     *source_ref* — or the repository's default-branch HEAD when it is unset.
+
+    Every connection, a redirect's included, follows
+    ``core/user_destinations.py``; an address it refuses is a 400.
     """
     safe_url = await _validate_skill_url(url)
     headers: dict[str, str] | None = None
@@ -429,9 +434,14 @@ async def fetch_skill_content(
         request_url = source.api_url(ref=source_ref)
         headers = source.headers(credential.token)
 
-    async with egress_client(timeout=30, follow_redirects=True) as client:
-        with egress_route(credential.route if credential is not None else None):
-            resp = await client.get(request_url, headers=headers)
+    async with guarded_client(timeout=30, follow_redirects=True) as client:
+        try:
+            with egress_route(credential.route if credential is not None else None):
+                resp = await client.get(request_url, headers=headers)
+        except httpx.ConnectError as exc:
+            if is_policy_refusal(exc):
+                raise HTTPException(status_code=400, detail=REFUSED_DETAIL) from exc
+            raise
         if headers is not None and resp.status_code >= 400:
             _raise_fetch_error(resp, credential)
         resp.raise_for_status()

@@ -388,6 +388,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
                 source=_SOURCE,
                 priority=0,
                 core=True,
+                own_records=True,
             )
         )
     return definitions, executor

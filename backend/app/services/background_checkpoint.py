@@ -59,12 +59,15 @@ import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
 from app.llm.base import ChatMessage
 from app.services import turn_checkpoint
 from app.services.turn_checkpoint import ResumedWork, TurnCheckpoint
+
+if TYPE_CHECKING:
+    from app.services.integration_auth_guard import IntegrationAuthGuard
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +140,10 @@ COMPLETED_CALLS_KEY = "completed_calls"
 #: OpenCTI draft it works in, ``integrations.base.persisted_run_scope``), restored
 #: by the attempt that resumes it before it builds its tools (#4036).
 RUN_SCOPE_KEY = "run_scope"
+#: Key of the checkpoint payload: what the task's integration calls read so far
+#: (``IntegrationAuthGuard.integration_reads``), ``null`` when unknown; the attempt
+#: that resumes it goes on from there (#7067).
+INTEGRATION_READS_KEY = "integration_reads"
 #: Key of a resume entry: the attempt it follows was taken back from a worker a rollout killed without a word
 #: (``orchestration_engine.killed_by_rollout``). Such an entry counts on the graceful total alone, never on the
 #: graceful streak (#12386).
@@ -222,6 +229,8 @@ class TaskCheckpoint(TurnCheckpoint):
         #: draft the run works in) are written with every snapshot, and the attempt
         #: that resumes restores them before it builds its tools (#4036).
         self.run_scope: dict[str, str] | None = None
+        #: The turn's record of what its integration calls read, written with every snapshot (#7067).
+        self.read_record: IntegrationAuthGuard | None = None
         if self.user_id:
             from app.core.worker_shutdown import on_stop
 
@@ -296,6 +305,7 @@ class TaskCheckpoint(TurnCheckpoint):
                 # The task's progress across its attempts.
                 COMPLETED_CALLS_KEY: self.completed_calls(),
                 RUN_SCOPE_KEY: self.persisted_scope(),
+                INTEGRATION_READS_KEY: self.read_record.integration_reads() if self.read_record else None,
                 "entries": entries,
             },
             default=str,
@@ -335,6 +345,9 @@ class TaskReplay:
     #: The write contexts of the lost attempt's scope (the OpenCTI draft it
     #: worked in), restored before the resumed attempt builds its tools (#4036).
     run_scope: dict[str, str] | None = None
+    #: What the attempts before this one read; ``None`` when unknown, a
+    #: checkpoint written before the record existed included (#7067).
+    integration_reads: dict[str, int] | None = None
 
     @property
     def replayed_calls(self) -> int:
@@ -403,9 +416,16 @@ async def load_task_replay(
         return TaskReplay(resumed=ResumedWork(found=True), history=[])
     completed = _count(stored.get(COMPLETED_CALLS_KEY)) if isinstance(stored, dict) else None
     run_scope = _run_scope_of(stored)
+    from app.services.integration_auth_guard import stored_reads
+
+    integration_reads = stored_reads(stored.get(INTEGRATION_READS_KEY)) if isinstance(stored, dict) else None
     if not messages and not in_flight:
         return TaskReplay(
-            resumed=ResumedWork(found=True), history=[], stored_completed_calls=completed, run_scope=run_scope
+            resumed=ResumedWork(found=True),
+            history=[],
+            stored_completed_calls=completed,
+            run_scope=run_scope,
+            integration_reads=integration_reads,
         )
     replayed_entries = turn_checkpoint._entries(messages)
     resumed = ResumedWork(
@@ -464,6 +484,7 @@ async def load_task_replay(
         turn_id=turn_id if isinstance(turn_id, str) else None,
         stored_completed_calls=completed,
         run_scope=run_scope,
+        integration_reads=integration_reads,
     )
 
 

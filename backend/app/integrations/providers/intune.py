@@ -15,15 +15,24 @@ actions (lock, wipe, sync), and feed findings into incident workflows.
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
 
 from app.core.egress import egress_client
+from app.core.failures import FailureKind, failure, kind_of
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.http import AutoRefreshClient, format_entity_list, safe_request
+from app.integrations.http import (
+    TRANSIENT_RETRY_STATUSES,
+    AutoRefreshClient,
+    format_entity_list,
+    is_rate_limited_response,
+    safe_request,
+)
 from app.integrations.odata_filter import ODataFilterError, split_alternatives
 from app.integrations.providers.intune_management import _same_collection, management_tools
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -33,6 +42,14 @@ logger = logging.getLogger(__name__)
 
 _PROVIDER = "Microsoft Intune"
 _BASE_URL = "https://graph.microsoft.com/v1.0"
+#: Graph beta has settings the v1.0 schema leaves out of its answers without a word.
+_BETA_URL = "https://graph.microsoft.com/beta"
+
+#: What an answer shows in place of a credential held by a policy or a profile.
+_HIDDEN_VALUE = "[configured, value hidden]"
+_NAME_WORD_RE = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
+_CREDENTIAL_WORDS = frozenset({"password", "passcode", "passphrase", "secret", "token", "credential", "pin"})
+
 _DEVICES_URL = f"{_BASE_URL}/deviceManagement/managedDevices"
 #: The most devices one list answers, and the most Graph is asked for in one page of the overview.
 _MAX_LISTED_DEVICES = 100
@@ -280,6 +297,43 @@ def _device_filter_refusal(resp: httpx.Response, odata_filter: str) -> str:
     )
 
 
+def _holds_a_credential(name: str) -> bool:
+    """Whether a Graph property is named after the credential it holds.
+
+    The last word decides: ``preSharedKey`` and ``sharedSecret`` are credentials,
+    ``requiredPasswordComplexity`` and ``passwordRequiredType`` are rules about
+    one, which the reader needs. A property named ``key`` alone names a key/value pair.
+    """
+    words = [word.lower() for word in _NAME_WORD_RE.findall(name)]
+    if not words:
+        return False
+    return words[-1].removesuffix("s") in _CREDENTIAL_WORDS or (len(words) > 1 and words[-1] in ("key", "keys"))
+
+
+def _without_credentials(value: Any, *, hidden: bool = False) -> Any:
+    """*value* with the text of every credential property replaced; a switch or a number stays."""
+    if isinstance(value, dict):
+        return {name: _without_credentials(item, hidden=_holds_a_credential(name)) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_without_credentials(item, hidden=hidden) for item in value]
+    return _HIDDEN_VALUE if hidden and isinstance(value, str) and value else value
+
+
+def _settings_json(body: dict[str, Any]) -> str:
+    return json.dumps(_without_credentials(body), indent=2, default=str)
+
+
+def _beta_is_the_problem(resp: httpx.Response | None, err: str) -> bool:
+    """Whether a failed beta read is worth asking v1.0.
+
+    A refused credential or permission, an unknown id and a throttled call are
+    the answer itself: v1.0 would repeat it, or hide it.
+    """
+    if resp is None:
+        return kind_of(err) is FailureKind.TIMEOUT
+    return resp.status_code not in (401, 403, 404) and not is_rate_limited_response(resp)
+
+
 async def _read_devices(
     client: AutoRefreshClient,
     action: str,
@@ -508,20 +562,32 @@ def build_tools(
             )
 
     async def intune_get_compliance_policy(policy_id: str) -> str:
+        path = f"deviceManagement/deviceCompliancePolicies/{policy_id}"
+        action = "get compliance policy"
+        warning = ""
         async with _client() as client:
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{_BASE_URL}/deviceManagement/deviceCompliancePolicies/{policy_id}",
+                f"{_BETA_URL}/{path}",
                 _PROVIDER,
-                "get compliance policy",
+                action,
+                expected_statuses=set(),
+                retry_statuses=TRANSIENT_RETRY_STATUSES,
             )
             if err:
-                return err
+                if not _beta_is_the_problem(resp, err):
+                    return err
+                beta_failure = f"HTTP {resp.status_code}" if resp is not None else "no answer in time"
+                resp, err = await safe_request(client, "get", f"{_BASE_URL}/{path}", _PROVIDER, action)
+                if err:
+                    return failure(f"{err} Microsoft Graph beta failed first ({beta_failure}).", err)
+                warning = (
+                    f"Warning: Microsoft Graph beta could not be read ({beta_failure}), so this is the v1.0 answer. "
+                    "It leaves out some settings: one that is not shown here may still be configured.\n"
+                )
             p = resp.json()  # type: ignore[union-attr]
-            import json
-
-            return f"Compliance Policy: {p.get('displayName', 'Unnamed')}\n{json.dumps(p, indent=2, default=str)}"
+            return f"{warning}Compliance Policy: {p.get('displayName', 'Unnamed')}\n{_settings_json(p)}"
 
     async def intune_get_compliance_policy_device_statuses(policy_id: str, top: int = 50) -> str:
         async with _client() as client:
@@ -569,9 +635,13 @@ def build_tools(
             if err:
                 return err
             p = resp.json()  # type: ignore[union-attr]
-            import json
-
-            return f"Configuration Profile: {p.get('displayName', 'Unnamed')}\n{json.dumps(p, indent=2, default=str)}"
+            # Not read from beta: its profile types carry credentials inside
+            # opaque content (a Wi-Fi XML, a payload), which no name gives away.
+            return (
+                "Note: read from Microsoft Graph v1.0, which leaves out some settings and profile types: "
+                "a setting that is not shown here may still be configured.\n"
+                f"Configuration Profile: {p.get('displayName', 'Unnamed')}\n{_settings_json(p)}"
+            )
 
     # ── Device categories ────────────────────────────────────────────────
 
@@ -836,7 +906,12 @@ def build_tools(
         ToolDefinition(
             name="intune_get_compliance_policy",
             effects=Effects.READ,
-            description="Get full details of a specific compliance policy including all configured rules and settings.",
+            description=(
+                "Get one compliance policy with all its configured rules and settings, read from Microsoft Graph beta. "
+                "When only Graph v1.0 answers, the result starts with a warning that settings may be missing. "
+                "Assignments and noncompliance actions are not included. A credential is shown as configured, "
+                "without its value."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -886,7 +961,12 @@ def build_tools(
         ToolDefinition(
             name="intune_get_config_profile",
             effects=Effects.READ,
-            description="Get full details of a specific device configuration profile including all configured settings.",
+            description=(
+                "Get one device configuration profile with the settings Microsoft Graph v1.0 returns. Graph v1.0 leaves "
+                "out some settings and profile types, so a setting that is not shown may still be configured. "
+                "Assignments are not included. A property named as a password, key, secret or token is shown as "
+                "configured, without its value."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
