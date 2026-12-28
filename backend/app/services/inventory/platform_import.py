@@ -932,10 +932,10 @@ async def apply_record_import(db: AsyncSession, plan: ImportPlan, *, actor: str)
         )
         count += synced.added + synced.removed
     if plan.section == "assets" and rows_changed:
-        # #3929: a runZero asset no other source knows is a path 7 drift (runzero:sync, off by default).
-        from app.services import ctem_runzero_unknown_assets
+        # #3929: an asset only one source knows may be a drift; the providers that read it so declare it.
+        from app.services.ctem.sources import reads
 
-        await ctem_runzero_unknown_assets.evaluate(db, plan.organization_id)
+        await reads.after_asset_writes(db, plan.organization_id)
     return count
 
 

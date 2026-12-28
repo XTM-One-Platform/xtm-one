@@ -2300,6 +2300,8 @@ async def _authenticate_token_client(db: AsyncSession, client_id: str, data: dic
     too, and the document cache: a client whose document was refused since -
     removed, changed, its domain handed over - is refused too.
     A registered confidential client proves its secret.
+    A ``client_assertion`` is not read, whoever sends it: no key is fetched to
+    verify it, so it never stands for a secret, a code or its PKCE verifier.
     """
     invalid = JSONResponse(content={"error": "invalid_client"}, status_code=401)
     if is_metadata_document_url(client_id):

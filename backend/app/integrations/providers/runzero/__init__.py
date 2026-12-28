@@ -58,6 +58,7 @@ register_signal_sources(
         default_on=False,
     ),
     order=170,
+    after_asset_writes=f"{__name__}.signals",
 )
 
 _PROVIDER = "runZero"

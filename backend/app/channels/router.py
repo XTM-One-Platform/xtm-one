@@ -77,6 +77,7 @@ from app.models.agent import Agent
 from app.models.channel_bot import ChannelBot
 from app.models.chat import Conversation, Message
 from app.models.user import User
+from app.services import webhook_deliveries
 from app.services.branding import get_cached_branding
 from app.services.channel_notices import (
     chat_unavailable_notice,
@@ -4086,6 +4087,12 @@ async def handle_message(
                 channel_user_id=inbound.channel_user_id,
                 suppress=route.suppress,
             )
+
+        # On the record of the webhook call that brought the message, if one did.
+        if route.runs_model:
+            webhook_deliveries.note_handed(webhook_deliveries.AGENT, answering_agent_id)
+        if conv is not None:
+            webhook_deliveries.note_handed(webhook_deliveries.CONVERSATION, conv.id)
 
         # Build structured context so the agent knows the platform, channel
         # type (DM / private / public), and any adapter-specific metadata.

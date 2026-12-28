@@ -689,7 +689,7 @@ async def trigger_flow_from_webhook_outcome(
         user_id=flow.user_id,
     )
     await db.commit()
-    webhook_deliveries.link_run(trigger_context, run.id)
+    webhook_deliveries.link_run(trigger_context, run.id, webhook_deliveries.FLOW, flow.id)
     await engine.notify_orchestration_wake()
     return WebhookTriggerOutcome(run_id=str(run.id))
 

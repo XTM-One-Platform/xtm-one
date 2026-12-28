@@ -17,6 +17,9 @@ What a read says of a finding it no longer sees open is explicit, never deduced 
 - a finding the read does not mention: nothing happens.
 
 A read that failed or was cut records nothing, closes nothing and says nothing.
+
+Two other declarations are run from here (#7208): ``pass_read``, a read made inside a background pass
+(:func:`read_in_pass`), and ``after_asset_writes``, run after a write of inventory assets.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from __future__ import annotations
 import importlib
 import logging
 import uuid
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -149,6 +153,23 @@ def declared(provider: str) -> schedule.ScheduledRead:
 async def start(provider: str) -> bool:
     """Start the read *provider* declared, detached, when it is due (``schedule.start``); whether it started."""
     return await schedule.start(declared(provider))
+
+
+async def read_in_pass(provider: str, db: AsyncSession, deadline: float) -> dict[str, Any] | None:
+    """Run the read *provider* declared for a pass, to its *deadline*; ``None`` when off, not due or not connected."""
+    from app.services.ctem_signal_sources import PASS_READERS
+
+    module = importlib.import_module(PASS_READERS[provider])
+    counts: dict[str, Any] | None = await module.scheduled_pass(db, deadline=deadline)
+    return counts
+
+
+async def after_asset_writes(db: AsyncSession, organization_id: uuid.UUID) -> None:
+    """Run what the providers declared for after a write of inventory assets. The caller commits."""
+    from app.services.ctem_signal_sources import ASSET_WRITE_READERS
+
+    for module in ASSET_WRITE_READERS.values():
+        await importlib.import_module(module).evaluate(db, organization_id)
 
 
 async def scheduled_pass(_deadline: float = 0.0) -> list[str]:

@@ -22,8 +22,16 @@ written once the answer is known. An accepted call no check vouched for reads
 ``webhook_call_store`` keeps the records and their hourly counts beside the audit
 log, for as long as it.
 
-A record never holds the body, a header value other than the user agent, a
-secret or the URL. The sender address is the one the trusted proxy setting
+What the call reached is noted by id as the receiving code resolves it
+(:func:`note_reached`): the integration, the agent account or chat bot, the
+assignments, the flow, the signal source, each with what became of it. The
+writer names them and adds the agents (``webhook_call_reach``), so the call
+reads nothing for its record.
+
+A record never holds the body, a header value other than the user agent, or a
+secret. The address called is kept with every query value masked, and every part
+of its path the caller wrote that is not an id or a plain word
+(:func:`_called_url`). The sender address is the one the trusted proxy setting
 gives (``request_client_ip``). It is personal data: administrators only.
 
 The request only appends to a bounded queue of this process; one background
@@ -37,16 +45,26 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import re
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from fastapi import HTTPException, Request, Response
 
-from app.core.utils import canonical_ip, format_exception_message, redact_secret_text, request_client_ip, safe_uuid
+from app.core.utils import (
+    canonical_ip,
+    external_base,
+    format_exception_message,
+    mask_secret_arg,
+    redact_secret_text,
+    request_client_ip,
+    safe_uuid,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +103,37 @@ MAX_EVENT_CHARS = 100
 MAX_USER_AGENT_CHARS = 200
 MAX_REASON_CHARS = 200
 MAX_RUNS_PER_CALL = 50
+MAX_URL_CHARS = 1_000
+_MAX_QUERY_NAMES = 20
+#: The objects one call may note; the writer keeps the most telling ones (``webhook_call_reach.MAX_REACHED``).
+_MAX_NOTED = 500
+
+INTEGRATION = "integration"
+AGENT_ACCOUNT = "agent_account"
+CHANNEL_BOT = "channel_bot"
+AGENT = "agent"
+ASSIGNMENT = "assignment"
+FLOW = "flow"
+CONVERSATION = "conversation"
+#: A source provisioned in a connected platform, and one that posts signed JSON of its own.
+SIGNAL_SOURCE = "signal_source"
+WEBHOOK_SOURCE = "ctem_source"
+REACHED_KINDS = (
+    INTEGRATION,
+    AGENT_ACCOUNT,
+    CHANNEL_BOT,
+    SIGNAL_SOURCE,
+    WEBHOOK_SOURCE,
+    FLOW,
+    AGENT,
+    ASSIGNMENT,
+    CONVERSATION,
+)
+
+_MASKED = "***"
+#: A part of a path the caller wrote that is shown as it is: plain words, never what a token looks like.
+_PLAIN_WORDS = re.compile(r"[a-z]{1,20}(?:[-_.][a-z]{1,20}){0,4}")
+_QUERY_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.\[\]-]{0,39}")
 
 #: Why a call was refused, failed or started nothing: a code, for the page to say in the reader's language.
 #: ``reason`` adds the platform's own words when the code is ``not_authenticated``.
@@ -144,6 +193,22 @@ _TARGET_PARAMS = (
 
 
 @dataclass
+class Reached:
+    """One object a call reached, and what became of it there."""
+
+    kind: str
+    id: str
+    #: One of :data:`OUTCOMES`, empty until something says it: the call's own then.
+    outcome: str = ""
+    reason_code: str = ""
+    runs: list[str] = field(default_factory=list)
+
+    @property
+    def key(self) -> str:
+        return f"{self.kind}:{self.id}"
+
+
+@dataclass
 class Delivery:
     """One inbound call while it is answered, then its record."""
 
@@ -153,6 +218,9 @@ class Delivery:
     target: str
     provider: str = ""
     address: str | None = None
+    method: str = ""
+    #: The address called, its secrets masked.
+    url: str = ""
     user_agent: str = ""
     size: int | None = None
     event: str = ""
@@ -162,6 +230,9 @@ class Delivery:
     reason_code: str = ""
     reason: str = ""
     runs: list[str] = field(default_factory=list)
+    reached: dict[str, Reached] = field(default_factory=dict)
+    #: More objects than a record holds were reached.
+    reached_cut: bool = False
     #: What the record says when nothing noted an outcome.
     default_outcome: str = NO_MATCH
     matched: bool = False
@@ -172,16 +243,18 @@ class Delivery:
 
 
 @dataclass(frozen=True)
-class LateRun:
-    """A run started once its call was answered and recorded."""
+class Late:
+    """What a call did once it was answered and recorded: a run started, or an object it was handed to."""
 
     call_id: str
-    run_id: str
+    run_id: str = ""
+    kind: str = ""
+    object_id: str = ""
     retried: bool = False
 
 
 _current: contextvars.ContextVar[Delivery | None] = contextvars.ContextVar("webhook_delivery", default=None)
-_pending: deque[Delivery | LateRun] = deque()
+_pending: deque[Delivery | Late] = deque()
 _lost = 0
 #: Whether the last write failed.
 _failing = False
@@ -258,18 +331,82 @@ def _address(request: Request) -> str | None:
     return (canonical_ip(raw) or raw) if raw else None
 
 
+def _shown_part(param: str, part: str, provider: str) -> str:
+    """One part of the path the caller wrote for *param*: an id, a known provider or plain words, else masked."""
+    if param.endswith("_id"):
+        value = safe_uuid(part)
+        return str(value) if value else _MASKED
+    if part == provider or (param == "path" and _PLAIN_WORDS.fullmatch(part)):
+        return part
+    return _MASKED if part else ""
+
+
+def _shown_query(query: str) -> str:
+    """The names of the query parameters, every value masked; what cannot be a name is masked too."""
+    shown = []
+    pairs = [pair for pair in query.split("&") if pair]
+    for pair in pairs[:_MAX_QUERY_NAMES]:
+        raw, valued, _value = pair.partition("=")
+        name = unquote(raw)
+        # A lone word may be the secret itself.
+        named = bool(valued) and _QUERY_NAME.fullmatch(name) is not None and mask_secret_arg(name) == name
+        shown.append(f"{name}={_MASKED}" if named else _MASKED)
+    if len(pairs) > _MAX_QUERY_NAMES:
+        shown.append("...")
+    return "&".join(shown)
+
+
+def _called_url(request: Request, provider: str) -> str:
+    """The full address of the call, without a secret it may carry.
+
+    The parts of the path that are the platform's own are shown as they are;
+    those the caller wrote are its path parameters (:func:`_shown_part`). The
+    host is the one of the request, or the one a proxy forwards when the
+    platform trusts its headers; what is not a host name is left out.
+    """
+    from app.core.csp import origin_source
+    from app.core.security_options import security_option
+
+    base = urlsplit(external_base(request))
+    host = base.netloc
+    if security_option("trust_proxy_headers"):
+        host = request.headers.get("x-forwarded-host", "").partition(",")[0].strip() or host
+    origin = origin_source(f"{base.scheme}://{host}") or ""
+    written = {
+        part: _shown_part(param, part, provider)
+        for param, value in (request.scope.get("path_params") or {}).items()
+        for part in str(value).split("/")
+    }
+    path = "/".join(written.get(part, part) for part in unquote(request.url.path).split("/"))
+    query = _shown_query(request.url.query)
+    return _line(f"{origin}{path}{'?' if query else ''}{query}", MAX_URL_CHARS)
+
+
+#: The path parameters that name an object by its id, and its kind.
+_REACHED_PARAMS = (("integration_id", INTEGRATION), ("assignment_id", ASSIGNMENT), ("flow_id", FLOW))
+
+
 def _open(request: Request, default_outcome: str) -> Delivery:
-    route, target, provider = _describe(request.scope.get("path_params") or {}, request.scope.get("path") or "")
-    return Delivery(
+    params = request.scope.get("path_params") or {}
+    route, target, provider = _describe(params, request.scope.get("path") or "")
+    delivery = Delivery(
         id=str(uuid.uuid7()),
         at=datetime.now(UTC),
         route=route,
         target=target,
         provider=provider,
         address=_address(request),
+        method=request.method,
+        url=_called_url(request, provider),
         user_agent=_clean(request.headers.get("user-agent"), MAX_USER_AGENT_CHARS),
         default_outcome=default_outcome,
     )
+    # What the address names; the writer leaves out an id nothing has.
+    for param, kind in _REACHED_PARAMS:
+        reach(delivery, kind, params.get(param))
+    if "source_id" in params:
+        reach(delivery, SIGNAL_SOURCE if "integration_id" in params else WEBHOOK_SOURCE, params["source_id"])
+    return delivery
 
 
 def _size(request: Request) -> int | None:
@@ -313,16 +450,84 @@ def note_event(event_key: object, provider: str = "") -> None:
         delivery.provider = provider
 
 
-def note_filtered() -> None:
-    """A trigger filter dropped the event."""
+def reach(
+    delivery: Delivery, kind: str, object_id: object, outcome: str = "", code: str = "", run_id: object = None
+) -> None:
+    """Note one object of *delivery*; a run it started is never undone by a later event of the same call."""
+    value = safe_uuid(str(object_id)) if object_id else None
+    if value is None:
+        return
+    key = f"{kind}:{value}"
+    reached = delivery.reached.get(key)
+    if reached is None:
+        if len(delivery.reached) >= _MAX_NOTED:
+            delivery.reached_cut = True
+            return
+        reached = delivery.reached[key] = Reached(kind, str(value))
+    if run_id and str(run_id) not in reached.runs and len(reached.runs) < MAX_RUNS_PER_CALL:
+        reached.runs.append(str(run_id))
+    # A duplicate or a run held back is also counted as a filtered event: the first says more.
+    told = reached.outcome in (NOT_STARTED, DUPLICATE) and outcome == FILTERED
+    if outcome and reached.outcome != STARTED and not told:
+        reached.outcome, reached.reason_code = outcome, code
+
+
+def note_reached(kind: str, object_id: object, outcome: str = "", code: str = "") -> None:
+    """The call reached the object *object_id* of *kind* (:data:`REACHED_KINDS`), and what became of it there."""
+    delivery = _noting()
+    if delivery is not None:
+        reach(delivery, kind, object_id, outcome, code)
+
+
+def note_assignment(assignment: Any, trigger_context: Mapping[str, Any] | None, code: str) -> None:
+    """The event is for *assignment*, which starts no run for *code* unless one is linked (:func:`link_run`)."""
+    if (trigger_context or {}).get("type") not in ("webhook", "integration_event"):
+        return
+    note_reached(ASSIGNMENT, getattr(assignment, "id", None), NOT_STARTED, code)
+    note_reached(INTEGRATION, (trigger_context or {}).get("integration_id"))
+
+
+def note_handed(kind: str, object_id: object, *, outcome: str = HANDLED) -> None:
+    """The call is handed to an object that answers it, now or once the call was answered.
+
+    *outcome* is what it says while the call is being answered; empty, the call's own.
+    """
+    delivery = _current.get()
+    if delivery is None or not object_id:
+        return
+    if not delivery.recorded:
+        reach(delivery, kind, object_id, outcome)
+        return
+    late = Reached(kind, str(object_id), HANDLED)
+    # Told once: a turn reads its bot several times.
+    if late.key in delivery.reached or (datetime.now(UTC) - delivery.at).total_seconds() > _LATE_RUN_SECONDS:
+        return
+    delivery.reached[late.key] = late
+    _enqueue(Late(delivery.id, kind=kind, object_id=late.id))
+
+
+def note_channel_bot(provider: str, bot_id: object) -> None:
+    """The chat bot *bot_id* was read: the one a call of its own channel is for, never one an answer goes out by."""
+    delivery = _current.get()
+    if delivery is None or delivery.route != "channel":
+        return
+    channel = delivery.target.partition(":")[2].replace("-", "").replace("_", "")
+    if channel == provider.removesuffix("_bot").replace("_", ""):
+        note_handed(CHANNEL_BOT, bot_id, outcome="")
+
+
+def note_filtered(assignment_id: object = None) -> None:
+    """A trigger filter dropped the event, that of *assignment_id*."""
     delivery = _noting()
     if delivery is not None:
         delivery.filtered = True
+        reach(delivery, ASSIGNMENT, assignment_id, FILTERED)
 
 
-def note_duplicate() -> None:
-    """The same delivery was already taken: nothing is processed again."""
+def note_duplicate(assignment_id: object = None) -> None:
+    """The same delivery was already taken, by *assignment_id* when it is given: nothing is processed again."""
     note_outcome(DUPLICATE)
+    note_reached(ASSIGNMENT, assignment_id, DUPLICATE)
 
 
 def note_outcome(outcome: str) -> None:
@@ -429,17 +634,18 @@ def with_call(trigger_context: dict[str, Any] | None) -> dict[str, Any] | None:
     return {**trigger_context, CALL_ID_CONTEXT: delivery.id}
 
 
-def link_run(trigger_context: Mapping[str, Any] | None, run_id: object) -> None:
-    """The run *run_id* was created for the call its trigger context names (:func:`with_call`)."""
+def link_run(trigger_context: Mapping[str, Any] | None, run_id: object, kind: str = "", object_id: object = "") -> None:
+    """The run *run_id*, of the object given, was created for the call its trigger context names (:func:`with_call`)."""
     call_id = (trigger_context or {}).get(CALL_ID_CONTEXT)
     if not call_id:
         return
     delivery = _noting()
     if delivery is not None and delivery.id == call_id:
         _add_run(delivery, run_id)
+        reach(delivery, kind, object_id, STARTED, run_id=run_id)
     else:
         # Started once the call was answered and recorded: by a background task, or on another process.
-        _enqueue(LateRun(str(call_id), str(run_id)))
+        _enqueue(Late(str(call_id), str(run_id), kind, str(object_id or "")))
 
 
 async def observed(request: Request, answer: Callable[[], Awaitable[Any]], *, default_outcome: str = NO_MATCH) -> Any:
@@ -498,6 +704,9 @@ def _conclude(delivery: Delivery, request: Request) -> None:
             delivery.outcome = NOT_STARTED
         else:
             delivery.outcome = FILTERED if delivery.filtered else delivery.default_outcome
+    for reached in delivery.reached.values():
+        if delivery.outcome == NOT_PROCESSED or not reached.outcome:
+            reached.outcome, reached.reason_code = delivery.outcome, delivery.reason_code
     delivery.recorded = True
     _enqueue(delivery)
 
@@ -505,7 +714,7 @@ def _conclude(delivery: Delivery, request: Request) -> None:
 # -- writing ------------------------------------------------------------------
 
 
-def _enqueue(entry: Delivery | LateRun) -> None:
+def _enqueue(entry: Delivery | Late) -> None:
     """Queue *entry* and wake the writer: no wait, no error, nothing awaited by the call."""
     global _lost
     if len(_pending) >= MAX_PENDING:

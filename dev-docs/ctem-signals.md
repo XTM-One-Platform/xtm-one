@@ -531,7 +531,7 @@ mirrors no default-on source); never on copilot. Read-only: following or
 unfollowing a vendor stays the agent tools behind a person's decision.
 
 A runZero asset no other inventory source knows (#3929,
-`ctem_runzero_unknown_assets`): after every asset write of the records
+`providers/runzero/signals.py`): after every asset write of the records
 (`apply_record_import`, any source), the runZero source records whose
 inventory asset no other source record joins are path 7 signals
 (`surface_drift`, lens `outside`, subject `asset`, key
@@ -689,7 +689,7 @@ resource's graph id (the Wiz inventory row's external id, #3938), its cloud id
 `deleted` delivery closes the members the finding or issue id opened and records
 nothing; an unsigned delivery closes nothing.
 
-The polled side (#3925 S3b, `services/ctem_wiz_findings.py`) shares the source
+The polled side (#3925 S3b, `providers/wiz/signals.py`) shares the source
 `wiz:listener:vulnerability` on path 1 (UX round 1 on #3969: one source and one
 switch for both sides of the same findings, never a second chip), off by default. It
 reads the open and resolved vulnerability findings every 6 hours

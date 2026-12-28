@@ -472,6 +472,7 @@ ee:
   - backend/app/services/webhook_refusals.py
   - backend/app/services/webhook_deliveries.py
   - backend/app/services/webhook_call_store.py
+  - backend/app/services/webhook_call_reach.py
   - backend/app/services/webhook_call_views.py
   - backend/app/api/v1/webhook_calls.py
   - backend/app/api/webhook_recording.py
@@ -818,12 +819,14 @@ ce:
   - backend/app/integrations/providers/prisma_cloud  # a connector
   - backend/app/integrations/providers/purview  # a connector
   - backend/app/integrations/providers/recorded_future  # a connector
+  - backend/app/integrations/providers/runzero  # a connector
   - backend/app/integrations/providers/rydoo  # a connector
   - backend/app/integrations/providers/securityscorecard  # a connector
   - backend/app/integrations/providers/servicenow  # a connector
   - backend/app/integrations/providers/snyk  # a connector
   - backend/app/integrations/providers/splunk  # a connector
   - backend/app/integrations/providers/virustotal  # a connector
+  - backend/app/integrations/providers/wiz  # a connector
   - backend/app/integrations/providers/wordsmith  # a connector
   - backend/app/integrations/providers/legora  # a connector
   - backend/app/integrations/providers/workramp  # a connector

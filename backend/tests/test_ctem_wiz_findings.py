@@ -13,8 +13,8 @@ from typing import Any
 import httpx
 import pytest
 
+from app.integrations.providers.wiz import signals as findings
 from app.services import ctem_signal_sources as sources
-from app.services import ctem_wiz_findings as findings
 from app.services.inventory.connectors import wiz as org_wiz
 
 _TOKEN = "https://api.eu1.app.wiz.io/graphql||client-id||client-secret"

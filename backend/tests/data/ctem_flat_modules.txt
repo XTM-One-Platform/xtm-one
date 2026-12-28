@@ -155,7 +155,6 @@ ctem_remediation_decision.py
 ctem_repository_scope_repair.py
 ctem_resolved_sighting.py
 ctem_retest_launches.py
-ctem_runzero_unknown_assets.py
 ctem_scanner_findings.py
 ctem_scope_gate.py
 ctem_scope_gate_backfill.py
@@ -211,4 +210,3 @@ ctem_version_missing.py
 ctem_version_verdict.py
 ctem_verticals.py
 ctem_webhook_sources.py
-ctem_wiz_findings.py
