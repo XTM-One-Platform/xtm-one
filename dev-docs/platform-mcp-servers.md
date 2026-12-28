@@ -111,6 +111,13 @@ Requests are authenticated with a bearer token, exactly like `/mcp/user`:
   request the platform cannot confirm arrived over HTTPS (`400`, error
   `invalid_client_metadata` and `invalid_request`, description
   `https required`) before reading it or issuing anything.
+- a client an administrator registered by hand (`Settings > Access and security >
+  MCP clients`, `/api/v1/admin/mcp-clients`), whatever `MCP_DCR_ENABLED` says:
+  a public client (PKCE, no secret, no OpenID Connect scope) whose id starts
+  with `xtm-client-`. `services/oauth_client_registry.py` tells the kinds apart
+  (`client_kind()`); the cap on self-registration counts and evicts through
+  `self_registered()`, which leaves this kind out. The consent page shows its
+  name as the platform's, with the host the code goes to.
 - a client that does not register: the authorization server
   advertises `client_id_metadata_document_supported` (MCP 2025-11-25), and a
   client naming an HTTPS metadata document as its `client_id` (claude.ai,

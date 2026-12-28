@@ -2371,8 +2371,8 @@ class Settings(BaseSettings):
     # locks its field.
     # A password change ends the accesses given before it, like web sessions.
     mcp_end_access_on_password_change: bool = False
-    # The 90-day limit of metadata-document clients covers the clients that
-    # registered themselves too.
+    # The 90-day limit of metadata-document clients covers the registered
+    # clients too, by themselves or by an administrator.
     mcp_registered_client_access_limit: bool = False
     # An authorization must name its MCP server (``resource``, RFC 8707), and a
     # token that names none is refused.

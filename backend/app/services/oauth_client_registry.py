@@ -2,12 +2,16 @@
 
 """The registered clients of the platform authorization server, for an administrator.
 
-``mcp_oauth_clients`` holds three kinds of client (:func:`client_kind`), and only
-one of them may be removed on its own: the clients that registered themselves
-(``POST /mcp/oauth/register``). An A2A partner credential goes with its
-integration, a product's sign-in client with its platform registration.
-:func:`self_registered` is the one filter that says which rows those are; the
-cap on dynamic registration (``api/v1/mcp_oauth.py``) evicts through it too.
+``mcp_oauth_clients`` holds four kinds of client (:func:`client_kind`). Two are
+MCP clients, removed on their own: those that registered themselves
+(``POST /mcp/oauth/register``) and those an administrator registered by hand
+(:func:`register_client_by_hand`), which needs no self-registration. An A2A
+partner credential goes with its integration, a product's sign-in client with
+its platform registration.
+
+:func:`self_registered` is the one filter that says which rows registered
+themselves; the cap on dynamic registration (``api/v1/mcp_oauth.py``) counts and
+evicts through it, so it never reaches a client registered by hand.
 
 A client named by a metadata document (``services/mcp_oauth_clients.py``) has no
 row here, so it is neither listed nor removed.
@@ -15,6 +19,7 @@ row here, so it is neither listed nor removed.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Any
 
@@ -28,11 +33,23 @@ from app.models.audit_log import AuditLog
 from app.models.oauth_client import OAuthClient
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.platform_sign_in_clients import PLATFORM_CLIENT_PREFIX
+from app.services.mcp_oauth_clients import (
+    MAX_CLIENT_NAME_LENGTH,
+    MAX_REDIRECT_URIS,
+    MAX_URI_LENGTH,
+    displayed_client_name,
+    redirect_uri_allowed,
+)
+from app.services.platform_sign_in_clients import PLATFORM_CLIENT_PREFIX, PUBLIC_CLIENT
 
 SELF_REGISTERED = "self_registered"
+ADMIN_REGISTERED = "admin_registered"
 A2A_PARTNER = "a2a_partner"
 PRODUCT_SIGN_IN = "product_sign_in"
+
+#: Every client id an administrator registered starts with it. The server mints
+#: every id (``mcp-...`` for a client that registers itself), so none can claim it.
+ADMIN_CLIENT_PREFIX = "xtm-client-"
 
 #: Clients one removal names at most.
 MAX_REMOVED = 100
@@ -52,16 +69,32 @@ class ClientRemovalError(ValueError):
     """A removal refused as a whole: nothing was removed."""
 
 
+class ClientRegistrationError(ValueError):
+    """A registration by hand refused: its name or a redirect URI."""
+
+
+def mcp_clients() -> ColumnElement[bool]:
+    """The MCP clients: the rows :func:`remove_clients` may remove."""
+    return and_(OAuthClient.a2a_integration_id.is_(None), ~OAuthClient.client_id.startswith(PLATFORM_CLIENT_PREFIX))
+
+
 def self_registered() -> ColumnElement[bool]:
     """The rows a client made itself, by dynamic registration."""
-    return and_(OAuthClient.a2a_integration_id.is_(None), ~OAuthClient.client_id.startswith(PLATFORM_CLIENT_PREFIX))
+    return and_(mcp_clients(), ~OAuthClient.client_id.startswith(ADMIN_CLIENT_PREFIX))
+
+
+def registered_by_hand(client_id: str) -> bool:
+    """Whether an administrator registered the client *client_id* names."""
+    return client_id.startswith(ADMIN_CLIENT_PREFIX)
 
 
 def client_kind(client: OAuthClient) -> str:
     """The kind of *client*: :func:`self_registered`, read on a loaded row."""
     if client.a2a_integration_id is not None:
         return A2A_PARTNER
-    return PRODUCT_SIGN_IN if client.client_id.startswith(PLATFORM_CLIENT_PREFIX) else SELF_REGISTERED
+    if client.client_id.startswith(PLATFORM_CLIENT_PREFIX):
+        return PRODUCT_SIGN_IN
+    return ADMIN_REGISTERED if registered_by_hand(client.client_id) else SELF_REGISTERED
 
 
 def _text(value: str | None) -> str | None:
@@ -119,6 +152,60 @@ async def _described(db: AsyncSession, clients: list[OAuthClient]) -> list[dict[
     return [_describe(client, authorizations.get(client.client_id)) for client in clients]
 
 
+def _checked_redirect_uris(redirect_uris: list[str]) -> list[str]:
+    """*redirect_uris* without repeats, each one the authorization endpoint would accept."""
+    uris = list(dict.fromkeys(uri.strip() for uri in redirect_uris if uri.strip()))
+    if not 1 <= len(uris) <= MAX_REDIRECT_URIS:
+        raise ClientRegistrationError(f"Give 1 to {MAX_REDIRECT_URIS} redirect URIs")
+    for uri in uris:
+        if len(uri) > MAX_URI_LENGTH:
+            raise ClientRegistrationError(f"A redirect URI holds {MAX_URI_LENGTH} characters at most")
+        if "#" in uri or not redirect_uri_allowed(uri):
+            raise ClientRegistrationError(f"Invalid redirect URI (HTTPS or localhost, without a fragment): {uri}")
+    return uris
+
+
+async def register_client_by_hand(
+    db: AsyncSession, *, name: str, redirect_uris: list[str], user: User
+) -> dict[str, Any]:
+    """Register an MCP client for *user*, an administrator; the registration, audited.
+
+    A public client: PKCE binds its codes, so there is no secret to hand over.
+    It gets no scope, hence no OpenID Connect. The caller commits.
+    """
+    shown = displayed_client_name(name)
+    if not shown or len(shown) > MAX_CLIENT_NAME_LENGTH:
+        raise ClientRegistrationError(f"Give the client a name of 1 to {MAX_CLIENT_NAME_LENGTH} characters")
+    client = OAuthClient(
+        client_id=f"{ADMIN_CLIENT_PREFIX}{uuid.uuid4().hex[:24]}",
+        client_name=shown,
+        redirect_uris=_checked_redirect_uris(redirect_uris),
+        grant_types=["authorization_code", "refresh_token"],
+        response_types=["code"],
+        token_endpoint_auth_method=PUBLIC_CLIENT,
+    )
+    db.add(client)
+    await db.flush()
+    registration = _describe(client, None)
+    await log_audit(
+        db,
+        user=user,
+        action="create",
+        entity_type="mcp_oauth_client",
+        entity_id=client.id,
+        entity_name=shown,
+        summary=f"Registered the MCP client {client.client_id}",
+        details=registration,
+    )
+    return registration
+
+
+async def list_mcp_clients(db: AsyncSession) -> list[dict[str, Any]]:
+    """Every MCP client, the newest first: what :func:`remove_clients` may remove."""
+    query = select(OAuthClient).where(mcp_clients()).order_by(OAuthClient.created_at.desc(), OAuthClient.id)
+    return await _described(db, list((await db.execute(query)).scalars()))
+
+
 async def list_clients(
     db: AsyncSession,
     *,
@@ -153,7 +240,7 @@ async def list_clients(
 
 
 async def remove_clients(db: AsyncSession, client_ids: list[str], *, user: User, dry_run: bool) -> list[dict[str, Any]]:
-    """Remove self-registered clients by id, each audited; the registrations removed.
+    """Remove MCP clients by id, each audited; the registrations removed.
 
     All or nothing: an unknown id, or a client of another kind, refuses the whole
     list (:class:`ClientRemovalError`). With *dry_run* the same checks run and
@@ -179,7 +266,7 @@ async def remove_clients(db: AsyncSession, client_ids: list[str], *, user: User,
                 entity_type="mcp_oauth_client",
                 entity_id=client.id,
                 entity_name=client.client_name or client.client_id,
-                summary=f"Removed the self-registered MCP client {client.client_id}",
+                summary=f"Removed the MCP client {client.client_id}",
                 details=registration,
             )
             await db.delete(client)

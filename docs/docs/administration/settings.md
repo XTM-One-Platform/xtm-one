@@ -538,14 +538,16 @@ Once enabled, the card also offers downloadable installer packages (Claude Code,
 
 ## Security
 
-`Security` is where administrators check the platform's security posture, set its security options and tool approvals, configure sign-in, connect secret vaults, review personal API keys and hold the emergency stop token. It has eight sections, each with its own address:
+`Security` is where administrators check the platform's security posture, set its security options and tool approvals, configure sign-in, connect secret vaults, review personal API keys, register MCP clients and hold the emergency stop token. It has ten sections, each with its own address:
 
 - `Security audit` (`/settings/security`, the section the tab opens on)
 - `Security options` (`/settings/security/options`)
 - `Tool approvals` (`/settings/security/approvals`)
 - `Authentication` (`/settings/security/authentication`)
+- `Provisioning` (`/settings/security/provisioning`)
 - `Secret vaults` (`/settings/security/vaults`)
 - `API keys` (`/settings/security/api-keys`)
+- `MCP clients` (`/settings/security/mcp-clients`)
 - `Emergency stop` (`/settings/security/emergency`)
 - `Memory purge` (`/settings/security/memory`)
 
@@ -699,11 +701,11 @@ A control set by an environment variable is changed by setting the variable and 
 | `tools.tool_call_budget_strict` | `AGENT_LOOP_MAX_TOOL_CALLS_STRICT` | `true` | A parallel batch of tool calls that crosses a run's budget runs only the calls that still fit; the others are answered "Not executed" instead of running. |
 | `mcp.a2a_dev_trusted_origins` | `A2A_CLIENT_DEV_TRUSTED_ORIGINS` | `empty` | The A2A client reaches every partner over HTTPS at an address its destination guard accepts; only two deployments tested on one machine need the list. |
 | `mcp.a2a_insecure_loopback` | `A2A_ALLOW_INSECURE_LOOPBACK` | `false` | A plain HTTP request from 127.0.0.1 or ::1 no longer counts as encrypted on the A2A surface. Behind a reverse proxy on the same host every partner request arrives from loopback, so the setting would waive HTTPS for all of them. |
-| `mcp.client_id_metadata_documents` | `MCP_CIMD_ENABLED` | `false` | A client naming its own metadata document as its client_id (claude.ai, Claude Code, VS Code) is refused at /mcp/oauth/authorize and its tokens no longer refresh: it then needs dynamic registration or an API key. The platform no longer fetches client documents. |
-| `mcp.dynamic_client_registration` | `MCP_DCR_ENABLED` | `false` | MCP clients can no longer register themselves (POST /mcp/oauth/register answers 403): an MCP client such as Claude Desktop or Cursor then needs an API key. Clients registered before keep working. |
+| `mcp.client_id_metadata_documents` | `MCP_CIMD_ENABLED` | `false` | A client naming its own metadata document as its client_id (claude.ai, Claude Code, VS Code) is refused at /mcp/oauth/authorize and its tokens no longer refresh: it must then be registered or use an API key. The platform no longer fetches client documents. |
+| `mcp.dynamic_client_registration` | `MCP_DCR_ENABLED` | `false` | MCP clients can no longer register themselves (POST /mcp/oauth/register answers 403): an MCP client with no metadata document then needs an administrator to register it by hand, or an API key. Clients registered before keep working. |
 | `mcp.end_access_on_password_change` | `MCP_END_ACCESS_ON_PASSWORD_CHANGE` | `true` | Once a person's password changes or is reset, every MCP client they authorized before must ask for their authorization again. API keys keep working. |
 | `mcp.outbound_dynamic_client_registration` | `MCP_OUTBOUND_DCR_ENABLED` | `false` | The platform no longer registers itself with a remote MCP server's authorization server: connecting an OAuth MCP server needs a client ID provisioned by hand. |
-| `mcp.registered_client_access_limit` | `MCP_REGISTERED_CLIENT_ACCESS_LIMIT` | `true` | An MCP client that registered itself must ask the person for authorization again 90 days after the last one, as a client with a metadata document already does. An access older than that ends at its next refresh. |
+| `mcp.registered_client_access_limit` | `MCP_REGISTERED_CLIENT_ACCESS_LIMIT` | `true` | A registered MCP client must ask the person for authorization again 90 days after the last one, as a client with a metadata document already does. An access older than that ends at its next refresh. |
 | `mcp.require_resource` | `MCP_REQUIRE_RESOURCE` | `true` | An authorization that sends no resource parameter (RFC 8707) is refused, and so is an access given without one: an older MCP client that does not send it can no longer sign in and needs an API key. |
 | `mcp.test_only_insecure_transport_peers` | `TEST_ONLY_INSECURE_TRANSPORT_PEERS` | `empty` | No network is exempted from the A2A HTTPS requirement: the list exists for the end-to-end test suite only. |
 | `mcp.xtm_mcp_server` | `xtm_mcp_enabled` in Settings > MCP Endpoint | `false` | External MCP clients no longer reach this instance's own tools at /mcp/xtm: traces, the agent builder, knowledge search and skills, each within the caller's own rights. |
@@ -772,6 +774,21 @@ Filter by status (`All`, `Active`, `Expired`, `Revoked`), by exposure (`No expir
 A user's own keys are also on the `API Keys` tab of their page in `Users`, with the same `Revoke`.
 
 Scripts use `GET /api/v1/admin/api-keys` (with `status`, `issue`, `search`, `owner_id` - repeat it for several owners -, `limit` and `offset`; `with_summary=true` adds totals over every matching key, not only the page) and `POST /api/v1/admin/api-keys/{id}/revoke`.
+
+### MCP clients
+
+`MCP clients` lists the applications registered on the platform to sign people in with OAuth over MCP, and registers one by hand. Use it for an application that asks for a client ID, such as an automation tool or another XTM One: it does not need `MCP client self-registration`, which stays off.
+
+1. Select `Register a client`.
+2. Give it a name. People see it on the page where they authorize the application.
+3. Add its redirect URIs, copied from the application: `https` addresses, or `http` on `localhost`, 10 at most. Each must match exactly what the application sends; an `http://localhost` address without a port accepts any port.
+4. Copy the client ID and paste it in the application. There is no client secret: leave that field empty. The application must use PKCE (`S256`).
+
+Each client shows who registered it (`An administrator`, or `Itself, not verified` when self-registration was on), its redirect URIs, when it was created and the last time a person authorized it, as far as the audit log goes back. A client registered by hand does not count towards `MCP_DCR_MAX_CLIENTS` and is never removed to make room for another.
+
+`Remove` ends a client for everyone: it can no longer sign anyone in or renew its access, and an access it already holds ends within an hour. Registrations and removals are written to the audit log.
+
+An application that signs in with its own metadata document (claude.ai, Claude Code, VS Code) or with an API key is not registered, so it is not listed. Scripts use `GET`, `POST` (`name`, `redirect_uris`) and `DELETE` (`?client_id=`) on `/api/v1/admin/mcp-clients`.
 
 ### Emergency stop
 

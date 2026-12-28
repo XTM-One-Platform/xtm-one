@@ -85,7 +85,7 @@ from app.services.mcp_oauth_clients import (
     redirect_uri_matches,
     resolve_client_metadata,
 )
-from app.services.oauth_client_registry import self_registered
+from app.services.oauth_client_registry import registered_by_hand, self_registered
 from app.services.platform_sign_in_clients import PLATFORM_CLIENT_PREFIX, is_active_platform_client
 
 logger = logging.getLogger(__name__)
@@ -725,7 +725,8 @@ async def _evict_oldest_clients_if_full(db: AsyncSession) -> None:
     )
 
     cap = max(1, settings.mcp_dcr_max_clients)
-    # DCR clients only. A2A partner credentials share this table but are not
+    # DCR clients only: a client an administrator registered by hand is never
+    # evicted either. A2A partner credentials share this table but are not
     # dynamically registered: they are minted for an ``oauth_a2a``
     # integration and deleted with it, and an evicted one cannot self-heal by re-registering
     # the way an RFC 7591 client can - it just returns invalid_client forever,
@@ -807,7 +808,8 @@ async def register_client(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
                 "Dynamic client registration is disabled on this platform. Connect with a personal API key, or ask "
-                f'an administrator to turn on "{SECURITY_OPTIONS["mcp_dcr_enabled"].label}" (MCP_DCR_ENABLED) in '
+                "an administrator to register this client by hand in Settings > Access and security > MCP clients, "
+                f'or to turn on "{SECURITY_OPTIONS["mcp_dcr_enabled"].label}" (MCP_DCR_ENABLED) in '
                 f"{SECURITY_OPTIONS_PATH}."
             ),
         )
@@ -1186,24 +1188,28 @@ async function authorizeWithSession() {
 def _client_presentation(client: OAuthClient, client_id: str, redirect_uri: str) -> dict[str, str]:
     """What the consent page says of the client, by kind.
 
-    A platform's sign-in client is named by its registration. A client that
-    registered itself has no host: it is shown as unverified (empty
+    A platform's sign-in client is named by its registration, and so is one an
+    administrator registered by hand, who chose its name and its addresses. A
+    client that registered itself has no host: it is shown as unverified (empty
     ``client_host``). A metadata-document client is named by the host its
-    document is served from - the one thing no other party can claim. Both have
-    their ``client_name`` shown as what they say they are, and the host the code
-    goes to, flagged when it is this computer or another site than the
-    document's (MCP 2025-11-25, CIMD security considerations: the redirect host
-    must be shown).
+    document is served from - the one thing no other party can claim. The last
+    two have their ``client_name`` shown as what they say they are. The host the
+    code goes to is shown for every MCP client, flagged when it is this computer
+    or another site than the document's (MCP 2025-11-25, CIMD security
+    considerations: the redirect host must be shown).
     """
     if client_id.startswith(PLATFORM_CLIENT_PREFIX):
         return {"client_name": client.client_name or client_id}
     host = document_host(client_id) if is_metadata_document_url(client_id) else ""
+    by_hand = registered_by_hand(client_id)
     try:
         target = urlparse(redirect_uri).hostname or ""
     except ValueError:
         target = ""
     if target in ("localhost", "127.0.0.1", "::1"):
         note = "an application on this computer. Authorize only if you started this sign-in from it."
+    elif by_hand:
+        note = ""
     elif not host:
         note = "check that you know this address before you authorize."
     elif target.lower() != host.lower():
@@ -1212,7 +1218,7 @@ def _client_presentation(client: OAuthClient, client_id: str, redirect_uri: str)
         note = ""
     return {
         "client_name": displayed_client_name(client.client_name),
-        "client_host": host,
+        **({} if by_hand else {"client_host": host}),
         "redirect_host": target,
         "redirect_note": note,
     }
@@ -1274,15 +1280,18 @@ def _consent_html(
             details += (
                 f'<div class="client-claim">It calls itself &ldquo;{html_module.escape(client_name)}&rdquo;.</div>'
             )
-        if redirect_host:
-            note = f" &mdash; {html_module.escape(redirect_note)}" if redirect_note else "."
-            details += (
-                f'<div class="client-claim">The authorization will be sent to '
-                f"<strong>{html_module.escape(redirect_host)}</strong>{note}</div>"
-            )
     else:
         headline = f"<strong>{html_module.escape(client_name) or 'An application'}</strong>"
-        details = ""
+        # Only a client registered by hand names where the authorization goes.
+        details = (
+            '<div class="client-claim">An administrator of this platform registered it.</div>' if redirect_host else ""
+        )
+    if redirect_host:
+        note = f" &mdash; {html_module.escape(redirect_note)}" if redirect_note else "."
+        details += (
+            f'<div class="client-claim">The authorization will be sent to '
+            f"<strong>{html_module.escape(redirect_host)}</strong>{note}</div>"
+        )
     coverage = _access_coverage(resource, app_name)
     error = html_module.escape(error)
     client_id = html_module.escape(client_id)

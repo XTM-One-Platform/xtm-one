@@ -45,6 +45,7 @@ from app.core.utils import format_exception_message
 from app.models.oauth_client import OAuthClient
 from app.models.user import User
 from app.services.mcp_oauth_clients import displayed_client_name, document_host, is_metadata_document_url
+from app.services.oauth_client_registry import registered_by_hand
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +104,10 @@ class AuthorizedClient:
 
     client_id: str
     client_name: str
-    #: The host its metadata document is served from; ``None`` for a client that registered itself.
+    #: The host its metadata document is served from; ``None`` for a registered client.
     client_host: str | None
+    #: An administrator registered it by hand, so its name is not the client's own claim.
+    registered_by_administrator: bool
     redirect_hosts: list[str]
     #: Path segments of :data:`MCP_ENDPOINTS` (or ``unknown``); ``None``: every endpoint.
     endpoints: list[str] | None
@@ -124,8 +127,8 @@ def endpoint_of(resource: str | None) -> str | None:
 def grant_deadline(client_id: str, granted_at: float) -> float | None:
     """When a grant can no longer be refreshed, if ever.
 
-    Always for a metadata-document client; for one that registered itself, only
-    with the ``mcp_registered_client_access_limit`` option.
+    Always for a metadata-document client; for a registered one, by itself or by
+    an administrator, only with the ``mcp_registered_client_access_limit`` option.
     """
     if is_metadata_document_url(client_id) or security_option("mcp_registered_client_access_limit"):
         return granted_at + GRANT_LIMIT_DAYS * 86400
@@ -302,6 +305,7 @@ async def list_authorized_clients(db: AsyncSession, user_id: str) -> list[Author
                 client_id=client_id,
                 client_name=latest["client_name"],
                 client_host=document_host(client_id) if from_document else None,
+                registered_by_administrator=registered_by_hand(client_id),
                 redirect_hosts=sorted({entry["redirect_host"] for entry in grants if entry["redirect_host"]}),
                 endpoints=None if None in reached else sorted(name for name in reached if name),
                 authorized_at=datetime.fromtimestamp(latest["granted_at"], UTC),

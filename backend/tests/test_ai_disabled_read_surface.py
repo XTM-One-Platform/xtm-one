@@ -1602,6 +1602,7 @@ _NON_AI_MODULES: dict[str, str] = {
     "invitations.py": "invitations (FR-021)",
     "api_keys.py": "API tokens (FR-021)",
     "mcp_client_access.py": "a person ends the access of an MCP client they authorized; no model or embedding call",
+    "mcp_clients.py": "an administrator registers and removes MCP clients; no model or embedding call",
     "platform.py": "platform registration, branding, health (FR-021)",
     # Infrastructure that reaches no model or embedding provider.
     "runners.py": "sandbox runner transport; no model or embedding call",

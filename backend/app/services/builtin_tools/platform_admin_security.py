@@ -17,7 +17,7 @@ Served with the ``platform_insights`` suite, next to :mod:`.platform_admin`:
 
 * ``list_mcp_clients`` / ``remove_mcp_clients`` - the registrations of the
   platform authorization server (``services/oauth_client_registry.py``); only
-  self-registered ones are removed, by explicit id, ``dry_run`` by default;
+  the MCP clients are removed, by explicit id, ``dry_run`` by default;
 * ``get_security_options`` / ``tighten_security_option`` - the options of
   Settings > Access and security; an agent can move one up to its hardened
   value (``services/security_options.tighten_security_option``), never loosen it.
@@ -288,7 +288,7 @@ def build_platform_admin_security_tools(user_id: str) -> tuple[list[Any], dict[s
             effects=Effects.READ,
             description=(
                 "The OAuth clients registered on this platform, newest first: name, URIs, kind (self_registered, "
-                "a2a_partner, product_sign_in), last_authorization (null: none in the audit log, kept "
+                "admin_registered, a2a_partner, product_sign_in), last_authorization (null: none in the audit log, kept "
                 "audit_log_retention_days). Never a secret. Admins only."
             ),
             input_schema={
@@ -309,7 +309,7 @@ def build_platform_admin_security_tools(user_id: str) -> tuple[list[Any], dict[s
             name=REMOVE_MCP_CLIENTS,
             effects=Effects.DELETES,
             description=(
-                "Remove self-registered MCP clients by exact client_id, all or none; the other kinds are refused. "
+                "Remove self_registered or admin_registered clients by exact client_id, all or none. "
                 "Run the dry_run first. Refreshes stop at once, access tokens at their expiry. Admins only, audited."
             ),
             input_schema={

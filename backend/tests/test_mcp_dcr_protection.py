@@ -157,6 +157,7 @@ async def test_register_refuses_with_403_when_dcr_disabled(monkeypatch):
     assert exc.value.status_code == 403
     # What to do instead, and the setting an administrator turns on.
     assert "disabled" in exc.value.detail and "API key" in exc.value.detail
+    assert "register this client by hand in Settings > Access and security > MCP clients" in exc.value.detail
     assert '"MCP client self-registration" (MCP_DCR_ENABLED)' in exc.value.detail
     assert db.scalar_calls == 0 and not db.delete_stmts and not db.added
     assert db.lock_calls == 0, "no advisory lock when DCR is disabled"
