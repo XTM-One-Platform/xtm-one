@@ -33,8 +33,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from app.tools.base import CompositeToolExecutor, ScopedToolExecutor, ToolDefinition, ToolExecutor
+
+if TYPE_CHECKING:
+    from app.services.fleet_oversight import OversightTurn
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +57,7 @@ async def rebuild_bound_builtin_groups(
     *,
     run_id: str | None = None,
     conversation_id: str | None = None,
+    oversight: OversightTurn | None = None,
 ) -> list[tuple[list[ToolDefinition], ToolExecutor]]:
     """The bound built-in groups a fresh turn of *agent_id* for *user_id* would wire now (#2205).
 
@@ -95,7 +100,9 @@ async def rebuild_bound_builtin_groups(
         groups.append(inventory)
     if offers_user_admin(ids, acting_user_id=user_id, acting_is_admin=is_admin):
         groups.append(
-            build_user_admin_tools(user_id=user_id, caller_is_admin=is_admin, agent_name=agent.name, run_id=run_id)
+            build_user_admin_tools(
+                user_id=user_id, caller_is_admin=is_admin, agent_name=agent.name, run_id=run_id, oversight=oversight
+            )
         )
     for tile in (SIGNALS_GROUP, CTEM_GROUP):
         built = ctem_tools_for(agent, ids, user_id=user_id, group=tile)

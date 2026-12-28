@@ -89,7 +89,7 @@ from app.services.sub_agent_files import (
     register_context_files,
     task_result_file_ids,
 )
-from app.tools.agent_loop import SteeringQueue
+from app.tools.agent_loop import SteeringMessage, SteeringQueue, steering_text
 
 logger = logging.getLogger(__name__)
 
@@ -1310,7 +1310,6 @@ async def _run_parent_wake_turn(
         hold_off_channel_turns,
         release_channel_hold,
     )
-    from app.tools.agent_loop import SteeringMessage
     from app.tools.base import FileContext, files_for_reply
 
     # Snapshot ORM scalars before commits expire the instance.
@@ -2394,7 +2393,12 @@ class PartnerAnswerQueue(SteeringQueue):
         self._held_back: list = []
 
     def put_fold(self, item, payload) -> None:
-        """Queue *item*, bridged from the inbox entry *payload*."""
+        """Queue *item*, bridged from the inbox entry *payload*.
+
+        A text the platform wrote (a wake's notice) is queued as no person's.
+        """
+        if getattr(payload, "platform_text", False) is True:
+            item = SteeringMessage(text=steering_text(item), files=getattr(item, "files", None), from_person=False)
         self.put_nowait(item)
         self._bridged.append((item, payload))
         if getattr(payload, "partner_wake", False) and getattr(payload, "delegated_at", None):
@@ -2428,7 +2432,7 @@ class PartnerAnswerQueue(SteeringQueue):
         a follow-up (:func:`schedule_fold_follow_up`).
         """
         from app.services.chat_turn_guard import SteeringPayload
-        from app.tools.agent_loop import drain_steering_queue, steering_text
+        from app.tools.agent_loop import drain_steering_queue
 
         bridged, self._bridged = self._bridged, []
         return [

@@ -70,6 +70,11 @@ def _sweep(monkeypatch, *, last_triggered_at, now, cron="*/15 * * * *", active=F
     return assignment, db, trigger
 
 
+def _no_trouble(monkeypatch):
+    monkeypatch.setattr(autonomous, "_failed_sweep", None)
+    monkeypatch.setattr(autonomous, "_overrun_tick", None)
+
+
 def _added(db):
     return [call.args[0] for call in db.add.call_args_list]
 
@@ -115,7 +120,11 @@ def test_past_three_windows_one_summary_run_names_them_all():
         "2026-11-27T01:45:00+00:00, the scheduler did not reach them."
     )
     one = schedule_overlap.missed_window_runs(
-        assignment, missed[:1], cron="*/15 * * * *", now=_at(5, 42), reason="scheduler sweep failed: pool timeout"
+        assignment,
+        missed[:1],
+        cron="*/15 * * * *",
+        now=_at(5, 42),
+        reason_for=lambda _windows: "scheduler sweep failed: pool timeout",
     )
     assert one[0]["result_summary"] == (
         "Scheduled fire missed: the scheduler did not reach the window of 2026-11-27T01:00:00+00:00 "
@@ -153,7 +162,7 @@ async def test_a_late_sweep_fires_once_on_the_latest_slot_and_records_the_missed
 async def test_the_first_fire_after_a_restart_is_stamped_on_its_slot_and_records_the_restart_gap(monkeypatch):
     # Build 6e4563d, rolling deploy: */15 last fired 05:30, missed 05:45 and
     # 06:00, first tick of the new pod at 06:13:03. A fresh process: no reason known.
-    monkeypatch.setattr(autonomous, "_schedule_trouble", None)
+    _no_trouble(monkeypatch)
     assignment, db, trigger = _sweep(monkeypatch, last_triggered_at=_at(5, 30), now=_at(6, 13, 3))
 
     assert await autonomous._process_scheduled_assignments(db) == 1
@@ -236,7 +245,7 @@ async def test_the_overlap_guard_still_records_its_own_skipped_run(monkeypatch):
 def test_a_tick_past_its_window_logs_one_warning_naming_its_slowest_step(monkeypatch, caplog):
     clock = iter([0.0, 1.0, 95.0, 100.0, 100.0])
     monkeypatch.setattr(autonomous.time, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(autonomous, "_schedule_trouble", None)
+    _no_trouble(monkeypatch)
     autonomous._tick_clock.reset()  # 0.0
     autonomous._tick_clock.mark("3")  # 1.0
     autonomous._tick_clock.mark("4")  # 95.0
@@ -244,16 +253,67 @@ def test_a_tick_past_its_window_logs_one_warning_naming_its_slowest_step(monkeyp
         autonomous._warn_if_tick_overran()  # mark("end") 100.0, total 100.0
     lines = [r.getMessage() for r in caplog.records if "overran" in r.getMessage()]
     assert lines == ["Scheduler tick overran its 60s window: 100.0s, slowest step '3' (94.0s)"]
-    assert autonomous._schedule_trouble.startswith("scheduler tick overran: 100s")
+    overrun = autonomous._overrun_tick
+    assert overrun is not None
+    assert overrun.reason.startswith("scheduler tick overran: 100s")
+    assert overrun.since == autonomous._tick_clock.started_at <= overrun.until
 
 
 def test_a_tick_within_its_window_logs_nothing(monkeypatch, caplog):
     clock = iter([0.0, 10.0, 12.0, 12.0])
     monkeypatch.setattr(autonomous.time, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(autonomous, "_schedule_trouble", None)
+    _no_trouble(monkeypatch)
     autonomous._tick_clock.reset()
     autonomous._tick_clock.mark("3")
     with caplog.at_level(logging.WARNING, logger=autonomous.logger.name):
         autonomous._warn_if_tick_overran()
     assert not [r for r in caplog.records if "overran" in r.getMessage()]
-    assert autonomous._schedule_trouble is None
+    assert autonomous._overrun_tick is None
+
+
+# ── the reason of a miss (#7089) ───────────────────────────────────────────
+
+
+async def _summaries_of_a_late_sweep(monkeypatch, *, last, now):
+    _assignment, db, _trigger = _sweep(monkeypatch, last_triggered_at=last, now=now, cron="* * * * *")
+    assert await autonomous._process_scheduled_assignments(db) == 1
+    return [run.result_summary for run in _added(db)]
+
+
+@pytest.mark.asyncio
+async def test_a_tick_that_ended_before_the_missed_window_is_not_its_reason(monkeypatch):
+    # The issue's case: a tick ends at 05:26:03 after 803 s, the window of 05:34 is recorded missed at 05:35:04.
+    _no_trouble(monkeypatch)
+    overrun = autonomous._ScheduleTrouble(
+        reason="scheduler tick overran: 803s, slowest step 5 (756s)", since=_at(5, 12, 40), until=_at(5, 26, 3)
+    )
+    monkeypatch.setattr(autonomous, "_overrun_tick", overrun)
+
+    summaries = await _summaries_of_a_late_sweep(monkeypatch, last=_at(5, 33), now=_at(5, 35, 4))
+
+    assert summaries == ["Scheduled fire missed: the scheduler did not reach the window of 2026-11-27T05:34:00+00:00."]
+
+
+@pytest.mark.asyncio
+async def test_a_tick_still_running_at_the_missed_window_is_its_reason(monkeypatch):
+    _no_trouble(monkeypatch)
+    overrun = autonomous._ScheduleTrouble(
+        reason="scheduler tick overran: 90s, slowest step 5 (70s)", since=_at(5, 32, 5), until=_at(5, 33, 35)
+    )
+    monkeypatch.setattr(autonomous, "_overrun_tick", overrun)
+
+    summaries = await _summaries_of_a_late_sweep(monkeypatch, last=_at(5, 32), now=_at(5, 35, 4))
+
+    # 05:33 fell while the tick ran, 05:34 after it ended.
+    assert ["scheduler tick overran" in summary for summary in summaries] == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_sweep_is_the_reason_of_the_windows_due_by_then_only(monkeypatch):
+    _no_trouble(monkeypatch)
+    failed = autonomous._ScheduleTrouble(reason="scheduler sweep failed: pool timeout", until=_at(5, 33, 6))
+    monkeypatch.setattr(autonomous, "_failed_sweep", failed)
+
+    summaries = await _summaries_of_a_late_sweep(monkeypatch, last=_at(5, 32), now=_at(5, 35, 4))
+
+    assert ["pool timeout" in summary for summary in summaries] == [True, False]

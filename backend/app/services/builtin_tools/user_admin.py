@@ -27,7 +27,9 @@ platform administrator:
 - ``list_platform_groups`` / ``get_platform_group`` / ``add_group_members`` /
   ``remove_group_members``: group membership, a SCIM-managed group read-only;
 - ``list_deactivation_review`` / ``resolve_deactivation_review_item``: the
-  review queue the cascade fills.
+  review queue the cascade fills;
+- the cleanup of any agent's memory, work items and scheduled actions
+  (``agent_cleanup.py``).
 
 Authorization is enforced twice: the turn wires the group only when the person
 it acts for is a platform administrator (:func:`offers_user_admin`), and every
@@ -42,12 +44,15 @@ import json
 import time
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
 from ._shared import logger
+
+if TYPE_CHECKING:
+    from app.services.fleet_oversight import OversightTurn
 
 USER_ADMIN_GROUP = "user_admin"
 _SOURCE = f"builtin:{USER_ADMIN_GROUP}"
@@ -286,8 +291,15 @@ def build_user_admin_tools(
     caller_is_admin: bool,
     agent_name: str | None = None,
     run_id: str | None = None,
+    oversight: OversightTurn | None = None,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
-    """The group's definitions and executor for the administrator *user_id*."""
+    """The group's definitions and executor for the administrator *user_id*.
+
+    *oversight* is what the cleanup tools act on; without it (an embedded, a
+    channel or an API turn) they refuse every call.
+    """
+    from .agent_cleanup import EFFECTS as CLEANUP_EFFECTS
+    from .agent_cleanup import cleanup_specs
 
     async def _admin(db: Any) -> Any:
         from app.models.user import User
@@ -929,8 +941,10 @@ def build_user_admin_tools(
             ["deactivation_id", "key", "resolution"],
             _resolve_review,
         ),
+        *cleanup_specs(oversight if caller_is_admin else None),
     ]
     effects = {
+        **CLEANUP_EFFECTS,
         "deactivate_platform_users": Effects.CHANGES,
         "reactivate_platform_user": Effects.ASKS,
         "add_group_members": Effects.ADDS,

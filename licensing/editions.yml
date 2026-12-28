@@ -140,6 +140,7 @@ ee:
   - backend/app/services/github_echo.py
   - backend/app/services/message_context.py
   - backend/app/services/notify.py
+  - backend/app/services/run_window.py
   - backend/app/services/segment_finalize.py
   - backend/app/services/slack_events.py
   - backend/app/services/trigger_integration_access.py

@@ -44,7 +44,8 @@ rule. It narrows agents only: an administrator on the REST API, a
 company-managed flow and the platform keep the base rule, and a person's REST
 reads are unchanged. An agent whose turn or run acts for an administrator
 (``acting_admin``) reads past every narrowing (Sam, 25 Nov 2026, #2161); its
-writes stay narrowed. It never widens: a personal agent can never be granted
+writes stay narrowed, except the cleanup it does as that administrator
+(``administrator_agent_writer``, Sam, 28 Dec 2026, #7124). It never widens: a personal agent can never be granted
 write on a company-managed row.
 
 Every write function of ``services/shared_state.py`` and ``services/work_item.py``
@@ -109,18 +110,29 @@ class CompanyManagedWriter:
     # The one work item the platform started this agent's run for (#6475): the
     # agent may read and write it whatever tiers the person it acts as holds.
     run_item_id: uuid.UUID | None = None
-    # The administrator writing in person: they also write the rows of every
-    # fleet, each write audited (``services/fleet_oversight.py``). Never an agent.
+    # The administrator writing, in person or through the agent ``agent_id``
+    # names (``fleet_oversight.administrator_writer``): they also write the rows
+    # of any agent, each write audited (``services/fleet_oversight.py``).
     administrator_id: uuid.UUID | None = None
+    # The run the agent writes from and the reason it gave, for that audit.
+    run_id: str | None = None
+    reason: str | None = None
+    # A person writes in person: neither an agent, a flow nor the platform.
+    is_person: bool = False
 
 
 def person_writer(*, is_admin: bool, user_id: str | uuid.UUID | None = None) -> CompanyManagedWriter:
     """A person on the REST API: an admin writes company-managed rows.
 
-    *user_id* names the person: an administrator then also writes the rows of a
-    fleet another person owns (``fleet_oversight``).
+    *user_id* names the person: an administrator then also writes the rows of
+    another person's agent (``fleet_oversight``).
     """
-    return CompanyManagedWriter(bool(is_admin), "admins", administrator_id=_as_uuid(user_id) if is_admin else None)
+    return CompanyManagedWriter(
+        bool(is_admin),
+        "admins",
+        administrator_id=_as_uuid(user_id) if is_admin else None,
+        is_person=True,
+    )
 
 
 def agent_writer(
@@ -150,6 +162,25 @@ def agent_writer(
         run_person_id=_as_uuid(run_person_id),
         run_person_chosen=bool(run_person_chosen) and run_person_id is not None,
         run_item_id=_as_uuid(run_item_id),
+    )
+
+
+def administrator_agent_writer(
+    *, administrator_id: uuid.UUID, agent_id: str | uuid.UUID, run_id: str | None = None, reason: str | None = None
+) -> CompanyManagedWriter:
+    """An agent cleaning up as the administrator its turn acts for (#7124).
+
+    Built by ``fleet_oversight.administrator_writer`` alone, which reads the
+    person again at each call: no other caller may name an administrator.
+    """
+    return CompanyManagedWriter(
+        True,
+        "admins",
+        _as_uuid(agent_id),
+        acting_admin=True,
+        administrator_id=administrator_id,
+        run_id=run_id,
+        reason=(reason or "").strip() or None,
     )
 
 
@@ -359,9 +390,12 @@ def coordination_admits(
 ) -> bool:
     """Whether the governing agent's *access* lets *actor* read / write its row.
 
-    Only agents are narrowed (``actor.agent_id``); the base rule's own check
+    Only agents are narrowed (``actor.agent_id``), never one that cleans up as
+    an administrator (``actor.administrator_id``); the base rule's own check
     (:func:`refuse_company_managed_write`) still applies to writes.
     """
+    if actor.administrator_id is not None:
+        return True
     agent_id = actor.agent_id
     governor = _as_uuid(governor_id)
     if agent_id is None or governor is None or agent_id == governor:

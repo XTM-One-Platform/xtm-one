@@ -22,6 +22,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
+from app.core.db_availability import database_error_answer
 from app.core.failures import FailureKind, kind_of, noting_failures, quoted_kind
 from app.tools.effects import ToolEffects
 
@@ -1584,6 +1585,11 @@ class ToolDefinition:
     #: (an integration's spec or credentials): the loop reloads its tool list
     #: through the caller's refresher at the end of that step (#1874).
     changes_tool_surface: bool = False
+    #: A built-in tool that answers from the platform's own stored records alone: never with what a
+    #: product, an integration or another agent reads for the call. A tool that does not say so may
+    #: carry any product's data, so a run that called it concludes nothing about what it did not
+    #: read (``integration_auth_guard.IntegrationAuthGuard.integration_reads``, #7067).
+    own_records: bool = False
     #: The tool starts an attack simulation (:class:`StartsTest`); ``None`` for every other tool.
     starts_test: StartsTest | None = None
 
@@ -3321,7 +3327,8 @@ class CallableToolExecutor:
             raise  # Let HITL signal propagate to the assignment engine
         except Exception as exc:
             logger.exception("Tool %s execution failed", call.name)
-            return ToolResult(tool_call_id=call.id, content=str(exc), is_error=True, failure_kind=kind_of(exc))
+            content = database_error_answer(exc) or str(exc)
+            return ToolResult(tool_call_id=call.id, content=content, is_error=True, failure_kind=kind_of(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -3504,6 +3511,14 @@ def _log_shadowed_mcp_tools(source: str, names: list[str]) -> None:
     )
 
 
+class CallObserver(Protocol):
+    """Told of every call a composite dispatches, after its gates and before its answer is returned."""
+
+    def call_started(self, definition: ToolDefinition | None) -> None: ...
+
+    def call_ended(self, definition: ToolDefinition | None, result: ToolResult) -> None: ...
+
+
 class CompositeToolExecutor:
     """Multiplexes tool calls to the correct executor by tool name.
 
@@ -3521,6 +3536,8 @@ class CompositeToolExecutor:
         #: offer no tool included: a suffix two of them share names neither.
         self._bound_servers: dict[str, str] = {}
         self.file_context: FileContext | None = None
+        #: The run's record of what its calls read (``IntegrationAuthGuard.watch``).
+        self.call_observer: CallObserver | None = None
         # Optional per-tool approval gate. None = no gating, which is
         # what every path that has not opted in gets.
         self._approval_gate: ApprovalGate | None = None
@@ -4118,6 +4135,10 @@ class CompositeToolExecutor:
         if call.name in self._consent_screens:
             state = CONSENT_APPROVED if self._consent_given(call) else CONSENT_CLEARED
             self._consent_spent.add(call.id)
+        observer = self.call_observer
+        called = self.get_tool_definition(call.name) if observer is not None else None
+        if observer is not None:
+            observer.call_started(called)
         token = _consent.set(state)
         try:
             interceptor = _dispatch_interceptor.get()
@@ -4129,6 +4150,8 @@ class CompositeToolExecutor:
                 result = await self._dispatch(call, executor)
         finally:
             _consent.reset(token)
+        if observer is not None:
+            observer.call_ended(called, result)
         # A gate that keeps what an approved call covers reads its answer (the
         # fleet's validation grant, #1339); a failing observer never fails the call.
         observe = getattr(self._approval_gate, "observe", None)

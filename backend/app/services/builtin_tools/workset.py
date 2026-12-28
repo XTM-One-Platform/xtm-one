@@ -407,6 +407,7 @@ def build_workset_tools(
                 try:
                     return await fn(*args, **kwargs)
                 except Exception as exc:
+                    from app.core.db_availability import database_error_answer
                     from app.services.workset import WORKSET_BUSY_MESSAGE, WorksetSourceError, is_lock_conflict
 
                     if isinstance(exc, WorksetSourceError):
@@ -421,6 +422,8 @@ def build_workset_tools(
                         format_exception_message(exc),
                         exc_info=True,
                     )
+                    if answer := database_error_answer(exc):
+                        return f"Error: {name}: {answer}"
                     return f"Error: {name} failed ({format_exception_message(exc)}). The workset is unchanged."
 
             return _wrapped

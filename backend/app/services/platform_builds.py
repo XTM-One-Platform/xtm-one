@@ -618,9 +618,9 @@ async def refresh_running_build_if_due(*, claim: bool = True) -> bool:
     """Refresh ``last_seen_at`` of the running build, at most every ``TOUCH_INTERVAL_SECONDS``; whether it ran.
 
     Every process calls it on its own cadence (the scheduler loop of each
-    web worker, before the tick lock, #4253; the SAQ worker's own loop,
-    :func:`keep_running_build_seen`, #4664): a process that rarely wins the tick
-    lock, or never runs it, still refreshes its build, so a build whose
+    web worker, once per minute whether or not it runs the tick, #4253; the SAQ
+    worker's own loop, :func:`keep_running_build_seen`, #4664): a process that
+    rarely runs the tick, or never does, still refreshes its build, so a build whose
     processes still serve is never read as gone and the release event waits for it.
     """
     global _last_touch
