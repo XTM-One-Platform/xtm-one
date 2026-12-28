@@ -1179,6 +1179,8 @@
   "What this list holds": "この一覧の内容",
   "Authorized applications": "承認済みアプリケーション",
   "Access ended": "アクセスを終了しました",
+  "This access had already ended": "このアクセスはすでに終了しています",
+  "The access could not be ended. Try again.": "アクセスを終了できませんでした。もう一度お試しください。",
   "End access": "アクセスを終了",
   "\"{name}\" is signed out at once and must ask for your authorization to connect again. Your other applications, sessions and API keys keep working.": "\"{name}\" は直ちにサインアウトされ、再接続するにはあなたの承認が必要になります。他のアプリケーション、セッション、API キーは引き続き機能します。",
   "End this access": "このアクセスを終了",
