@@ -33,6 +33,7 @@ from ._common import (
     _inject_row_executed,
     _relation_ids,
     _search_body,
+    expectation_meanings,
     extra_target_ids,
     inject_content_expectations_refusal,
     inject_read_answer,
@@ -420,8 +421,11 @@ async def _list_injects(
     for i in window:
         retired = retired_ids.get(str(i.get("inject_id"))) or superseded_by(i)
         mark = f" superseded_by={retired[0]} (replaced on {retired[1]})" if retired else ""
+        delay = i.get("inject_depends_duration")
+        planned = f" planned=start+{delay}s" if delay is not None else ""
         lines.append(
-            f"- {i.get('inject_title', '?')} (id: {i.get('inject_id')}) enabled={i.get('inject_enabled')}{mark}"
+            f"- {i.get('inject_title', '?')} (id: {i.get('inject_id')}) "
+            f"enabled={i.get('inject_enabled')}{planned}{mark}"
         )
     return "\n".join(lines)
 
@@ -1601,27 +1605,32 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             rows = resp.json() or []
             if not isinstance(rows, list) or not rows:
                 return "No inject results for this simulation yet."
-            blocks = [f"Inject results ({len(rows)}):"]
+            rows = [row for row in rows if isinstance(row, dict)]
+            meanings: dict[str, str] = {}
             for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                title = row.get("inject_title") or row.get("inject_id", "?")
+                meanings.update(expectation_meanings(row.get("inject_expectation_results")))
+            blocks = [
+                f"Inject results ({len(rows)}):",
+                "An execution status only says whether the attack RAN - the expectations say whether the defense worked.",
+                *(f"{family}: {meaning}." for family, meaning in meanings.items()),
+            ]
+            for row in rows:
+                title = row.get("inject_title") or "?"
                 exec_status = row.get("inject_status") or {}
+                sent = None
                 if isinstance(exec_status, dict):
                     exec_label = exec_status.get("status_name") or "?"
+                    sent = _utc(exec_status.get("tracking_sent_date"))
                 else:
                     exec_label = str(exec_status)
                 blocks.append("")
-                blocks.append(f"=== {title} ===")
-                blocks.append(
-                    f"  Execution status: {exec_label} (this only says whether the "
-                    "attack RAN - the expectations below say whether the defense "
-                    "worked)"
-                )
+                blocks.append(f"=== {title} (id: {row.get('inject_id', '?')}) ===")
+                blocks.append(f"  Execution status: {exec_label}" + (f", sent {_stamp(sent)}" if sent else ""))
                 blocks.append(
                     _fmt_expectation_results_by_type(
                         row.get("inject_expectation_results") or [],
                         executed=_inject_row_executed(row),
+                        meanings=False,
                     )
                 )
             from .expectation_coverage import unmeasurable_results_line

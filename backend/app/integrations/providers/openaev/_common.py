@@ -323,17 +323,44 @@ def stored_targets_line(
     )
 
 
-#: Inject keys moved to the end of an inject read's JSON: the bulky ones
-#: (content, documents, expectation and status trees) so the relations and
-#: scalar fields are read before any cut marker.
+#: Inject keys moved to the end of an inject read's JSON, in this order: the
+#: outcome (status, expectation results, traces) before the bulky definition
+#: (payload text, contract, content), so the relations, the scalar fields and
+#: the outcome are read before any cut marker (#7200).
 _INJECT_BULKY_KEYS: tuple[str, ...] = (
+    "inject_status",
+    "inject_expectations",
+    "status_traces",
+    "status_payload_output",
+    "inject_injector_contract",
     "inject_content",
     "inject_documents",
-    "inject_expectations",
-    "inject_status",
     "inject_kill_chain_phases",
     "inject_attack_patterns",
 )
+
+#: Long parts of ``inject_status`` an inject read shows as keys of their own,
+#: after the expectation results: inside the status they push the scores out of
+#: the first window.
+_INJECT_STATUS_LONG_KEYS: tuple[str, ...] = ("status_traces", "status_payload_output")
+
+#: The two copies OpenAEV sends of a contract's definition (its form fields and
+#: template variables): the parsed object and the stored JSON string.
+_CONTRACT_DEFINITION_KEYS: tuple[str, ...] = ("convertedContent", "injector_contract_content")
+
+
+def _without_contract_definition(contract: Any) -> tuple[Any, str]:
+    """A copy of an inject's contract without its definition, and the line saying so ('' when it carries none)."""
+    if not isinstance(contract, dict) or not any(k in contract for k in _CONTRACT_DEFINITION_KEYS):
+        return contract, ""
+    kept = {k: v for k, v in contract.items() if k not in _CONTRACT_DEFINITION_KEYS}
+    contract_id = kept.get("injector_contract_id")
+    call = (
+        f"get_openaev_injector_contract(contract_id='{contract_id}')"
+        if contract_id
+        else "get_openaev_injector_contract"
+    )
+    return kept, f"Contract definition left out: {call} reads its fields."
 
 
 def inject_read_answer(inject: Any, limit: int = JSON_READ_CHARS, offset: int = 0) -> str:
@@ -342,17 +369,30 @@ def inject_read_answer(inject: Any, limit: int = JSON_READ_CHARS, offset: int = 
     The stored targets (``inject_asset_groups``, ``inject_assets``) are always
     named in full ahead of the JSON, so a large ``inject_content`` (a long
     command line, many arguments) that pushes the answer past *limit* never
-    hides the relations the executor targets. The JSON is read by windows
-    (``json_window``): a cut names the *offset* that reads on, the targets
-    line still first. Not an object: its JSON alone.
+    hides the relations the executor targets. The status and the expectation
+    results come before the traces, the payload text and the contract, whose
+    definition is left out and named by one line (#7200). The JSON is read by
+    windows (``json_window``): a cut names the *offset* that reads on, the
+    targets line still first. *inject* is never changed. Not an object: its
+    JSON alone.
     """
     if not isinstance(inject, dict):
         return json_window(inject, offset, limit)
-    ordered = {k: v for k, v in inject.items() if k not in _INJECT_BULKY_KEYS}
-    ordered.update({k: inject[k] for k in _INJECT_BULKY_KEYS if k in inject})
-    head = inject_targets_line(inject)
-    body = json_window(ordered, offset, limit)
-    return f"{head}\n{body}" if head else body
+    shown = dict(inject)
+    status = shown.get("inject_status")
+    if isinstance(status, dict):
+        shown["inject_status"] = {k: v for k, v in status.items() if k not in _INJECT_STATUS_LONG_KEYS}
+        shown.update({k: status[k] for k in _INJECT_STATUS_LONG_KEYS if k in status})
+    contract_line = ""
+    if "inject_injector_contract" in shown:
+        shown["inject_injector_contract"], contract_line = _without_contract_definition(
+            shown["inject_injector_contract"]
+        )
+    ordered = {k: v for k, v in shown.items() if k not in _INJECT_BULKY_KEYS}
+    ordered.update({k: shown[k] for k in _INJECT_BULKY_KEYS if k in shown})
+    return "\n".join(
+        part for part in (inject_targets_line(inject), contract_line, json_window(ordered, offset, limit)) if part
+    )
 
 
 # Transient upstream statuses that IDEMPOTENT OpenAEV calls opt into retrying at
@@ -4252,7 +4292,19 @@ async def simulation_results_answer(api: Any, base_url: str, headers: dict[str, 
     return _simulation_no_results_message(subject, rows, rows_err)
 
 
-def _fmt_expectation_results_by_type(results: Any, *, subject: str = "", executed: bool | None = None) -> str:
+def expectation_meanings(results: Any) -> dict[str, str]:
+    """What SUCCESS and FAILED mean, for each expectation family *results* carry."""
+    families = [
+        expectation_result_type(str(entry.get("type") or ""))
+        for entry in (results if isinstance(results, list) else [])
+        if isinstance(entry, dict)
+    ]
+    return {family: _EXPECTATION_MEANING[family] for family in families if family in _EXPECTATION_MEANING}
+
+
+def _fmt_expectation_results_by_type(
+    results: Any, *, subject: str = "", executed: bool | None = None, meanings: bool = True
+) -> str:
     """Render ``List<ExpectationResultsByType>`` with its semantics attached.
 
     This is the shape returned by the simulation-results endpoints and carried
@@ -4267,6 +4319,9 @@ def _fmt_expectation_results_by_type(results: Any, *, subject: str = "", execute
       SUCCESS.
     * the success rate divides by every row INCLUDING pending, so it can be far
       lower than ``avgResult`` suggests.
+
+    ``meanings=False`` leaves the ``Meaning:`` lines out, for a caller that
+    renders many injects and states them once (:func:`expectation_meanings`).
     """
     if not isinstance(results, list) or not results:
         return _no_expectation_results_message(executed)
@@ -4304,7 +4359,8 @@ def _fmt_expectation_results_by_type(results: Any, *, subject: str = "", execute
                 "  This expectation type is declared on the inject but has no "
                 "result rows yet - it has most likely not been executed."
             )
-        lines.append(f"  Meaning: {_EXPECTATION_MEANING.get(family, '')}")
+        if meanings:
+            lines.append(f"  Meaning: {_EXPECTATION_MEANING.get(family, '')}")
         if pending and status in ("SUCCESS", "PARTIAL"):
             lines.append(
                 f"  Caution: {pending} target(s) are still PENDING and are NOT "
@@ -4637,6 +4693,7 @@ __all__ = [
     "delete_with_read_back",
     "describe_filter_group",
     "expectation_label",
+    "expectation_meanings",
     "expectation_result_type",
     "fmt_asset_group_members",
     "inject_carries_relations",
