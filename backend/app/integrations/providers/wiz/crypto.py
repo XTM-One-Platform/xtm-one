@@ -124,7 +124,7 @@ def wiz_components(nodes: list[Any]) -> list[Any]:
 
 async def read_crypto(token: str, *, client: Any = None) -> CryptoRead:
     """The certificates and managed keys of the Wiz Security Graph (``endpoint||client_id||secret``); never raises."""
-    from app.services.inventory.connectors.wiz import _Graph
+    from app.integrations.providers.wiz.client import _Graph
 
     result = CryptoRead()
     read = 0

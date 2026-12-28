@@ -12,8 +12,8 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from app.integrations.providers.censys.surface import _CENSYS_SEARCH_PAGES, CensysSurfaceReader
 from app.integrations.providers.censys.crypto import censys_chain_fingerprints, from_censys
+from app.integrations.providers.censys.surface import _CENSYS_SEARCH_PAGES, CensysSurfaceReader
 from app.integrations.providers.shodan.crypto import from_shodan
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_surface_crypto as crypto

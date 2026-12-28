@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.integrations.providers.censys.crypto import censys_chain_fingerprints, censys_key, from_censys
 from app.services import ctem_surface_crypto as crypto
 from app.services.ctem_attack_surface import (
     Observation,
@@ -51,9 +52,7 @@ def _censys_port(
         (str(s.get("product")) for s in software if isinstance(s, dict) and s.get("product")),
         str(service.get("protocol") or ""),
     )
-    posture = _located(
-        crypto.from_censys(service, chain_keys), ip, "censys", names or [], crypto.obj(service.get("cert"))
-    )
+    posture = _located(from_censys(service, chain_keys), ip, "censys", names or [], crypto.obj(service.get("cert")))
     return Port(number, transport, product[:100], posture)
 
 
@@ -177,7 +176,7 @@ class CensysSurfaceReader:
         """The key label of every CA certificate the services presented, in one bulk read."""
         from app.integrations.providers.censys import ACCEPT_CERTIFICATE
 
-        fingerprints = list(dict.fromkeys(f for s in services for f in crypto.censys_chain_fingerprints(s)))
+        fingerprints = list(dict.fromkeys(f for s in services for f in censys_chain_fingerprints(s)))
         if not fingerprints:
             return {}
         try:
@@ -195,7 +194,7 @@ class CensysSurfaceReader:
         for asset in result or []:
             cert = asset.get("resource") if isinstance(asset, dict) else None
             if isinstance(cert, dict):
-                label = crypto.censys_key(cert)
+                label = censys_key(cert)
                 if label and cert.get("fingerprint_sha256"):
                     out[str(cert["fingerprint_sha256"]).lower()] = label
         return out

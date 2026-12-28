@@ -33,7 +33,7 @@ _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 #: The CTEM modules of a provider package: they may name their own source, and nothing else.
 _PROVIDER_MODULE = re.compile(
-    r"integrations/providers/(\w+)/(?:signals|findings|retest|deliveries|issue_details|repo_names|dependabot_\w+)\.py"
+    r"integrations/providers/(\w+)/(?:signals|findings|crypto|retest|deliveries|issue_details|repo_names|dependabot_\w+)\.py"
 )
 
 

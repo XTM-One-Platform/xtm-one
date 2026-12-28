@@ -13,12 +13,11 @@ import asyncio
 from typing import Any
 
 from app.integrations.providers.defender import findings as defender_findings
-from app.services import ctem_code_findings
 from app.integrations.providers.github import GITHUB_API
 from app.integrations.providers.github.code_findings import github_signal_fields
 from app.integrations.providers.github.code_host import github_repo_row
 from app.integrations.providers.gitlab.code_host import gitlab_dependency_findings, gitlab_project_row
-from app.services import ctem_code_findings, ctem_scanner_findings
+from app.services import ctem_code_findings
 from app.services import ctem_signal_listeners as listeners
 from app.services.inventory.connectors import code, microsoft
 
@@ -109,9 +108,7 @@ def test_github_reader_alerts_keep_the_webhook_keys() -> None:
     read = asyncio.run(code.read_code_findings("github", "t", GITHUB_API, client=client))
     assert read.error == "" and not read.unread
     read_keys = {
-        fields["external_id"]
-        for alert in read.findings[row["name"]]
-        if (fields := github_signal_fields(alert))
+        fields["external_id"] for alert in read.findings[row["name"]] if (fields := github_signal_fields(alert))
     }
     delivered = {
         listeners.dependabot_alert_id({"alert": DEPENDABOT, "repository": REPOSITORY}),
@@ -123,9 +120,7 @@ def test_github_reader_alerts_keep_the_webhook_keys() -> None:
 def test_gitlab_reader_keys_are_the_asset_sync_keys() -> None:
     api = "https://gitlab.acme.io/api/v4"
     row = gitlab_project_row(GITLAB_PROJECT, host="gitlab.acme.io")
-    synced = {
-        f["external_id"] for f in gitlab_dependency_findings(GITLAB_DEPS, project=row, host="gitlab.acme.io")
-    }
+    synced = {f["external_id"] for f in gitlab_dependency_findings(GITLAB_DEPS, project=row, host="gitlab.acme.io")}
     client = _Client(
         {
             "/projects?membership=true": _Resp(200, [GITLAB_PROJECT]),

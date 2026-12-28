@@ -25,7 +25,6 @@ from app.services import (
 from app.services import ctem_signal_sources as sources
 from app.services.builtin_tools.ctem_signals import signal_sources_report
 from app.services.ctem.sources import scanner_findings, schedule
-from app.services.inventory.connectors import code
 
 ORG = uuid.uuid4()
 INTEGRATION = str(uuid.uuid4())
