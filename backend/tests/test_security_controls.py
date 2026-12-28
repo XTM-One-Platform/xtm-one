@@ -311,6 +311,7 @@ EXPECTED_CATEGORY_BY_CHECK: dict[str, str] = {
     "_check_ownerless_evaluations": "access",
     "_check_global_mcp_key_reach": "access",
     "_check_trigger_integration_delivery": "access",
+    "_check_flow_target_reach": "access",
     "_check_kb_sync_source_integrations": "access",
     "_check_shared_personal_credentials": "access",
     # encryption
