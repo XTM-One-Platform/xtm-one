@@ -13,7 +13,9 @@ import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.providers import cloudflare
+from app.integrations.providers.cloudflare import crypto as cloudflare_crypto
 from app.services import ctem_crypto_sync, integration_tools
+from app.services.ctem_signal_sources import CRYPTO_READERS
 
 TOKEN = "cf-api-token"
 ZONE = {"id": "z1", "name": "Acme.io.", "status": "active", "plan": {"name": "Pro"}}
@@ -66,7 +68,7 @@ def test_the_provider_is_catalogued_with_its_tools_and_logo() -> None:
     entry = PROVIDER_CATALOG["cloudflare"]
     assert entry["logo"] == "/logos/cloudflare.svg" and entry["auth_type"] == "api_key"
     assert integration_tools.PROVIDER_TOOLS["cloudflare"] is cloudflare.build_tools
-    assert ctem_crypto_sync.READERS["cloudflare"] is ctem_crypto_sync.read_cloudflare
+    assert CRYPTO_READERS["cloudflare"] == cloudflare_crypto.__name__
 
 
 def test_the_tools_are_reads_only() -> None:
@@ -104,7 +106,7 @@ async def test_read_cloudflare_reads_every_zone_settings_and_packs(monkeypatch: 
         "/zones/z1/ssl/certificate_packs": PACKS,
     }
     monkeypatch.setattr(cloudflare, "safe_request", _router(answers, seen))
-    read = await ctem_crypto_sync.read_cloudflare(TOKEN, client=object())
+    read = await cloudflare_crypto.read_crypto(TOKEN, client=object())
     assert read.error == ""
     assert [p for p, _ in seen] == ["/zones", "/zones/z1/settings", "/zones/z1/ssl/certificate_packs"]
     assert seen[0][1] == {"page": 1, "per_page": cloudflare.ZONE_PAGE}
@@ -123,7 +125,7 @@ async def test_a_token_without_certificate_read_still_gives_the_tls_settings(mon
         "/zones/z1/ssl/certificate_packs": "Error: Cloudflare returned HTTP 403 while trying to list the packs.",
     }
     monkeypatch.setattr(cloudflare, "safe_request", _router(answers, seen))
-    read = await ctem_crypto_sync.read_cloudflare(TOKEN, client=object())
+    read = await cloudflare_crypto.read_crypto(TOKEN, client=object())
     assert read.error == "" and "certificate" not in {c.kind for c in read.components}
     assert "protocol" in {c.kind for c in read.components}
 
@@ -136,7 +138,7 @@ async def test_a_permission_code_on_the_packs_still_gives_the_tls_settings(monke
         "/zones/z1/ssl/certificate_packs": {"success": False, "errors": [{"code": 9109, "message": "Unauthorized"}]},
     }
     monkeypatch.setattr(cloudflare, "safe_request", _router(answers, seen))
-    read = await ctem_crypto_sync.read_cloudflare(TOKEN, client=object())
+    read = await cloudflare_crypto.read_crypto(TOKEN, client=object())
     assert read.error == "" and "protocol" in {c.kind for c in read.components}
 
 
@@ -159,7 +161,7 @@ async def test_a_failed_certificate_read_is_a_partial_read_not_no_certificates(
         "/zones/z1/ssl/certificate_packs": failure,
     }
     monkeypatch.setattr(cloudflare, "safe_request", _router(answers, seen))
-    read = await ctem_crypto_sync.read_cloudflare(TOKEN, client=object())
+    read = await cloudflare_crypto.read_crypto(TOKEN, client=object())
     assert read.error == failure
 
 
@@ -179,7 +181,7 @@ async def test_unreadable_settings_stop_the_read(monkeypatch: pytest.MonkeyPatch
         "/zones/z1/settings": {"success": False, "errors": [{"code": 9109, "message": "Unauthorized"}]},
     }
     monkeypatch.setattr(cloudflare, "safe_request", _router(answers, seen))
-    read = await ctem_crypto_sync.read_cloudflare(TOKEN, client=object())
+    read = await cloudflare_crypto.read_crypto(TOKEN, client=object())
     assert read.error.startswith("Error: Cloudflare refused") and read.components == []
 
 
@@ -201,12 +203,12 @@ async def test_the_zones_are_paged(monkeypatch: pytest.MonkeyPatch) -> None:
         return _Resp(SETTINGS if path.endswith("/settings") else {"success": True, "result": []}), None
 
     monkeypatch.setattr(cloudflare, "safe_request", _request)
-    read = await ctem_crypto_sync.read_cloudflare(TOKEN, client=object())
+    read = await cloudflare_crypto.read_crypto(TOKEN, client=object())
     assert read.error == ""
     assert [p["page"] for path, p in seen if path == "/zones"] == [1, 2]
     assert {c.asset_ref for c in read.components} == {"acme.io", "shop.example"}
 
 
 async def test_no_token_reads_nothing() -> None:
-    read = await ctem_crypto_sync.read_cloudflare("  ", client=object())
+    read = await cloudflare_crypto.read_crypto("  ", client=object())
     assert read.error == "Cloudflare: no API token" and read.components == []

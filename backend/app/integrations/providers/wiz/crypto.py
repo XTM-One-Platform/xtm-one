@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The certificates and managed keys of the Wiz Security Graph, as components (#3976, pure)."""
+"""The certificates and managed keys of the Wiz Security Graph, read once a day as components (#3976)."""
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -20,6 +21,11 @@ from app.services.ctem_crypto_inventory import (
     quantum_vulnerability,
     unique,
 )
+from app.services.ctem_crypto_sync import MAX_ENTITIES, CryptoRead
+
+logger = logging.getLogger(__name__)
+
+_WIZ_PAGE = 500
 
 #: Wiz graph entity types that state cryptography: certificates (TLS, ACM, Key Vault) and managed keys (KMS).
 WIZ_CERTIFICATE_TYPES = frozenset({"CERTIFICATE"})
@@ -94,3 +100,65 @@ def from_wiz(entity: Any) -> list[CryptoComponent]:
             ]
         )
     return []
+
+
+WIZ_CRYPTO_QUERY = (
+    "query XtmWizCrypto($query: GraphEntityQueryInput, $projectId: String!, $first: Int, $after: String) {\n"
+    "  graphSearch(query: $query, projectId: $projectId, first: $first, after: $after) {\n"
+    "    pageInfo { hasNextPage endCursor }\n"
+    "    nodes { entities { id name type properties } }\n"
+    "  }\n"
+    "}"
+)
+
+
+def wiz_components(nodes: list[Any]) -> list[Any]:
+    """The components of one ``graphSearch`` page of crypto entities (pure)."""
+    out: list[Any] = []
+    for node in nodes:
+        entities = node.get("entities") if isinstance(node, dict) else None
+        for entity in entities if isinstance(entities, list) else []:
+            out.extend(from_wiz(entity))
+    return unique(out)
+
+
+async def read_crypto(token: str, *, client: Any = None) -> CryptoRead:
+    """The certificates and managed keys of the Wiz Security Graph (``endpoint||client_id||secret``); never raises."""
+    from app.services.inventory.connectors.wiz import _Graph
+
+    result = CryptoRead()
+    read = 0
+    try:
+        async with _Graph(token, client) as graph:
+            if not graph.configured():
+                result.error = "Wiz: no credential"
+                return result
+            after: str | None = None
+            while True:
+                variables: dict[str, Any] = {
+                    "query": {"type": list(WIZ_CRYPTO_TYPES), "select": True},
+                    "projectId": "*",
+                    "first": _WIZ_PAGE,
+                }
+                if after:
+                    variables["after"] = after
+                data, err = await graph.query(WIZ_CRYPTO_QUERY, variables)
+                if err:
+                    result.error = err
+                    return result
+                conn = data.get("graphSearch") or {}
+                nodes = list(conn.get("nodes") or [])
+                read += len(nodes)
+                result.components.extend(wiz_components(nodes))
+                page = conn.get("pageInfo") or {}
+                after = page.get("endCursor") if page.get("hasNextPage") else None
+                if not after:
+                    break
+                if read >= MAX_ENTITIES:
+                    result.error = f"Wiz: crypto read cut at {MAX_ENTITIES} entities"
+                    return result
+        result.components = unique(result.components)
+    except Exception as exc:  # reported, never guessed
+        logger.warning("Wiz crypto read failed: %s", type(exc).__name__)
+        result.error = f"Wiz: {type(exc).__name__}"
+    return result

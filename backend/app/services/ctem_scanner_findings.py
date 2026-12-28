@@ -306,7 +306,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     # source's refs no longer reported (or on an integration taken off) are cleared; with one unread,
     # the refs it carried are kept and only the refs read are replaced. A provider whose cryptography
     # the crypto sync reads (CrowdStrike) is never stored here: an empty store would clear it.
-    from app.services.ctem_crypto_sync import READERS as CRYPTO_READERS
+    from app.services.ctem_signal_sources import CRYPTO_READERS
 
     if provider not in CRYPTO_READERS:
         await _store_crypto(db, provider, organization_id, crypto, complete=counts["failed"] == 0)

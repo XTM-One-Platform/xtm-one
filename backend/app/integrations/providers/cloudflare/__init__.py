@@ -12,7 +12,7 @@ Auth: an API token as a bearer (``Authorization: Bearer <token>``), created in t
 
 Read tools only: the zones, one zone's TLS settings, one zone's certificate packs, the token
 check. The CTEM cryptographic inventory reads the same API through
-``services/ctem_crypto_sync.read_cloudflare`` (#3976).
+``crypto.py`` (#3976).
 """
 
 from __future__ import annotations
@@ -52,6 +52,7 @@ register_signal_sources(
         measures=False,
     ),
     order=50,
+    crypto_read=f"{__name__}.crypto",
 )
 
 

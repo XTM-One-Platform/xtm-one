@@ -44,7 +44,6 @@ SOURCE_ADAPTERS: dict[str, str] = {
     "services/ctem_code_findings.py": "one reader per code host",
     "services/ctem_code_findings_sync.py": "one pass per code host",
     "services/ctem_control_source_members.py": "reads Defender's members",
-    "services/ctem_crypto_sync.py": "reads each source's cryptography",
     "services/ctem_repository_scope_repair.py": "repairs the signals GitHub sent before #4205",
     "services/ctem_scanner_findings.py": "one reader per scanner",
     "services/ctem_signal_listeners.py": "one extractor per webhook source",

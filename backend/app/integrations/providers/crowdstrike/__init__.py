@@ -77,6 +77,7 @@ register_signal_sources(
     ),
     aliases=("falcon",),
     order=80,
+    crypto_read=f"{__name__}.crypto",
 )
 
 _PROVIDER = "CrowdStrike Falcon"
