@@ -237,8 +237,8 @@ async def test_people_are_added_then_removed_and_the_owner_is_never_stored(monke
     _sessions(monkeypatch)
     writes: list = []
 
-    async def _write(_db, target, body, *, partial):
-        writes.append(body)
+    async def _write(_db, target, body, *, partial, acting_user_id):
+        writes.append((body, acting_user_id))
         target.shared_user_ids = body.shared_user_ids
         target.shared_user_permissions = body.shared_user_permissions
 
@@ -259,7 +259,8 @@ async def test_people_are_added_then_removed_and_the_owner_is_never_stored(monke
     removed = await _call(tool, **{id_arg: str(entity.id)}, users=["bob@example.com"], binding_mode="remove")
     assert "Access removed: Bob <bob@example.com>" in removed, removed
     assert entity.shared_user_ids == [ada.id]
-    assert len(writes) == 2
+    # Each write names the person the tools act for: no grant above their own level.
+    assert len(writes) == 2 and all(caller for _body, caller in writes)
 
 
 @pytest.mark.parametrize(("tool", "id_arg", "_type"), TOOLS)
