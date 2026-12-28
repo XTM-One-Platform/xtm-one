@@ -3038,10 +3038,14 @@ _REMOVABLE = uuid.UUID("6c1e9a47-2d5b-4f83-a906-7e2b4d6f8a10")
         ("handover_agent_ids", "removed_handover_agent_ids"),
     ],
 )
-async def test_a_variant_s_removed_element_is_never_loaded_by_the_evaluated_turn(column, override):
+async def test_a_variant_s_removed_element_is_never_loaded_by_the_evaluated_turn(column, override, monkeypatch):
     """The turn never reads a removed knowledge base, MCP server, custom tool or handover
     peer: no query and no tool loader is handed its id. A chat turn handed the same
     mapping loads it, as the agent configures it."""
+    from app.core.config import settings
+
+    # Custom tools are off by default in XTM One mode (the turn then loads none): on here, whatever the mode.
+    monkeypatch.setattr(settings, "disable_custom_tools", False)
     removed = {override: [str(_REMOVABLE)]}
 
     def agent() -> SimpleNamespace:
