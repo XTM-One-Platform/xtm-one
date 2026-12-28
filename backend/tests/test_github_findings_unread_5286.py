@@ -13,6 +13,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github import GITHUB_API, code_host
+from app.integrations.providers.github.code_host import DEPENDABOT_PERMISSION
 from app.services import ctem_code_findings_sync as sync
 from app.services.inventory.connectors import code
 
@@ -64,7 +66,7 @@ def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 
 def _read(routes: dict[str, list[_Resp]]) -> tuple[code.CodeFindingsRead, _Client]:
-    api = code.GITHUB_API
+    api = GITHUB_API
     client = _Client({f"{api}/user/repos": [_Resp(200, [REPO])], **{f"{api}{k}": v for k, v in routes.items()}})
     return asyncio.run(code.read_code_findings("github", "t", api, client=client)), client
 
@@ -86,7 +88,7 @@ def test_a_dependabot_permission_gap_stays_unread_with_the_permission_named() ->
     read, _ = _read({DEPENDABOT: [refused]})
     # #6860: that list alone is unread, so its stored findings stay as they are, never closed.
     assert read.scopes == {"acme/api": {"4242:code_scanning"}}
-    assert read.unread["acme/api"] == f"dependabot: permission missing ({code.DEPENDABOT_PERMISSION})"
+    assert read.unread["acme/api"] == f"dependabot: permission missing ({DEPENDABOT_PERMISSION})"
 
 
 def test_a_429_is_waited_out_with_retry_after_then_read(_no_sleep: list[float]) -> None:
@@ -121,14 +123,14 @@ def test_a_rate_limit_still_on_after_the_waits_is_unread_never_no_finding(_no_sl
 
 
 def test_a_cut_list_is_unread(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(code, "MAX_DEPENDENCIES", 1)
+    monkeypatch.setattr(code_host, "MAX_DEPENDENCIES", 1)
     read, _ = _read({DEPENDABOT: [_Resp(200, [CVE_ALERT, {**CVE_ALERT, "number": 8}])]})
     assert read.scopes == {"acme/api": {"4242:code_scanning"}} and read.findings == {"acme/api": []}
     assert read.unread["acme/api"] == "dependabot: list cut"
 
 
 def test_the_run_error_names_each_reason_with_its_count_and_first_repositories() -> None:
-    gap = f"dependabot: permission missing ({code.DEPENDABOT_PERMISSION})"
+    gap = f"dependabot: permission missing ({DEPENDABOT_PERMISSION})"
     unread = {f"acme/r{i}": gap for i in range(5)} | {"acme/z": "code_scanning: rate limited"}
     error = sync.unread_error(unread)
     assert error.startswith("findings of 6 repository(ies) not readable by the integration: ")

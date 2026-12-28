@@ -16,6 +16,9 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.v1 import integration_github_webhooks as webhooks
+from app.integrations.providers.github import GITHUB_API
+from app.integrations.providers.github.code_findings import GITHUB_SECRETS, alert_scope, github_signal_fields
+from app.integrations.providers.github.code_host import GITHUB_ALERT_LISTS, SECRET_SCANNING_PERMISSION
 from app.services import ctem_code_findings as ccf
 from app.services import ctem_code_findings_sync as sync
 from app.services import ctem_signal_listeners as listeners
@@ -60,7 +63,7 @@ class _Client:
 
 def _read(**answers: Any) -> tuple[code.CodeFindingsRead, _Client]:
     client = _Client({key.replace("_", "-"): value for key, value in answers.items()})
-    return asyncio.run(code.read_code_findings("github", "t", code.GITHUB_API, client=client)), client
+    return asyncio.run(code.read_code_findings("github", "t", GITHUB_API, client=client)), client
 
 
 def _kinds(read: code.CodeFindingsRead) -> list[str]:
@@ -118,7 +121,7 @@ def test_an_unread_secret_list_never_stops_the_others_nor_the_reverse(failure: A
     assert read.scopes == {"acme/api": {"4242:dependabot", "4242:code_scanning"}}
     # Told on its own source, never as an error of the two others.
     assert set(read.secrets_unread) == {"acme/api"} and read.unread == {}
-    findings, _covers = ccf.of_spec(read, ccf.GITHUB_SECRETS)
+    findings, _covers = ccf.of_spec(read, GITHUB_SECRETS)
     assert findings == {}
 
     if failure != 404:  # a 404 on Dependabot says it is off
@@ -135,19 +138,19 @@ def test_why_the_secrets_were_not_read_is_a_code_the_screen_words(failure: int, 
 
 
 def test_each_kind_has_its_builder_and_an_unknown_one_is_refused() -> None:
-    kinds = {alerts.kind for alerts in code.GITHUB_ALERT_LISTS}
+    kinds = {alerts.kind for alerts in GITHUB_ALERT_LISTS}
     assert {kind for spec in ccf.specs_of("github") for kind in spec.lists} == kinds
     ids = set()
     for finding in _read()[0].findings["acme/api"]:
-        fields = ccf.github_signal_fields(finding)
+        fields = github_signal_fields(finding)
         assert fields is not None
-        assert code.alert_scope(fields["external_id"]) == f"4242:{finding['kind']}"
+        assert alert_scope(fields["external_id"]) == f"4242:{finding['kind']}"
         ids.add(fields["external_id"])
     assert ids == {"4242:7", "4242:code:3", "4242:secret:5"}
     with pytest.raises(ValueError, match="unknown GitHub alert kind"):
-        ccf.github_signal_fields({"kind": "other", "alert": CVE_ALERT, "repository": REPO})
+        github_signal_fields({"kind": "other", "alert": CVE_ALERT, "repository": REPO})
     # An advisory the organization published is on no list: no read closes it.
-    assert code.alert_scope("4242:GHSA-aaaa-bbbb-cccc") == ""
+    assert alert_scope("4242:GHSA-aaaa-bbbb-cccc") == ""
 
 
 async def test_the_reader_says_the_secret_gap_apart_from_its_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -176,7 +179,7 @@ async def test_the_reader_says_the_secret_gap_apart_from_its_error(monkeypatch: 
     await sync.sync_provider(db, "github", uuid.uuid4())  # type: ignore[arg-type]
     assert "secret_scanning" not in str(runs[-1].get("error") or "")
     assert runs[-1]["gaps"]["secret_scanning"] == [
-        {"reason": "permission", "count": 1, "names": ["acme/api"], "permission": code.SECRET_SCANNING_PERMISSION}
+        {"reason": "permission", "count": 1, "names": ["acme/api"], "permission": SECRET_SCANNING_PERMISSION}
     ]
 
 

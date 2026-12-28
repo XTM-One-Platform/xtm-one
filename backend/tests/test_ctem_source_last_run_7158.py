@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.integrations.providers.github.code_host import SECRET_SCANNING_PERMISSION
 from app.services import (
     ctem_code_findings,
     ctem_code_findings_sync,
@@ -24,13 +25,12 @@ from app.services import (
 from app.services import ctem_signal_sources as sources
 from app.services.builtin_tools.ctem_signals import signal_sources_report
 from app.services.ctem.sources import schedule
-from app.services.inventory.connectors import code
 
 ORG = uuid.uuid4()
 INTEGRATION = str(uuid.uuid4())
 STARTED = "2026-12-28T09:00:00+00:00"
 GAPS = {
-    "secret_scanning": ctem_code_findings_sync.gap_items({"acme/api": "permission"}, code.SECRET_SCANNING_PERMISSION)
+    "secret_scanning": ctem_code_findings_sync.gap_items({"acme/api": "permission"}, SECRET_SCANNING_PERMISSION)
 }
 
 
@@ -57,7 +57,7 @@ def test_an_unread_list_is_said_on_its_own_source_and_fails_its_path_alone() -> 
     source = _github(leak)["github:listener:secret_scanning"]
     (gap,) = source["read_gaps"]
     assert gap["integration_id"] == INTEGRATION and gap["count"] == 1
-    assert (gap["reason"], gap["permission"]) == ("permission", code.SECRET_SCANNING_PERMISSION)
+    assert (gap["reason"], gap["permission"]) == ("permission", SECRET_SCANNING_PERMISSION)
     assert source["last_run"]["read"] == 10 and leak["reader_failing"] is True
     # The two lists read whole keep a healthy read, and the page's status is not changed by a gap.
     flaw = paths["code_flaw"]

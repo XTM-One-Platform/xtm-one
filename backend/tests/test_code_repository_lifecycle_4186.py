@@ -17,6 +17,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github import GITHUB_API
+from app.integrations.providers.github.code_host import github_repo_row
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_inventory_staleness as staleness
 from app.services.inventory import platform_import as imp
@@ -69,7 +71,7 @@ class _Client:
 
 
 def _github_read(repos: list[dict[str, Any]], filters: dict[str, Any]) -> code.CodeRead:
-    api = code.GITHUB_API
+    api = GITHUB_API
     client = _Client({f"{api}/orgs/acme/repos": _Resp(200, repos)})
     return asyncio.run(
         code.read_repositories(
@@ -144,7 +146,7 @@ def _read_result(code_read: code.CodeRead) -> imp.ReadResult:
 @pytest.mark.parametrize("remove_gone", [True, False])
 def test_a_stored_active_record_whose_repository_is_now_archived_ends_inactive_and_tagged(remove_gone: bool) -> None:
     """Issue acceptance 1: include_archived off, the stored record learns the archive, never reported gone."""
-    stored = {("github", str(LIVE["id"])): _stored(code.github_repo_row(LIVE))}
+    stored = {("github", str(LIVE["id"])): _stored(github_repo_row(LIVE))}
     plan = _plan(_read_result(_github_read([ARCHIVED], {})), stored, remove_gone=remove_gone, sync_id="s1")
     assert plan.updated == [NAME] and plan.new == [] and plan.gone == [] and plan.remove_refs == []
     (written,) = plan.writes
@@ -159,14 +161,14 @@ def test_an_archived_repository_never_imported_is_not_added() -> None:
 def test_the_next_sync_of_an_archived_record_is_unchanged_no_flapping() -> None:
     # #4210: the stored row carries the observation of a run of the same day.
     seen = code.observation_date(NOW)
-    stored = {("github", str(LIVE["id"])): _stored(code.github_repo_row(ARCHIVED, observed_at=seen))}
+    stored = {("github", str(LIVE["id"])): _stored(github_repo_row(ARCHIVED, observed_at=seen))}
     plan = _plan(_read_result(_github_read([ARCHIVED], {})), stored, remove_gone=True, sync_id="s1")
     assert plan.writes == [] and plan.unchanged == [NAME]
 
 
 def test_a_deleted_repository_of_the_sync_is_removed_by_remove_gone() -> None:
     """Deleted or transferred: the 'asset removed' path, as before."""
-    stored = {("github", str(LIVE["id"])): _stored(code.github_repo_row(LIVE))}
+    stored = {("github", str(LIVE["id"])): _stored(github_repo_row(LIVE))}
     plan = _plan(_read_result(_github_read([], {})), stored, remove_gone=True, sync_id="s1")
     assert plan.remove_refs == [("github", str(LIVE["id"]))]
 
@@ -175,7 +177,7 @@ def test_the_profile_merge_updates_the_archived_record_too() -> None:
     from app.services.organization.profile import OrganizationProfile
 
     profile = OrganizationProfile(
-        assets_exposure=[AssetEntry.model_validate({**code.github_repo_row(LIVE), "sync_id": "s1"})]
+        assets_exposure=[AssetEntry.model_validate({**github_repo_row(LIVE), "sync_id": "s1"})]
     )
     plan = imp.plan_import(
         profile, "assets", "github", _read_result(_github_read([ARCHIVED], {})), remove_gone=True, sync_id="s1"

@@ -13,12 +13,12 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+from app.integrations.providers.github.code_host import github_manifest_index, github_sbom_software
 from app.services import ctem_case_versions as versions
 from app.services import ctem_version_match as match
 from app.services import ctem_version_missing as version_missing
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
-from app.services.inventory.connectors import code
 
 A = "services/api/poetry.lock"
 B = "services/worker/poetry.lock"
@@ -82,13 +82,13 @@ def _manifest(path: str, *deps: tuple[str, str]) -> dict[str, Any]:
 
 def test_a_package_at_two_versions_in_two_manifests_gives_two_rows_each_naming_its_own() -> None:
     """(a) at sync: each (package, version) row carries the manifest that pins it."""
-    index = code.github_manifest_index(
+    index = github_manifest_index(
         [
             _manifest(A, ("cryptography", "= 46.0.7"), ("requests", ">= 2.0")),
             _manifest(B, ("cryptography", "= 51.0.1")),
         ]
     )
-    software = code.github_sbom_software(
+    software = github_sbom_software(
         _sbom(("cryptography", "46.0.7"), ("cryptography", "51.0.1"), ("requests", "2.32.0")),
         repository="acme/mono",
         manifests=index,

@@ -35,7 +35,6 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,8 +58,6 @@ GITLAB = "gitlab"
 SOURCES: tuple[str, ...] = (GITHUB, GITLAB)
 LABELS: dict[str, str] = {GITHUB: "GitHub", GITLAB: "GitLab"}
 
-GITHUB_API = "https://api.github.com"
-GITHUB_HOST = "github.com"
 
 #: The read permissions each source needs, named in the error when the API refuses.
 REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
@@ -86,30 +83,6 @@ MAX_DEPENDENCIES = 10_000
 _RETRIES = 3
 _MAX_WAIT_S = 30.0
 
-#: GitLab package managers as PURL types (https://github.com/package-url/purl-spec).
-_PURL_TYPES: dict[str, str] = {
-    "npm": "npm",
-    "yarn": "npm",
-    "pnpm": "npm",
-    "bower": "bower",
-    "pip": "pypi",
-    "pipenv": "pypi",
-    "poetry": "pypi",
-    "setuptools": "pypi",
-    "uv": "pypi",
-    "conda": "conda",
-    "maven": "maven",
-    "gradle": "maven",
-    "sbt": "maven",
-    "bundler": "gem",
-    "composer": "composer",
-    "go": "golang",
-    "nuget": "nuget",
-    "conan": "conan",
-    "cargo": "cargo",
-    "swift": "swift",
-    "cocoapods": "cocoapods",
-}
 
 REASON_NOT_CONNECTED = "not_connected"
 REASON_NO_TOKEN = "no_token"  # noqa: S105 - a reason code, not a secret
@@ -173,90 +146,6 @@ def _activity_tag(value: Any) -> str:
     return f"last-activity:{day}" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else ""
 
 
-def github_repo_row(repo: dict[str, Any], *, host: str = GITHUB_HOST, observed_at: str = "") -> dict[str, Any]:
-    """A GitHub repository as an asset row (source ``github``, category ``source_code``).
-
-    ``last_seen`` is *observed_at*, the day of the sync run that read it (#4210), never
-    ``pushed_at``: a quiet repository is not an unseen one. The last push is the
-    ``last-activity:<day>`` tag.
-    """
-    archived = bool(repo.get("archived"))
-    visibility = _text(repo.get("visibility"), 20).lower() or ("private" if repo.get("private") else "public")
-    raw_owner = repo.get("owner")
-    owner: dict[str, Any] = raw_owner if isinstance(raw_owner, dict) else {}
-    tags = _tags(
-        visibility=visibility,
-        language=_text(repo.get("language"), 40),
-        topics=list(repo.get("topics") or []),
-        archived=archived,
-        fork=bool(repo.get("fork")),
-    )
-    login = _text(owner.get("login"), 100)
-    if login:
-        tags.insert(0, f"owner:{login.lower()}")
-    branch = _text(repo.get("default_branch"), 100)
-    if branch:
-        tags.append(f"default-branch:{branch}")
-    activity = _activity_tag(repo.get("pushed_at"))
-    if activity:
-        tags.append(activity)
-    return {
-        "name": _text(repo.get("full_name")) or _text(repo.get("name")) or _text(repo.get("id")),
-        "category": "source_code",
-        "subcategory": "code_repository",
-        "internet_facing": "yes" if visibility == "public" else "no",
-        "tags": tags[:50],
-        "source": GITHUB,
-        "external_id": _text(repo.get("id"), 40),
-        "cloud_resource_id": repository_key(host, repo.get("id")),
-        "url": _text(repo.get("html_url"), 500),
-        "last_seen": _text(observed_at, 40),
-        "status": "inactive" if archived else "active",
-    }
-
-
-def gitlab_project_row(project: dict[str, Any], *, host: str, observed_at: str = "") -> dict[str, Any]:
-    """A GitLab project as an asset row (source ``gitlab``, category ``source_code``).
-
-    ``last_seen`` is *observed_at* (#4210), never ``last_activity_at``, which is the
-    ``last-activity:<day>`` tag.
-    """
-    archived = bool(project.get("archived"))
-    visibility = _text(project.get("visibility"), 20).lower()
-    raw_namespace = project.get("namespace")
-    namespace: dict[str, Any] = raw_namespace if isinstance(raw_namespace, dict) else {}
-    tags = _tags(
-        visibility=visibility,
-        language="",
-        topics=list(project.get("topics") or project.get("tag_list") or []),
-        archived=archived,
-        fork=bool(project.get("forked_from_project")),
-    )
-    group = _text(namespace.get("full_path"), 200)
-    if group:
-        tags.insert(0, f"owner:{group.lower()}")
-    branch = _text(project.get("default_branch"), 100)
-    if branch:
-        tags.append(f"default-branch:{branch}")
-    activity = _activity_tag(project.get("last_activity_at"))
-    if activity:
-        tags.append(activity)
-    return {
-        "name": _text(project.get("path_with_namespace")) or _text(project.get("name")) or _text(project.get("id")),
-        "category": "source_code",
-        "subcategory": "code_repository",
-        # GitLab "internal" is every signed-in user of the instance: not the Internet.
-        "internet_facing": "yes" if visibility == "public" else "no",
-        "tags": tags[:50],
-        "source": GITLAB,
-        "external_id": _text(project.get("id"), 40),
-        "cloud_resource_id": repository_key(host, project.get("id")),
-        "url": _text(project.get("web_url"), 500),
-        "last_seen": _text(observed_at, 40),
-        "status": "inactive" if archived else "active",
-    }
-
-
 def keep_repository(row: dict[str, Any], raw: dict[str, Any], filters: dict[str, Any]) -> bool:
     """Whether the filters keep a repository: archived ones and forks are left out unless asked."""
     if raw.get("archived") and not _flag(filters, "include_archived"):
@@ -277,190 +166,6 @@ def archived_only(raw: dict[str, Any], filters: dict[str, Any]) -> bool:
         return False
     is_fork = bool(raw.get("fork") or raw.get("forked_from_project"))
     return not (is_fork and not _flag(filters, "include_forks"))
-
-
-def github_sbom_software(
-    document: Any, *, repository: str = "", manifests: dict[tuple[str, str], list[str]] | None = None
-) -> list[dict[str, Any]]:
-    """The packages of a GitHub dependency graph SBOM (SPDX) as software entries, the repository itself left out.
-
-    *manifests* (#4827, :func:`github_manifest_index`): the manifests or lockfiles that pin each
-    ``(package, version)``; an entry they name carries them as ``manifest_path`` (a list), so a
-    package declared at two versions in two manifests gives two rows, each naming its own.
-    """
-    from app.services import sbom_parser
-
-    doc = document.get("sbom") if isinstance(document, dict) and "sbom" in document else document
-    sbom = sbom_parser.parse(doc)
-    own = repository.strip().lower()
-    out: dict[tuple[str, str, str], dict[str, Any]] = {}
-    for component in sbom.components:
-        product = _text(component.product, 300)
-        if not product:
-            continue
-        purl = component.purl or ""
-        if own and (product.lower() == own or purl.lower().startswith(f"pkg:github/{own}@")):
-            continue  # the package GitHub writes for the repository itself
-        version = _text(component.version, 100) or "unknown"
-        entry = out.setdefault(
-            (product.lower(), version.lower(), purl.lower()),
-            {
-                "vendor": _text(component.vendor, 200),
-                "product": product,
-                "version": version,
-                "cpe": _text(component.cpe, 500),
-                "purl": _text(purl, 500),
-            },
-        )
-        paths = (manifests or {}).get((_package_key(product), version.lower()))
-        if paths:
-            entry["manifest_path"] = list(paths)
-    return list(out.values())[:MAX_DEPENDENCIES]
-
-
-def _package_key(name: str) -> str:
-    """A package name as the SBOM and the manifests both spell it (case and ``_`` / ``.`` folded)."""
-    return re.sub(r"[-_.]+", "-", name.strip().lower())
-
-
-#: A pinned requirement of a lockfile or manifest (``= 46.0.7``, ``== 46.0.7``), the version captured.
-_PINNED = re.compile(r"^\s*={1,3}\s*v?([0-9][^\s,;|]*)\s*$")
-
-
-def github_manifest_index(manifests: list[dict[str, Any]]) -> dict[tuple[str, str], list[str]]:
-    """``{(package, version): [manifest path]}`` from GitHub dependency graph manifests (pure, #4827).
-
-    Only a pinned requirement (a lockfile's ``= 46.0.7``) ties a version to a manifest: a range
-    (``>= 46``) names no version, so it never attributes one.
-    """
-    out: dict[tuple[str, str], list[str]] = {}
-    for manifest in manifests:
-        path = _text(manifest.get("filename"), 300)
-        deps = (manifest.get("dependencies") or {}).get("nodes") or []
-        for dep in deps:
-            if not isinstance(dep, dict):
-                continue
-            name = _text(dep.get("packageName"), 300)
-            pinned = _PINNED.match(_text(dep.get("requirements"), 200))
-            if not path or not name or not pinned:
-                continue
-            paths = out.setdefault((_package_key(name), pinned.group(1).lower()), [])
-            if path not in paths:
-                paths.append(path)
-    return out
-
-
-_MANIFESTS_QUERY = """
-query($owner: String!, $name: String!, $after: String) {
-  repository(owner: $owner, name: $name) {
-    dependencyGraphManifests(first: 10, after: $after, withDependencies: true) {
-      pageInfo { hasNextPage endCursor }
-      nodes { filename dependencies(first: 100) { nodes { packageName requirements } } }
-    }
-  }
-}
-"""
-
-#: The manifest pages read per repository (10 manifests each): a bound, never the whole graph of a monorepo.
-_MANIFEST_PAGES = 10
-
-
-async def _github_manifests(client: Any, api: str, headers: dict[str, str], name: str) -> list[dict[str, Any]]:
-    """The dependency graph manifests of one repository (GraphQL), best effort: ``[]`` when unreadable."""
-    owner, _, repo = name.partition("/")
-    if not owner or not repo:
-        return []
-    out: list[dict[str, Any]] = []
-    after: str | None = None
-    for _page in range(_MANIFEST_PAGES):
-        body = {"query": _MANIFESTS_QUERY, "variables": {"owner": owner, "name": repo, "after": after}}
-        try:
-            resp = await client.post(f"{api}/graphql", headers=headers, json=body)
-            data = resp.json() if resp.status_code < 400 else {}
-        except Exception:  # the manifests refine the SBOM rows, they never fail the read
-            return out
-        graph = (((data or {}).get("data") or {}).get("repository") or {}).get("dependencyGraphManifests") or {}
-        out.extend(n for n in graph.get("nodes") or [] if isinstance(n, dict))
-        page = graph.get("pageInfo") or {}
-        if not page.get("hasNextPage") or not page.get("endCursor"):
-            break
-        after = str(page["endCursor"])
-    return out
-
-
-def gitlab_purl(dependency: dict[str, Any]) -> str:
-    """A PURL for a GitLab dependency (empty when its package manager has no PURL type)."""
-    kind = _PURL_TYPES.get(_text(dependency.get("package_manager"), 40).lower())
-    name = _text(dependency.get("name"), 300)
-    if not kind or not name:
-        return ""
-    if kind == "maven" and ":" in name:
-        name = name.replace(":", "/", 1)
-    version = _text(dependency.get("version"), 100)
-    path = "/".join(quote(part, safe="@.-_") for part in name.split("/"))
-    return f"pkg:{kind}/{path}" + (f"@{quote(version, safe='.-_+')}" if version else "")
-
-
-def gitlab_dependency_software(dependencies: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """GitLab dependency list entries as software entries (``version`` ``unknown`` when GitLab gives none)."""
-    out: dict[tuple[str, str], dict[str, Any]] = {}
-    for dep in dependencies:
-        product = _text(dep.get("name"), 300)
-        if not product:
-            continue
-        version = _text(dep.get("version"), 100) or "unknown"
-        out.setdefault(
-            (product.lower(), version.lower()),
-            {"vendor": "", "product": product, "version": version, "cpe": "", "purl": gitlab_purl(dep)},
-        )
-        # #4827: the file that declares this version, each row naming its own.
-        path = _text(dep.get("dependency_file_path"), 300)
-        if path:
-            paths = out[(product.lower(), version.lower())].setdefault("manifest_path", [])
-            if path not in paths:
-                paths.append(path)
-    return list(out.values())[:MAX_DEPENDENCIES]
-
-
-def gitlab_dependency_findings(
-    dependencies: list[dict[str, Any]], *, project: dict[str, Any], host: str
-) -> list[dict[str, Any]]:
-    """The vulnerabilities GitLab lists on a project's dependencies, one finding each (#1331, slice 3).
-
-    The dependency list answers them when the token may read the project's
-    security dashboard; each one becomes a path 3 signal on the repository
-    asset (:mod:`app.services.ctem_code_findings`). Keyed ``<project id>:<vulnerability id>``.
-    """
-    project_id = _text(project.get("external_id"), 40)
-    if not project_id:
-        return []
-    out: dict[str, dict[str, Any]] = {}
-    for dep in dependencies:
-        package = _text(dep.get("name"), 300)
-        vulns = dep.get("vulnerabilities")
-        if not package or not isinstance(vulns, list):
-            continue
-        for vuln in vulns:
-            if not isinstance(vuln, dict) or vuln.get("id") in (None, ""):
-                continue
-            external_id = f"{project_id}:{_text(vuln.get('id'), 40)}"
-            out.setdefault(
-                external_id,
-                {
-                    "external_id": external_id,
-                    "package": package,
-                    "version": _text(dep.get("version"), 100) or "unknown",
-                    "purl": gitlab_purl(dep),
-                    "manifest_path": _text(dep.get("dependency_file_path"), 300),
-                    "name": _text(vuln.get("name"), 300),
-                    "severity": _text(vuln.get("severity"), 20).lower(),
-                    "url": _text(vuln.get("url"), 500),
-                    "repository": _text(project.get("name"), 300),
-                    "repository_id": project_id,
-                    "identity_key": repository_key(host, project_id),
-                },
-            )
-    return list(out.values())
 
 
 def next_link(link_header: str) -> str | None:
@@ -521,6 +226,7 @@ async def access_token(db: Any, user_id: str, source: str) -> tuple[str | None, 
 def token_api(source: str, token: str) -> tuple[str | None, str, str]:
     """``(token, api_base, reason)`` of a stored *source* credential (GitLab: ``base_url||secret`` or a bare secret)."""
     from app.integrations.http import parse_compound_token
+    from app.integrations.providers.github import GITHUB_API
     from app.integrations.providers.gitlab import gitlab_api_base
 
     if source == GITHUB:
@@ -532,12 +238,6 @@ def token_api(source: str, token: str) -> tuple[str | None, str, str]:
     if not secret.strip() or api is None:
         return None, "", no_token_message(source)
     return secret.strip(), api, ""
-
-
-def gitlab_host(api_base: str) -> str:
-    """The host of a GitLab ``/api/v4`` base (``gitlab.com`` by default), lower-cased."""
-    match = re.match(r"https?://([^/]+)", api_base or "")
-    return match.group(1).lower() if match else "gitlab.com"
 
 
 # ── Reading (I/O) ─────────────────────────────────────────────────────
@@ -688,224 +388,8 @@ _Listed = tuple[list[dict[str, Any]], bool, str]
 _Dependencies = tuple[list[dict[str, Any]], str, str]
 
 
-async def _list_github(client: Any, api: str, headers: dict[str, str], filters: dict[str, Any], limit: int) -> _Listed:
-    orgs = _names(filters, "organizations")
-    if not orgs:
-        return await _paged(
-            client, f"{api}/user/repos?per_page={_PAGE}&affiliation=owner,organization_member", headers, GITHUB, limit
-        )
-    repos: list[dict[str, Any]] = []
-    cut = False
-    for org in orgs:
-        page, org_cut, err = await _paged(
-            client, f"{api}/orgs/{quote(org, safe='')}/repos?per_page={_PAGE}&type=all", headers, GITHUB, limit
-        )
-        if err:
-            return repos, cut, err
-        repos.extend(page)
-        cut = cut or org_cut
-    return repos[:limit], cut or len(repos) > limit, ""
-
-
-async def _list_gitlab(client: Any, api: str, headers: dict[str, str], filters: dict[str, Any], limit: int) -> _Listed:
-    # #4186: archived projects are listed too, whatever include_archived says: keep_repository leaves
-    # them out of the rows, and a stored record of one still learns the archive (CodeRead.archived).
-    archived = ""
-    groups = _names(filters, "groups")
-    if not groups:
-        return await _paged(
-            client, f"{api}/projects?membership=true&per_page={_PAGE}&order_by=id{archived}", headers, GITLAB, limit
-        )
-    projects: list[dict[str, Any]] = []
-    cut = False
-    for group in groups:
-        page, group_cut, err = await _paged(
-            client,
-            f"{api}/groups/{quote(group, safe='')}/projects?include_subgroups=true&per_page={_PAGE}&order_by=id{archived}",
-            headers,
-            GITLAB,
-            limit,
-        )
-        if err:
-            return projects, cut, err
-        projects.extend(page)
-        cut = cut or group_cut
-    return projects[:limit], cut or len(projects) > limit, ""
-
-
-#: #6860: the kinds of GitHub alert, one per list the findings reader reads.
-DEPENDABOT, CODE_SCANNING, SECRET_SCANNING = "dependabot", "code_scanning", "secret_scanning"
-#: #6860: what is kept of a secret scanning alert: never the secret nor a comment, whatever the answer holds.
-SECRET_ALERT_FIELDS: tuple[str, ...] = (
-    "number",
-    "secret_type",
-    "secret_type_display_name",
-    "validity",
-    "publicly_leaked",
-    "html_url",
-)
-
-
-@dataclass(frozen=True)
-class AlertList:
-    """One open alert list of a repository (#5173, #6860): each is read, reported and closed on its own.
-
-    ``none``: the answers that mean "no such finding" (the list is read, empty). ``silent``: those that leave the
-    list unread with nothing to report. ``permission``: what to grant, named when it is missing. ``fields``: the
-    only fields kept of an alert, all of them when empty.
-    """
-
-    kind: str
-    path: str
-    query: str = ""
-    none: tuple[str, ...] = ()
-    silent: tuple[str, ...] = ()
-    permission: str = ""
-    fields: tuple[str, ...] = ()
-
-
-#: #5286: the GitHub permission the Dependabot alerts need, named when it is missing.
-DEPENDABOT_PERMISSION = "Dependabot alerts: read (security_events scope on a classic token)"
-#: #6860: the GitHub permission the secret scanning alerts need, named when it is missing.
-SECRET_SCANNING_PERMISSION = "Secret scanning alerts: read / security_events"  # noqa: S105
-#: #5173, #5219: the open alert lists the GitHub findings reader reads per repository.
-GITHUB_ALERT_LISTS: tuple[AlertList, ...] = (
-    # #5286: a 404, or the 403 of a repository whose Dependabot alerts are disabled, is no Dependabot finding.
-    AlertList(DEPENDABOT, "dependabot/alerts", none=("HTTP 404", FEATURE_OFF), permission=DEPENDABOT_PERMISSION),
-    # A 404 (no analysis) or no Advanced Security is no code scanning finding. #6860: any other 403 (a token
-    # without the scope) read nothing, so it closes nothing.
-    AlertList(CODE_SCANNING, "code-scanning/alerts", none=("HTTP 404", FEATURE_OFF), silent=("HTTP 403",)),
-    # #6860: a 404 may be the feature off or a token that cannot see it, so it is never "no secret".
-    AlertList(
-        SECRET_SCANNING,
-        "secret-scanning/alerts",
-        query="&hide_secret=true",
-        permission=SECRET_SCANNING_PERMISSION,
-        fields=SECRET_ALERT_FIELDS,
-    ),
-)
 #: Why a repository's open alerts were not read whole (#5173): counted on the run, never raised.
 ALERTS_ACCESS_GAP = "alerts_not_readable"
-
-
-def alerts_gap(alerts: AlertList, err: str) -> str:
-    """The reason a repository's *alerts* were not read, in words a person acts on (pure)."""
-    if RATE_LIMITED in err:
-        return f"{alerts.kind}: {RATE_LIMITED}"
-    if "HTTP 404" in err or FEATURE_OFF in err:
-        return f"{alerts.kind}: off on the repository, or not visible to the integration"
-    if alerts.permission and ("HTTP 401" in err or "HTTP 403" in err):
-        return f"{alerts.kind}: permission missing ({alerts.permission})"
-    return f"{alerts.kind}: {err}"[:200]
-
-
-def unread_reason(err: str) -> str:
-    """#6860: the code of why a list was not read, worded by the screen in the reader's language (pure)."""
-    if RATE_LIMITED in err:
-        return "rate_limited"
-    if "HTTP 404" in err or FEATURE_OFF in err:
-        return "not_visible"
-    return "permission" if "HTTP 401" in err or "HTTP 403" in err else "failed"
-
-
-def alert_scope(external_id: str) -> str:
-    """#6860: ``<repository id>:<kind>``, the list a GitHub alert id comes from; ``""`` for any other id (pure).
-
-    The ids are the listeners' (``dependabot_alert_id``, ``scanning_alert_id``); an advisory the organization
-    published (``<repository id>:GHSA-...``) is on no list, so no read speaks of it.
-    """
-    repository, _, rest = str(external_id or "").partition(":")
-    marker, _, number = rest.rpartition(":")
-    kind = {"": DEPENDABOT, "code": CODE_SCANNING, "secret": SECRET_SCANNING}.get(marker)
-    return f"{repository}:{kind}" if repository and kind and number.isdigit() else ""
-
-
-@dataclass
-class RepositoryAlerts:
-    """The open alerts of one GitHub repository (#6860): each as ``{kind, alert, repository}`` (the shape a webhook
-    delivery carries, so the listener's own builders map it), the lists read whole, and why the others were not:
-    in words (``gaps``) and as a code (``reasons``, :func:`unread_reason`)."""
-
-    alerts: list[dict[str, Any]] = field(default_factory=list)
-    read: set[str] = field(default_factory=set)
-    gaps: dict[str, str] = field(default_factory=dict)
-    reasons: dict[str, str] = field(default_factory=dict)
-
-
-async def _github_alerts(client: Any, api: str, headers: dict[str, str], row: dict[str, Any]) -> RepositoryAlerts:
-    """#5173: the open alerts of one GitHub repository, list by list (:data:`GITHUB_ALERT_LISTS`).
-
-    #6860: a list not read whole (a permission the integration lacks, a rate limit still on after the bounded
-    waits, a cut list) leaves its own stored findings as they are and never stops the other lists.
-    """
-    path = "/".join(quote(part, safe="") for part in row["name"].split("/", 1))
-    repository = {"id": row["external_id"], "full_name": row["name"]}
-    out = RepositoryAlerts()
-    for alerts in GITHUB_ALERT_LISTS:
-        url = f"{api}/repos/{path}/{alerts.path}?state=open&per_page={_PAGE}{alerts.query}"
-        try:
-            items, cut, err = await _paged(client, url, headers, GITHUB, MAX_DEPENDENCIES)
-        except Exception as exc:  # reported on this list alone, never guessed
-            logger.info("GitHub %s alerts of %s not read: %s", alerts.kind, row["external_id"], type(exc).__name__)
-            out.gaps[alerts.kind] = f"{alerts.kind}: {type(exc).__name__}"
-            out.reasons[alerts.kind] = "failed"
-            continue
-        if err and (RATE_LIMITED in err or not any(code in err for code in alerts.none)):
-            if RATE_LIMITED in err or not any(code in err for code in alerts.silent):
-                out.gaps[alerts.kind] = alerts_gap(alerts, err)
-                out.reasons[alerts.kind] = unread_reason(err)
-            continue
-        if cut:
-            out.gaps[alerts.kind] = f"{alerts.kind}: list cut"
-            out.reasons[alerts.kind] = "cut"
-            continue
-        out.read.add(alerts.kind)
-        if err:
-            continue
-        for item in items:
-            kept = {k: item[k] for k in alerts.fields if k in item} if alerts.fields else item
-            out.alerts.append({"kind": alerts.kind, "alert": kept, "repository": repository})
-    return out
-
-
-async def _github_dependencies(client: Any, api: str, headers: dict[str, str], row: dict[str, Any]) -> _Dependencies:
-    """``(software, unavailable_reason, error)`` of one GitHub repository.
-
-    #5219: no alert is read here: the open Dependabot and code scanning alerts are read by the findings reader
-    (:func:`read_code_findings`, scheduled by ``ctem_code_findings_sync``), whatever this sync imports.
-    """
-    from app.services import sbom_parser
-
-    path = "/".join(quote(part, safe="") for part in row["name"].split("/", 1))
-    resp = await _get(client, f"{api}/repos/{path}/dependency-graph/sbom", headers)
-    if resp.status_code == 404:
-        return [], SBOM_NOT_ENABLED, ""
-    if resp.status_code >= 400:
-        return [], "", f"HTTP {resp.status_code}"
-    try:
-        document = resp.json()
-    except ValueError as exc:
-        return [], "", str(exc)[:200]
-    # #4827: the manifests that pin each version, so every row names its own.
-    index = github_manifest_index(await _github_manifests(client, api, headers, row["name"]))
-    try:
-        return github_sbom_software(document, repository=row["name"], manifests=index), "", ""
-    except (sbom_parser.SbomError, ValueError) as exc:
-        return [], "", str(exc)[:200]
-
-
-async def _gitlab_dependencies(client: Any, api: str, headers: dict[str, str], row: dict[str, Any]) -> _Dependencies:
-    """``(software, unavailable_reason, error)`` of one GitLab project (dependency list: GitLab Ultimate).
-
-    #5219: the vulnerabilities the list carries are read by :func:`read_code_findings`, never here.
-    """
-    url = f"{api}/projects/{quote(row['external_id'], safe='')}/dependencies?per_page={_PAGE}"
-    deps, _cut, err = await _paged(client, url, headers, GITLAB, MAX_DEPENDENCIES)
-    if err and ("HTTP 403" in err or "HTTP 404" in err):
-        return [], SBOM_TIER, ""
-    if err:
-        return [], "", err
-    return gitlab_dependency_software(deps), "", ""
 
 
 async def read_repositories(
@@ -923,6 +407,8 @@ async def read_repositories(
     Every row read carries the run's :func:`observation_date` as ``last_seen`` (#4210).
     """
     from app.core.egress import egress_client
+    from app.integrations.providers.github import code_host as github
+    from app.integrations.providers.gitlab import code_host as gitlab
 
     result = CodeRead()
     headers = _headers(source, token)
@@ -931,18 +417,18 @@ async def read_repositories(
     try:
         if own:
             http = await http.__aenter__()
-        lister = _list_github if source == GITHUB else _list_gitlab
+        lister = github._list_github if source == GITHUB else gitlab._list_gitlab
         raw, cut, err = await lister(http, api, headers, filters, limit)
         if err:
             result.error = err
             return result
-        host = GITHUB_HOST if source == GITHUB else gitlab_host(api)
+        host = github.GITHUB_HOST if source == GITHUB else gitlab.gitlab_host(api)
         seen = observation_date(now)
         for repo in raw:
             row = (
-                github_repo_row(repo, host=host, observed_at=seen)
+                github.github_repo_row(repo, host=host, observed_at=seen)
                 if source == GITHUB
-                else gitlab_project_row(repo, host=host, observed_at=seen)
+                else gitlab.gitlab_project_row(repo, host=host, observed_at=seen)
             )
             if not row["external_id"]:
                 continue
@@ -958,7 +444,7 @@ async def read_repositories(
         result.total, result.truncated = len(result.rows), cut
         if _flag(filters, "skip_dependencies"):
             return result
-        reader = _github_dependencies if source == GITHUB else _gitlab_dependencies
+        reader = github._github_dependencies if source == GITHUB else gitlab._gitlab_dependencies
         sem = asyncio.Semaphore(_SBOM_CONCURRENCY)
 
         async def deps_of(row: dict[str, Any]) -> None:
@@ -1010,20 +496,6 @@ class CodeFindingsRead:
 MAX_FINDINGS_REPOSITORIES = 5000
 
 
-async def _gitlab_findings(
-    client: Any, api: str, headers: dict[str, str], row: dict[str, Any]
-) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]], str]:
-    """``(findings, software, gap)`` of one GitLab project; findings ``None`` when the list was not read whole."""
-    url = f"{api}/projects/{quote(row['external_id'], safe='')}/dependencies?per_page={_PAGE}"
-    deps, cut, err = await _paged(client, url, headers, GITLAB, MAX_DEPENDENCIES)
-    if err and ("HTTP 403" in err or "HTTP 404" in err):
-        return None, [], SBOM_TIER  # another tier: no dependency list, nothing read, nothing closed
-    if err or cut:
-        # A cut list is not the project's whole list: a vulnerability past the cut never reads as closed.
-        return None, [], (err or "list cut")[:200]
-    return gitlab_dependency_findings(deps, project=row, host=gitlab_host(api)), gitlab_dependency_software(deps), ""
-
-
 async def read_code_findings(
     source: str, token: str, api: str, *, limit: int = MAX_FINDINGS_REPOSITORIES, client: Any = None
 ) -> CodeFindingsRead:
@@ -1034,6 +506,9 @@ async def read_code_findings(
     raised on them); forks are read. A refused listing is the read's error, never an empty read.
     """
     from app.core.egress import egress_client
+    from app.integrations.providers.github import code_host as github
+    from app.integrations.providers.github.code_findings import SECRET_SCANNING
+    from app.integrations.providers.gitlab import code_host as gitlab
 
     result = CodeFindingsRead()
     headers = _headers(source, token)
@@ -1042,15 +517,19 @@ async def read_code_findings(
     try:
         if own:
             http = await http.__aenter__()
-        lister = _list_github if source == GITHUB else _list_gitlab
+        lister = github._list_github if source == GITHUB else gitlab._list_gitlab
         raw, _cut, err = await lister(http, api, headers, {}, limit)
         if err:
             result.error = err
             return result
-        host = GITHUB_HOST if source == GITHUB else gitlab_host(api)
+        host = github.GITHUB_HOST if source == GITHUB else gitlab.gitlab_host(api)
         rows = []
         for repo in raw:
-            row = github_repo_row(repo, host=host) if source == GITHUB else gitlab_project_row(repo, host=host)
+            row = (
+                github.github_repo_row(repo, host=host)
+                if source == GITHUB
+                else gitlab.gitlab_project_row(repo, host=host)
+            )
             if row["external_id"] and not repo.get("archived"):
                 rows.append(row)
         result.repositories = len(rows)
@@ -1059,7 +538,7 @@ async def read_code_findings(
         async def findings_of(row: dict[str, Any]) -> None:
             if source == GITHUB:
                 async with sem:
-                    found = await _github_alerts(http, api, headers, row)
+                    found = await github._github_alerts(http, api, headers, row)
                 if found.gaps.pop(SECRET_SCANNING, ""):
                     result.secrets_unread[row["name"]] = found.reasons[SECRET_SCANNING]
                 if found.gaps:
@@ -1069,7 +548,7 @@ async def read_code_findings(
                     result.scopes[row["name"]] = {f"{row['external_id']}:{kind}" for kind in found.read}
                 return
             async with sem:
-                findings, software, gap = await _gitlab_findings(http, api, headers, row)
+                findings, software, gap = await gitlab._gitlab_findings(http, api, headers, row)
             key = row["external_id"]
             if findings is None:
                 # #5286: named by the repository's path (never a GitLab project id), as the run's error shows it.

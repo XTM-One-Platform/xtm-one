@@ -10,6 +10,9 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.gti.surface import GtiAsmSurfaceReader
+from app.integrations.providers.shodan import surface as shodan_surface
+from app.integrations.providers.shodan.surface import ShodanSurfaceReader
 from app.services import ctem_attack_surface as surface
 from app.services.organization import profile as oc
 
@@ -298,8 +301,8 @@ async def test_the_shodan_reader_builds_one_observation_per_host(monkeypatch: py
     async def _get(self, path, action, params=None):
         return answers.get(path, {})
 
-    monkeypatch.setattr(surface.ShodanSurfaceReader, "_get", _get)
-    observed = await surface.ShodanSurfaceReader("k").observe(["corp.example"], ["203.0.113.0/24"])
+    monkeypatch.setattr(ShodanSurfaceReader, "_get", _get)
+    observed = await ShodanSurfaceReader("k").observe(["corp.example"], ["203.0.113.0/24"])
     by_host = {o.host: o for o in observed}
     assert by_host["shop.corp.example"].ip == "203.0.113.10"
     assert [p.key for p in by_host["shop.corp.example"].ports] == ["443/tcp"]
@@ -321,8 +324,8 @@ async def test_a_name_backed_only_by_mx_or_txt_records_is_not_dangling(monkeypat
     async def _get(self: Any, path: str, action: str, params: Any = None) -> Any:
         return answers.get(path, {})
 
-    monkeypatch.setattr(surface.ShodanSurfaceReader, "_get", _get)
-    observed = await surface.ShodanSurfaceReader("k").observe(["corp.example"], [])
+    monkeypatch.setattr(ShodanSurfaceReader, "_get", _get)
+    observed = await ShodanSurfaceReader("k").observe(["corp.example"], [])
     dangling = sorted(o.host for o in observed if o.resolves is False)
     assert dangling == ["old.corp.example"]
 
@@ -343,16 +346,16 @@ async def test_the_shodan_reader_pages_dns_and_search_up_to_the_bound(monkeypatc
         ]
         return {"total": 10_000, "matches": matches}
 
-    monkeypatch.setattr(surface.ShodanSurfaceReader, "_get", _get)
-    reader = surface.ShodanSurfaceReader("k")
+    monkeypatch.setattr(ShodanSurfaceReader, "_get", _get)
+    reader = ShodanSurfaceReader("k")
     observed = await reader.observe(["corp.example"], [])
     dns_pages = [p for path, p in calls if path.startswith("/dns/domain/")]
     search_pages = [p for path, p in calls if path == "/shodan/host/search"]
-    assert dns_pages == list(range(1, surface._SHODAN_DNS_PAGES + 1))
-    assert search_pages == list(range(1, surface._SHODAN_SEARCH_PAGES + 1))
+    assert dns_pages == list(range(1, shodan_surface._SHODAN_DNS_PAGES + 1))
+    assert search_pages == list(range(1, shodan_surface._SHODAN_SEARCH_PAGES + 1))
     assert all(c.truncated for c in reader.coverage)
     assert surface.read_statuses(reader.coverage) == {"shodan|corp.example": "truncated"}
-    assert {o.host for o in observed} >= {"d1.corp.example", f"d{surface._SHODAN_DNS_PAGES}.corp.example"}
+    assert {o.host for o in observed} >= {"d1.corp.example", f"d{shodan_surface._SHODAN_DNS_PAGES}.corp.example"}
     assert all(o.reads == ["shodan|corp.example"] for o in observed)
 
 
@@ -369,8 +372,8 @@ async def test_the_shodan_reader_stops_when_the_read_is_complete(monkeypatch: py
             }
         return {"total": 1, "matches": [{"ip_str": "203.0.113.5", "port": 443, "hostnames": ["www.corp.example"]}]}
 
-    monkeypatch.setattr(surface.ShodanSurfaceReader, "_get", _get)
-    reader = surface.ShodanSurfaceReader("k")
+    monkeypatch.setattr(ShodanSurfaceReader, "_get", _get)
+    reader = ShodanSurfaceReader("k")
     observed = await reader.observe(["corp.example"], [])
     assert len(calls) == 2
     assert surface.read_statuses(reader.coverage) == {"shodan|corp.example": "complete"}
@@ -403,7 +406,7 @@ def _shodan_http(monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[str]:
     calls: list[str] = []
 
     async def _safe_request(client: Any, method: str, url: str, provider: str, action: str, **kw: Any) -> Any:
-        path = url.removeprefix(surface._SHODAN_URL)
+        path = url.removeprefix(shodan_surface._SHODAN_URL)
         calls.append(path)
         status, body = answer(path, kw.get("params") or {})
         resp = _Resp(status, body)
@@ -445,7 +448,7 @@ async def test_a_domain_shodan_has_no_dns_data_for_is_an_empty_read(monkeypatch:
         return _two_domains(200)(path, params)
 
     _shodan_http(monkeypatch, _answer)
-    reader = surface.ShodanSurfaceReader("k")
+    reader = ShodanSurfaceReader("k")
     observed = await reader.observe(["empty.example", "corp.example"], [])
     assert [o.host for o in observed] == ["langfuse.corp.example"]
     statuses = surface.read_statuses(reader.coverage)
@@ -456,7 +459,7 @@ async def test_a_domain_shodan_has_no_dns_data_for_is_an_empty_read(monkeypatch:
 @pytest.mark.asyncio
 async def test_a_5xx_on_one_scope_leaves_only_that_scope_unread(monkeypatch: pytest.MonkeyPatch) -> None:
     _shodan_http(monkeypatch, _two_domains(503))
-    reader = surface.ShodanSurfaceReader("k")
+    reader = ShodanSurfaceReader("k")
     observed = await reader.observe(["empty.example", "corp.example"], ["198.51.100.0/24"])
     assert [o.host for o in observed] == ["langfuse.corp.example"]
     statuses = surface.read_statuses(reader.coverage)
@@ -476,10 +479,10 @@ async def test_a_refused_credential_or_every_query_failing_still_fails_the_read(
 ) -> None:
     _shodan_http(monkeypatch, lambda path, params: (401, {"error": "Invalid API key"}))
     with pytest.raises(surface.SurfaceCredentialError):
-        await surface.ShodanSurfaceReader("k").observe(["corp.example", "other.example"], [])
+        await ShodanSurfaceReader("k").observe(["corp.example", "other.example"], [])
     calls = _shodan_http(monkeypatch, lambda path, params: (503, None))
     with pytest.raises(surface.SurfaceReadError):
-        await surface.ShodanSurfaceReader("k").observe(["corp.example"], ["198.51.100.0/24"])
+        await ShodanSurfaceReader("k").observe(["corp.example"], ["198.51.100.0/24"])
     assert len(calls) == 3  # every scope was tried before the pass failed
 
 
@@ -538,8 +541,8 @@ async def test_the_gti_asm_reader_keeps_the_owned_names_of_in_scope_ip_entities(
             seen_projects.append(project)
         return answers.get(path, {})
 
-    monkeypatch.setattr(surface.GtiAsmSurfaceReader, "_get", _get)
-    observed = await surface.GtiAsmSurfaceReader("k").observe(["corp.example"], ["203.0.113.0/24"])
+    monkeypatch.setattr(GtiAsmSurfaceReader, "_get", _get)
+    observed = await GtiAsmSurfaceReader("k").observe(["corp.example"], ["203.0.113.0/24"])
     by_host = {o.host: o for o in observed}
     assert sorted(by_host) == ["203.0.113.20", "shop.corp.example"]
     assert by_host["shop.corp.example"].ip == "203.0.113.10"
@@ -566,8 +569,8 @@ async def test_the_gti_asm_reader_follows_the_page_token(monkeypatch: pytest.Mon
         tokens.append((params or {}).get("page_token", ""))
         return pages[len(tokens) - 1]
 
-    monkeypatch.setattr(surface.GtiAsmSurfaceReader, "_get", _get)
-    observed = await surface.GtiAsmSurfaceReader("k").observe(["corp.example"], [])
+    monkeypatch.setattr(GtiAsmSurfaceReader, "_get", _get)
+    observed = await GtiAsmSurfaceReader("k").observe(["corp.example"], [])
     assert tokens == ["", "p2"]
     assert sorted(o.host for o in observed) == ["api.corp.example", "shop.corp.example"]
 
@@ -794,8 +797,8 @@ def test_a_repaired_signal_carries_its_dates() -> None:
 
 
 def test_every_connected_provider_is_either_read_or_named_with_its_reason() -> None:
-    assert set(surface.READERS) == set(surface.SUPPORTED_PROVIDERS)
-    assert not set(surface.READERS) & set(surface.NOT_SUPPORTED)
+    assert set(surface._readers()) == set(surface.SUPPORTED_PROVIDERS)
+    assert not set(surface._readers()) & set(surface.NOT_SUPPORTED)
     assert all(reason for reason in surface.NOT_SUPPORTED.values())
 
 
@@ -1051,7 +1054,7 @@ async def test_a_pass_with_one_domain_404_commits_and_raises_the_new_hosts_of_th
     db = _Db()
     profile = _profile(owned_domains=["opencrq.example", "corp.example"], address_ranges=[])
     result = await surface.run_pass(
-        db, organization_id=uuid.uuid4(), profile=profile, reader=surface.ShodanSurfaceReader("k"), now=NOW
+        db, organization_id=uuid.uuid4(), profile=profile, reader=ShodanSurfaceReader("k"), now=NOW
     )
     assert result["statuses"] == {"shodan|opencrq.example": "empty", READ: "complete"}
     assert [(s.trigger_path, s.subject_ref) for s in recorded] == [("surface_drift", "langfuse.corp.example")]

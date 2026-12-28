@@ -14,12 +14,12 @@ from urllib.parse import quote
 
 from app.services.inventory.connectors.code import (
     _PAGE,
+    GITLAB,
     MAX_DEPENDENCIES,
     SBOM_TIER,
-    GITLAB,
+    _activity_tag,
     _Dependencies,
     _Listed,
-    _activity_tag,
     _names,
     _paged,
     _tags,

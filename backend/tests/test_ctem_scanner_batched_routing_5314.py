@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from app.core.config import settings
+from app.integrations.providers.gitlab.code_findings import GITLAB
 from app.services import (
     ctem_case_loop,
     ctem_code_findings,
@@ -117,6 +118,7 @@ async def test_a_large_read_routes_with_memory_bounded_by_the_batch(wired: dict[
         db,  # type: ignore[arg-type]
         findings,
         organization_id=ORG,
+        spec=GITLAB,
         batch_size=1000,
         on_batch=_on_batch,
     )
@@ -132,14 +134,25 @@ async def test_a_run_cut_mid_routing_keeps_its_committed_batches_and_closes_noth
     findings = {"77": [_finding("77", n) for n in range(2500)]}
     wired["fail_at"] = 1500
     db = _Db()
-    counts = await ctem_code_findings.record_findings(db, findings, organization_id=ORG, batch_size=1000)  # type: ignore[arg-type]
+    counts = await ctem_code_findings.record_findings(
+        db,  # type: ignore[arg-type]
+        findings,
+        organization_id=ORG,
+        spec=GITLAB,
+        batch_size=1000,
+    )
     assert db.commits == 1 and wired["used"] == [1000]  # the first batch's signals are kept
     assert wired["closed"] == [] and "MemoryError" in counts["error"]
 
 
 async def test_a_small_read_without_batches_behaves_as_before(wired: dict[str, Any]) -> None:
     db = _Db()
-    counts = await ctem_code_findings.record_findings(db, {"77": [_finding("77", 1)]}, organization_id=ORG)  # type: ignore[arg-type]
+    counts = await ctem_code_findings.record_findings(
+        db,  # type: ignore[arg-type]
+        {"77": [_finding("77", 1)]},
+        organization_id=ORG,
+        spec=GITLAB,
+    )
     assert counts == {"recorded": 1, "closed": 1}
     assert db.commits == 0 and db.expunged == 0  # the caller commits, one transaction as before
     assert len(wired["used"]) == 1  # one stamp of the routed findings, after the routing, as before

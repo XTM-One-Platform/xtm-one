@@ -15,6 +15,7 @@ import pytest
 
 from app.core.config import settings
 from app.integrations.providers.github import dependabot_close_guard as guard
+from app.integrations.providers.gitlab.code_findings import GITLAB
 from app.services import (
     ctem_case_audit,
     ctem_case_loop,
@@ -329,10 +330,12 @@ async def test_a_gitlab_finding_gone_but_still_pinned_is_not_closed(monkeypatch)
 
     finding = {"external_id": "77:9001", "package": "react", "repository": "acme/web", "repository_id": "77"}
     software = {"77": [{"product": "lodash", "version": "4.17.20"}]}
-    counts = await ctem_code_findings.record_findings(_Db(), {"77": [finding]}, organization_id=ORG, software=software)
+    counts = await ctem_code_findings.record_findings(
+        _Db(), {"77": [finding]}, organization_id=ORG, spec=GITLAB, software=software
+    )
     assert contradicted == ["77:42"] and closed == [] and counts["closed"] == 0
     # Without the dependency list (Defender, or a caller that passes none), the close is unchanged.
     closed.clear()
     contradicted.clear()
-    await ctem_code_findings.record_findings(_Db(), {"77": [finding]}, organization_id=ORG)
+    await ctem_code_findings.record_findings(_Db(), {"77": [finding]}, organization_id=ORG, spec=GITLAB)
     assert closed == ["77:42"] and contradicted == []

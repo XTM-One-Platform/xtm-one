@@ -45,14 +45,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.exposure_finding_holds import DeviceActivity
-from app.services.inventory.connectors.code import CODE_SCANNING, DEPENDABOT, SECRET_SCANNING, alert_scope
 
 logger = logging.getLogger(__name__)
-
-PROVIDER = "gitlab"
-TRIGGER_PATH = "code_flaw"
-LENS = "inside"
-SUBJECT_KIND = "code"
 
 
 @dataclass(frozen=True)
@@ -81,35 +75,6 @@ class FindingSpec:
     lists: tuple[str, ...] = ()
     #: #6860: the findings one commit of the routing holds; ``0``: one transaction.
     batch_size: int = 0
-
-
-def signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The signal of one GitLab dependency finding, ``None`` without its key (pure)."""
-    external_id = str(finding.get("external_id") or "").strip()
-    if not external_id:
-        return None
-    package = str(finding.get("package") or "").strip()
-    repository = str(finding.get("repository") or "").strip()
-    evidence: dict[str, Any] = {"event": "gitlab_dependency_vulnerability"}
-    facts = {
-        "affected_package": package,
-        "installed_version": str(finding.get("version") or ""),
-        "purl": str(finding.get("purl") or ""),
-        "manifest_path": str(finding.get("manifest_path") or ""),
-        "severity": str(finding.get("severity") or ""),
-        "summary": str(finding.get("name") or "")[:300],
-        "repository": repository,
-        "finding_url": str(finding.get("url") or ""),
-    }
-    evidence.update({k: v for k, v in facts.items() if v and v != "unknown"})
-    assets = [repository, str(finding.get("repository_id") or ""), str(finding.get("identity_key") or "")]
-    evidence["assets"] = list(dict.fromkeys(a for a in assets if a))
-    ref = package or repository or f"gitlab finding {external_id}"
-    return {"external_id": external_id, "ref": ref, "label": ref, "evidence": evidence}
-
-
-#: The GitLab dependency findings of a GitLab asset sync.
-GITLAB = FindingSpec(PROVIDER, TRIGGER_PATH, LENS, SUBJECT_KIND, signal_fields)
 
 
 def defender_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -164,56 +129,18 @@ DEFENDER_TVM = FindingSpec(
 )
 
 
-def github_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
-    """#5173: one open GitHub alert the asset sync read (``{kind, alert, repository}``), mapped by the webhook
-    listener's own builders, so a synced alert and a delivered one are the same finding (pure)."""
-    from app.services import ctem_signal_listeners as listeners
-
-    payload = {"action": "open", "alert": finding.get("alert") or {}, "repository": finding.get("repository") or {}}
-    kind = finding.get("kind")
-    if kind == CODE_SCANNING:
-        return listeners._code_scanning_signal(payload)
-    if kind == SECRET_SCANNING:
-        return listeners._secret_scanning_signal(payload)
-    if kind == DEPENDABOT:
-        row = next(r for r in listeners.LISTENERS if r.provider == "github" and r.trigger_path == TRIGGER_PATH)
-        return listeners._dependabot_signal(row, payload)
-    raise ValueError(f"unknown GitHub alert kind: {kind!r}")
-
-
-#: The open Dependabot and code scanning alerts of a GitHub asset sync (#5173): the layer only.
-GITHUB = FindingSpec(
-    "github",
-    TRIGGER_PATH,
-    LENS,
-    SUBJECT_KIND,
-    github_signal_fields,
-    source_kind="sync",
-    layer_only=True,
-    lists=(DEPENDABOT, CODE_SCANNING),
-)
-#: #6860: the open secret scanning alerts, recorded as their webhook deliveries are: the same source, path and lens,
-#: so its switch stops both, an alert older than the webhook opens its case and a delivered one no second.
-GITHUB_SECRETS = FindingSpec(
-    "github",
-    "credential_leak",
-    "world",
-    SUBJECT_KIND,
-    github_signal_fields,
-    source_kind="listener",
-    source_name=SECRET_SCANNING,
-    lists=(SECRET_SCANNING,),
-    batch_size=100,
-)
-
-
 def spec_of(source: str) -> FindingSpec:
     """The finding spec of a findings reader *source* (GitLab by default)."""
+    from app.integrations.providers.github.code_findings import GITHUB
+    from app.integrations.providers.gitlab.code_findings import GITLAB
+
     return {"defender": DEFENDER_TVM, "github": GITHUB}.get(source, GITLAB)
 
 
 def specs_of(source: str) -> tuple[FindingSpec, ...]:
     """#6860: every spec the read of *source* is recorded under, one record each."""
+    from app.integrations.providers.github.code_findings import GITHUB, GITHUB_SECRETS
+
     return (GITHUB, GITHUB_SECRETS) if source == "github" else (spec_of(source),)
 
 
@@ -223,6 +150,8 @@ def of_spec(read: Any, spec: FindingSpec) -> tuple[dict[str, list[dict[str, Any]
     A repository is there only when one of the spec's lists was read whole on it, and an id the predicate refuses is
     from a list that was not: it is never closed by this read. ``None``: the read is one list, it speaks of all.
     """
+    from app.integrations.providers.github.code_findings import alert_scope
+
     if not spec.lists:
         return read.findings, None
     findings: dict[str, list[dict[str, Any]]] = {}
@@ -498,7 +427,7 @@ async def record_findings(
     findings: Mapping[str, list[dict[str, Any]]],
     *,
     organization_id: uuid.UUID | None = None,
-    spec: FindingSpec = GITLAB,
+    spec: FindingSpec,
     software: Mapping[str, list[dict[str, Any]]] | None = None,
     integration_id: str | None = None,
     layer_committed: bool = False,

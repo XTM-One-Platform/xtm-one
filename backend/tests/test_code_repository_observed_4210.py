@@ -17,6 +17,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github.code_host import github_repo_row
+from app.integrations.providers.gitlab.code_host import gitlab_project_row
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_inventory_staleness as staleness
 from app.services.inventory import asset_identity as identity
@@ -55,8 +57,8 @@ GITLAB = {
 
 def _row(source: str, observed_at: str) -> dict[str, Any]:
     if source == "github":
-        return code.github_repo_row(GITHUB, observed_at=observed_at)
-    return code.gitlab_project_row(GITLAB, host="gitlab.acme.io", observed_at=observed_at)
+        return github_repo_row(GITHUB, observed_at=observed_at)
+    return gitlab_project_row(GITLAB, host="gitlab.acme.io", observed_at=observed_at)
 
 
 def _record(source: str, observed: datetime) -> Any:
