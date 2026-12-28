@@ -29,7 +29,7 @@ test("the toast region and each announcement are named in the user's language", 
   // Radix replaces `{hotkey}` with the key that focuses the region (F8).
   assert.match(
     TOAST,
-    /<SnackbarViewport\s+label=\{t_i18n\("Notifications \(\{hotkey\}\)", \{ hotkey: "\{hotkey\}" \}\)\}/,
+    /<SnackbarViewport\b[^>]*\blabel=\{t_i18n\("Notifications \(\{hotkey\}\)", \{ hotkey: "\{hotkey\}" \}\)\}/,
   );
 });
 
