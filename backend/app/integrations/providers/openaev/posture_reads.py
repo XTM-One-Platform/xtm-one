@@ -20,14 +20,14 @@ from app.integrations.providers.openaev._common import _search_body
 _SIM_SAMPLE = 100
 
 
-def _aev_finished_filter(since_iso: str | None = None) -> dict:
+def _aev_finished_filter(since_iso: str | None = None) -> dict[str, Any]:
     """FINISHED-simulation search filter, optionally windowed to a start-date floor.
 
     The date floor (``exercise_start_date >= since_iso``) mirrors the OpenAEV home
     dashboard's time filter for its expectation-result donuts, so the aggregated
     success rates match what the home shows.
     """
-    filters: list[dict] = [{"key": "exercise_status", "mode": "or", "operator": "eq", "values": ["FINISHED"]}]
+    filters: list[dict[str, Any]] = [{"key": "exercise_status", "mode": "or", "operator": "eq", "values": ["FINISHED"]}]
     if since_iso:
         filters.append(
             {
@@ -44,7 +44,7 @@ async def _aev_total(
     base_url: str,
     headers: dict[str, str],
     path: str,
-    body: dict | None = None,
+    body: dict[str, Any] | None = None,
     *,
     client: httpx.AsyncClient | None = None,
 ) -> int | None:
@@ -106,7 +106,9 @@ async def _aev_collectors_active(base_url: str, headers: dict[str, str], client:
     return active
 
 
-async def _aev_attack_coverage(base_url: str, headers: dict[str, str], client: httpx.AsyncClient) -> list[dict] | None:
+async def _aev_attack_coverage(
+    base_url: str, headers: dict[str, str], client: httpx.AsyncClient
+) -> list[dict[str, Any]] | None:
     """Global ATT&CK coverage matrix across the latest finished simulations.
 
     Uses the dedicated ``GET /api/attack_patterns/coverage`` endpoint (per-technique
@@ -211,7 +213,7 @@ async def _aev_domain_coverage(
         # ``domain`` is the grouped Domain id; map it to its display name. Tolerate
         # a build that returns the name directly by falling back to the raw value.
         raw = str(row.get("domain", ""))
-        name = id_to_name.get(raw, "") if resolved else raw
+        name = (id_to_name or {}).get(raw, "") if resolved else raw
         if name.casefold() in core:
             covered.add(name.casefold())
             contracts[name.casefold()] = contracts.get(name.casefold(), 0) + to_int(row.get("count"))
@@ -287,3 +289,31 @@ async def _aev_finished_exercises(
         return [], None
     payload = resp.json() or {}
     return (payload.get("content") or []), payload.get("totalElements")
+
+
+async def simulation_drift(
+    base_url: str, headers: dict[str, str], client: httpx.AsyncClient, exercise_id: str
+) -> tuple[Any, str | None]:
+    """Whether the stored expectations of a simulation still match its injector contracts."""
+    return await _common._api(
+        base_url,
+        headers,
+        "get",
+        f"/api/exercises/{exercise_id}/expectations-drift",
+        "expectations drift",
+        client=client,
+    )
+
+
+async def simulation_attack_results(
+    base_url: str, headers: dict[str, str], client: httpx.AsyncClient, exercise_id: str
+) -> tuple[Any, str | None]:
+    """The results of a simulation by attack pattern, for an OpenAEV without the global coverage matrix."""
+    return await _common._api(
+        base_url,
+        headers,
+        "get",
+        f"/api/exercises/{exercise_id}/injects/results-by-attack-patterns",
+        "att&ck results",
+        client=client,
+    )

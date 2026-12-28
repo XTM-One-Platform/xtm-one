@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.failures import FailureKind, failure
-from app.integrations.providers.openaev import inventory_reads
+from app.integrations.providers.openaev import inventory_reads, paths
 from app.services.inventory.connectors.reading import (
     FilterOptions,
     ReadResult,
@@ -83,7 +83,7 @@ async def _read_openaev(
         targets = await inventory_reads._openaev_search(
             base_url,
             headers,
-            "/api/ai_targets/search",
+            paths.AI_TARGETS_SEARCH,
             inventory_reads.openaev_filter_group(filters, asset_ids=asset_ids),
         )
         if targets.error:
@@ -103,7 +103,7 @@ async def _read_openaev(
             if tags
             else None
         )
-        read = await inventory_reads._openaev_search(base_url, headers, "/api/asset_groups/search", group, text)
+        read = await inventory_reads._openaev_search(base_url, headers, paths.ASSET_GROUPS_SEARCH, group, text)
         read.rows = [r for r in (inventory_reads.openaev_asset_group(g) for g in read.rows) if r]
         if read.error or not read.rows:
             return read
@@ -118,7 +118,7 @@ async def _read_openaev(
         return read
     if section == "software":
         read = await inventory_reads._openaev_search(
-            base_url, headers, "/api/security_platforms/search", inventory_reads.openaev_filter_group(filters)
+            base_url, headers, paths.SECURITY_PLATFORMS_SEARCH, inventory_reads.openaev_filter_group(filters)
         )
         seen: set[str] = set()
         rows: list[SoftwareEntry] = []
@@ -136,7 +136,6 @@ async def _read_openaev(
 
 
 async def _openaev_options(db: AsyncSession, user_id: str, section: str) -> FilterOptions:
-    from app.integrations.providers.openaev._common import _api
     from app.services.ctem_metrics_collector import _user_creds
 
     result = FilterOptions()
@@ -154,22 +153,15 @@ async def _openaev_options(db: AsyncSession, user_id: str, section: str) -> Filt
         result.unavailable = {k: "not_connected" for k in wanted}
         return result
     base_url, headers = creds
-    for key, path, id_key, name_key in (
-        ("tags", "/api/tags", "tag_id", "tag_name"),
-        ("asset_groups", "/api/asset_groups", "asset_group_id", "asset_group_name"),
-    ):
+    for key in inventory_reads.FILTER_LISTS:
         if key not in wanted:
             continue
-        resp, err = await _api(base_url, headers, "get", path, f"list {key}", retry_transient=True)
-        if err or resp is None:
-            logger.warning("Organization import: OpenAEV %s unreadable: %s", key, err or "no answer")
+        values, err = await inventory_reads.read_filter_values(base_url, headers, key)
+        if err:
+            logger.warning("Organization import: OpenAEV %s unreadable: %s", key, err)
             result.unavailable[key] = "unreadable"
             continue
-        items = resp.json()
-        items = items.get("content") if isinstance(items, dict) else items
-        result.options[key] = [
-            option(i[id_key], i.get(name_key)) for i in (items or []) if isinstance(i, dict) and i.get(id_key)
-        ][:1000]
+        result.options[key] = values
     return result
 
 

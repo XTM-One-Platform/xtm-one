@@ -1050,7 +1050,7 @@ async def scenario_errors(db: AsyncSession, user_id: object, scenario_id: object
     if not user_id or not scenario_id:
         _unread(scenario_id, NO_READER if not user_id else "no scenario id")
         return None
-    from app.integrations.providers.openaev._common import _api
+    from app.integrations.providers.openaev import scenario_reads
     from app.services.ctem_metrics_collector import _user_creds
 
     try:
@@ -1061,9 +1061,7 @@ async def scenario_errors(db: AsyncSession, user_id: object, scenario_id: object
             return None
         base_url, headers = cred
         await _scope_like_the_tools(db, str(user_id), base_url, headers)
-        resp, err = await _api(
-            base_url, headers, "get", f"/api/scenarios/{scenario_id}/healthchecks", "scenario healthchecks"
-        )
+        resp, err = await scenario_reads.scenario_healthchecks(base_url, headers, scenario_id, "scenario healthchecks")
         if err or resp is None:
             _unread(scenario_id, f"HTTP error: {err or 'no response'}")
             return None
@@ -1081,7 +1079,7 @@ async def scenario_injects(db: AsyncSession, user_id: object, scenario_id: objec
     """The injects of OpenAEV scenario *scenario_id*, read as *user_id*; ``None`` when not read (#6665). Never raises."""
     if not user_id or not scenario_id:
         return None
-    from app.integrations.providers.openaev._common import _api
+    from app.integrations.providers.openaev import scenario_reads
     from app.services.ctem_metrics_collector import _user_creds
 
     try:
@@ -1090,7 +1088,7 @@ async def scenario_injects(db: AsyncSession, user_id: object, scenario_id: objec
             return None
         base_url, headers = cred
         await _scope_like_the_tools(db, str(user_id), base_url, headers)
-        resp, err = await _api(base_url, headers, "get", f"/api/scenarios/{scenario_id}/injects", "injects coverage")
+        resp, err = await scenario_reads.scenario_injects(base_url, headers, scenario_id, "injects coverage")
         if err or resp is None or not resp.content:
             return None
         data = resp.json()

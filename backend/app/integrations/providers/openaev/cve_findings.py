@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.integrations.providers.openaev import _common
 from app.integrations.providers.openaev._common import _search_body, parse_finding
 
 _AEV_CVE_FINDINGS_FILTER = {
@@ -22,33 +23,54 @@ _AEV_FINDING_UPDATED_AT = "finding_updated_at"
 #: Only the findings still open at source join a case (``finding_status`` is ``@Queryable``).
 _AEV_OPEN_FINDING = {"key": "finding_status", "mode": "or", "operator": "eq", "values": ["OPEN"]}
 
-_AEV_CVE_FILTER = {
-    "mode": "and",
-    "filters": [{"key": "finding_type", "mode": "or", "operator": "eq", "values": ["cve"]}],
-}
-
 #: The CVE findings still open at source (OpenAEV #9233: ``finding_status`` is filterable).
 _AEV_OPEN_CVE_FILTER = {
     "mode": "and",
     "filters": [
-        *_AEV_CVE_FILTER["filters"],
-        {"key": "finding_status", "mode": "or", "operator": "eq", "values": ["OPEN"]},
+        *_AEV_CVE_FINDINGS_FILTER["filters"],
+        _AEV_OPEN_FINDING,
     ],
 }
 
 SEARCH_PATH = "/api/findings/search"
 
 
-def search_body(cve: str) -> dict[str, Any]:
-    """The search of every CVE finding of value *cve* (pure)."""
-    group = {
+async def search(
+    base_url: str, headers: dict[str, str], body: dict[str, Any], **options: Any
+) -> tuple[Any, str | None]:
+    """One page of the findings *body* asks for; *options* (``client``, ``retry_transient``) are the caller's."""
+    return await _common._api(base_url, headers, "post", SEARCH_PATH, "search CVE findings", json=body, **options)
+
+
+async def finding(
+    base_url: str, headers: dict[str, str], finding_id: str, *, client: Any = None
+) -> tuple[Any, str | None]:
+    """One finding by id, its re-test status included."""
+    return await _common._api(
+        base_url,
+        headers,
+        "get",
+        f"/api/findings/{finding_id}",
+        "get finding",
+        client=client,
+        retry_transient=True,
+    )
+
+
+def value_filter(cve: str) -> dict[str, Any]:
+    """The filter of every CVE finding of value *cve*, whatever its status (pure)."""
+    return {
         "mode": "and",
         "filters": [
-            {"key": "finding_type", "mode": "or", "operator": "eq", "values": ["cve"]},
+            *_AEV_CVE_FINDINGS_FILTER["filters"],
             {"key": "finding_value", "mode": "or", "operator": "eq", "values": [cve]},
         ],
     }
-    return _search_body(page=0, size=100, filter_group=group)
+
+
+def search_body(cve: str) -> dict[str, Any]:
+    """The search of every CVE finding of value *cve* (pure)."""
+    return _search_body(page=0, size=100, filter_group=value_filter(cve))
 
 
 def matching_id(rows: Any, cve: str, asset_name: str) -> str | None:

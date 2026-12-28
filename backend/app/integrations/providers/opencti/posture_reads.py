@@ -10,6 +10,7 @@ blocks the others. What a posture asks and how it scores the answers is
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import httpx
 
@@ -256,7 +257,7 @@ async def _octi_multi_counts(
     client: httpx.AsyncClient,
     base_url: str,
     headers: dict[str, str],
-    specs: list[tuple[str, list[str], dict | None]],
+    specs: list[tuple[str, list[str], dict[str, Any] | None]],
     user_id: str,
 ) -> dict[str, int]:
     """Run one multi-number call for *specs* and return ``{key: total}``."""
@@ -468,9 +469,9 @@ async def _octi_threat_tcodes(
     return sorted(tcodes)
 
 
-def _dist_rows(rows: list | None) -> list[dict]:
+def _dist_rows(rows: list[Any] | None) -> list[dict[str, Any]]:
     """``[{name, value}]`` of a distribution, named by its entity, empty names dropped."""
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     for row in rows or []:
         name = ((row or {}).get("entity") or {}).get("name")
         value = to_int((row or {}).get("value"))
@@ -481,7 +482,7 @@ def _dist_rows(rows: list | None) -> list[dict]:
 
 async def _octi_discovery_tops(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
-) -> dict[str, list[dict]]:
+) -> dict[str, list[dict[str, Any]]]:
     """Top threats by technique count, and the sectors and countries they target.
 
     Each list is a top-N (never a total); an unreadable answer is an empty dict, so
@@ -510,7 +511,7 @@ async def _octi_playbooks(client: httpx.AsyncClient, base_url: str, headers: dic
 
 async def _octi_detection_coverage(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
-) -> tuple[dict, bool]:
+) -> tuple[dict[str, Any], bool]:
     """ATT&CK detection coverage distribution, degrading gracefully across builds.
 
     Returns ``(cov_data, detects_available)``. Preferred query: non-revoked
@@ -541,7 +542,15 @@ async def _octi_detection_coverage(
     return cov_data or {}, detects_available
 
 
-async def _octi_top_vulns(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> dict:
+async def _octi_top_vulns(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> dict[str, Any]:
     """Top vulnerabilities by CVSS (display payload), ``{}`` when unavailable."""
     data, _ = await _common._graphql(client, base_url, headers, _OCTI_TOP_VULNS)
     return data or {}
+
+
+async def _octi_threat_tcodes_capped(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> list[str]:
+    """The T-codes of the capped (100 at most) threat technique distribution, ``[]`` when unread."""
+    data, _ = await _common._graphql(client, base_url, headers, _OCTI_THREAT_TECH)
+    return sorted(
+        {code for r in (data or {}).get("threatTech") or [] if (code := (r.get("entity") or {}).get("x_mitre_id"))}
+    )

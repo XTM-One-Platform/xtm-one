@@ -219,7 +219,7 @@ async def control_measurability(user_id: str, inject_id: str) -> tuple[set[str],
         from urllib.parse import quote
 
         from app.core.database import async_session
-        from app.integrations.providers.openaev._common import _api
+        from app.integrations.providers.openaev import scenario_reads
         from app.integrations.providers.openaev.expectation_coverage import read_registered_types, split_measurable
         from app.services.ctem_metrics_collector import _user_creds
         from app.services.ctem_validation_healthcheck import _scope_like_the_tools
@@ -230,8 +230,9 @@ async def control_measurability(user_id: str, inject_id: str) -> tuple[set[str],
                 return set(), set()
             base_url, headers = cred
             await _scope_like_the_tools(db, str(user_id), base_url, headers)
-        path = f"/api/injects/{quote(inject_id, safe='')}"
-        resp, err = await _api(base_url, headers, "get", path, "read a gap's expectations")
+        resp, err = await scenario_reads.inject(
+            base_url, headers, quote(inject_id, safe=""), "read a gap's expectations"
+        )
         row = resp.json() if not err and resp is not None and resp.content else None
         if not split_measurable(row, ())[1]:
             return set(), set()  # no expectation names a platform type: nothing to tell apart

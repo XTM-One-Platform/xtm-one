@@ -15,10 +15,14 @@ No DB / network: ``_user_creds`` and the per-provider collectors are monkeypatch
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 from app.integrations.providers.openaev import _common as openaev_common
 from app.integrations.providers.openaev import posture_reads as aev_posture
 from app.services import ctem_metrics_collector as collector
+
+#: Every request is replaced: no client is opened.
+NO_CLIENT: Any = None
 
 
 async def test_gather_bounded_caps_concurrency_and_preserves_order():
@@ -127,7 +131,7 @@ async def test_aev_domain_coverage_resolves_domain_ids_to_names(monkeypatch):
 
     monkeypatch.setattr(openaev_common, "_api", fake_api)
 
-    covered, total, _breakdown = await aev_posture._aev_domain_coverage("http://fake", {}, None)
+    covered, total, _breakdown = await aev_posture._aev_domain_coverage("http://fake", {}, NO_CLIENT)
     assert total == 7
     # Endpoint + Network have content; Cloud is 0 and Tabletop is non-core.
     assert covered == 2
@@ -147,7 +151,7 @@ async def test_aev_domain_coverage_unknown_when_ids_unresolvable(monkeypatch):
 
     monkeypatch.setattr(openaev_common, "_api", fake_api)
 
-    covered, total, _breakdown = await aev_posture._aev_domain_coverage("http://fake", {}, None)
+    covered, total, _breakdown = await aev_posture._aev_domain_coverage("http://fake", {}, NO_CLIENT)
     assert total == 7
     assert covered is None
 
@@ -170,7 +174,7 @@ async def test_aev_domain_coverage_tolerates_name_keyed_rows(monkeypatch):
 
     monkeypatch.setattr(openaev_common, "_api", fake_api)
 
-    covered, total, _breakdown = await aev_posture._aev_domain_coverage("http://fake", {}, None)
+    covered, total, _breakdown = await aev_posture._aev_domain_coverage("http://fake", {}, NO_CLIENT)
     assert total == 7
     assert covered == 2
 
@@ -192,7 +196,7 @@ async def test_finished_exercises_windowed_falls_back_on_filter_error(monkeypatc
     monkeypatch.setattr(openaev_common, "_api", fake_api)
 
     sims, total = await aev_posture._aev_finished_exercises(
-        "http://fake", {}, None, since_iso="2026-03-01T00:00:00.000Z"
+        "http://fake", {}, NO_CLIENT, since_iso="2026-03-01T00:00:00.000Z"
     )
     assert seen_date_filter == [True, False]  # windowed first, then unwindowed retry
     assert total == 1
@@ -212,7 +216,7 @@ async def test_finished_exercises_windowed_empty_is_kept(monkeypatch):
     monkeypatch.setattr(openaev_common, "_api", fake_api)
 
     sims, total = await aev_posture._aev_finished_exercises(
-        "http://fake", {}, None, since_iso="2026-03-01T00:00:00.000Z"
+        "http://fake", {}, NO_CLIENT, since_iso="2026-03-01T00:00:00.000Z"
     )
     assert calls == [True]  # windowed only - no fallback retry
     assert sims == []

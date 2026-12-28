@@ -244,7 +244,15 @@ def test_every_collector_query_is_checked_against_the_table():
     """A new collector query on a gated root field cannot slip past the gate:
     every document the collector defines resolves to a requirement the table
     knows (or none), and the gated ones are the ones expected."""
-    source = (BACKEND / "app" / "services" / "ctem_metrics_collector.py").read_text(encoding="utf-8")
+    package = BACKEND / "app" / "integrations" / "providers" / "opencti"
+    source = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in (
+            BACKEND / "app" / "services" / "ctem_metrics_collector.py",
+            package / "posture_reads.py",
+            package / "stack_reads.py",
+        )
+    )
     documents = re.findall(r'^(_OCTI_[A-Z_]+) = """(.*?)"""', source, re.S | re.M)
     assert documents
     gated = {

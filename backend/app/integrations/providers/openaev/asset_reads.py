@@ -32,3 +32,35 @@ async def assets_of_host(reader: Reader, integration_id: str, host: str) -> list
             or wanted in [str(ip).lower() for ip in a.get("asset_ips") or []]
         )
     ]
+
+
+async def asset_injects(reader: Reader, integration_id: str, asset_ref: str, *, size: int) -> Any:
+    """The first *size* injects played on an asset; *asset_ref* is its id as the path takes it."""
+    return await reader(
+        integration_id, "post", f"/api/assets/{asset_ref}/injects/search", _search_body(page=0, size=size)
+    )
+
+
+async def pages(
+    reader: Reader,
+    integration_id: str,
+    path: str,
+    filters: dict[str, Any] | None = None,
+    *,
+    size: int,
+    most: int,
+    gone: Any,
+) -> Any:
+    """The rows of an OpenAEV search, *most* pages at most; *gone* (the reader's not found answer) or ``None`` unread."""
+    rows: list[dict[str, Any]] = []
+    for page in range(most):
+        body = await reader(integration_id, "post", path, _search_body(page=page, size=size, filter_group=filters))
+        if body is gone:
+            return gone
+        if not isinstance(body, dict):
+            return None
+        content = body.get("content")
+        rows += [r for r in content if isinstance(r, dict)] if isinstance(content, list) else []
+        if body.get("last") is not False:
+            break
+    return rows

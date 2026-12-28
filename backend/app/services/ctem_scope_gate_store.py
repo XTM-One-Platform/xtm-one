@@ -836,22 +836,16 @@ SCENARIOS_TIMED_OUT = "OpenCRQ not read: the read timed out"
 
 async def _scenario_index(base_url: str, headers: dict[str, str]) -> gate.ScenarioIndex:
     """The OpenCRQ calls of :func:`read_scenarios`, once its connection is resolved; never raises."""
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+    from app.integrations.providers.opencrq import risk_scenarios
+    from app.integrations.providers.opencrq._common import _resolve_tenant
 
     try:
         tenant, err = await _resolve_tenant(base_url, headers, "")
         if err:
-            return gate.ScenarioIndex(note=f"OpenCRQ not read: {err}", unanswered=_opencrq_unanswered(err))
-        scenarios, err = await _trpc(
-            base_url,
-            headers,
-            "riskScenarios.getRiskScenariosOverview",
-            "list risk scenarios",
-            input={},
-            tenant_id=tenant or "",
-        )
+            return gate.ScenarioIndex(note=f"OpenCRQ not read: {err}", unanswered=risk_scenarios.unanswered(err))
+        scenarios, err = await risk_scenarios.overview(base_url, headers, tenant or "")
         if err:
-            return gate.ScenarioIndex(note=f"OpenCRQ not read: {err}", unanswered=_opencrq_unanswered(err))
+            return gate.ScenarioIndex(note=f"OpenCRQ not read: {err}", unanswered=risk_scenarios.unanswered(err))
         index = gate.ScenarioIndex(connected=True, note="")
         refs = [
             gate.RiskScenarioRef(
@@ -864,19 +858,8 @@ async def _scenario_index(base_url: str, headers: dict[str, str]) -> gate.Scenar
 
         async def _assets(ref: gate.RiskScenarioRef) -> tuple[Any, Any]:
             async with at_once:
-                return await _trpc(
-                    base_url,
-                    headers,
-                    "riskScenarios.listDerivedSupportingAssets",
-                    "list derived supporting assets",
-                    input={
-                        "riskScenarioId": ref.id,
-                        "page": 1,
-                        "limit": SCENARIO_ASSETS_PAGE,
-                        "sortBy": "impact",
-                        "sortDesc": True,
-                    },
-                    tenant_id=tenant or "",
+                return await risk_scenarios.derived_supporting_assets(
+                    base_url, headers, tenant or "", ref.id, limit=SCENARIO_ASSETS_PAGE
                 )
 
         # #6628: a few scenarios at a time, then indexed in OpenCRQ's order.
@@ -884,7 +867,7 @@ async def _scenario_index(base_url: str, headers: dict[str, str]) -> gate.Scenar
         unread = 0
         for ref, (derived, err) in zip(refs, answers, strict=True):
             if err:
-                unread += _opencrq_unanswered(err)
+                unread += risk_scenarios.unanswered(err)
                 continue
             for item in (derived or {}).get("items") or []:
                 if item.get("outOfScope"):
@@ -904,19 +887,6 @@ async def _scenario_index(base_url: str, headers: dict[str, str]) -> gate.Scenar
     except Exception as exc:  # the gate never fails on OpenCRQ
         logger.warning("CTEM scope gate: OpenCRQ risk scenarios not read: %s", exc)
         return gate.ScenarioIndex(note="OpenCRQ not read: the read failed", unanswered=True)
-
-
-def _opencrq_unanswered(error: str) -> bool:
-    """#6628: whether *error*, an OpenCRQ call's, says it did not answer (pure).
-
-    No response, an unreadable one, a time-out, a throttle or a server error. A refusal (another 4xx, no tenant or
-    several for this account) is an answer: the gate decides without the scenarios, as it does with no connection.
-    """
-    from app.integrations.providers.opencrq._common import TrpcError
-
-    if isinstance(error, TrpcError):
-        return error.status is None or not 400 <= error.status < 500 or error.status in (408, 429)
-    return "returned no response" in error or "non-JSON" in error
 
 
 async def _profile(db: AsyncSession, organization_id: uuid.UUID) -> Any:
@@ -2015,7 +1985,8 @@ async def read_opencrq_scores(
             timings[name] = timings.get(name, 0.0) + max(0.0, time.monotonic() - since)
 
     try:
-        from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+        from app.integrations.providers.opencrq import risk_scenarios
+        from app.integrations.providers.opencrq._common import _resolve_tenant
         from app.services.ctem_cve_software import MAX_CVES, read_timeout
         from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
@@ -2043,9 +2014,7 @@ async def read_opencrq_scores(
         missing = [cve for cve in wanted if cve not in answered]
 
         async def one(cve: str, tenant: str) -> dict[str, Any] | None:
-            found, error = await _trpc(
-                base_url, headers, "cve.getInfo", "get CVE", input={"cveId": cve}, tenant_id=tenant
-            )
+            found, error = await risk_scenarios.cve_info(base_url, headers, tenant, cve)
             return found if not error and isinstance(found, dict) else None
 
         async def tenant_of() -> tuple[str | None, str | None]:

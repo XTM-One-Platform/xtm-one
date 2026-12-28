@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.integrations.providers.opencrq import _common
 from app.services.organization.profile import PrimaryAsset
 
 #: OpenCRQ criticality, lowest first; a threshold keeps it and everything above.
@@ -63,3 +64,14 @@ OPENCRQ_PRIMARY_ASSET_TARGETS: dict[str, tuple[str, str]] = {
         "list business value categories",
     ),
 }
+
+
+async def read_tenants(base_url: str, headers: Any) -> tuple[Any, str | None]:
+    """The tenants this account reads."""
+    return await _common._trpc(base_url, headers, "tenants.getTenants", "list tenants")
+
+
+async def read_targets(base_url: str, headers: Any, tenant_id: str, key: str) -> tuple[Any, str | None]:
+    """The list a push writes into, by the filter *key* of :data:`OPENCRQ_PRIMARY_ASSET_TARGETS`."""
+    procedure, action = OPENCRQ_PRIMARY_ASSET_TARGETS[key]
+    return await _common._trpc(base_url, headers, procedure, action, tenant_id=tenant_id)

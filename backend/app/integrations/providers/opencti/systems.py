@@ -232,3 +232,53 @@ query XtmOrganizationImportVocabulary($category: VocabularyCategory!) {
 
 def _edges(data: dict[str, Any], key: str) -> list[dict[str, Any]]:
     return [(e or {}).get("node") or {} for e in (((data or {}).get(key) or {}).get("edges") or [])]
+
+
+async def read_systems(
+    client: Any, base_url: str, headers: dict[str, Any], filters: dict[str, Any], *, taxonomy: bool, cap: int
+) -> tuple[list[dict[str, Any]], int | None, str | None]:
+    """``(nodes, total, error)`` of the Systems *filters* keep, page after page until *cap* nodes are read."""
+    query = opencti_systems_query(taxonomy)
+    variables: dict[str, Any] = {"first": 200, "after": None, "filters": opencti_filter_group(filters)}
+    nodes: list[dict[str, Any]] = []
+    total: int | None = None
+    while len(nodes) < cap:
+        data, err = await _common._graphql(client, base_url, headers, query, variables)
+        if err:
+            return [], total, err
+        page = (data or {}).get("systems") or {}
+        info = page.get("pageInfo") or {}
+        if total is None and info.get("globalCount") is not None:
+            total = int(info["globalCount"])
+        nodes.extend((edge or {}).get("node") or {} for edge in page.get("edges") or [])
+        if not info.get("hasNextPage") or not info.get("endCursor"):
+            break
+        variables["after"] = info["endCursor"]
+    return nodes, total, None
+
+
+async def read_filter_values(
+    client: Any, base_url: str, headers: dict[str, Any]
+) -> tuple[dict[str, list[dict[str, str]]], str | None]:
+    """The labels, markings, authors and creators a Systems import filters on, as options."""
+    data, err = await _common._graphql(client, base_url, headers, _OCTI_OPTIONS, {})
+    if err:
+        return {}, err
+    return {
+        "labels": [option(n["id"], n.get("value")) for n in _edges(data, "labels") if n.get("id")],
+        "markings": [option(n["id"], n.get("definition")) for n in _edges(data, "markingDefinitions") if n.get("id")],
+        "created_by": [
+            option(n["id"], n.get("name"), n.get("entity_type")) for n in _edges(data, "identities") if n.get("id")
+        ],
+        "creator": [option(n["id"], n.get("name")) for n in _edges(data, "creators") if n.get("id")],
+    }, None
+
+
+async def read_vocabulary(
+    client: Any, base_url: str, headers: dict[str, Any], key: str
+) -> tuple[list[dict[str, str]], str | None]:
+    """The values of the filter *key* (:data:`OPENCTI_SYSTEM_VOCABULARIES`), as options."""
+    vocab, err = await _common._graphql(
+        client, base_url, headers, _OCTI_VOCABULARY, {"category": OPENCTI_SYSTEM_VOCABULARIES[key]}
+    )
+    return ([], err) if err else (opencti_vocabulary_options(key, _edges(vocab, "vocabularies")), None)

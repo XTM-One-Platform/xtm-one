@@ -290,18 +290,11 @@ async def covering_scenarios(
     *protocols* (#4623): the protocols the case's ports carry; a scan counts only when it reads
     every one of them (a TCP-only scan never covers a UDP port). ``None``: any port scan.
     """
-    from app.integrations.providers.openaev._common import _search_body
-
     try:
         assets = [asset_id] if asset_id else await asset_reads.assets_of_host(reader, integration_id, host or "")
         exercise_ids: list[str] = []
         for held in assets[:3]:
-            page = await reader(
-                integration_id,
-                "post",
-                f"/api/assets/{held}/injects/search",
-                _search_body(page=0, size=INJECT_PAGE),
-            )
+            page = await asset_reads.asset_injects(reader, integration_id, held, size=INJECT_PAGE)
             rows = page.get("content", []) if isinstance(page, Mapping) else page
             for row in rows if isinstance(rows, list) else []:
                 if (

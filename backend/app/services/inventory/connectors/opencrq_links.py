@@ -528,18 +528,9 @@ async def _read_detail_keys(
     base_url: str, headers: Any, tenant: str, supporting_ids: list[str]
 ) -> dict[str, list[str]]:
     """The :func:`detail_keys` of each supporting asset, at most :data:`MAX_DETAIL_READS`; a failed read is skipped."""
-    from app.integrations.providers.opencrq._common import _trpc
-
     out: dict[str, list[str]] = {}
     for supporting_id in list(dict.fromkeys(supporting_ids))[:MAX_DETAIL_READS]:
-        asset, err = await _trpc(
-            base_url,
-            headers,
-            "supportingAssets.getSupportingAsset",
-            "get supporting asset",
-            input={"id": supporting_id},
-            tenant_id=tenant,
-        )
+        asset, err = await supporting_assets.read_detail(base_url, headers, tenant, supporting_id)
         keys = [] if err else detail_keys(asset)
         if keys:
             out[supporting_id] = keys
