@@ -180,7 +180,7 @@ _EVIDENCE_OF_REFUSALS = {
 }
 
 
-def test_evidence_names_what_is_recorded_before_the_control_is_enforced():
+def test_evidence_names_what_is_recorded_before_the_control_is_enforced() -> None:
     # The dashboard shows it after "Before enforcing it, read:". A log of refusals stays empty while
     # the control is off, and reads as "nobody is affected": say what is recorded until then, or
     # leave the evidence empty.
