@@ -103,7 +103,7 @@ async def get(
         headers=build_snyk_headers(api_token, json_api=json_api),
         params={**params, "version": REST_VERSION} if json_api else dict(params),
         retry_statuses=TRANSIENT_RETRY_STATUSES,
-        **({"expected_statuses": expected_statuses} if expected_statuses else {}),
+        expected_statuses=expected_statuses,
     )
 
 
