@@ -127,8 +127,15 @@ async def apply_sharing(
     from app.services.share_principals import grant_snapshot, grants_audit
 
     before = grant_snapshot(entity)
+    # The group step writes first: the caller's own tier is read from these.
+    grants_before = SharingChange(
+        shared_group_ids=entity.shared_group_ids,
+        shared_group_permissions=entity.shared_group_permissions,
+        shared_user_ids=entity.shared_user_ids,
+        shared_user_permissions=entity.shared_user_permissions,
+    )
     was_published = bool(getattr(entity, "is_company_managed", False))
-    await apply_group_share_fields(db, entity, changes, partial=True)
+    await apply_group_share_fields(db, entity, changes, partial=True, acting_user_id=user.id)
     # ``agent_field=None``: agents never bind decks or videos by id.
     await handle_company_managed_toggle(
         db,
@@ -138,7 +145,9 @@ async def apply_sharing(
         agent_field=None,
         keep_grants=wants_access_restriction(changes, entity),
     )
-    await apply_user_share_fields(db, entity, changes, partial=True)
+    await apply_user_share_fields(
+        db, entity, changes, partial=True, acting_user_id=user.id, grants_before=grants_before
+    )
     audit = grants_audit(before, entity)
     if not was_published and bool(getattr(entity, "is_company_managed", False)):
         audit["added_groups"] = [*audit["added_groups"], "company"]

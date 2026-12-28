@@ -334,7 +334,7 @@ async def update_job(
         raise _bad_request(exc) from exc
     # Sharing: groups, then the company-managed toggle (no agent binds a job),
     # then the per-user grants, which read it (``access_restricted``).
-    await apply_group_share_fields(db, job, body, partial=True)
+    await apply_group_share_fields(db, job, body, partial=True, acting_user_id=user.id)
     await handle_company_managed_toggle(
         db,
         user,
@@ -343,7 +343,7 @@ async def update_job(
         agent_field=None,
         keep_grants=wants_access_restriction(body, job),
     )
-    await apply_user_share_fields(db, job, body, partial=True)
+    await apply_user_share_fields(db, job, body, partial=True, acting_user_id=user.id)
     await log_audit(
         db,
         user=user,

@@ -360,7 +360,7 @@ async def update_workspace(
             await set_workspace_archived(db, workspace, body.is_archived)
         except WorkspaceActionRefusedError as exc:
             raise _refused(exc) from None
-    await apply_group_share_fields(db, workspace, body, partial=True)
+    await apply_group_share_fields(db, workspace, body, partial=True, acting_user_id=user.id)
 
     await handle_company_managed_toggle(
         db,
@@ -374,7 +374,7 @@ async def update_workspace(
     )
     # After `is_company_managed` is applied: `access_restricted` is only
     # coherent relative to it.
-    await apply_user_share_fields(db, workspace, body, partial=True)
+    await apply_user_share_fields(db, workspace, body, partial=True, acting_user_id=user.id)
 
     new_owner_id = safe_uuid(body.user_id)
     if user.is_admin and new_owner_id is not None and new_owner_id != workspace.user_id:

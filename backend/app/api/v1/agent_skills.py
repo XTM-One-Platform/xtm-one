@@ -2286,7 +2286,7 @@ async def update_skill(
         skill.hide_from_chat = body.hide_from_chat
 
     # Group sharing
-    await apply_group_share_fields(db, skill, body, partial=True)
+    await apply_group_share_fields(db, skill, body, partial=True, acting_user_id=user.id)
 
     # Company-managed toggle
     await handle_company_managed_toggle(
@@ -2300,7 +2300,7 @@ async def update_skill(
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, skill, body, partial=True)
+    await apply_user_share_fields(db, skill, body, partial=True, acting_user_id=user.id)
 
     # Owner transfer (admin only)
     await apply_owner_transfer(

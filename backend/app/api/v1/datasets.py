@@ -824,7 +824,7 @@ async def update_dataset(
         if not user.is_admin:
             raise HTTPException(status_code=403, detail="Only admins can set read-only")
         dataset.is_read_only = body.is_read_only
-    await apply_group_share_fields(db, dataset, body, partial=True, null_keeps_stored=True)
+    await apply_group_share_fields(db, dataset, body, partial=True, null_keeps_stored=True, acting_user_id=user.id)
     # Agents never bind a dataset by id: there is no reference to sweep when it
     # goes private.
     await handle_company_managed_toggle(
@@ -838,7 +838,7 @@ async def update_dataset(
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, dataset, body, partial=True)
+    await apply_user_share_fields(db, dataset, body, partial=True, acting_user_id=user.id)
 
     # A family change is re-checked against every already-linked evaluation.
     # Conflicts are reported, never auto-resolved: the links are left untouched.

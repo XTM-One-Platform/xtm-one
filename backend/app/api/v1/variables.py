@@ -310,14 +310,14 @@ async def update_variable(
         var.description = body.description
     if body.tags is not None:
         var.tags = body.tags
-    await apply_group_share_fields(db, var, body, partial=True, null_keeps_stored=True)
+    await apply_group_share_fields(db, var, body, partial=True, null_keeps_stored=True, acting_user_id=user.id)
 
     # Per-user sharing — after the company-managed handling above,
     # since ``access_restricted`` is only meaningful relative to it. This is
     # what lets a secret variable follow an agent share without its plaintext
     # ever being handed over: the recipient resolves it at runtime but
     # still reads a masked value from the API.
-    await apply_user_share_fields(db, var, body, partial=True)
+    await apply_user_share_fields(db, var, body, partial=True, acting_user_id=user.id)
 
     was_secret = var.is_secret
     if body.is_secret is not None:

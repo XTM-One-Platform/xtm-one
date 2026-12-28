@@ -1620,8 +1620,8 @@ def build_fleet_tools(
                 )
                 if plan.changed:
                     try:
-                        await apply_group_share_fields(db, entity, plan.changes, partial=True)
-                        await apply_user_share_fields(db, entity, plan.changes, partial=True)
+                        await apply_group_share_fields(db, entity, plan.changes, partial=True, acting_user_id=user.id)
+                        await apply_user_share_fields(db, entity, plan.changes, partial=True, acting_user_id=user.id)
                     except HTTPException as exc:
                         raise _RefusedError(f"{str(exc.detail).rstrip('.')}. Nothing was changed.") from None
                     await log_audit(

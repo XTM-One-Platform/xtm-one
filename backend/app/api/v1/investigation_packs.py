@@ -359,11 +359,11 @@ async def update_investigation_pack(
             status_code=403, detail="Only the pack's owner or an admin can change whether it is recommended"
         )
     changed = _content(pack, body)
-    await apply_group_share_fields(db, pack, body, partial=True)
+    await apply_group_share_fields(db, pack, body, partial=True, acting_user_id=user.id)
     await handle_company_managed_toggle(
         db, user, pack, body.is_company_managed, agent_field=None, keep_grants=wants_access_restriction(body, pack)
     )
-    await apply_user_share_fields(db, pack, body, partial=True)
+    await apply_user_share_fields(db, pack, body, partial=True, acting_user_id=user.id)
     await apply_owner_transfer(
         db,
         actor=user,

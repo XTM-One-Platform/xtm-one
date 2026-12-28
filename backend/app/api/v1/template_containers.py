@@ -1014,7 +1014,7 @@ async def update_template_container(
         if style_problems:
             raise HTTPException(status_code=422, detail=" ".join(style_problems))
         container.extra_metadata = extra_metadata
-    await apply_group_share_fields(db, container, body, partial=True)
+    await apply_group_share_fields(db, container, body, partial=True, acting_user_id=user.id)
 
     # ``agent_field=None``: agents never bind containers by id (they discover
     # them through ``search_templates``), so there is no stale binding to purge.
@@ -1029,7 +1029,7 @@ async def update_template_container(
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, container, body, partial=True)
+    await apply_user_share_fields(db, container, body, partial=True, acting_user_id=user.id)
 
     await apply_owner_transfer(
         db,

@@ -706,11 +706,11 @@ async def update_runner(
         keep_grants=wants_access_restriction(body, runner),
     )
     if not runner.is_company_managed:
-        await apply_group_share_fields(db, runner, body, partial=True, null_keeps_stored=True)
+        await apply_group_share_fields(db, runner, body, partial=True, null_keeps_stored=True, acting_user_id=user.id)
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, runner, body, partial=True)
+    await apply_user_share_fields(db, runner, body, partial=True, acting_user_id=user.id)
 
     await log_audit(
         db,

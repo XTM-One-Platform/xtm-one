@@ -754,7 +754,7 @@ async def update_knowledge_base(
         kb.describe_figures = body.describe_figures
 
     # Group sharing
-    await apply_group_share_fields(db, kb, body, partial=True)
+    await apply_group_share_fields(db, kb, body, partial=True, acting_user_id=user.id)
 
     # Toggle company-managed status (admin only)
     await handle_company_managed_toggle(
@@ -768,7 +768,7 @@ async def update_knowledge_base(
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, kb, body, partial=True)
+    await apply_user_share_fields(db, kb, body, partial=True, acting_user_id=user.id)
 
     # Owner transfer (admin only)
     await apply_owner_transfer(

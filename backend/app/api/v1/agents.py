@@ -2263,7 +2263,7 @@ async def update_agent(
         )
 
     # Group sharing
-    await apply_group_share_fields(db, agent, body, partial=True)
+    await apply_group_share_fields(db, agent, body, partial=True, acting_user_id=user.id)
 
     # Always sanitize persisted handover state so legacy malformed IDs are
     # cleaned even when the current update payload doesn't touch handover fields.
@@ -2379,7 +2379,7 @@ async def update_agent(
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, agent, body, partial=True)
+    await apply_user_share_fields(db, agent, body, partial=True, acting_user_id=user.id)
     # A config grantee edits the configuration, never who reaches the agent
     # or with which tier: raising its own tier to config_with_chats would
     # open every chat held with the agent (#4681).

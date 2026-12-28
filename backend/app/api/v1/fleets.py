@@ -661,7 +661,7 @@ async def update_fleet(
         fleet.max_iterations = clamp_max_iterations(body.max_iterations) if body.max_iterations is not None else None
     if "run_budget" in fields:
         fleet.run_budget = _run_budget_value(body.run_budget)
-    await apply_group_share_fields(db, fleet, body, partial=True)
+    await apply_group_share_fields(db, fleet, body, partial=True, acting_user_id=user.id)
     await handle_company_managed_toggle(
         db,
         user,
@@ -670,7 +670,7 @@ async def update_fleet(
         agent_field=None,  # agents never bind a fleet by id
         keep_grants=wants_access_restriction(body, fleet),
     )
-    await apply_user_share_fields(db, fleet, body, partial=True)
+    await apply_user_share_fields(db, fleet, body, partial=True, acting_user_id=user.id)
     if body.workspace_id is not None and body.workspace_id != str(fleet.workspace_id):
         workspace = await _host_workspace(db, user, body.workspace_id, company_managed=fleet.is_company_managed)
         fleet.workspace_id = workspace.id

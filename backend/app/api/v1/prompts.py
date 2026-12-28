@@ -244,7 +244,7 @@ async def update_prompt(
     if body.hide_from_chat is not None:
         prompt.hide_from_chat = body.hide_from_chat
     # Group sharing
-    await apply_group_share_fields(db, prompt, body, partial=True)
+    await apply_group_share_fields(db, prompt, body, partial=True, acting_user_id=user.id)
 
     await handle_company_managed_toggle(
         db,
@@ -257,7 +257,7 @@ async def update_prompt(
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, prompt, body, partial=True)
+    await apply_user_share_fields(db, prompt, body, partial=True, acting_user_id=user.id)
 
     # Owner transfer (admin only)
     await apply_owner_transfer(

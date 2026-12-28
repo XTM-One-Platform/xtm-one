@@ -4203,7 +4203,7 @@ async def update_evaluation(
         evaluation.activity_columns = None
     if body.trigger_config is not None:
         evaluation.trigger_config = _trigger_config_after(body.trigger_config, evaluation.trigger_config)
-    await apply_group_share_fields(db, evaluation, body, partial=True, null_keeps_stored=True)
+    await apply_group_share_fields(db, evaluation, body, partial=True, null_keeps_stored=True, acting_user_id=user.id)
 
     # Headline composition: null reverts a headline to inherit-all, so
     # an explicit null is applied, as for every nullable setting.
@@ -4306,7 +4306,7 @@ async def update_evaluation(
 
     # Per-user sharing, after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, evaluation, body, partial=True)
+    await apply_user_share_fields(db, evaluation, body, partial=True, acting_user_id=user.id)
 
     # The models this request adds, on the owner's providers as the update
     # leaves the row.

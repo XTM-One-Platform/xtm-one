@@ -405,7 +405,7 @@ async def update_custom_tool(
     if body.hide_from_chat is not None:
         tool.hide_from_chat = body.hide_from_chat
     # Group sharing
-    await apply_group_share_fields(db, tool, body, partial=True)
+    await apply_group_share_fields(db, tool, body, partial=True, acting_user_id=user.id)
 
     await handle_company_managed_toggle(
         db,
@@ -418,7 +418,7 @@ async def update_custom_tool(
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, tool, body, partial=True)
+    await apply_user_share_fields(db, tool, body, partial=True, acting_user_id=user.id)
 
     # Owner transfer (admin only)
     await apply_owner_transfer(

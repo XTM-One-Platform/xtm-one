@@ -430,8 +430,8 @@ async def update_relay_group(
         keep_grants=wants_access_restriction(body, group),
     )
     if not group.is_company_managed:
-        await apply_group_share_fields(db, group, body, partial=True, null_keeps_stored=True)
-    await apply_user_share_fields(db, group, body, partial=True)
+        await apply_group_share_fields(db, group, body, partial=True, null_keeps_stored=True, acting_user_id=user.id)
+    await apply_user_share_fields(db, group, body, partial=True, acting_user_id=user.id)
     await log_audit(
         db,
         user=user,
