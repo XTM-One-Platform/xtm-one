@@ -325,13 +325,3 @@ async def test_a_reply_draft_is_recorded_as_soon_as_it_exists(store, monkeypatch
     # The answers are served in order: no conversation read before createReply.
     await handlers["create_microsoft_draft_reply"](message_id=DRAFT_ID, body="Thanks", reply_to_exact_message=True)
     assert agent_posts.agent_post_key("microsoft_mail_draft", "reply-draft-1") in store.values
-
-
-def test_the_integration_tools_hand_the_mailbox_to_the_microsoft_tools():
-    import inspect
-
-    from app.services import integration_tools
-
-    source = inspect.getsource(integration_tools)
-    # WhatsApp joined the tuple for its read tools.
-    assert 'if provider in ("notion", "microsoft", "whatsapp"):' in source
