@@ -112,7 +112,7 @@ function LocationProbe() {
   return <output data-testid="location">{useLocation().pathname}</output>;
 }
 
-function renderSidebar(route = "/") {
+function renderSidebar(route = "/", locale: "en-us" | "fr-fr" = "en-us") {
   localStorage.setItem("copilot-nav:rail", railState.rail ? "1" : "0");
   return renderWithProviders(
     <MemoryRouter initialEntries={[route]}>
@@ -121,7 +121,7 @@ function renderSidebar(route = "/") {
       </NavPrefsProvider>
       <LocationProbe />
     </MemoryRouter>,
-    { locale: "en-us" },
+    { locale },
   );
 }
 
@@ -462,6 +462,15 @@ describe("Sidebar", () => {
     expect(filigran).toHaveAttribute("href", "https://filigran.io/");
     expect(filigran).toHaveAttribute("target", "_blank");
     expect(within(nav).getByRole("button", { name: rail ? "Expand" : "Collapse" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["expanded", false, "Réduire"],
+    ["collapsed", true, "Développer"],
+  ])("names the collapse toggle in the interface language while %s", (_label, rail, name) => {
+    railState.rail = rail;
+    renderSidebar("/", "fr-fr");
+    expect(within(screen.getByRole("navigation")).getByRole("button", { name })).toBeInTheDocument();
   });
 });
 
