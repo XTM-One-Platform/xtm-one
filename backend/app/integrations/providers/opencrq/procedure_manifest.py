@@ -7,9 +7,9 @@ list with each procedure's input as a JSON Schema, and a fingerprint of the whol
 ``app/core/procedure_manifest.py``.
 
 ``tool_procedures.json`` maps each tool to the procedures its handler sends. A tool whose
-procedures the connected instance does not all serve is withheld from the model and refused by
-name (:func:`availability`, :func:`hidden_refusal`) instead of failing on every call with a bare
-"no procedure".
+procedures the connected instance does not all serve (:data:`OPTIONAL_PROCEDURES` aside) is withheld
+from the model and refused by name (:func:`availability`, :func:`hidden_refusal`) instead of failing
+on every call with a bare "no procedure".
 
 The manifest is read once per tool build, at the first call of one of its tools
 (:class:`ManifestProbe`), and fails open: an instance that cannot answer is one whose tools are all
@@ -78,11 +78,22 @@ class HiddenTool:
     missing: tuple[str, ...]
 
 
+#: The procedures a tool sends and answers without: an instance that does not serve one keeps the tool,
+#: whose handler says what it could not read.
+OPTIONAL_PROCEDURES: Mapping[str, frozenset[str]] = MappingProxyType(
+    {"get_opencrq_crq_what_if": frozenset({"crqIndicators.getFigureFamilyDates"})}
+)
+
+
 def availability(manifest: Manifest, tool_procedures: Mapping[str, Iterable[str]]) -> dict[str, HiddenTool]:
-    """The tools *manifest* cannot serve, by name. Empty: every tool is served."""
+    """The tools *manifest* cannot serve, by name. Empty: every tool is served.
+
+    A procedure of :data:`OPTIONAL_PROCEDURES` never hides its tool.
+    """
     hidden: dict[str, HiddenTool] = {}
     for tool, procedures in tool_procedures.items():
-        missing = sorted({p for p in procedures if not manifest.serves(p)})
+        optional = OPTIONAL_PROCEDURES.get(tool, frozenset())
+        missing = sorted({p for p in procedures if p not in optional and not manifest.serves(p)})
         if missing:
             hidden[tool] = HiddenTool(tuple(missing))
     return hidden

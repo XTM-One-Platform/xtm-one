@@ -118,7 +118,7 @@ async def test_transient_502_then_success_answers_the_logs(monkeypatch):
     }
     fn, calls = _query_loki(monkeypatch, [httpx.Response(502, text="Bad Gateway"), httpx.Response(200, json=body)])
 
-    result = await fn(datasource_uid="loki-uid", expr='{job="x"}')
+    result = (await fn(datasource_uid="loki-uid", expr='{job="x"}')).content
 
     assert calls["n"] == 2
     assert "hello" in result

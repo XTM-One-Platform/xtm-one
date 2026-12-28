@@ -196,11 +196,15 @@ async def test_the_tool_answers_a_read_cut_mid_run_as_the_interrupted_error(monk
     async def _none(_db: Any) -> Any:
         return None
 
+    async def _integrations(_db: Any, _user: Any) -> Any:
+        return {}
+
     async def _visible(_db: Any, _user: Any) -> Any:
         return true()
 
     monkeypatch.setattr(database, "async_session", lambda: db)
     monkeypatch.setattr(sources, "bound_sources", _bound)
+    monkeypatch.setattr(sources, "provider_integrations", _integrations)
     monkeypatch.setattr(organizations, "get_primary", _none)
     monkeypatch.setattr(helpers, "integration_visible_filter", _visible)
     _defs, executor = build_ctem_signal_tools(user_id=str(user.id))

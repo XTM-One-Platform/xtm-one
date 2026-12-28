@@ -168,7 +168,6 @@ from app.services.graph_notification_auth import GRAPH_NOTIFICATION_PATH, legacy
 from app.services.hitl_whitelist import ACTION_ADD
 from app.services.integration_notification_auth import (
     NO_CLIENT_SECRET,
-    NO_OAUTH_DEFAULT,
     NO_WEBHOOK_SECRET,
     PROVIDER_WEBHOOK_PATH,
 )
@@ -4373,12 +4372,13 @@ def _decoded_json(text: str | None) -> object:
 async def _check_provider_webhook_verification(db: AsyncSession, findings: list[AuditFinding], *, strict: bool) -> None:
     """Which providers' ``/api/hooks/providers/<provider>`` deliveries reach assignments unverified.
 
+    Only the providers that URL serves are read: those declaring ``WebhookAdapter.shared_address``
+    that have an OAuth default. It answers 404 for the others.
     The route hands a delivery to what ``_load_provider_routing`` selects - the enabled
     ``integration_event`` assignments on the provider and ``webhook`` ones on that path, of
     enabled agents bound to it - whose owner is active. It verifies the delivery with the
     ``webhook_secret`` of the provider's OAuth default (LinkedIn: its client secret); without
-    one it accepts it as before signatures were checked, and under the verification option a
-    provider without an OAuth default reaches nothing. Counted per provider in SQL; a
+    one it accepts it as before signatures were checked. Counted per provider in SQL; a
     ``trigger_config`` PostgreSQL cannot parse is read as stored text under the same
     predicates, and an agent whose bindings it cannot parse is left out, as the router skips
     it. The count is an upper bound: an event selection no delivery can match, and
@@ -4389,6 +4389,7 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
         (Assignment.trigger_type == "webhook", Assignment.trigger_config["path"].as_string()),
         else_=Assignment.trigger_config["provider"].as_string(),
     )
+    served = [provider for provider, adapter in webhook_adapters() if adapter.shared_address]
     bound = when_json_parseable(Agent.integration_bindings, cast(Agent.integration_bindings, JSONB).has_key(route))
     counted = (
         await db.execute(
@@ -4407,7 +4408,7 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
     ).all()
     reached: dict[str, int] = {}
     for provider, count in counted:
-        if provider:
+        if provider in served:
             reached[provider] = reached.get(provider, 0) + count
     stored = cast(Assignment.trigger_config, Text)
     stored_bindings = cast(Agent.integration_bindings, Text)
@@ -4429,7 +4430,7 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
         config = _decoded_json(row.config_text)
         key = "path" if row.trigger_type == "webhook" else "provider"
         provider = config.get(key) if isinstance(config, dict) else None
-        if isinstance(provider, str) and provider and jsonb_has_key(_decoded_json(row.bindings_text), provider):
+        if provider in served and jsonb_has_key(_decoded_json(row.bindings_text), provider):
             reached[provider] = reached.get(provider, 0) + 1
     if not reached:
         return
@@ -4445,11 +4446,11 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
             )
         ).all()
     }
+    if not defaults:
+        return
     unverified: list[tuple[str, str, int]] = []
-    for provider in sorted(reached):
-        if strict and provider not in defaults:
-            continue  # no admin app: the verification option hands these deliveries to nobody
-        reason = provider_webhook_unverified_reason(provider, defaults.get(provider))
+    for provider, default in sorted(defaults.items()):
+        reason = provider_webhook_unverified_reason(provider, default)
         if reason:
             unverified.append((provider, reason, reached[provider]))
     path = PROVIDER_WEBHOOK_PATH.format(provider="<provider>")
@@ -4461,10 +4462,9 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
                 severity="pass",
                 title="The provider webhook verifies the deliveries it hands out",
                 description=(
-                    f"A delivery to {path} that can trigger an assignment ({', '.join(sorted(reached))}) "
+                    f"A delivery to {path} that can trigger an assignment ({', '.join(sorted(defaults))}) "
                     "must be signed with the webhook secret of the provider's OAuth default (LinkedIn: "
-                    "its client secret)"
-                    + (", and without an OAuth default it reaches no assignment." if strict else ".")
+                    "its client secret)."
                 ),
                 control="integrations.notifications_require_verification",
             )
@@ -4476,32 +4476,17 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
     for provider, reason, _count in unverified:
         by_reason.setdefault(reason, []).append(provider)
     advice: list[str] = []
-    unsigned = by_reason.get(NO_WEBHOOK_SECRET, [])
-    signable = [
-        provider
-        for provider in unsigned
-        if "webhook_secret" in (PROVIDER_CATALOG.get(provider, {}).get("extra_fields") or {})
-    ]
-    unsignable = [provider for provider in unsigned if provider not in signable]
-    if signable:
+    if by_reason.get(NO_WEBHOOK_SECRET):
         advice.append(
-            f"For {', '.join(signable)}, set a webhook secret on the provider's app and the same "
+            f"For {', '.join(by_reason[NO_WEBHOOK_SECRET])}, set a webhook secret on the provider's app and the same "
             "value in Settings > Integrations > OAuth Defaults: deliveries are then verified and "
             "unsigned ones refused."
-        )
-    if unsignable:
-        advice.append(
-            f"{', '.join(unsignable)} cannot sign a delivery to this URL, and their events do not "
-            "arrive through it unless you pointed a webhook at it: block "
-            + ", ".join(PROVIDER_WEBHOOK_PATH.format(provider=provider) for provider in unsignable)
-            + " at your reverse proxy."
         )
     if by_reason.get(NO_CLIENT_SECRET):
         advice.append(
             f"For {', '.join(by_reason[NO_CLIENT_SECRET])}, configure the app's client secret in Settings > "
             "Integrations > OAuth Defaults: its signature is then required."
         )
-    without_default = by_reason.get(NO_OAUTH_DEFAULT, [])
     findings.append(
         AuditFinding(
             id="integrations.provider_webhook_unverified",
@@ -4519,19 +4504,7 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
                     else ""
                 )
             ),
-            recommendation=" ".join(
-                advice
-                + (
-                    [
-                        f"No admin app of {', '.join(without_default)} delivers to this URL: to keep "
-                        "such deliveries from reaching any assignment, "
-                        + where_to_set("integration_notifications_require_verification", "true")
-                        + "."
-                    ]
-                    if without_default
-                    else []
-                )
-            ),
+            recommendation=" ".join(advice),
             control="integrations.notifications_require_verification",
         )
     )
@@ -5907,6 +5880,63 @@ async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: o
                     + ": MCP clients then register or connect with an API key."
                 ),
                 control="mcp.client_id_metadata_documents",
+            )
+        )
+    if not security_option("mcp_end_access_on_password_change"):
+        findings.append(
+            AuditFinding(
+                id="mcp.access_kept_on_password_change",
+                category="mcp",
+                severity="warning",
+                title="MCP clients keep their access when a password changes",
+                description=(
+                    "A password change signs a person out of the web app, not out of the MCP clients they "
+                    "authorized. They can end each one in Profile > MCP Endpoint."
+                ),
+                recommendation=(
+                    "To end them with the password, "
+                    + where_to_set("mcp_end_access_on_password_change", "true")
+                    + ": each client then asks for authorization again after a change."
+                ),
+                control="mcp.end_access_on_password_change",
+            )
+        )
+    if not security_option("mcp_registered_client_access_limit"):
+        findings.append(
+            AuditFinding(
+                id="mcp.registered_client_access_unlimited",
+                category="mcp",
+                severity="warning",
+                title="Self-registered MCP clients have no overall access limit",
+                description=(
+                    "An MCP client that registered itself keeps its access for as long as it renews it at "
+                    "least every 30 days. One with a metadata document must be authorized again after 90 days."
+                ),
+                recommendation=(
+                    "To apply the 90 days to both, "
+                    + where_to_set("mcp_registered_client_access_limit", "true")
+                    + ": an access older than that ends at its next renewal."
+                ),
+                control="mcp.registered_client_access_limit",
+            )
+        )
+    if not security_option("mcp_require_resource"):
+        findings.append(
+            AuditFinding(
+                id="mcp.resource_not_required",
+                category="mcp",
+                severity="warning",
+                title="An MCP client may ask for access without naming a server",
+                description=(
+                    "A client that sends no resource parameter (RFC 8707) gets an access every MCP server of "
+                    "the platform accepts, within the person's own rights. The authorization page says so."
+                ),
+                recommendation=(
+                    "If every MCP client in use names its server, "
+                    + where_to_set("mcp_require_resource", "true")
+                    + ": a client that does not is then refused, and needs an API key."
+                ),
+                control="mcp.require_resource",
             )
         )
     if platform is not UNREADABLE_ROW and stored_value(platform, "platform_settings", "xtm_mcp_enabled"):

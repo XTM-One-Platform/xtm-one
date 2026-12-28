@@ -112,7 +112,19 @@ async def _bearer(_api: str, _cid: str, _secret: str) -> tuple[str | None, int]:
     return "bearer", 1799
 
 
-async def test_the_spotlight_read_follows_every_after_cursor(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def pages(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """#7158: what a read told the sync page by page (the rows read so far)."""
+    told: list[int] = []
+
+    async def _page(rows: int) -> None:
+        told.append(rows)
+
+    monkeypatch.setattr(ctem_scanner_findings, "_page_read", _page)
+    return told
+
+
+async def test_the_spotlight_read_follows_every_after_cursor(monkeypatch: pytest.MonkeyPatch, pages: list[int]) -> None:
     monkeypatch.setattr(crowdstrike_provider, "request_falcon_token", _bearer)
     client = _SeqClient(
         {
@@ -127,6 +139,7 @@ async def test_the_spotlight_read_follows_every_after_cursor(monkeypatch: pytest
     assert set(read.findings) == {AID, OTHER_AID} and read.findings[OTHER_AID] == []
     assert client.calls[1][2]["after"] == "next-1"
     assert "closed" in client.calls[0][2]["filter"]
+    assert pages == [1, 2]
 
 
 @pytest.mark.parametrize("answer", [_Resp(500, {}), _Resp(200, {"errors": [{"code": 403}], "resources": []})])
@@ -215,7 +228,7 @@ def test_an_application_cve_is_one_finding_per_agent_with_the_installed_version(
 S1_TOKEN = "https://acme.sentinelone.net||api-token"
 
 
-async def test_the_sentinelone_read_follows_every_cursor_of_agents_and_cves() -> None:
+async def test_the_sentinelone_read_follows_every_cursor_of_agents_and_cves(pages: list[int]) -> None:
     client = _SeqClient(
         {
             "/agents": [
@@ -229,6 +242,7 @@ async def test_the_sentinelone_read_follows_every_cursor_of_agents_and_cves() ->
     assert read.error == ""
     assert set(read.findings) == {AGENT, QUIET_AGENT} and len(read.findings[AGENT]) == 1
     assert client.calls[1][2]["cursor"] == "a-2"
+    assert pages == [1, 2, 1]
     assert client.calls[0][1] == "https://acme.sentinelone.net/web/api/v2.1/agents"
 
 

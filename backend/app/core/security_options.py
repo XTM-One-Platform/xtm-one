@@ -351,6 +351,13 @@ SECURITY_OPTIONS: Mapping[str, SecurityOption] = MappingProxyType(
             ),
             SecurityOption("mcp_dcr_enabled", "bool", "mcp", "MCP client self-registration"),
             SecurityOption("mcp_cimd_enabled", "bool", "mcp", "MCP client metadata documents"),
+            SecurityOption(
+                "mcp_end_access_on_password_change", "bool", "mcp", "End MCP client access on a password change"
+            ),
+            SecurityOption(
+                "mcp_registered_client_access_limit", "bool", "mcp", "90-day limit for self-registered MCP clients"
+            ),
+            SecurityOption("mcp_require_resource", "bool", "mcp", "Require MCP clients to name their server"),
             SecurityOption("mcp_outbound_dcr_enabled", "bool", "mcp", "Automatic MCP OAuth client registration"),
             SecurityOption("oauth_token_url_strict", "bool", "integrations", "Strict OAuth token URL checks"),
             SecurityOption(

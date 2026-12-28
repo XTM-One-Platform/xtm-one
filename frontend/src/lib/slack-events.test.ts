@@ -40,9 +40,11 @@ test("OAuth defaults: the Slack app gets the events Request URL only with the si
   assert.equal(oauthDefaultWebhookPath({ provider: "slack", extra_fields: { base_url: "Base URL" } }), null);
 });
 
-test("OAuth defaults: every other provider keeps its provider hook", () => {
-  for (const provider of ["github", "hubspot", "slack_bot"]) {
-    assert.equal(oauthDefaultWebhookPath({ provider, extra_fields: null }), `/api/hooks/providers/${provider}`, provider);
-    assert.equal(oauthDefaultWebhookPath({ provider, extra_fields: SIGNING_SECRET }), `/api/hooks/providers/${provider}`, provider);
+test("OAuth defaults: another provider gets the provider hook the catalog names, and none otherwise", () => {
+  const hook = "/api/hooks/providers/github";
+  assert.equal(oauthDefaultWebhookPath({ provider: "github", extra_fields: null, provider_webhook_path: hook }), hook);
+  for (const provider of ["hubspot", "microsoft", "slack_bot"]) {
+    assert.equal(oauthDefaultWebhookPath({ provider, extra_fields: SIGNING_SECRET, provider_webhook_path: null }), null, provider);
+    assert.equal(oauthDefaultWebhookPath({ provider, extra_fields: SIGNING_SECRET }), null, provider);
   }
 });

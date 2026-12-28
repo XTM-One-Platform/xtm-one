@@ -98,7 +98,7 @@ from app.services.template_containers import (
     normalize_kind,
     resolve_kind_update,
 )
-from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.base import CallableToolExecutor, ToolDefinition, storing_agent_id
 from app.tools.effects import Effects
 
 from ._shared import logger
@@ -843,6 +843,7 @@ def build_template_authoring_tools(
                     s3_object_name=s3_object_name,
                     sha256=await template_asset_sha256(raw),
                     source=TEMPLATE_ASSET_SOURCE,
+                    stored_by_agent_id=storing_agent_id(),
                     # The copy's geometry, read from the bytes just
                     # stored - never the source row's: the sanitizer may have
                     # changed an SVG on its way in.

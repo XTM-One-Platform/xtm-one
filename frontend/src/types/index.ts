@@ -1662,6 +1662,8 @@ export interface ProviderCatalogItem {
   element_types: ProviderElementType[];
   webhook_path: string | null;
   needs_shared_webhook: boolean;
+  /** `/api/hooks/providers/<provider>` for a provider that URL serves, else null. */
+  provider_webhook_path?: string | null;
   supports_assignment_webhooks: boolean;
   supports_webhook_management: boolean;
   setup_guide: SetupGuide | null;

@@ -34,6 +34,7 @@ import logging
 import re
 import uuid
 from contextlib import AsyncExitStack, suppress
+from datetime import UTC, datetime
 from typing import Any, Literal, Self
 
 import httpx
@@ -911,6 +912,16 @@ def _fmt_usd(value: float | None) -> str:
 def _fmt_rate(value: float | None) -> str:
     """A rate or a probability to three significant digits, or ``not computed``."""
     return "not computed" if value is None else f"{value:.3g}"
+
+
+def _fmt_run_time(value: Any) -> str:
+    """The time of a run OpenCRQ gives, to the minute in UTC; empty when it is not a readable time."""
+    try:
+        when = datetime.fromisoformat(str(value or ""))
+    except ValueError:
+        return ""
+    when = when.replace(tzinfo=UTC) if when.tzinfo is None else when.astimezone(UTC)
+    return when.strftime("%Y-%m-%d %H:%M UTC")
 
 
 def _fmt_empty_page(nothing: str, page: int, total: int | None) -> str:

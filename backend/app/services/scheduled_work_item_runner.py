@@ -345,7 +345,7 @@ async def resolve_exact_toolset(db, agent, user_id: str, *, pinned: dict | None 
             used_providers=list(agent.integration_template_bindings or []),
         )
 
-    composite = CompositeToolExecutor()
+    composite = CompositeToolExecutor(agent_id=agent.id)
     if effective:
         definitions, executor = await build_integration_tools(
             db,

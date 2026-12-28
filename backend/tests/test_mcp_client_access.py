@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import jwt
@@ -62,7 +63,7 @@ class _Redis:
 
 
 class _DB:
-    """Answers the two reads made here: a user by id, the registered client ids."""
+    """Answers the reads made here: a user by id or their password date, the registered clients."""
 
     def __init__(self, user=None, registered=(REGISTERED, OTHER)) -> None:
         self.user = user
@@ -75,7 +76,9 @@ class _DB:
             scalars=lambda: iter(self.registered),
         )
 
-    async def scalar(self, _statement):
+    async def scalar(self, statement):
+        if "password_changed_at" in str(statement):
+            return self.user.password_changed_at if self.user else None
         return "Registered name"
 
     async def commit(self):
@@ -100,7 +103,9 @@ def redis(monkeypatch):
 
 @pytest.fixture
 def user():
-    return SimpleNamespace(id=uuid.uuid4(), is_active=True, email="ada@example.com", full_name="Ada")
+    return SimpleNamespace(
+        id=uuid.uuid4(), is_active=True, email="ada@example.com", full_name="Ada", password_changed_at=None
+    )
 
 
 async def _authorize(user, client_id=REGISTERED, *, name="Cursor", resource=None) -> dict:
@@ -119,16 +124,16 @@ async def _authorize(user, client_id=REGISTERED, *, name="Cursor", resource=None
     return await _exchange(code, client_id)
 
 
-async def _exchange(code, client_id=REGISTERED) -> dict:
+async def _exchange(code, client_id=REGISTERED, user=None) -> dict:
     response = await mcp_oauth._handle_authorization_code(
-        {"code": code, "code_verifier": VERIFIER, "client_id": client_id}, _DB()
+        {"code": code, "code_verifier": VERIFIER, "client_id": client_id}, _DB(user)
     )
     return {"status": response.status_code, **json.loads(response.body)}
 
 
-async def _refresh(tokens, client_id=REGISTERED) -> dict:
+async def _refresh(tokens, client_id=REGISTERED, user=None) -> dict:
     response = await mcp_oauth._handle_refresh_token(
-        {"refresh_token": tokens["refresh_token"], "client_id": client_id}, _DB()
+        {"refresh_token": tokens["refresh_token"], "client_id": client_id}, _DB(user)
     )
     return {"status": response.status_code, **json.loads(response.body)}
 
@@ -138,7 +143,7 @@ async def _accepted(tokens, user, path="mcp/user") -> bool:
 
 
 async def _listed(user, **db) -> list[access.AuthorizedClient]:
-    return await access.list_authorized_clients(_DB(**db), str(user.id))
+    return await access.list_authorized_clients(_DB(user, **db), str(user.id))
 
 
 @pytest.mark.asyncio
@@ -209,7 +214,7 @@ async def test_ending_an_access_refuses_its_next_refresh_and_its_access_token(re
 
 @pytest.mark.asyncio
 async def test_ending_an_access_leaves_the_same_client_of_another_person(redis, user):
-    someone = SimpleNamespace(id=uuid.uuid4(), is_active=True)
+    someone = SimpleNamespace(id=uuid.uuid4(), is_active=True, password_changed_at=None)
     await _authorize(user)
     theirs = await _authorize(someone)
     await access.end_client_access(str(user.id), REGISTERED)
@@ -336,6 +341,110 @@ async def test_a_request_is_served_while_redis_is_unreachable(monkeypatch, user)
     monkeypatch.setattr(access, "redis_client", _down)
     token = mcp_oauth._create_mcp_access_token(str(user.id), client_id=REGISTERED, granted_at=time.time())
     assert await _accepted({"access_token": token}, user)
+
+
+# ── The three options, off by default ────────────────────────────────────────
+
+PASSWORD = "mcp_end_access_on_password_change"
+LIMIT = "mcp_registered_client_access_limit"
+RESOURCE = "mcp_require_resource"
+XTM = f"{settings.base_url.rstrip('/')}/mcp/xtm"
+
+
+@pytest.fixture
+def option(monkeypatch):
+    """Every option off, and a switch for one."""
+    for name in (PASSWORD, LIMIT, RESOURCE):
+        monkeypatch.setattr(settings, name, False)
+    return lambda name: monkeypatch.setattr(settings, name, True)
+
+
+def _aged(redis, user, days) -> dict:
+    """A live refresh token of an authorization given *days* ago."""
+    return _stored_before(redis, user, family_started_at=time.time() - days * 86400)
+
+
+@pytest.mark.asyncio
+async def test_by_default_a_password_change_120_days_and_no_resource_end_nothing(redis, user, option):
+    tokens = await _authorize(user)
+    aged = _aged(redis, user, 120)
+    user.password_changed_at = datetime.fromtimestamp(time.time() + 1, UTC)
+    assert await _accepted(tokens, user)
+    assert (await _refresh(tokens, user=user))["status"] == 200
+    assert (await _refresh(aged, user=user))["status"] == 200
+    mcp_oauth._check_resource_named("", product_sign_in=False)
+
+
+@pytest.mark.asyncio
+async def test_a_password_change_ends_the_accesses_given_before_it(redis, user, option):
+    option(PASSWORD)
+    tokens = await _authorize(user)
+    assert await _accepted(tokens, user)
+    user.password_changed_at = datetime.now(UTC)
+    assert await _listed(user) == []
+    assert not await _accepted(tokens, user)
+    assert (await _refresh(tokens, user=user))["error"] == "invalid_grant"
+    # Authorized again after the change: a new access.
+    renewed = await _authorize(user)
+    assert await _accepted(renewed, user)
+    assert (await _refresh(renewed, user=user))["status"] == 200
+    assert len(await _listed(user)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_code_granted_before_a_password_change_gives_nothing_after_it(redis, user, option):
+    option(PASSWORD)
+    await mcp_oauth._store_auth_code(
+        "pending",
+        client_id=REGISTERED,
+        redirect_uri=REDIRECT,
+        user_id=str(user.id),
+        code_challenge=mcp_oauth._hash_code_verifier(VERIFIER),
+        code_challenge_method="S256",
+        resource=None,
+    )
+    user.password_changed_at = datetime.now(UTC)
+    assert (await _exchange("pending", user=user))["error"] == "invalid_grant"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("days", "status"), [(89, 200), (91, 400)])
+async def test_the_limit_ends_a_registered_client_after_90_days(redis, user, option, days, status):
+    option(LIMIT)
+    assert (await _refresh(_aged(redis, user, days), user=user))["status"] == status
+
+
+@pytest.mark.asyncio
+async def test_the_limit_bounds_the_refresh_token_and_takes_an_older_access_off_the_list(redis, user, option):
+    assert (await _refresh(_aged(redis, user, 100), user=user))["status"] == 200
+    assert len(await _listed(user)) == 1
+    option(LIMIT)
+    assert await _listed(user) == []
+    await _refresh(_aged(redis, user, 80), user=user)
+    assert len(await _listed(user)) == 1
+    ttls = [ttl for key, ttl in redis.ttls.items() if key.startswith(mcp_oauth.REDIS_PREFIX_REFRESH)]
+    assert min(ttls) == pytest.approx(10 * 86400, abs=10)
+
+
+@pytest.mark.asyncio
+async def test_an_access_must_name_its_server_once_required(redis, user, option):
+    unnamed = await _authorize(user)
+    named = await _authorize(user, OTHER, resource=XTM)
+    option(RESOURCE)
+    assert not await _accepted(unnamed, user, "mcp/xtm")
+    assert (await _refresh(unnamed, user=user))["error"] == "invalid_grant"
+    assert await _accepted(named, user, "mcp/xtm")
+    assert (await _refresh(named, OTHER, user))["status"] == 200
+    assert [client.client_id for client in await _listed(user)] == [OTHER]
+
+
+def test_an_authorization_must_name_its_server_once_required_but_a_product_sign_in(option):
+    option(RESOURCE)
+    with pytest.raises(HTTPException) as exc:
+        mcp_oauth._check_resource_named("", product_sign_in=False)
+    assert exc.value.status_code == 400
+    mcp_oauth._check_resource_named(XTM, product_sign_in=False)
+    mcp_oauth._check_resource_named("", product_sign_in=True)
 
 
 # ── The routes ───────────────────────────────────────────────────────────────

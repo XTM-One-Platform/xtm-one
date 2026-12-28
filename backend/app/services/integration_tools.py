@@ -4937,6 +4937,13 @@ async def _parallel_refresh_expiring_tokens(
     return prefetched, attempted
 
 
+#: The run a chat turn's downloads belong to when it works for one (a delegated
+#: or handed-over run): recorded on the file alone (#7088). Never ``run_id``,
+#: which the approval of the OpenCTI tools, the workspace binding and the
+#: partner tasks of the turn also read.
+FILE_RUN_CONTEXT_KEY = "file_run_id"
+
+
 def _make_persist_file_fn(
     context: dict[str, Any],
     executor: Any | None = None,
@@ -4987,7 +4994,7 @@ def _make_persist_file_fn(
                     raw_bytes=raw_bytes,
                     content_type=content_type,
                     conversation_id=context.get("conversation_id"),
-                    assignment_run_id=context.get("run_id"),
+                    assignment_run_id=context.get("run_id") or context.get(FILE_RUN_CONTEXT_KEY),
                     source="agent_download",
                 )
                 # Build the FileRef while the row's attributes are still loaded
