@@ -12,7 +12,14 @@ from app.core.failures import failure
 from app.integrations.providers.openaev import _common
 from app.integrations.providers.openaev._common import _search_body
 from app.services.inventory.connectors.microsoft import os_family
-from app.services.inventory.connectors.reading import READ_ALL, ReadResult, batch_taxonomy, chosen, lower_text
+from app.services.inventory.connectors.reading import (
+    READ_ALL,
+    ReadResult,
+    batch_taxonomy,
+    chosen,
+    lower_text,
+    option,
+)
 from app.services.organization.profile import (
     ASSET_CRITICALITIES,
     ASSET_SUBCATEGORIES,
@@ -387,3 +394,25 @@ async def _openaev_group_memberships(base_url: str, headers: dict[str, Any], rea
         logger.warning("OpenAEV assets import: group memberships not read: %s", err)
         return
     read.members, read.members_source = members, "openaev"
+
+
+#: Filter key -> the list OpenAEV answers its values with: ``(path, id field, name field)``.
+FILTER_LISTS: dict[str, tuple[str, str, str]] = {
+    "tags": ("/api/tags", "tag_id", "tag_name"),
+    "asset_groups": ("/api/asset_groups", "asset_group_id", "asset_group_name"),
+}
+
+
+async def read_filter_values(
+    base_url: str, headers: dict[str, Any], key: str
+) -> tuple[list[dict[str, str]], str | None]:
+    """The values of the filter *key* (:data:`FILTER_LISTS`), as options, 1000 at most."""
+    path, id_key, name_key = FILTER_LISTS[key]
+    resp, err = await _common._api(base_url, headers, "get", path, f"list {key}", retry_transient=True)
+    if err or resp is None:
+        return [], err or "no answer"
+    items = resp.json()
+    items = items.get("content") if isinstance(items, dict) else items
+    return [option(i[id_key], i.get(name_key)) for i in (items or []) if isinstance(i, dict) and i.get(id_key)][
+        :1000
+    ], None

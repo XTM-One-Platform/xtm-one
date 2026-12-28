@@ -151,6 +151,8 @@ What knows a vendor stays in its package, `providers/<provider>/`; `services/cte
 
 Both go through the client of the agent tools and reuse their queries; a separate query says why. `providers/horizon3/` is the model.
 
+A read of our own products (OpenCTI, OpenAEV, OpenCRQ) follows the same rule: the query, the path, the paging and the mapping of a row are a function of `providers/<product>/` (`cve_reads.py`, `scenario_reads.py`, `risk_scenarios.py`...), given the credential. Whose credential it is, its deadline, its cache and what the answer decides stay in the CTEM module that calls it. Callers that differ (page size, retry, error text) pass the difference as an argument.
+
 ### Autonomous runs of a product (`run_policy.py`)
 
 A product whose runs one agent drives alone declares what each of its tools may do around such a run in a `RunPolicy` (`providers/openaev/run_policy.py`): the tools that change the product, the ones that take the id of a run, and the library tool with the actions each part is refused. Register it in `run_policies()`. The gates of `services/builtin_tools/filtering.py` read every registered policy by tool name and name no product; the agents hold their part in their seed (`run_role`, `writes_tradecraft`). `tests/test_run_gates_every_tool.py` pins what each gate removes from the real registry.

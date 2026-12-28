@@ -1268,7 +1268,7 @@ XTM One distributes findings and inventory to OpenCTI, OpenAEV and OpenCRQ (#463
 Where it applies:
 
 - `ctem_signal_listeners.match`: an OpenCTI delivery (`data`, PIR playbook events and the resync's replays included) or an OpenAEV delivery (`_openaev_event`, the finding and asset facts stamped on it) about an object XTM One wrote matches no listener and records nothing;
-- `organization_context_import.opencti_system` and `openaev_asset`: a System or asset XTM One pushed is never imported back as an inventory row (the Systems query reads `description` and `externalReferences`);
+- `opencti_system` (`providers/opencti/systems.py`) and `openaev_asset` (`providers/openaev/inventory_reads.py`): a System or asset XTM One pushed is never imported back as an inventory row (the Systems query reads `description` and `externalReferences`);
 - `ctem_evidence_health.gaps_of`: an OpenCRQ asset XTM One wrote, or whose every evidence source is XTM One, raises no evidence or coverage gap; an asset with no source keeps its `no_source` gap.
 
 Tests: `tests/test_xtm_one_authorship_4641.py`.

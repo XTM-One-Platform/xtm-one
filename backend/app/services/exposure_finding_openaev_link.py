@@ -69,7 +69,7 @@ async def openaev_finding_url(db: AsyncSession, finding: dict[str, Any], user_id
 
 
 async def _lookup(db: AsyncSession, user_id: str, cve: str, asset_name: str) -> str | None:
-    from app.integrations.providers.openaev._common import _api, aev_ui_url
+    from app.integrations.providers.openaev._common import aev_ui_url
     from app.services.ctem_metrics_collector import _user_creds
     from app.services.inventory.asset_links import safe_http_url
 
@@ -78,9 +78,7 @@ async def _lookup(db: AsyncSession, user_id: str, cve: str, asset_name: str) -> 
     if creds is None:
         return None
     base_url, headers = creds
-    resp, err = await _api(
-        base_url, headers, "post", cve_findings.SEARCH_PATH, "search CVE findings", json=cve_findings.search_body(cve)
-    )
+    resp, err = await cve_findings.search(base_url, headers, cve_findings.search_body(cve))
     if err or resp is None:
         return None
     body = resp.json() or {}

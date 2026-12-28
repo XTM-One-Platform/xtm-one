@@ -571,23 +571,31 @@ class OpenCrqEvidenceReader:
         self._headers = headers
         self._tenant = tenant
 
-    async def _call(self, procedure: str, action: str, payload: dict[str, Any]) -> Any:
-        from app.integrations.providers.opencrq._common import _trpc
-
-        data, err = await _trpc(self._base_url, self._headers, procedure, action, input=payload, tenant_id=self._tenant)
+    @staticmethod
+    def _answered(answer: tuple[Any, str | None]) -> Any:
+        data, err = answer
         if err:
             raise EvidenceReadError(err.splitlines()[0][:300])
         return data
 
     async def scenarios(self) -> list[dict[str, Any]]:
-        data = await self._call("riskScenarios.getRiskScenariosOverview", "list risk scenarios", {})
+        from app.integrations.providers.opencrq import risk_scenarios
+
+        data = self._answered(await risk_scenarios.overview(self._base_url, self._headers, self._tenant))
         return [s for s in data or [] if isinstance(s, dict)]
 
     async def evidence_health(self, scenario_id: str, max_age_days: int) -> dict[str, Any]:
-        data = await self._call(
-            "riskScenarios.getEvidenceHealth",
-            "read the evidence health of a risk scenario",
-            {"riskScenarioId": scenario_id, "maxAgeDays": max_age_days, "limit": ASSETS_PER_SCENARIO},
+        from app.integrations.providers.opencrq import risk_scenarios
+
+        data = self._answered(
+            await risk_scenarios.evidence_health(
+                self._base_url,
+                self._headers,
+                self._tenant,
+                scenario_id,
+                max_age_days=max_age_days,
+                limit=ASSETS_PER_SCENARIO,
+            )
         )
         return data if isinstance(data, dict) else {}
 

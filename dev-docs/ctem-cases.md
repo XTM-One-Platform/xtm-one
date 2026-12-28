@@ -622,7 +622,7 @@ column existed carry no path, so the copy reads unread until the next sync.
   (`app/integrations/providers/opencti/cvss.py`: `effective_cvss`,
   `opencti_cvss` over `x_opencti_cvss_v4_base_score`,
   `x_opencti_cvss_base_score`, `x_opencti_cvss_v2_base_score`). The case
-  read, the scope gate's OpenCTI score read (`ctem_cve_software.highest_scores`,
+  read, the scope gate's OpenCTI score read (`providers/opencti/cve_reads.highest_scores`,
   its `cvss_min` check records `version`), the OpenCTI signal evidence
   (`cvss_base_score`, `cvss_version`) and the OpenCTI tools' entity text (one
   `CVSS vN` line per version scored) use it. OpenCTI wins over the signal's

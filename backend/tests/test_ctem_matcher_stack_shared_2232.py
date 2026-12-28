@@ -326,12 +326,19 @@ async def test_remediation_batches_are_read_at_once_in_order(monkeypatch: pytest
         peak = max(peak, in_flight)
         await asyncio.sleep(0.01)
         in_flight -= 1
-        node = {"query": "coa" if query == vulnerability_reads._OCTI_REMEDIATIONS else "fix", "first": variables["to"][0]}
+        node = {
+            "query": "coa" if query == vulnerability_reads._OCTI_REMEDIATIONS else "fix",
+            "first": variables["to"][0],
+        }
         return {"stixCoreRelationships": {"edges": [{"node": node}]}}, None
 
     monkeypatch.setattr(opencti_common, "_graphql", graphql)
     ids = [f"v{i:04d}" for i in range(3 * vulnerability_reads.PAGE)]
     remediations, fixes = await vulnerability_reads._remediations_of(None, "u", {}, ids)  # type: ignore[arg-type]
-    assert [r["first"] for r in remediations] == [ids[0], ids[vulnerability_reads.PAGE], ids[2 * vulnerability_reads.PAGE]]
+    assert [r["first"] for r in remediations] == [
+        ids[0],
+        ids[vulnerability_reads.PAGE],
+        ids[2 * vulnerability_reads.PAGE],
+    ]
     assert [f["first"] for f in fixes] == [ids[0], ids[vulnerability_reads.PAGE], ids[2 * vulnerability_reads.PAGE]]
     assert peak == 6  # three batches, two reads each, all at once

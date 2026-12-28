@@ -197,27 +197,15 @@ async def read_matches(
     client: Any, base_url: str, headers: dict[str, str], wanted: list[Component]
 ) -> list[tuple[Component, dict[str, Any], str | None]] | None:
     """The ``(component, vulnerability, fixed version)`` OpenCTI knows; ``None`` when it could not answer."""
-    from app.integrations.providers.opencti._common import _graphql
-    from app.integrations.providers.opencti.filters import filter_group as _fg
-    from app.integrations.providers.opencti.vulnerability_reads import _OCTI_STACK_VULNS
-
     purls = sorted({c.purl for c in wanted} | {purl_parts(c.purl)[0] for c in wanted})
     found: list[dict[str, Any]] = []
     for start in range(0, len(purls), _PAGE):
         chunk = purls[start : start + _PAGE]
-        data, err = await _graphql(
-            client,
-            base_url,
-            headers,
-            vulnerability_reads._OCTI_SOFTWARE_BY_PURL,
-            {"filters": _fg([{"key": ["x_opencti_purl"], "values": chunk}]), "first": _PAGE * 4},
-        )
+        nodes, err = await vulnerability_reads.software_by_purl(client, base_url, headers, chunk, first=_PAGE * 4)
         if err:
             logger.info("CTEM dependency matching: OpenCTI software unavailable: %s", err)
             return None
-        found.extend(
-            (e or {}).get("node") or {} for e in ((data or {}).get("stixCyberObservables") or {}).get("edges") or []
-        )
+        found.extend(nodes)
     matched = match_software(found, wanted)
     if not matched:
         return []
@@ -226,38 +214,25 @@ async def read_matches(
     for start in range(0, len(ids), _PAGE):
         after: str | None = None
         while len(relations) < MAX_RELATIONS:
-            data, err = await _graphql(
-                client,
-                base_url,
-                headers,
-                _OCTI_STACK_VULNS,
-                {"from": ids[start : start + _PAGE], "first": _PAGE, "after": after},
+            page, after, err = await vulnerability_reads.stack_relations_page(
+                client, base_url, headers, ids[start : start + _PAGE], first=_PAGE, after=after
             )
             if err:
                 logger.info("CTEM dependency matching: OpenCTI vulnerabilities unavailable: %s", err)
                 return None
-            conn = (data or {}).get("stixCoreRelationships") or {}
-            relations.extend((e or {}).get("node") or {} for e in conn.get("edges") or [])
-            info = conn.get("pageInfo") or {}
-            after = info.get("endCursor")
-            if not info.get("hasNextPage") or not after:
+            relations.extend(page)
+            if not after:
                 break
     vuln_ids = sorted({str((r.get("to") or {}).get("id")) for r in relations if (r.get("to") or {}).get("id")})
     fixes: dict[str, list[tuple[str, str]]] = {}
     for start in range(0, len(vuln_ids), _PAGE):
-        data, err = await _graphql(
-            client,
-            base_url,
-            headers,
-            vulnerability_reads._OCTI_SOFTWARE_REMEDIATES_PURL,
-            {"to": vuln_ids[start : start + _PAGE], "first": _PAGE * 2},
+        fixing, err = await vulnerability_reads.remediating_software_by_purl(
+            client, base_url, headers, vuln_ids[start : start + _PAGE], first=_PAGE * 2
         )
         if err:  # no remediating Software is a known state: the fixed version stays unknown
             logger.info("CTEM dependency matching: OpenCTI remediating software unavailable: %s", err)
             continue
-        for vid, pairs in fixes_by_vulnerability(
-            (e or {}).get("node") or {} for e in ((data or {}).get("stixCoreRelationships") or {}).get("edges") or []
-        ).items():
+        for vid, pairs in fixes_by_vulnerability(fixing).items():
             fixes.setdefault(vid, []).extend(pairs)
     out: list[tuple[Component, dict[str, Any], str | None]] = []
     for rel in relations:

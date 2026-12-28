@@ -2434,7 +2434,7 @@ async def with_filed_activations(
             # A one-scenario case: the gate records it, so a later merge never moves its card (#5639).
             given = {**given, SCENARIO_ID_KEY: str(scenario_id)}
             payload = given
-        from app.integrations.providers.openaev._common import _api
+        from app.integrations.providers.openaev import scenario_reads
         from app.services.ctem_metrics_collector import _user_creds
 
         # release False: the work item write's transaction stays open under this read.
@@ -2442,8 +2442,8 @@ async def with_filed_activations(
         if cred is None:
             return payload
         base_url, headers = cred
-        resp, err = await _api(
-            base_url, headers, "get", f"/api/scenarios/{scenario_id}/injects", "inject activations at gate filing"
+        resp, err = await scenario_reads.scenario_injects(
+            base_url, headers, scenario_id, "inject activations at gate filing"
         )
         if err or resp is None or not resp.content:
             return payload

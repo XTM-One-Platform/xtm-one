@@ -195,6 +195,18 @@ def detail_order(items: Sequence[Mapping[str, Any]]) -> list[str]:
     return list(dict.fromkeys(_text(i.get("id")) for i in ordered))
 
 
+async def read_detail(base_url: str, headers: Any, tenant: str, asset_id: str) -> tuple[Any, str | None]:
+    """One supporting asset with its identity properties, as OpenCRQ answers it."""
+    return await _common._trpc(
+        base_url,
+        headers,
+        "supportingAssets.getSupportingAsset",
+        "get supporting asset",
+        input={"id": asset_id},
+        tenant_id=tenant,
+    )
+
+
 async def read_assets(base_url: str, headers: Any, tenant: str, filters: Mapping[str, Any]) -> AssetsRead:
     """The tenant's supporting assets as ``assets`` rows, every page, every detail (#5458)."""
     read = AssetsRead()
@@ -225,14 +237,7 @@ async def read_assets(base_url: str, headers: Any, tenant: str, filters: Mapping
 
     async def one(asset_id: str) -> tuple[str, dict[str, Any] | None]:
         async with semaphore:
-            detail, err = await _common._trpc(
-                base_url,
-                headers,
-                "supportingAssets.getSupportingAsset",
-                "get supporting asset",
-                input={"id": asset_id},
-                tenant_id=tenant,
-            )
+            detail, err = await read_detail(base_url, headers, tenant, asset_id)
         if err or not isinstance(detail, dict):
             logger.info("Organization import: OpenCRQ supporting asset %s detail unread: %s", asset_id, err)
             return asset_id, None

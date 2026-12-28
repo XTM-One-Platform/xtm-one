@@ -275,7 +275,7 @@ async def read_cves_bulk(
             if node.get("id"):
                 ids.add(str(node["id"]))
     if not ids:
-        return out
+        return dict(out)
     first = min(BULK_MAX_RELATIONS, MAX_RELATIONS * len(ids))
     variables = {"to": sorted(ids), "first": first}
     data, err = await _common._graphql(client, base_url, headers, _OCTI_CVE_SOFTWARE_BY_CVE, variables)

@@ -33,11 +33,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import release_db_connection_before_loop
 from app.core.utils import format_exception_message
 from app.integrations.numbers import to_int
-from app.integrations.providers.openaev import _common as openaev_common
-from app.integrations.providers.openaev import cve_findings
+from app.integrations.providers.openaev import cve_findings, paths
 from app.integrations.providers.openaev import posture_reads as aev_posture
 from app.integrations.providers.openaev._common import _search_body, parse_finding
-from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import posture_reads as octi_posture
 from app.integrations.providers.opencti import stack_reads
 from app.integrations.providers.opencti.capabilities import attach_probe
@@ -698,13 +696,10 @@ async def _aev_cve_assets(
     read = 0
     page = 0
     while True:
-        resp, err = await openaev_common._api(
+        resp, err = await cve_findings.search(
             base_url,
             headers,
-            "post",
-            "/api/findings/search",
-            "search CVE findings",
-            json=_search_body(page=page, size=_EXPOSED_PAGE, filter_group=cve_findings._AEV_OPEN_CVE_FILTER),
+            _search_body(page=page, size=_EXPOSED_PAGE, filter_group=cve_findings._AEV_OPEN_CVE_FILTER),
             client=client,
         )
         if err or resp is None:
@@ -929,14 +924,7 @@ async def _collect_opencti_cyber(
     # cross-product threat-informed coverage stays best-effort but is no longer
     # silently truncated at 100 on threat-rich tenants.
     if threat_tcodes is None:
-        threat_tech_data, _ = await opencti_common._graphql(client, base_url, headers, octi_posture._OCTI_THREAT_TECH)
-        threat_tcodes = sorted(
-            {
-                (r.get("entity") or {}).get("x_mitre_id")
-                for r in (threat_tech_data or {}).get("threatTech") or []
-                if (r.get("entity") or {}).get("x_mitre_id")
-            }
-        )
+        threat_tcodes = await octi_posture._octi_threat_tcodes_capped(client, base_url, headers)
 
     vulns_total = counts.get("vulnerabilities", 0)
     observables_total = counts.get("observables", 0)
@@ -1321,17 +1309,7 @@ async def _aev_expectations_drift(
         return None
     results = await _gather_bounded(
         _AEV_MAX_CONCURRENCY,
-        *(
-            openaev_common._api(
-                base_url,
-                headers,
-                "get",
-                f"/api/exercises/{eid}/expectations-drift",
-                "expectations drift",
-                client=client,
-            )
-            for eid in ids
-        ),
+        *(aev_posture.simulation_drift(base_url, headers, client, eid) for eid in ids),
     )
     drifted = 0
     seen = False
@@ -1491,23 +1469,23 @@ async def _collect_openaev(
         kill_chain_phases,
     ) = await _gather_bounded(
         _AEV_MAX_CONCURRENCY,
-        aev_posture._aev_total(base_url, headers, "/api/endpoints/search", client=client),
+        aev_posture._aev_total(base_url, headers, paths.ENDPOINTS_SEARCH, client=client),
         aev_posture._aev_asset_groups_total(base_url, headers, client),
-        aev_posture._aev_total(base_url, headers, "/api/security_platforms/search", client=client),
+        aev_posture._aev_total(base_url, headers, paths.SECURITY_PLATFORMS_SEARCH, client=client),
         aev_posture._aev_domain_coverage(base_url, headers, client),
-        aev_posture._aev_total(base_url, headers, "/api/findings/search", client=client),
+        aev_posture._aev_total(base_url, headers, paths.FINDINGS_SEARCH, client=client),
         aev_posture._aev_total(
             base_url,
             headers,
-            "/api/findings/search",
-            _search_body(size=1, filter_group=cve_findings._AEV_CVE_FILTER),
+            paths.FINDINGS_SEARCH,
+            _search_body(size=1, filter_group=cve_findings._AEV_CVE_FINDINGS_FILTER),
             client=client,
         ),
-        aev_posture._aev_total(base_url, headers, "/api/scenarios/search", client=client),
-        aev_posture._aev_total(base_url, headers, "/api/payloads/search", client=client),
-        aev_posture._aev_total(base_url, headers, "/api/atomic-testings/search", client=client),
+        aev_posture._aev_total(base_url, headers, paths.SCENARIOS_SEARCH, client=client),
+        aev_posture._aev_total(base_url, headers, paths.PAYLOADS_SEARCH, client=client),
+        aev_posture._aev_total(base_url, headers, paths.ATOMIC_TESTS_SEARCH, client=client),
         aev_posture._aev_finished_exercises(base_url, headers, client, since_iso=validation_since),
-        aev_posture._aev_total(base_url, headers, "/api/attack_patterns/search", client=client),
+        aev_posture._aev_total(base_url, headers, paths.ATTACK_PATTERNS_SEARCH, client=client),
         aev_posture._aev_collectors_active(base_url, headers, client),
         aev_posture._aev_attack_coverage(base_url, headers, client),
         aev_posture._aev_kill_chain_phases(base_url, headers, client),
@@ -1610,14 +1588,7 @@ async def _collect_openaev(
             eid = sim.get("exercise_id")
             if not eid:
                 continue
-            ap_resp, ap_err = await openaev_common._api(
-                base_url,
-                headers,
-                "get",
-                f"/api/exercises/{eid}/injects/results-by-attack-patterns",
-                "att&ck results",
-                client=client,
-            )
+            ap_resp, ap_err = await aev_posture.simulation_attack_results(base_url, headers, client, eid)
             if ap_err or ap_resp is None:
                 continue
             for row in ap_resp.json() or []:

@@ -45,14 +45,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
-from app.integrations.providers.openaev import _common as openaev_common
 from app.integrations.providers.openaev import cve_findings
 from app.integrations.providers.openaev._common import Finding, _search_body, parse_finding
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import vulnerability_reads
 from app.integrations.providers.opencti.capabilities import attach_probe
 from app.integrations.providers.opencti.cvss import opencti_cvss as shared_opencti_cvss
-from app.integrations.providers.opencti.filters import filter_group as _fg
 from app.integrations.providers.opencti.stack_reads import _read_stack_software
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
@@ -1565,29 +1563,11 @@ async def _read_opencti_scoped(
     ids = [n["id"] for n in software if n.get("id") and match(n)]
     if not ids or not vuln_ids:
         return OpenCtiRead([], complete)
-    relations: list[dict[str, Any]] = []
-    for start in range(0, len(ids), vulnerability_reads._STACK_IDS_CHUNK):
-        after: str | None = None
-        while True:
-            variables = {
-                "from": ids[start : start + vulnerability_reads._STACK_IDS_CHUNK],
-                "to": vuln_ids,
-                "first": vulnerability_reads.PAGE,
-                "after": after,
-            }
-            data, err = await opencti_common._graphql(
-                client, base_url, headers, vulnerability_reads._OCTI_CASE_VULNS, variables
-            )
-            if err:
-                logger.info("CTEM cases: OpenCTI case vulnerabilities unavailable: %s", err)
-                _failed(err)
-                return None
-            conn = (data or {}).get("stixCoreRelationships") or {}
-            relations.extend((e or {}).get("node") or {} for e in conn.get("edges") or [])
-            info = conn.get("pageInfo") or {}
-            after = info.get("endCursor")
-            if not info.get("hasNextPage") or not after:
-                break
+    relations, err = await vulnerability_reads.case_relations(client, base_url, headers, ids, vuln_ids)
+    if err:
+        logger.info("CTEM cases: OpenCTI case vulnerabilities unavailable: %s", err)
+        _failed(err)
+        return None
     remediations, fixes = await vulnerability_reads._remediations_of(
         client, base_url, headers, vulnerability_reads._vulnerability_ids(relations)
     )
@@ -1611,13 +1591,10 @@ async def _read_openaev(
     findings: list[dict[str, Any]] = []
     page = 0
     while len(findings) < AEV_FINDING_CAP:
-        resp, err = await openaev_common._api(
+        resp, err = await cve_findings.search(
             base_url,
             headers,
-            "post",
-            "/api/findings/search",
-            "search CVE findings",
-            json=_search_body(page=page, size=vulnerability_reads.PAGE, filter_group=window),
+            _search_body(page=page, size=vulnerability_reads.PAGE, filter_group=window),
             client=client,
             retry_transient=True,
         )
@@ -1729,18 +1706,11 @@ async def _read_opencti_by_id(
     out: list[rules.SourceIssue] = []
     for start in range(0, len(ids), vulnerability_reads.PAGE):
         chunk = ids[start : start + vulnerability_reads.PAGE]
-        data, err = await opencti_common._graphql(
-            client,
-            base_url,
-            headers,
-            vulnerability_reads._OCTI_VULNS_BY_ID,
-            {"filters": _fg([{"key": ["id"], "values": chunk}]), "first": len(chunk)},
-        )
+        nodes, err = await vulnerability_reads.vulnerabilities_by_id(client, base_url, headers, chunk)
         if err:
             logger.info("CTEM cases: OpenCTI lookup by id unavailable: %s", err)
             return None
-        for edge in ((data or {}).get("vulnerabilities") or {}).get("edges") or []:
-            node = (edge or {}).get("node") or {}
+        for node in nodes:
             if not node.get("id"):
                 continue
             name = (node.get("name") or "").strip() or node["id"]
@@ -1774,9 +1744,7 @@ async def _read_openaev_by_id(
 
     async def lookup(fid: str) -> tuple[Any, str | None]:
         async with gate:
-            return await openaev_common._api(
-                base_url, headers, "get", f"/api/findings/{fid}", "get finding", client=client, retry_transient=True
-            )
+            return await cve_findings.finding(base_url, headers, fid, client=client)
 
     found: list[dict[str, Any]] = []
     gone: list[str] = []
@@ -2141,20 +2109,10 @@ async def _search_cve_findings(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cve: str
 ) -> list[Finding] | None:
     """Every CVE finding of value *cve*, whatever its status; ``None`` on an error or past a page."""
-    group = {
-        "mode": "and",
-        "filters": [
-            *cve_findings._AEV_CVE_FINDINGS_FILTER["filters"],
-            {"key": "finding_value", "mode": "or", "operator": "eq", "values": [cve]},
-        ],
-    }
-    resp, err = await openaev_common._api(
+    resp, err = await cve_findings.search(
         base_url,
         headers,
-        "post",
-        "/api/findings/search",
-        "search CVE findings",
-        json=_search_body(page=0, size=vulnerability_reads.PAGE, filter_group=group),
+        _search_body(page=0, size=vulnerability_reads.PAGE, filter_group=cve_findings.value_filter(cve)),
         client=client,
         retry_transient=True,
     )

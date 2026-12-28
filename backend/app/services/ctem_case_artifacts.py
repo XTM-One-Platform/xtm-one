@@ -194,11 +194,10 @@ async def _remove_opencti(cred: tuple[str, dict[str, str]], art: dict[str, Any],
 
 async def _remove_openaev(cred: tuple[str, dict[str, str]], art: dict[str, Any]) -> str:
     """Delete one OpenAEV scenario the case recorded; ``removed`` or why it was kept."""
-    from app.integrations.providers.openaev._common import _api
+    from app.integrations.providers.openaev import scenario_reads
 
     base_url, headers = cred
-    path = f"/api/scenarios/{art['id']}"
-    resp, err = await _api(base_url, headers, "get", path, "read scenario")
+    resp, err = await scenario_reads.scenario(base_url, headers, art["id"], "read scenario")
     if err or resp is None:
         return f"kept: not read ({err})"[:300]
     scenario = resp.json() if resp.content else {}
@@ -209,7 +208,7 @@ async def _remove_openaev(cred: tuple[str, dict[str, str]], art: dict[str, Any])
     why = _verdict(scenario.get("scenario_created_at"), scenario.get("scenario_updated_at"), art)
     if why:
         return why
-    _, err = await _api(base_url, headers, "delete", path, "delete scenario")
+    _, err = await scenario_reads.delete_scenario(base_url, headers, art["id"])
     if err:
         return f"kept: delete refused ({err})"[:300]
     return "removed"

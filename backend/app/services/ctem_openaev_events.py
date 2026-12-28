@@ -34,6 +34,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.providers.openaev import paths
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services.ctem_validation_window import caseless_data, finish_data, read_window
 
@@ -120,7 +121,6 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
     line is kept as ``openaev_message`` for the evidence. A finding that cannot be read keeps a
     label that names its id, so two unread findings never share one label.
     """
-    from urllib.parse import quote
 
     from app.core.config import settings
     from app.integrations.providers.openaev._common import parse_finding
@@ -134,7 +134,7 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
     if str(meta.get("resource_type") or "").upper() != "FINDING" or not finding_id or meta.get("finding_type"):
         return False
     try:
-        body = await _read_object(integration_id, f"/api/findings/{quote(finding_id, safe='')}")
+        body = await _read_object(integration_id, paths.finding(finding_id))
     except Exception:
         logger.warning("OpenAEV finding %s not read for its host and assets", finding_id, exc_info=True)
         body = None
@@ -164,7 +164,6 @@ async def with_inject_source(integration_id: str, finding: Any) -> Any:
     The passive class of a Censys or Shodan finding OpenAEV stamped no observation for comes from
     its source contract. Unchanged when it names no inject or the inject is not read; never raises.
     """
-    from urllib.parse import quote
 
     from app.integrations.providers.openaev._common import finding_with_source, inject_source
 
@@ -172,7 +171,7 @@ async def with_inject_source(integration_id: str, finding: Any) -> Any:
     if not inject_id or getattr(finding, "source", None):
         return finding
     try:
-        body = await _read_object(integration_id, f"/api/injects/{quote(str(inject_id), safe='')}")
+        body = await _read_object(integration_id, paths.inject(inject_id))
     except Exception:
         logger.warning("OpenAEV inject %s not read for the source of its finding", inject_id, exc_info=True)
         return finding
@@ -185,7 +184,6 @@ async def with_port_scan(integration_id: str, finding: Any) -> tuple[Any, str]:
     The protocol is empty when the inject was not read, is no port scan or reads both: OpenAEV names none on the
     finding, and a port of a UDP scan is never written as TCP. Never raises.
     """
-    from urllib.parse import quote
 
     from app.integrations.providers.openaev._common import finding_with_source, inject_source
     from app.services.ctem_exposure_rescan import is_exposure_scan, scan_protocols
@@ -194,7 +192,7 @@ async def with_port_scan(integration_id: str, finding: Any) -> tuple[Any, str]:
     if not inject_id:
         return finding, ""
     try:
-        body = await _read_object(integration_id, f"/api/injects/{quote(str(inject_id), safe='')}")
+        body = await _read_object(integration_id, paths.inject(inject_id))
     except Exception:
         logger.warning("OpenAEV inject %s not read for the protocol of its port", inject_id, exc_info=True)
         return finding, ""
@@ -287,11 +285,10 @@ async def read_asset_facts(integration_id: str, asset_id: str) -> dict[str, Any]
     ``{}`` when OpenAEV answers the asset does not exist (or carries no identity key), ``None``
     when it was not read. Raises what the read raises.
     """
-    from urllib.parse import quote
 
     facts: dict[str, Any] = {}
     unread = False
-    for path in (f"/api/endpoints/{quote(asset_id, safe='')}", f"/api/assets/{quote(asset_id, safe='')}"):
+    for path in (paths.endpoint(asset_id), paths.asset(asset_id)):
         body = await _read_object(integration_id, path)
         if body is None:
             unread = True
@@ -377,7 +374,6 @@ async def stamp_scenario_targets(event: str, payload: dict[str, Any], *, integra
     assertion (path 5, :func:`stamp_reachability_assertion` runs first) is left as is. Verified
     deliveries only; never raises; ``True`` when targets were written.
     """
-    from urllib.parse import quote
 
     from app.core.config import settings
 
@@ -390,7 +386,7 @@ async def stamp_scenario_targets(event: str, payload: dict[str, Any], *, integra
     if meta.get("reachability_assertion") is True or SCENARIO_TARGETS_READ in meta:
         return False
     try:
-        body = await _read_object(integration_id, f"/api/scenarios/{quote(scenario_id, safe='')}/injects")
+        body = await _read_object(integration_id, paths.scenario_injects(scenario_id))
     except Exception:
         logger.warning("OpenAEV scenario %s not read for its inject targets", scenario_id, exc_info=True)
         body = None
@@ -414,7 +410,7 @@ async def stamp_scenario_targets(event: str, payload: dict[str, Any], *, integra
     names: list[str] = []
     for group_id in group_ids:
         try:
-            group = await _read_object(integration_id, f"/api/asset_groups/{quote(group_id, safe='')}")
+            group = await _read_object(integration_id, paths.asset_group(group_id))
         except Exception:
             logger.warning("OpenAEV asset group %s not read for its name", group_id, exc_info=True)
             group = None
@@ -431,9 +427,8 @@ async def stamp_scenario_targets(event: str, payload: dict[str, Any], *, integra
 
 
 async def _read_assertion_flag(integration_id: str, scenario_id: str) -> bool | None:
-    from urllib.parse import quote
 
-    body = await _read_object(integration_id, f"/api/scenarios/{quote(scenario_id, safe='')}")
+    body = await _read_object(integration_id, paths.scenario(scenario_id))
     value = body.get(ASSERTION_FIELD) if isinstance(body, dict) else None
     return value if isinstance(value, bool) else None
 
@@ -601,8 +596,8 @@ async def _read_object(integration_id: str, path: str, *, method: str = "get", b
 #: field is read nested. An atomic test (#4628) is an inject: its status keeps the end of
 #: its run, and a relaunch gives it a new inject id anyway.
 ONCE_PER_OCCURRENCE: dict[str, tuple[str, str]] = {
-    "simulation_finished": ("/api/exercises/{id}", "exercise_end_date"),
-    "atomic_test_finished": ("/api/atomic-testings/{id}", "inject_status.tracking_end_date"),
+    "simulation_finished": (paths.SIMULATION, "exercise_end_date"),
+    "atomic_test_finished": (paths.ATOMIC_TEST, "inject_status.tracking_end_date"),
 }
 #: How long a delivered occurrence is remembered (a later update past it starts one more run).
 REPEAT_TTL_SECONDS = 30 * 24 * 3600
@@ -719,7 +714,7 @@ def event_id(case: CtemCase, event: str, facts: Mapping[str, str]) -> str:
 
 
 #: #4879: the OpenAEV read of an atomic test (an inject run outside a simulation).
-ATOMIC_TEST_PATH = "/api/atomic-testings/{id}"
+ATOMIC_TEST_PATH = paths.ATOMIC_TEST
 #: #4879: the inject statuses of a finished run (OpenAEV ``ExecutionStatus.isClosed``; ``SUCCESS`` is the
 #: legacy name of ``EXECUTED``, the two ``MAYBE_*`` are deprecated error statuses still stored).
 CLOSED_INJECT_STATUSES: frozenset[str] = frozenset(
@@ -809,10 +804,9 @@ async def simulation_scenario(integration_id: str | None, simulation_id: str) ->
     """The scenario a simulation (exercise) belongs to (#4301), ``None`` when unread. Never raises."""
     if not integration_id or not simulation_id:
         return None
-    from urllib.parse import quote
 
     try:
-        body = await _read_object(integration_id, f"/api/exercises/{quote(simulation_id, safe='')}")
+        body = await _read_object(integration_id, paths.simulation(simulation_id))
     except Exception:
         logger.warning("OpenAEV simulation %s not read for its scenario", simulation_id, exc_info=True)
         return None
@@ -922,7 +916,6 @@ async def note_finding_state(event: str, finding_id: str, integration_id: str) -
 
     Never raises. One that cannot be read keeps its state: the hourly check (``exposure_finding_states``) reads it again.
     """
-    from urllib.parse import quote
 
     from app.integrations.providers.openaev._common import parse_finding
     from app.services.ctem_signal_listeners import end_at_source, reopen_at_source
@@ -930,7 +923,7 @@ async def note_finding_state(event: str, finding_id: str, integration_id: str) -
     if not finding_id:
         return
     try:
-        body = await _read_object(integration_id, f"/api/findings/{quote(finding_id, safe='')}")
+        body = await _read_object(integration_id, paths.finding(finding_id))
     except Exception:
         logger.warning("OpenAEV finding %s not read for its state", finding_id, exc_info=True)
         return

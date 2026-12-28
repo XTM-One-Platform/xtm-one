@@ -23,7 +23,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
-LOOKUP_PROCEDURE = "xtm.lookup"
 #: Seconds an answer (a link or none) is kept per finding, and the most findings kept.
 CACHE_SECONDS = 300
 CACHE_SIZE = 512
@@ -93,7 +92,8 @@ async def opencrq_finding_url(db: AsyncSession, finding: dict[str, Any]) -> str 
 
 
 async def _lookup(db: AsyncSession, sync: Any, key: str) -> str | None:
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+    from app.integrations.providers.opencrq._common import _resolve_tenant
+    from app.integrations.providers.opencrq.risk_scenarios import lookup_finding
     from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
     connection = await _opencrq_connection(db, str(sync.owner_user_id))
@@ -103,12 +103,5 @@ async def _lookup(db: AsyncSession, sync: Any, key: str) -> str | None:
     tenant, err = await _resolve_tenant(base_url, headers, str((sync.filters or {}).get("tenant_id") or ""))
     if err or not tenant:
         return None
-    result, err = await _trpc(
-        base_url,
-        headers,
-        LOOKUP_PROCEDURE,
-        "lookup finding",
-        input={"kind": "FINDING", "keys": [key]},
-        tenant_id=str(tenant),
-    )
+    result, err = await lookup_finding(base_url, headers, str(tenant), key)
     return None if err else first_url(result)

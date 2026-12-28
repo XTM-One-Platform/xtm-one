@@ -106,7 +106,7 @@ async def _read_opencrq_assets(db: AsyncSession, user_id: str, filters: dict[str
 async def _opencrq_options(db: AsyncSession, user_id: str, *, targets: bool = False) -> FilterOptions:
     """OpenCRQ's levels and tenants; with *targets*, the organizations and business value categories of
     the default tenant a primary-asset push writes into (#5263), unavailable when the tenant is not one."""
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+    from app.integrations.providers.opencrq._common import _resolve_tenant
     from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
     result = FilterOptions(options={"min_criticality": [option(level) for level in primary_assets.OPENCRQ_LEVELS]})
@@ -117,7 +117,7 @@ async def _opencrq_options(db: AsyncSession, user_id: str, *, targets: bool = Fa
             result.unavailable.update(dict.fromkeys(primary_assets.OPENCRQ_PRIMARY_ASSET_TARGETS, "not_connected"))
         return result
     base_url, headers = connection
-    tenants, err = await _trpc(base_url, headers, "tenants.getTenants", "list tenants")
+    tenants, err = await primary_assets.read_tenants(base_url, headers)
     if err:
         logger.warning("Organization import: OpenCRQ tenants unreadable: %s", err)
         result.unavailable["tenant_id"] = "unreadable"
@@ -128,9 +128,9 @@ async def _opencrq_options(db: AsyncSession, user_id: str, *, targets: bool = Fa
     if not targets:
         return result
     tenant, err = await _resolve_tenant(base_url, headers, "")
-    for key, (procedure, action) in primary_assets.OPENCRQ_PRIMARY_ASSET_TARGETS.items():
+    for key in primary_assets.OPENCRQ_PRIMARY_ASSET_TARGETS:
         items, err_items = (
-            (None, err) if err else await _trpc(base_url, headers, procedure, action, tenant_id=tenant or "")
+            (None, err) if err else await primary_assets.read_targets(base_url, headers, tenant or "", key)
         )
         if err_items:
             result.unavailable[key] = "unreadable"
