@@ -18,6 +18,7 @@ backend/
 │   │   ├── cancellation.py  ← Cancellation-resilient cleanup (`uncancel_during_cleanup`, `run_cleanup_to_completion`, `run_to_completion`)
 │   │   ├── color.py         ← Pure-stdlib colour maths (parse_hex_color, format_hex, srgb_to_lab, delta_e, chroma)
 │   │   ├── config.py        ← Settings from env vars (Pydantic BaseSettings)
+│   │   ├── connection_gate.py ← Loopback SOCKS5 server opening a browser's connections to checked addresses
 │   │   ├── constants.py     ← Shared constants of services and API routes
 │   │   ├── cpu_time.py      ← What a budget on CPU work is charged: CPU time, never load
 │   │   ├── csp.py           ← Content-Security-Policy on every HTML document: report-only / enforce / off, the SPA policy, per-page policies (`register_page_policy`), inline scripts allowed by hash
