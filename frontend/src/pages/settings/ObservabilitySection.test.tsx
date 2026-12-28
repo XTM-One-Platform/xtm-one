@@ -115,7 +115,7 @@ describe("ObservabilitySection audit log retention field", () => {
       expect(screen.getByRole("heading", { level: 4, name })).toBeInTheDocument();
     }
     expect(screen.getByText("What the platform stores of each run, and for how long.")).toBeInTheDocument();
-    expect(screen.getByText("How long the record of user and administrator actions is kept.")).toBeInTheDocument();
+    expect(screen.getByText("How long the record of user and administrator actions and of webhook calls is kept.")).toBeInTheDocument();
     expect(screen.getAllByRole("img", { name: "About this field" }).length).toBeGreaterThanOrEqual(4);
   });
 

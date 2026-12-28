@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_AUDIT_LOG_RETENTION_DAYS } from "@/lib/audit-log-retention";
 import type { WebhookCall, WebhookCallsResponse } from "@/lib/webhook-calls";
 import { renderWithProviders } from "@/testing/providers";
 
@@ -162,6 +163,18 @@ describe("the webhook calls of the audit logs", () => {
     draw("/logs/webhook-calls?run=r1&verdict=refused");
     expect(screen.getByText("No webhook call matches your filters.")).toBeInTheDocument();
   });
+
+  it.each(["webhook-calls", "webhook-calls?run=r1", "webhook-senders"])(
+    "reads back past the longest retention with no time range on %s",
+    (page) => {
+      draw(`/logs/${page}`);
+      const oldestKept = Date.now() - MAX_AUDIT_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+      expect(useWebhookCalls).toHaveBeenCalled();
+      for (const [params] of useWebhookCalls.mock.calls) {
+        expect(Date.parse((params as { date_from: string }).date_from)).toBeLessThan(oldestKept);
+      }
+    },
+  );
 
   it.each(["address=203.0.113.7", "run=r1"])("counts one filter for %s", (query) => {
     draw(`/logs/webhook-calls?${query}`);

@@ -16382,7 +16382,7 @@
   "The first part of the Purview address, for example mycompany for mycompany.purview.azure.com. Empty: the Data Map and data catalog tools are not available.": "The first part of the Purview address, for example mycompany for mycompany.purview.azure.com. Empty: the Data Map and data catalog tools are not available.",
   "Whether the agents post as a person or as a page.": "Whether the agents post as a person or as a page.",
   "Personal account posts as the user who connects {provider}. Page posts as a page or organisation that user manages.": "Personal account posts as the user who connects {provider}. Page posts as a page or organisation that user manages.",
-  "How long audit log entries are kept, in days. For example, 365 keeps one year. Each user's last sign-in is kept past this window, so the Users page last login and the Security Audit dormant-account check keep their 30 days. Empty goes back to 90 days.": "How long audit log entries are kept, in days. For example, 365 keeps one year. Each user's last sign-in is kept past this window, so the Users page last login and the Security Audit dormant-account check keep their 30 days. Empty goes back to 90 days.",
+  "How long audit log entries and webhook calls are kept, in days. For example, 365 keeps one year. Each user's last sign-in is kept past this window, so the Users page last login and the Security Audit dormant-account check keep their 30 days. Empty goes back to 90 days.": "How long audit log entries and webhook calls are kept, in days. For example, 365 keeps one year. Each user's last sign-in is kept past this window, so the Users page last login and the Security Audit dormant-account check keep their 30 days. Empty goes back to 90 days.",
   "Enter a number of days from {min} to {max}.": "Enter a number of days from {min} to {max}.",
   "Entry port: a handover from outside the fleet arrives at its orchestrator": "Entry port: a handover from outside the fleet arrives at its orchestrator",
   "Model usage": "Model usage",
@@ -16540,7 +16540,7 @@
   "The address of the Langfuse server. Empty uses {host}.": "The address of the Langfuse server. Empty uses {host}.",
   "The Langfuse server the traces are sent to, with its scheme. For example, https://langfuse.example.com for a server you host.": "The Langfuse server the traces are sent to, with its scheme. For example, https://langfuse.example.com for a server you host.",
   "What the platform stores of each run, and for how long.": "What the platform stores of each run, and for how long.",
-  "How long the record of user and administrator actions is kept.": "How long the record of user and administrator actions is kept.",
+  "How long the record of user and administrator actions and of webhook calls is kept.": "How long the record of user and administrator actions and of webhook calls is kept.",
   "Sends each model call to a Langfuse server, in addition to the local traces.": "Sends each model call to a Langfuse server, in addition to the local traces.",
   "On: each trace also keeps the prompts, answers, tool arguments and tool results, which the Traces pages show to debug a run. Off: a failed run is harder to debug. The Langfuse export is not affected.": "On: each trace also keeps the prompts, answers, tool arguments and tool results, which the Traces pages show to debug a run. Off: a failed run is harder to debug. The Langfuse export is not affected.",
   "The public key of the Langfuse project that receives the traces, in that project's API keys settings. It starts with pk-lf-. Empty keeps the key already stored. Only the Langfuse export reads it.": "The public key of the Langfuse project that receives the traces, in that project's API keys settings. It starts with pk-lf-. Empty keeps the key already stored. Only the Langfuse export reads it.",
@@ -25705,9 +25705,6 @@
   "The findings of this source never close by themselves: it has no closed state to read.": "The findings of this source never close by themselves: it has no closed state to read.",
   "{source} deleted the finding: nothing proves it fixed": "{source} deleted the finding: nothing proves it fixed",
   "{source} ignored the finding: nothing proves it fixed": "{source} ignored the finding: nothing proves it fixed",
-  "Deleted integration": "Deleted integration",
-  "Field to fill in:": "Field to fill in:",
-  "Path to block:": "Path to block:",
   "not listed": "not listed",
   "Why some calls are not listed": "Why some calls are not listed",
   "Counted without a row of their own (at most {max} rows of each kind per hour): {count}.": "Counted without a row of their own (at most {max} rows of each kind per hour): {count}.",
@@ -25772,5 +25769,8 @@
   "Not verified": "Not verified",
   "Sender": "Sender",
   "Received twice": "Received twice",
-  "Passed on": "Passed on"
+  "Passed on": "Passed on",
+  "Deleted integration": "Deleted integration",
+  "Field to fill in:": "Field to fill in:",
+  "Path to block:": "Path to block:"
 }

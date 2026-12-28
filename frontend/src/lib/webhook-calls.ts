@@ -2,6 +2,7 @@
 
 /** The recorded inbound webhook calls (`GET /audit-logs/webhook-calls`): their shape and the words of the page. */
 
+import { MAX_AUDIT_LOG_RETENTION_DAYS } from "./audit-log-retention.ts";
 import { type DateRange, resolveDateRange } from "./date-range.ts";
 
 export interface WebhookCallRun {
@@ -165,8 +166,8 @@ export function webhookRunHref(run: WebhookCallRun): string {
 
 export const WEBHOOK_CALLS_PATH = "/logs/webhook-calls";
 
-/** Longer than any retention: no time range reads every call kept. */
-const EVERYTHING_MS = 31 * 24 * 60 * 60 * 1000;
+/** A day past the longest audit log retention, which the calls follow: no time range reads every call kept. */
+const EVERYTHING_MS = (MAX_AUDIT_LOG_RETENTION_DAYS + 1) * 24 * 60 * 60 * 1000;
 
 /** The instants of *range*; none asks for every call kept, where the API alone would read one day. */
 export function webhookCallDates(range: DateRange): { date_from?: string; date_to?: string } {
