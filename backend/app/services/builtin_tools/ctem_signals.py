@@ -199,6 +199,17 @@ def reader_last_run(runs: dict[str, dict[str, Any] | None]) -> dict[str, Any] | 
     return {"integration_id": iid, **{k: run[k] for k in READER_RUN_FIELDS if k in run}}
 
 
+def source_read_gaps(source: dict[str, Any]) -> list[dict[str, Any]]:
+    """#7158: what the last findings read could not read for *source* (a ``path_sources`` row), one entry per
+    integration the source uses and per reason, as the Signal sources page shows it. Pure."""
+    return [
+        {"integration_id": integration["id"], **gap}
+        for integration in source.get("integrations") or []
+        if integration.get("used")
+        for gap in integration.get("read_gaps") or []
+    ]
+
+
 def signal_sources_report(
     bound: Any,
     trigger_path: str = "",
@@ -216,12 +227,17 @@ def signal_sources_report(
     ``last_signal_at``, ``quiet_reason`` (from *quiet*) and ``silent_reason`` (with *evaluations*),
     and with *by_source* each source its own ``count_30d`` and ``last_signal_at``: the page's reads.
 
-    #5468: with *reader_runs* (provider of a findings reader to its integrations' last runs), each source of such
-    a provider carries ``last_run`` (:func:`reader_last_run`, ``None`` when no reader ran) and its path
-    ``reader_failing`` when one of them ended on an error; a source with no findings reader has no ``last_run``.
+    #5468: with *reader_runs* (provider of a findings reader to its integrations' last runs), each source that
+    reader reads (:func:`exposure_finding_inventory.reader_covers`) carries ``last_run`` (:func:`reader_last_run`,
+    ``None`` when no reader ran); a source no findings reader reads has none.
+
+    #7158: a source the last read could not read whole carries ``read_gaps`` (:func:`source_read_gaps`), and
+    ``reader_failing`` is true on a path when a ``last_run`` there ended on an error or a source used there has a
+    gap. ``status`` is the page's and says neither.
     """
     from app.services.ctem_signal_sources import PATH_SOURCES, path_sources, path_status
     from app.services.ctem_signals import silent_reason, source_activity
+    from app.services.exposure_finding_inventory import reader_covers
 
     paths: list[dict[str, Any]] = []
     for path in PATH_SOURCES:
@@ -230,7 +246,13 @@ def signal_sources_report(
         sources = path_sources(path, bound)
         seen = [source_activity(path, s, by_source) if by_source is not None else {} for s in sources]
         runs = reader_runs or {}
-        last = [{"last_run": reader_last_run(runs[s["provider"]])} if s["provider"] in runs else {} for s in sources]
+        last = [
+            {"last_run": reader_last_run(runs[s["provider"]])}
+            if s["provider"] in runs and reader_covers(s["provider"], path, s["name"])
+            else {}
+            for s in sources
+        ]
+        gaps = [source_read_gaps(s) for s in sources]
         row: dict[str, Any] = {
             "path": path,
             "status": path_status(sources),
@@ -244,12 +266,15 @@ def signal_sources_report(
                     **({"errors": s["errors"]} if s.get("errors") else {}),
                     **act,
                     **ran,
+                    **({"read_gaps": unread} if unread else {}),
                 }
-                for s, act, ran in zip(sources, seen, last, strict=True)
+                for s, act, ran, unread in zip(sources, seen, last, gaps, strict=True)
             ],
         }
         if reader_runs is not None:
-            row["reader_failing"] = any((r.get("last_run") or {}).get("error") for r in last)
+            row["reader_failing"] = any((r.get("last_run") or {}).get("error") for r in last) or any(
+                unread and not s.get("excluded") for s, unread in zip(sources, gaps, strict=True)
+            )
         if activity is not None:
             here = activity.get(path) or {}
             row["count_30d"] = int(here.get("count_30d") or 0)
@@ -761,7 +786,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
 
     async def _list_sources(trigger_path: str = "") -> str:
         from app.core.database import async_session
-        from app.services.ctem_signal_sources import PATH_SOURCES, bound_sources
+        from app.services.ctem_signal_sources import PATH_SOURCES, bound_sources, provider_integrations
 
         if scope is None:
             return "No user: there are no signal sources to read."
@@ -770,6 +795,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         try:
             async with async_session() as db:
                 bound = await bound_sources(db, scope)
+                # #7158: each source's own read gaps, under the page's visibility rule (#6998).
+                bound.integrations = await provider_integrations(db, scope)
                 seen = await _source_activity(db)
                 reader_runs = await _reader_runs(db)
             return _dump(signal_sources_report(bound, trigger_path, **seen, reader_runs=reader_runs))
@@ -860,7 +887,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             name="list_ctem_signal_sources",
             effects=Effects.READ,
             description=(
-                "Paths: status, 30d activity, silent_reason; sources: state, errors, last_run (Signal sources page)."
+                "Paths: status, 30d activity, silent_reason, reader_failing (check it: status omits bad reads); "
+                "sources: state, errors, last_run, read_gaps."
             ),
             input_schema={
                 "type": "object",

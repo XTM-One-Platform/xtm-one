@@ -293,6 +293,7 @@ async def read_tenable(
             status = resp.json() or {}
             if str(status.get("status") or "").upper() in {"FINISHED", "ERROR", "CANCELLED"}:
                 break
+            await _page_read(0)
             await sleep(EXPORT_POLL_SECONDS)
         if str(status.get("status") or "").upper() != "FINISHED":
             result.error = f"Tenable: export {status.get('status') or 'not finished'}"
@@ -316,6 +317,7 @@ async def read_tenable(
                 return result
             body = resp.json()
             rows.extend(r for r in (body if isinstance(body, list) else []) if isinstance(r, Mapping))
+            await _page_read(len(rows))
         result.findings = tenable_findings(rows)
         result.crypto = tenable_crypto(rows)
         return result
@@ -541,6 +543,7 @@ async def read_qualys(token: str, *, client: Any = None) -> ScannerRead:
                 result.error = error
                 return result
             hosts.extend(found)
+            await _page_read(len(hosts))
             if not id_min:
                 break
         qids = sorted({str(d.get("qid") or "") for h in hosts for d in h["detections"]} - {""})
@@ -563,6 +566,7 @@ async def read_qualys(token: str, *, client: Any = None) -> ScannerRead:
                 result.error = error
                 return result
             checks.update(found_checks)
+            await _page_read(len(hosts))
         missing = [q for q in qids if q not in checks]
         if missing:
             # A QID left out reads as "no CVEs" and would close what its hosts recorded: no partial read.
@@ -666,6 +670,7 @@ async def read_rapid7(token: str, *, client: Any = None) -> ScannerRead:
             data = answer.get("data") if isinstance(answer, Mapping) else None
             rows = [r for r in (data if isinstance(data, list) else []) if isinstance(r, Mapping)]
             items.extend(rows)
+            await _page_read(len(items))
             cursor = _cursor(answer) if isinstance(answer, Mapping) else ""
             if not cursor or not rows:
                 return items
@@ -848,6 +853,7 @@ async def read_crowdstrike(token: str, *, client: Any = None) -> ScannerRead:
                 raise _CutReadError("CrowdStrike: Spotlight answered an error")
             page_rows = [r for r in body.get("resources") or [] if isinstance(r, Mapping)]
             rows.extend(page_rows)
+            await _page_read(len(rows))
             after = str(_mapping(_mapping(body.get("meta")).get("pagination")).get("after") or "")
             if not after or not page_rows:
                 break
@@ -961,6 +967,7 @@ async def read_sentinelone(token: str, *, client: Any = None) -> ScannerRead:
             data = body.get("data")
             rows = [r for r in (data if isinstance(data, list) else []) if isinstance(r, Mapping)]
             items.extend(rows)
+            await _page_read(len(items))
             cursor = str(_mapping(body.get("pagination")).get("nextCursor") or "")
             if not cursor or not rows:
                 return items
@@ -1063,14 +1070,15 @@ def with_cve_scores(
                 record["epss"] = epss[cve]
 
 
-#: #5403: what a streamed read calls after each page (the rows read so far), set by the sync that runs it.
+#: #5403: what a read calls after each page or poll (the rows read so far), set by the sync that runs it.
 _ON_PAGE: contextvars.ContextVar[Callable[[int], Awaitable[None]] | None] = contextvars.ContextVar(
     "ctem_scanner_on_page", default=None
 )
 
 
 async def _page_read(rows: int) -> None:
-    """#5403: the sync's page hook (its run lease renewed), when one is set; a failing hook never cuts the read."""
+    """#5403: the sync's page hook (its run lease renewed, its run kept moving), when one is set; a failing hook
+    never cuts the read. #7158: every reader calls it, so a long export is never shown as interrupted."""
     hook = _ON_PAGE.get()
     if hook is None:
         return
@@ -1255,8 +1263,34 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
                 db, integration_id, provider, exposure_findings.run_status(started, error=reason or "no token")
             )
             continue
-        # #5403: a long read renews the run lease page by page, so a read that outlives it is never run twice.
-        hook = _ON_PAGE.set(lambda _rows: _keep_slot(provider, RUN_LEASE_SECONDS))
+        resume = exposure_findings.resume_point(previous.get(str(integration_id).lower()))
+        resume_from = resume.isoformat() if resume is not None else ""
+        exported = {"rows": 0}
+
+        async def _page(
+            rows: int,
+            _iid: str = integration_id,
+            _started: str = started,
+            _resume: str = resume_from,
+            _exported: dict[str, int] = exported,
+        ) -> None:
+            # A reader counts each of its lists on its own: the run never reads fewer rows than it said.
+            _exported["rows"] = max(_exported["rows"], rows)
+            # #5403: a long read renews the run lease page by page, so a read that outlives it is never run twice.
+            await _keep_slot(provider, RUN_LEASE_SECONDS)
+            await exposure_findings.record_run(
+                db,
+                _iid,
+                provider,
+                exposure_findings.run_status(
+                    _started, read=_exported["rows"], running=True, routed=0, resume_from=_resume
+                ),
+            )
+
+        # #7158: the run is kept before its export, then at each page: a worker killed in the export leaves it
+        # running, never the read before it as the last one, and the cut read it continues is still continued.
+        await _page(0)
+        hook = _ON_PAGE.set(_page)
         try:
             read = await reader(bearer)
         finally:
@@ -1270,8 +1304,6 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             continue
         findings = read.records or {asset: [f.as_record() for f in items] for asset, items in read.findings.items()}
         found = sum(len(items) for items in findings.values())
-        resume = exposure_findings.resume_point(previous.get(str(integration_id).lower()))
-        resume_from = resume.isoformat() if resume is not None else ""
         progress = {"routed": 0}
         # #5314: the run is on the Sources row before the routing, then after each batch; a worker killed
         # mid-routing leaves it running, and the row shows "reader interrupted" once it stops moving.

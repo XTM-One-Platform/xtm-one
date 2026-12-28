@@ -13,12 +13,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.core.security import encrypt_value
+from app.models.exposure_finding import ExposureIntake
 from app.models.integration import Integration
 from app.models.organization import Organization
 from app.models.user import User
 from app.services import ctem_added_sources as added
 from app.services import ctem_signal_route_store as store
 from app.services import ctem_signal_sources as sources
+from app.services import exposure_findings
+from app.services.builtin_tools.ctem_signals import signal_sources_report
 from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS, Route
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -92,3 +95,42 @@ async def test_a_reader_reads_the_status_of_the_integrations_the_organization_ad
         )
         assert len(theirs["incomplete_webhooks"]) == len(mine["incomplete_webhooks"])
         assert TARGET in str(whole) and TARGET not in str(seen)
+
+
+@pytest.mark.integration
+async def test_the_tool_names_an_unread_repository_only_to_who_can_open_its_integration() -> None:
+    """#7158: the agent tool answers a source's read gaps under the same rule as the page."""
+    path, name = "credential_leak", "secret_scanning"
+    async with (
+        scratch_database("ctemsignalreadgaps", tables=ALL_TABLES, extensions=("vector",)) as db,
+        db.sessions() as session,
+    ):
+        org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+        admin = User(id=uuid.uuid4(), email="admin@example.test", full_name="A", hashed_password="x", role="admin")
+        reader = User(id=uuid.uuid4(), email="reader@example.test", full_name="R", hashed_password="x", role="user")
+        session.add_all([org, admin, reader])
+        await session.flush()
+        integration = Integration(
+            id=uuid.uuid4(), provider="github", name="Routed", status="connected", user_id=admin.id
+        )
+        session.add(integration)
+        await session.flush()
+        gap = {"reason": "permission", "count": 1, "names": [TARGET], "permission": "p"}
+        run = exposure_findings.run_status("2026-12-28T09:00:00+00:00", read=10, gaps={name: [gap]})
+        session.add(
+            ExposureIntake(integration_id=integration.id, provider="github", enabled=True, state={"last_run": run})
+        )
+        await added.add_sources(session, org.id, [added.SourceRef("github", str(integration.id))])
+        key = f"github:listener:{name}"
+        await store.add_routes(session, org.id, [Route(path, key, str(integration.id))])
+        await session.commit()
+
+        async def _row(user: uuid.UUID) -> dict[str, Any]:
+            bound = await sources.bound_sources(session, user)
+            bound.integrations = await sources.provider_integrations(session, user)
+            (row,) = signal_sources_report(bound, path, reader_runs={})["paths"]
+            return dict(row)
+
+        mine, theirs = await _row(admin.id), await _row(reader.id)
+        assert TARGET in str(mine) and mine["reader_failing"] is True
+        assert TARGET not in str(theirs) and key in str(theirs)

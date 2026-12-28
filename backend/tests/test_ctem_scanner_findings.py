@@ -161,7 +161,19 @@ async def _no_sleep(_s: float) -> None:
 TOKEN = "https://cloud.tenable.com||ak||sk"
 
 
-async def test_the_tenable_read_runs_the_export_and_reads_every_chunk() -> None:
+@pytest.fixture
+def pages(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """#7158: what a read told the sync page by page (the rows read so far)."""
+    told: list[int] = []
+
+    async def _page(rows: int) -> None:
+        told.append(rows)
+
+    monkeypatch.setattr(ctem_scanner_findings, "_page_read", _page)
+    return told
+
+
+async def test_the_tenable_read_runs_the_export_and_reads_every_chunk(pages: list[int]) -> None:
     client = _Client(
         [
             ("POST", "/vulns/export", _Resp(200, {"export_uuid": "e-1"})),
@@ -174,6 +186,7 @@ async def test_the_tenable_read_runs_the_export_and_reads_every_chunk() -> None:
     assert read.error == ""
     assert set(read.findings) == {ASSET, OTHER} and read.findings[OTHER] == []
     assert len(read.findings[ASSET]) == 2
+    assert pages == [1, 2]
 
 
 @pytest.mark.parametrize(
@@ -343,7 +356,7 @@ def test_a_qualys_error_or_an_entity_payload_is_refused() -> None:
     assert ctem_scanner_findings.qualys_page(bomb)[2] == "Qualys: detection page unreadable"
 
 
-async def test_the_qualys_read_follows_every_page_then_reads_the_cves_of_each_qid() -> None:
+async def test_the_qualys_read_follows_every_page_then_reads_the_cves_of_each_qid(pages: list[int]) -> None:
     client = _SeqClient(
         [
             (
@@ -362,6 +375,7 @@ async def test_the_qualys_read_follows_every_page_then_reads_the_cves_of_each_qi
     assert set(read.findings) == {"1001", "1002"} and read.findings["1002"] == []
     assert len(read.findings["1001"]) == 2
     assert client.params[1]["id_min"] == "1002" and client.params[2]["ids"] == "376543"
+    assert pages == [1, 2, 2]
     assert all(method == "GET" for method, _url in client.calls)
 
 
@@ -456,7 +470,7 @@ def test_a_new_or_same_insightvm_finding_is_one_finding_per_cve_with_the_measure
     assert fields is not None and fields["evidence"]["event"] == "rapid7_scanner_vulnerability"
 
 
-async def test_the_rapid7_read_follows_the_cursor_then_reads_the_cves_of_each_vulnerability() -> None:
+async def test_the_rapid7_read_follows_the_cursor_then_reads_the_cves_of_each_vulnerability(pages: list[int]) -> None:
     client = _SeqClient(
         [
             (
@@ -480,6 +494,7 @@ async def test_the_rapid7_read_follows_the_cursor_then_reads_the_cves_of_each_vu
     assert read.error == ""
     assert set(read.findings) == {R7_ASSET, R7_OTHER} and read.findings[R7_OTHER] == []
     assert [f.cve for f in read.findings[R7_ASSET]] == ["CVE-2021-44228"]
+    assert pages == [1, 2, 2]
     assert client.params[0]["includeSame"] == "true" and client.params[1]["cursor"] == "c2"
     assert (
         client.bodies[2]["vulnerability"]

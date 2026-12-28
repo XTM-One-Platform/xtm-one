@@ -323,7 +323,10 @@ organization's reads built once for the whole read, no OpenCTI read per
 finding, a new CVE signal left `new` for the scope gate's bulk pass), and a
 read cut mid-routing is continued by the next one: the run keeps its start
 (`resume_from`, two days at most) and the findings whose signal was seen since
-are not routed again, still counted current for the close step. It is the source `tenable:sync` of
+are not routed again, still counted current for the close step. The run is
+kept as running before the export and at each page of it (#7158), so a read
+killed in its export is the source's last run and reads interrupted once it
+stops moving (`exposure_findings.RUN_STALE_SECONDS`). It is the source `tenable:sync` of
 path 1 (kind `sync`, on by default: it mirrors `defender:sync`, a measured
 version on an inventory asset). Read-only: nothing is written to the scanner.
 Qualys (slice 2b) reads every page of `/api/2.0/fo/asset/host/vm/detection/`
@@ -1403,7 +1406,14 @@ still runs.
 per path `count_30d`, `last_signal_at`, `silent_reason` (`silent_reason`, with
 the inventory evaluation's outcome for `stale_asset`) and `quiet_reason` when
 the path counted nothing; per source `count_30d` and `last_signal_at`
-(`source_activity`), under the caller's scope.
+(`source_activity`), under the caller's scope. A source its provider's findings
+reader reads (`exposure_finding_inventory.reader_covers`, from the reader's
+specs) carries that reader's `last_run`; a source that only comes by webhook has
+none. What the read could not read for one source (#7158) is that source's
+`read_gaps` (integration, `reason`, `count`, `names`, `permission`), under the
+page's visibility rule. `reader_failing` of the path is the field to check: true
+when a `last_run` there ended on an error, or when a source used on the path has
+a gap. `status` is the page's and says neither.
 
 `list_ctem_signals` and `count_ctem_signals` take a `reason_code` filter
 (`decision.reason_code`, `ctem_signals.reason_code_condition`) and a `cve`
