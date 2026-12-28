@@ -5807,19 +5807,37 @@ def breached(case: CtemCase, now: datetime) -> bool:
     )
 
 
-#: The scoping verdict a case note states (``Verdict scoping: <verdict>``), the case's own newest one
-#: holding over a folded case's (``ctem_case_scoping_origin.current_scoping``, #6450).
-_SCOPING_VERDICT = re.compile(r"verdict\s+scoping\s*:\s*`?\s*(proven not affected|proven affected|unproven)", re.I)
 #: The verdicts of the scoping phase.
 SCOPING_UNPROVEN = "unproven"
 SCOPING_NOT_AFFECTED = "proven not affected"
 SCOPING_AFFECTED = "proven affected"
+#: Every verdict a scoping note may state, in the order a refusal names them (#7076).
+SCOPING_VERDICTS: tuple[str, ...] = (SCOPING_AFFECTED, SCOPING_NOT_AFFECTED, SCOPING_UNPROVEN)
+_ANY_SCOPING_VERDICT = "|".join(SCOPING_VERDICTS)
+#: The scoping verdict a case note states (``Verdict scoping: <verdict>``), the case's own newest one
+#: holding over a folded case's (``ctem_case_scoping_origin.current_scoping``, #6450).
+_SCOPING_VERDICT = re.compile(rf"verdict\s+scoping\s*:\s*`?\s*({_ANY_SCOPING_VERDICT})", re.I)
+#: The same with Markdown bold around the label or the verdict (#7076).
+_SCOPING_VERDICT_BOLD = re.compile(rf"verdict\s+scoping[\s*]*:[\s*`]*({_ANY_SCOPING_VERDICT})", re.I)
 
 
 def scoping_verdict(note: str | None) -> str | None:
-    """The scoping verdict *note* states, lower-case, else None (#4312)."""
-    found = _SCOPING_VERDICT.search(note or "")
+    """The scoping verdict *note* states, lower-case, else None (#4312).
+
+    The bold forms are read only when the note states no plain one, so a note read before #7076 keeps its verdict.
+    """
+    found = _SCOPING_VERDICT.search(note or "") or _SCOPING_VERDICT_BOLD.search(note or "")
     return found.group(1).lower() if found else None
+
+
+def scoping_verdict_required(field: str) -> str:
+    """Why *field* is refused beside a note that states no scoping verdict, naming the ones accepted (#7076)."""
+    *others, last = (f'"Verdict scoping: {verdict}"' for verdict in SCOPING_VERDICTS)
+    return (
+        f"{field} goes with the note that states the scoping verdict: {', '.join(others)} or {last}. "
+        "Not relevant is said by relevance.relevant, not here; when a fact stays unread the verdict is "
+        f"{SCOPING_UNPROVEN}"
+    )
 
 
 def apply_scoping_verdict(case: CtemCase, verdict: str | None) -> bool:

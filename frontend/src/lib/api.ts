@@ -75,6 +75,9 @@ function writeStoredSession(session: DesktopSession) {
   }
 }
 
+/** Dispatched on `window` when this tab signs in, signs out or changes session. */
+export const SESSION_CHANGED_EVENT = "xtm:session-changed";
+
 /**
  * Every change of the session goes through here: inside XTM One Desktop the
  * shell keeps the session as it now stands, since the webview's own
@@ -82,6 +85,7 @@ function writeStoredSession(session: DesktopSession) {
  */
 function changeSession(change: () => void) {
   change();
+  window.dispatchEvent(new Event(SESSION_CHANGED_EVENT));
   if (desktopSupports(DESKTOP_FEATURE_SESSION)) storeDesktopSession(storedSession());
 }
 

@@ -260,6 +260,25 @@ async def test_an_unexpected_failure_is_a_sentence_not_a_traceback(monkeypatch):
         assert "The workset is unchanged" in result
 
 
+async def test_a_database_error_shows_no_sql_and_does_not_say_the_workset_is_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A connection lost at the commit leaves what was written unknown (#7032)."""
+    from sqlalchemy.exc import InterfaceError
+
+    from app.core.db_availability import DATABASE_LOST_ANSWER
+    from app.services import workset as workset_service
+
+    async with _bound_tools(monkeypatch) as (_user, executor, _factory):
+
+        async def _lost(*args: object, **kwargs: object) -> None:
+            raise InterfaceError("INSERT INTO workset_items", {}, Exception("closed"), connection_invalidated=True)
+
+        monkeypatch.setattr(workset_service, "add_item", _lost)
+        result = await _call(executor, "workset_add_item", title="X", content="A" * 400)
+        assert result == f"Error: workset_add_item: {DATABASE_LOST_ANSWER}"
+
+
 async def test_setting_a_summary_says_what_is_still_missing(monkeypatch):
     async with _bound_tools(monkeypatch) as (_user, executor, factory):
         await _call(

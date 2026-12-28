@@ -115,6 +115,7 @@ backend/
 │   │       ├── mcp_transport.py ← The one MCP Streamable HTTP transport of the MCP endpoints: 2026-07-28 requests served statelessly and validated (earlier revisions, `initialize` and batches refused), `Origin` validation, tool errors in-band; `is_modern_request()`
 │   │       ├── mcp_platform.py ← Platform MCP servers (OpenCTI / OpenAEV / OpenCRQ business tools)
 │   │       ├── mcp_xtm.py   ← XTM One MCP server (this platform's own tools: traces, agents, KBs, prompts, skills)
+│   │       ├── mcp_client_access.py ← The MCP clients the caller authorized: list, end one's access
 │   │       ├── mcp_oauth.py ← MCP OAuth 2.1 authorization server
 │   │       ├── custom_tools.py ← Custom tool CRUD + test execution + company-managed
 │   │       ├── channel_bots.py ← Channel bot CRUD + catalog + tools + company-managed (Slack, Teams, WhatsApp, Telegram, Discord, Google Chat)
@@ -254,6 +255,7 @@ backend/
 │   │   ├── xtm_hub_registration.py ← XTM Hub registration: token verified before it is stored, hourly heartbeat compare-and-set on `generation`, platform-id change ⇒ `needs_reregistration`
 │   │   ├── xtm_hub_connectivity_email.py ← The connectivity-loss email: one BCC message to the administrators when the registration has had no successful check for 24 h, claimed once through the armed flag (XTM One mode)
 │   │   ├── token_refresh.py ← OAuth token refresh
+│   │   ├── mcp_client_access.py ← The MCP clients a person authorized at the inbound authorization server: per-person record in Redis, list, end of one client's access (`access_ended()` checked by `mcp_auth.py` and `mcp_oauth.py`)
 │   │   ├── mcp_oauth_discovery.py ← Outbound MCP OAuth onboarding: RFC 9728 → RFC 8414 discovery, RFC 7591 dynamic client registration, PKCE (`MCP_OUTBOUND_DCR_ENABLED`); the inbound side is `api/v1/mcp_oauth.py`
 │   │   ├── mcp_oauth_tokens.py ← A remote MCP server's OAuth token kept fresh while a connection uses it (`StoredMCPOAuthToken`, the `httpx.Auth` hook of `build_mcp_runtime()`, refreshed through `token_refresh.current_mcp_access_token()`)
 │   │   ├── mcp_oauth_clients.py ← Who a client of the inbound MCP authorization server is: Client ID Metadata Documents (`resolve_client_metadata()`, kill switch `MCP_CIMD_ENABLED`), `redirect_uri_allowed()`, `redirect_uri_matches()`

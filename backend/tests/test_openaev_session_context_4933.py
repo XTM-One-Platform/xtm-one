@@ -157,7 +157,13 @@ async def test_the_scenario_healthcheck_carries_the_line(monkeypatch: pytest.Mon
     contracts = {
         k: {
             **v,
-            "injector_contract_payload": {"payload_id": "p", "command_content": "id", "payload_cleanup_command": None},
+            "injector_contract_payload": {
+                "payload_id": "p",
+                "command_content": "id",
+                "payload_cleanup_command": None,
+                "payload_prerequisites": [],
+                "payload_arguments": [],
+            },
         }
         for k, v in CONTRACTS.items()
     }

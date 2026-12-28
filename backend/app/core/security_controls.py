@@ -37,7 +37,9 @@ The contract every security change follows:
    secretless webhook, a token URL on loopback, a credential issued over
    plain HTTP, the answers a connected guard does not evaluate), never the
    mere existence of the switch. While in use, a protection that is off is a
-   warning, one that only monitors info, one enforced a pass.
+   warning, one that only monitors info, one enforced a pass. A secretless
+   webhook is a warning at a predictable address, info when its caller must
+   know a long random id.
 6. **No silent pass**: a check that can warn also reports its pass when what
    it protects is in use, so the report shows what is enforced.
 
@@ -718,6 +720,18 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
             "work-items delegation) read, trigger, edit, delete or add assignments only where the "
             "admin's own, group-shared and company-managed objects reach; admins keep full access "
             "through the UI and the REST API."
+        ),
+    ),
+    SecurityControl(
+        id="access.platform_config_requires_sign_in",
+        title="The platform configuration is short before sign-in",
+        setting="platform_config_requires_sign_in",
+        hardened="true",
+        enforced=_is_true("platform_config_requires_sign_in"),
+        impact=(
+            "A probe or a product that reads the version, the instance ID, the license details or the "
+            "connection status on GET /api/v1/platform/config without signing in gets them empty: it "
+            "has to send an API key. The sign-in page and signed-in people see no change."
         ),
     ),
     SecurityControl(

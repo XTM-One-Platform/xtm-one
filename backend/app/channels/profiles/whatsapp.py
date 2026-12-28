@@ -80,4 +80,5 @@ ADAPTER = ChannelProfile(
     bold="*",
     bot_form=_BOT_FORM,
     bot_form_rank=3,
+    webhook_check_field="app_secret",
 )

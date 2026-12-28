@@ -358,6 +358,31 @@ def is_transient_database_error(exc: BaseException) -> bool:
     return any(_is_transient_database_failure(link) for link in _cause_chain(exc))
 
 
+#: What a tool answers when the database went away during its call. An earlier step of the
+#: call may have written, so it never says that nothing was read or changed.
+DATABASE_LOST_ANSWER = (
+    "The platform lost its database connection, or could not get one, so the result of this call is unknown. "
+    "If the call only reads, retry it in a few seconds. If it writes, check what it changed before you retry."
+)
+#: The same for any other database error, a refused statement included.
+DATABASE_ERROR_ANSWER = (
+    "A database error on the platform stopped this call, so its result is unknown. The same call may fail again. "
+    "If it writes, check what it changed before you retry. The error is in the platform's log."
+)
+
+
+def database_error_answer(exc: BaseException) -> str | None:
+    """The sentence a tool answers for a database error, or ``None`` when *exc* is not one.
+
+    ``str()`` of a SQLAlchemy error holds the statement and its parameters, and a failed
+    connect the server's address: neither goes into a tool's answer, the caller logs the
+    error. Only *exc* itself counts: an error raised from a database one has its own words.
+    """
+    if not isinstance(exc, sa_exc.SQLAlchemyError) and DATABASE_CONNECT_NOTE not in getattr(exc, "__notes__", ()):
+        return None
+    return DATABASE_LOST_ANSWER if is_transient_database_error(exc) else DATABASE_ERROR_ANSWER
+
+
 #: PostgreSQL's ``in_failed_sql_transaction``: the transaction was aborted before this statement.
 _IN_FAILED_TRANSACTION = "25P02"
 
