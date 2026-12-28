@@ -9,7 +9,7 @@ needed a fresh pooled connection in that window failed with a 500 and a full
 traceback (``ConnectionRefusedError`` raised from ``asyncpg.connect``), and the
 platform then recovered on its own.
 
-Two halves:
+For new connections and requests:
 
 - :func:`retrying_connect` is the engine's ``async_creator_fn``: a connect that
   failed for a reason that ends on its own (refused, reset, unreachable, the
@@ -22,6 +22,9 @@ Two halves:
   still could not serve past that with a 503 + ``Retry-After`` and one
   throttled WARNING line instead of a 500 and a traceback per request; the
   frontend already reads a 503 as "server unavailable" and retries.
+
+And for an optional read that caught its error: :func:`recover_session` makes
+the caller's session usable again after a lost connection (#7037).
 """
 
 from __future__ import annotations
@@ -31,14 +34,20 @@ import contextlib
 import errno
 import logging
 import random
+import re
 import socket
 import time
+import weakref
 from collections.abc import Awaitable, Callable, Iterator
+from functools import lru_cache
 from typing import Any
 
 import asyncpg
 import structlog
+from sqlalchemy import event
 from sqlalchemy import exc as sa_exc
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.orm import Session
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocket
@@ -208,12 +217,19 @@ async def retrying_connect(*args: Any, **kwargs: Any) -> Any:
     )
 
 
+def is_connection_lost(exc: BaseException) -> bool:
+    """Whether ``exc`` itself is a statement whose connection was lost; never a pool timeout."""
+    return isinstance(exc, sa_exc.DBAPIError) and exc.connection_invalidated
+
+
 def database_unavailable_reason(exc: BaseException) -> str | None:
     """Why ``exc`` means the database cannot serve requests right now, or ``None`` when it does not."""
     if isinstance(exc, sa_exc.TimeoutError):
         return "no database connection became free in time"
+    if is_connection_lost(exc):
+        return "database connection lost"
     if isinstance(exc, sa_exc.DBAPIError):
-        return "database connection lost" if exc.connection_invalidated else None
+        return None
     if is_transient_connect_error(exc):
         return "database unreachable"
     return None
@@ -309,7 +325,7 @@ def sqlstates_in_chain(exc: BaseException) -> set[str]:
 def _is_transient_database_failure(exc: BaseException) -> bool:
     if isinstance(exc, sa_exc.TimeoutError):  # no pooled connection became free
         return True
-    if isinstance(exc, sa_exc.DBAPIError) and exc.connection_invalidated:
+    if is_connection_lost(exc):
         return True
     if DATABASE_CONNECT_NOTE in getattr(exc, "__notes__", ()):
         return isinstance(exc, TimeoutError) or is_transient_connect_error(exc)
@@ -340,6 +356,140 @@ def is_transient_database_error(exc: BaseException) -> bool:
     if sqlstates_in_chain(exc) & _TRANSIENT_SQLSTATES:
         return True
     return any(_is_transient_database_failure(link) for link in _cause_chain(exc))
+
+
+#: PostgreSQL's ``in_failed_sql_transaction``: the transaction was aborted before this statement.
+_IN_FAILED_TRANSACTION = "25P02"
+
+
+def is_aborted_transaction(exc: BaseException) -> bool:
+    """Whether ``exc`` says the whole transaction is aborted, which no savepoint contained (#6248).
+
+    A statement timeout inside ``begin_nested()`` is rolled back to its savepoint
+    and leaves the transaction healthy: only ``25P02`` needs the session rolled
+    back. ``__context__`` is followed: a failed savepoint rollback raises over it.
+    """
+    seen: BaseException | None = exc
+    for _ in range(10):
+        if seen is None:
+            return False
+        code = getattr(seen, "sqlstate", None) or getattr(seen, "pgcode", None)
+        if code == _IN_FAILED_TRANSACTION or type(seen).__name__ == "InFailedSQLTransactionError":
+            return True
+        seen = getattr(seen, "orig", None) or seen.__cause__ or seen.__context__
+    return False
+
+
+def session_needs_rollback(exc: BaseException) -> bool:
+    """Whether the session ``exc`` came from refuses every statement until it is rolled back.
+
+    Its connection was lost, an earlier read lost it (``PendingRollbackError``),
+    or its transaction is aborted. A pool timeout or a failed connect is none of
+    them: that session holds no connection and simply asks for one again.
+    """
+    return is_aborted_transaction(exc) or any(
+        isinstance(link, sa_exc.PendingRollbackError) or is_connection_lost(link) for link in _cause_chain(exc)
+    )
+
+
+#: ``Session.info`` key: the open transaction wrote a row or took a lock.
+_HOLDS_WORK = "db_availability.holds_work"
+#: A statement whose effect ends with its transaction: a write, a row lock, an advisory lock.
+_WORK_SQL = re.compile(
+    r"\b(?:insert|update|delete|merge|call|share)\b|pg_(?:try_)?advisory",
+    re.IGNORECASE,
+)
+_session_of: weakref.WeakKeyDictionary[Connection, weakref.ref[Session]] = weakref.WeakKeyDictionary()
+
+
+@lru_cache(maxsize=1024)
+def _does_work(statement: str) -> bool:
+    return _WORK_SQL.search(statement) is not None
+
+
+@event.listens_for(Session, "after_begin")
+def _remember_session(session: Session, _transaction: Any, connection: Connection) -> None:
+    _session_of[connection] = weakref.ref(session)
+
+
+@event.listens_for(Engine, "before_cursor_execute")
+def _note_work(
+    conn: Connection, _cursor: Any, statement: str, _parameters: Any, _context: Any, _executemany: bool
+) -> None:
+    """Remember on the session what its transaction holds: a lost connection can no longer be asked."""
+    if _does_work(statement):
+        ref = _session_of.get(conn)
+        session = ref() if ref is not None else None
+        if session is not None:
+            session.info[_HOLDS_WORK] = True
+
+
+@event.listens_for(Session, "before_flush")
+def _note_flush(session: Session, _flush_context: Any, _instances: Any) -> None:
+    """A flush that loses its connection before its first statement still held its rows."""
+    if _has_pending_changes(session):
+        session.info[_HOLDS_WORK] = True
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _forget_work(session: Session, transaction: Any) -> None:
+    if transaction.parent is None:
+        session.info.pop(_HOLDS_WORK, None)
+
+
+def _has_pending_changes(session: Session) -> bool:
+    return bool(session.new or session.deleted) or any(session.is_modified(row) for row in session.dirty)
+
+
+async def recover_session(db: Any, exc: BaseException, *, discard_work: bool = False) -> bool:
+    """Make ``db`` usable again after an optional read on it failed with ``exc``; whether it had to be.
+
+    For the ``except`` of a read that logs and goes on without its data: after a
+    lost connection the session refuses every later statement until a rollback, so
+    the first read that is not optional would fail in its place (#7037). An error
+    that leaves the session usable changes nothing (:func:`session_needs_rollback`).
+
+    Nothing is dropped silently: with an unsaved change, a write or a lock in the
+    open transaction, or inside a savepoint of the caller, ``exc`` is raised
+    instead. ``discard_work`` rolls back all the same, for a caller that starts
+    its unit of work over.
+
+    A rollback expires every loaded row, and an async session cannot reload one on
+    attribute access. The rows loaded here are unchanged, so they are detached
+    around the rollback and keep their values, as after a commit
+    (``expire_on_commit=False``). Work discarded expires them: some may show it.
+    """
+    if not session_needs_rollback(exc):
+        return False
+    session = getattr(db, "sync_session", None)
+    if not isinstance(session, Session):
+        await db.rollback()
+        return True
+    holds_work = bool(session.info.get(_HOLDS_WORK)) or _has_pending_changes(session)
+    if not discard_work and (holds_work or session.in_nested_transaction()):
+        raise exc
+    kept = [] if holds_work else list(session.identity_map.values())
+    if kept:
+        session.expunge_all()
+    try:
+        await db.rollback()
+    finally:
+        session.add_all(kept)
+    return True
+
+
+async def read_again_if_lost[T](db: Any, read: Callable[[], Awaitable[T]]) -> T:
+    """``await read()``, once more on the recovered session when its connection was lost.
+
+    For an optional read whose fallback is less safe than its answer, such as the
+    fleet whose gates hold the turn. A second loss is raised.
+    """
+    try:
+        return await read()
+    except Exception as exc:
+        if not await recover_session(db, exc):
+            raise
+    return await read()
 
 
 async def retry_while_database_unavailable[T](

@@ -62,6 +62,7 @@ from app.core.constants import (
     TRUNCATE_SNIPPET,
 )
 from app.core.database import release_db_connection_before_loop
+from app.core.db_availability import recover_session
 from app.core.feature_flags import is_feature_enabled
 from app.core.redaction import (
     defuse_secret_markers,
@@ -627,12 +628,13 @@ async def load_conversation_files(
             )
             for _fa in _fa_result.scalars().all():
                 file_context.add(FileRef.from_attachment(_fa))
-        except Exception:
+        except Exception as exc:
             logger.debug(
                 "Failed to load conversation files for %s",
                 conversation_id,
                 exc_info=True,
             )
+            await recover_session(db, exc)
     # Inline / current-turn files (e.g. OpenAEV's platform /chat/messages
     # endpoint hands files in the JSON body without persisting them as
     # FileAttachment rows) must also flow into the FileContext, regardless
@@ -3508,6 +3510,10 @@ async def run_agent_chat(
                     )
                     or ""
                 )
+            except Exception as exc:
+                # Recovered here, by the only tier reading on ``db``.
+                await recover_session(db, exc)
+                raise
             finally:
                 _pm_task.cancel()
 

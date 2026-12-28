@@ -4679,9 +4679,14 @@ async def _process_work_item_assignments(db: AsyncSession, *, path: str = "tick"
 
     per_tick = max(int(getattr(settings, "work_item_dispatch_per_tick", 5) or 0), 1)
 
-    for inbox in inboxes:
+    for index, inbox in enumerate(inboxes):
         assignment, agent = inbox.source
         try:
+            if _is_expired(assignment) or _is_expired(agent):
+                # The rollback of an earlier inbox expired them all: reload the rest of the pass at once.
+                await _reload_expired(db, *(row for later in inboxes[index:] for row in later.source))
+                if _is_expired(assignment) or _is_expired(agent):
+                    continue  # deleted meanwhile: no row to reload
             # The dispatch is an automatic trigger acting on behalf of the
             # assignment owner, so scope visible items to that user +
             # company-managed (the standard work-item visibility). The inbox
@@ -4786,11 +4791,15 @@ async def _process_work_item_assignments(db: AsyncSession, *, path: str = "tick"
         except Exception as e:
             logger.error(
                 "Error processing work-item assignment %s: %s",
-                assignment.id,
+                inbox.id,  # the row may be expired
                 format_exception_message(e),
                 exc_info=True,
             )
             structlog.contextvars.unbind_contextvars("agent", "assignment")
+            # The next inboxes read on this session: one lost connection made
+            # the pass fail for all of them (#7037). What this inbox had not
+            # committed is its run not created, whose claim is released.
+            await db.rollback()
 
     return count
 

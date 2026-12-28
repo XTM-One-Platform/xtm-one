@@ -39,6 +39,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from app.core.db_availability import recover_session
 from app.services.fleet_capability_slots import CAPABILITIES, bound_ids, providers_for
 
 logger = logging.getLogger(__name__)
@@ -168,8 +169,9 @@ async def fleet_source_holders_block(db: Any, agent: Any, fleet_id: Any) -> str:
         return ""
     try:
         return await _block(db, agent, fleet_id)
-    except Exception:
+    except Exception as exc:
         logger.exception("Fleet sources of fleet %s unreadable", fleet_id)
+        await recover_session(db, exc)
         return ""
 
 

@@ -689,6 +689,7 @@ async def fleet_instructions_for_run(db, fleet_id: Any) -> str | None:
 
     from sqlalchemy import select
 
+    from app.core.db_availability import recover_session
     from app.models.fleet import Fleet
 
     try:
@@ -700,8 +701,9 @@ async def fleet_instructions_for_run(db, fleet_id: Any) -> str | None:
                     )
                 )
             ).first()
-    except Exception:
+    except Exception as exc:
         logging.getLogger(__name__).exception("Fleet instructions position unreadable for fleet %s", fleet_id)
+        await recover_session(db, exc)
         return None
     return instructions_line(row[0], row[1]) if row is not None else None
 
@@ -714,6 +716,10 @@ async def fleet_enforces_at_tool_level(db: Any, fleet_id: Any) -> bool:
     Never on a built-in (seeded) fleet, whatever the stored flag (#1675): its
     tools are always offered and authorized, and its gates are decision items
     between steps, never a pause inside a run.
+
+    A read that lost its connection is made once more, and a second loss is
+    raised: answering ``False`` would let the turn go on without its pauses
+    (#7037).
     """
     if fleet_id is None:
         return False
@@ -721,16 +727,22 @@ async def fleet_enforces_at_tool_level(db: Any, fleet_id: Any) -> bool:
 
     from sqlalchemy import select
 
+    from app.core.db_availability import read_again_if_lost, session_needs_rollback
     from app.models.fleet import Fleet
 
-    try:
+    async def _read() -> Any:
         async with db.begin_nested():
-            row = (
+            return (
                 await db.execute(
                     select(Fleet.enforce_gates_at_tool_level, Fleet.is_builtin).where(Fleet.id == fleet_id)
                 )
             ).first()
-    except Exception:
+
+    try:
+        row = await read_again_if_lost(db, _read)
+    except Exception as exc:
+        if session_needs_rollback(exc):
+            raise
         logging.getLogger(__name__).exception("Fleet tool-level enforcement unreadable for fleet %s", fleet_id)
         return False
     if row is None or row[1]:
@@ -744,18 +756,25 @@ async def fleet_autonomy_for_run(db, fleet_id: Any) -> tuple[str, list[Mapping[s
     The gates are :func:`effective_gates`: declared, computed from the members'
     configuration on a custom fleet (#10153 C1), with their pins. A failed read
     never fails the run, and never lowers a gate: the caller keeps its own
-    gate unchanged.
+    gate unchanged. A read that lost its connection is made once more, and a
+    second loss is raised (as in :func:`fleet_enforces_at_tool_level`).
     """
     if fleet_id is None:
         return None
     import logging
 
+    from app.core.db_availability import read_again_if_lost, session_needs_rollback
     from app.services.fleet_gate_proposals import fleet_effective_gates
 
-    try:
+    async def _read() -> Any:
         async with db.begin_nested():
-            found = await fleet_effective_gates(db, fleet_id)
-    except Exception:
+            return await fleet_effective_gates(db, fleet_id)
+
+    try:
+        found = await read_again_if_lost(db, _read)
+    except Exception as exc:
+        if session_needs_rollback(exc):
+            raise
         logging.getLogger(__name__).exception("Fleet autonomy unreadable for fleet %s", fleet_id)
         return None
     return found
