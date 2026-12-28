@@ -4737,7 +4737,7 @@ async def _check_user_urls(findings: list[AuditFinding]) -> None:
                 category="tools",
                 severity="pass",
                 title="URLs given to the platform lead to public addresses only",
-                description="USER_URLS_PUBLIC_ONLY is on: a website source of a knowledge base on an internal address is refused.",
+                description="USER_URLS_PUBLIC_ONLY is on: a website source of a knowledge base, or a skill's URL, that leads to an internal address is refused.",
                 control="tools.user_urls_public_only",
             )
         )
@@ -4750,11 +4750,11 @@ async def _check_user_urls(findings: list[AuditFinding]) -> None:
             title="URLs given to the platform may lead to internal addresses",
             description=(
                 "USER_URLS_PUBLIC_ONLY is off: anyone who may add a website source to a knowledge base can point it "
-                "at a site of the network the platform runs in, and read its pages there. Cloud metadata addresses "
-                "are refused."
+                "at a site of the network the platform runs in, and read its pages there; a skill's URL can redirect "
+                "to one. Cloud metadata addresses are refused."
             ),
             recommendation=(
-                "If no website source needs an internal site, set USER_URLS_PUBLIC_ONLY=true on the platform and the "
+                "If no website source and no skill needs an internal site, set USER_URLS_PUBLIC_ONLY=true on the platform and the "
                 "worker. Otherwise, limit what the platform can reach on your network."
             ),
             control="tools.user_urls_public_only",
