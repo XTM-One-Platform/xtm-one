@@ -802,14 +802,25 @@ def close_at_scoping_refusal(gate: str, state: str | None, kinds: set[str]) -> s
     )
 
 
+def _evidence_requests(events: Iterable[Any]) -> list[Any]:
+    """The ``evidence_request`` events of *events* by date, an undated one first (#7071). Pure.
+
+    The last event replayed names a request's state, and callers hold a history in either order (the case read
+    newest first, the case list oldest first): every pairing below replays this, never the order it was given.
+    """
+    undated = datetime.min.replace(tzinfo=UTC)
+    requests = [e for e in events if getattr(e, "kind", None) == "evidence_request"]
+    return sorted(requests, key=lambda e: _utc(getattr(e, "at", None)) or undated)
+
+
 def open_evidence_requests(events: Iterable[Any]) -> list[str]:
     """What the case's open evidence requests ask (#2798), oldest first. Pure.
 
-    *events* are the case events in history order (``kind``, ``to_value``, ``reason``). A request ``open``
+    *events* are the case events in any order (``kind``, ``to_value``, ``reason``, ``at``). A request ``open``
     is cleared by a later ``answered`` one naming the same thing (case and spaces ignored).
     """
     pending: dict[str, str] = {}
-    for event in (e for e in events if getattr(e, "kind", None) == "evidence_request"):
+    for event in _evidence_requests(events):
         what = str(getattr(event, "reason", "") or "").strip()
         key = " ".join(what.lower().split())
         if getattr(event, "to_value", None) == "answered":
@@ -831,7 +842,7 @@ def pending_evidence_requests(events: Iterable[Any]) -> list[dict[str, str | Non
     them whatever its history page, so an ``answered`` request can name one by its id.
     """
     pending: dict[str, dict[str, str | None]] = {}
-    for event in (e for e in events if getattr(e, "kind", None) == "evidence_request"):
+    for event in _evidence_requests(events):
         what = str(getattr(event, "reason", "") or "").strip()
         key = _evidence_key(what)
         if getattr(event, "to_value", None) == "answered":
@@ -865,7 +876,7 @@ def _unmatched_answer(why: str, pending: list[dict[str, str | None]]) -> str:
 def answered_evidence_request(events: Iterable[Any], request: dict[str, Any]) -> tuple[str | None, str | None]:
     """The full text of the open request an ``answered`` evidence_request names (#6286), or why it names none. Pure.
 
-    *events* are the case events in history order. ``(what, None)`` when *request* names one open request: by
+    *events* are the case events in any order. ``(what, None)`` when *request* names one open request: by
     ``id`` (its open event's id, or a unique prefix of 8 characters or more), else by its text (case and spaces
     ignored), else by a prefix of that text, such as the one an older refusal quoted (a trailing ellipsis
     ignored, 20 characters or more), when one open request alone starts with it. ``(None, refusal)``
@@ -966,7 +977,7 @@ def open_evidence_reads(events: Iterable[Any]) -> list[dict[str, str | None]]:
     ``answered`` one clears it, as :func:`open_evidence_requests` pairs them.
     """
     pending: dict[str, dict[str, str | None]] = {}
-    for event in (e for e in events if getattr(e, "kind", None) == "evidence_request"):
+    for event in _evidence_requests(events):
         what = str(getattr(event, "reason", "") or "").strip()
         key = " ".join(what.lower().split())
         if getattr(event, "to_value", None) == "answered":
@@ -1089,8 +1100,8 @@ def open_evidence_requests_asked_by(events: Iterable[Any], bound: datetime | Non
         return pending
     limit = _utc(bound)
     opened: dict[str, datetime | None] = {}
-    for event in history:
-        if getattr(event, "kind", None) == "evidence_request" and getattr(event, "to_value", None) != "answered":
+    for event in _evidence_requests(history):
+        if getattr(event, "to_value", None) != "answered":
             opened[" ".join(str(getattr(event, "reason", "") or "").lower().split())] = _utc(getattr(event, "at", None))
     return [
         what
