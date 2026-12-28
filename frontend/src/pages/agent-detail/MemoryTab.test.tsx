@@ -3,6 +3,8 @@
 // that no longer holds is marked superseded, and a row opens in place on the whole
 // entry, rendered.
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -44,6 +46,10 @@ const defaultEntries: AgentMemoryEntry[] = [
 ];
 let entries: AgentMemoryEntry[] = defaultEntries;
 let listError = false;
+/** What the list holds beyond the page returned; unset, the entries returned are all there is. */
+let totalCount: ((params: MemoryListParams) => number) | null = null;
+const toast = vi.fn();
+vi.mock("@/components/ui/toast", async (original) => ({ ...(await original<object>()), useToast: () => ({ toast }) }));
 const listCalls: MemoryListParams[] = [];
 const refetch = vi.fn();
 
@@ -54,7 +60,7 @@ vi.mock("@/hooks/api/useMemoryApi", () => ({
     listCalls.push(params);
     return listError
       ? { data: undefined, isLoading: false, isError: true, refetch }
-      : { data: { entries, total_count: entries.length }, isLoading: false, isError: false, refetch };
+      : { data: { entries: totalCount && (params.offset ?? 0) >= totalCount(params) ? [] : entries, total_count: totalCount?.(params) ?? entries.length }, isLoading: false, isError: false, refetch };
   },
   useSearchAgentMemory: () => ({ data: undefined, isFetching: false, isError: false, refetch }),
   useUpdateMemoryEntry: () => idle,
@@ -83,6 +89,8 @@ const tableCall = () => listCalls.filter((params) => params.limit !== 1).slice(-
 afterEach(() => {
   entries = defaultEntries;
   listError = false;
+  totalCount = null;
+  toast.mockReset();
   listCalls.length = 0;
   change.mutate.mockReset();
 });
@@ -106,6 +114,7 @@ describe("MemoryTab", () => {
   });
 
   it("sends the URL's search, filters and sort to the API", () => {
+    totalCount = () => 30;
     show(false, "/agents/agent-1/memory?mem_q=footer&mem_f_memory_type=state&mem_f_memory_type=fact&mem_f_state=current&mem_sort=memory_type:asc&mem_page=2");
 
     expect(tableCall()).toMatchObject({
@@ -227,6 +236,92 @@ describe("MemoryTab bulk changes (#7124)", () => {
       expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
     });
     if (left) expect(document.activeElement).toBe(screen.getAllByTestId("memory-row")[0]);
+  });
+
+  it("goes back to the last page that has rows when the whole last page is deleted", async () => {
+    totalCount = () => 28;
+    change.mutate.mockImplementation((_vars, { onSuccess }) => {
+      // Three rows on page 2 of 28: none is left there once the list is read again.
+      totalCount = () => 25;
+      onSuccess({ action: "delete", dry_run: false, changed: ["final", "draft", "fact"], unchanged: [], retired_by_restore: [] });
+    });
+    show(true, "/agents/agent-1/memory?mem_page=2");
+    expect(tableCall()).toMatchObject({ offset: 25 });
+    [0, 1, 2].forEach(tick);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(tableCall()).toMatchObject({ offset: 0 }));
+    expect(screen.getAllByTestId("memory-row")).toHaveLength(3);
+    expect(screen.queryByText(/it will accumulate persistent memories/)).toBeNull();
+  });
+
+  it("opens a link to a page past the end on the last page that has rows", async () => {
+    totalCount = () => 60;
+    show(true, "/agents/agent-1/memory?mem_page=9");
+    await waitFor(() => expect(tableCall()).toMatchObject({ offset: 50 }));
+  });
+
+  it("says why each entry was left as it was", () => {
+    entries = defaultEntries.map((entry) => ({ ...entry, superseded: true }));
+    change.mutate.mockImplementation((_vars, { onSuccess }) =>
+      onSuccess({
+        action: "restore",
+        dry_run: false,
+        changed: ["final"],
+        unchanged: [
+          { id: "draft", reason: "another entry of this call is restored on the same subject" },
+          { id: "fact", reason: "not an entry of this agent's memory" },
+        ],
+        retired_by_restore: [],
+      }),
+    );
+    show(true);
+    [0, 1, 2].forEach(tick);
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Restore" }));
+
+    expect(toast.mock.calls[0][0].description.split("\n")).toEqual([
+      "1 entry not restored: another entry on the same subject was restored.",
+      "1 entry not changed: no longer in this agent's memory.",
+    ]);
+  });
+
+  it("has a sentence for every reason the API gives", () => {
+    const source = readFileSync(resolve(process.cwd(), "../backend/app/services/memory_cleanup.py"), "utf8");
+    // An id named twice in one call is the agent tool's case: a selection holds each entry once.
+    const reasons = [...source.matchAll(/^_[A-Z_]+ = "(.+)"$/gm)].map((m) => m[1]).filter((why) => why !== "named twice in this call");
+    expect(reasons.length).toBeGreaterThanOrEqual(4);
+    show(true);
+    tick(0);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    change.mutate.mockImplementation((_vars, { onSuccess }) =>
+      onSuccess({ action: "delete", dry_run: false, changed: [], unchanged: reasons.map((why) => ({ id: why, reason: why })), retired_by_restore: [] }),
+    );
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+
+    const sentences = toast.mock.calls[0][0].description.split("\n");
+    expect(sentences).toHaveLength(reasons.length);
+    expect(sentences).not.toContain("1 entry not changed.");
+  });
+
+  it("gives focus back to the button pressed when the change fails, the selection kept", async () => {
+    change.mutate.mockImplementation((_vars, { onError }) => onError(new Error("500")));
+    show(true);
+    tick(0);
+    fireEvent.click(screen.getByRole("button", { name: "Retire" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Retire" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Retire" }));
+    });
+  });
+
+  it("moves focus to the first row after Clear", async () => {
+    show(true);
+    tick(0);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByTestId("memory-row")[0]));
   });
 });
 

@@ -13,7 +13,7 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
-import { useState, useRef, useEffect, useId, useMemo } from "react";
+import { useState, useRef, useCallback, useEffect, useId, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Brain,
@@ -51,6 +51,7 @@ import {
 } from "@/hooks/api/useMemoryApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
+import { useClampPage } from "@/hooks/useLibraryParams";
 import { MEMORY_SOURCE_LABELS, MEMORY_TYPE_CONFIG } from "@/lib/constants";
 import { clearFilterParams, matchesFilters, readTableState, storedPageSize, type DataTableSort } from "@/lib/data-table-state";
 import { dateRangeParamKeys, hasDateRange, readDateRange, resolveDateRange, writeDateRange } from "@/lib/date-range";
@@ -211,6 +212,17 @@ const CHANGE_DONE = {
   restore: "{count, plural, one {# memory entry restored} other {# memory entries restored}}",
   delete: "{count, plural, one {# memory entry deleted} other {# memory entries deleted}}",
 } as const;
+/**
+ * Why the API left an entry as it was: its `reason` (`services/memory_cleanup.py`) and what the notification says.
+ * @i18n-keys
+ */
+const UNCHANGED_REASONS = {
+  "not an entry of this agent's memory": "{count, plural, one {# entry} other {# entries}} not changed: no longer in this agent's memory.",
+  "already superseded or retired": "{count, plural, one {# entry} other {# entries}} not changed: already superseded.",
+  "already current": "{count, plural, one {# entry} other {# entries}} not changed: already current.",
+  "another entry of this call is restored on the same subject": "{count, plural, one {# entry} other {# entries}} not restored: another entry on the same subject was restored.",
+  other: "{count, plural, one {# entry} other {# entries}} not changed.",
+} as const;
 
 /** The first line of a memory, without its markdown marks: what the one-line cell shows. */
 function firstLine(content: string): string {
@@ -235,6 +247,7 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
   const [selected, setSelected] = useState<string[]>([]);
   const [change, setChange] = useState<{ action: MemoryChangeAction; ids: string[] } | null>(null);
   const [reason, setReason] = useState("");
+  const pressedRef = useRef<HTMLElement | null>(null);
   const reasonId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const editRef = useRef<HTMLTextAreaElement>(null);
@@ -315,11 +328,32 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
   const rows = semantic ? meaningRows : (listQuery.data?.entries ?? []);
   const total = semantic ? meaningRows.length : (listQuery.data?.total_count ?? 0);
 
+  // The page shown emptied (its rows deleted or retired out of a filter): back to the last one that has rows.
+  const setPage = useCallback(
+    (page: number) =>
+      setParams((prev) => {
+        const next = new URLSearchParams(prev);
+        if (page > 0) next.set(`${URL_KEY}page`, String(page + 1));
+        else next.delete(`${URL_KEY}page`);
+        return next;
+      }, { replace: true }),
+    [setParams],
+  );
+  useClampPage(tableState.page, tableState.pageSize, semantic ? undefined : listQuery.data?.total_count, setPage);
+
   const selectedRows = rows.filter((mem) => selected.includes(mem.id));
   const retirable = selectedRows.filter((mem) => !mem.superseded).map((mem) => mem.id);
   const restorable = selectedRows.filter((mem) => mem.superseded).map((mem) => mem.id);
 
-  const askChange = (action: MemoryChangeAction, ids: string[]) => {
+  // The button pressed leaves with the selection: focus goes to the first row, else to the tab.
+  const focusRows = () =>
+    requestAnimationFrame(() => {
+      const root = rootRef.current;
+      (root?.querySelector<HTMLElement>('[data-testid="memory-row"][tabindex="0"]') ?? root)?.focus();
+    });
+
+  const askChange = (action: MemoryChangeAction, ids: string[], pressed: HTMLElement) => {
+    pressedRef.current = pressed;
     setReason("");
     setChange({ action, ids });
   };
@@ -327,25 +361,29 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
   const applyChange = () => {
     if (!change) return;
     const { action, ids } = change;
+    /** One sentence per reason the API gave, with how many entries it left. */
+    const unchangedText = (unchanged: { reason: string }[]) => {
+      const counts = new Map<string, number>();
+      for (const { reason: why } of unchanged) {
+        const sentence = UNCHANGED_REASONS[why as keyof typeof UNCHANGED_REASONS] ?? UNCHANGED_REASONS.other;
+        counts.set(sentence, (counts.get(sentence) ?? 0) + 1);
+      }
+      return [...counts].map(([sentence, count]) => t_i18n(sentence, { count })).join("\n");
+    };
     changeEntries.mutate(
       { action, entryIds: ids, reason: reason.trim() },
       {
         onSuccess: (result) => {
           toast({
             title: t_i18n(CHANGE_DONE[action], { count: result.changed.length }),
-            description:
-              result.unchanged.length > 0
-                ? t_i18n("{count, plural, one {# entry} other {# entries}} not changed: already in that state, or deleted since.", { count: result.unchanged.length })
-                : undefined,
+            description: unchangedText(result.unchanged) || undefined,
             variant: result.changed.length > 0 ? "success" : "warning",
           });
           setSelected([]);
-          // The button pressed left with the selection: focus goes to the first row, else to the tab.
-          requestAnimationFrame(() => {
-            const root = rootRef.current;
-            (root?.querySelector<HTMLElement>('[data-testid="memory-row"][tabindex="0"]') ?? root)?.focus();
-          });
+          focusRows();
         },
+        // The selection stays: focus goes back to the button pressed, once it is enabled again.
+        onError: () => requestAnimationFrame(() => pressedRef.current?.focus()),
       },
     );
   };
@@ -735,20 +773,20 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
                 onChange: setSelected,
                 actions: (
                   <>
-                    <Button variant="ghost" size="sm" className={TOOLBAR_CONTROL_HEIGHT} onClick={() => setSelected([])}>
+                    <Button variant="ghost" size="sm" className={TOOLBAR_CONTROL_HEIGHT} onClick={() => { setSelected([]); focusRows(); }}>
                       {t_i18n("Clear")}
                     </Button>
                     {retirable.length > 0 && (
-                      <Button variant="secondary" size="sm" className={TOOLBAR_CONTROL_HEIGHT} disabled={changeEntries.isPending} onClick={() => askChange("retire", retirable)}>
+                      <Button variant="secondary" size="sm" className={TOOLBAR_CONTROL_HEIGHT} disabled={changeEntries.isPending} onClick={(e) => askChange("retire", retirable, e.currentTarget)}>
                         <Icon name="history" size={16} aria-hidden /> {t_i18n("Retire")}
                       </Button>
                     )}
                     {restorable.length > 0 && (
-                      <Button variant="secondary" size="sm" className={TOOLBAR_CONTROL_HEIGHT} disabled={changeEntries.isPending} onClick={() => askChange("restore", restorable)}>
+                      <Button variant="secondary" size="sm" className={TOOLBAR_CONTROL_HEIGHT} disabled={changeEntries.isPending} onClick={(e) => askChange("restore", restorable, e.currentTarget)}>
                         <Icon name="rotate-ccw" size={16} aria-hidden /> {t_i18n("Restore")}
                       </Button>
                     )}
-                    <Button variant="destructive" size="sm" className={TOOLBAR_CONTROL_HEIGHT} disabled={changeEntries.isPending || selectedRows.length === 0} onClick={() => askChange("delete", selectedRows.map((mem) => mem.id))}>
+                    <Button variant="destructive" size="sm" className={TOOLBAR_CONTROL_HEIGHT} disabled={changeEntries.isPending || selectedRows.length === 0} onClick={(e) => askChange("delete", selectedRows.map((mem) => mem.id), e.currentTarget)}>
                       <Icon name="trash-2" size={16} aria-hidden /> {t_i18n("Delete")}
                     </Button>
                   </>
