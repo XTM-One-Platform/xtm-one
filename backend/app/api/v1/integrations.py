@@ -146,6 +146,7 @@ from app.integrations.lifecycle import (
     dispatch_on_disconnect,
     dispatch_on_update,
 )
+from app.integrations.webhook_adapter import webhook_adapter
 from app.models.agent import Agent
 from app.models.custom_integration_definition import CustomIntegrationDefinition
 from app.models.integration import Integration
@@ -171,6 +172,7 @@ from app.services.integration_credentials import (
     may_consent_to_share,
     oauth_credentials_usable,
 )
+from app.services.integration_notification_auth import PROVIDER_WEBHOOK_PATH
 from app.services.integration_state import (
     UNREADABLE_ADMIN_CLIENT_ID,
     admin_oauth_app,
@@ -986,6 +988,9 @@ async def list_provider_catalog(
                 element_types=[ProviderElementType(**et) for et in val.get("element_types", [])],
                 webhook_path=val.get("webhook_path"),
                 needs_shared_webhook=val.get("needs_shared_webhook", False),
+                provider_webhook_path=(
+                    PROVIDER_WEBHOOK_PATH.format(provider=key) if webhook_adapter(key).shared_address else None
+                ),
                 supports_assignment_webhooks=val.get("supports_assignment_webhooks", False),
                 supports_webhook_management=val.get("supports_webhook_management", False),
                 setup_guide=guide,
