@@ -140,6 +140,7 @@ def test_non_identifiers_are_rejected(index, table):
         "i7con1939005_investigation_continuation.py",
         "f2runix5258_index_file_attachments_assignment_run_id.py",
         "w7006refidx1_index_workset_item_references.py",
+        "s7088storedby1_add_file_attachment_stored_by_agent.py",
     ],
 )
 def test_the_rolling_deploy_chain_never_builds_concurrently_on_upgrade(filename):
