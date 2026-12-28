@@ -52,6 +52,10 @@ REFERENCE_KINDS = [
 CUSTOM_FIELD_OBJECTS = ["Application", "Candidate", "Job", "Opening"]
 SURVEY_TYPES = ["CandidateExperience", "Questionnaire", "HiringManagerExperience"]
 APPROVAL_ENTITIES = ["offer", "job", "opening"]
+_NO_OFFER_APPROVALS = (
+    "No approvals found. Offer approvals are found by the offer's version id, "
+    'shown as "Latest version (ID: ...)" by get_ashby_offer.'
+)
 _TEAM_ACTIONS = ["add", "remove"]
 _PROJECT_ACTIONS = ["create", "update", "archive", "restore"]
 _REPORT_POLL_SECONDS = 3.0
@@ -569,8 +573,8 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
         set_if(body, "entityId", entity_id)
         async with ctx.client() as client:
             page, err = await ctx.page(client, "approval.list", body, limit=clamp(limit), cursor=cursor)
-            if err:
-                return err
+            if err or page is None:
+                return err or "Error: Ashby answered no page."
             approver_ids = [
                 a.get("userId")
                 for item in page.items
@@ -581,9 +585,12 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             users = await ctx.users(client, approver_ids)
 
         def fmt(item: dict[str, Any]) -> str:
+            entity = item.get("entityType") or "?"
+            if entity.lower() == "offer":
+                entity = "Offer version"
             lines = [
                 f"**Approval** (ID: {item.get('id', '?')}) - {item.get('status') or '?'} | "
-                f"{item.get('entityType') or '?'} {item.get('entityId', '?')}",
+                f"{entity} {item.get('entityId', '?')}",
                 "  "
                 + " | ".join(
                     f"{label}: {ts(item[key])}"
@@ -607,7 +614,10 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
                 )
             return "\n".join(lines)
 
-        return format_entity_list(page.items, fmt, noun="approval") + page_footer(page, noun="approval")
+        by_offer = body.get("entityType") == "offer" and "entityId" in body
+        return format_entity_list(
+            page.items, fmt, noun="approval", empty_msg=_NO_OFFER_APPROVALS if by_offer else None
+        ) + page_footer(page, noun="approval")
 
     for fn in (
         get_ashby_api_key_info,
@@ -864,7 +874,11 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             "approvers with their decision.",
             {
                 "entity_type": {"type": "string", "enum": APPROVAL_ENTITIES},
-                "entity_id": {"type": "string", "description": "Only the approvals of this offer, job or opening"},
+                "entity_id": {
+                    "type": "string",
+                    "description": "Only the approvals of this job, opening or offer version (for an offer, the id "
+                    'shown as "Latest version (ID: ...)" by the offer reads, not the offer id)',
+                },
                 "limit": limit_schema(),
                 "cursor": CURSOR_SCHEMA,
             },
