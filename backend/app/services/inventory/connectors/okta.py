@@ -268,35 +268,26 @@ async def _collection(
 def _client_get_page(token: str) -> GetPage:
     """The one GET of the agent tools' Okta client: the org URL, the SSWS header, retries on 5xx."""
     from app.core.egress import egress_client
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
-    from app.integrations.providers.okta import build_okta_headers, next_cursor, okta_org_url
+    from app.integrations.http import parse_compound_token
+    from app.integrations.providers.okta import client as okta
 
     base_url, api_token = parse_compound_token(token or "", 2, greedy_last=True)
-    api_base = f"{okta_org_url(base_url or '')}/api/v1"
-    headers = build_okta_headers((api_token or "").strip())
+    org_url = okta.okta_org_url(base_url or "")
+    api_token = (api_token or "").strip()
 
     async def get_page(path: str, action: str, params: dict[str, Any]) -> tuple[Any, str, str | None]:
         async with egress_client(timeout=60) as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{api_base}{path}",
-                LABEL,
-                action,
-                headers=headers,
-                params=params,
-                retry_statuses=TRANSIENT_RETRY_STATUSES,
-            )
+            resp, err = await okta.get(client, org_url, api_token, path, action, params)
         if err or resp is None:
             return None, "", err or f"{LABEL}: {action} returned no response"
         try:
             data = resp.json()
         except ValueError:
             data = None
-        cursor = next_cursor(resp.headers.get("link"))
+        cursor = okta.next_cursor(resp.headers.get("link"))
         if not cursor and isinstance(data, Mapping):  # the IAM API pages with _links.next
             href = ((data.get("_links") or {}).get("next") or {}).get("href")
-            cursor = next_cursor(f'<{href}>; rel="next"') if href else ""
+            cursor = okta.next_cursor(f'<{href}>; rel="next"') if href else ""
         return data, cursor, None
 
     return get_page

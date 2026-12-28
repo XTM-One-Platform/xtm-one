@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.core.failures import failure
 from app.core.utils import format_exception_message
@@ -32,6 +32,9 @@ from app.services.inventory.connectors.microsoft import (
     has_credential,
 )
 from app.services.inventory.connectors.reading import ModuleReader
+
+if TYPE_CHECKING:
+    from app.integrations.providers.snyk.client import UnreadError
 
 logger = logging.getLogger(__name__)
 
@@ -274,19 +277,15 @@ async def connection_status(db: Any, user_id: str) -> tuple[bool, str, str]:
 # ── Reading (I/O) ─────────────────────────────────────────────────────
 
 
-def _split_token(token: str) -> tuple[str, str]:
-    """The API host (empty: ``api.snyk.io``) and the API token of the compound credential."""
-    from app.integrations.http import parse_compound_token
-
-    if "||" in (token or ""):
-        base_url, api_token = parse_compound_token(token or "", 2, greedy_last=True)
-    else:
-        base_url, api_token = "", token
-    return (base_url or "").strip(), (api_token or "").strip()
-
-
 class _Refused(Exception):  # noqa: N818 - a stop signal carrying the message, not an error type
     pass
+
+
+def _refused(exc: UnreadError) -> _Refused:
+    """What the panel says of a page not read: the scope a 401 or 403 lacks, else the error."""
+    if exc.status is not None:
+        return _Refused(missing_scope_message(exc.status))
+    return _Refused(exc.error or f"{SNYK}: no answer")
 
 
 async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> EndpointRead:
@@ -295,52 +294,32 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
     A refused org or project list fails the read whole; a failed SBOM marks that target's software unread,
     so the stored software stays.
     """
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
-    from app.integrations.providers.snyk import REST_VERSION, build_snyk_headers, next_cursor, snyk_base_url
+    from app.integrations.providers.snyk import client as snyk
 
     result = EndpointRead()
-    base_url, api_token = _split_token(token)
+    host, api_token = snyk.split_token(token)
     if not api_token:
         result.error = no_token_message()
         return result
-    rest = f"{snyk_base_url(base_url)}/rest"
-    headers = build_snyk_headers(api_token, json_api=True)
     software_wanted = not bool(filters.get("skip_software"))
 
     async def _get(http_client: Any, url: str, action: str, params: dict[str, Any]) -> Any:
-        resp, err = await safe_request(
-            http_client,
-            "get",
-            url,
-            LABEL,
-            action,
-            headers=headers,
-            params={**params, "version": REST_VERSION},
-            expected_statuses={401, 403},
-            retry_statuses=TRANSIENT_RETRY_STATUSES,
-        )
-        if resp is not None and resp.status_code in (401, 403):
-            raise _Refused(missing_scope_message(resp.status_code))
-        if err or resp is None:
-            raise _Refused(err or f"{SNYK}: no answer")
-        return resp.json()
+        try:
+            return await snyk.read_json(http_client, api_token, url, action, params, refusals=True)
+        except snyk.UnreadError as exc:
+            raise _refused(exc) from exc
 
     async def _pages(http_client: Any, url: str, action: str) -> tuple[list[Mapping[str, Any]], bool]:
-        rows: list[Mapping[str, Any]] = []
-        params: dict[str, Any] = {"limit": PAGE_SIZE}
-        for _page in range(MAX_PAGES):
-            body = await _get(http_client, url, action, params)
-            data = body.get("data") if isinstance(body, Mapping) else None
-            rows.extend(r for r in (data if isinstance(data, list) else []) if isinstance(r, Mapping))
-            cursor = next_cursor(body)
-            if not cursor:
-                return rows, False
-            params = {"limit": PAGE_SIZE, "starting_after": cursor}
-        return rows, True
+        try:
+            return await snyk.read_all(
+                http_client, api_token, url, action, {}, page_size=PAGE_SIZE, max_pages=MAX_PAGES, refusals=True
+            )
+        except snyk.UnreadError as exc:
+            raise _refused(exc) from exc
 
     try:
         async with _client(client) as http_client:
-            orgs, cut = await _pages(http_client, f"{rest}/orgs", "list orgs")
+            orgs, cut = await _pages(http_client, snyk.orgs_url(host), "list orgs")
             cut = cut or len(orgs) > MAX_ORGS
             rows: list[dict[str, Any]] = []
             projects_of: dict[str, list[tuple[str, Mapping[str, Any]]]] = {}
@@ -350,7 +329,7 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
                     continue
                 slug = _text(_mapping(org.get("attributes")).get("slug"), 100)
                 projects, more = await _pages(
-                    http_client, f"{rest}/orgs/{org_id}/projects", f"list projects of org {org_id}"
+                    http_client, snyk.projects_url(host, org_id), f"list projects of org {org_id}"
                 )
                 cut = cut or more
                 for project in projects:
@@ -363,7 +342,7 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
             result.rows = merged[:limit]
             result.truncated = cut or len(merged) > len(result.rows)
             if software_wanted and result.rows:
-                await _read_software(http_client, rest, result, projects_of, _get)
+                await _read_software(http_client, host, result, projects_of, _get)
     except _Refused as exc:
         return EndpointRead(error=failure(str(exc), exc))
     except Exception as exc:  # reported, never guessed
@@ -374,12 +353,14 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
 
 async def _read_software(
     http_client: Any,
-    rest: str,
+    host: str,
     result: EndpointRead,
     projects_of: dict[str, list[tuple[str, Mapping[str, Any]]]],
     get: Any,
 ) -> None:
     """The SBOM of each kept target's projects; a target with an unread SBOM keeps its stored software."""
+    from app.integrations.providers.snyk import client as snyk
+
     budget = MAX_SBOM_PROJECTS
     errors: list[str] = []
     for row in result.rows:
@@ -397,7 +378,7 @@ async def _read_software(
             try:
                 doc = await get(
                     http_client,
-                    f"{rest}/orgs/{org_id}/projects/{pid}/sbom",
+                    snyk.sbom_url(host, org_id, pid),
                     f"read the SBOM of project {pid}",
                     {"format": SBOM_FORMAT},
                 )

@@ -49,13 +49,25 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import quote
 
 from app.core.egress import egress_client
-from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
+from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
+
+from .client import (
+    REST_VERSION,
+    build_snyk_headers,
+    get,
+    issues_url,
+    next_cursor,
+    orgs_url,
+    projects_url,
+    sbom_url,
+    split_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,9 +86,6 @@ register_signal_sources(
 
 _PROVIDER = "Snyk"
 _SOURCE = "integration:snyk"
-DEFAULT_BASE_URL = "https://api.snyk.io"
-#: The REST API version every call pins (Snyk dates its REST versions).
-REST_VERSION = "2024-10-15"
 _DEFAULT_TIMEOUT = 30
 _MAX_LIMIT = 100
 _MIN_LIMIT = 10
@@ -108,41 +117,6 @@ ENVIRONMENTS: tuple[str, ...] = (
 LIFECYCLES: tuple[str, ...] = ("production", "development", "sandbox")
 
 _SEVERITY_ICONS: dict[str, str] = {"critical": "🟣", "high": "🔴", "medium": "🟠", "low": "🟡", "info": "⚪"}
-
-
-def snyk_base_url(base_url: str) -> str:
-    """The API host with no path: empty gives ``https://api.snyk.io``; ``api.eu.snyk.io/rest`` gives ``https://api.eu.snyk.io``.
-
-    Shared by the tools and the connectivity test. An ``http://`` URL keeps its
-    scheme so the call fails visibly instead of being upgraded silently.
-    """
-    raw = (base_url or "").strip()
-    if not raw:
-        return DEFAULT_BASE_URL
-    if "://" not in raw:
-        raw = f"https://{raw}"
-    parsed = urlparse(raw)
-    if not parsed.netloc:
-        return DEFAULT_BASE_URL
-    return f"{parsed.scheme}://{parsed.netloc}"
-
-
-def build_snyk_headers(api_token: str, *, json_api: bool = False) -> dict[str, str]:
-    """The one header builder, shared with the connectivity test."""
-    media = "application/vnd.api+json" if json_api else "application/json"
-    return {"Authorization": f"token {api_token}", "Accept": media, "Content-Type": media}
-
-
-def next_cursor(data: Any) -> str:
-    """The ``starting_after`` cursor of the ``links.next`` of a REST list response, or ``""``."""
-    links = data.get("links") if isinstance(data, dict) else None
-    nxt = links.get("next") if isinstance(links, dict) else None
-    if isinstance(nxt, dict):
-        nxt = nxt.get("href")
-    if not isinstance(nxt, str) or not nxt:
-        return ""
-    values = parse_qs(urlparse(nxt).query).get("starting_after") or [""]
-    return values[0]
 
 
 def _seg(value: str) -> str:
@@ -272,12 +246,7 @@ def _sbom_components(doc: Any) -> list[tuple[str, str, str]]:
 
 def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> list[ToolDefinition]:
     """Build the Snyk tools from the compound ``base_url||api_token`` (the base URL may be empty)."""
-    if "||" in (token or ""):
-        base_url, api_token = parse_compound_token(token or "", 2, greedy_last=True)
-    else:
-        base_url, api_token = "", token
-    host = snyk_base_url(base_url or "")
-    api_token = (api_token or "").strip()
+    host, api_token = split_token(token)
     rest = f"{host}/rest"
     v1 = f"{host}/v1"
 
@@ -293,19 +262,8 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if err := _missing():
             return None, err
         query = {k: v for k, v in (params or {}).items() if v not in (None, "")}
-        if json_api:
-            query["version"] = REST_VERSION
         async with egress_client(timeout=_DEFAULT_TIMEOUT) as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                url,
-                _PROVIDER,
-                action,
-                headers=build_snyk_headers(api_token, json_api=json_api),
-                params=query,
-                retry_statuses=TRANSIENT_RETRY_STATUSES,
-            )
+            resp, err = await get(client, api_token, url, action, query, json_api=json_api)
         if err or resp is None:
             return None, err or f"Error: Snyk {action} returned no response."
         try:
@@ -358,7 +316,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     async def list_snyk_orgs(name: str = "", count: int = _DEFAULT_LIMIT, after: str = "") -> str:
         """The Snyk organizations the token can reach."""
         data, err = await _get(
-            f"{rest}/orgs", "list orgs", {"name": name, "limit": _limit(count), "starting_after": after}
+            orgs_url(host), "list orgs", {"name": name, "limit": _limit(count), "starting_after": after}
         )
         if err:
             return err
@@ -389,7 +347,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "limit": _limit(count),
             "starting_after": after,
         }
-        data, err = await _get(f"{rest}/orgs/{_seg(org_id)}/projects", f"list projects of org {org_id}", params)
+        data, err = await _get(projects_url(host, _seg(org_id)), f"list projects of org {org_id}", params)
         if err:
             return err
         rows = _rows(data)
@@ -460,7 +418,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             params["scan_item.type"] = "project"
         if str(ignored).strip().lower() in ("true", "false"):
             params["ignored"] = str(ignored).strip().lower()
-        data, err = await _get(f"{rest}/orgs/{_seg(org_id)}/issues", f"list issues of org {org_id}", params)
+        data, err = await _get(issues_url(host, _seg(org_id)), f"list issues of org {org_id}", params)
         if err:
             return err
         rows = _rows(data)
@@ -539,7 +497,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if fmt not in SBOM_FORMATS:
             return f"Error: sbom_format must be one of {', '.join(SBOM_FORMATS)}."
         data, err = await _get(
-            f"{rest}/orgs/{_seg(org_id)}/projects/{_seg(project_id)}/sbom",
+            sbom_url(host, _seg(org_id), _seg(project_id)),
             f"get SBOM of project {project_id}",
             {"format": fmt},
         )

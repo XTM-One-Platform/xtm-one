@@ -42,20 +42,16 @@ page when there is one.
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import quote
 
 from app.core.egress import egress_client
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    format_entity_list,
-    parse_compound_token,
-    safe_request,
-)
+from app.integrations.http import format_entity_list, parse_compound_token, safe_request
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
+
+from .client import API_PREFIX, LOGS, build_okta_headers, get, next_cursor, okta_org_url
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +67,6 @@ register_signal_sources(
 
 _PROVIDER = "Okta"
 _SOURCE = "integration:okta"
-_API_PREFIX = "/api/v1"
 _DEFAULT_TIMEOUT = 30
 _MAX_LIMIT = 200
 
@@ -125,44 +120,6 @@ ADMIN_ROLE_TYPES: tuple[str, ...] = (
 def _seg(value: str) -> str:
     """One path segment, encoded: a login such as ``ada@acme.example`` stays one segment."""
     return quote(value.strip(), safe="")
-
-
-def okta_org_url(base_url: str) -> str:
-    """The org URL with no path: ``acme.okta.com`` and ``https://acme.okta.com/api/v1`` give ``https://acme.okta.com``.
-
-    Shared by the tools and the connectivity test. An ``http://`` URL keeps its
-    scheme so the call fails visibly instead of being upgraded silently.
-    """
-    raw = (base_url or "").strip()
-    if not raw:
-        return ""
-    if "://" not in raw:
-        raw = f"https://{raw}"
-    parsed = urlparse(raw)
-    if not parsed.netloc:
-        return ""
-    return f"{parsed.scheme}://{parsed.netloc}"
-
-
-def build_okta_headers(api_token: str) -> dict[str, str]:
-    """The one header builder, shared with the connectivity test."""
-    return {
-        "Authorization": f"SSWS {api_token}",
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-    }
-
-
-_LINK_NEXT = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
-
-
-def next_cursor(link_header: str | None) -> str:
-    """The ``after`` cursor of the ``rel="next"`` link of an Okta list response, or ``""``."""
-    match = _LINK_NEXT.search(link_header or "")
-    if not match:
-        return ""
-    values = parse_qs(urlparse(match.group(1)).query).get("after") or [""]
-    return values[0]
 
 
 def _trunc(text: Any, max_len: int = 200) -> str:
@@ -249,7 +206,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     base_url, api_token = parse_compound_token(token or "", 2, greedy_last=True)
     org_url = okta_org_url(base_url or "")
     api_token = (api_token or "").strip()
-    api_base = f"{org_url}{_API_PREFIX}"
+    api_base = f"{org_url}{API_PREFIX}"
     headers = build_okta_headers(api_token)
 
     async def _get(path: str, action: str, params: dict[str, Any] | None = None) -> tuple[Any, str, str | None]:
@@ -259,16 +216,8 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if not api_token:
             return None, "", "Error: Okta API token is not configured. Edit the integration and set the API token."
         async with egress_client(timeout=_DEFAULT_TIMEOUT) as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{api_base}{path}",
-                _PROVIDER,
-                action,
-                headers=headers,
-                params={k: v for k, v in (params or {}).items() if v not in (None, "")},
-                retry_statuses=TRANSIENT_RETRY_STATUSES,
-            )
+            query = {k: v for k, v in (params or {}).items() if v not in (None, "")}
+            resp, err = await get(client, org_url, api_token, path, action, query)
         if err or resp is None:
             return None, "", err or f"Error: Okta {action} returned no response."
         try:
@@ -492,7 +441,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "sortOrder": "DESCENDING",
             "after": after,
         }
-        data, cursor, err = await _get("/logs", action, params)
+        data, cursor, err = await _get(LOGS, action, params)
         if err:
             return err
         return _with_cursor(format_entity_list(_items(data), _event_line, noun="event"), cursor)
@@ -971,15 +920,7 @@ async def validate_connection(base_url: str, api_token: str) -> tuple[bool, str]
         return False, "Set the Okta API token."
     try:
         async with egress_client(timeout=_DEFAULT_TIMEOUT) as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{org_url}{_API_PREFIX}/users/me",
-                _PROVIDER,
-                "validate the API token",
-                headers=build_okta_headers(api_token.strip()),
-                retry_statuses=TRANSIENT_RETRY_STATUSES,
-            )
+            resp, err = await get(client, org_url, api_token.strip(), "/users/me", "validate the API token", {})
     except Exception as exc:  # the connectivity contract never raises
         logger.debug("Okta validation failed", exc_info=True)
         return False, f"Error: could not reach Okta ({type(exc).__name__})."

@@ -206,12 +206,13 @@ def event_filter() -> str:
 async def read_risk_events(token: str, *, client: Any = None, now: datetime | None = None) -> RiskRead:
     """The identities at risk in the System Log of the last :data:`LOOKBACK_HOURS` (``org_url||token``); never raises."""
     from app.core.egress import egress_client
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
-    from app.integrations.providers.okta import build_okta_headers, next_cursor, okta_org_url
+    from app.integrations.http import parse_compound_token
+
+    from . import client as okta
 
     result = RiskRead()
     base_url, api_token = (p.strip() for p in parse_compound_token(token or "", 2, greedy_last=True))
-    org_url = okta_org_url(base_url)
+    org_url = okta.okta_org_url(base_url)
     if not org_url or not api_token:
         result.error = "Okta: no org URL or API token"
         return result
@@ -222,7 +223,6 @@ async def read_risk_events(token: str, *, client: Any = None, now: datetime | No
         "limit": PAGE_SIZE,
         "sortOrder": "ASCENDING",
     }
-    headers = build_okta_headers(api_token)
     own = client is None
     http = client or egress_client(timeout=60)
     events: list[Mapping[str, Any]] = []
@@ -230,23 +230,14 @@ async def read_risk_events(token: str, *, client: Any = None, now: datetime | No
         if own:
             http = await http.__aenter__()
         for _page in range(MAX_PAGES):
-            resp, err = await safe_request(
-                http,
-                "get",
-                f"{org_url}/api/v1/logs",
-                "Okta",
-                "read the risk events",
-                headers=headers,
-                params=params,
-                retry_statuses=TRANSIENT_RETRY_STATUSES,
-            )
+            resp, err = await okta.get(http, org_url, api_token, okta.LOGS, "read the risk events", params)
             if err or resp is None:
                 result.error = err or "Okta: risk events unread"
                 return result
             body = resp.json()
             page = [e for e in (body if isinstance(body, list) else []) if isinstance(e, Mapping)]
             events.extend(page)
-            cursor = next_cursor(resp.headers.get("link"))
+            cursor = okta.next_cursor(resp.headers.get("link"))
             # An ASCENDING System Log read always links a next page (a polling cursor): an empty or short
             # page is the end of what was written so far.
             if not cursor or len(page) < PAGE_SIZE:
@@ -271,29 +262,17 @@ Reader = Callable[[str], Awaitable[RiskRead]]
 
 async def sync(db: AsyncSession, organization_id: uuid.UUID, *, reader: Reader = read_risk_events) -> dict[str, int]:
     """Read every connected Okta integration the source keeps and record its identities at risk. Commits."""
-    from app.models.integration import Integration
     from app.services import ctem_code_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
-    from app.services.integration_tools import _get_token
+    from app.services.ctem.sources import connected
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
-    connected = await platform_connected_ids(db, (PROVIDER,))
-    # #2736: an integration taken off ``okta:sync`` in the drawer is never read nor recorded.
-    taken_off = await excluded_integrations(db, organization_id)
-    for integration_id in sorted(connected.get(PROVIDER) or set()):
-        if integration_excluded(taken_off, PROVIDER, SOURCE_KIND, "", integration_id):
-            continue
-        integration = await db.get(Integration, uuid.UUID(integration_id))
-        if integration is None:
-            continue
-        owner = str(integration.user_id) if integration.user_id else None
-        token = await _get_token(db, integration_id, PROVIDER, user_id=owner, integ=integration)
-        if not token:
+    async for source in connected.walk(db, PROVIDER, organization_id):
+        if not source.token:
             counts["failed"] += 1
             continue
-        read = await reader(str(token).strip())
+        read = await reader(source.token)
         if read.error:
-            logger.info("CTEM Okta risk read unread on %s: %s", integration_id, read.error)
+            logger.info("CTEM Okta risk read unread on %s: %s", source.integration_id, read.error)
             counts["failed"] += 1
             continue
         done = await ctem_code_findings.record_findings(

@@ -544,7 +544,7 @@ async def test_provider_connectivity(
             {"Authorization": f"ApiToken {token}"},
         )
     elif provider == "okta":
-        from app.integrations.providers.okta import build_okta_headers, okta_org_url
+        from app.integrations.providers.okta.client import build_okta_headers, okta_org_url
 
         org_url = okta_org_url(extra.get("base_url", ""))
         if not org_url:
@@ -552,7 +552,7 @@ async def test_provider_connectivity(
         # The token's own user: proves the org URL and the SSWS token.
         checks["okta"] = (f"{org_url}/api/v1/users/me", build_okta_headers(token or ""))
     elif provider == "snyk":
-        from app.integrations.providers.snyk import REST_VERSION, build_snyk_headers, snyk_base_url
+        from app.integrations.providers.snyk.client import REST_VERSION, build_snyk_headers, snyk_base_url
 
         # The orgs the token reaches: proves the token and the regional host.
         checks["snyk"] = (

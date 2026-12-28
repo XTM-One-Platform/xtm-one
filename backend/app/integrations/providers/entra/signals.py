@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -32,6 +32,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.sources.schedule import ScheduledRead
 from app.services.ctem_code_findings import FindingSpec
+
+from ._common import CutReadError, EntraClient, GetJson, read_collection
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +50,6 @@ LEAKED_CREDENTIALS = "leakedcredentials"
 #: Pages read at most per collection: past it the read is cut (and closes nothing).
 MAX_PAGES = 100
 PAGE_SIZE = 500
-_GRAPH = "https://graph.microsoft.com/"
 
 
 @dataclass
@@ -166,38 +167,16 @@ def identity_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
 ENTRA_RISK = FindingSpec(PROVIDER, TRIGGER_PATH, LENS, SUBJECT_KIND, identity_signal_fields, source_kind=SOURCE_KIND)
 
 
-class _CutReadError(Exception):
-    """A paged read that failed or was cut: it records and closes nothing."""
-
-
-GetJson = Callable[..., Awaitable[tuple[dict[str, Any] | None, str | None]]]
-
-
 async def _collection(get_json: GetJson, path: str, action: str, params: dict[str, Any]) -> list[Mapping[str, Any]]:
-    items: list[Mapping[str, Any]] = []
-    url, query = path, {"$top": PAGE_SIZE, **params}
-    for _page in range(MAX_PAGES):
-        data, err = await get_json(url, action, params=query)
-        if err or data is None:
-            raise _CutReadError(err or f"Entra: {action} unread")
-        rows = data.get("value") if isinstance(data, Mapping) else None
-        items.extend(r for r in (rows if isinstance(rows, list) else []) if isinstance(r, Mapping))
-        next_link = _text(data.get("@odata.nextLink")) if isinstance(data, Mapping) else ""
-        if not next_link:
-            return items
-        # The next page is followed on Microsoft Graph only, never on a host the answer names.
-        if not next_link.startswith(_GRAPH):
-            raise _CutReadError(f"Entra: {action} next page outside Microsoft Graph")
-        url, query = next_link, {}
-    raise _CutReadError(f"Entra: {action} cut at {MAX_PAGES} pages")
+    return await read_collection(
+        get_json, path, action, params, page_size=PAGE_SIZE, max_pages=MAX_PAGES, label="Entra"
+    )
 
 
 async def read_entra(token: str, *, get_json: GetJson | None = None) -> IdentityRead:
     """The risky accounts of one Entra ID tenant, read whole; never raises."""
     result = IdentityRead()
     if get_json is None:
-        from app.integrations.providers.entra._common import EntraClient
-
         get_json = EntraClient(token).get_json
     try:
         users = await _collection(
@@ -213,7 +192,7 @@ async def read_entra(token: str, *, get_json: GetJson | None = None) -> Identity
             {"$filter": "riskEventType eq 'leakedCredentials'"},
         )
         result.accounts = risky_accounts(users, detections)
-    except _CutReadError as cut:
+    except CutReadError as cut:
         result.error = str(cut)
     except Exception as exc:  # reported, never guessed
         logger.warning("Entra ID Protection read failed: %s", type(exc).__name__)
@@ -229,26 +208,16 @@ BACKOFF_SECONDS = 3600
 
 async def sync_entra(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, int]:
     """Read every connected Entra ID integration not taken off ``entra:sync`` and record its accounts."""
-    from app.models.integration import Integration
     from app.services import ctem_code_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
-    from app.services.integration_tools import _get_token
+    from app.services.ctem.sources import connected
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
-    connected = await platform_connected_ids(db, (PROVIDER,))
-    taken_off = await excluded_integrations(db, organization_id)
-    for integration_id in sorted(connected.get(PROVIDER) or set()):
-        if integration_excluded(taken_off, PROVIDER, SOURCE_KIND, "", integration_id):
-            continue
-        integration = await db.get(Integration, uuid.UUID(integration_id))
-        if integration is None:
-            continue
-        owner = str(integration.user_id) if integration.user_id else None
-        token = await _get_token(db, integration_id, PROVIDER, user_id=owner, integ=integration)
-        if not token:
+    async for source in connected.walk(db, PROVIDER, organization_id):
+        integration_id = source.integration_id
+        if not source.token:
             counts["failed"] += 1
             continue
-        read = await read_entra(str(token).strip())
+        read = await read_entra(source.token)
         if read.error:
             logger.info("CTEM Entra ID Protection sync unread on %s: %s", integration_id, read.error)
             counts["failed"] += 1

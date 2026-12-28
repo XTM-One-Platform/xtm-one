@@ -31,12 +31,13 @@ source.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.failures import failure
 from app.core.utils import format_exception_message
+from app.integrations.providers.entra._common import CutReadError, EntraClient, GetJson, read_collection
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
     REASON_NOT_CONNECTED,
@@ -75,7 +76,6 @@ TIER0_ROLES: frozenset[str] = frozenset(
         "intune administrator",
     }
 )
-_GRAPH = "https://graph.microsoft.com/"
 PAGE_SIZE = 999
 MAX_PAGES = 100
 
@@ -83,8 +83,6 @@ _USER_SELECT = "id,userPrincipalName,displayName,mail,accountEnabled,userType,cr
 _SP_SELECT = "id,appId,displayName,servicePrincipalType,accountEnabled,appOwnerOrganizationId"
 _APP_SELECT = "id,appId,displayName,signInAudience,createdDateTime"
 _GROUP_SELECT = "id,displayName,securityEnabled,mailEnabled,groupTypes,isAssignableToRole"
-
-GetJson = Callable[..., Awaitable[tuple[dict[str, Any] | None, str | None]]]
 
 
 @dataclass
@@ -295,30 +293,17 @@ async def connection_status(db: Any, user_id: str) -> tuple[bool, str, str]:
 # ── Reading (I/O) ─────────────────────────────────────────────────────
 
 
-class _CutReadError(Exception):
-    """A paged read that failed or was cut: the whole read fails, nothing is guessed."""
-
-
 async def _collection(get_json: GetJson, path: str, action: str, params: dict[str, Any]) -> list[Mapping[str, Any]]:
-    items: list[Mapping[str, Any]] = []
-    url, query = path, {"$top": PAGE_SIZE, **params}
-    for _page in range(MAX_PAGES):
-        data, err = await get_json(url, action, params=query)
-        if err or data is None:
-            text = err or f"{LABEL}: {action} unread"
-            if "403" in text or "Authorization_RequestDenied" in text:
-                raise _CutReadError(missing_permission_message(action))
-            raise _CutReadError(text)
-        rows = data.get("value") if isinstance(data, Mapping) else None
-        items.extend(r for r in (rows if isinstance(rows, list) else []) if isinstance(r, Mapping))
-        next_link = _text(data.get("@odata.nextLink"), 4000) if isinstance(data, Mapping) else ""
-        if not next_link:
-            return items
-        # The next page is followed on Microsoft Graph only, never on a host the answer names.
-        if not next_link.startswith(_GRAPH):
-            raise _CutReadError(f"{LABEL}: {action} next page outside Microsoft Graph")
-        url, query = next_link, {}
-    raise _CutReadError(f"{LABEL}: {action} cut at {MAX_PAGES} pages")
+    return await read_collection(
+        get_json,
+        path,
+        action,
+        params,
+        page_size=PAGE_SIZE,
+        max_pages=MAX_PAGES,
+        label=LABEL,
+        refused=missing_permission_message,
+    )
 
 
 async def read_directory(
@@ -330,8 +315,6 @@ async def read_directory(
         read.error = no_token_message()
         return read
     if get_json is None:
-        from app.integrations.providers.entra._common import EntraClient
-
         get_json = EntraClient(token).get_json
     try:
         read.roles = await _collection(
@@ -349,7 +332,7 @@ async def read_directory(
             )
         if "group" in kinds:
             read.groups = await _collection(get_json, "/groups", "list groups", {"$select": _GROUP_SELECT})
-    except _CutReadError as cut:
+    except CutReadError as cut:
         read.error = failure(str(cut), cut)
     except Exception as exc:  # reported, never guessed
         logger.warning("Entra ID inventory read failed: %s", format_exception_message(exc))
