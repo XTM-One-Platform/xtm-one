@@ -251,6 +251,8 @@ export function useVerifyMfa() {
   return useMutation<TokenResponse, Error, { mfa_token: string; code: string }>({
     mutationFn: (body) => api.post("/auth/mfa/verify", body),
     onSuccess: (data) => setToken(data.access_token),
+    // MfaCodeStep says every failure in its card.
+    meta: { suppressGlobalErrorToast: true },
   });
 }
 

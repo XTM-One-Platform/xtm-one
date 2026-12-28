@@ -1546,7 +1546,7 @@ def build_fleet_tools(
         from fastapi import HTTPException
         from sqlalchemy import select
 
-        from app.api.v1.helpers import apply_group_share_fields, apply_user_share_fields
+        from app.api.v1.helpers import apply_group_share_fields, apply_user_share_fields, share_grants_held
         from app.models.workspace import Workspace
         from app.services.audit import log_audit
         from app.services.presentation_sharing import (
@@ -1619,9 +1619,17 @@ def build_fleet_tools(
                     groups=resolved.groups,
                 )
                 if plan.changed:
+                    grants_before = share_grants_held(entity)
                     try:
-                        await apply_group_share_fields(db, entity, plan.changes, partial=True)
-                        await apply_user_share_fields(db, entity, plan.changes, partial=True)
+                        await apply_group_share_fields(db, entity, plan.changes, partial=True, acting_user_id=user.id)
+                        await apply_user_share_fields(
+                            db,
+                            entity,
+                            plan.changes,
+                            partial=True,
+                            acting_user_id=user.id,
+                            grants_before=grants_before,
+                        )
                     except HTTPException as exc:
                         raise _RefusedError(f"{str(exc.detail).rstrip('.')}. Nothing was changed.") from None
                     await log_audit(

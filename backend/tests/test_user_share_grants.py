@@ -677,7 +677,7 @@ async def test_share_grants_survive_a_deactivate_edit_reactivate_cycle(monkeypat
         # What ``normalize_user_grants`` reads back: the grantee as they are now.
         return [(str(uid), grantee.is_active)]
 
-    entity = _entity(shared_user_ids=[str(uid)])
+    entity = _entity(user_id=uuid.uuid4(), shared_user_ids=[str(uid)])
 
     # Deactivated through the route; the stored grant is untouched.
     await users_module.toggle_user_active(user_id=str(uid), request=request, admin=admin, db=toggle_session)
@@ -718,7 +718,9 @@ async def test_share_grants_survive_a_deactivate_edit_reactivate_cycle(monkeypat
         access_restricted=False,
         model_fields_set={"shared_user_ids", "shared_user_permissions", "access_restricted"},
     )
-    await apply_user_share_fields(_db_returning(_grantee_rows()), entity, raise_again, partial=True)
+    await apply_user_share_fields(
+        _db_returning(_grantee_rows()), entity, raise_again, partial=True, acting_user_id=entity.user_id
+    )
     assert entity.shared_user_ids == [str(uid)]
     assert entity.shared_user_permissions == {str(uid): SHARE_PERMISSION_CONFIG_WITH_CHATS}
     assert get_user_permission(entity, uid) == SHARE_PERMISSION_CONFIG_WITH_CHATS

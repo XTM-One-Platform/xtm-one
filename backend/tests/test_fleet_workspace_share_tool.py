@@ -100,12 +100,14 @@ def world(monkeypatch):
                 resolved.unknown_users.append(entry)
         return resolved
 
-    async def _apply_users(_db, entity, body, *, partial):
+    async def _apply_users(_db, entity, body, *, partial, acting_user_id, grants_before):
+        assert acting_user_id == state.caller.id
         if "shared_user_ids" in body.model_fields_set:
             entity.shared_user_ids = body.shared_user_ids
             entity.shared_user_permissions = body.shared_user_permissions
 
-    async def _apply_groups(_db, entity, body, *, partial):
+    async def _apply_groups(_db, entity, body, *, partial, acting_user_id):
+        assert acting_user_id == state.caller.id
         if "shared_group_ids" in body.model_fields_set:
             entity.shared_group_ids = body.shared_group_ids
             entity.shared_group_permissions = body.shared_group_permissions

@@ -176,8 +176,7 @@ _EXPORT_TIMEOUT_MS = 15_000
 
 # Window lease of the install's single exporter: set NX with a TTL of
 # the export interval and never released, so the key also marks "this
-# interval's export happened" - the pattern of the scheduler tick's own lock
-# (``copilot:scheduler_tick_lock`` in ``main._autonomous_loop``).
+# interval's export happened".
 _EXPORT_LEASE_KEY = "copilot:telemetry_export_lock"
 
 # Rolling window (days, today included) for the per-day LLM analytics series

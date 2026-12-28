@@ -788,7 +788,7 @@ async def test_dynamic_client_registration_names_the_clients_it_registered(_mcp)
     _mcp(mcp_dcr_enabled=True)
     findings, db = await _mcp_findings(registered=7)
     finding = findings["mcp.dynamic_client_registration_on"]
-    assert (finding.severity, finding.title) == ("info", "MCP clients can register themselves (7 registered)")
+    assert (finding.severity, finding.title) == ("warning", "MCP clients can register themselves (7 registered)")
     assert "MCP_DCR_ENABLED=false" in (finding.recommendation or "")
     assert db.queries == 3
 
