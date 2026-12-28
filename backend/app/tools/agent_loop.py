@@ -1544,6 +1544,8 @@ _SESSION_PATH_TOKEN_RE = re.compile(
     re.DOTALL,
 )
 _SESSION_PATH_ESCAPE_RE = re.compile(r"\\(.)", re.DOTALL)
+# A whole value that is one ``$collected`` reference, with the segments above.
+_COLLECTED_REFERENCE_RE = re.compile(rf"\$collected(?:{_SESSION_PATH_TOKEN_RE.pattern})*", re.DOTALL)
 
 # Sentinel for "no value at this index" so a legitimately-stored ``None`` is
 # never confused with a missing element when indexing a dict positionally.
@@ -1656,6 +1658,21 @@ def _session_reference_variable(value: str, session_vars: dict) -> str | None:
         if value.startswith(var_key) and len(value) > len(var_key) and value[len(var_key)] in ".[":
             return var_key
     return None
+
+
+def _uncollected_reference_error(value: str, key: str, session_vars: Mapping[str, Any]) -> str | None:
+    """The refusal of a ``$collected`` reference in a run that holds no ``$collected``, else None.
+
+    Only a *value* that is one reference as a whole (the variable, or the
+    variable and a well-formed path) is refused (#7199): a sentence or a script
+    that names ``$collected`` is the tool's own text and reaches it as written.
+    """
+    if "$collected" in session_vars or _COLLECTED_REFERENCE_RE.fullmatch(value) is None:
+        return None
+    return (
+        f"Could not resolve session reference '{value}' for argument '{key}': nothing is collected "
+        "in this run. The tool was NOT executed. Call collect_task_results first."
+    )
 
 
 def session_path_arguments(schema: Mapping[str, Any] | None) -> frozenset[str]:
@@ -16594,6 +16611,12 @@ async def run_agent_loop(
                             )
                             break
                         if not is_ref:
+                            # Nothing collected: never pass the literal
+                            # placeholder to the tool (#7199).
+                            _uncollected = _uncollected_reference_error(val, key, _ref_vars or {})
+                            if _uncollected is not None:
+                                _session_ref_errors[tc.id] = _uncollected
+                                break
                             continue
                         if not resolved_ok:
                             # Reference to a known variable that could not be
