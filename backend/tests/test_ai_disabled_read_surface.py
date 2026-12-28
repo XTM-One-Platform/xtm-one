@@ -569,10 +569,12 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "test_secret_vault_draft",
     "test_environment_secret_vault",
     # Settings > Access and security audit: an administrator accepting or restoring
-    # a finding. Security review, reaching no model; a platform with AI off is
+    # findings. Security review, reaching no model; a platform with AI off is
     # audited all the same.
     "dismiss_security_audit_finding",
     "restore_security_audit_finding",
+    "dismiss_security_audit_findings",
+    "restore_security_audit_findings",
     "upsert_oauth_default",
     "delete_oauth_default",
     "update_preferences",

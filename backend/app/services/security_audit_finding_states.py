@@ -167,6 +167,27 @@ def reported_finding[F: ReportedFinding](findings: Iterable[F], finding_id: str)
     return max(matches, key=lambda finding: severity_rank(finding.severity), default=None)
 
 
+def findings_as_confirmed[F: ReportedFinding](findings: Iterable[F], confirmed: Mapping[str, str]) -> list[F]:
+    """The findings a bulk dismissal covers, among the ones that count now.
+
+    *confirmed* is ``{finding id: severity}`` as the administrator read it. One
+    the run no longer reports, reports as a pass, or reports above the severity
+    confirmed is left out: nobody accepted that. In id order, so two bulk
+    writes lock the rows in the same order.
+    """
+    findings = list(findings)
+    covered: list[F] = []
+    for finding_id in sorted(confirmed):
+        finding = reported_finding(findings, finding_id)
+        if (
+            finding is not None
+            and finding.severity in DISMISSABLE_SEVERITIES
+            and severity_rank(finding.severity) <= severity_rank(confirmed[finding_id])
+        ):
+            covered.append(finding)
+    return covered
+
+
 def escalated_past_dismissal(state: FindingState | None, severity: str) -> bool:
     """Whether the run reports a dismissed finding above the severity it was dismissed at."""
     return (
