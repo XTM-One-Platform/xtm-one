@@ -428,10 +428,10 @@ class Settings(BaseSettings):
     xtm_hub_platform_id: str = ""
 
     # The XTM Hub this platform registers with by default, like OpenCTI's
-    # ``XTM__XTMHUB_URL`` and OpenAEV's ``OPENAEV_XTM_HUB_URL``: the URL the
-    # Settings registration card proposes, the one the platform deployer's
-    # auto-registration uses, and the XTM Hub integration's fallback when it
-    # names no URL of its own. An absolute http(s) URL, without a trailing slash.
+    # ``XTM__XTMHUB_URL`` and OpenAEV's ``OPENAEV_XTM_HUB_URL``: the one the
+    # Filigran Experience card connects to when no registration names another,
+    # the one the platform deployer's auto-registration uses, and the XTM Hub
+    # integration's fallback when it names no URL of its own. An absolute http(s) URL, without a trailing slash.
     xtm_hub_default_url: str = "https://hub.filigran.io"
 
     # The address the backend reaches the XTM Hub on, when it differs from the

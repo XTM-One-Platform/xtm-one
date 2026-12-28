@@ -1,7 +1,6 @@
 """The XTM Hub origin the SPA document may connect to (``services/xtm_hub_connect_origins.py``).
 
-It comes from ``XTM_HUB_DEFAULT_URL`` alone, behind the ``FILIGRAN_EXPERIENCE``
-flag and XTM One mode. The header the catch-all builds from it is pinned in
+It comes from ``XTM_HUB_DEFAULT_URL`` alone, in XTM One mode. The header the catch-all builds from it is pinned in
 ``test_spa_catchall_api_404.py``.
 """
 
@@ -16,9 +15,8 @@ _DEFAULT = "https://hub.default.example.com"
 
 
 @pytest.fixture(autouse=True)
-def flag_on(monkeypatch):
-    """Flag on, XTM One mode, a known default Hub."""
-    monkeypatch.setattr(settings, "enabled_features", "FILIGRAN_EXPERIENCE")
+def xtm_one_mode(monkeypatch):
+    """XTM One mode, a known default Hub."""
     monkeypatch.setattr(settings, "platform_mode", "xtm_one")
     monkeypatch.setattr(settings, "xtm_hub_default_url", _DEFAULT)
 
@@ -41,10 +39,4 @@ def test_a_default_hub_that_is_not_a_web_origin_names_nothing(monkeypatch, defau
 @pytest.mark.parametrize("platform_mode", ["copilot", "dev"])
 def test_a_copilot_like_platform_names_nothing(monkeypatch, platform_mode):
     monkeypatch.setattr(settings, "platform_mode", platform_mode)
-    assert xtm_hub_connect_origins() == ()
-
-
-@pytest.mark.parametrize("enabled", ["", "FLOW_BUILDER"])
-def test_the_flag_off_names_nothing(monkeypatch, enabled):
-    monkeypatch.setattr(settings, "enabled_features", enabled)
     assert xtm_hub_connect_origins() == ()

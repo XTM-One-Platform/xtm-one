@@ -397,7 +397,6 @@ export function Sidebar({ impersonating = false }: { impersonating?: boolean }) 
   const aiLicensed = useAgenticAIEnabled() || !platformConfig;
   const deepInvestigationEnabled = useFeatureFlag("DEEP_INVESTIGATION");
   const videoStudioEnabled = useFeatureFlag("VIDEO_STUDIO");
-  const filigranExperienceEnabled = useFeatureFlag("FILIGRAN_EXPERIENCE");
   const dashboardStudioEnabled = useFeatureFlag("DASHBOARD_STUDIO");
   const evaluationOn = useFeatureFlag("EVALUATION");
   const { rail, setRail, isExpanded, setGroupExpanded } = useNavPrefs();
@@ -432,15 +431,15 @@ export function Sidebar({ impersonating = false }: { impersonating?: boolean }) 
     deepInvestigation: deepInvestigationEnabled,
     health: true,
     videoStudio: videoStudioEnabled,
-    /* XTM One mode only (#3594), whatever the flag: the Enterprise Edition and XTM Hub hub is not a Copilot page. */
-    filigranExperience: filigranExperienceEnabled && isXtm,
     dashboardStudio: dashboardStudioEnabled,
     evaluation: evaluationOn,
     /* Intents are XTM One domain content: no row in Copilot mode (#445). */
     intents: isXtm,
     /* The CTEM section is XTM One domain content (#1135), for a person with a CTEM right only (#2441). */
     ctemCases: ctemVisible,
-  }), [chatEnabled, customVariablesEnabled, relaysEnabled, isXtm, platformConfig?.features.ai_adoption, aiEnabled, aiLicensed, deepInvestigationEnabled, videoStudioEnabled, filigranExperienceEnabled, dashboardStudioEnabled, evaluationOn, ctemVisible]);
+    /* XTM One mode only (#3594): the Enterprise Edition and XTM Hub hub is not a Copilot page. */
+    experiencePage: isXtm,
+  }), [chatEnabled, customVariablesEnabled, relaysEnabled, isXtm, platformConfig?.features.ai_adoption, aiEnabled, aiLicensed, deepInvestigationEnabled, videoStudioEnabled, dashboardStudioEnabled, evaluationOn, ctemVisible]);
 
   const sections = useMemo(() => resolveNav(flags, isAdmin, isGroupManager), [flags, isAdmin, isGroupManager]);
   const activePath = useMemo(() => activeNavPath(sections, pathname), [sections, pathname]);
@@ -481,8 +480,8 @@ export function Sidebar({ impersonating = false }: { impersonating?: boolean }) 
       registrations,
       hubRegistration,
       publicPages: { opencti: CTEM_PRODUCT_INFO.opencti.productUrl, openaev: CTEM_PRODUCT_INFO.openaev.productUrl },
-      // The registration card: the Filigran Experience page while its flag is on, else Settings > Platform; XTM One only.
-      hubRegistrationPath: isAdmin ? xtmHubRegistrationPath({ xtmOne: isXtm, filigranExperience: filigranExperienceEnabled }) : null,
+      // The registration card, on the Filigran Experience page; XTM One only.
+      hubRegistrationPath: isAdmin ? xtmHubRegistrationPath({ xtmOne: isXtm }) : null,
     }).map((entry) => ({
       id: entry.id,
       label: entry.label,
@@ -490,7 +489,7 @@ export function Sidebar({ impersonating = false }: { impersonating?: boolean }) 
       tooltip: tooltip(entry),
       ...(entry.href ? { href: entry.href } : { to: entry.to }),
     }));
-  }, [registrations, hubRegistration, isAdmin, isXtm, filigranExperienceEnabled, colorMode, t_i18n]);
+  }, [registrations, hubRegistration, isAdmin, isXtm, colorMode, t_i18n]);
 
   /* The bundled logo is in use while the backend names its light variant; an
      operator's own logo and mark are drawn as uploaded. */

@@ -1,7 +1,7 @@
 // Administration > Filigran Experience (#3594): the Enterprise Edition section
 // with the license card (#3595), the XTM Hub section with the XTM Hub card (#3599,
-// whose own tests cover its states and actions), and the route, which a flag
-// off, an unanswered config and a deeper path must not let through.
+// whose own tests cover its states and actions), and the route, which Copilot
+// mode, an unanswered config and a deeper path must not let through.
 
 import { Suspense } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,16 +11,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { renderWithProviders } from "@/testing/providers";
-
-const flag = vi.hoisted(() => ({ on: false, resolved: true, error: false }));
-vi.mock("@/hooks/useFeatureFlag", () => ({
-  useFeatureFlag: (name: string) => name === "FILIGRAN_EXPERIENCE" && flag.on,
-  useFeatureFlagResolved: (name: string) => ({
-    enabled: name === "FILIGRAN_EXPERIENCE" && flag.on,
-    isResolved: flag.resolved,
-    isError: flag.error,
-  }),
-}));
 
 // The XTM Hub card reads its registration, its reachability and the licence through these hooks (its own tests cover its flow).
 const hub = vi.hoisted(() => ({
@@ -48,6 +38,7 @@ vi.mock("@/hooks/api/useXtmHubApi", () => ({
 vi.mock("@/hooks/useXtmHubBrowserReachable", () => ({ useXtmHubBrowserReachable: () => "reachable" }));
 // The Enterprise Edition card reads the edition, the license and the stored-license facts (its own tests cover its flow).
 const platform = vi.hoisted(() => ({
+  mode: "xtm_one" as string | undefined,
   edition: "community" as "enterprise" | "community" | "",
   license: null as unknown,
   agenticSource: "none",
@@ -55,6 +46,7 @@ const platform = vi.hoisted(() => ({
 }));
 vi.mock("@/hooks/usePlatformConfig", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/usePlatformConfig")>()),
+  usePlatformConfig: () => (platform.mode ? { platform_mode: platform.mode } : undefined),
   useEdition: () => platform.edition,
   usePlatformName: (fallback: string) => fallback,
   useXTMLicense: () => platform.license,
@@ -65,7 +57,7 @@ vi.mock("@/hooks/api/useAiAdoptionApi", () => ({
   useUpdatePlatformSettings: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
-import { FeatureFlagGate } from "../App";
+import { XtmOneRoute } from "../App";
 import FiligranExperience from "./FiligranExperience";
 
 function resetPlatform() {
@@ -79,6 +71,7 @@ function resetPlatform() {
   };
   hub.check = { isPending: false, isFetching: false, error: null };
   hub.hubReachable = true;
+  platform.mode = "xtm_one";
   platform.edition = "community";
   platform.license = null;
   platform.agenticSource = "none";
@@ -314,7 +307,7 @@ describe("the /filigran-experience route", () => {
           <Route path="/" element={<div>home</div>} />
           <Route
             path="/filigran-experience"
-            element={<FeatureFlagGate flag="FILIGRAN_EXPERIENCE"><Suspense fallback={null}><FiligranExperience /></Suspense></FeatureFlagGate>}
+            element={<XtmOneRoute><Suspense fallback={null}><FiligranExperience /></Suspense></XtmOneRoute>}
           />
           <Route path="*" element={<div>not found</div>} />
         </Routes>
@@ -322,56 +315,37 @@ describe("the /filigran-experience route", () => {
     );
   }
 
-  beforeEach(() => {
-    flag.on = false;
-    flag.resolved = true;
-    flag.error = false;
-  });
+  beforeEach(resetPlatform);
 
-  it("is declared in App.tsx as an exact path, behind the flag gate, the XTM One mode guard and the admin guard", () => {
+  it("is declared in App.tsx as an exact path, behind the XTM One mode guard and the admin guard, with no flag gate", () => {
     expect(routeLine).toBeDefined();
-    expect(routeLine).toContain('<FeatureFlagGate flag="FILIGRAN_EXPERIENCE">');
+    expect(routeLine).not.toContain("FeatureFlagGate");
     expect(routeLine).toContain("<XtmOneRoute>");
     expect(routeLine).toContain("<AdminRoute>");
     expect(routeLine).not.toMatch(/path="\/filigran-experience[/*:]/);
   });
 
-  it("opens the page while the flag is on", async () => {
-    flag.on = true;
+  it("opens the page in XTM One mode", async () => {
     drawRoute("/filigran-experience");
     expect(await screen.findByTestId("filigran-experience")).toBeInTheDocument();
   });
 
-  it("redirects away while the flag is off", async () => {
-    flag.on = false;
+  it("redirects away in Copilot mode", async () => {
+    platform.mode = "copilot";
     drawRoute("/filigran-experience");
     expect(await screen.findByText("home")).toBeInTheDocument();
     expect(screen.queryByTestId("filigran-experience")).not.toBeInTheDocument();
   });
 
-  it("lets a deeper path fall to not-found, flag on or off, never to the page", async () => {
-    for (const on of [true, false]) {
-      flag.on = on;
-      const { unmount } = drawRoute("/filigran-experience/a/b");
-      expect(await screen.findByText("not found")).toBeInTheDocument();
-      expect(screen.queryByTestId("filigran-experience")).not.toBeInTheDocument();
-      unmount();
-    }
-  });
-
-  it("does not bounce a hard refresh before the config has answered", () => {
-    flag.on = false;
-    flag.resolved = false;
-    drawRoute("/filigran-experience");
-    expect(screen.queryByText("home")).not.toBeInTheDocument();
+  it("lets a deeper path fall to not-found, never to the page", async () => {
+    drawRoute("/filigran-experience/a/b");
+    expect(await screen.findByText("not found")).toBeInTheDocument();
     expect(screen.queryByTestId("filigran-experience")).not.toBeInTheDocument();
   });
 
-  it("shows the error state, neither the page nor a redirect, when the config cannot be fetched", () => {
-    flag.on = true;
-    flag.error = true;
+  it("waits for the platform config instead of bouncing a hard refresh", () => {
+    platform.mode = undefined;
     drawRoute("/filigran-experience");
-    expect(screen.getByText("Something went wrong")).toBeInTheDocument();
     expect(screen.queryByText("home")).not.toBeInTheDocument();
     expect(screen.queryByTestId("filigran-experience")).not.toBeInTheDocument();
   });
