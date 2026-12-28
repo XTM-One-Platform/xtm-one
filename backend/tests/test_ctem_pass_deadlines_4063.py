@@ -8,6 +8,8 @@
 * the scheduled recompute stops at its deadline, keeps the identities left, and resumes them;
 * the cases recompute pass only starts the detached recompute, never waits on it;
 * one slow recorder call in the signal inbox is left for a retry within its timeout.
+
+#7019: a deadline is read on a clock the test moves (:class:`_Clock`), so a pause of the machine changes no result.
 """
 
 from __future__ import annotations
@@ -21,6 +23,25 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_loop as loop
+
+#: Ends a test that would wait forever; never a measure of speed.
+HANG_SECONDS = 60
+
+
+class _Clock:
+    """Stands for the ``time`` module of one module under test: it moves only when a test advances it.
+
+    Set on that module's own ``time`` name, never on ``time.monotonic``, which the event loop reads.
+    """
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
 
 
 class _Redis:
@@ -67,8 +88,21 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
     return fake
 
 
-def _steps(monkeypatch: pytest.MonkeyPatch, ran: list[str], slow: dict[str, float] | None = None) -> None:
-    """Every sweep step recorded in *ran*; a step named in *slow* sleeps that long."""
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    """The clock the sweep reads its deadline on."""
+    fake = _Clock()
+    monkeypatch.setattr(loop, "time", fake)
+    return fake
+
+
+def _steps(
+    monkeypatch: pytest.MonkeyPatch,
+    ran: list[str],
+    clock: _Clock | None = None,
+    slow: dict[str, float] | None = None,
+) -> None:
+    """Every sweep step recorded in *ran*; a step named in *slow* takes that long on *clock*, given with it."""
     from app.services import (
         ctem_case_asset_retire,
         ctem_case_demo,
@@ -81,11 +115,15 @@ def _steps(monkeypatch: pytest.MonkeyPatch, ran: list[str], slow: dict[str, floa
 
     slow = slow or {}
 
+    def spend(name: str) -> None:
+        if name in slow:
+            assert clock is not None, "a slow step needs the clock it takes its time on"
+            clock.advance(slow[name])
+
     def step(name: str) -> Any:
         async def run(*_a: Any, **_k: Any) -> int:
             ran.append(name)
-            if name in slow:
-                time.sleep(slow[name])
+            spend(name)
             return 0
 
         return run
@@ -95,8 +133,7 @@ def _steps(monkeypatch: pytest.MonkeyPatch, ran: list[str], slow: dict[str, floa
 
     async def opening(*_a: Any, **_k: Any) -> None:
         ran.append("opening")
-        if "opening" in slow:
-            time.sleep(slow["opening"])
+        spend("opening")
 
     async def published(_events: Any) -> int:
         return 0
@@ -127,15 +164,13 @@ def _steps(monkeypatch: pytest.MonkeyPatch, ran: list[str], slow: dict[str, floa
 
 
 async def test_a_sweep_stops_at_its_deadline_commits_each_step_and_resumes_there(
-    monkeypatch: pytest.MonkeyPatch, redis: _Redis
+    monkeypatch: pytest.MonkeyPatch, redis: _Redis, clock: _Clock
 ) -> None:
     ran: list[str] = []
-    _steps(monkeypatch, ran, slow={"retired": 0.2})
+    _steps(monkeypatch, ran, clock, slow={"retired": 20})
     db = _Db()
-    started = time.monotonic()
-    counts = await loop.sweep(db, events=loop.PendingEvents(), deadline=started + 0.1)  # type: ignore[arg-type]
-    # The slow step ran past the deadline; the sweep stopped before the next one, well before any grace.
-    assert time.monotonic() - started < 0.5
+    counts = await loop.sweep(db, events=loop.PendingEvents(), deadline=clock.now + 10)  # type: ignore[arg-type]
+    # The slow step ran past the deadline; the sweep stopped before the next one.
     assert ran == ["opening", "owners", "retired"]
     assert db.commits == 3
     stopped = loop.SWEEP_STEPS.index("declared")
@@ -144,7 +179,7 @@ async def test_a_sweep_stops_at_its_deadline_commits_each_step_and_resumes_there
 
     ran.clear()
     _steps(monkeypatch, ran)
-    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() + 60)  # type: ignore[arg-type]
+    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=clock.now + 60)  # type: ignore[arg-type]
     assert "stopped_at_step" not in counts
     # Resumed from the step it stopped at, round to the steps before it.
     assert ran[0] == "declared" and ran[-3:] == ["opening", "owners", "retired"]
@@ -152,27 +187,27 @@ async def test_a_sweep_stops_at_its_deadline_commits_each_step_and_resumes_there
 
 
 async def test_a_step_left_running_by_a_cancelled_sweep_runs_last(
-    monkeypatch: pytest.MonkeyPatch, redis: _Redis
+    monkeypatch: pytest.MonkeyPatch, redis: _Redis, clock: _Clock
 ) -> None:
     stuck = loop.SWEEP_STEPS.index("announce")
     redis.kv[loop.SWEEP_STEP_KEY.format(vertical="cyber")] = f"{stuck}:running"
     ran: list[str] = []
     _steps(monkeypatch, ran)
-    await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() + 60)  # type: ignore[arg-type]
+    await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=clock.now + 60)  # type: ignore[arg-type]
     assert ran[0] == "evidence waits" and ran[-1] == "announce"
 
 
 @pytest.mark.parametrize("last", [True, False])
 async def test_an_owners_step_out_of_time_is_gone_on_with_at_the_next_cycle(
-    monkeypatch: pytest.MonkeyPatch, redis: _Redis, last: bool
+    monkeypatch: pytest.MonkeyPatch, redis: _Redis, clock: _Clock, last: bool
 ) -> None:
     """#6596: a sweep whose last step, the owners, stopped at the deadline is not complete."""
     key, owners = loop.SWEEP_STEP_KEY.format(vertical="cyber"), loop.SWEEP_STEPS.index("owners")
     # Cancelled inside the owners step, the last sweep left it to run last.
     redis.kv[key] = f"{owners}:running" if last else f"{owners}:next"
     ran: list[str] = []
-    _steps(monkeypatch, ran, slow={"owners": 0.2})
-    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() + 0.1)  # type: ignore[arg-type]
+    _steps(monkeypatch, ran, clock, slow={"owners": 20})
+    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=clock.now + 10)  # type: ignore[arg-type]
     assert ran[-1] == "owners"
     # Run first, the sweep stops before the step after it, as for any step.
     resumed = "owners" if last else "retired"
@@ -181,13 +216,13 @@ async def test_an_owners_step_out_of_time_is_gone_on_with_at_the_next_cycle(
 
     ran.clear()
     _steps(monkeypatch, ran)
-    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() + 60)  # type: ignore[arg-type]
+    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=clock.now + 60)  # type: ignore[arg-type]
     assert ran[0] == resumed and "owners" in ran
     assert "stopped_at_step" not in counts and key not in redis.kv
 
 
 async def test_a_sweep_without_deadline_runs_every_step_and_leaves_the_commit_to_the_caller(
-    monkeypatch: pytest.MonkeyPatch, redis: _Redis
+    monkeypatch: pytest.MonkeyPatch, redis: _Redis, clock: _Clock
 ) -> None:
     ran: list[str] = []
     _steps(monkeypatch, ran)
@@ -252,6 +287,7 @@ async def test_the_scheduled_recompute_stops_at_its_deadline_and_resumes_the_ide
     from app.services import organizations
 
     fake = _Redis()
+    clock = _Clock()
 
     async def client() -> _Redis:
         return fake
@@ -269,23 +305,24 @@ async def test_the_scheduled_recompute_stops_at_its_deadline_and_resumes_the_ide
 
     async def recompute_for_user(_db: Any, *, organization_id: Any, user_id: str, vertical: str) -> dict[str, Any]:
         calls.append(user_id)
-        time.sleep(0.15)
+        clock.advance(20)
         return {"applied": True, "missing": []}
 
+    monkeypatch.setattr(refresh, "time", clock)
     monkeypatch.setattr(refresh, "_redis", client)
     monkeypatch.setattr(organizations, "get_primary", primary)
     monkeypatch.setattr(refresh, "pass_identities", identities)
     monkeypatch.setattr(refresh, "interval_minutes", minutes)
     monkeypatch.setattr(source, "recompute_for_user", recompute_for_user)
 
-    first = await refresh.scheduled_pass(_Db(), deadline=time.monotonic() + 0.1)  # type: ignore[arg-type]
+    first = await refresh.scheduled_pass(_Db(), deadline=clock.now + 10)  # type: ignore[arg-type]
     assert first == {"identities": 1, "applied": 1, "skipped": 0, "deferred": 2}
     # The next cycle resumes the two identities left, though the interval slot is held.
-    second = await refresh.scheduled_pass(_Db(), deadline=time.monotonic() + 60)  # type: ignore[arg-type]
+    second = await refresh.scheduled_pass(_Db(), deadline=clock.now + 60)  # type: ignore[arg-type]
     assert second == {"identities": 2, "applied": 2, "skipped": 0}
     assert calls == ["a", "b", "c"]
     # Then nothing is left and the slot holds for the interval.
-    assert await refresh.scheduled_pass(_Db(), deadline=time.monotonic() + 60) is None  # type: ignore[arg-type]
+    assert await refresh.scheduled_pass(_Db(), deadline=clock.now + 60) is None  # type: ignore[arg-type]
 
 
 async def test_a_recompute_with_its_deadline_past_does_no_work(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -309,14 +346,16 @@ async def test_the_cases_recompute_pass_starts_the_recompute_detached_once(monke
         started.append(deadline)
         await gate.wait()
 
+    clock = _Clock()
+    monkeypatch.setattr(passes, "time", clock)
     monkeypatch.setattr(passes, "_run_cases_refresh", slow)
-    began = time.monotonic()
-    await passes._cases_refresh(began + 20)
-    await passes._cases_refresh(began + 20)
+    # The recompute ends only once the gate opens, below: a pass that waited on it would never return.
+    async with asyncio.timeout(HANG_SECONDS):
+        await passes._cases_refresh(clock.now + 20)
+        await passes._cases_refresh(clock.now + 20)
     await asyncio.sleep(0)
-    # The pass returns at once; a second pass while the first recompute runs starts none.
-    assert time.monotonic() - began < 0.5
-    assert len(started) == 1 and started[0] >= began + passes.REFRESH_BUDGET_SECONDS
+    # A second pass while the first recompute runs starts none.
+    assert started == [clock.now + passes.REFRESH_BUDGET_SECONDS]
     gate.set()
     for task in list(passes._REFRESH_TASKS):
         await task
@@ -365,8 +404,15 @@ async def test_a_slow_recorder_is_left_for_a_retry_within_its_timeout(
     deleted: list[int] = []
 
     async def record(*_a: Any, **_k: Any) -> bool:
-        await asyncio.sleep(60)
+        await asyncio.Event().wait()  # Never set: only the timeout ends it.
         return True
+
+    timeouts: list[float | None] = []
+    wait_for = asyncio.wait_for
+
+    async def noted_wait_for(awaitable: Any, timeout: float | None) -> Any:
+        timeouts.append(timeout)
+        return await wait_for(awaitable, timeout)
 
     async def delete(row_id: int) -> None:
         deleted.append(row_id)
@@ -389,9 +435,10 @@ async def test_a_slow_recorder_is_left_for_a_retry_within_its_timeout(
 
     monkeypatch.setattr(inbox, "_retry", retry)
     monkeypatch.setattr(inbox, "RECORD_TIMEOUT_SECONDS", 0.05)
-    started = time.monotonic()
-    counts = await inbox.drain(2)
-    assert time.monotonic() - started < 1.0
+    monkeypatch.setattr(asyncio, "wait_for", noted_wait_for)
+    async with asyncio.timeout(HANG_SECONDS):
+        counts = await inbox.drain(2)
+    assert timeouts == [0.05, 0.05]
     assert counts["retried"] == 2 and counts["recorded"] == 0 and counts["dead_lettered"] == 0
     assert deleted == []
     assert given_back == []
