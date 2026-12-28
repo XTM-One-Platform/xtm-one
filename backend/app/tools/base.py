@@ -543,19 +543,57 @@ def _http_status_re(code: int, reason: str) -> re.Pattern[str]:
 _HTTP_429_RE = _http_status_re(429, "too many requests")
 
 
+# A rate limit said as a sentence or as an error code ("API rate limit exceeded",
+# "You have exceeded a secondary rate limit", "RATE_LIMITED"), not the bare noun
+# ("no page named rate limit"). Matched against lowercased text.
+_RATE_LIMIT_STATED_RE = re.compile(
+    r"too many requests|\brate[ _]limited\b|\brate_limit_(?:exceed|reach|hit|exhaust|error)"
+    r"|\brate[ _]limit\w*\b[^.\n]{0,80}\b(?:exceed|reach|hit|exhaust)"
+    r"|\b(?:exceed|reach|hit|exhaust)\w*\b[^.\n]{0,80}\brate[ _]limit"
+)
+
+
+def _names_rate_limit(text: str) -> bool:
+    """Whether *text* holds a 429 status or a rate-limit phrase, stated or quoted."""
+    lowered = text.lower()
+    return _HTTP_429_RE.search(lowered) is not None or any(kw in lowered for kw in _RATE_LIMIT_KEYWORDS)
+
+
+def _states_rate_limit(text: str) -> bool:
+    """Whether *text*, quoted by an error, itself says that a rate limit was met."""
+    lowered = text.lower()
+    return _HTTP_429_RE.search(lowered) is not None or _RATE_LIMIT_STATED_RE.search(lowered) is not None
+
+
 def is_rate_limit_error(content: str) -> bool:
-    """Return True when *content* looks like a rate-limit failure.
+    """Return True when *content* states a rate-limit failure.
 
     Rate limits are transient — the right reaction is to stop retrying and
     wait, not to change the call parameters or the credential.
 
+    What the error only repeats does not count (#7036), read as
+    :func:`is_auth_failure_result` reads it: a quoted value or the action it was
+    asked for (``no page matches 'rate limit'``), and below the first line of an
+    ``Error: `` result the content it shows (indented, or behind ``|`` or
+    ``>``). A provider detail it quotes counts only when it says that the limit
+    was met.
+
     :func:`is_auth_or_permission_error` excludes rate-limit messages
     internally, so callers may run the two classifiers in either order.
     """
-    lowered = content.lower()
-    if _HTTP_429_RE.search(lowered):
-        return True
-    return any(kw in lowered for kw in _RATE_LIMIT_KEYWORDS)
+    if not _names_rate_limit(content):
+        return False
+    text = _without_caller_values(
+        content.strip(),
+        names_failure=_names_rate_limit,
+        status_re=_HTTP_429_RE,
+        states_failure=_states_rate_limit,
+    )
+    if text.lower().startswith(FAILURE_LEAD):
+        first, *below = text.split("\n")
+        text = "\n".join([first, *(line for line in below if line and not line[0].isspace() and line[0] not in "|>")])
+    statement, detail, _marker = _split_error_statement(text.lower())
+    return _names_rate_limit(statement) or _states_rate_limit(detail)
 
 
 _AUTH_FAILURE_KEYWORDS = frozenset(
@@ -820,25 +858,28 @@ def _states_failure_as_message(value: str) -> bool:
     return lowered.startswith("401") or _AUTH_FAILURE_LEAD_RE.match(lowered) is not None
 
 
-def _without_caller_values(text: str) -> str:
-    """*text* with the auth words it only repeats from its caller blanked, lengths kept.
+def _without_caller_values(
+    text: str,
+    *,
+    names_failure: Callable[[str], bool] = is_auth_or_permission_error,
+    status_re: re.Pattern[str] = _HTTP_401_RE,
+    states_failure: Callable[[str], bool] = _states_failure_as_message,
+) -> str:
+    """*text* with the failure words it only repeats from its caller blanked, lengths kept.
 
     A failure names what it was asked for: ``no file 'docs/invalid token.md'``
-    says nothing about the credential (#7005).
+    says nothing about the credential (#7005). The failure read is the auth one
+    by default; :func:`is_rate_limit_error` passes its own three tests (#7036).
     """
 
     def _blank_quoted(match: re.Match[str]) -> str:
         value = match["value"]
-        if not is_auth_or_permission_error(value):
+        if not names_failure(value):
             return match[0]
         before = text[max(0, match.start() - 40) : match.start()]
-        if any(status.start() < len(before) for status in _HTTP_401_RE.finditer((before + match[0]).lower())):
+        if any(status.start() < len(before) for status in status_re.finditer((before + match[0]).lower())):
             return match[0]
-        if (
-            _COLON_BEFORE_RE.search(before)
-            and _VALUE_ENDS_CLAUSE_RE.match(text, match.end())
-            and _states_failure_as_message(value)
-        ):
+        if _COLON_BEFORE_RE.search(before) and _VALUE_ENDS_CLAUSE_RE.match(text, match.end()) and states_failure(value):
             return match[0]
         return match["quote"] + "\u2026" * len(value) + match["quote"]
 

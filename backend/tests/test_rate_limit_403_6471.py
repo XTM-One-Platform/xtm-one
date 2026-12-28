@@ -71,9 +71,22 @@ def test_a_permission_refusal_keeps_its_wording() -> None:
     )
 
 
-def test_the_429_wording_is_unchanged() -> None:
-    assert format_http_error(_resp(429, "x", {"Retry-After": "90"}), "GitHub", "read x") == (
-        "Error: GitHub rate limit exceeded while trying to read x. Wait a moment and try again."
+@pytest.mark.parametrize(
+    ("headers", "advice"),
+    [
+        ({"Retry-After": "120"}, "Try again in 120 seconds."),
+        ({}, "Wait a moment and try again."),
+        ({"Retry-After": "Mon, 28 Dec 2026 09:00:00 GMT"}, "Wait a moment and try again."),
+        ({"Retry-After": "nan"}, "Wait a moment and try again."),
+        ({"Retry-After": "0"}, "Wait a moment and try again."),
+        # Providers disagree on what this header holds: only Retry-After is read.
+        ({"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(NOW) + 600)}, "Wait a moment and try again."),
+    ],
+)
+def test_a_429_names_the_wait_its_retry_after_gives(headers: dict[str, str], advice: str) -> None:
+    """#7036: the seconds to wait are said when the provider gives them."""
+    assert format_http_error(_resp(429, "x", headers), "GitHub", "read x") == (
+        f"Error: GitHub rate limit exceeded while trying to read x. {advice}"
     )
 
 

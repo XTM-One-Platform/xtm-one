@@ -1639,10 +1639,14 @@ class ChatMessage:
     wait_cut: dict | None = None
     # On a SYSTEM message the loop appends when it winds the turn down before
     # its work is done: ``"tool_failure_brake"``, ``"rejected_work_brake"``,
-    # ``"iteration_backstop"`` or ``"budget_stop"``. Read by
+    # ``"iteration_backstop"`` or ``"budget_stop"``; ``"rate_limited_tool"`` when
+    # it goes on without one tool its provider kept throttling. Read by
     # ``agent_loop.turn_wound_down`` (a caller settling a task from the turn's
     # end), never from the text. Never sent, never stored.
     wind_down: str | None = None
+    # With ``"rate_limited_tool"``: which tool was withdrawn and which of its calls
+    # did not run, as the caller of the run reads it. Never sent, never stored.
+    wind_down_detail: str | None = None
     # On the note a resumed turn starts from (``turn_checkpoint.resume_note``):
     # the calls the interrupted attempt had started and not recorded as
     # answered, each ``{"id", "name", "arguments", "answered", "digest"}``.

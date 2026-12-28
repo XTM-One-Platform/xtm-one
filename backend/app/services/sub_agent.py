@@ -1234,11 +1234,19 @@ _UNFINISHED_TASK_DETAILS: dict[str, str] = {
     "budget_stop": "run budget spent",
     "degenerate_repetition": "answer stopped as a degenerate repetition",
     "iteration_backstop": "forced final answer after the loop stopped",
+    "rate_limited_tool": "one tool withdrawn for its provider's rate limit",
 }
 
 #: The wind-down codes, most specific first: a brake names why the tools went
-#: away, the backstop only that a final answer was forced afterwards.
-_WIND_DOWN_ORDER = ("tool_failure_brake", "rejected_work_brake", "budget_stop", "iteration_backstop")
+#: away, the backstop only that a final answer was forced afterwards. A tool
+#: withdrawn for its rate limit stopped nothing else, so it comes last (#7036).
+_WIND_DOWN_ORDER = (
+    "tool_failure_brake",
+    "rejected_work_brake",
+    "budget_stop",
+    "iteration_backstop",
+    "rate_limited_tool",
+)
 
 
 def unfinished_task_stop(stop_reason: str | None, messages: Iterable[object]) -> tuple[str, str] | None:
@@ -1252,9 +1260,12 @@ def unfinished_task_stop(stop_reason: str | None, messages: Iterable[object]) ->
     """
     if stop_reason == WAITING_ON_TASKS_STOP_REASON:
         return None
+    from app.tools.agent_loop import rate_limit_withdrawals
+
+    messages = list(messages or ())
     wind_downs: set[str] = set()
     refusals = 0
-    for message in messages or ():
+    for message in messages:
         role = getattr(message, "role", None)
         wind_down = getattr(message, "wind_down", None)
         if wind_down and role == "system":
@@ -1275,6 +1286,10 @@ def unfinished_task_stop(stop_reason: str | None, messages: Iterable[object]) ->
     detail = _UNFINISHED_TASK_DETAILS[code].format(refusals=refusals)
     if refusals and code != "loop_breaker":
         detail = f"{detail} ({refusals} call(s) refused by the loop breaker)"
+    withdrawals = rate_limit_withdrawals(messages)
+    if withdrawals:
+        # Which tool, and which of its calls did not run.
+        detail = "; ".join(withdrawals if code == "rate_limited_tool" else [detail, *withdrawals])
     return code, detail
 
 

@@ -4237,11 +4237,11 @@ def _inbox_release_reason(loop_result: Any, messages: Any, offered_tools: Any) -
     too, the run had its own way to close it. Only a run that had no such tool
     and ended cleanly lets its end complete the item.
     """
-    from app.tools.agent_loop import turn_wound_down
+    from app.tools.agent_loop import rate_limit_withdrawals, turn_wound_down
 
     wound_down = turn_wound_down(loop_result, messages or [])
     if wound_down:
-        return f"the run was wound down: {wound_down}"
+        return "; ".join([f"the run was wound down: {wound_down}", *rate_limit_withdrawals(messages)])
     names = {getattr(tool, "name", None) for tool in offered_tools or []}
     if "complete_work_item" in names:
         return "it did not call complete_work_item"
@@ -9480,6 +9480,16 @@ async def execute_assignment_run(
             if _coverage_notice and agent.output_format != "json":
                 run.result_summary = (
                     f"{run.result_summary}\n\n{_coverage_notice}" if run.result_summary else _coverage_notice
+                )
+            # A tool its provider's rate limit took from the run: the result
+            # names it and the calls that did not run, whatever the model
+            # wrote (#7036).
+            from app.tools.agent_loop import rate_limit_withdrawals
+
+            if agent.output_format != "json" and (_withdrawals := rate_limit_withdrawals(messages)):
+                _rate_limit_notice = "\n".join(f"Rate limit: {line}." for line in _withdrawals)
+                run.result_summary = (
+                    f"{run.result_summary}\n\n{_rate_limit_notice}" if run.result_summary else _rate_limit_notice
                 )
             # No called integration was readable: the run says so on its
             # status line (run list, get_run, CTEM cards) instead of passing
