@@ -346,6 +346,10 @@ PASS_READERS: Mapping[str, str] = _DeclaredView(
 ASSET_WRITE_READERS: Mapping[str, str] = _DeclaredView(
     lambda declared: {p: signals.after_asset_writes for p, signals in declared.items() if signals.after_asset_writes}
 )
+#: #7208: the module that reads each provider's webhook deliveries (``services/ctem/sources/deliveries``).
+DELIVERY_READERS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {p: signals.deliveries for p, signals in declared.items() if signals.deliveries}
+)
 
 
 def attack_surface_providers() -> tuple[str, ...]:

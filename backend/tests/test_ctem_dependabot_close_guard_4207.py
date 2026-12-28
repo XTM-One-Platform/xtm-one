@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.core.config import settings
+from app.integrations.providers.github import dependabot_close_guard as guard
 from app.services import (
     ctem_case_audit,
     ctem_case_loop,
@@ -22,8 +23,8 @@ from app.services import (
     ctem_signals,
     ctem_source_reopen,
 )
-from app.services import ctem_dependabot_close_guard as guard
 from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.sources import packages
 
 ORG = uuid.uuid4()
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -124,8 +125,8 @@ def wired(monkeypatch):
         seen["contradicted"].append((provider, external_id, reason, dict(facts)))
         return 1
 
-    monkeypatch.setattr(listeners, "_close_at_source", _close)
-    monkeypatch.setattr(listeners, "_contradict_at_source", _contradict)
+    monkeypatch.setattr(listeners, "close_at_source", _close)
+    monkeypatch.setattr(listeners, "contradict_at_source", _contradict)
 
     def use(fetch):
         monkeypatch.setattr(guard, "_fetcher", lambda _integration_id: fetch)
@@ -278,9 +279,9 @@ async def test_a_changed_contradiction_writes_a_new_event() -> None:
 
 def test_gitlab_still_pinned_reads_the_dependency_list() -> None:
     evidence = {"affected_package": "lodash", "installed_version": "4.17.20"}
-    assert guard.gitlab_still_pinned(evidence, [{"product": "lodash", "version": "4.17.20"}]) == "4.17.20"
-    assert guard.gitlab_still_pinned(evidence, [{"product": "lodash", "version": "4.17.21"}]) is None
-    assert guard.gitlab_still_pinned(evidence, [{"product": "react", "version": "18.0.0"}]) is None
+    assert packages.still_listed(evidence, [{"product": "lodash", "version": "4.17.20"}]) == "4.17.20"
+    assert packages.still_listed(evidence, [{"product": "lodash", "version": "4.17.21"}]) is None
+    assert packages.still_listed(evidence, [{"product": "react", "version": "18.0.0"}]) is None
 
 
 class _Db:

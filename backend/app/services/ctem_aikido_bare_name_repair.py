@@ -3,7 +3,7 @@
 """#6136: decide again, once at upgrade, the Aikido signals parked on a bare repository name.
 
 Before #6136 an Aikido issue completed from its detail (#5596) named its code repository by the bare
-name the detail answers (``connectors``) next to its id, and :func:`ctem_aikido_repo_names.enrich`
+name the detail answers (``connectors``) next to its id, and :func:`app.integrations.providers.aikido.repo_names.enrich`
 read no id once a name was present: the ``owner/name`` the inventory row carries was never written,
 and every such signal parked ``to_validate`` / ``subject_unresolved``.
 
@@ -58,12 +58,12 @@ _NAME_ID_KEYS: tuple[tuple[str, str], ...] = (
 def delivery_body(evidence: dict[str, Any]) -> dict[str, Any]:
     """The repository fields a parked Aikido signal recorded, as a delivery body (pure).
 
-    The listener (``ctem_signal_listeners._AIKIDO_ASSET_KEYS``) writes each name followed by its id to
+    The listener (``providers/aikido/deliveries.py``) writes each name followed by its id to
     ``evidence.assets``; the id is the numeric value right after the name, when there is one. A code
     repository name in a forge API form (``repos/Org/connectors``, written by the first pass of this repair
     ahead of the delivered bare name) also looks for the id after that bare name (``connectors``).
     """
-    from app.services.ctem_aikido_repo_names import api_repository_name, is_api_repository_name
+    from app.integrations.providers.aikido.repo_names import api_repository_name, is_api_repository_name
 
     assets = [str(a) for a in evidence.get("assets") or []]
     body: dict[str, Any] = {}
@@ -89,7 +89,7 @@ def delivery_body(evidence: dict[str, Any]) -> dict[str, Any]:
 
 async def refresh_evidence(row: Any, *, read: Any = None) -> bool:
     """Run :func:`enrich` on a parked signal's recorded fields; whether its evidence changed."""
-    from app.services.ctem_aikido_repo_names import enrich
+    from app.integrations.providers.aikido.repo_names import enrich
     from app.services.ctem_signals import INTEGRATION_EVIDENCE
 
     evidence = dict(row.evidence or {})

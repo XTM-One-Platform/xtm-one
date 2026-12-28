@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from app.integrations.providers.opencti.cvss import opencti_cvss
-from app.services.ctem_case_issue_fold import SOURCE_ENTRY_EVIDENCE
+from app.services.ctem.sources import deliveries
 from app.services.ctem_exposure_read import PORT_FINDING_TYPES, host_key, parse_port_value
 
 if TYPE_CHECKING:
@@ -74,11 +74,6 @@ AIKIDO_ISSUE_EVENTS: tuple[str, ...] = (
     "issue_open_created_sast",
     "issue_sla_breached",
 )
-#: The Aikido deliveries that close the members an issue's signals hold on their case.
-AIKIDO_CLOSING_EVENTS: tuple[str, ...] = ("issue_closed",)
-#: #6858: an issue ignored there, and one that is no longer.
-AIKIDO_IGNORING_EVENTS: tuple[str, ...] = ("issue_ignored_manual",)
-AIKIDO_REOPENING_EVENTS: tuple[str, ...] = ("issue_unignored", "issue_unignored_manual")
 
 #: The GitHub Dependabot alert deliveries that record (or re-sight) the alert's signal (#1331, slice 2).
 DEPENDABOT_OPEN_EVENTS: tuple[str, ...] = (
@@ -86,12 +81,6 @@ DEPENDABOT_OPEN_EVENTS: tuple[str, ...] = (
     "dependabot_alert.reopened",
     "dependabot_alert.auto_reopened",
     "dependabot_alert.reintroduced",
-)
-#: The Dependabot alert deliveries that close the members the alert's signal holds on its case.
-DEPENDABOT_CLOSING_EVENTS: tuple[str, ...] = (
-    "dependabot_alert.fixed",
-    "dependabot_alert.dismissed",
-    "dependabot_alert.auto_dismissed",
 )
 
 #: The GitHub repository advisory deliveries that record a published advisory's signal (#1410).
@@ -678,152 +667,6 @@ def _pir_matches(data: Mapping[str, Any], payload: Mapping[str, Any]) -> list[di
             if pir_id and isinstance(score, int | float) and not isinstance(score, bool):
                 found.append({"pir_id": pir_id, "score_at_delivery": score})
     return sorted(found, key=lambda p: p["pir_id"])
-
-
-#: Where an Aikido delivery may carry the issue (the body nests it, or not).
-_AIKIDO_ID_KEYS = ("issue_id", "id", "issue_group_id")
-#: Where a CI gate or an image scan carries its own id (the dedupe key of its signal).
-_AIKIDO_SCAN_ID_KEYS = ("scan_id", "ci_scan_id", "id")
-_AIKIDO_SUBJECT_KEYS = ("affected_package", "affected_file", "code_repo_name", "container_repo_name", "domain", "title")
-#: The repository and image an issue sits on: written to ``evidence.assets``, so the scope
-#: gate resolves them to a profile asset row (source ``aikido``, its name or external id)
-#: and, through the primary asset's asset names, to the primary asset (CTEM-25). An id the
-#: delivery names alone is resolved to its repository name by ``note_event`` (#5579,
-#: :mod:`app.services.ctem_aikido_repo_names`): Aikido's ids match no inventory row.
-_AIKIDO_ASSET_KEYS = ("code_repo_name", "code_repo_id", "container_repo_name", "container_repo_id")
-#: #6580: the ids that name the repository or image entry an issue sits on. Aikido keeps one entry per
-#: scanned branch under one repository name, so the entry tells two branches apart where the name does not.
-_AIKIDO_ENTRY_KEYS = ("code_repo_id", "container_repo_id")
-#: Facts copied to the evidence as they are. Never the secret: a ``leaked_secret`` issue
-#: keeps its type, file and repository, the source link stays in Aikido.
-_AIKIDO_FACT_KEYS = (
-    "severity",
-    "severity_score",
-    "type",
-    "cve_id",
-    "code_repo_name",
-    "container_repo_name",
-    "affected_package",
-    "affected_file",
-    "installed_version",
-    "status",
-)
-#: Where a delivery may name the version that fixes the issue (an upgrade case keys on it).
-_AIKIDO_FIXED_KEYS = ("patched_version", "fixed_version", "fix_version")
-#: Counts a scan delivery may carry; when one is present and every one is zero, the scan found nothing.
-_AIKIDO_ISSUE_COUNT_KEYS = ("issue_count", "issues_count", "new_issues", "open_issues", "open_issue_count")
-
-
-def _aikido_bodies(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
-    inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload.get("data")
-    return [b for b in (inner, payload) if isinstance(b, dict)]
-
-
-def aikido_issue_id(payload: Mapping[str, Any], *, exact: bool = False) -> str:
-    """The Aikido issue id a delivery is about, ``""`` when it names none.
-
-    Without its issue id, the id of its group or of the delivery; *exact* (#6858): neither.
-    """
-    bodies = _aikido_bodies(payload)
-    keys = ("issue_id",) if exact else _AIKIDO_ID_KEYS
-    return next((str(b[k]) for b in bodies for k in keys if b.get(k) not in (None, "")), "")
-
-
-def _found_nothing(bodies: list[dict[str, Any]]) -> bool:
-    counts = [b[k] for b in bodies for k in _AIKIDO_ISSUE_COUNT_KEYS if k in b]
-    numbers = [c for c in counts if isinstance(c, int) and not isinstance(c, bool)]
-    return bool(numbers) and len(numbers) == len(counts) and not any(numbers)
-
-
-#: #5284: the Aikido issue types whose finding is a rule in a file (``rule`` and ``affected_file:start_line``).
-_AIKIDO_RULE_TYPES = frozenset(
-    {"sast", "iac", "leaked_secret", "mobile", "scm_security", "ai_pentest", "agentic_review"}
-)
-#: #5284: where an Aikido issue sits beyond its code repository (an image, a machine, a cloud, a domain).
-_AIKIDO_PLACE_KEYS = ("container_repo_name", "virtual_machine_name", "cloud_name", "domain_name", "domain")
-
-
-def aikido_issue_label(bodies: list[dict[str, Any]], issue_type: str = "") -> str:
-    """#5284: what one Aikido issue is, in the words of its export and webhook fields (pure); ``""`` when none.
-
-    A dependency issue: its CVE, package and installed version; a SAST, IaC or leaked-secret issue: its rule and
-    ``file:line`` (never the secret); a container, machine, cloud or domain issue: its package or rule on that
-    place. Aikido's issue type ends the label in parentheses; the numeric issue id is never part of it
-    (apidocs.aikido.dev ``GET /issues/export``: ``rule``, ``cve_id``, ``affected_package``, ``installed_version``,
-    ``affected_file``, ``start_line``, ``container_repo_name``, ``virtual_machine_name``, ``cloud_name``,
-    ``domain_name``, ``license_type``, ``type``).
-    """
-
-    def first(*keys: str) -> str:
-        return next((_text(b.get(k)) for b in bodies for k in keys if _text(b.get(k))), "")
-
-    kind = (issue_type or first("type")).lower()
-    rule = first("rule")
-    cve = first("cve_id").upper()
-    package = " ".join(p for p in (first("affected_package"), first("installed_version")) if p)
-    file = first("affected_file")
-    line = next((b.get("start_line") for b in bodies if isinstance(b.get("start_line"), int)), None)
-    where = f"{file}:{line}" if file and line and not isinstance(line, bool) else file
-    place = first(*_AIKIDO_PLACE_KEYS)
-    if kind in _AIKIDO_RULE_TYPES:
-        what = rule or package or cve
-        label = f"{what} in {where}" if what and where else what or where
-    else:
-        what = " ".join(p for p in (cve, package) if p) or rule or first("license_type")
-        label = f"{what} in {place}" if what and place else what or where or place
-    if not label:
-        return ""
-    return f"{label} ({kind.replace('_', ' ')})" if kind else label
-
-
-def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
-    bodies = _aikido_bodies(payload)
-    issue_type = next((_text(b.get("type")).lower() for b in bodies if _text(b.get("type"))), "")
-    scan = "scan" in row.object_types
-    if scan:
-        if _found_nothing(bodies):
-            return None
-        ids = _AIKIDO_SCAN_ID_KEYS
-    else:
-        if row.object_types and issue_type not in row.object_types:
-            return None
-        ids = _AIKIDO_ID_KEYS
-    id_key, external_id = next(((k, str(b[k])) for b in bodies for k in ids if b.get(k) not in (None, "")), ("", ""))
-    ref = next((_text(b.get(k)) for b in bodies for k in _AIKIDO_SUBJECT_KEYS if _text(b.get(k))), "")
-    if not ref and not external_id:
-        return None
-    event = _text(payload.get("event_type"))
-    evidence: dict[str, Any] = {"event": event}
-    for body in bodies:
-        for key in _AIKIDO_FACT_KEYS:
-            if body.get(key) not in (None, "") and key not in evidence:
-                evidence[key] = body[key]
-    assets = [str(b[k]).strip() for b in bodies for k in _AIKIDO_ASSET_KEYS if str(b.get(k) or "").strip()]
-    if assets:
-        evidence["assets"] = list(dict.fromkeys(assets))
-    entries = [
-        f"{k}:{v}" for k in _AIKIDO_ENTRY_KEYS if (v := next((str(b[k]).strip() for b in bodies if b.get(k)), ""))
-    ]
-    if entries:
-        evidence[SOURCE_ENTRY_EVIDENCE] = " ".join(entries)
-    fixed = next((_text(b.get(k)) for b in bodies for k in _AIKIDO_FIXED_KEYS if _text(b.get(k))), "")
-    if fixed and not scan:
-        evidence["fixed_version"] = fixed
-    if event == "issue.sla.breached":
-        evidence["sla_breached"] = True
-    if scan:
-        # A gate or a scan is about its repository or image, not one issue: one signal per scan.
-        ref = next((_text(b.get(k)) for b in bodies for k in _AIKIDO_ASSET_KEYS if _text(b.get(k))), ref)
-    # #5284: an issue reads as what it is (rule, CVE, package, file), never its id or its repository alone.
-    label = ref if scan else aikido_issue_label(bodies, issue_type) or ref
-    return {
-        "external_id": external_id or None,
-        "ref": ref or f"aikido issue {external_id}",
-        "label": label or None,
-        "evidence": evidence,
-        # #6739: a group holds the issue of several repositories, each delivery naming one of them.
-        "one_of_several": id_key == "issue_group_id",
-    }
 
 
 #: #3208: the OpenAEV finding types whose value names a host, an IP or a URL (``ContractOutputType``).
@@ -1807,7 +1650,6 @@ def delivery_is_xtm_one_authored(provider: str, payload: Mapping[str, Any]) -> b
 
 _EXTRACTORS: dict[str, Callable[[Listener, Mapping[str, Any]], dict[str, Any] | None]] = {
     "opencti": _opencti_signal,
-    "aikido": _aikido_signal,
     "openaev": _openaev_signal,
     "github": _github_signal,
     "wiz": _wiz_signal,
@@ -1820,14 +1662,9 @@ def records_event(provider: str, event_key: str) -> bool:
     A listener row names it, or it closes or reopens at source. The webhook routes queue such a delivery to the
     signal inbox instead of recording it on the request; any other one costs only the stamp.
     """
-    if provider == "aikido" and event_key in (
-        *AIKIDO_CLOSING_EVENTS,
-        *AIKIDO_IGNORING_EVENTS,
-        *AIKIDO_REOPENING_EVENTS,
-    ):
+    if event_key in deliveries.of(provider).acts_on:
         return True
     if provider == "github" and event_key in (
-        *DEPENDABOT_CLOSING_EVENTS,
         *SECRET_SCANNING_CLOSING_EVENTS,
         *CODE_SCANNING_CLOSING_EVENTS,
     ):
@@ -1843,7 +1680,7 @@ def match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[Li
     #4641: an object XTM One itself wrote to the module (``xtm_one_authorship``) is not one:
     a pushed finding, asset or System that comes back through a listener records nothing.
     """
-    extract = _EXTRACTORS.get(provider)
+    extract = _EXTRACTORS.get(provider) or deliveries.of(provider).signal
     if extract is None:
         return None
     if delivery_is_xtm_one_authored(provider, payload):
@@ -2029,25 +1866,13 @@ async def note_event(
 
         await note_delivery(provider, integration_id, session_factory=session_factory)
         lap = record_step("delivery stamp", lap)
-    if provider == "aikido" and event_key in AIKIDO_CLOSING_EVENTS:
-        await _close_at_source(provider, aikido_issue_id(payload))
-        return False
-    if provider == "aikido" and event_key in (*AIKIDO_IGNORING_EVENTS, *AIKIDO_REOPENING_EVENTS):
-        # #6858: a delivery naming only an issue group says nothing of one finding. A replay may predate a later state.
-        issue_id = aikido_issue_id(payload, exact=True)
-        if replay or not integration_id:
-            return False
-        if event_key in AIKIDO_IGNORING_EVENTS:
-            await end_at_source(provider, issue_id, state="ignored", integration_id=integration_id)
-        else:
-            await reopen_at_source(provider, issue_id, integration_id=integration_id)
-        return False
-    if provider == "github" and event_key in DEPENDABOT_CLOSING_EVENTS:
-        await _close_dependabot(event_key, payload, integration_id)
+    hooks = deliveries.of(provider)
+    if hooks.act is not None and event_key in hooks.acts_on:
+        await hooks.act(event_key, payload, integration_id, replay)
         return False
     if provider == "github" and event_key in (*SECRET_SCANNING_CLOSING_EVENTS, *CODE_SCANNING_CLOSING_EVENTS):
         # #2436: a resolved secret or a fixed code alert closes the members its signal holds.
-        await _close_at_source(provider, scanning_alert_id(payload))
+        await close_at_source(provider, scanning_alert_id(payload))
         return False
     if provider == "github" and event_key in (*DEPENDABOT_REOPENING_EVENTS, *SCANNING_REOPENING_EVENTS) and not replay:
         # #4363: the re-sighting below raises nothing on a signal that holds a case (#1409): the
@@ -2067,26 +1892,19 @@ async def note_event(
 
         if is_closing(event_key):
             # #3925: a resolved, rejected or deleted Wiz finding or issue closes the members it opened.
-            await _close_at_source(provider, wiz_object_id(payload))
+            await close_at_source(provider, wiz_object_id(payload))
             return False
-    if provider == "aikido" and event_key in AIKIDO_ISSUE_EVENTS:
-        from app.services.ctem_aikido_issue_details import complete
-
-        # #5596: a delivery naming its issue by id alone is completed from the issue detail, so the
-        # finding reads as its rule, CVE or package, never ``aikido issue <id>``.
-        payload = await complete(payload, integration_id)
-        lap = record_step("aikido issue detail", lap)
+    if hooks.complete is not None and event_key in hooks.completes:
+        payload = await hooks.complete(payload, integration_id)
+        lap = record_step(f"{provider} issue detail", lap)
     found = match(provider, event_key, payload)
     lap = record_step("match", lap)
     if found is None:
         return False
     row, fields = found
-    if provider == "aikido":
-        from app.services.ctem_aikido_repo_names import enrich
-
-        # #5579: a repository named by Aikido's own id alone is read by its name, which the inventory knows.
-        await enrich(fields, payload, integration_id)
-        lap = record_step("aikido repository", lap)
+    if hooks.name_subject is not None:
+        await hooks.name_subject(fields, payload, integration_id)
+        lap = record_step(f"{provider} repository", lap)
     from app.core.database import async_session
     from app.services import ctem_signals
     from app.services.ctem_loop_stream import publish_signal_update
@@ -2415,30 +2233,7 @@ async def rename_dependabot_signals(db: Any, organization_id: Any, *, dry_run: b
     return {"dry_run": dry_run, "dependabot_signals": seen, "renamed": renamed, "sample": sample}
 
 
-async def _close_dependabot(event_key: str, payload: Mapping[str, Any], integration_id: str | None) -> int:
-    """A Dependabot closing delivery (#4207): a person's ``dismissed`` closes; ``fixed`` and ``auto_dismissed`` check.
-
-    The version the alert's manifest pins on the default branch is read first
-    (``ctem_dependabot_close_guard``): patched or gone closes with that evidence in
-    the note; still vulnerable records a ``source_contradiction`` event and keeps the
-    members open; unreadable closes nothing (the next delivery or sync tries again).
-    """
-    from app.services import ctem_dependabot_close_guard as guard
-
-    external_id = dependabot_alert_id(payload)
-    if not external_id:
-        return 0
-    if event_key not in guard.GUARDED_EVENTS:
-        return await _close_at_source("github", external_id)
-    verdict = await guard.check(payload, integration_id)
-    if verdict.action == guard.CLOSE:
-        return await _close_at_source("github", external_id, note=verdict.note)
-    if verdict.action == guard.CONTRADICTION:
-        await _contradict_at_source("github", external_id, verdict.note, verdict.facts)
-    return 0
-
-
-async def _contradict_at_source(provider: str, external_id: str, reason: str, facts: Mapping[str, Any]) -> int:
+async def contradict_at_source(provider: str, external_id: str, reason: str, facts: Mapping[str, Any]) -> int:
     """Record a ``source_contradiction`` on the cases of *external_id*'s signals; never raises (#4207)."""
     from app.core.database import async_session
     from app.services import ctem_case_loop
@@ -2526,7 +2321,7 @@ async def reopen_at_source(
         return None
 
 
-async def _close_at_source(provider: str, external_id: str, *, note: str | None = None) -> int:
+async def close_at_source(provider: str, external_id: str, *, note: str | None = None) -> int:
     """Close the case members of the signals *provider* recorded for *external_id*; never raises."""
     return await end_at_source(provider, external_id, note=note) or 0
 

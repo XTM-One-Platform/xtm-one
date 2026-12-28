@@ -247,10 +247,10 @@ async def enrich(
     :data:`BARE_REPOSITORY_EVIDENCE`. A container whose detail names its linked code repository
     (``linked_code_repo_id``) adds that repository, when the delivery named no code repository already.
     """
-    from app.services.ctem_signal_listeners import _aikido_bodies
+    from .deliveries import bodies_of
 
     try:
-        bodies = _aikido_bodies(payload)
+        bodies = bodies_of(payload)
         evidence = fields.setdefault("evidence", {})
         assets: list[str] = [str(a) for a in evidence.get("assets") or []]
         unresolved: list[str] = []

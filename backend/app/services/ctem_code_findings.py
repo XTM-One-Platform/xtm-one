@@ -341,7 +341,7 @@ async def _still_pinned(
 ) -> tuple[str, dict[str, Any]] | None:
     """``(reason, facts)`` when the dependency list still pins the package of the gone finding *key* (#4207)."""
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_dependabot_close_guard import gitlab_still_pinned
+    from app.services.ctem.sources.packages import still_listed
 
     evidence = (
         await db.execute(
@@ -355,7 +355,7 @@ async def _still_pinned(
         )
     ).scalar_one_or_none()
     evidence = evidence if isinstance(evidence, dict) else {}
-    version = gitlab_still_pinned(evidence, rows)
+    version = still_listed(evidence, rows)
     if version is None:
         return None
     package = str(evidence.get("affected_package") or "")

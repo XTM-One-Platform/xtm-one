@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from sqlalchemy import delete, select
 
+from app.integrations.providers.aikido import deliveries as aikido
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
@@ -294,5 +295,5 @@ def test_a_delivery_of_a_group_of_issues_is_no_whole_list(key: str, several: boo
     row = next(r for r in listeners.LISTENERS if r.provider == "aikido" and "scan" not in r.object_types)
     kind = row.object_types[0] if row.object_types else "open_source"
     body = {key: 7, "type": kind, "code_repo_name": "org/app", "affected_package": "lib"}
-    fields = listeners._aikido_signal(row, {"event_type": "issue.open.created", "payload": body})
+    fields = aikido.signal(row, {"event_type": "issue.open.created", "payload": body})
     assert fields is not None and fields["one_of_several"] is several

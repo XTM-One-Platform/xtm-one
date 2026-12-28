@@ -1909,7 +1909,7 @@ def _unmatched_evidence_assets(
 
 
 #: #6136: the evidence key the Aikido listener lists its unresolved bare repository names under
-#: (``ctem_aikido_repo_names.BARE_REPOSITORY_EVIDENCE``).
+#: (``providers/aikido/repo_names.py``, ``BARE_REPOSITORY_EVIDENCE``).
 BARE_REPOSITORY_EVIDENCE = "bare_repository_names"
 
 

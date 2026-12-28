@@ -59,6 +59,9 @@ class ProviderSignals:
     #: The module run after each write of inventory assets, whatever their source (#7208): its
     #: ``evaluate(db, organization_id)`` never raises and leaves the commit to the caller.
     after_asset_writes: str = ""
+    #: The module that reads the provider's webhook deliveries (#7208): its ``DELIVERIES`` is a
+    #: ``services.ctem.sources.deliveries.SourceDeliveries``. Imported at the first delivery.
+    deliveries: str = ""
 
 
 #: Replaced, never changed in place: a reader keeps what it built while this object is the same.
@@ -75,11 +78,20 @@ def register_signal_sources(
     scheduled_read: str = "",
     pass_read: str = "",
     after_asset_writes: str = "",
+    deliveries: str = "",
 ) -> None:
     """Declare the *sources* of *provider*. Idempotent (last wins)."""
     global _PROVIDERS
     signals = ProviderSignals(
-        sources, aliases, order, one_device_events, finding_subject, scheduled_read, pass_read, after_asset_writes
+        sources,
+        aliases,
+        order,
+        one_device_events,
+        finding_subject,
+        scheduled_read,
+        pass_read,
+        after_asset_writes,
+        deliveries,
     )
     _PROVIDERS = {**_PROVIDERS, provider: signals}
 

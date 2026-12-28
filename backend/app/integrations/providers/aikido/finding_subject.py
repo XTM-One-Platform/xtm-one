@@ -3,9 +3,9 @@
 """What one Aikido finding sits on, read from its evidence (#6672, pure).
 
 An Aikido finding names it by up to four values, all written to ``evidence.assets``
-(``ctem_signal_listeners._AIKIDO_ASSET_KEYS``): the code repository's name and Aikido's id for it, the
+(``deliveries._ASSET_KEYS``): the code repository's name and Aikido's id for it, the
 container image's name and Aikido's id for it. Once the repository id is resolved, the bare name the
-delivery carried stays beside the ``owner/name`` too (``ctem_aikido_repo_names``).
+delivery carried stays beside the ``owner/name`` too (``repo_names``).
 """
 
 from __future__ import annotations

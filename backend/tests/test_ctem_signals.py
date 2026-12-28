@@ -435,7 +435,7 @@ async def test_a_close_at_source_on_the_internal_id_reaches_the_signal_from_befo
     monkeypatch.setattr("app.services.organizations.get_primary", _primary)
     monkeypatch.setattr("app.services.ctem_case_loop.close_signal_members", _close)
     monkeypatch.setattr("app.services.ctem_case_loop.publish_pending", _publish)
-    assert await listeners._close_at_source("opencti", after["external_id"]) == 1
+    assert await listeners.close_at_source("opencti", after["external_id"]) == 1
     assert asked == [("opencti", "5b7f1c2e-internal")]
 
 
@@ -518,7 +518,7 @@ async def test_an_aikido_closed_issue_closes_its_members_and_records_nothing(mon
         closed.append((provider, external_id))
         return 1
 
-    monkeypatch.setattr(listeners, "_close_at_source", _close)
+    monkeypatch.setattr(listeners, "close_at_source", _close)
     payload = _aikido("issue.closed", issue_id=42)
     assert await listeners.note_event("aikido", "issue_closed", payload, verified=False) is False
     assert closed == []
@@ -574,10 +574,10 @@ async def test_a_fixed_or_dismissed_dependabot_alert_closes_its_members(monkeypa
     async def _gone(_repository, _branch, _manifest):
         return "abc123", None  # #4207: the manifest left the default branch, the fix is read
 
-    from app.services import ctem_dependabot_close_guard
+    from app.integrations.providers.github import dependabot_close_guard
 
-    monkeypatch.setattr(ctem_dependabot_close_guard, "_fetcher", lambda _integration_id: _gone)
-    monkeypatch.setattr(listeners, "_close_at_source", _close)
+    monkeypatch.setattr(dependabot_close_guard, "_fetcher", lambda _integration_id: _gone)
+    monkeypatch.setattr(listeners, "close_at_source", _close)
     for action in ("fixed", "dismissed"):
         assert (
             await listeners.note_event("github", f"dependabot_alert.{action}", _dependabot(action), verified=True)

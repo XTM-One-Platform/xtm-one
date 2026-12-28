@@ -328,7 +328,7 @@ async def test_a_resolved_secret_or_a_fixed_code_alert_closes_its_members(monkey
         closed.append((provider, external_id))
         return 1
 
-    monkeypatch.setattr(listeners, "_close_at_source", _close)
+    monkeypatch.setattr(listeners, "close_at_source", _close)
     await listeners.note_event("github", "secret_scanning_alert.resolved", _secret("resolved"), verified=True)
     await listeners.note_event("github", "code_scanning_alert.fixed", _code("fixed"), verified=True)
     assert closed == [("github", "991:secret:4"), ("github", "991:code:7")]

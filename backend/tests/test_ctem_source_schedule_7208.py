@@ -21,11 +21,12 @@ from app.services import (
     ctem_code_findings_sync,
     ctem_crypto_sync,
     ctem_scanner_findings,
+    ctem_signal_listeners,
     exposure_findings,
     organizations,
 )
 from app.services import ctem_signal_sources as sources
-from app.services.ctem.sources import reads, schedule
+from app.services.ctem.sources import deliveries, reads, schedule
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000007c8")
 HOUR = 3600
@@ -129,7 +130,7 @@ async def test_every_declared_read_is_started_by_one_pass(monkeypatch: pytest.Mo
 
 async def test_the_pass_read_and_the_asset_write_read_run_the_module_declared(monkeypatch: pytest.MonkeyPatch) -> None:
     """Wiz reads inside its pass, to the deadline; runZero runs after an asset write. Both through the registry."""
-    assert set(sources.PASS_READERS) == {"wiz"} and set(sources.ASSET_WRITE_READERS) == {"runzero"}
+    assert set(sources.PASS_READERS) == {"github", "wiz"} and set(sources.ASSET_WRITE_READERS) == {"runzero"}
     calls: list[tuple[Any, ...]] = []
     db = object()
 
@@ -146,6 +147,17 @@ async def test_the_pass_read_and_the_asset_write_read_run_the_module_declared(mo
     assert await reads.read_in_pass("wiz", db, 12.0) == {"read": 1}  # type: ignore[arg-type]
     await reads.after_asset_writes(db, ORG)  # type: ignore[arg-type]
     assert calls == [("wiz", db, 12.0), ("runzero", db, ORG)]
+
+
+def test_every_module_declared_for_deliveries_serves_them() -> None:
+    """A delivery reaches its provider's module through the registry; a provider that declares none acts on nothing."""
+    assert set(sources.DELIVERY_READERS) == {"aikido", "github"}
+    for provider in sources.DELIVERY_READERS:
+        declared = deliveries.of(provider)
+        assert declared.act is not None and declared.acts_on, provider
+        assert (declared.complete is None) is (not declared.completes), provider
+        assert all(ctem_signal_listeners.records_event(provider, key) for key in declared.acts_on), provider
+    assert deliveries.of("wiz") == deliveries.SourceDeliveries()
 
 
 async def test_a_read_starts_once_per_slot_with_the_paths_that_are_on(

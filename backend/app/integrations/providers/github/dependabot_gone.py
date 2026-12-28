@@ -22,7 +22,7 @@ This pass reads, once a day, each open case member a Dependabot signal holds:
   GitHub gives when present: the closing delivery for that alert was missed
   (lost, or processed before the signal existed). A ``fixed`` or ``auto_dismissed``
   alert is first checked against its manifest on the default branch, as a webhook
-  delivery is (#4493, ``ctem_dependabot_close_guard``): still vulnerable records a
+  delivery is (#4493, ``dependabot_close_guard``): still vulnerable records a
   ``source_contradiction`` and keeps the member open, unread closes nothing; a
   person's ``dismissed`` closes as it reads. A 200 ``open`` stays present;
 - a 403, an error, a listing that did not answer or no credential closes nothing
@@ -89,7 +89,7 @@ CLOSED_STATES: dict[str, str] = {
 #: The evidence of a member closed because its alert is closed at GitHub (#4356).
 CLOSED_EVIDENCE = "alert closed at GitHub"
 #: The closed states the manifest guard checks before a close (#4493): a rule or the dependency graph, never a
-#: person; a person's ``dismissed`` closes as it reads (``ctem_dependabot_close_guard.GUARDED_EVENTS``).
+#: person; a person's ``dismissed`` closes as it reads (``dependabot_close_guard.GUARDED_EVENTS``).
 GUARDED_STATES: tuple[str, ...] = ("fixed", "auto_dismissed")
 
 
@@ -289,7 +289,7 @@ Guard = Callable[[Mapping[str, Any]], Awaitable[Any]]
 
 
 def guarded_payload(repository: str, alert: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """The delivery-shaped payload ``ctem_dependabot_close_guard.check`` reads, ``None`` when not guarded (pure, #4493).
+    """The delivery-shaped payload ``dependabot_close_guard.check`` reads, ``None`` when not guarded (pure, #4493).
 
     Only a ``fixed`` or ``auto_dismissed`` alert is guarded (:data:`GUARDED_STATES`); the REST alert
     body carries the dependency and the vulnerability the webhook does. The default branch is left
@@ -302,7 +302,7 @@ def guarded_payload(repository: str, alert: Mapping[str, Any] | None) -> dict[st
 
 
 async def _default_guard(payload: Mapping[str, Any]) -> Any:
-    from app.services import ctem_dependabot_close_guard as guard
+    from . import dependabot_close_guard as guard
 
     return await guard.check(payload, None)
 
@@ -457,12 +457,13 @@ async def run_pass(
     ``""`` otherwise; read only when GitHub refuses the listing for that reason. *reopen*
     (#4363) reopens a closed member whose alert the open listing holds again. *guard* (#4493):
     a ``fixed`` or ``auto_dismissed`` alert is checked against its manifest on the default branch,
-    as a webhook delivery is (``ctem_dependabot_close_guard.check``): ``close`` closes with the
+    as a webhook delivery is (``dependabot_close_guard.check``): ``close`` closes with the
     guard's note, ``contradiction`` records a ``source_contradiction`` (*contradict*) and keeps the
     member open, ``unread`` closes nothing and counts an error. A person's ``dismissed`` closes as before.
     """
     from app.services import ctem_case_loop
-    from app.services import ctem_dependabot_close_guard as close_guard
+
+    from . import dependabot_close_guard as close_guard
 
     close = close or ctem_case_loop.close_signal_members
     reopen = reopen or ctem_case_loop.reopen_signal_members
@@ -614,8 +615,9 @@ async def _redis() -> Any:
 async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> dict[str, Any] | None:
     """The daily run on the primary organization; ``None`` when not due or there is no GitHub credential."""
     from app.core.egress import egress_client
-    from app.services import ctem_dependabot_close_guard as guard
     from app.services.organizations import get_primary
+
+    from . import dependabot_close_guard as guard
 
     primary = await get_primary(db)
     if primary is None:

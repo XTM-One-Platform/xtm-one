@@ -631,7 +631,7 @@ column existed carry no path, so the copy reads unread until the next sync.
   the legacy advisory score names no vector) and `cvss_source` (`opencti` /
   `advisory`); the summary returns `max_cvss_version` and `max_cvss_source` of
   the member giving `max_cvss`. The daily Dependabot pass
-  (`ctem_dependabot_gone.refresh_scores`) writes the advisory scores of the
+  (`providers/github/dependabot_gone.py`, `refresh_scores`) writes the advisory scores of the
   open alerts it lists into the signal evidence, so a signal stored before
   #4370 / #4442 gets its CVSS, version and EPSS with no re-ingest.
 - OpenCRQ scores of a signal member (#5323): the member reads its CVSS and

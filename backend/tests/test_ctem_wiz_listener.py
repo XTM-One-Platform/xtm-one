@@ -126,7 +126,7 @@ async def test_a_resolved_finding_closes_its_members_and_records_nothing(monkeyp
         closed.append((provider, external_id))
         return 1
 
-    monkeypatch.setattr(listeners, "_close_at_source", _close)
+    monkeypatch.setattr(listeners, "close_at_source", _close)
     payload = _vuln(trigger=trigger)
     key = wiz_webhooks.event_key(payload)
     assert await listeners.note_event("wiz", key, payload, verified=False) is False

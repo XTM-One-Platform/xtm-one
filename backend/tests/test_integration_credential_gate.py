@@ -285,11 +285,11 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # CTEM Dependabot close guard (#4207): before a fixed / auto_dismissed delivery closes a
         # case, the GitHub integration the delivery came on (else a connected one), for its owner
         # (integration.user_id); the token only reads the default branch commit and one manifest.
-        "services/ctem_dependabot_close_guard.py",
+        "integrations/providers/github/dependabot_close_guard.py",
         # CTEM Aikido repository names (#5579): the Aikido integration a delivery came on, for its
         # owner (integration.user_id); the token only reads the detail of the repository or container
         # the delivery names by Aikido id (GET /repositories/code/{id}, GET /containers/{id}).
-        "services/ctem_aikido_repo_names.py",
+        "integrations/providers/aikido/repo_names.py",
         # The state pass of the findings delivered one by one (#6858): the Aikido integration that
         # delivered each finding, for its owner (integration.user_id); the token only lists the open
         # and snoozed issues and reads one issue (GET /issues/export, GET /issues/{id}).

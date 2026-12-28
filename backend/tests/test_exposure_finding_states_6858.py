@@ -277,8 +277,10 @@ async def test_an_aikido_delivery_ends_or_reopens_its_issue(
 
 
 def test_only_an_issue_id_is_exact() -> None:
-    assert listeners.aikido_issue_id({"payload": {"issue_group_id": 4}}) == "4"
-    assert listeners.aikido_issue_id({"id": 9, "payload": {"issue_group_id": 4}}, exact=True) == ""
+    from app.integrations.providers.aikido.deliveries import issue_id
+
+    assert issue_id({"payload": {"issue_group_id": 4}}) == "4"
+    assert issue_id({"id": 9, "payload": {"issue_group_id": 4}}, exact=True) == ""
 
 
 @pytest.mark.parametrize(

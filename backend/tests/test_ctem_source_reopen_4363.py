@@ -22,9 +22,9 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github import dependabot_gone as gone
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_case_loop as loop
-from app.services import ctem_dependabot_gone as gone
 from app.services import ctem_signal_listeners as listeners
 from tests.test_ctem_case_loop import CloseSession, FakeSession, _Rows, _signal
 

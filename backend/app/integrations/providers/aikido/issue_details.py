@@ -7,8 +7,8 @@ repository. Its finding then read ``aikido issue <id>`` with an empty Software c
 asset was the issue's own fallback ref. :func:`complete` reads the issue detail with the
 delivering integration's credential (``GET /issues/{issue_id}``, ``get_aikido_issue_detail``) and
 fills every field the delivery left empty, so the listener labels the issue by what it is
-(:func:`app.services.ctem_signal_listeners.aikido_issue_label`), the finding carries its package
-and versions, and the repository resolves by name (:mod:`app.services.ctem_aikido_repo_names`).
+(:func:`.deliveries.issue_label`), the finding carries its package
+and versions, and the repository resolves by name (:mod:`.repo_names`).
 
 A field the delivery carries always wins over the detail. Each answer is cached per integration.
 A lookup that fails returns the delivery unchanged. Never raises.
@@ -113,7 +113,7 @@ def completed_payload(payload: Mapping[str, Any], detail: Mapping[str, Any]) -> 
 
 async def _read_detail(integration_id: str, path: str) -> Mapping[str, Any] | None:
     """The detail with the credential of the Aikido integration the delivery came on (``None`` on any failure)."""
-    from app.services.ctem_aikido_repo_names import _read_detail as read
+    from .repo_names import _read_detail as read
 
     return await read(integration_id, path)
 
@@ -153,13 +153,13 @@ async def complete(
     A delivery that already names a rule, CVE, package or file, or names no issue id, is returned as
     it is, and so is one whose detail could not be read.
     """
-    from app.services.ctem_signal_listeners import _aikido_bodies, aikido_issue_id
+    from .deliveries import bodies_of, issue_id
 
     try:
-        bodies = _aikido_bodies(payload)
+        bodies = bodies_of(payload)
         if not needs_detail(bodies):
             return payload
-        found = await detail(integration_id, aikido_issue_id(payload), read=read)
+        found = await detail(integration_id, issue_id(payload), read=read)
         return completed_payload(payload, found) if found else payload
     except Exception:
         logger.warning("Aikido issue delivery not completed from its detail", exc_info=True)

@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_aikido_issue_details as details
-from app.services import ctem_aikido_repo_names as names
+from app.integrations.providers.aikido import issue_details as details
+from app.integrations.providers.aikido import repo_names as names
 from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_findings
 

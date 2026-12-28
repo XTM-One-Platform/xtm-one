@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_dependabot_close_guard as guard
+from app.integrations.providers.github import dependabot_close_guard as guard
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 

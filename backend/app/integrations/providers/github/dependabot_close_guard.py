@@ -27,7 +27,7 @@ alert's vulnerable range and first patched version:
 A person's ``dismissed`` closes as before: it never comes here. Reads only
 (the contents and commits REST API of the repository); nothing is written to GitHub.
 The GitLab sync applies the same rule from the dependency list it read
-(:func:`gitlab_still_pinned`).
+(``services.ctem.sources.packages.still_listed``).
 """
 
 from __future__ import annotations
@@ -45,6 +45,9 @@ from urllib.parse import quote
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.version import InvalidVersion, Version
+
+from app.services.ctem.sources.packages import package_key as _norm
+from app.services.ctem.sources.packages import version_text as _clean
 
 logger = logging.getLogger(__name__)
 
@@ -69,15 +72,6 @@ class Verdict:
     action: str
     note: str = ""
     facts: dict[str, Any] = field(default_factory=dict)
-
-
-def _norm(name: str) -> str:
-    """A package name compared across ecosystems: lower case, runs of ``-``, ``_`` and ``.`` read as one ``-``."""
-    return re.sub(r"[-_.]+", "-", (name or "").strip().lower())
-
-
-def _clean(version: Any) -> str:
-    return str(version or "").strip().lstrip("=v").strip()
 
 
 def _from_toml_lock(text: str, package: str) -> list[str] | None:
@@ -676,19 +670,3 @@ async def read_manifest(
     finally:
         if own:
             await http.__aexit__(None, None, None)
-
-
-def gitlab_still_pinned(evidence: Mapping[str, Any], software: Iterable[Mapping[str, Any]]) -> str | None:
-    """The version a GitLab project still lists for a finding it no longer reports, ``None`` when gone or bumped (pure).
-
-    GitLab dropping a vulnerability while the dependency list still holds the package at
-    the version the finding was recorded on is the same contradiction as a wrong ``fixed``.
-    """
-    package = _norm(str(evidence.get("affected_package") or ""))
-    version = _clean(evidence.get("installed_version"))
-    if not package:
-        return None
-    for row in software:
-        if _norm(str(row.get("product") or "")) == package and (not version or _clean(row.get("version")) == version):
-            return _clean(row.get("version")) or "unknown"
-    return None

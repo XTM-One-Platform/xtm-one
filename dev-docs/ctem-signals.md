@@ -166,7 +166,7 @@ Dependabot, code scanning or secret scanning alert) is retired on the repository
 its evidence names (`repository`), and an asset a repository owns (a CI workflow,
 named `<owner>/<repo>: <workflow>`, whose own records, if any, are `source_code`)
 is retired with its archived or removed repository. The daily Dependabot pass
-(`ctem_dependabot_gone`) reads GitHub's 403 "not available for archived
+(`providers/github/dependabot_gone.py`) reads GitHub's 403 "not available for archived
 repositories" as an archive: when the repository's record carries the
 `archived` tag it closes each member `asset archived` (record, source, read
 time), else it counts an error as before. The same pass first
@@ -247,7 +247,7 @@ case before a port was read open on its asset (#6698, `ctem-scope-gate.md` secti
 GitHub sends no webhook when it deletes a Dependabot alert (an advisory revision
 replaces alert N by alert M for the same GHSA), so a deleted alert's member would
 stay open. The daily background pass "dependabot deleted alerts"
-(`ctem_dependabot_gone`, #4224) lists each repository's open alerts, then reads
+(`providers/github/dependabot_gone.py`, #4224) lists each repository's open alerts, then reads
 each open member's alert by number with the same credential: a 404 while the
 listing answered closes the member through `close_signal_members` with the note
 "alert deleted at GitHub", "(superseded by alert M)" when the repository holds an
@@ -256,7 +256,7 @@ open alert of the same GHSA and package. A by-number read answering 200 with
 that alert was missed) closes the member with the note "alert <state> at GitHub",
 with GitHub's `fixed_at` / `dismissed_at` time when present, counted as
 `closed_at_source`; a 200 `open` stays present. A `fixed` or `auto_dismissed` alert
-goes through the manifest guard of the webhook path first (`ctem_dependabot_close_guard.check`
+goes through the manifest guard of the webhook path first (`providers/github/dependabot_close_guard.py`, `check`
 on the REST alert body): a pin still in the vulnerable range records a
 `source_contradiction` and keeps the member open (counted `contradicted`), a patched
 pin closes with the guard's note, an unread manifest closes nothing and counts an

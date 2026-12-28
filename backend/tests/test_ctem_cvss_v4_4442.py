@@ -11,11 +11,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.integrations.providers.github import dependabot_gone as gone
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
-from app.services import ctem_dependabot_gone as gone
 from app.services import ctem_signal_listeners as listeners
 from app.services.ctem_scope_gate import case_cve_ids
 

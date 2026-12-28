@@ -783,12 +783,12 @@ async def _inventory_evaluation(deadline: float) -> None:
 async def _dependabot_gone(deadline: float) -> None:
     """#4224: the members of Dependabot alerts GitHub deleted (no webhook says so), read daily and closed."""
     from app.core.database import async_session
-    from app.services import ctem_dependabot_gone
+    from app.services.ctem.sources import reads
 
     if await _paused():
         return
     async with async_session() as db:
-        counts = await ctem_dependabot_gone.scheduled_pass(db, deadline=deadline)
+        counts = await reads.read_in_pass("github", db, deadline)
         if counts and (counts.get("closed") or counts.get("errors")):
             logger.info("CTEM Dependabot deleted alerts pass: %s", counts)
 

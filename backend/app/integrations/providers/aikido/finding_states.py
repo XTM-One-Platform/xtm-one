@@ -5,7 +5,7 @@
 The open and the snoozed issues are listed (``GET /issues/export``), then each open finding they do not name is read
 by its id (``GET /issues/{issue_id}``): Aikido's own ``status`` ends it, never its absence. A snoozed issue stays open.
 
-A delivery that names only an issue group leaves the group's id as the finding's (``aikido_issue_id``), and the two
+A delivery that names only an issue group leaves the group's id as the finding's (``deliveries.issue_id``), and the two
 kinds of id share one number range. An answer counts only when it is about the flaw the finding names; else its state
 stays unknown. So does an id Aikido does not know, which may be a group's.
 """
