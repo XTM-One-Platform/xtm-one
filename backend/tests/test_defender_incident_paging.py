@@ -9,6 +9,7 @@ tried once more, then once without $expand=alerts at a smaller $top.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
@@ -214,7 +215,8 @@ async def test_three_500s_answer_the_partial_result_and_its_token(monkeypatch):
 @pytest.mark.asyncio
 async def test_no_500_retry_past_the_call_deadline(monkeypatch):
     clock = {"now": 0.0}
-    monkeypatch.setattr(df.time, "monotonic", lambda: clock["now"])
+    # The module's own clock, never an attribute of the shared time module (#7159).
+    monkeypatch.setattr(df, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
     monkeypatch.setattr(df, "_INCIDENTS_RETRY_DELAY", 5.0)
     calls: list[str] = []
 

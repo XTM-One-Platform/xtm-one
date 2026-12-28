@@ -59,7 +59,8 @@ def test_the_tap_keeps_the_hold_back_span_by_span(monkeypatch):
     readings = iter([1.0, 1.5, 1.5, 2.0])
     monkeypatch.setattr(canvas_alone, "_cpu_stat", lambda: SimpleNamespace(throttled_seconds=next(readings)))
     clock = iter([100.25, 100.5, 100.75, 101.0])
-    monkeypatch.setattr(canvas_alone.time, "time", lambda: next(clock))
+    # The module's own clock: another thread reading time.time() takes no value (#7159).
+    monkeypatch.setattr(canvas_alone, "time", SimpleNamespace(time=lambda: next(clock)))
     tap = canvas_alone.Tap.__new__(canvas_alone.Tap)
     tap.origin = 100.0
     tap.held_back = []
