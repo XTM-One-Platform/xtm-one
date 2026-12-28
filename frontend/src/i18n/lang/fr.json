@@ -25746,7 +25746,7 @@
   "Sender address": "Adresse de l'expéditeur",
   "User agent": "Agent utilisateur",
   "Runs started": "Exécutions lancées",
-  "{count, plural, one {# call} other {# calls}}": "{count, plural, one {# appel} other {# appels}}",
+  "{count, plural, one {{shown} call} other {{shown} calls}}": "{count, plural, one {{shown} appel} other {{shown} appels}}",
   "Reached": "Atteint",
   "No agent, assignment or flow": "Aucun agent, aucune assignation ni aucun flux",
   "More were reached: {count} are kept for each call.": "D’autres ont été atteints : {count} sont conservés pour chaque appel.",
