@@ -32,22 +32,25 @@ rendered PROFILE alone - never a note - for the readers of the free-text
 profile this replaced.
 
 For **authenticated users** the key is the user's UUID.
-For **public widget visitors** the key is the ``visitor_id`` persisted in the
-browser via localStorage / cookie (already tracked by the widget).
+For **public widget visitors** the key is :func:`visitor_memory_identity`: the
+``visitor_id`` persisted in the browser via localStorage / cookie (already
+tracked by the widget), hashed under the agent's id: each agent keeps its own
+memory of its visitors.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.core.redaction import redact_known_secrets
 from app.core.redis import redis_client
-from app.core.utils import format_exception_message
+from app.core.utils import format_exception_message, safe_uuid
 from app.llm.cut_answers import chat_retrying_a_cut
 from app.services.agent_memory import _truncate_at_boundary, entries_starting_with
 from app.services.langfuse_tracing import traced_generation
@@ -69,6 +72,8 @@ from app.services.user_memory_entries import (
 from app.services.user_memory_entries import restated as stated_again
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from app.llm.base import BaseLLMProvider
 
 logger = logging.getLogger(__name__)
@@ -154,6 +159,16 @@ _CONSOLIDATION_PROMPT = (
 
 
 # ── Redis key helpers ────────────────────────────────────────────────────────
+
+
+def visitor_memory_identity(agent_id: uuid.UUID | str, visitor_id: str) -> str:
+    """The memory identity of a public widget visitor of one agent.
+
+    ``visitor:<agent id>:<sha256 of the visitor id>``: one identity per
+    visitor and agent.
+    """
+    digest = hashlib.sha256(visitor_id.encode()).hexdigest()
+    return f"visitor:{agent_id}:{digest}"
 
 
 #: Every key a profile holds: the writers write only these, and
@@ -352,13 +367,112 @@ async def update_entries(
     return None
 
 
+# ── Visitors of the public widget ────────────────────────────────────────────
+
+# Set by the carry-over and by every purge of a visitor's identity: nothing is
+# carried to it again. It outlives the source, which only the sweep still
+# writes, each time for 30 days: once to split a free-text profile, or while it
+# drops notes, all expired 72 hours after they were last stated. Outside the
+# ``user_mem:`` family, which a purge deletes.
+_CARRIED_KEY = "user_memory_carried:{identity}"
+_CARRIED_TTL = 3 * MEDIUM_TERM_TTL
+
+# Writes a carried memory only while the visitor's identity holds nothing and
+# has no carried marker, so two turns at once carry it over once. KEYS: the
+# five tiers, then the marker. ARGV: entries, entries TTL, medium, medium TTL,
+# counter, interactions TTL, marker TTL, then the interactions, newest first.
+_CARRY_VISITOR_SCRIPT = """
+if redis.call('EXISTS', unpack(KEYS)) > 0 then return 0 end
+if ARGV[1] ~= '' then redis.call('SET', KEYS[5], ARGV[1], 'EX', ARGV[2]) end
+if ARGV[3] ~= '' then redis.call('SET', KEYS[3], ARGV[3], 'EX', ARGV[4]) end
+if #ARGV > 7 then
+    for i = 8, #ARGV do redis.call('RPUSH', KEYS[2], ARGV[i]) end
+    redis.call('EXPIRE', KEYS[2], ARGV[6])
+    redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[6])
+end
+redis.call('SET', KEYS[6], '1', 'EX', ARGV[7])
+return 1
+"""
+
+
+async def _names_an_account(db: AsyncSession, visitor_id: str) -> bool:
+    from sqlalchemy import select
+
+    from app.models.user import User
+
+    parsed = safe_uuid(visitor_id)
+    if parsed is None:
+        return False
+    return (await db.execute(select(User.id).where(User.id == parsed))).scalar_one_or_none() is not None
+
+
+async def carry_visitor_memory(db: AsyncSession, agent_id: uuid.UUID | str, visitor_id: str) -> bool:
+    """Copy what this agent may read of a visitor's memory stored under the bare
+    visitor id to their :func:`visitor_memory_identity`; whether it was copied.
+
+    A visitor who came before the identity existed keeps their memory. Copied
+    once, with the time each part had left; the source expires by itself. Only
+    a visitor's own memory is carried: an account keeps its own.
+    """
+    redis = await redis_client()
+    identity = visitor_memory_identity(agent_id, visitor_id)
+    if visitor_id.startswith("visitor:"):  # already an identity, never a visitor's own id
+        return False
+    target = (*profile_keys(identity), _CARRIED_KEY.format(identity=identity))
+    if await redis.exists(*target) or not await redis.exists(*profile_keys(visitor_id)):
+        return False
+    if await redis.exists(account_tombstone(visitor_id)) or await _names_an_account(db, visitor_id):
+        return False
+
+    pipe = redis.pipeline(transaction=True)
+    pipe.get(_entries_key(visitor_id))
+    pipe.get(_medium_term_key(visitor_id))
+    pipe.lrange(_recent_key(visitor_id), 0, SHORT_TERM_MAX_ENTRIES - 1)
+    pipe.get(_counter_key(visitor_id))
+    pipe.ttl(_entries_key(visitor_id))
+    pipe.ttl(_medium_term_key(visitor_id))
+    pipe.ttl(_recent_key(visitor_id))
+    raw_entries, medium, recent, counter, entries_ttl, medium_ttl, recent_ttl = await pipe.execute()
+
+    entries = _stored_entries(raw_entries, visitor_id) if raw_entries else []
+    readable = visible_to(entries, agent_id=agent_id, now=datetime.now(UTC))
+    if raw_entries:
+        medium = render_profile(readable)
+    own: list[str] = []
+    pending = 0
+    for position, raw in enumerate(recent or []):
+        try:
+            entry = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(entry, dict) and _own_interactions([entry], agent_id=str(agent_id)):
+            own.append(raw)
+            pending += position < int(counter or 0)
+    if not (readable or medium or own):
+        return False
+    carried: Any = redis.eval(
+        _CARRY_VISITOR_SCRIPT,
+        len(target),
+        *target,
+        json.dumps([entry.to_dict() for entry in readable], ensure_ascii=False) if readable else "",
+        str(entries_ttl if entries_ttl > 0 else MEDIUM_TERM_TTL),
+        medium or "",
+        str(medium_ttl if medium_ttl > 0 else MEDIUM_TERM_TTL),
+        str(pending),
+        str(recent_ttl if recent_ttl > 0 else SHORT_TERM_TTL),
+        str(_CARRIED_TTL),
+        *own,
+    )
+    return bool(await carried)
+
+
 # ── Public API ───────────────────────────────────────────────────────────────
 
 
 async def load_user_memory(identity: str) -> dict:
     """Load both memory tiers for a user or visitor.
 
-    *identity* is a user UUID (authenticated) or visitor_id (public widget).
+    *identity* is a user UUID (authenticated) or a :func:`visitor_memory_identity` (public widget).
 
     Returns::
 
@@ -425,7 +539,7 @@ async def store_user_memory(
     """Store an interaction in the user's short-term memory.
 
     Args:
-        identity: User UUID or visitor_id.
+        identity: User UUID or :func:`visitor_memory_identity`.
         agent_name: Which agent was involved.
         summary: Brief summary of what happened.
         interaction_type: "chat" | "assignment".
@@ -965,11 +1079,14 @@ async def _move_generation(redis, identity: str, *also_delete: str) -> list:
     """Move the purge generation and delete *also_delete* in one transaction.
 
     One step: a writer that read the new generation also read what the
-    deletion left, never what it removed.
+    deletion left, never what it removed. A visitor's identity is marked as
+    carried with it, so what was deleted is not copied again from its source.
     """
     pipe = redis.pipeline(transaction=True)
     pipe.incr(_generation_key(identity))
     pipe.expire(_generation_key(identity), SHORT_TERM_TTL)
+    if identity.startswith("visitor:"):
+        pipe.set(_CARRIED_KEY.format(identity=identity), "1", ex=_CARRIED_TTL)
     if also_delete:
         pipe.delete(*also_delete)
     return await pipe.execute()

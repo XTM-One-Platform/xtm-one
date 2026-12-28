@@ -1099,6 +1099,9 @@ def _logged_sends(monkeypatch) -> list[tuple[str, str, dict]]:
 @pytest.mark.asyncio
 async def test_a_chat_file_is_logged_as_a_message_sent_and_a_failed_one_as_failed(graph, monkeypatch):
     logged = _logged_sends(monkeypatch)
+    # The run that sent the file is recognised as its author in the chat it watches.
+    recorded = AsyncMock()
+    monkeypatch.setattr(ms.files, "record_teams_chat_post", recorded)
     ref = FileRef.from_bytes(data=b"pdf", filename="report.pdf", content_type="application/pdf")
     item = {
         "id": "I1",
@@ -1117,8 +1120,10 @@ async def test_a_chat_file_is_logged_as_a_message_sent_and_a_failed_one_as_faile
     assert (provider, tool) == ("microsoft_teams", "send_microsoft_chat_file")
     assert sent["conversation_id"] == "19:chat@thread.v2" and sent["message_id"] == "m1"
     assert sent["text"] == "Here\n[File: report.pdf]" and sent["error"] is None
+    recorded.assert_awaited_once_with("19:chat@thread.v2", {"id": "m1"})
 
     logged.clear()
+    recorded.reset_mock()
     # The first matching route answers: the refusal goes first.
     graph.routes.insert(
         0, ("POST", "/v1.0/me/chats/19:chat@thread.v2/messages", _json({"error": {"message": "no"}}, status=403))
@@ -1127,6 +1132,7 @@ async def test_a_chat_file_is_logged_as_a_message_sent_and_a_failed_one_as_faile
     ((_, _, failed),) = logged
     assert failed["error"] and failed["message_id"] is None and failed["text"] == "[File: report.pdf]"
     assert "sent to the chat" not in result.content
+    recorded.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -71,6 +71,26 @@ Administrators also get `purge_platform_storage`, a write that asks for approval
 
 It never deletes a file a video needs, a recording or shot a video's timeline names or marked **Keep its media**, nor a video's renders, posters and captions. `dry_run` is true by default and only counts the files and bytes per category: run it first, then again with `dry_run: false`. Each call handles at most `limit` items per category (5,000 by default); `more: true` says another call finds the rest. A real purge is written to the audit log.
 
+### Registered MCP clients
+
+Administrators also get `list_mcp_clients` (a read) and `remove_mcp_clients`, a write that asks for approval like any other. They cover the OAuth clients registered on the platform, of three kinds:
+
+- `self_registered`: an MCP client that registered itself (`MCP_DCR_ENABLED`, see [Configuration](../deployment/configuration.md));
+- `a2a_partner`: the credential of an A2A partner integration, removed with the integration;
+- `product_sign_in`: the client a connected product signs its users in with, removed when the product is unregistered.
+
+The list is filtered by a part of the name or of the client id and by creation date (`created_from`, `created_before`), 100 clients at most per page. Each client comes with its declared name and URLs (without credentials or query string), its creation date and its last authorization: when, and by whom. `last_authorization` is read from the audit log, so `null` means none in the last `audit_log_retention_days` days, not never. A secret is never shown. A client identified by a metadata document (`MCP_CIMD_ENABLED`) registers nothing and is not listed.
+
+`remove_mcp_clients` removes self-registered clients by their exact client ids, 1 to 100. `dry_run` is true by default and only shows what would be removed. One id that is unknown or of another kind refuses the whole list, and nothing is removed. Each removal is written to the audit log with the registration. A removed client can no longer refresh its access; an access token it already holds works until it expires, 60 minutes after it was issued at most. While self-registration is on, a client can register again.
+
+### Security options
+
+Administrators also get `get_security_options` (a read) and `tighten_security_option`, a write that asks for approval like any other. They cover `Settings > Access and security > Security options`.
+
+The read answers each option with its value, its source (`platform_mode`, `environment`, `database` or `default`), what locks it, its hardened value and the state of its control (`enforced`, `monitoring` or `off`), as the Security Audit reports it. With `keys` it answers those options alone, with their default, their bounds and what enforcing them changes for users.
+
+`tighten_security_option` only moves an option up: from off to monitoring or enforced, or from monitoring to enforced. Everything else is refused and stays on the settings page: loosening an option, resetting it, or changing it between two values that are both enforced (a minimum password length of 12 to 20, for example). An option set by an environment variable or by the platform mode is refused with what locks it. A change applies in every process within a few seconds and is written to the audit log.
+
 ## Reading the figures right
 
 The agent repeats the warnings that come with a figure. They are the same ones the dashboards show:

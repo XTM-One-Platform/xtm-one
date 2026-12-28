@@ -208,6 +208,29 @@ def test_a_merge_group_or_a_manual_run_given_a_base_measures_its_change_and_any_
         assert checkout["with"]["ref"] == "${{ inputs.base && inputs.ref || github.sha }}"
 
 
+@pytest.mark.parametrize("name", SUITES)
+def test_the_jobs_are_sized_by_the_repository_being_private_never_by_its_name(name):
+    steps = _workflow(name)["jobs"]["select"]["steps"]
+    step = next(step for step in steps if step.get("id") == "select")
+    assert step["env"]["PRIVATE"] == "${{ github.event.repository.private }}"
+    assert 'if [ "$PRIVATE" = true ]; then scope+=(--private-repository); fi' in step["run"]
+
+
+def test_a_unit_job_takes_the_workers_the_selection_gave_it():
+    jobs = _workflow("ci.yml")["jobs"]
+    run = next(step for step in jobs["backend"]["steps"] if step.get("name") == "Run unit tests")
+    assert run["env"]["PYTEST_WORKERS"] == "${{ needs.select.outputs.unit-workers }}"
+    assert jobs["select"]["outputs"]["unit-workers"] == "${{ steps.select.outputs.unit-workers }}"
+
+
+def test_the_required_e2e_check_names_the_projects_it_did_not_run():
+    jobs = _workflow("e2e.yml")["jobs"]
+    assert jobs["select"]["outputs"]["left-out"] == "${{ steps.select.outputs.left-out }}"
+    step = jobs["e2e"]["steps"][0]
+    assert step["env"]["LEFT_OUT"] == "${{ needs.select.outputs.left-out }}"
+    assert 'Not run, so not passed:** $LEFT_OUT" >> "$GITHUB_STEP_SUMMARY"' in step["run"]
+
+
 def test_the_selection_base_is_the_merge_groups_or_the_merge_base_of_a_manual_runs_base():
     action = yaml.safe_load(
         (REPO_ROOT / ".github" / "actions" / "selection-base" / "action.yml").read_text(encoding="utf-8")

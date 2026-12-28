@@ -175,6 +175,17 @@ UNIT_SECONDS_PER_SHARD = 1050.0
 #: time, about half an hour of them, and a shard's setup takes about a minute: five keep it under ten.
 MAX_SHARDS = {"unit": 8, "integration": 4, "chromium": 5, "frontend-unit": 3}
 
+#: The same runner label gives a public repository 4 CPUs and 16 GB, a private one 2 CPUs and 8 GB. Two unit
+#: workers outgrow 8 GB and GitHub shuts the machine down with no failed test: there a unit job has one
+#: worker, and the suite twice the shards (one of eight took 18.6 minutes on two workers there), so that
+#: each still ends inside its step's 25 minutes.
+PRIVATE_UNIT_WORKERS = "1"
+PRIVATE_UNIT_SHARDS = 16
+#: The E2E projects a private repository leaves out, and why. Their limits are the product's: never loosened.
+PRIVATE_E2E_LEFT_OUT = {
+    "video-studio": "it measures real-time playback, which a private repository's 2 CPU runner cannot keep up with"
+}
+
 
 def module_name(path: str) -> str | None:
     """``app/a/b.py`` -> ``app.a.b``, ``app/a/__init__.py`` -> ``app.a``; ``None`` outside ``GRAPH_ROOTS``."""
@@ -863,11 +874,14 @@ def _marks_whole_file(source: str) -> bool:
     )
 
 
-def plan_backend(selection: Selection, graph: Graph, weights: Path | None = None) -> dict[str, list[str]]:
+def plan_backend(
+    selection: Selection, graph: Graph, weights: Path | None = None, *, private: bool = False
+) -> dict[str, list[str]]:
     """The shards of the unit, integration and Chromium jobs.
 
     ``weights``: the directory of the tables this run deals by (``unit.json``,
     ``chromium.json``, ``scripts/shard_weights.py``); unset, the committed ones.
+    ``private``: the unit suite's shards follow a private repository's smaller runners.
     """
     from tests.marked_files import spells_marker
     from tests.sharding import CHROMIUM_DURATIONS_PATH, DURATIONS_PATH, UNTIMED_SECONDS, load_durations
@@ -878,7 +892,9 @@ def plan_backend(selection: Selection, graph: Graph, weights: Path | None = None
     # A file marked integration or chromium as a whole has no test the unit job runs.
     unit_files = [path for path in files if not _marks_whole_file(graph.sources[path])]
     seconds = sum(durations.get(path, UNTIMED_SECONDS) for path in unit_files)
-    unit = min(MAX_SHARDS["unit"], len(unit_files), math.ceil(seconds / UNIT_SECONDS_PER_SHARD)) if unit_files else 0
+    most = PRIVATE_UNIT_SHARDS if private else MAX_SHARDS["unit"]
+    per_shard = UNIT_SECONDS_PER_SHARD * MAX_SHARDS["unit"] / most
+    unit = min(most, len(unit_files), math.ceil(seconds / per_shard)) if unit_files else 0
     plan = {"unit": shard_list(unit)}
     for suite in ("integration", "chromium"):
         marked = [path for path in graph.test_files if spells_marker(graph.sources[path], suite)]
@@ -927,8 +943,13 @@ def run_ci(
     outdir: Path,
     weights: Path | None = None,
     graph: Graph | None = None,
+    *,
+    private: bool = False,
 ) -> dict[str, object]:
-    """The answer of ``ci.yml``'s ``select`` job: ``changed`` is ``None`` when every suite runs."""
+    """The answer of ``ci.yml``'s ``select`` job: ``changed`` is ``None`` when every suite runs.
+
+    ``private``: the jobs are sized for a private repository's runners.
+    """
     if graph is None:
         graph = Graph.read()
     if changed is None:
@@ -941,8 +962,10 @@ def run_ci(
         frontend = select_frontend_unit(changed)
         migrations = migrations_reason(changed, graph)
         build = frontend_build_reason(changed)
-    plan = plan_backend(selection, graph, weights)
-    frontend_shards = {"skip": 0, "related": 1, "full": MAX_SHARDS["frontend-unit"]}[frontend.mode]
+    plan = plan_backend(selection, graph, weights, private=private)
+    every_shard = MAX_SHARDS["frontend-unit"]
+    frontend_shards = {"skip": 0, "related": every_shard if private else 1, "full": every_shard}[frontend.mode]
+    workers = PRIVATE_UNIT_WORKERS if private else "logical"
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / "backend-tests.txt").write_text("".join(f"{p}\n" for p in selection.files), encoding="utf-8")
     (outdir / "frontend-related.txt").write_text("".join(f"{p}\n" for p in frontend.related), encoding="utf-8")
@@ -957,6 +980,7 @@ def run_ci(
     return {
         "backend-full": "true" if selection.full else "false",
         "unit-shards": plan["unit"],
+        "unit-workers": workers,
         "integration-shards": plan["integration"],
         "chromium-shards": plan["chromium"],
         "integration-full": "true" if selection.full or "integration" in selection.full_suites else "false",
@@ -974,6 +998,11 @@ def run_ci(
             ("Migrations", migrations or "skipped: the migration chain is main's"),
             ("Frontend build", build or "skipped: no frontend change"),
             ("Frontend unit", f"{frontend.mode}: {frontend.reason}"),
+            *(
+                [("Private repository", "2 CPU runners: one worker per backend unit job, more shards")]
+                if private
+                else []
+            ),
         ],
     }
 
@@ -984,17 +1013,33 @@ def _why(shards: list[str], full: str | None, selected: str) -> str:
     return f"{len(shards)} shard(s), all files: {full}" if full else f"{len(shards)} shard(s), {selected}"
 
 
-def run_e2e(changed: list[str] | None, full_because: str | None, matrix: list[dict[str, str]]) -> dict[str, object]:
-    """The answer of ``e2e.yml``'s ``select`` job: the matrix entries of the projects that run."""
+def run_e2e(
+    changed: list[str] | None, full_because: str | None, matrix: list[dict[str, str]], *, private: bool = False
+) -> dict[str, object]:
+    """The answer of ``e2e.yml``'s ``select`` job: the matrix entries of the projects that run.
+
+    ``left-out`` names the projects that would run but do not in a ``private`` repository, so the
+    required check says they were not run rather than count them as passed.
+    """
     if changed is None:
         projects: dict[str, str | None] = {entry["project"]: full_because or "every project runs" for entry in matrix}
     else:
         projects = e2e_projects(changed, Graph.read())
-    include = [entry for entry in matrix if projects.get(entry["project"])]
+    left_out = {p: why for p, why in PRIVATE_E2E_LEFT_OUT.items() if private and projects.get(p)}
+    include = [entry for entry in matrix if projects.get(entry["project"]) and entry["project"] not in left_out]
     return {
         "matrix": {"include": include},
         "run": "true" if include else "false",
-        "_rows": [(project, why or "skipped: the change does not reach it") for project, why in projects.items()],
+        "left-out": "; ".join(f"{project}: {why}" for project, why in left_out.items()),
+        "_rows": [
+            (
+                project,
+                f"NOT RUN: {left_out[project]}"
+                if project in left_out
+                else why or "skipped: the change does not reach it",
+            )
+            for project, why in projects.items()
+        ],
     }
 
 
@@ -1009,6 +1054,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--weights", type=Path, help="ci: the shard weights this run deals by (scripts/shard_weights.py)"
     )
+    parser.add_argument(
+        "--private-repository", action="store_true", help="size the jobs for a private repository's smaller runners"
+    )
     parser.add_argument("--github-output", type=Path, help="append the job outputs here ($GITHUB_OUTPUT)")
     parser.add_argument("--summary", type=Path, help="append a table here ($GITHUB_STEP_SUMMARY)")
     args = parser.parse_args(argv)
@@ -1016,9 +1064,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("give either --base or --full")
     changed = None if args.full else changed_files(args.base, args.head)
     if args.workflow == "ci":
-        outputs = run_ci(changed, args.full, args.outdir, args.weights)
+        outputs = run_ci(changed, args.full, args.outdir, args.weights, private=args.private_repository)
     else:
-        outputs = run_e2e(changed, args.full, json.loads(args.matrix or "[]"))
+        outputs = run_e2e(changed, args.full, json.loads(args.matrix or "[]"), private=args.private_repository)
     rows = outputs.pop("_rows")
     _write_outputs(args.github_output, outputs)
     title = f"Test selection: {args.full}" if args.full else f"Test selection: {len(changed or [])} changed file(s)"

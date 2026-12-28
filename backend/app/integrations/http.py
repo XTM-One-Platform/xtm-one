@@ -427,6 +427,19 @@ def _extract_required_scopes(body: Any) -> list[str]:
     return unique
 
 
+def accepted_json(resp: httpx.Response | None) -> dict[str, Any]:
+    """The JSON object an accepted write answered, ``{}`` when it cannot be read.
+
+    The provider accepted the write before its answer is read: an unreadable
+    answer loses the id of what was written, and is never the write's failure.
+    """
+    try:
+        body = resp.json() if resp is not None else None
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 def required_scopes(resp: httpx.Response) -> list[str]:
     """The scope names a 403 body says are missing (empty when it names none)."""
     try:

@@ -218,7 +218,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: 523_300 for the accepted-risk ledger of the ``ctem`` group (#6744: list, get, record and update; on 27 Dec 2026).
 #: Raised to 524_000 for the closing filters, the sort and the short form of ``list_ctem_cases`` (#6996: one short
 #: call instead of 31 full pages, opt-in on the agent, total 523,895 on 28 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 524_000
+#: Raised to 525_800 for ``list_mcp_clients``, ``remove_mcp_clients``, ``get_security_options`` and
+#: ``tighten_security_option`` (#7055: platform_insights +1,834, admin only, total 525,729 on 28 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 525_800
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

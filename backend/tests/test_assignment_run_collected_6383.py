@@ -22,7 +22,6 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.services import sub_agent
 from app.services.builtin_tools import build_sub_agent_tools
 from app.tools.agent_loop import _resolve_session_reference
 
@@ -107,14 +106,24 @@ class _Tasks:
             row
             for row in self.rows
             if row.id in values
-            and row.status in values
             and (not any(isinstance(v, uuid.UUID) and v != row.id for v in values) or row.user_id in values)
         ]
         return SimpleNamespace(scalar_one_or_none=lambda: found[0] if found else None)
 
 
 def _task(user: uuid.UUID, rules: list[dict[str, Any]]) -> SimpleNamespace:
-    return SimpleNamespace(id=uuid.uuid4(), user_id=user, status="completed", result=json.dumps({"rules": rules}))
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=user,
+        target_agent_id=uuid.uuid4(),
+        task_description="convert",
+        status="completed",
+        result=json.dumps({"rules": rules}),
+        error=None,
+        metadata_json={},
+        created_at=None,
+        completed_at=None,
+    )
 
 
 async def test_a_run_collects_its_tasks_and_an_earlier_runs_and_never_another_users() -> None:
@@ -139,16 +148,7 @@ async def test_a_run_collects_its_tasks_and_an_earlier_runs_and_never_another_us
         _defs, foreign_exec = _build(str(me), foreign_store)
         out = await foreign_exec._handlers["collect_task_results"](str(foreign.id))
     assert "$collected" not in foreign_store
-    assert "No items" in out
-
-
-async def test_get_task_result_by_id_reads_only_the_named_users_task() -> None:
-    me, other = uuid.uuid4(), uuid.uuid4()
-    mine = _task(me, [{"name": "r1"}])
-    with patch("app.core.database.async_session", _Tasks([mine])):
-        assert await sub_agent.get_task_result_by_id(str(mine.id), user_id=str(me)) == mine.result
-        assert await sub_agent.get_task_result_by_id(str(mine.id), user_id=str(other)) is None
-        assert await sub_agent.get_task_result_by_id(str(mine.id), user_id="not-a-uuid") is None
+    assert "No items" in out and f"{foreign.id}: not found" in out
 
 
 class _Redis:
