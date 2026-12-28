@@ -709,6 +709,18 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         ),
     ),
     SecurityControl(
+        id="access.flow_targets_owner_reach_strict",
+        title="Flows run only the agents and assignments their owner can see",
+        setting="flow_targets_owner_reach_strict",
+        hardened="true",
+        enforced=_is_true("flow_targets_owner_reach_strict"),
+        impact=(
+            "An agent step or a Trigger assignment step whose agent or assignment the flow's owner "
+            "cannot see fails when the flow runs, also in a flow that ran before. An administrator's "
+            "flow and a company-managed flow are not affected."
+        ),
+    ),
+    SecurityControl(
         id="access.presentation_public_links",
         title="Presentations open only to signed-in people",
         setting="presentation_public_links_enabled",
@@ -1278,20 +1290,6 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
             "Streamable HTTP and SSE servers are not affected."
         ),
         evidence="Each refused start is logged at WARNING with the server's name and id.",
-    ),
-    SecurityControl(
-        id="tools.stdio_mcp_servers_admin_only",
-        title="Only administrators add stdio MCP servers",
-        setting="stdio_mcp_servers_admin_only",
-        hardened="true",
-        enforced=_is_true("stdio_mcp_servers_admin_only"),
-        # With every stdio server refused there is nothing left to keep to administrators.
-        applies=_is_false("disable_stdio_mcp_servers"),
-        impact=(
-            "Someone who is not an administrator can no longer add or import a stdio MCP server, or change the "
-            "transport, command, arguments or environment of one. The saved servers keep running."
-        ),
-        evidence="The audit names the stdio servers owned by people who are not administrators.",
     ),
     SecurityControl(
         id="tools.svg_strict_rendering",

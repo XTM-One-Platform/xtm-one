@@ -311,6 +311,7 @@ EXPECTED_CATEGORY_BY_CHECK: dict[str, str] = {
     "_check_ownerless_evaluations": "access",
     "_check_global_mcp_key_reach": "access",
     "_check_trigger_integration_delivery": "access",
+    "_check_flow_target_reach": "access",
     "_check_kb_sync_source_integrations": "access",
     "_check_shared_personal_credentials": "access",
     # encryption
@@ -356,7 +357,6 @@ EXPECTED_CATEGORY_BY_CHECK: dict[str, str] = {
     # tools
     "_check_runners": "tools",
     "_check_custom_tool_sandbox": "tools",
-    "_check_stdio_mcp_servers": "tools",
     "_check_sandbox_features": "tools",
     "_node_permission_finding": "tools",
     "_check_tool_call_budget": "tools",
@@ -523,10 +523,7 @@ def test_the_live_view_reads_a_security_option_through_security_option(monkeypat
 
 def test_a_default_install_reports_every_config_control_and_no_sso_control():
     statuses = _statuses()
-    # No stdio MCP server may run by default: who may add one is not asked.
-    unasked = "tools.stdio_mcp_servers_admin_only"
-    assert {c.id for c in SECURITY_CONTROLS if c.stored_in == "config"} - {unasked} <= set(statuses)
-    assert unasked not in statuses
+    assert {c.id for c in SECURITY_CONTROLS if c.stored_in == "config"} <= set(statuses)
     # No SSO configured: the SSO controls do not apply.
     for control_id in (
         "authentication.sso_auto_admin",
