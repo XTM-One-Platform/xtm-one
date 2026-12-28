@@ -9,6 +9,8 @@ candidate paths by index. Before the collect, a long argument on a field of a
 completed task is refused.
 """
 
+import pytest
+
 from app.services.builtin_tools.handover import _collected_summary, long_text_fields
 from app.tools.agent_loop import (
     UNCOLLECTED_FIELDS_KEY,
@@ -66,6 +68,57 @@ def test_own_text_on_a_field_sharing_a_name_passes() -> None:
     summary = "Threat hunt package: detection rules converted from the intrusion set's indicators."
     args = {"container_type": "Grouping", "name": "Hunt package", "description": summary, "context": "hunt"}
     assert collected_literal_check(args, _SESSION) == ({}, None)
+
+
+_LONG_NAME = "Suspicious PowerShell download cradle spawned by an Office process"
+_HUNT_SESSION = {
+    "$collected": {
+        "rules": [
+            {
+                "name": _LONG_NAME,
+                "description": _DESCRIPTION,
+                "pattern": _PATTERN,
+                "source_indicator_ids": ["indicator--a"],
+                "indicates_ids": ["malware--a"],
+            }
+        ]
+    }
+}
+_MEMBERS = [["indicator--a"], ["malware--a"], ["report--z", "indicator--a", "malware--a"]]
+
+
+@pytest.mark.parametrize("members", _MEMBERS)
+def test_own_container_text_passes_whatever_its_members(members: list[str]) -> None:
+    """#7205: a member list says what the container holds, not which item is written."""
+    args = {
+        "container_type": "Grouping",
+        "name": "Q4 hunt package for the finance perimeter, second iteration",
+        "description": "Threat hunt package: what was converted, what was left out, and where to deploy it first.",
+        "object_ids": members,
+    }
+    assert collected_literal_check(args, _HUNT_SESSION) == ({}, None)
+
+
+@pytest.mark.parametrize("members", [None, *_MEMBERS])
+def test_near_copy_in_a_container_is_refused_with_or_without_members(members: list[str] | None) -> None:
+    args: dict[str, object] = {
+        "name": "Hunt package",
+        "description": _DESCRIPTION.replace("stage its loader", "load its stager"),
+    }
+    if members is not None:
+        args["object_ids"] = members
+    _bound, error = collected_literal_check(args, _HUNT_SESSION)
+    assert error is not None
+    assert "What matched: the text resembles $collected.rules[0].description." in error
+
+
+def test_typed_description_of_a_named_item_is_refused_and_says_what_matched() -> None:
+    """``update_opencti_field`` on an item's id, with a text of the agent's own."""
+    own = "Threat hunt package: what was converted, what was left out, and where to deploy it first."
+    args = {"entity_id": "indicator--a", "key": "description", "value": own}
+    _bound, error = collected_literal_check(args, _HUNT_SESSION)
+    assert error is not None
+    assert "What matched: argument 'entity_id' ('indicator--a') names the collected item $collected.rules[0]." in error
 
 
 def test_stored_text_of_the_target_is_refused() -> None:
