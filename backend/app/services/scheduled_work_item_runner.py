@@ -85,6 +85,7 @@ from typing import Any
 
 from sqlalchemy import select, update
 
+from app.a2a.partner_scope import exposure_revoked, reopened_partner_scope
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.assignment import AssignmentRun
@@ -991,6 +992,12 @@ async def _run_time_refusal(db, item: WorkItem) -> _Refusal | None:
         swi.validate_action(swi.action_of(item.payload))
     except swi.ScheduledWorkItemError as exc:
         return _Refusal(swi.OUTCOME_VALIDATION, f"Its action is invalid: {exc} Nothing was run.")
+    if await exposure_revoked(db, item.payload):
+        # The revocation wins, as it does over the partner's own task.
+        return _Refusal(
+            swi.OUTCOME_PERMISSION,
+            "The exposure the partner scheduled it through was revoked, so it was not run.",
+        )
     agent = (
         (await db.execute(select(Agent).where(Agent.id == item.owner_agent_id))).scalar_one_or_none()
         if item.owner_agent_id
@@ -1525,6 +1532,8 @@ async def execute_scheduled_run(
         turn_receipt = turn_receipt_token(run_uuid, attempt, run.trigger_context)
         trace_meta = assignment_run_resume.resumed_trace_meta(run.id, run.trigger_context) if replay else None
         agent_id, user_id, item_id = item.owner_agent_id, str(item.user_id), item.id
+        # Scheduled in an A2A partner's task, it runs in that task's scope.
+        partner_scope = reopened_partner_scope(item.payload)
         source_conversation = await _source_conversation(db, item)
         await db.commit()
 
@@ -1532,23 +1541,24 @@ async def execute_scheduled_run(
     await swi.publish_update(item)
     await _credit_cut_turn(cut_receipt, "scheduled run cut by a restart, resumed")
     try:
-        if action.get("mode") == "exact":
-            executed = await _execute_exact(agent_id, user_id, action, str(run_uuid))
-        else:
-            executed = await _execute_instruction(
-                agent_id,
-                user_id,
-                action,
-                str(run_uuid),
-                attempt=attempt,
-                cancel_event=cancel_event,
-                deadline_at=deadline_at,
-                receipt=turn_receipt,
-                replay=replay,
-                place=place,
-                trace_meta=trace_meta,
-                source_conversation=source_conversation,
-            )
+        with partner_scope:
+            if action.get("mode") == "exact":
+                executed = await _execute_exact(agent_id, user_id, action, str(run_uuid))
+            else:
+                executed = await _execute_instruction(
+                    agent_id,
+                    user_id,
+                    action,
+                    str(run_uuid),
+                    attempt=attempt,
+                    cancel_event=cancel_event,
+                    deadline_at=deadline_at,
+                    receipt=turn_receipt,
+                    replay=replay,
+                    place=place,
+                    trace_meta=trace_meta,
+                    source_conversation=source_conversation,
+                )
     except Exception as exc:
         logger.error(
             "Scheduled work item %s failed while running: %s",

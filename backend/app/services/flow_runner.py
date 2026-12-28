@@ -6436,8 +6436,10 @@ async def create_flow_run(
 
     A run created inside ``pinned_models`` (an evaluation's flow run, a flow
     one of its nodes or agents calls) carries the pin, which its bursts
-    reopen (``orchestration_adapters.flow``).
+    reopen (``orchestration_adapters.flow``). So does one created while
+    answering an A2A partner's task, with that task's scope (``a2a.partner_scope``).
     """
+    from app.a2a.partner_scope import partner_scoped_payload
     from app.core.config import settings
     from app.llm.provider_access import with_models_pin
     from app.services import orchestration_engine as engine
@@ -6469,11 +6471,14 @@ async def create_flow_run(
     await engine.create_execution(
         db,
         adapter="flow",
-        payload={
-            "run_id": str(run.id),
-            "flow_id": str(flow.id),
-            "deadline_at": deadline.isoformat(),
-        },
+        payload=partner_scoped_payload(
+            {
+                "run_id": str(run.id),
+                "flow_id": str(flow.id),
+                "deadline_at": deadline.isoformat(),
+            }
+        )
+        or {},
         run_at=run_at,
         deadline_at=deadline,
         dedup_key=f"flow_run:{run.id}",
