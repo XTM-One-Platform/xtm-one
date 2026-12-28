@@ -1533,7 +1533,8 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         enforced=_is_false("mcp_outbound_dcr_enabled"),
         impact=(
             "The platform no longer registers itself with a remote MCP server's authorization "
-            "server: connecting an OAuth MCP server needs a client ID provisioned by hand."
+            "server, nor presents its client metadata document by itself: connecting an OAuth MCP "
+            "server needs a client ID provisioned by hand."
         ),
     ),
     SecurityControl(

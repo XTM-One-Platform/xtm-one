@@ -117,6 +117,7 @@ One row per router `app/main.py` registers (`File` is relative to `backend/app/a
 | `/api/auth/oidc/*`       | `auth_sso.py`          | OIDC login, callback                           | Public               |
 | `/api/auth/saml/*`       | `auth_sso.py`          | SAML login, ACS, SP metadata (with group mapping) | Public            |
 | `/api/oauth/callback`    | `oauth_callbacks.py`   | OAuth redirect callback (unified)              | Public (browser redirect) |
+| `/api/oauth/client-metadata.json` | `oauth_callbacks.py` | `GET`: the platform's own OAuth Client ID Metadata Document (name, redirect URI); `404` when `BASE_URL` is not HTTPS | Public (read by remote MCP servers) |
 | `/api/health`            | `app/main.py`          | Health check endpoint                          | Public               |
 
 ## Agent API Detail

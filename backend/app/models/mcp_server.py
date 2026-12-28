@@ -27,9 +27,10 @@ class MCPServer(Base):
       * **oauth** – the standard OAuth 2.0 authorization-code flow.  The
         resulting access token is automatically injected as a Bearer header at
         runtime.  Client credentials are optional: with no ``client_id_enc``
-        the platform discovers the authorization server and registers itself
-        dynamically (RFC 7591) on the first authorization, so a server can be
-        connected from its URL alone.
+        the platform discovers the authorization server and, on the first
+        authorization, presents its own client metadata document or registers
+        itself dynamically (RFC 7591), so a server can be connected from its
+        URL alone.
     """
 
     __tablename__ = "mcp_servers"

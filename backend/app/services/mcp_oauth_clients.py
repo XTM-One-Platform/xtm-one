@@ -454,6 +454,23 @@ async def _fetch(client_id: str) -> tuple[object, str | None]:
         raise ClientMetadataError("the document is not JSON") from exc
 
 
+async def document_is_served(client_id: str) -> bool:
+    """Whether *client_id* answers a document this server would accept.
+
+    The fetch and the rules of :func:`resolve_client_metadata`, without its
+    cache and its budgets: for a document of this platform's own, read back
+    before it is presented to another server (``mcp_oauth_discovery``), never
+    for a URL a caller chose.
+    """
+    try:
+        document, _cache_control = await _fetch(client_id)
+        validate_metadata_document(client_id, document)
+    except ClientMetadataError as exc:
+        logger.info("The client metadata document at %r is not usable: %s", client_id, exc.reason)
+        return False
+    return True
+
+
 async def cached_refusal(client_id: str) -> bool:
     """Whether the cache holds a refusal of *client_id*'s document (no fetch).
 
