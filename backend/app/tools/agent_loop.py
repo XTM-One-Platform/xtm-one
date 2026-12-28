@@ -7271,15 +7271,11 @@ def _is_curation_stub(content: str) -> bool:
 #: loop removes one (#7074): agents took "I cannot see it any more" for "I never
 #: read it" and withdrew correct values from permanent records. It never says
 #: that what was written is right, only that its absence proves nothing.
-_REMOVED_IS_NOT_UNREAD = (
-    "That content was returned: not seeing it now is no evidence that a value is wrong or was never read."
-)
+#: Short on purpose: every later request carries it once per cleared result.
+_REMOVED_IS_NOT_UNREAD = "Not seeing a result now is no evidence a value is wrong or was never read."
 #: The same with the way to settle a doubt, for every removal that leaves a read
 #: to make. A stub that must not invite a call carries the first sentence alone.
-_REMOVED_RESULT_RULE = (
-    _REMOVED_IS_NOT_UNREAD + " Before withdrawing or correcting what you wrote, "
-    "make a new read; correct it only if that read differs."
-)
+_REMOVED_RESULT_RULE = _REMOVED_IS_NOT_UNREAD + " Withdraw or correct it only if a new read differs."
 
 #: The stale-clearing stub of a TEXT result - the one curation stub that tells
 #: the model the data is gone AND that it may re-call the tool

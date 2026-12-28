@@ -78,8 +78,8 @@ def test_both_stubs_of_a_read_carry_the_rule_and_still_match(cached: bool) -> No
 
 def test_the_rule_never_says_that_what_was_written_is_right() -> None:
     rule = al._REMOVED_RESULT_RULE
-    assert "no evidence that a value is wrong or was never read" in rule
-    assert "correct it only if that read differs" in rule
+    assert "no evidence a value is wrong or was never read" in rule
+    assert "Withdraw or correct it only if a new read differs." in rule
     assert "stands" not in rule
 
 
