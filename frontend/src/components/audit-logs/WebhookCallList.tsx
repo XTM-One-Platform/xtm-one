@@ -5,11 +5,12 @@
  * sender was verified, and what the call started. Server mode, on the URL keys of the audit
  * tables. A row is one call, or an hour of verified calls that started nothing (its count).
  */
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { CallCount } from "@/components/audit-logs/CallCount";
 import { Badge } from "@/components/ui/badge";
+import { CopyIconButton } from "@/components/ui/copy-icon-button";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -17,9 +18,12 @@ import { filterPillClass } from "@/components/ui/filter-pill";
 import { InfoTip } from "@/components/ui/info-tip";
 import { TimeRangeGroup } from "@/components/ui/time-range-pill";
 import { useToolbarCompact } from "@/components/ui/toolbar-compact-context";
+import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useWebhookCalls } from "@/hooks/api/useMiscApi";
+import { useAuth } from "@/hooks/useAuth";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useIsXtmOne } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
 import {
   AUDIT_LOG_DEFAULT_PAGE_SIZE,
@@ -29,6 +33,7 @@ import {
   WEBHOOK_CALL_KEYS,
   writeAuditLogTable,
 } from "@/lib/audit-log-table-state";
+import { ctemMayView } from "@/lib/ctem-access";
 import { type DataTableState, storedPageSize } from "@/lib/data-table-state";
 import { hasDateRange, writeDateRange } from "@/lib/date-range";
 import { exactCount } from "@/lib/number-format";
@@ -36,14 +41,21 @@ import { formatBytes } from "@/lib/utils";
 import {
   WEBHOOK_OUTCOME_LABELS,
   WEBHOOK_PROOF_LABELS,
+  WEBHOOK_REACHED_COLUMNS,
+  WEBHOOK_REACHED_LABELS,
   WEBHOOK_REASON_LABELS,
   WEBHOOK_VERDICT_LABELS,
   WEBHOOK_VERDICT_VARIANTS,
   type WebhookCall,
+  type WebhookCallRun,
   type WebhookCallsResponse,
+  type WebhookReachedKind,
+  type WebhookReachedObject,
   webhookCallDates,
   webhookCallTarget,
   webhookLabel,
+  webhookObjectHref,
+  webhookObjectLabel,
   webhookRunHref,
   webhookSenderLabel,
   webhookTargetLabel,
@@ -51,7 +63,75 @@ import {
 
 const STORAGE_KEY = "admin-webhook-calls";
 /** Column widths under `layout="fixed"`: the target takes what is left. */
-const WIDTHS = { time: 144, address: 136, verdict: 168, outcome: 144, provider: 120, event: 160, count: 96, agent: 200 } as const;
+const WIDTHS = {
+  time: 144,
+  address: 136,
+  verdict: 168,
+  outcome: 144,
+  provider: 112,
+  integration: 152,
+  account: 144,
+  agent: 144,
+  assignment: 160,
+  event: 160,
+  url: 280,
+  count: 80,
+  user_agent: 200,
+} as const;
+
+type ReachedColumn = keyof typeof WEBHOOK_REACHED_COLUMNS;
+const REACHED_KIND_ORDER = Object.keys(WEBHOOK_REACHED_LABELS);
+
+/** The objects of *kinds* a call reached, in the order the page names them; `null` when it was not recorded. */
+function reachedOf(call: WebhookCall, kinds: readonly WebhookReachedKind[]): WebhookReachedObject[] | null {
+  if (!call.reached) return null;
+  return call.reached.objects
+    .filter((object) => kinds.includes(object.kind))
+    .sort((a, b) => REACHED_KIND_ORDER.indexOf(a.kind) - REACHED_KIND_ORDER.indexOf(b.kind));
+}
+
+/** The cell of what a call reached: the first name, and how many more with their names on hover. */
+function ReachedCell({ objects }: { objects: WebhookReachedObject[] | null }) {
+  const { t_i18n } = useFormatter();
+  if (!objects) return <TruncatedText text={t_i18n("Not recorded")} className="text-default-secondary" />;
+  if (objects.length === 0) return <span className="text-default-secondary">-</span>;
+  const [first, ...others] = objects.map((object) => webhookObjectLabel(object, t_i18n));
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <TruncatedText text={first} />
+      {others.length > 0 && (
+        <Tip content={others.join(", ")}>
+          <span className="shrink-0 text-default-secondary">+{others.length}</span>
+        </Tip>
+      )}
+    </span>
+  );
+}
+
+/** The name of an object a call reached, a link when an administrator has a page to open it on. */
+function ReachedName({ object }: { object: WebhookReachedObject }) {
+  const { t_i18n } = useFormatter();
+  const { user, isAdmin } = useAuth();
+  const ctem = useIsXtmOne() && ctemMayView(user, isAdmin);
+  const href = webhookObjectHref(object, ctem);
+  const label = webhookObjectLabel(object, t_i18n);
+  if (!href) return <span data-testid="webhook-call-object">{label}</span>;
+  return (
+    <Link to={href} className="text-accent hover:underline" data-testid="webhook-call-object">
+      {label}
+    </Link>
+  );
+}
+
+const REACHED_COLUMNS = Object.keys(WEBHOOK_REACHED_COLUMNS) as ReachedColumn[];
+/** @i18n-keys */
+const REACHED_COLUMN_LABELS = {
+  integration: "Integration",
+  account: "Agent account",
+  agent: "Agent",
+  assignment: "Assignment or flow",
+} as const satisfies Record<ReachedColumn, string>;
+const REACHED_BESIDE_INTEGRATION = (REACHED_KIND_ORDER as WebhookReachedKind[]).filter((kind) => kind !== "integration");
 
 /** What the figures leave out, on the toolbar: nothing when they hold everything. */
 export function WebhookCallGaps({ data, crowded = false }: { data: WebhookCallsResponse | undefined; crowded?: boolean }) {
@@ -102,10 +182,60 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-/** One call in full: who sent it, why it was accepted or refused, and the runs it started. */
+/** What a call reached besides its integration, each with what became of the call there and the runs it started. */
+function ReachedList({ call }: { call: WebhookCall }) {
+  const { t_i18n, locale } = useFormatter();
+  const objects = reachedOf(call, REACHED_BESIDE_INTEGRATION);
+  if (!objects) return <>{t_i18n("Not recorded")}</>;
+  if (objects.length === 0) return <>{t_i18n("No agent, assignment or flow")}</>;
+  return (
+    <ul className="space-y-2">
+      {objects.map((object) => (
+        <li key={`${object.kind}:${object.id}`} data-testid="webhook-call-reached">
+          <span className="text-default-secondary">{webhookLabel(WEBHOOK_REACHED_LABELS, object.kind, t_i18n)}</span>{" "}
+          <ReachedName object={object} />
+          <span className="block content-compact text-default-secondary">
+            {webhookLabel(WEBHOOK_OUTCOME_LABELS, object.outcome, t_i18n)}
+            {!call.id && ` (${t_i18n("{count, plural, one {# call} other {# calls}}", { count: object.calls })})`}
+            {runsOf(call, object).map((run) => (
+              <Fragment key={run.id}>
+                {" · "}
+                <Link to={webhookRunHref(run)} className="text-accent hover:underline" data-testid="webhook-call-run">
+                  {t_i18n("Open the run")}
+                </Link>
+              </Fragment>
+            ))}
+          </span>
+          {object.reason_code && object.reason_code !== call.reason_code && (
+            <span className="block content-compact text-default-secondary">
+              {webhookLabel(WEBHOOK_REASON_LABELS, object.reason_code, t_i18n)}
+            </span>
+          )}
+        </li>
+      ))}
+      {call.reached?.cut && (
+        <li className="content-compact text-default-secondary">
+          {t_i18n("More were reached: {count} are kept for each call.", { count: exactCount(locale, call.reached.objects.length) })}
+        </li>
+      )}
+    </ul>
+  );
+}
+
+/** The runs *object* started that still exist; those of an agent are shown on its assignments. */
+function runsOf(call: WebhookCall, object: WebhookReachedObject): WebhookCallRun[] {
+  if (object.kind !== "assignment" && object.kind !== "flow") return [];
+  return call.run_links.filter((run) => object.runs.includes(run.id));
+}
+
+/** One call in full: who sent it, to which URL, why it was accepted or refused, and what it reached. */
 function WebhookCallDialog({ call, onClose }: { call: WebhookCall | null; onClose: () => void }) {
   const { t_i18n, locale } = useFormatter();
   const deleted = call ? call.runs.length - call.run_links.length : 0;
+  const integrations = call && reachedOf(call, WEBHOOK_REACHED_COLUMNS.integration);
+  // Shown on the object that started them; the others here: a call recorded before, or one whose list is cut.
+  const told = new Set(call?.reached?.objects.flatMap((object) => runsOf(call, object).map((run) => run.id)));
+  const otherRuns = call?.run_links.filter((run) => !told.has(run.id)) ?? [];
   return (
     <Dialog open={!!call} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto" onOpenAutoFocus={(e) => e.preventDefault()}>
@@ -131,7 +261,38 @@ function WebhookCallDialog({ call, onClose }: { call: WebhookCall | null; onClos
             </Fact>
             <Fact label={t_i18n("Outcome")}>{webhookLabel(WEBHOOK_OUTCOME_LABELS, call.outcome, t_i18n)}</Fact>
             <Fact label={t_i18n("Sent to")}>{webhookCallTarget(call, t_i18n)}</Fact>
+            {!call.others && call.id && (
+              <div className="col-span-2">
+                <Fact label={t_i18n("Webhook URL")}>
+                  {call.url ? (
+                    <span className="flex items-start gap-2">
+                      <span className="min-w-0 break-all" data-testid="webhook-call-url">{`${call.method} ${call.url}`}</span>
+                      <CopyIconButton value={call.url} label={t_i18n("Copy the webhook URL")} className="shrink-0" />
+                    </span>
+                  ) : (
+                    t_i18n("Not recorded")
+                  )}
+                </Fact>
+              </div>
+            )}
             {call.provider_name && <Fact label={t_i18n("Provider")}>{call.provider_name}</Fact>}
+            {!call.others && (
+              <Fact label={t_i18n("Integration")}>
+                {!integrations ? (
+                  t_i18n("Not recorded")
+                ) : integrations.length === 0 ? (
+                  t_i18n("None")
+                ) : (
+                  <ul className="space-y-1">
+                    {integrations.map((object) => (
+                      <li key={object.id}>
+                        <ReachedName object={object} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Fact>
+            )}
             {call.event && <Fact label={t_i18n("Event")}>{call.event}</Fact>}
             {call.id ? (
               call.size !== null && <Fact label={t_i18n("Size")}>{formatBytes(call.size)}</Fact>
@@ -151,11 +312,18 @@ function WebhookCallDialog({ call, onClose }: { call: WebhookCall | null; onClos
                 <Fact label={t_i18n("User agent")}>{call.user_agent}</Fact>
               </div>
             )}
-            {call.runs.length > 0 && (
+            {!call.others && (
+              <div className="col-span-2">
+                <Fact label={t_i18n("Reached")}>
+                  <ReachedList call={call} />
+                </Fact>
+              </div>
+            )}
+            {(otherRuns.length > 0 || deleted > 0) && (
               <div className="col-span-2">
                 <Fact label={t_i18n("Runs started")}>
                   <ul className="space-y-1">
-                    {call.run_links.map((run) => (
+                    {otherRuns.map((run) => (
                       <li key={run.id}>
                         <Link to={webhookRunHref(run)} className="text-accent hover:underline" data-testid="webhook-call-run">
                           {run.name ?? t_i18n("Run")}
@@ -203,6 +371,7 @@ export function WebhookCallList() {
     provider: picked("provider"),
     target: picked("target"),
     address: picked("address"),
+    reached: REACHED_COLUMNS.flatMap((column) => table.filters[column] ?? []).join(",") || undefined,
     run_id: run,
     sort: table.sort?.key,
     direction: table.sort?.direction,
@@ -231,6 +400,13 @@ export function WebhookCallList() {
       label: "Provider",
       options: (everything?.providers ?? []).map(({ provider, name }) => ({ value: provider, label: name })),
     },
+    ...REACHED_COLUMNS.map((column) => ({
+      key: column,
+      label: REACHED_COLUMN_LABELS[column],
+      options: (everything?.reached ?? [])
+        .filter(({ kind }) => (WEBHOOK_REACHED_COLUMNS[column] as readonly WebhookReachedKind[]).includes(kind))
+        .map((object) => ({ value: `${object.kind}:${object.id}`, label: webhookObjectLabel(object, t_i18n) })),
+    })),
     {
       key: "target",
       label: "Sent to",
@@ -245,6 +421,18 @@ export function WebhookCallList() {
       })),
     },
   ];
+
+  const reachedColumn = (
+    column: ReachedColumn,
+    hideBelow: DataTableColumn<WebhookCall>["hideBelow"],
+  ): DataTableColumn<WebhookCall> => ({
+    key: column,
+    header: REACHED_COLUMN_LABELS[column],
+    width: WIDTHS[column],
+    hideable: true,
+    hideBelow,
+    cell: (call) => <ReachedCell objects={reachedOf(call, WEBHOOK_REACHED_COLUMNS[column])} />,
+  });
 
   const columns: DataTableColumn<WebhookCall>[] = [
     {
@@ -265,6 +453,8 @@ export function WebhookCallList() {
       header: "Sender",
       width: WIDTHS.address,
       hideable: true,
+      // In the dialog and on the senders tab: what the call reached takes its place first.
+      hideBelow: "9xl",
       sortValue: (call) => call.address,
       cell: (call) => <TruncatedText text={webhookSenderLabel(call, t_i18n)} />,
     },
@@ -293,10 +483,22 @@ export function WebhookCallList() {
       header: "Provider",
       width: WIDTHS.provider,
       hideable: true,
-      // The target keeps a readable width at a 1080 px window.
-      hideBelow: "4xl",
+      // The target keeps a readable width at every window.
+      hideBelow: "8xl",
       sortValue: (call) => call.provider,
       cell: (call) => <TruncatedText text={call.provider_name || "-"} />,
+    },
+    reachedColumn("integration", "6xl"),
+    reachedColumn("account", "8xl"),
+    reachedColumn("agent", "6xl"),
+    reachedColumn("assignment", "3xl"),
+    {
+      key: "url",
+      header: "Webhook URL",
+      width: WIDTHS.url,
+      hideable: true,
+      defaultHidden: true,
+      cell: (call) => <TruncatedText text={call.url || "-"} />,
     },
     {
       key: "event",
@@ -315,9 +517,9 @@ export function WebhookCallList() {
       cell: (call) => <CallCount value={call.count} />,
     },
     {
-      key: "agent",
+      key: "user_agent",
       header: "User agent",
-      width: WIDTHS.agent,
+      width: WIDTHS.user_agent,
       hideable: true,
       defaultHidden: true,
       cell: (call) => <TruncatedText text={call.user_agent || "-"} />,

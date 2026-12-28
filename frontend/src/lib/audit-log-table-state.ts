@@ -25,7 +25,18 @@ const AUDIT_LOG_KEYS: AuditTableKeys = {
 /** `GET /audit-logs/webhook-calls`; `address` and `run` come from a link, not from a pill of the table. */
 export const WEBHOOK_CALL_KEYS: AuditTableKeys = {
   sort: ["time", "address", "verdict", "outcome", "provider"],
-  filters: { verdict: "verdict", outcome: "outcome", provider: "provider", target: "target", address: "address", run: "run" },
+  filters: {
+    verdict: "verdict",
+    outcome: "outcome",
+    provider: "provider",
+    integration: "integration",
+    account: "account",
+    agent: "agent",
+    assignment: "assignment",
+    target: "target",
+    address: "address",
+    run: "run",
+  },
 };
 export const AUDIT_LOG_DEFAULT_SORT = { key: "time", direction: "desc" } as const;
 export const AUDIT_LOG_DEFAULT_PAGE_SIZE = 25;

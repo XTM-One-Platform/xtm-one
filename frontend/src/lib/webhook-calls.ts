@@ -2,6 +2,7 @@
 
 /** The recorded inbound webhook calls (`GET /audit-logs/webhook-calls`): their shape and the words of the page. */
 
+import { adminObjectRoute } from "./admin-object-routes.ts";
 import { MAX_AUDIT_LOG_RETENTION_DAYS } from "./audit-log-retention.ts";
 import { type DateRange, resolveDateRange } from "./date-range.ts";
 
@@ -10,6 +11,39 @@ export interface WebhookCallRun {
   kind: "assignment" | "flow";
   name: string | null;
   flow_id: string | null;
+}
+
+/** What a call can reach, in the order the page names it. @i18n-keys */
+export const WEBHOOK_REACHED_LABELS = {
+  integration: "Integration",
+  agent_account: "Agent account",
+  channel_bot: "Channel bot",
+  agent: "Agent",
+  assignment: "Assignment",
+  flow: "Flow",
+  signal_source: "Signal source",
+  ctem_source: "Signal source",
+  conversation: "Conversation",
+} as const;
+
+export type WebhookReachedKind = keyof typeof WEBHOOK_REACHED_LABELS;
+
+export interface WebhookCallObject {
+  kind: WebhookReachedKind;
+  id: string;
+  /** Its name now, or the one it had at the time of the call once `deleted`. */
+  name: string;
+  /** What the page of a signal source is opened by. */
+  source_key: string | null;
+  deleted: boolean;
+}
+
+export interface WebhookReachedObject extends WebhookCallObject {
+  outcome: string;
+  reason_code: string;
+  runs: string[];
+  /** How many of the calls counted in the row reached it. */
+  calls: number;
 }
 
 /** One call, or an hour of verified calls that are only counted (`id` null, `count` of them). */
@@ -36,6 +70,12 @@ export interface WebhookCall {
   outcome: string;
   runs: string[];
   run_links: WebhookCallRun[];
+  /** Empty on a counted row, and on a call recorded before they were kept. */
+  method: string;
+  /** The address called, its secrets masked. */
+  url: string;
+  /** `null` when it was not recorded. */
+  reached: { objects: WebhookReachedObject[]; cut: boolean } | null;
   count: number;
   window_seconds: number | null;
 }
@@ -63,6 +103,7 @@ export interface WebhookCallsResponse {
   outcomes: Record<string, number>;
   providers: { provider: string; name: string; count: number }[];
   targets: { target: string; name: string | null; count: number }[];
+  reached: (WebhookCallObject & { count: number })[];
   senders: WebhookSender[];
   senders_total: number;
   left_out: number;
@@ -162,6 +203,35 @@ export function webhookSenderLabel(sender: { address: string | null; others: boo
 /** Where a run opens. */
 export function webhookRunHref(run: WebhookCallRun): string {
   return run.kind === "flow" ? `/flows/library/${run.flow_id}?run=${run.id}` : `/operations/executions/${run.id}`;
+}
+
+/** The columns and filters of the list that name what a call reached, and the kinds each one holds. */
+export const WEBHOOK_REACHED_COLUMNS = {
+  integration: ["integration"],
+  account: ["agent_account", "channel_bot"],
+  agent: ["agent"],
+  assignment: ["assignment", "flow"],
+} as const satisfies Record<string, readonly WebhookReachedKind[]>;
+
+/** The name of an object a call reached, saying when it is deleted. */
+export function webhookObjectLabel(object: WebhookCallObject, t_i18n: Translate): string {
+  return object.deleted ? `${object.name} ${t_i18n("(deleted)")}` : object.name;
+}
+
+/** Where an object a call reached opens for an administrator (the rule of the Objects page); `null` opens nothing. */
+export function webhookObjectHref(object: WebhookCallObject, ctem: boolean): string | null {
+  if (object.deleted) return null;
+  switch (object.kind) {
+    case "agent_account":
+      return `/profile/agent-accounts/${object.id}`;
+    case "signal_source":
+    case "ctem_source": {
+      const key = object.kind === "ctem_source" ? `webhook:${object.id}` : object.source_key;
+      return ctem && key ? `/ctem/signals/configuration/sources/${encodeURIComponent(key)}` : null;
+    }
+    default:
+      return adminObjectRoute(object.kind, object.id);
+  }
 }
 
 export const WEBHOOK_CALLS_PATH = "/logs/webhook-calls";
