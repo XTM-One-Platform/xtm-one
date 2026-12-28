@@ -546,7 +546,7 @@ def make_shadings_viewer_safe(pdf: bytes) -> bytes:
             transfers,
             transfers_kept,
         )
-    writer.compress_identical_objects(remove_identicals=False, remove_orphans=True)
+    writer.compress_identical_objects(remove_duplicates=False, remove_unreferenced=True)
     out = io.BytesIO()
     writer.write(out)
     return out.getvalue()
