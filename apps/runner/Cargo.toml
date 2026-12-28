@@ -96,7 +96,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 directories = "5"
 url = "2"
 hostname = "0.4"
-sysinfo = "0.33"
+sysinfo = "0.40"
 iana-time-zone = "0.1"
 sys-locale = "0.3"
 sha2 = "0.10"
