@@ -160,7 +160,7 @@ tauri-plugin-global-shortcut = { version = "2", optional = true }
 # (minisign-verify) and unpacks the release archive (zip + tar + flate2, gzip
 # on the miniz_oxide backend); self-replace swaps the running executable
 # atomically across platforms.
-base64 = { version = "0.22", optional = true }
+base64 = { version = "0.23", optional = true }
 self-replace = { version = "1", optional = true }
 
 # OS-native credential storage (DPAPI / Keychain / libsecret) - one backend per
