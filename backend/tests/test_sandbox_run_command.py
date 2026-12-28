@@ -2716,10 +2716,13 @@ def test_the_office_addin_checks_run_npm_on_the_registry_image_without_scripts()
     specs = checks.load_checks((root / checks.CHECKS_FILE).read_text(encoding="utf-8"))
     for name in ("office-addin-lock-update", "office-addin-install", "office-addin-check"):
         assert specs[name].cwd == "apps/microsoft-office" and specs[name].image == "toolchain-node"
-    assert (
-        "--ignore-scripts" in specs["office-addin-lock-update"].argv
-        and "--package-lock-only" in specs["office-addin-lock-update"].argv
-    )
+    shell, flag, script = specs["office-addin-lock-update"].argv
+    assert (shell, flag) == ("sh", "-c")
+    install, upstream = script.split(" && ")
+    assert install.startswith("npm install ") and {"--package-lock-only", "--ignore-scripts"} <= set(install.split())
+    # npm records the registry mirror in the lock: the script writes the public URLs back (#7165).
+    assert upstream == "python3 ../../backend/scripts/lock_upstream_urls.py package-lock.json"
+    assert specs["office-addin-lock-update"].needs == ("backend/scripts/lock_upstream_urls.py",)
     assert (
         specs["office-addin-install"].argv[:2] == ("npm", "ci")
         and "--ignore-scripts" in specs["office-addin-install"].argv
