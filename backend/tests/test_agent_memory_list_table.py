@@ -53,7 +53,13 @@ async def _list(*, company_managed: bool = False, role: str = "user", **params) 
     user, agent = _owner_and_agent(company_managed=company_managed, role=role)
     db = _DB()
     with patch.object(agent_memory_api, "get_user_agent", new=AsyncMock(return_value=agent)):
-        await agent_memory_api.list_agent_memories(str(agent.id), user=user, db=db, **params)
+        await agent_memory_api.list_agent_memories(
+            str(agent.id),
+            None,  # type: ignore[arg-type]
+            user=user,
+            db=db,  # type: ignore[arg-type]
+            **params,
+        )
     return db
 
 
@@ -91,8 +97,8 @@ async def test_search_reads_content_and_subject_on_both_queries():
     db = await _list(q="  footer  ")
     for statement in db.statements:
         sql = _sql(statement).lower()
-        assert "lower(agent_memory_entries.content) like lower('%footer%')" in sql
-        assert "lower(agent_memory_entries.subject_key) like lower('%footer%')" in sql
+        assert "lower(agent_memory_entries.content) like '%' || lower('footer') || '%'" in sql
+        assert "lower(agent_memory_entries.subject_key) like '%' || lower('footer') || '%'" in sql
 
 
 @pytest.mark.asyncio

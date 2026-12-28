@@ -706,9 +706,9 @@ async def test_sync_github_repo_retries_with_resolved_branch_on_404(monkeypatch)
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(kb_source_github, "_get_integration_token", AsyncMock(return_value="tok"))
-    monkeypatch.setattr(kb_source_github, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_source_github, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_source_github, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     db = SimpleNamespace(commit=AsyncMock())
@@ -913,9 +913,9 @@ async def test_sync_github_repo_strips_padded_branch(monkeypatch):
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(kb_source_github, "_get_integration_token", AsyncMock(return_value="tok"))
-    monkeypatch.setattr(kb_source_github, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_source_github, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_source_github, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     db = SimpleNamespace(commit=AsyncMock())
@@ -944,9 +944,9 @@ async def test_sync_github_repo_blank_branch_falls_back_to_main(monkeypatch):
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(kb_source_github, "_get_integration_token", AsyncMock(return_value="tok"))
-    monkeypatch.setattr(kb_source_github, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_source_github, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_source_github, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     db = SimpleNamespace(commit=AsyncMock())
@@ -974,9 +974,9 @@ async def test_sync_github_repo_non_string_branch_falls_back_to_main(monkeypatch
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(kb_source_github, "_get_integration_token", AsyncMock(return_value="tok"))
-    monkeypatch.setattr(kb_source_github, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_source_github, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_source_github, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     db = SimpleNamespace(commit=AsyncMock())
@@ -1188,12 +1188,12 @@ def _github_sync_db():
 def _patch_github_sync_plumbing(monkeypatch, client):
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(kb_source_github, "_get_integration_token", AsyncMock(return_value="tok"))
-    monkeypatch.setattr(kb_source_github, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_source_github, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_source_github, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
     monkeypatch.setattr(kb_sync.asyncio, "sleep", AsyncMock())
     monkeypatch.setattr(
-        kb_source_github,
+        kb_sync,
         "_upsert_document",
         AsyncMock(return_value=(SimpleNamespace(id=uuid.uuid4()), True)),
     )
@@ -1438,21 +1438,14 @@ async def test_sync_github_repo_without_source_id_does_not_touch_db_config(
 
 @pytest.mark.asyncio
 async def test_sync_github_repo_db_error_recovers_session_for_subsequent_files(monkeypatch, caplog):
-    """When a per-file DB write fails AND the savepoint rollback leaves the
-    session in a deactivated state (PendingRollbackError cascade), the code
-    calls rollback() to restore the session so remaining files can still be
-    synced.
+    """A write that leaves the session unusable costs no file: the batch is saved again.
 
-    Production symptom: one bad DB error poisoned the SQLAlchemy
-    session for the rest of the batch, causing 50+ cascade "Can't reconnect
-    until invalid transaction is rolled back" warnings — one per file — that
-    masked the original root-cause error and caused the whole sync to time out.
-
-    The recovery must also repair the collateral damage of the full rollback:
-    pre-rollback embedding ids are dropped (their rows were discarded), the
-    keep-set for the stale-delete is retained, the returned document ids are
-    re-grounded against the rows that actually persisted, the expired ``kb``
-    instance is refreshed, and the SET LOCAL statement_timeout is re-applied.
+    One bad DB error used to poison the SQLAlchemy session for the rest of the
+    batch: one "Can't reconnect until invalid transaction is rolled back" per
+    file, which masked the first error and timed the whole sync out. The
+    recovery rolls back once, refreshes the expired ``kb`` and raises the
+    statement timeout again; only what the second attempt saved is returned
+    and queued for embedding.
     """
     import logging
 
@@ -1476,56 +1469,43 @@ async def test_sync_github_repo_db_error_recovers_session_for_subsequent_files(m
     )
     _patch_github_sync_plumbing(monkeypatch, client)
     apply_timeout = AsyncMock()
-    monkeypatch.setattr(kb_source_github, "_apply_sync_statement_timeout", apply_timeout)
+    monkeypatch.setattr(kb_sync, "_apply_sync_statement_timeout", apply_timeout)
 
-    # _upsert_document: succeeds for the first file, raises a DB error for the
-    # second, succeeds again for the third.
-    pre_doc_id = uuid.uuid4()
-    post_doc_id = uuid.uuid4()
-    upsert_call_count = [0]
+    saved: list[tuple[str, uuid.UUID]] = []
+    broken = [False]
 
-    async def _upsert_side_effect(*args, **kwargs):
-        upsert_call_count[0] += 1
-        if upsert_call_count[0] == 2:
-            raise RuntimeError("simulated DB constraint error")
-        doc_id = pre_doc_id if upsert_call_count[0] == 1 else post_doc_id
-        return SimpleNamespace(id=doc_id), True
+    async def _upsert_side_effect(_db, _kb, filename, *args, **kwargs):
+        if filename == "broken.md" and not broken[0]:
+            broken[0] = True
+            raise RuntimeError("simulated DB error")
+        saved.append((filename, uuid.uuid4()))
+        return SimpleNamespace(id=saved[-1][1]), True
 
-    monkeypatch.setattr(kb_source_github, "_upsert_document", _upsert_side_effect)
+    monkeypatch.setattr(kb_sync, "_upsert_document", _upsert_side_effect)
 
-    # Build a db mock whose begin_nested simulates a failed ROLLBACK TO SAVEPOINT:
-    # the first exception deactivates sync_session.is_active, as happens when
-    # the DB connection is lost mid-write and the savepoint rollback itself fails.
+    # A failed ROLLBACK TO SAVEPOINT, as when the connection is lost mid-write:
+    # the session is no longer active, whatever the error says.
     rollback_calls = [0]
     sync_session = SimpleNamespace(is_active=True)
-    nested_fail_count = [0]
 
     class _DeactivatingBeginNested:
         async def __aenter__(self):
             return None
 
         async def __aexit__(self, exc_type, exc, tb):
-            if exc_type is not None and nested_fail_count[0] == 0:
-                # First failure: simulate a broken ROLLBACK TO SAVEPOINT
+            if exc_type is not None:
                 sync_session.is_active = False
-                nested_fail_count[0] += 1
             return False  # never suppress
 
     async def _rollback():
         rollback_calls[0] += 1
         sync_session.is_active = True  # rollback restores the session
 
-    # After the recovery rollback, the returned ids are re-grounded against
-    # the rows that actually persisted: the pre-failure doc was a NEW insert
-    # discarded by the rollback, so only the post-recovery doc remains.
-    persisted_ids_result = SimpleNamespace(scalars=lambda: iter([post_doc_id]))
-
     db = SimpleNamespace(
         commit=AsyncMock(),
         flush=AsyncMock(),
         rollback=_rollback,
         refresh=AsyncMock(),
-        execute=AsyncMock(return_value=persisted_ids_result),
         sync_session=sync_session,
         begin_nested=_DeactivatingBeginNested,
     )
@@ -1541,36 +1521,20 @@ async def test_sync_github_repo_db_error_recovers_session_for_subsequent_files(m
             statement_timeout_secs=1800,
         )
 
-    # Both ids stay in the stale-delete keep-set (protecting the surviving
-    # rows of rolled-back UPDATED docs from deletion) ...
-    keep_set = kb_source_github._delete_stale_documents.await_args.args[3]
-    assert {str(pre_doc_id), str(post_doc_id)} <= keep_set
+    # The first "before.md" was rolled back with the batch; its second save counts.
+    assert [name for name, _ in saved] == ["before.md", "before.md", "broken.md", "after.md"]
+    kept = [str(doc_id) for _, doc_id in saved[1:]]
+    assert sorted(doc_ids) == sorted(kept)
+    assert kb_sync._delete_stale_documents.await_args.args[3] == set(kept)
+    kb_sync.enqueue_documents.assert_awaited_once_with(kept)
 
-    # ... but the returned document ids only contain rows that persisted:
-    # the rolled-back NEW doc must not leak into SyncResponse.document_ids
-    # or inflate documents_synced / last_sync_documents.
-    assert doc_ids == [str(post_doc_id)]
-    db.execute.assert_awaited_once()
-
-    # rollback() was called exactly once to recover the deactivated session
     assert rollback_calls[0] == 1
-
-    # The rolled-back pre-failure embedding id was dropped — only the
-    # post-recovery doc is enqueued for embedding.
-    kb_source_github.enqueue_documents.assert_awaited_once_with([str(post_doc_id)])
-
-    # The expired kb instance was refreshed so subsequent kb.id / kb.name
-    # reads don't raise MissingGreenlet on the async driver.
     db.refresh.assert_awaited_once_with(kb)
+    # One raised timeout per transaction: the lost batch, its second save, the sweep.
+    assert [call.args for call in apply_timeout.await_args_list] == [(db, 1800)] * 3
 
-    # The transaction-scoped statement_timeout was re-applied after the
-    # rollback ended the transaction that carried the SET LOCAL override.
-    apply_timeout.assert_awaited_once_with(db, 1800)
-
-    # The original error was logged for the failing file — not a cascade
-    # "invalid transaction" error that would mask the root cause
     warning_messages = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
-    assert any("broken.md" in msg for msg in warning_messages)
+    assert any("simulated DB error" in msg for msg in warning_messages)
     assert not any("invalid transaction" in msg.lower() for msg in warning_messages)
 
 
@@ -1602,7 +1566,7 @@ async def test_sync_github_repo_clean_savepoint_rollback_no_full_rollback(
             raise RuntimeError("unique constraint violation")
         return SimpleNamespace(id=good_doc_id), True
 
-    monkeypatch.setattr(kb_source_github, "_upsert_document", _upsert_side_effect)
+    monkeypatch.setattr(kb_sync, "_upsert_document", _upsert_side_effect)
 
     rollback_calls = [0]
 

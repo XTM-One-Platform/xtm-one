@@ -747,6 +747,43 @@ def _format_list_issue(issue: dict[str, Any], named: list[str]) -> str:
     return "\n".join(lines)
 
 
+def _record_value(field: str, value: Any) -> Any:
+    """One field as plain data: scalars as Jira sent them, an object by its label, a list item by item."""
+    if field == "parent" and isinstance(value, dict):
+        return value.get("key")
+    if field in ("comment", "worklog", "votes", "watches"):
+        return _list_value(field, value)
+    if field == "issuelinks" and isinstance(value, list):
+        return [_link_text(link) for link in value]
+    if field == "attachment" and isinstance(value, list):
+        return [a.get("filename") for a in value]
+    if isinstance(value, list):
+        return [format_field_value(item) for item in value]
+    return format_field_value(value) if isinstance(value, dict) else value
+
+
+def issue_records(issues: list[dict[str, Any]], named: list[str]) -> tuple[list[dict[str, Any]], bool]:
+    """*issues* as records (``key``, ``id``, then each returned field), and whether one is incomplete.
+
+    An empty field is ``None`` or ``[]``. A field Jira did not return is left
+    out, never shown empty: when the caller named it, the records are
+    incomplete, as they are when a text was cut.
+    """
+    incomplete = False
+    records: list[dict[str, Any]] = []
+    for issue in issues:
+        fields = issue.get("fields") or {}
+        record: dict[str, Any] = {"key": issue.get("key"), "id": issue.get("id")}
+        for field, raw in fields.items():
+            value = _record_value(field, raw)
+            if isinstance(value, str) and len(value) > _MAX_BODY_CHARS:
+                value, incomplete = value[:_MAX_BODY_CHARS], True
+            record[field] = value
+        incomplete = incomplete or any(f not in fields and f not in _TOP_LEVEL_FIELDS for f in named)
+        records.append(record)
+    return records, incomplete
+
+
 def list_field_notes(issues: list[dict[str, Any]], named: list[str]) -> list[str]:
     """What a list of issues does not show: named fields Jira left out, and returned ones not rendered."""
     notes: list[str] = []

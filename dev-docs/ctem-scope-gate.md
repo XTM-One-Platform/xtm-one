@@ -319,6 +319,16 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   those `evidence.software_versions` lists whole. The decision keeps them
   (`reconcile.affected_ranges`, at most 300, else none). A sync that changes `os_version`
   alone rechecks the parked signals naming that OS (`version_recheck_products`).
+- One-word references (#7110, version rule 7110, `longer_names`): OpenCTI may name a
+  product by the last word of its name (`Workspace` for `OnlyOffice Workspace`). When
+  another Software of the signal, a stated fix or an affected range gives such a longer
+  name, a version is compared only on a label that carries it whole or adds no word to it
+  (`Mozilla Firefox` and `Firefox` for `Mozilla Firefox`; asides, versions, architecture and
+  distribution packages apart). Another label (`Zoom Workspace`) stays a name match, neither
+  `version_verified` nor `version_not_affected`, and so does a profile product only that word
+  names. With no longer name anywhere, the word alone still verifies (`Firefox`). An endpoint
+  finding on the same CVE and asset (#5700) still verifies the hop. The vendor of the
+  inventory row is not read.
 - Named device and bare OS family (#6610): a device the evidence names is not
   `family_only` when the CVE's product is only `mac_os`, `Windows` or `Linux`:
   the source names the device, so its primary asset sets the scope criticality

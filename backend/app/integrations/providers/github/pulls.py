@@ -76,6 +76,13 @@ _REVIEW_REQUEST_RETRY_SECONDS = 15.0
 #: progress"). Two retries, so at most three PUTs and about 20 s of waiting.
 _MERGE_RETRY_DELAYS: tuple[float, ...] = (5.0, 15.0)
 
+#: Longest part of GitHub's message a failed merge answer quotes.
+_MERGE_MESSAGE_CHARS = 200
+
+#: GitHub's refusal while it is still working on a merge of the same PR. A
+#: status check "in progress" is another refusal and does not match.
+_MERGE_RUNNING_RE = re.compile(r"\bmerge (?:is )?(?:already )?in progress\b", re.IGNORECASE)
+
 #: Pauses (seconds) between the PR reads after a "Base branch was modified"
 #: refusal: the base moved seconds before the merge and GitHub recomputes the
 #: PR's mergeability (``mergeable`` null, ``mergeable_state`` "unknown")
@@ -182,11 +189,23 @@ async def _pr_draft(
     return draft if isinstance(draft, bool) else None
 
 
+def _github_message(resp: Any) -> str:
+    """The ``message`` of GitHub's JSON answer, '' when the answer carries none."""
+    try:
+        data = resp.json()
+    except Exception:
+        return ""
+    message = data.get("message") if isinstance(data, dict) else None
+    return message if isinstance(message, str) else ""
+
+
 def _merge_error_brief(resp: Any, err: str) -> str:
-    """A short label of a failed merge answer for the tool result."""
+    """A short label of a failed merge answer for the tool result: status and GitHub's message."""
     if resp is None:
         return "no HTTP response (" + (err or "transport error")[:120] + ")"
-    return f"HTTP {getattr(resp, 'status_code', '?')}"
+    label = f"HTTP {getattr(resp, 'status_code', '?')}"
+    message = one_line(_github_message(resp), _MERGE_MESSAGE_CHARS)
+    return f'{label} "{message}"' if message else label
 
 
 #: The review thread counts a PR read shows: totalCount and each
@@ -1617,11 +1636,20 @@ def register(
                         f"but the read-back shows the PR merged." + await _receipt(landed)
                     )
                 if attempts > len(_MERGE_RETRY_DELAYS):
-                    return (
+                    not_merged = (
                         f"Error: PR #{number} in {repo} is NOT merged after {attempts} attempt(s): "
                         f"GitHub's last answer was {_merge_error_brief(resp, err)}, and the PR still "
-                        f"reads open and unmerged. Nothing else was tried. Read it again later with "
-                        f"`get_github_pr` and call `merge_github_pr` once more if it is still open and green."
+                        f"reads open and unmerged. Nothing else was tried. "
+                    )
+                    if _MERGE_RUNNING_RE.search(_github_message(resp)):
+                        return not_merged + (
+                            "GitHub reports a merge of it already running: this is not a review or "
+                            "permission refusal. Read it again in a few minutes with `get_github_pr`, and "
+                            "call `merge_github_pr` once more only if it is still open and green."
+                        )
+                    return not_merged + (
+                        "Read it again later with `get_github_pr` and call `merge_github_pr` once more "
+                        "if it is still open and green."
                     )
                 await asyncio.sleep(_MERGE_RETRY_DELAYS[attempts - 1])
                 if head_sha:

@@ -23,6 +23,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
+from app.core.db_availability import database_error_answer
 from app.core.failures import FailureKind, kind_of, noting_failures, quoted_kind
 from app.core.utils import safe_uuid
 from app.tools.effects import ToolEffects
@@ -1757,6 +1758,10 @@ class ToolResult:
             assignment's gate check (``services/assignment_activation_check``).
             ``None``: the tool gives none. "Nothing found" is an empty list
             or object, never ``None``.
+        partial: True when *structured* does not hold all the source has for
+            the call, or is an estimate: more pages, a line cut, a field the
+            source left out, an approximate count. A gate check never skips
+            its run on what such a result does not show (#7083).
         transient: True when the answer is a state the source is still
             computing (GitHub's ``unknown`` mergeability): not an error, but
             never kept in the loop's identical-call cache, so the next
@@ -1793,6 +1798,7 @@ class ToolResult:
     outcome_failure: bool = False
     refused: bool = False
     structured: Any = None
+    partial: bool = False
     transient: bool = False
     # The id of an agent whose tool scope this call changed (``update_agent``
     # on its built-in groups, bindings or scoping, #2205): the loop refreshes
@@ -3356,7 +3362,8 @@ class CallableToolExecutor:
             raise  # Let HITL signal propagate to the assignment engine
         except Exception as exc:
             logger.exception("Tool %s execution failed", call.name)
-            return ToolResult(tool_call_id=call.id, content=str(exc), is_error=True, failure_kind=kind_of(exc))
+            content = database_error_answer(exc) or str(exc)
+            return ToolResult(tool_call_id=call.id, content=content, is_error=True, failure_kind=kind_of(exc))
 
 
 # ---------------------------------------------------------------------------

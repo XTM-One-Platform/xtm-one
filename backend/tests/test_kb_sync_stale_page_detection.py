@@ -112,15 +112,15 @@ async def test_sync_notion_pages_raises_when_all_pages_fail(monkeypatch):
         lambda: _FailingController(),
     )
     monkeypatch.setattr(
-        "app.services.kb_source_notion._recount_kb_stats",
+        "app.services.kb_sync._recount_kb_stats",
         AsyncMock(),
     )
     monkeypatch.setattr(
-        "app.services.kb_source_notion._delete_stale_documents",
+        "app.services.kb_sync._delete_stale_documents",
         AsyncMock(return_value=0),
     )
     monkeypatch.setattr(
-        "app.services.kb_source_notion.enqueue_documents",
+        "app.services.kb_sync.enqueue_documents",
         AsyncMock(),
     )
     monkeypatch.setattr(
@@ -178,10 +178,10 @@ async def test_sync_notion_pages_does_not_delete_stale_docs_on_total_failure(mon
         "app.services.kb_source_notion._NotionRequestController",
         lambda: _FailingController(),
     )
-    monkeypatch.setattr("app.services.kb_source_notion._recount_kb_stats", AsyncMock())
+    monkeypatch.setattr("app.services.kb_sync._recount_kb_stats", AsyncMock())
     delete_stale = AsyncMock(return_value=0)
-    monkeypatch.setattr("app.services.kb_source_notion._delete_stale_documents", delete_stale)
-    monkeypatch.setattr("app.services.kb_source_notion.enqueue_documents", AsyncMock())
+    monkeypatch.setattr("app.services.kb_sync._delete_stale_documents", delete_stale)
+    monkeypatch.setattr("app.services.kb_sync.enqueue_documents", AsyncMock())
     monkeypatch.setattr("httpx.AsyncClient", lambda **kw: _FakeClientCtx())
 
     from app.services.kb_source_notion import sync_notion_pages
@@ -235,9 +235,9 @@ async def test_sync_notion_pages_error_collector_populated_on_failure(monkeypatc
         "app.services.kb_source_notion._NotionRequestController",
         lambda: _FailingController(),
     )
-    monkeypatch.setattr("app.services.kb_source_notion._recount_kb_stats", AsyncMock())
-    monkeypatch.setattr("app.services.kb_source_notion._delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr("app.services.kb_source_notion.enqueue_documents", AsyncMock())
+    monkeypatch.setattr("app.services.kb_sync._recount_kb_stats", AsyncMock())
+    monkeypatch.setattr("app.services.kb_sync._delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr("app.services.kb_sync.enqueue_documents", AsyncMock())
     monkeypatch.setattr("httpx.AsyncClient", lambda **kw: _FakeClientCtx())
 
     errors: list[tuple[str, str]] = []
@@ -316,10 +316,10 @@ async def test_sync_notion_pages_search_mode_raises_total_failure_error(
         "app.services.kb_source_notion._NotionRequestController",
         lambda: _SearchOkPagesFailController(),
     )
-    monkeypatch.setattr("app.services.kb_source_notion._recount_kb_stats", AsyncMock())
+    monkeypatch.setattr("app.services.kb_sync._recount_kb_stats", AsyncMock())
     delete_stale = AsyncMock(return_value=0)
-    monkeypatch.setattr("app.services.kb_source_notion._delete_stale_documents", delete_stale)
-    monkeypatch.setattr("app.services.kb_source_notion.enqueue_documents", AsyncMock())
+    monkeypatch.setattr("app.services.kb_sync._delete_stale_documents", delete_stale)
+    monkeypatch.setattr("app.services.kb_sync.enqueue_documents", AsyncMock())
     monkeypatch.setattr("httpx.AsyncClient", lambda **kw: _FakeClientCtx())
 
     from app.services.kb_source_notion import NotionSyncTotalFailureError, sync_notion_pages

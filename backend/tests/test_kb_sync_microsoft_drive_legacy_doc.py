@@ -63,7 +63,7 @@ def _session(indexed: SimpleNamespace | None = None) -> MagicMock:
     gets the id its flush would give it."""
     result = MagicMock()
     result.scalars.return_value.first.return_value = indexed
-    result.scalars.return_value.all.return_value = [indexed.id] if indexed else []
+    result.all.return_value = [(indexed.id, indexed.source_url, indexed.filename)] if indexed else []
     db = MagicMock()
     db.execute = AsyncMock(return_value=result)
     db.flush = AsyncMock()
@@ -76,6 +76,7 @@ def _indexed_on_the_baseline() -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(),
         source_url=_ITEM["webUrl"],
+        filename="Board/minutes.doc",
         content_hash=hashlib.sha256(_BASELINE_TEXT.encode()).hexdigest(),
         extra_metadata=None,
     )
@@ -95,12 +96,12 @@ def _deleted_document_ids(db: MagicMock) -> list[uuid.UUID]:
 def drive(monkeypatch):
     monkeypatch.setattr(kb_source_microsoft_drive, "_get_integration_token", AsyncMock(return_value="token"))
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: _Client())
-    monkeypatch.setattr(kb_source_microsoft_drive, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
     monkeypatch.setattr(kb_sync, "_delete_embeddings_for_source_ids", AsyncMock())
     cancel = MagicMock()
     monkeypatch.setattr(kb_sync, "cancel_document_jobs_after_commit", cancel)
     enqueue = AsyncMock()
-    monkeypatch.setattr(kb_source_microsoft_drive, "enqueue_documents", enqueue)
+    monkeypatch.setattr(kb_sync, "enqueue_documents", enqueue)
     return SimpleNamespace(cancel=cancel, enqueue=enqueue)
 
 

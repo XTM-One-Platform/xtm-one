@@ -36,6 +36,7 @@ from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import TRUNCATE_SNIPPET
+from app.core.db_availability import database_error_answer
 from app.core.egress import EgressRoute, egress_client, egress_route
 from app.core.integration_tool_slug import derive_tool_slug, tool_slug_error
 from app.core.module_versions import registered_version_reader
@@ -1886,7 +1887,7 @@ class _SafeIntegrationExecutor(CallableToolExecutor):
             logger.exception("Integration tool '%s' execution failed", call.name)
             return ToolResult(
                 tool_call_id=call.id,
-                content=f"Error executing tool '{call.name}': {exc}",
+                content=f"Error executing tool '{call.name}': {database_error_answer(exc) or exc}",
                 is_error=True,
             )
 

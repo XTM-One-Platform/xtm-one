@@ -523,6 +523,16 @@
   "get_opencrq_crq_what_if": [
     {
       "procedures": [
+        "crqIndicators.getFigureFamilyDates"
+      ],
+      "fields": [
+        "riskScenarioId"
+      ],
+      "conditional": [],
+      "closed": true
+    },
+    {
+      "procedures": [
         "crqIndicators.getLatestRun"
       ],
       "fields": [

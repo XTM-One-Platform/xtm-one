@@ -60,7 +60,10 @@ async def test_complete_with_status_cancelled_cancels_through_the_scheduled_canc
     async def _complete(*_args, **_kwargs):
         raise _refusal()
 
-    async def _cancel(item_id, *, user_id, agent_id=None, via="agent"):
+    async def _cancel(
+        item_id: str, *, user_id: str, agent_id: str | None = None, via: str = "agent", administrator: object = None
+    ) -> dict[str, str]:
+        assert administrator is None
         seen.update(item_id=item_id, user_id=user_id, agent_id=agent_id, via=via)
         return {"id": item_id, "title": "48h trace check", "status": "cancelled"}
 

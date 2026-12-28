@@ -15,7 +15,7 @@
 
 import { useCallback, useMemo } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { clearAllTokens, stopImpersonation as apiStopImpersonation } from "@/lib/api";
+import { clearAllTokens, endServerSession, stopImpersonation as apiStopImpersonation } from "@/lib/api";
 import { withBasePath } from "@/lib/base-path";
 import { browserDraftStorage, clearAllWizardDrafts } from "@/pages/new-agent-wizard/draft-storage";
 import { useMe } from "./api/useAuthApi";
@@ -47,8 +47,9 @@ export function useCapability(capability: Capability): boolean {
   return isSuccess && hasCapability(user, capability);
 }
 
-/** Sign out: forget the session and what it cached, then open the sign-in page. */
+/** Sign out: end the session, forget it and what it cached, then open the sign-in page. */
 export function signOut(qc: QueryClient): void {
+  endServerSession();
   clearAllTokens();
   clearAllWizardDrafts(browserDraftStorage());
   qc.clear();

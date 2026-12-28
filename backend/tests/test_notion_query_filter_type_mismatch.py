@@ -688,8 +688,8 @@ async def test_query_successful_returns_entries():
             filter_json='{"property": "Status", "status": {"equals": "Done"}}',
         )
 
-    assert "My Task" in result
-    assert "Error" not in result
+    assert "My Task" in result.content
+    assert "Error" not in result.content
 
 
 # ── Unit tests: _is_filter_undefined_type_400 ─────────────────────────────────
@@ -967,7 +967,7 @@ async def test_query_valid_filter_passes_preflight_and_succeeds():
             filter_json='{"property": "Status", "select": {"equals": "Done"}}',
         )
 
-    assert "No entries found" in result
+    assert "No entries found" in result.content
 
 
 @pytest.mark.asyncio

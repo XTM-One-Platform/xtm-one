@@ -442,7 +442,7 @@ async def test_query_notion_database_retries_once_on_stale_post_404():
         "app.integrations.providers.notion._common.safe_request",
         new=fake_safe_request,
     ):
-        result = await handler(database_id=_DB_ID)
+        result = (await handler(database_id=_DB_ID)).content
 
     # The stale POST 404 must have triggered exactly one re-resolution and
     # one retry POST against the fresh ds_id, and the retry result must be

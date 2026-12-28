@@ -2,7 +2,7 @@
 
 import { Suspense, lazy, useEffect } from "react";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
-import { getToken } from "@/lib/api";
+import { followStoredSession, getToken } from "@/lib/api";
 import { rememberReturnPath } from "@/lib/session-return";
 import { remembersReturnPath } from "@/lib/session";
 import { termsOfUsePending } from "@/lib/terms-of-use";
@@ -213,6 +213,9 @@ const PublicCustomToolDetail = lazyWithRetry(() => import("@/pages/public/Public
 export function ProtectedRoute({ children, returnHere = false }: { children: React.ReactNode; returnHere?: boolean }) {
   const token = getToken();
   const { pathname } = useLocation();
+  const signedIn = !!token;
+  // Here, above every error boundary, so a page that failed follows it too.
+  useEffect(() => (signedIn ? followStoredSession() : undefined), [signedIn]);
   if (!token) {
     /* A page opened from outside the app (an answer link in Teams or an
      * email, the XTM Hub's Connect link) is where the sign-in lands again,

@@ -388,7 +388,7 @@ async def test_query_notion_database_still_works_for_real_database():
         "app.integrations.providers.notion._common.safe_request",
         new=fake_safe_request,
     ):
-        result = await handler(database_id=_DB_ID)
+        result = (await handler(database_id=_DB_ID)).content
 
     # Should return database results, not a page error
     assert "get_notion_page" not in result

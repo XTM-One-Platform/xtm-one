@@ -51,16 +51,14 @@ def test_ai_enabled_is_independent_of_the_licence_flag():
     deliberately running without AI is the case clients must handle, so the
     resolution must not read one from the other.
     """
-    source = inspect.getsource(platform_api.get_platform_config)
+    source = inspect.getsource(platform_api._platform_config)
     # ``_for_display`` rather than the gate: a failed read must report the last
     # known value here, not "off". Gating still fails closed.
     assert "ai_enabled = await ai_enabled_for_display(db)" in source, (
         "ai_enabled must come from the AI state, not be derived from the licence"
     )
-    # The CODE between the docstring and the mode branch - the docstring
-    # legitimately describes both fields side by side.
-    body = source[source.index('"""', source.index('"""') + 3) + 3 :]
-    resolution = body[: body.index("is_xtm = settings.is_xtm_one")]
+    # The code before the mode branch.
+    resolution = source[: source.index("is_xtm = settings.is_xtm_one")]
     assert "agentic" not in resolution
 
 
@@ -94,7 +92,7 @@ def test_chat_enabled_goes_through_the_one_gate():
     composer stayed live and the WebSocket refused every send. Asserted on the
     source because the two constructions are what drift.
     """
-    source = inspect.getsource(platform_api.get_platform_config)
+    source = inspect.getsource(platform_api._platform_config)
     # Both branches hand the licence answer they just resolved INTO the gate
     # (``licensed=``) rather than re-deriving the chat rule from it.
     assert source.count("chat_enabled = await is_chat_enabled(db, licensed=") == 2

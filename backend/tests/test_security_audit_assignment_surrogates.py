@@ -31,7 +31,9 @@ def _sql(statement) -> str:
 
 def _is_unparsed_read(sql: str) -> bool:
     """``_unparsed_trigger_configs``: the rows SQL cannot parse, read as stored text on their own."""
-    return "count(" not in sql and "cast(assignments.trigger_config as text)" in sql and "join agents" not in sql
+    named = "assignments.name" in sql  # the names of the secretless rows SQL can parse
+    stored_text = "cast(assignments.trigger_config as text)" in sql
+    return stored_text and not named and "count(" not in sql and "join agents" not in sql
 
 
 class _AuditDb:
