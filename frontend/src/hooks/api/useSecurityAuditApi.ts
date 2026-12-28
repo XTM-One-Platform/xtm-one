@@ -49,6 +49,8 @@ function useAuditWrite<TVariables>(write: (variables: TVariables) => Promise<Sec
   return useMutation({
     mutationFn: write,
     scope: AUDIT_WRITE_SCOPE,
+    // The section says what was refused, with the server's reason.
+    meta: { suppressGlobalErrorToast: true },
     onMutate: () => queryClient.cancelQueries({ queryKey: SECURITY_AUDIT_QUERY_KEY }),
     onSuccess: async (report) => {
       await queryClient.cancelQueries({ queryKey: SECURITY_AUDIT_QUERY_KEY });

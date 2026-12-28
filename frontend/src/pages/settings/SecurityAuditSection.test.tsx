@@ -7,13 +7,13 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, test, vi } from "vitest";
 
-import { renderWithProviders } from "@/testing/providers";
+import { renderWithProviders, testQueryClient } from "@/testing/providers";
 import type { SecurityAuditFinding, SecurityAuditReport } from "@/types";
 
 import { SecurityAuditSection } from "./SecurityAuditSection";
 
-const { get, put, post } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }));
-vi.mock("@/lib/api", async (orig) => ({ ...(await orig<object>()), api: { get, put, post, delete: vi.fn() } }));
+const { get, put, post, remove } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), remove: vi.fn() }));
+vi.mock("@/lib/api", async (orig) => ({ ...(await orig<object>()), api: { get, put, post, delete: remove } }));
 vi.mock("@/hooks/useAuth", async (orig) => ({ ...(await orig<object>()), useAuth: () => ({ isAdmin: true }) }));
 
 const finding = (id: string, severity: string, title: string): SecurityAuditFinding => ({
@@ -42,7 +42,7 @@ const report = (findings: SecurityAuditFinding[]): SecurityAuditReport => ({
   summary: {},
 });
 
-function show(findings: SecurityAuditFinding[]) {
+function show(findings: SecurityAuditFinding[], options?: Parameters<typeof renderWithProviders>[1]) {
   get.mockImplementation((url: string) =>
     Promise.resolve(url === "/security-audit" ? report(findings) : { options: [] }),
   );
@@ -50,13 +50,34 @@ function show(findings: SecurityAuditFinding[]) {
     <MemoryRouter>
       <SecurityAuditSection />
     </MemoryRouter>,
+    options,
   );
+}
+
+/**
+ * Uses a button by keyboard while the server refuses the write. A browser takes
+ * the focus away from a button that becomes disabled; jsdom keeps it there and
+ * ignores `blur()` on a disabled button, so the helper enables it for the blur.
+ */
+async function useWhileRefused(button: HTMLElement, write: ReturnType<typeof vi.fn>) {
+  let refuse = (_error: Error) => {};
+  write.mockReturnValue(new Promise((_resolve, reject) => (refuse = reject)));
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() => expect(button).toBeDisabled());
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+  button.removeAttribute("disabled");
+  button.blur();
+  button.setAttribute("disabled", "");
+  expect(document.body).toHaveFocus();
+  refuse(new Error("Database unavailable"));
 }
 
 beforeEach(() => {
   get.mockReset();
   put.mockReset();
   post.mockReset();
+  remove.mockReset();
 });
 
 test("Dismiss all asks once, says how many are critical, and sends the reason with every finding", async () => {
@@ -115,6 +136,40 @@ test("a refused Dismiss all keeps the dialog and the reason", async () => {
   fireEvent.click(dialog.getByRole("button", { name: "Dismiss 2 findings" }));
   expect(await screen.findByText("The findings could not be dismissed")).toBeTruthy();
   expect(dialog.getByRole("textbox")).toHaveValue("Pilot");
+});
+
+test.each([
+  { name: "Dismiss all", findings: [GUARDRAILS, DEBUG], open: DISMISS_ALL, confirm: "Dismiss 2 findings", write: post, title: "The findings could not be dismissed" },
+  { name: "Dismiss finding", findings: [GUARDRAILS], open: "Dismiss finding", confirm: "Dismiss finding", write: put, title: "The finding could not be dismissed" },
+])("a refused $name shows one error and gives the focus back to the confirm button", async ({ findings, open, confirm, write, title }) => {
+  show(findings, { client: testQueryClient({ appMutationCache: true }) });
+  fireEvent.click(await screen.findByRole("button", { name: open }));
+  const button = within(await screen.findByRole("dialog")).getByRole("button", { name: confirm });
+  await useWhileRefused(button, write);
+  expect(await screen.findByText(title)).toBeTruthy();
+  expect(screen.getAllByText("Database unavailable")).toHaveLength(1);
+  await waitFor(() => expect(button).toHaveFocus());
+});
+
+test.each([
+  { name: "Restore all", write: post, title: "The findings could not be restored" },
+  { name: "Restore", write: remove, title: "The finding could not be restored" },
+])("a refused $name shows one error and gives the focus back to its button", async ({ name, write, title }) => {
+  show([dismissed(GUARDRAILS), dismissed(DEBUG), KEY], { client: testQueryClient({ appMutationCache: true }) });
+  fireEvent.click(await screen.findByRole("button", { name: /Dismissed findings/ }));
+  const button = screen.getAllByRole("button", { name })[0];
+  await useWhileRefused(button, write);
+  expect(await screen.findByText(title)).toBeTruthy();
+  expect(screen.getAllByText("Database unavailable")).toHaveLength(1);
+  await waitFor(() => expect(button).toHaveFocus());
+});
+
+test("the search and the reason are named in the reader's language", async () => {
+  show([GUARDRAILS, DEBUG], { locale: "fr" });
+  expect(await screen.findByPlaceholderText("Rechercher des constats...")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Tout écarter" }));
+  const reason = within(await screen.findByRole("dialog")).getByRole("textbox", { name: "Motif (facultatif)" });
+  expect(reason).toHaveAccessibleDescription("Consigné dans le journal d'audit et affiché avec chaque constat écarté.");
 });
 
 test("a report with one finding to accept offers no Dismiss all", async () => {

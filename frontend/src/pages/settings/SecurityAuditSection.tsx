@@ -44,6 +44,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
+import { Textarea } from "@filigran/design-system";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,11 +52,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { EnvLockBadge } from "@/components/ui/env-lock-badge";
-import { Label } from "@/components/ui/label";
 import { ReadOnlyBadge } from "@/components/ui/read-only-badge";
 import { SearchInput } from "@/components/ui/search-input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { SettingsGroupTitle } from "@/components/ui/settings-form";
+import { SettingsField, SettingsGroupTitle, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatCard } from "@/components/ui/stat-card";
 import { useToast } from "@/components/ui/toast";
@@ -355,14 +355,18 @@ function AuditReport({
   const restoreMany = useRestoreSecurityAuditFindings();
   // The findings the open dialog asks about: one, or the ones shown for "Dismiss all".
   const [dismissing, setDismissing] = useState<SecurityAuditFinding[]>([]);
-  // Where the keyboard focus goes once the restore button used has left with its finding.
+  // A restore button loses the keyboard focus while it is disabled. Once the
+  // restore ends the focus returns to it, or to the lists when it left with its finding.
   const listsRef = useRef<HTMLDivElement>(null);
-  const focusLost = useRef(false);
+  const restoreButton = useRef<HTMLElement | null>(null);
+  const restoring = restore.isPending || restoreMany.isPending;
   useEffect(() => {
-    if (!focusLost.current) return;
-    focusLost.current = false;
-    if (document.activeElement === document.body) listsRef.current?.focus({ preventScroll: true });
-  }, [report]);
+    const button = restoreButton.current;
+    if (!button || restoring) return;
+    restoreButton.current = null;
+    if (document.activeElement !== document.body) return;
+    (button.isConnected ? button : listsRef.current)?.focus({ preventScroll: true });
+  }, [report, restoring]);
 
   const dismissAll = (reason: string) => {
     const confirmed = confirmedFindings(dismissing);
@@ -406,20 +410,18 @@ function AuditReport({
       },
     );
   };
-  const restoreFinding = (finding: SecurityAuditFinding) => {
+  const restoreFinding = (finding: SecurityAuditFinding, button: HTMLElement) => {
     if (!finding.id) return;
-    focusLost.current = true;
+    restoreButton.current = button;
     restore.mutate(finding.id, {
       onSuccess: () => toast({ variant: "success", title: t_i18n("Finding restored"), description: finding.title }),
-      onError: (error) => {
-        focusLost.current = false;
-        toast({ variant: "error", title: t_i18n("The finding could not be restored"), description: error.message });
-      },
+      onError: (error) =>
+        toast({ variant: "error", title: t_i18n("The finding could not be restored"), description: error.message }),
     });
   };
-  const restoreAll = () => {
+  const restoreAll = (button: HTMLElement) => {
     const ids = [...new Set(dismissed.flatMap((finding) => finding.id ?? []))];
-    focusLost.current = true;
+    restoreButton.current = button;
     restoreMany.mutate(ids, {
       onSuccess: (updated) =>
         toast({
@@ -428,10 +430,8 @@ function AuditReport({
             count: ids.length - countDismissed(updated.findings, ids),
           }),
         }),
-      onError: (error) => {
-        focusLost.current = false;
-        toast({ variant: "error", title: t_i18n("The findings could not be restored"), description: error.message });
-      },
+      onError: (error) =>
+        toast({ variant: "error", title: t_i18n("The findings could not be restored"), description: error.message }),
     });
   };
 
@@ -999,7 +999,7 @@ function FindingsPanel({
         </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <SearchInput
-            placeholder="Search findings..."
+            placeholder={t_i18n("Search findings...")}
             value={filters.query}
             onChange={(query) => onFilters((current) => ({ ...current, query }))}
             className="w-full"
@@ -1353,8 +1353,9 @@ function DismissedFindingsPanel({
   /** The finding whose restore is in flight. */
   restoringId: string | null;
   restoringAll: boolean;
-  onRestore: (finding: SecurityAuditFinding) => void;
-  onRestoreAll: () => void;
+  /** Both receive the button used, which takes the focus back after a refusal. */
+  onRestore: (finding: SecurityAuditFinding, button: HTMLElement) => void;
+  onRestoreAll: (button: HTMLElement) => void;
 }) {
   const { t_i18n } = useFormatter();
   const listId = useId();
@@ -1391,7 +1392,7 @@ function DismissedFindingsPanel({
                 variant="outline"
                 size="sm"
                 className="gap-1.5"
-                onClick={onRestoreAll}
+                onClick={(event) => onRestoreAll(event.currentTarget)}
                 disabled={restoringAll || restoringId !== null}
                 aria-busy={restoringAll}
                 data-testid="security-audit-restore-all"
@@ -1416,7 +1417,7 @@ function DismissedFindingsPanel({
               finding={finding}
               focused={!!finding.id && focused.has(finding.id)}
               restoring={restoringAll || (restoringId !== null && finding.id === restoringId)}
-              onRestore={() => onRestore(finding)}
+              onRestore={(button) => onRestore(finding, button)}
             />
           ))}
         </ul>
@@ -1434,7 +1435,7 @@ function DismissedFindingItem({
   finding: SecurityAuditFinding;
   focused: boolean;
   restoring: boolean;
-  onRestore: () => void;
+  onRestore: (button: HTMLElement) => void;
 }) {
   const { t_i18n } = useFormatter();
   const tone = toneOf(finding.severity);
@@ -1467,7 +1468,7 @@ function DismissedFindingItem({
                 variant="ghost"
                 size="sm"
                 className="ml-auto h-7 gap-1.5 px-2 content-compact text-default-secondary hover:text-default-primary"
-                onClick={onRestore}
+                onClick={(event) => onRestore(event.currentTarget)}
                 disabled={restoring}
                 aria-busy={restoring}
                 data-testid="security-audit-restore"
@@ -1508,6 +1509,13 @@ function DismissFindingsDialog({
   const { t_i18n } = useFormatter();
   const [reason, setReason] = useState("");
   const reasonId = useId();
+  // The confirm button loses the keyboard focus while it is disabled: a refusal gives it back.
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (wasPending.current && !pending && document.activeElement === document.body) confirmRef.current?.focus();
+    wasPending.current = pending;
+  }, [pending]);
   const confirmed = confirmedFindings(findings);
   const count = confirmed.length;
   const several = findings.length > 1;
@@ -1567,10 +1575,17 @@ function DismissFindingsDialog({
               : t_i18n("You can restore it at any time. Dismissing and restoring are recorded in the audit log.")}
           </li>
         </ul>
-        <div className="space-y-1.5">
-          <Label htmlFor={reasonId}>{t_i18n("Reason (optional)")}</Label>
-          <textarea
+        <SettingsField
+          id={reasonId}
+          label={t_i18n("Reason (optional)")}
+          helper={t_i18n("Recorded in the audit log and shown with each dismissed finding.")}
+        >
+          <Textarea
             id={reasonId}
+            rows={4}
+            disabled={pending}
+            aria-labelledby={settingsFieldLabelId(reasonId)}
+            aria-describedby={settingsFieldHintId(reasonId)}
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             placeholder={
@@ -1580,18 +1595,17 @@ function DismissFindingsDialog({
             }
             maxLength={DISMISSAL_REASON_MAX_CHARS}
             data-testid="security-audit-dismiss-reason"
-            className="min-h-24 w-full rounded-sm border border-elevation-subtle bg-elevation-default px-3 py-2 content-base outline-none ring-offset-focus placeholder:text-default-secondary focus-visible:ring-2 focus-visible:ring-focus"
           />
-        </div>
+        </SettingsField>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onCancel} disabled={pending}>
             {t_i18n("Cancel")}
           </Button>
           <Button
+            ref={confirmRef}
             onClick={() => onConfirm(reason)}
             disabled={pending}
             aria-busy={pending}
-            className="bg-accent text-negative-primary hover:bg-accent/90"
             data-testid="security-audit-dismiss-confirm"
           >
             {pending
@@ -1709,7 +1723,7 @@ function ControlsPanel({
         </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <SearchInput
-            placeholder="Search controls..."
+            placeholder={t_i18n("Search controls...")}
             value={filters.query}
             onChange={(query) => setFilters((current) => ({ ...current, query }))}
             className="w-full"

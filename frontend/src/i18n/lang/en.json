@@ -1068,6 +1068,7 @@
   "X": "X",
   "You can restore it at any time. Dismissing and restoring are recorded in the audit log.": "You can restore it at any time. Dismissing and restoring are recorded in the audit log.",
   "You can restore them at any time, one by one or all at once. Each dismissal is recorded in the audit log with the reason.": "You can restore them at any time, one by one or all at once. Each dismissal is recorded in the audit log with the reason.",
+  "Recorded in the audit log and shown with each dismissed finding.": "Recorded in the audit log and shown with each dismissed finding.",
   "a deleted account": "a deleted account",
   "about {time}": "about {time}",
   "about {time} spoken": "about {time} spoken",
