@@ -543,6 +543,7 @@ def build_platform_insights_tools(
             source="builtin:platform_insights",
             name="query_webhook_calls",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Who called the platform's webhooks: each inbound call with its sender address, verdict (sender "
                 "verified and how, unverified, refused and why), outcome and the runs it started, newest first, with "
