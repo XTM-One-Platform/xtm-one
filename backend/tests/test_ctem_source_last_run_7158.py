@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -15,7 +14,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.integrations.providers.github.code_host import SECRET_SCANNING_PERMISSION
-from app.integrations.providers.tenable import findings as tenable_findings
 from app.services import (
     ctem_code_findings,
     ctem_code_findings_sync,
@@ -26,14 +24,12 @@ from app.services import (
 )
 from app.services import ctem_signal_sources as sources
 from app.services.builtin_tools.ctem_signals import signal_sources_report
-from app.services.ctem.sources import scanner_findings, schedule
+from app.services.ctem.sources import schedule
 
 ORG = uuid.uuid4()
 INTEGRATION = str(uuid.uuid4())
 STARTED = "2026-12-28T09:00:00+00:00"
-GAPS = {
-    "secret_scanning": ctem_code_findings_sync.gap_items({"acme/api": "permission"}, SECRET_SCANNING_PERMISSION)
-}
+GAPS = {"secret_scanning": ctem_code_findings_sync.gap_items({"acme/api": "permission"}, SECRET_SCANNING_PERMISSION)}
 
 
 def _report(gaps: dict[str, Any], *, error: str = "", unused: str = "") -> dict[str, dict[str, Any]]:
@@ -130,7 +126,7 @@ def intake(monkeypatch: pytest.MonkeyPatch) -> _Intake:
 
 
 async def _sync(monkeypatch: pytest.MonkeyPatch, reader: Any) -> None:
-    monkeypatch.setattr(tenable_findings, "FINDINGS", dataclasses.replace(tenable_findings.FINDINGS, read=reader))
+    monkeypatch.setitem(ctem_scanner_findings.READERS, "tenable", reader)
     db = SimpleNamespace(
         get=AsyncMock(return_value=SimpleNamespace(user_id=None)), commit=AsyncMock(), rollback=AsyncMock()
     )
@@ -138,8 +134,8 @@ async def _sync(monkeypatch: pytest.MonkeyPatch, reader: Any) -> None:
 
 
 async def _cut_in_the_export(_token: str) -> Any:
-    await scanner_findings.page_read(500)
-    await scanner_findings.page_read(200)  # a second list, counted on its own
+    await ctem_scanner_findings._page_read(500)
+    await ctem_scanner_findings._page_read(200)  # a second list, counted on its own
     raise asyncio.CancelledError
 
 
@@ -176,8 +172,8 @@ async def test_a_read_cut_routing_then_one_cut_in_its_export_still_continues_fro
     record = AsyncMock(return_value={"recorded": 0, "closed": 0})
     monkeypatch.setattr(ctem_code_findings, "record_findings", record)
 
-    async def _whole(_token: str) -> scanner_findings.ScannerRead:
-        return scanner_findings.ScannerRead(records={"a": []})
+    async def _whole(_token: str) -> ctem_scanner_findings.ScannerRead:
+        return ctem_scanner_findings.ScannerRead(records={"a": []})
 
     await _sync(monkeypatch, _whole)
     assert record.await_args is not None and record.await_args.kwargs["resume_after"] == first
@@ -191,13 +187,13 @@ async def test_a_long_export_that_still_receives_pages_is_not_interrupted(
     monkeypatch.setattr(exposure_findings, "_now", lambda: clock)
     seen: list[dict[str, Any]] = []
 
-    async def _slow(_token: str) -> scanner_findings.ScannerRead:
+    async def _slow(_token: str) -> ctem_scanner_findings.ScannerRead:
         nonlocal clock
         for page in range(1, 5):
             clock += timedelta(seconds=exposure_findings.RUN_STALE_SECONDS // 2)
-            await scanner_findings.page_read(page * 100)
+            await ctem_scanner_findings._page_read(page * 100)
             seen.append((await intake.last_runs(None))[INTEGRATION])
-        return scanner_findings.ScannerRead(error="end of the test")
+        return ctem_scanner_findings.ScannerRead(error="end of the test")
 
     await _sync(monkeypatch, _slow)
     assert [run["read"] for run in seen] == [100, 200, 300, 400]
