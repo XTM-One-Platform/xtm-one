@@ -218,6 +218,9 @@ def test_the_database_licence_is_installed_through_the_settings_api_and_read_bac
 
     def api(method, path, token=None, body=None):
         calls.append((method, path, body))
+        # The license details are answered to a signed-in caller only.
+        if path == "/platform/config" and not token:
+            return {"xtm_license": None}
         return answers.get((method, path), {})
 
     base = "http://localhost:3100"

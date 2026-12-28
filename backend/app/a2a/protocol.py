@@ -430,8 +430,8 @@ INSTANCE_METADATA_KEY: Final = "xtmOneInstance"
 def instance_metadata(instance_id: str, platform_name: str) -> dict[str, Any]:
     """The metadata an opted-in integration sends: who is calling, nothing else.
 
-    Two public values (both already served on ``GET /platform/config``): the
-    Instance ID and the display name. Never a URL, a user, a run or a token.
+    Two values, sent only by an integration that opted in: the Instance ID and
+    the display name. Never a URL, a user, a run or a token.
     """
     return {INSTANCE_METADATA_KEY: {"instanceId": instance_id, "platformName": platform_name}}
 

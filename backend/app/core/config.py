@@ -2994,11 +2994,6 @@ class Settings(BaseSettings):
     # the step runs, the save warns, and the Security Audit lists the flows.
     # Read from the environment only.
     flow_targets_owner_reach_strict: bool = False
-    # Before sign-in, GET /platform/config answers only what the sign-in page
-    # reads: no version, instance id, license details, quotas, connection status
-    # or security switches. False by default: it answers every field to anyone,
-    # and the Security Audit warns. Read from the environment only.
-    platform_config_requires_sign_in: bool = False
     # While local sign-in is off (SSO only), no password is reset by a link: none
     # is sent, by the person or by an administrator, and those already sent are
     # refused. False by default: a reset works whether local sign-in is on or

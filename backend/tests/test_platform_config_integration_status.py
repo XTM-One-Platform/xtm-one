@@ -1,10 +1,10 @@
 """Coverage for the OpenCTI ↔ OpenAEV link status in ``GET /platform/config``.
 
-The public config payload carries ``integration_status`` so the state of the
-integration link between OpenCTI and OpenAEV — and how fresh that answer is —
-can be read in a single unauthenticated call (status page, external probe,
-support triage) without hitting the authenticated
-``/platform/registrations`` endpoint.
+The config answered to a signed-in caller carries ``integration_status`` so the
+state of the integration link between OpenCTI and OpenAEV — and how fresh that
+answer is — can be read in a single call, without hitting
+``/platform/registrations``. Before sign-in it is at its default
+(``test_platform_config_before_sign_in.py``).
 
 These tests pin:
   * the tri-state mapping per product (connected / disconnected / not_registered),
@@ -12,7 +12,7 @@ These tests pin:
   * ``last_checked_at`` = the last heartbeat (the de-facto verification), with
     the aggregate taking the freshest of the two,
   * the payload staying free of the URL / title / version / license details
-    that belong to the authenticated endpoint.
+    that belong to ``/platform/registrations``.
 """
 
 from __future__ import annotations

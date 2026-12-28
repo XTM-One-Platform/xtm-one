@@ -1872,7 +1872,7 @@ def seed_database_licence(token: str, base: str) -> dict[str, str]:
     if not pem:
         raise RuntimeError("the platform handed this lab no ENTERPRISE_LICENSE to store in the database")
     api("PUT", "/settings/platform", token, {"enterprise_license": pem})
-    config = api("GET", "/platform/config")
+    config = api("GET", "/platform/config", token)
     xtm = config.get("xtm_license") if isinstance(config, dict) else None
     source = xtm.get("license_source") if isinstance(xtm, dict) else None
     if source != "database":

@@ -251,7 +251,7 @@ test.describe.serial('Agents — CRUD lifecycle', () => {
       return (await resp.json()).builtin_tool_ids ?? [];
     };
     try {
-      const config = await (await apiCtx.get('/api/v1/platform/config')).json();
+      const config = await (await apiCtx.get('/api/v1/platform/config', { headers })).json();
       test.skip(config.disable_code_interpreter !== true, 'The code interpreter is enabled on this deployment');
 
       const agents: { id: string; name: string }[] = await (await apiCtx.get('/api/v1/agents', { headers })).json();
