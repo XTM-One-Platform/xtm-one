@@ -4,7 +4,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SESSION_RETURN_PATH_KEY } from "@/lib/session";
+import { SESSION_END_REASON_KEY, SESSION_RETURN_PATH_KEY } from "@/lib/session";
 
 const calls = vi.fn();
 
@@ -19,6 +19,8 @@ async function page() {
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
+  // Where the test before signed out to.
+  window.history.replaceState(null, "", "/");
   calls.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", calls);
   // jsdom does not navigate; what the app stores is what is checked.
@@ -84,5 +86,72 @@ describe("a session refused after a sign-out in another tab", () => {
     endSession("lifetime", "mine");
     expect(getToken()).toBeNull();
     expect(sessionStorage.getItem(SESSION_RETURN_PATH_KEY)).toBe("/");
+  });
+});
+
+describe("another tab ends the session this page shows", () => {
+  const TOKEN = "copilot_token";
+  /** What the browser tells this tab once another one changed the storage they share. */
+  const changed = (key: string | null, newValue: string | null = null) =>
+    window.dispatchEvent(new StorageEvent("storage", { key, oldValue: "mine", newValue }));
+  /** `endSession` leaves its reason as it signs out: none left means it did not run. */
+  const ended = () => localStorage.getItem(SESSION_END_REASON_KEY);
+  const refused = () => new Response(JSON.stringify({ detail: "Not authenticated" }), { status: 401 });
+
+  it("signs this page out as soon as the token goes", async () => {
+    const { followStoredSession } = await page();
+    const stop = followStoredSession();
+    changed(TOKEN);
+    expect(ended()).toBe("signed_out");
+    expect(sessionStorage.getItem(SESSION_RETURN_PATH_KEY)).toBeNull();
+    stop();
+  });
+
+  it("signs this page out when the whole storage is cleared", async () => {
+    const { followStoredSession } = await page();
+    const stop = followStoredSession();
+    changed(null);
+    expect(ended()).toBe("signed_out");
+    stop();
+  });
+
+  it("keeps the reason the other tab ended it for, and the page to come back to", async () => {
+    const { followStoredSession } = await page();
+    const stop = followStoredSession();
+    localStorage.setItem(SESSION_END_REASON_KEY, "idle");
+    changed(TOKEN);
+    expect(ended()).toBe("idle");
+    expect(sessionStorage.getItem(SESSION_RETURN_PATH_KEY)).toBe("/");
+    stop();
+  });
+
+  it("ends nothing when the token is replaced, or another key changes", async () => {
+    const { followStoredSession, setToken, getToken } = await page();
+    const stop = followStoredSession();
+    changed("theme");
+    expect(ended()).toBeNull();
+    setToken("impersonated");
+    changed(TOKEN, "impersonated");
+    expect(ended()).toBeNull();
+    expect(getToken()).toBe("impersonated");
+    stop();
+  });
+
+  it("signs this page out when a request left without a token is refused", async () => {
+    const { followStoredSession, api } = await page();
+    const stop = followStoredSession();
+    calls.mockResolvedValue(refused());
+    await expect(api.get("/agents")).rejects.toMatchObject({ status: 401 });
+    expect(ended()).toBe("signed_out");
+    stop();
+  });
+
+  it("leaves the sign-in and public pages alone", async () => {
+    const { followStoredSession, api } = await page();
+    followStoredSession()();
+    changed(TOKEN);
+    calls.mockResolvedValue(refused());
+    await expect(api.post("/auth/login", {})).rejects.toThrow("Not authenticated");
+    expect(ended()).toBeNull();
   });
 });

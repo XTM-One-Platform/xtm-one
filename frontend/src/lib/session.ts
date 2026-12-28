@@ -35,6 +35,9 @@ export const SESSION_ENDED_PARAM = "session_ended";
 /** Where the page a session ended on is kept, to land there again after the sign-in. */
 export const SESSION_RETURN_PATH_KEY = "session_return_path";
 
+/** Where a tab that ends the session leaves why, for the other tabs of this browser (local storage). */
+export const SESSION_END_REASON_KEY = "session_end_reason";
+
 /** A reason the session-expiry signals carry (`pin` comes from the PIN lock, never from them). */
 function asReason(value: unknown): SessionEndReason | null {
   return value === "idle" || value === "lifetime" || value === "signed_out" ? value : null;
@@ -50,6 +53,11 @@ export function sessionEndReason(detail: unknown): SessionEndReason | null {
 /** The reason a `session_expired` event names (the chat panel's `onSessionEnded`), its lifetime when it names none. */
 export function namedSessionEndReason(reason: unknown): SessionEndReason {
   return asReason(reason) ?? "lifetime";
+}
+
+/** The reason another tab left under {@link SESSION_END_REASON_KEY}: a sign-out when it left none. */
+export function storedSessionEndReason(value: string | null): SessionEndReason {
+  return value === "pin" ? "pin" : (asReason(value) ?? "signed_out");
 }
 
 /** The reason an activity stream's `session_expired` event carries. */

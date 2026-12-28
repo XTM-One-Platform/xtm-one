@@ -17,9 +17,11 @@ import { isPublicVideoPath } from "@/lib/public-video";
 import { APP_LOCKED_EVENT, appLockCode, isAppLockEnded } from "@/lib/app-lock";
 import { parseRetryAfterSeconds } from "@/lib/retry-after";
 import {
+  SESSION_END_REASON_KEY,
   SESSION_RETURN_PATH_KEY,
   sessionEndReason,
   sessionEndedLoginPath,
+  storedSessionEndReason,
   type SessionEndReason,
 } from "@/lib/session";
 import type { DesktopSession } from "@/types";
@@ -106,6 +108,7 @@ export function setToken(token: string) {
 }
 
 function clearToken() {
+  localStorage.removeItem(SESSION_END_REASON_KEY);
   changeSession(() => localStorage.removeItem(TOKEN_KEY));
 }
 
@@ -138,8 +141,12 @@ export function stopImpersonation() {
   });
 }
 
-/** Clear all tokens including impersonation backup (used on full logout). */
-export function clearAllTokens() {
+/**
+ * Clear all tokens including impersonation backup (used on full logout). The
+ * reason is left first: the other tabs read it when they see the token go.
+ */
+export function clearAllTokens(reason: SessionEndReason = "signed_out") {
+  localStorage.setItem(SESSION_END_REASON_KEY, reason);
   changeSession(() => writeStoredSession({ token: null, admin_token: null }));
 }
 
@@ -178,7 +185,7 @@ export function endSession(reason: SessionEndReason, endedToken: string | null =
   sessionEndIssued = true;
   const stored = getToken();
   if (stored && endedToken && stored !== endedToken) {
-    window.location.href = withBasePath("/");
+    window.location.reload();
     return;
   }
   if (reason !== "signed_out") {
@@ -189,8 +196,31 @@ export function endSession(reason: SessionEndReason, endedToken: string | null =
       // Storage disabled: the person lands on the home page after signing in.
     }
   }
-  clearAllTokens();
+  clearAllTokens(reason);
   window.location.href = withBasePath(sessionEndedLoginPath(reason));
+}
+
+/** Whether a signed-in page is shown: a request it sends without a token means the session is gone. */
+let signedInPage = false;
+
+/**
+ * While a signed-in page is shown, follow the session this browser stores: once
+ * another tab ends it, this one opens the sign-in page too, for the same
+ * reason. A token replaced by another (impersonation, a new sign-in) ends
+ * nothing. Returns what stops following.
+ */
+export function followStoredSession(): () => void {
+  const onStorage = (event: StorageEvent) => {
+    // A null key is the whole storage cleared.
+    if ((event.key !== null && event.key !== TOKEN_KEY) || getToken()) return;
+    endSession(storedSessionEndReason(localStorage.getItem(SESSION_END_REASON_KEY)));
+  };
+  signedInPage = true;
+  window.addEventListener("storage", onStorage);
+  return () => {
+    signedInPage = false;
+    window.removeEventListener("storage", onStorage);
+  };
 }
 
 /** Fetch wrapper that translates direct network errors (backend completely
@@ -326,6 +356,11 @@ async function throwForErrorResponse(response: Response, token: string | null): 
       }
       clearToken();
       window.location.href = withBasePath("/login");
+      throw Object.assign(new Error("Unauthorized"), { status: 401 });
+    }
+    if (signedInPage && !getToken()) {
+      // Another tab ended the session before this request left.
+      endSession(storedSessionEndReason(localStorage.getItem(SESSION_END_REASON_KEY)));
       throw Object.assign(new Error("Unauthorized"), { status: 401 });
     }
     const error = await response.json().catch(() => ({ detail: "Invalid credentials" }));
