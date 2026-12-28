@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.defender import control_members
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_side_findings as side
 from app.services import ctem_control_source_members as source
@@ -97,12 +98,12 @@ def test_member_evidence_names_the_same_control(key: str) -> None:
 
 
 def test_the_assessment_query_reads_the_latest_failing_assessment_per_device() -> None:
-    query = source.assessment_query("scid-5091")
+    query = control_members.assessment_query("scid-5091")
     assert 'ConfigurationId == "scid-5091"' in query
     assert "arg_max(Timestamp, *) by DeviceId" in query
     assert "IsApplicable == 1 and IsCompliant == 0" in query
     with pytest.raises(ValueError):
-        source.assessment_query('scid-1" | take 1')
+        control_members.assessment_query('scid-1" | take 1')
 
 
 class _Resp:
@@ -137,7 +138,7 @@ async def test_a_configuration_check_reads_its_failing_devices() -> None:
     rows = [{"DeviceName": f"mac-{n}.corp", "ConfigurationName": name} for n in range(165)]
     rows.append({"DeviceName": "mac-0.corp", "ConfigurationName": name})
     http = _Http(post=_Resp(200, {"Results": rows}))
-    answer = await source.read_defender("t", "scid", "scid-5091", client=http)
+    answer = await control_members.read_defender("t", "scid", "scid-5091", client=http)
     assert answer.read and len(answer.devices) == 165 and answer.name == name
     assert http.posted[0]["url"].endswith("/advancedqueries/run")
 
@@ -145,14 +146,14 @@ async def test_a_configuration_check_reads_its_failing_devices() -> None:
 async def test_a_health_state_reads_its_machines() -> None:
     machines = [{"id": f"m{n}", "computerDnsName": f"mac-{n}.corp", "osPlatform": "macOS"} for n in range(6)]
     http = _Http(get=_Resp(200, {"value": machines}))
-    answer = await source.read_defender("t", "health", "nosensordata", client=http)
+    answer = await control_members.read_defender("t", "health", "nosensordata", client=http)
     assert answer.read and answer.devices == [f"mac-{n}.corp" for n in range(6)]
     assert "healthStatus%20eq%20%27NoSensorData%27" in http.got[0]
 
 
 async def test_a_refused_query_and_export_name_both_permissions() -> None:
     http = _Http(post=_Resp(403, {}), get=_Resp(403, {}))
-    answer = await source.read_defender("t", "scid", "scid-5091", client=http)
+    answer = await control_members.read_defender("t", "scid", "scid-5091", client=http)
     assert answer.devices == [] and not answer.read
     assert "AdvancedQuery.Read.All" in answer.error and "HTTP 403" in answer.error
 
@@ -174,7 +175,7 @@ async def test_a_refused_query_falls_back_on_the_configuration_export() -> None:
         {"configurationId": "scid-9", "isApplicable": True, "isCompliant": False, "deviceName": "mac-other"},
     ]
     http = _Http(post=_Resp(403, {}), get=_Resp(200, {"value": page}))
-    answer = await source.read_defender("t", "scid", "scid-5091", client=http)
+    answer = await control_members.read_defender("t", "scid", "scid-5091", client=http)
     assert answer.read and len(answer.devices) == 165 and answer.name == "Enable Gatekeeper"
     assert "mac-ok" not in answer.devices and "mac-other" not in answer.devices
     assert "SecureConfigurationsAssessmentByMachine" in http.got[0]
@@ -186,7 +187,7 @@ def test_export_failing_keeps_the_applicable_non_compliant_rows_of_its_check() -
         {"configurationId": "scid-5091", "isApplicable": False, "isCompliant": False, "deviceName": "b"},
         {"configurationId": "scid-5091", "isApplicable": True, "isCompliant": None, "deviceName": "c"},
     ]
-    assert source.export_failing(rows, "scid-5091") == (["a"], "")
+    assert control_members.export_failing(rows, "scid-5091") == (["a"], "")
 
 
 async def test_a_slow_read_carries_over_to_the_next_sweep(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,7 +202,7 @@ async def test_a_slow_read_carries_over_to_the_next_sweep(monkeypatch: pytest.Mo
         return _answer(["mac-1", "mac-2"])
 
     monkeypatch.setattr(source, "_bearers", bearers)
-    monkeypatch.setattr(source, "read_defender", read)
+    monkeypatch.setattr(control_members, "read_defender", read)
     monkeypatch.setattr(source, "SWEEP_WAIT_SECONDS", 0.01)
     first = await source.read_source(None, SCID_KEY, now=0.0)  # type: ignore[arg-type]
     assert first is not None and first.pending and not first.read
@@ -233,7 +234,7 @@ async def test_failing_devices_is_cached_and_a_failure_is_retried_later(monkeypa
         return _answer(["mac-1"]) if len(calls) > 1 else source.SourceRead(error="defender: HTTP 500")
 
     monkeypatch.setattr(source, "_bearers", bearers)
-    monkeypatch.setattr(source, "read_defender", read)
+    monkeypatch.setattr(control_members, "read_defender", read)
     assert await source.failing_devices(None, SCID_KEY, now=0.0) == []  # type: ignore[arg-type]
     assert await source.failing_devices(None, SCID_KEY, now=1.0) == []  # type: ignore[arg-type]
     assert len(calls) == 1
@@ -432,7 +433,7 @@ async def test_a_failed_read_is_noted_and_keeps_the_title(monkeypatch: pytest.Mo
     case = _case([SCID_KEY])
     fix = loop.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
     session = _Session([[({"check_id": "scid-5091"}, None)], []])
-    refused = source.SourceRead(error=source.refused_message(403, "AdvancedQuery.Read.All"), tried_at="t0")
+    refused = source.SourceRead(error=control_members.refused_message(403, "AdvancedQuery.Read.All"), tried_at="t0")
 
     async def failing(*_a: Any, **_k: Any) -> source.SourceRead:
         return refused

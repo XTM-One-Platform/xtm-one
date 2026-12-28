@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.defender import control_members
 from app.services import ctem_accepted_risk_fixed as accepted
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_side_findings as side
@@ -76,7 +77,7 @@ class _Defender:
 
 
 async def _read(http: _Defender, state: str = "nosensordata") -> source.SourceRead:
-    answer = await source.read_defender("t", "health", state, client=http)
+    answer = await control_members.read_defender("t", "health", state, client=http)
     answer.tried_at = NOW.isoformat()
     return answer
 
@@ -137,12 +138,12 @@ def _open(signals: list[Any], issues: list[Any]) -> list[str]:
 
 
 def test_the_query_reads_the_tables_the_sensor_fills_and_no_status_table() -> None:
-    query = source.telemetry_query([IDS["mac-0"]])
+    query = control_members.telemetry_query([IDS["mac-0"]])
     assert "DeviceInfo" not in query and "DeviceNetworkInfo" not in query
     for table in ("Process", "Network", "File", "Logon", "ImageLoad", "Registry"):
         assert f"Device{table}Events" in query
     assert "DeviceEvents" in query
-    assert f"ago({source.ACTIVITY_LOOKBACK_DAYS}d)" in query
+    assert f"ago({control_members.ACTIVITY_LOOKBACK_DAYS}d)" in query
 
 
 # --- Who is a member -----------------------------------------------------------------
@@ -267,7 +268,7 @@ async def test_a_threshold_longer_than_the_lookback_never_leaves_out_a_device_on
 @pytest.mark.parametrize(
     ("http", "why"),
     [
-        (_Defender({}, status=403), source.ADVANCED_QUERY_PERMISSION),
+        (_Defender({}, status=403), control_members.ADVANCED_QUERY_PERMISSION),
         (_Defender({}, status=429), "HTTP 429"),
         (_Defender({"mac-0": _ago(days=1)}, delay=5), "took too long"),
         (_Defender({}, body={}), "failed (KeyError)"),
@@ -277,7 +278,7 @@ async def test_a_threshold_longer_than_the_lookback_never_leaves_out_a_device_on
 async def test_an_activity_query_that_does_not_answer_keeps_every_device(
     monkeypatch: pytest.MonkeyPatch, http: _Defender, why: str
 ) -> None:
-    monkeypatch.setattr(source, "READ_TIMEOUT_SECONDS", source.ACTIVITY_MARGIN_SECONDS + 0.2)
+    monkeypatch.setattr(source, "READ_TIMEOUT_SECONDS", control_members.ACTIVITY_MARGIN_SECONDS + 0.2)
     answer = source.within_threshold(await _read(http), NO_DATA_KEY, 7, now=NOW)
     assert answer.read and answer.devices == NAMES and answer.left_out == []
     assert why in answer.telemetry_error
