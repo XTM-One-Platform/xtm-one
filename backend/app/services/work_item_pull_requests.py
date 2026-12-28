@@ -50,7 +50,8 @@ that names the pull request:
   the inbox finalizer never parks an item on it, see ``settle_inbox_work_item``).
 * **Dequeued** - the code host dropped the pull request from its merge queue
   without merging it (failed queue checks): no CI event follows, so the item
-  is dispatched once per removal with the conclusion ``dequeued`` (#200).
+  is dispatched once per removal with the conclusion ``dequeued`` (#200). The
+  CI poll reads a removal no delivery reported (#7063).
 * **Conflict** - a conflict with the base sends no event either: the CI poll
   reads it and dispatches the item once per head with ``conflict`` (#200).
 * **Closed** - a dated note; with ``complete_on_merge`` the item is completed
@@ -803,18 +804,20 @@ def _apply_dequeued(binding: dict[str, Any], event: PullRequestEvent) -> CiCompl
 
     GitHub sends no CI event when it drops a pull request from its merge queue
     (failed queue checks, a conflict in the group): the item waiting on the
-    merge would wait forever. The delivery's id keys the dispatch (the removal
-    time without one): a redelivery carries the same id and is dropped, and a
-    second removal of the same head carries another and wakes again, even when
-    both are given the same time (#7031).
+    merge would wait forever. The removal is recorded on the binding, across
+    heads (``work_item_blocked_refs.record_removal``, the rule the references
+    follow): a redelivery, and the late delivery of a removal the poll read, are
+    dropped, and a second removal of the same head wakes again (#7031, #7063).
     """
+    from app.services.work_item_blocked_refs import record_removal
+
     if binding.get("state", "open") != "open":
         return None
     ci = dict(binding.get("ci") or {}) if isinstance(binding.get("ci"), dict) else {}
     sha = event.head_sha or ci.get("head_sha") or binding.get("head_sha")
     key = f"{sha or '?'}:{DEQUEUED_CONCLUSION}:{event.delivery_id or event.closed_at or event.conclusion or ''}"
     dispatched = list(ci.get("dispatched") or [])
-    if key in dispatched:
+    if not record_removal(binding, event) or key in dispatched:
         ci["dropped"] = int(ci.get("dropped") or 0) + 1
         binding["ci"] = ci
         return None
@@ -1517,9 +1520,18 @@ def record_unconfirmed_failure(payload: object, done: CiCompleted, state: dict |
     return out, None
 
 
-async def _apply_to_item(item_id: uuid.UUID, event: PullRequestEvent, now: datetime) -> list[str]:
+async def _apply_to_item(
+    item_id: uuid.UUID, event: PullRequestEvent, now: datetime, *, polled_removal: bool = False
+) -> list[str]:
+    """Apply *event* to one item on its locked row, then dispatch what it owes.
+
+    *polled_removal*: a merge queue removal read by the CI poll, not delivered. It counts
+    only for an item still parked on its pull requests alone, and only when it came after
+    the item was blocked (#7063).
+    """
     from app.core.database import async_session
     from app.services.work_item import publish_transition, waits_on_items
+    from app.services.work_item_blocked_refs import removal_since_blocked
 
     to_dispatch: list[CiCompleted] = []
     actions: list[str] = []
@@ -1536,6 +1548,8 @@ async def _apply_to_item(item_id: uuid.UUID, event: PullRequestEvent, now: datet
         # Parked on its pull requests alone (a reason, no waker): read before the
         # event marks a binding closed, since that check counts the open ones.
         parked = parked_without_release(item)
+        if polled_removal and not (parked and removal_since_blocked(item, event.closed_at)):
+            return []
         payload, outcomes = apply_pull_request_event(item.payload, event, now)
         item.payload = payload
         notes = list(item.claim_notes or [])
@@ -1593,6 +1607,8 @@ async def _apply_to_item(item_id: uuid.UUID, event: PullRequestEvent, now: datet
         else:
             what = await _dispatch(item_id, done, now)
             actions.append("dispatched" if what.startswith("dispatched") else "queued")
+        if polled_removal:
+            what = f"read live, no delivery had come; {what}"
         async with async_session() as db:
             item = (
                 await db.execute(select(WorkItem).where(WorkItem.id == item_id).with_for_update())
@@ -1918,6 +1934,37 @@ async def _apply_polled_closings(item_id: uuid.UUID, bindings: list[dict], user_
         logger.warning("Polled closing could not move work item %s: %s", item_id, format_exception_message(exc))
 
 
+async def _read_queue_removal(
+    repo: str,
+    number: int,
+    user_id: Any,
+    tokens: dict[tuple[str, str], str | None],
+    seen: dict[tuple[str, str, str, int], PullRequestEvent | None],
+) -> PullRequestEvent | None:
+    """The latest merge queue removal of an open pull request out of its queue, ``None`` otherwise. Never raises.
+
+    *seen* keeps what the pass already read with the same credential: several items may
+    name one pull request.
+    """
+    from app.integrations.reference_state import queue_removal_readers
+
+    for provider, reader in queue_removal_readers().items():
+        token = tokens.get((provider, str(user_id)))
+        if not token:
+            continue
+        key = (provider, str(user_id), repo, number)
+        if key not in seen:
+            seen[key] = None
+            try:
+                seen[key] = await reader(repo, number, token)
+            except Exception as exc:
+                logger.info("Merge queue removal of %s#%s not read: %s", repo, number, format_exception_message(exc))
+        event = seen[key]
+        if event is not None:
+            return event
+    return None
+
+
 async def poll_pull_request_ci(now: datetime | None = None) -> dict:
     """Hand back the items parked on a pull request whose CI completed with no delivery.
 
@@ -1936,6 +1983,14 @@ async def poll_pull_request_ci(now: datetime | None = None) -> dict:
     came still releases the item (#11045). An item back in the queue but
     deferred on an unchanged red (:func:`red_deferred`) is read the same way:
     a new conclusion clears the deferral and dispatches it (#11185).
+
+    A pull request the merge queue dropped with no delivery owes no new CI verdict:
+    unless the CI read says it is queued, its latest removal is read with the
+    :data:`~app.integrations.reference_state.QueueRemovalReader` and applied through
+    the delivery's path (#7063). The CI read saying nothing of the queue proves
+    nothing (it reads the queue of a green, ready head only): the removal reader
+    decides. An item read for its snapshot alone (:func:`ci_snapshot_stale`) or
+    deferred on a red has no removal read.
 
     ``{"read": r, "dispatched": n, "queued": m}``, plus ``released`` and
     ``completed`` when a polled closing did either. Never raises.
@@ -1990,20 +2045,22 @@ async def poll_pull_request_ci(now: datetime | None = None) -> dict:
                     item.id,
                     item.user_id,
                     [b for b in pull_request_bindings(item.payload) if b.get("state", "open") == "open"],
+                    parked_without_release(item),
                 )
                 for item in rows
                 if (ci_poll_candidate(item) or ci_snapshot_stale(item))
                 and now_mono - _ci_polled.get(item.id, -CI_POLL_QUIET_SECONDS) >= CI_POLL_QUIET_SECONDS
             ][:CI_POLL_MAX_ITEMS]
             tokens: dict[tuple[str, str], str | None] = {}
-            for _, user_id, _ in candidates:
+            for _, user_id, _, _ in candidates:
                 for provider in readers:
                     if (provider, str(user_id)) not in tokens:
                         tokens[(provider, str(user_id))] = await reference_token(db, provider, user_id)
     except Exception as exc:
         logger.warning("Pull request CI not polled: %s", format_exception_message(exc))
         return counts
-    for item_id, user_id, bindings in candidates:
+    removals: dict[tuple[str, str, str, int], PullRequestEvent | None] = {}
+    for item_id, user_id, bindings, parked in candidates:
         _ci_polled[item_id] = now_mono
         reads: dict[tuple[str, int], dict] = {}
         unread: list[dict] = []
@@ -2036,7 +2093,15 @@ async def poll_pull_request_ci(now: datetime | None = None) -> dict:
         if not reads:
             continue
         try:
-            for action in await _apply_polled(item_id, reads, _now()):
+            actions = await _apply_polled(item_id, reads, _now())
+            if parked and not actions:
+                for (repo, number), state in reads.items():
+                    if state.get("merge_queue") is True:
+                        continue
+                    removal = await _read_queue_removal(repo, number, user_id, tokens, removals)
+                    if removal is not None:
+                        actions += await _apply_to_item(item_id, removal, _now(), polled_removal=True)
+            for action in actions:
                 counts[action] = counts.get(action, 0) + 1
         except Exception as exc:
             logger.warning("Polled CI could not move work item %s: %s", item_id, format_exception_message(exc))

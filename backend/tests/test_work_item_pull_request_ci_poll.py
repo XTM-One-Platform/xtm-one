@@ -227,6 +227,7 @@ def wired(monkeypatch):
         return dict(state) if (repo, number) == (REPO, 7) else None
 
     monkeypatch.setattr(reference_state, "_PULL_REQUEST_CI_READERS", {"github": reader})
+    monkeypatch.setattr(reference_state, "_QUEUE_REMOVAL_READERS", {})
     return SimpleNamespace(item=item, dispatched=dispatched, state=state, session=session)
 
 

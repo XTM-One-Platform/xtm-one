@@ -52,6 +52,7 @@ from app.integrations.reference_state import (
     register_commit_containment_reader,
     register_pull_request_ci_reader,
     register_queue_removal_dater,
+    register_queue_removal_reader,
     register_reference_state_reader,
     register_tag_reader,
     register_workflow_run_reader,
@@ -99,6 +100,7 @@ from .reference_state import (
     read_commit_containment,
     read_first_workflow_run,
     read_pull_request_ci,
+    read_queue_removal,
     read_reference_state,
     read_tag_carrying,
 )
@@ -116,6 +118,8 @@ register_run_payload_shaper("github", shape_github_run_payload)
 register_reference_state_reader("github", read_reference_state)
 # When a pull request left its merge queue, which the delivery does not say.
 register_queue_removal_dater("github", date_queue_removal)
+# The latest removal of a pull request out of its queue, when no delivery came.
+register_queue_removal_reader("github", read_queue_removal)
 # The closed pull requests of a head branch, for a reference that follows its successor.
 register_branch_closings_reader("github", read_branch_closings)
 # Whether a build carries a merge commit, for an item blocked on a deployment.
