@@ -139,6 +139,7 @@ def test_non_identifiers_are_rejected(index, table):
         "w4wsp3314004_workspace_shared_identity.py",
         "i7con1939005_investigation_continuation.py",
         "f2runix5258_index_file_attachments_assignment_run_id.py",
+        "w7006refidx1_index_workset_item_references.py",
     ],
 )
 def test_the_rolling_deploy_chain_never_builds_concurrently_on_upgrade(filename):

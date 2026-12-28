@@ -1,4 +1,4 @@
-"""Every reference to ``assignment_runs`` is indexed.
+"""Every reference to ``assignment_runs`` is indexed, and every reference ``workset_items`` holds.
 
 Runs are deleted by the thousand - with their agent, with their assignment, by
 the run purges - and PostgreSQL applies each foreign key's ``ON DELETE`` action
@@ -7,6 +7,10 @@ index leads with is scanned whole for every run deleted:
 ``file_attachments.assignment_run_id`` was one, and an agent with a few
 thousand runs could no longer be deleted, its run delete cancelled by the 30 s
 ``statement_timeout`` on every attempt.
+
+``workset_items`` is read whole the same way when a workset, a file or an agent
+it points at is deleted: ``duplicate_of`` had no index, and the retention sweep
+could not purge one workset (#7006).
 """
 
 from __future__ import annotations
@@ -67,4 +71,17 @@ def test_every_run_reference_is_indexed():
         + ". Deleting runs then scans the referencing table once per run. "
         "Declare the index on the model (index=True) and build it in a migration "
         "with create_index_in_place (see f2runix5258)."
+    )
+
+
+def test_every_reference_of_a_workset_item_is_indexed() -> None:
+    items = Base.metadata.tables["workset_items"]
+    references = {fk.parent.name for fk in items.foreign_keys}
+
+    assert "duplicate_of" in references
+    assert references <= _leading_columns(items), (
+        "Foreign key(s) of workset_items that no index leads with: "
+        + ", ".join(sorted(references - _leading_columns(items)))
+        + ". Deleting a workset, a file or an agent then scans the table once per deleted row. "
+        "Declare the index on the model and build it in a migration with create_index_in_place (see w7006refidx1)."
     )
