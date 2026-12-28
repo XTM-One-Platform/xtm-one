@@ -51,7 +51,7 @@ import shutil
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -2817,6 +2817,28 @@ class MCPConnection:
 # ---------------------------------------------------------------------------
 
 
+class _ServerExecutor(ToolExecutor):
+    """Runs the tools of ONE connection of a manager (:meth:`MCPManager.executor_for`)."""
+
+    def __init__(self, manager: MCPManager, connection: MCPConnection) -> None:
+        self._manager = manager
+        self._connection = connection
+
+    @property
+    def bound_servers(self) -> Mapping[str, str]:
+        """Every MCP server of the run (:attr:`MCPManager.bound_servers`)."""
+        return self._manager.bound_servers
+
+    async def execute_tool(self, call: ToolCall) -> ToolResult:
+        if self._connection.has_tool(call.name):
+            return await self._connection.execute_tool(call)
+        return ToolResult(
+            tool_call_id=call.id,
+            content=f"MCP server '{self._connection.config.name}' does not provide tool '{call.name}'",
+            is_error=True,
+        )
+
+
 class MCPManager(ToolExecutor):
     """Manages connections to multiple MCP servers.
 
@@ -2830,6 +2852,34 @@ class MCPManager(ToolExecutor):
         self._failed_servers: list[str] = []
         self._failed_server_durations: dict[str, int] = {}
         self._disabled_servers: list[str] = []
+        self._bound_servers: dict[str, str] = {}
+
+    # -- bound servers -------------------------------------------------------
+
+    def declare_servers(self, servers: Mapping[str, str]) -> None:
+        """Name every MCP server the run binds (id -> name), before any is loaded.
+
+        A server that then fails to load still counts: its name may read like
+        another's, and a call that could mean either is refused.
+        """
+        self._bound_servers.update(servers)
+
+    @property
+    def bound_servers(self) -> Mapping[str, str]:
+        """The servers :meth:`declare_servers` named, id -> name."""
+        return dict(self._bound_servers)
+
+    def executor_for(self, config: MCPServerRuntime) -> ToolExecutor:
+        """The executor of the tools *config*'s connection returned.
+
+        Two bound servers may offer the same tool name. The manager only knows
+        the name and would run the first server's; the caller registers each
+        server's tools with that server's own executor instead (#7025).
+        """
+        for conn in self._connections:
+            if conn.config is config:
+                return _ServerExecutor(self, conn)
+        raise LookupError(f"MCP server '{config.name}' is not registered with this manager")
 
     # -- failed-server tracking ----------------------------------------------
 

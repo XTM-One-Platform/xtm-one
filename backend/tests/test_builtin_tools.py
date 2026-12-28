@@ -320,6 +320,9 @@ def test_load_mcp_tools_skips_cancelled_connect_result(monkeypatch):
         async def connect_server(self, _runtime: Any) -> list[Any]:
             raise asyncio.CancelledError()
 
+        def declare_servers(self, _servers: Any) -> None:
+            return None
+
         def register_cached_server(self, _runtime: Any, _cached_tools: Any) -> list[Any]:
             raise AssertionError("register_cached_server should not be called")
 

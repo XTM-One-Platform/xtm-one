@@ -2029,9 +2029,9 @@ async def _add_widget_mcp_servers(
     from app.services.builtin_tools.loaders import scoped_mcp_tools
     from app.services.vault import SecretUnavailableError
 
-    for srv in servers:
-        if not srv.enabled:
-            continue
+    enabled = [srv for srv in servers if srv.enabled]
+    mcp_manager.declare_servers({str(srv.id): srv.name for srv in enabled})
+    for srv in enabled:
         try:
             runtime = await build_mcp_runtime(srv)
         except SecretUnavailableError:
@@ -2048,7 +2048,10 @@ async def _add_widget_mcp_servers(
             logger.info("MCP server %s left out of public chat: %s", srv.id, format_exception_message(exc))
             continue
         # The agent's own tool scope on this server holds here too.
-        composite.add_tools(scoped_mcp_tools(tools, allowed_tools, str(srv.id)), mcp_manager)
+        composite.add_tools(
+            scoped_mcp_tools(tools, allowed_tools, str(srv.id)),
+            mcp_manager.executor_for(runtime),
+        )
 
 
 async def _run_public_agent_turn(
