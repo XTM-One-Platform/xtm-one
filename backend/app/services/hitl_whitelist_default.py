@@ -150,7 +150,9 @@ _READ_ONLY_TRACES = frozenset(
 # ``get_cost_carriers`` reads who carries the quota and cost of agents and
 # fleets (#6669), ``get_departments`` the department mapping and
 # ``get_user_quota`` a person's agentic quota; the tools that change them stay
-# gated.
+# gated. ``list_mcp_clients`` reads the registered OAuth clients (never a
+# secret) and ``get_security_options`` the options of Settings > Access and
+# security (#7055); removing a client and tightening an option stay gated.
 _READ_ONLY_PLATFORM_INSIGHTS = frozenset(
     {
         "get_cost_carriers",
@@ -160,7 +162,9 @@ _READ_ONLY_PLATFORM_INSIGHTS = frozenset(
         "get_platform_overview",
         "get_platform_release_history",
         "get_platform_storage_report",
+        "get_security_options",
         "get_user_default_agents",
+        "list_mcp_clients",
         "list_oauth_defaults",
         "list_platform_sessions",
         "list_platform_traces",

@@ -48,6 +48,9 @@ TOOLS = {
     # The department mapping and a person's agentic quota (#6669).
     "get_departments",
     "get_user_quota",
+    # The registered OAuth clients and the security options (#7055).
+    "list_mcp_clients",
+    "get_security_options",
 }
 #: The admin-only write served with the suite: gated like any write.
 WRITE_TOOLS = {
@@ -62,6 +65,8 @@ WRITE_TOOLS = {
     "update_departments",
     "set_main_department",
     "set_user_quota",
+    "remove_mcp_clients",
+    "tighten_security_option",
 }
 
 

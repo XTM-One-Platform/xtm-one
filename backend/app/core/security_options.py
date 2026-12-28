@@ -660,15 +660,22 @@ def security_option(key: str) -> Any:
     Synchronous and database-free, so it is safe on every hot path. A key
     that is not registered raises ``KeyError``: that is a programming error.
     """
+    return _effective(key, _stored)
+
+
+def _effective(key: str, stored: Mapping[str, Any]) -> Any:
     option = SECURITY_OPTIONS[key]
     pinned = option.pinned_value()
     if pinned is not None:
         return pinned
-    if key not in _environment_fields():
-        stored = _stored
-        if key in stored:
-            return stored[key]
+    if key not in _environment_fields() and key in stored:
+        return stored[key]
     return option.from_settings()
+
+
+def option_values(stored: Mapping[str, Any]) -> dict[str, Any]:
+    """The effective value of every option with *stored* (normalized) in the database, whatever the snapshot holds."""
+    return {key: _effective(key, stored) for key in SECURITY_OPTIONS}
 
 
 def security_option_source(key: str) -> str:

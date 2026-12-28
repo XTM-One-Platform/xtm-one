@@ -21,6 +21,8 @@ call site reads; this module keeps its snapshot in step with
 * :func:`update_security_options` - the audited write behind the PUT route.
   The caller commits, THEN publishes the returned values: publishing first
   would let this process serve a value a rollback then takes back.
+* :func:`tighten_security_option` - the same write for an administrator's
+  agent, refused when it is not a step up to the option's hardened value.
 """
 
 from __future__ import annotations
@@ -38,10 +40,12 @@ from app.core.proxy_headers import TRUST_PROXY_HEADERS_RISK, UPGRADING_SECTION
 from app.core.security_options import (
     REFRESH_INTERVAL_SECONDS,
     SECURITY_OPTIONS,
+    SECURITY_OPTIONS_PATH,
     is_environment_locked,
     is_locked,
     is_pinned,
     normalize_stored,
+    option_values,
     publish_stored,
     snapshot_ticket,
 )
@@ -52,6 +56,7 @@ if TYPE_CHECKING:
     from fastapi import Request
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from app.models.platform_settings import PlatformSettings
     from app.models.user import User
 
 # The models are imported where they are used: the worker imports this module
@@ -218,23 +223,8 @@ def _display(wire: Any) -> str:
     return str(wire)
 
 
-async def update_security_options(
-    db: AsyncSession,
-    changes: Mapping[str, Any],
-    *,
-    user: User,
-    request: Request | None = None,
-) -> dict[str, Any]:
-    """Apply an administrator's changes; return the stored values to publish.
-
-    ``None`` for a key clears it, back to the default. Refused as a whole,
-    before anything is written: an unknown key or an invalid value (422), an
-    option the platform mode pins (403, with the reason - a stored value it
-    already holds is kept, not cleared), an option its environment variable
-    sets (403 - the variable wins, so a stored value would change nothing and
-    the field reads locked). Every change is audited. The caller commits,
-    then publishes the result.
-    """
+def _checked(changes: Mapping[str, Any]) -> dict[str, Any]:
+    """*changes*, normalized; :class:`SecurityOptionsError` for one no administrator may make."""
     unknown = sorted(key for key in changes if key not in SECURITY_OPTIONS)
     if unknown:
         raise SecurityOptionsError(422, f"Unknown security option(s): {', '.join(unknown)}")
@@ -268,16 +258,19 @@ async def update_security_options(
             problems.append(f"{key}: {exc}")
     if problems:
         raise SecurityOptionsError(422, "; ".join(problems))
+    return normalized
 
+
+async def _locked_settings(db: AsyncSession) -> PlatformSettings:
+    """The settings row, locked until the caller's transaction ends."""
     from app.api.v1.platform_settings_helpers import get_platform_settings
     from app.models.platform_settings import PlatformSettings
-    from app.services.audit import log_audit
 
     await get_platform_settings(db)  # the singleton must exist to be locked
     # A row lock, and the row as it is AFTER a concurrent writer commits
     # (``populate_existing``): two administrators saving different options at
     # once must both land, not the second one's snapshot of the first's row.
-    ps = (
+    return (
         await db.execute(
             select(PlatformSettings)
             .order_by(PlatformSettings.created_at.asc(), PlatformSettings.id.asc())
@@ -286,6 +279,29 @@ async def update_security_options(
             .execution_options(populate_existing=True)
         )
     ).scalar_one()
+
+
+async def update_security_options(
+    db: AsyncSession,
+    changes: Mapping[str, Any],
+    *,
+    user: User,
+    request: Request | None = None,
+) -> dict[str, Any]:
+    """Apply an administrator's changes; return the stored values to publish.
+
+    ``None`` for a key clears it, back to the default. Refused as a whole,
+    before anything is written: an unknown key or an invalid value (422), an
+    option the platform mode pins (403, with the reason - a stored value it
+    already holds is kept, not cleared), an option its environment variable
+    sets (403 - the variable wins, so a stored value would change nothing and
+    the field reads locked). Every change is audited. The caller commits,
+    then publishes the result.
+    """
+    from app.services.audit import log_audit
+
+    normalized = _checked(changes)
+    ps = await _locked_settings(db)
     raw = dict(ps.security_options) if isinstance(ps.security_options, Mapping) else {}
     current = normalize_stored(raw)
 
@@ -325,3 +341,37 @@ async def update_security_options(
                 request=request,
             )
     return normalize_stored(raw)
+
+
+async def tighten_security_option(db: AsyncSession, key: str, value: Any, *, user: User) -> tuple[dict[str, Any], bool]:
+    """:func:`update_security_options` for one option, held to a change that only tightens it.
+
+    What an agent may do for an administrator: whatever text it reads, it
+    cannot weaken the platform. The value is judged against the stored values
+    under the row lock, never this process's snapshot, so it cannot undo a
+    stricter value saved a moment ago. Returns the stored values to publish
+    after the commit, and whether anything changed.
+    """
+    from app.core.security_controls import option_control, option_control_states, tightens
+
+    if value is None:
+        raise SecurityOptionsError(422, f"A value is required; {SECURITY_OPTIONS_PATH} resets an option.")
+    wanted = _checked({key: value})[key]
+    stored = normalize_stored((await _locked_settings(db)).security_options)
+    values = option_values(stored)
+    if values[key] == wanted:
+        return stored, False
+    if not tightens(key, wanted, values):
+        option = SECURITY_OPTIONS[key]
+        control = option_control(key)
+        hardened = (
+            f"its hardened value is {control.hardened}, and its control is {option_control_states(values)[control.id]} now"
+            if control is not None
+            else "no hardened value is registered for it"
+        )
+        raise SecurityOptionsError(
+            403,
+            f'"{option.label}" ({key}) is unchanged: {_display(option.to_wire(wanted))} is not a step up to its '
+            f"hardened value ({hardened}). Any other change is made in {SECURITY_OPTIONS_PATH}.",
+        )
+    return await update_security_options(db, {key: value}, user=user), True
