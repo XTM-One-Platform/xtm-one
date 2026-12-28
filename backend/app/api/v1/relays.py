@@ -70,6 +70,7 @@ from app.api.v1.helpers import (
     handle_company_managed_toggle,
     list_scope_admin_bypass,
     parse_path_id,
+    share_grants_held,
     user_visible_filter,
     user_visible_query,
     wants_access_restriction,
@@ -429,9 +430,10 @@ async def update_relay_group(
         agent_field=None,
         keep_grants=wants_access_restriction(body, group),
     )
+    grants_before = share_grants_held(group)
     if not group.is_company_managed:
-        await apply_group_share_fields(db, group, body, partial=True, null_keeps_stored=True)
-    await apply_user_share_fields(db, group, body, partial=True)
+        await apply_group_share_fields(db, group, body, partial=True, null_keeps_stored=True, acting_user_id=user.id)
+    await apply_user_share_fields(db, group, body, partial=True, acting_user_id=user.id, grants_before=grants_before)
     await log_audit(
         db,
         user=user,

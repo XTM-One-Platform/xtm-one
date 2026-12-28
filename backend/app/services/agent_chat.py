@@ -111,6 +111,7 @@ from app.services.frictions import binding_friction_scope, turn_friction_scope
 from app.services.health.identity import health_delegation_owner_id, is_health_agent
 from app.services.health.sandbox.turns import intercepted_agent_turn
 from app.services.health.turns import health_turn_scoped
+from app.services.integration_auth_guard import IntegrationAuthGuard
 from app.services.integration_user_credentials import connected_for_clause
 from app.services.interrupted_turn import TurnProgress, interrupted_memory_note, interrupted_memory_prefix
 from app.services.run_ledger import (
@@ -2039,6 +2040,9 @@ async def run_agent_chat(
     # Handed the turn's own scope dict once it is made: a caller that
     # checkpoints the turn keeps its write contexts with each snapshot (#4036).
     on_scope: Callable[[dict[str, str]], None] | None = None,
+    # The caller's record of what this turn's integration calls read, written on
+    # the run the turn answers for (#7067). ``None``: nothing is recorded.
+    read_record: "IntegrationAuthGuard | None" = None,
     on_iteration_activity: OnIterationActivityCallback | None = None,
     transfer_chain: list[str] | None = None,
     # Tool calls a human just approved. Exempted from the gate by id so
@@ -4900,6 +4904,11 @@ async def run_agent_chat(
 
         # Build tool executor
         composite = CompositeToolExecutor()
+        if read_record is not None:
+            read_record.watch(composite)
+            if agent.prepare_tool_ref or agent.finalize_tool_ref:
+                # A pipeline tool runs beside the composite: what it reads is not seen.
+                read_record.mark_reads_unknown()
         mcp_manager: object | None = None
 
         # --- read_conversation (per turn) ---
@@ -6402,6 +6411,7 @@ async def run_agent_chat(
                         # The consulted turn's outcome: a schema violation it
                         # could not correct is named in the answer (#2765).
                         _consult_outcome: dict[str, Any] = {}
+                        _consult_reads = IntegrationAuthGuard()
                         start_ts = datetime.now(UTC)
                         # This consult's own id on its frames: two consults of
                         # one agent at once are two consults on screen too.
@@ -6480,6 +6490,7 @@ async def run_agent_chat(
                                     parent_run_id=_consult_run_id,
                                     messages_out=_consult_msgs,
                                     loop_outcome_out=_consult_outcome,
+                                    read_record=_consult_reads,
                                     degraded_out=_eval_degraded,
                                     on_event=_consult_on_event,
                                     # The consulted agent holds no thread of its
@@ -6550,6 +6561,7 @@ async def run_agent_chat(
                                         "completed",
                                         result_summary=(consulted_text[:10_000] if consulted_text else None),
                                         messages=_consult_msgs,
+                                        integration_reads=_consult_reads.integration_reads(),
                                     )
                                 except Exception as _ur_err:
                                     logger.warning(
@@ -9166,6 +9178,11 @@ async def run_agent_chat(
                         logger.warning("Failed to create transfer child run: %s", format_exception_message(_tr_err))
 
                 _transfer_msgs: list = []
+                # The target writes the answer from here: what it reads is its own run's record,
+                # and this turn's no longer says what the answer was made from.
+                _transfer_reads = IntegrationAuthGuard()
+                if read_record is not None:
+                    read_record.mark_reads_unknown()
                 transfer_start = datetime.now(UTC)
                 _next_depth = delegation_depth + 1
 
@@ -9230,6 +9247,7 @@ async def run_agent_chat(
                         parent_run_id=_transfer_run_id,
                         delegation_depth=_next_depth,
                         messages_out=_transfer_msgs,
+                        read_record=_transfer_reads,
                         transfer_chain=_visited_agents,
                         scope_headers=scope_headers,
                         file_context=file_context,
@@ -9310,6 +9328,7 @@ async def run_agent_chat(
                                 _child_ended,
                                 result_summary=(transferred_text[:10_000] if transferred_text else None),
                                 messages=_transfer_msgs,
+                                integration_reads=_transfer_reads.integration_reads(),
                             )
                         except Exception as _ur_err:
                             logger.warning("Failed to update transfer child run: %s", format_exception_message(_ur_err))

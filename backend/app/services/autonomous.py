@@ -13,7 +13,7 @@
 
 """Autonomous scheduler – runs assignment triggers on schedule.
 
-This background loop (called from main.py every 60s) handles trigger detection
+This background loop (called from main.py once per minute, ``scheduler_window.py``) handles trigger detection
 and platform housekeeping:
   1. Schedule-based assignments: checks cron expressions, triggers overdue ones
   2. Integration event polling: checks for new events from integrations
@@ -47,6 +47,7 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -342,11 +343,33 @@ async def _record_lost_fire(
         )
 
 
-#: Why the last scheduler pass of this process may have missed windows: its
-#: sweep failed, or its tick overran (#2562). Read by the next sweep into the
-#: summary of the windows it records missed; per process, so a tick run by
-#: another replica records them without a reason.
-_schedule_trouble: str | None = None
+@dataclass(frozen=True)
+class _ScheduleTrouble:
+    """What kept this process from serving the windows due up to ``until``, from ``since`` when it had a start."""
+
+    reason: str
+    until: datetime
+    since: datetime | None = None
+
+    def explains(self, windows: list[datetime]) -> bool:
+        return windows[-1] <= self.until and (self.since is None or self.since <= windows[0])
+
+
+#: The last failed sweep and the last tick that overran in this process since
+#: its last sweep (#2562). Read by the next sweep into the summary of the
+#: windows it records missed, only of those the trouble covers (#7089): other
+#: workers may have served the schedule since. Per process, so a tick run by
+#: another worker records its missed windows without a reason.
+_failed_sweep: _ScheduleTrouble | None = None
+_overrun_tick: _ScheduleTrouble | None = None
+
+
+def _missed_reason(windows: list[datetime]) -> str | None:
+    """Why *windows*, in order, were missed, when a trouble of this process covers them all."""
+    for trouble in (_failed_sweep, _overrun_tick):
+        if trouble is not None and trouble.explains(windows):
+            return trouble.reason
+    return None
 
 
 async def _record_missed_windows(
@@ -368,7 +391,7 @@ async def _record_missed_windows(
 
     try:
         runs = schedule_overlap.missed_window_runs(
-            assignment, missed, cron=str(cron_expr), now=now, truncated=truncated, reason=_schedule_trouble
+            assignment, missed, cron=str(cron_expr), now=now, truncated=truncated, reason_for=_missed_reason
         )
         for fields in runs:
             db.add(AssignmentRun(**fields))
@@ -1605,8 +1628,7 @@ async def _cleanup_worksets(db: AsyncSession) -> dict:
 
 _tick_lock = asyncio.Lock()
 
-#: The window one tick is given (``main._autonomous_loop`` sleeps 60 s between
-#: ticks, its Redis window lock lives 55 s): a tick longer than it overran.
+#: The window one tick is given (``scheduler_window``): a tick longer than it overran.
 _TICK_WINDOW_SECONDS = 60.0
 
 
@@ -1621,6 +1643,7 @@ class _TickClock:
         self.reset()
 
     def reset(self) -> None:
+        self.started_at = datetime.now(UTC)
         self._started = time.monotonic()
         self._step = "start"
         self._step_started = self._started
@@ -1679,9 +1702,9 @@ def _warn_if_tick_overran() -> None:
     """One WARNING for a tick past its window, naming its duration and slowest step (#2562).
 
     The overrun is also kept as the reason the next sweep gives for the
-    windows it records missed.
+    windows it records missed, of those due while this tick ran.
     """
-    global _schedule_trouble
+    global _overrun_tick
     took, (step, step_took) = _tick_clock.finish()
     if took <= _TICK_WINDOW_SECONDS:
         return
@@ -1692,8 +1715,11 @@ def _warn_if_tick_overran() -> None:
         step,
         step_took,
     )
-    if _schedule_trouble is None:
-        _schedule_trouble = f"scheduler tick overran: {int(took)}s, slowest step {step} ({int(step_took)}s)"
+    _overrun_tick = _ScheduleTrouble(
+        reason=f"scheduler tick overran: {int(took)}s, slowest step {step} ({int(step_took)}s)",
+        since=_tick_clock.started_at,
+        until=datetime.now(UTC),
+    )
 
 
 async def run_autonomous_tick() -> int:
@@ -1813,7 +1839,7 @@ async def _run_autonomous_tick_inner() -> int:
         # graph that contains an AI node and lets every other graph through.
         from app.services.agentic_gate import AI_DISABLED_CODE, agentic_refusal
 
-        global _dispatch_refusal_logged, _blocked_refs_poll_tick_counter, _schedule_trouble
+        global _dispatch_refusal_logged, _blocked_refs_poll_tick_counter, _failed_sweep, _overrun_tick
 
         _refusal = await agentic_refusal(db)
         _ai_on = _refusal is None
@@ -1889,12 +1915,14 @@ async def _run_autonomous_tick_inner() -> int:
             if _ai_on:
                 triggered += await _process_scheduled_assignments(db)
                 # The windows missed meanwhile were recorded with their reason.
-                _schedule_trouble = None
+                _failed_sweep = _overrun_tick = None
         except Exception as e:
             logger.error("Scheduled assignments error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
             # Said by the next sweep on the windows it records missed (#2562).
-            _schedule_trouble = f"scheduler sweep failed: {format_exception_message(e)}"[:200]
+            _failed_sweep = _ScheduleTrouble(
+                reason=f"scheduler sweep failed: {format_exception_message(e)}"[:200], until=datetime.now(UTC)
+            )
 
         _tick_clock.mark("3-bis")
         # --- 3-bis. One admin alert per episode of assignment runs starved of workers (#2040) ---

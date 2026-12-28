@@ -133,6 +133,7 @@ def build_ctem_repair_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                 "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}},
             },
             source=_SOURCE,
+            own_records=True,
         ),
     ]
     return definitions, executor

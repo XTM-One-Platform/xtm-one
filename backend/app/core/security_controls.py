@@ -1318,6 +1318,19 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         evidence="The audit names the stdio servers owned by people who are not administrators.",
     ),
     SecurityControl(
+        id="tools.user_urls_public_only",
+        title="URLs given to the platform lead to public addresses only",
+        setting="user_urls_public_only",
+        hardened="true",
+        enforced=_is_true("user_urls_public_only"),
+        impact=(
+            "A website source of a knowledge base whose host is, or resolves to, an address that is not "
+            "publicly routable (a private network, the platform's own host) no longer syncs; the pages "
+            "already synced stay. Cloud metadata addresses are refused in both modes."
+        ),
+        evidence="Each refused connection is logged at WARNING with the host and the kind of address.",
+    ),
+    SecurityControl(
         id="tools.svg_strict_rendering",
         title="SVGs reaching outside themselves are refused",
         setting="svg_strict_rendering",

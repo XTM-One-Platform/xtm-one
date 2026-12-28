@@ -4584,6 +4584,17 @@ async def _execute_sub_agent_task(
                 # the snapshot of the attempt that replaced it.
                 place=attempt_place,
             )
+            # What its integration calls read, written on its run (#7067): it goes
+            # on from the lost attempt's record. A continuation answers from the
+            # work of the task it continues, which this turn does not see.
+            from app.services.integration_auth_guard import IntegrationAuthGuard
+
+            _read_record = IntegrationAuthGuard()
+            if _task_replay is not None and _task_replay.resumed.found:
+                _read_record.restore_reads(_task_replay.integration_reads)
+            if (task.metadata_json or {}).get("wait_continuation_of"):
+                _read_record.mark_reads_unknown()
+            _task_checkpoint.read_record = _read_record
 
             # Its own retry meter: the entry's does not reach another task.
             from app.core.turn_writer import TurnSuperseded
@@ -4699,6 +4710,7 @@ async def _execute_sub_agent_task(
                             on_checkpoint=_task_checkpoint.offer,
                             # Every snapshot keeps the turn's write contexts (#4036).
                             on_scope=lambda scope: setattr(_task_checkpoint, "run_scope", scope),
+                            read_record=_read_record,
                             steering_queue=_held_item_steering,
                             # The spawning run's per-user picks: this task acts
                             # as the same accounts when it may (#1792).
@@ -4961,6 +4973,7 @@ async def _execute_sub_agent_task(
                     error=delegated_run_schema_errors(task2),
                     messages=chat_messages,
                     stop_reason=delegated_run_stop_reason(task2),
+                    integration_reads=_read_record.integration_reads(),
                 )
 
             # An incomplete (wait-budget) death must not close the delegation
@@ -5944,6 +5957,7 @@ async def update_assignment_run(
     messages: list | None = None,
     failure_cause: FailureCause | None = None,
     stop_reason: str | object | None = _UNSET_STOP_REASON,
+    integration_reads: dict[str, int] | None = None,
 ) -> None:
     """Update a linked AssignmentRun's status, result/error, and messages.
 
@@ -5954,6 +5968,8 @@ async def update_assignment_run(
     ``stop_reason``, when given (``None`` included), is written on the run
     before its ``run.completed`` is snapshotted: a delegated task that ended
     ``incomplete`` passes why, so the event says ``partial: true`` (#3379).
+    ``integration_reads`` is the turn's record of what its integration calls
+    read; ``None``, unknown, leaves the run without one (#7067).
     """
     try:
         from app.models.assignment import AssignmentRun
@@ -5988,6 +6004,8 @@ async def update_assignment_run(
             if stop_reason is None or isinstance(stop_reason, str):
                 # Anything else is the _UNSET_STOP_REASON sentinel: left as it is.
                 wr.stop_reason = stop_reason
+            if integration_reads is not None:
+                wr.integration_reads = integration_reads
             if messages:
                 try:
                     from app.services.builtin_tools import serialize_messages

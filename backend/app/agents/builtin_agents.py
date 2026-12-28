@@ -155,6 +155,10 @@ action for the coming week. Output ONLY a JSON object matching your configured
 output schema - no prose outside the JSON.
 """
 
+#: What a product's ``coverage`` flag says, in the briefing and the stage
+#: assessment: the platform corrects a true the run's calls do not back (#7067).
+_COVERAGE_FLAG = "True only when a call to this product returned data in this run."
+
 _EXPOSURE_BRIEFING_SCHEMA: dict = {
     "type": "object",
     "properties": {
@@ -187,8 +191,8 @@ _EXPOSURE_BRIEFING_SCHEMA: dict = {
         "coverage": {
             "type": "object",
             "properties": {
-                "opencti": {"type": "boolean"},
-                "openaev": {"type": "boolean"},
+                "opencti": {"type": "boolean", "description": _COVERAGE_FLAG},
+                "openaev": {"type": "boolean", "description": _COVERAGE_FLAG},
                 "unread": {
                     "type": "array",
                     "description": (
@@ -477,8 +481,8 @@ _STAGE_ASSESSMENT_SCHEMA: dict = {
         "coverage": {
             "type": "object",
             "properties": {
-                "opencti": {"type": "boolean"},
-                "openaev": {"type": "boolean"},
+                "opencti": {"type": "boolean", "description": _COVERAGE_FLAG},
+                "openaev": {"type": "boolean", "description": _COVERAGE_FLAG},
                 "unread": {
                     "type": "array",
                     "items": {"type": "string"},
