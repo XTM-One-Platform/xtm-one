@@ -41,6 +41,7 @@ from app.core.redis import redis_client
 from app.core.security import (
     compute_linkedin_challenge,
     decrypt_value,
+    is_linkedin_challenge_code,
     verify_linkedin_signature,
 )
 from app.core.utils import format_exception_message
@@ -510,10 +511,13 @@ async def linkedin_webhook_validation(request: Request):
     during initial registration and every 2 hours for re-validation.
     The response must include the ``challengeCode`` and an HMACSHA256
     ``challengeResponse`` computed using the app's ``clientSecret``.
+    A code that is not in the documented format is a 400.
     """
     challenge_code = request.query_params.get("challengeCode", "")
     if not challenge_code:
         return {"status": "ok", "message": "No challenge code provided"}
+    if not is_linkedin_challenge_code(challenge_code):
+        raise HTTPException(status_code=400, detail="Not a webhook validation challenge")
 
     async with async_session() as db:
         od_result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == "linkedin"))

@@ -5,6 +5,9 @@
 A sender that signs nothing carries the integration's ``webhook_secret`` in a header of its own. Its provider
 package registers it here when it is imported; the webhook routes compare the header, scrub it before a
 delivery is stored, and ask the sender for the event key. They name no provider.
+
+A provider that signs with the client secret of its app registers that here too: it is the only kind whose
+webhook validation challenge is answered.
 """
 
 from __future__ import annotations
@@ -25,11 +28,22 @@ class TokenSender:
 
 
 _SENDERS: dict[str, TokenSender] = {}
+_CLIENT_SECRET_SIGNERS: set[str] = set()
 
 
 def register_token_sender(provider: str, sender: TokenSender) -> None:
     """Register *provider*'s sender. Idempotent (last wins)."""
     _SENDERS[provider] = sender
+
+
+def register_client_secret_signer(provider: str) -> None:
+    """Register *provider* as signing its deliveries with the client secret of its app. Idempotent."""
+    _CLIENT_SECRET_SIGNERS.add(provider)
+
+
+def signs_with_client_secret(provider: str) -> bool:
+    """Whether *provider* signs its deliveries with the client secret of its app."""
+    return provider in _CLIENT_SECRET_SIGNERS
 
 
 def token_sender(headers: Mapping[str, str]) -> TokenSender | None:
