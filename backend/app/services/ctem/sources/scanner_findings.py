@@ -14,9 +14,12 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.services.exposure_finding_holds import DeviceActivity
+
+if TYPE_CHECKING:
+    from app.services.ctem_code_findings import FindingSpec
 
 logger = logging.getLogger(__name__)
 
@@ -70,13 +73,29 @@ class ScannerRead:
     #: The cryptographic components the same read states (#3976): certificate, TLS and SSH plugin outputs.
     crypto: list[Any] = field(default_factory=list)
     #: #5219: findings already in the shape of the provider's own :class:`FindingSpec` (Defender), recorded
-    #: with the spec :func:`spec_of` names instead of :attr:`findings`, so their keys stay the ones recorded before.
+    #: with the spec :attr:`ScannerReading.spec` names instead of :attr:`findings`, so their keys stay the ones recorded before.
     records: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     #: #5219: the rows the source answered (export rows, findings), said on the source's last run.
     rows: int = 0
     #: #6632: per asset id, its last data, on a source that stops listing the findings of a silent device; ``None``:
     #: the source is not known to, and a finding it no longer lists is fixed.
     activity: dict[str, DeviceActivity] | None = None
+
+
+Reader = Callable[[str], Awaitable[ScannerRead]]
+#: The exchange of a stored credential for the bearer a reader reads with: ``(bearer, reason)``.
+TokenExchange = Callable[[str, str], Awaitable[tuple[str | None, str]]]
+
+
+@dataclass(frozen=True)
+class ScannerReading:
+    """How the findings of one provider are read and recorded: the ``FINDINGS`` of the module its package declares."""
+
+    read: Reader
+    #: #5219: exchanges the stored credential before the read; ``None``: the read takes it as stored.
+    exchange: TokenExchange | None = None
+    #: The finding spec its read is recorded with; ``None``: the one every scanner shares.
+    spec: FindingSpec | None = None
 
 
 def versions_from_output(output: str) -> tuple[str, str]:

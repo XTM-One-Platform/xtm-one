@@ -40,6 +40,7 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.providers.sentinelone import client as management
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -57,10 +58,10 @@ register_signal_sources(
         "The SentinelOne sync reads an application vulnerability on one of your devices",
     ),
     order=90,
+    scanner_read=f"{__name__}.findings",
 )
 
 _PROVIDER = "SentinelOne"
-_API_PREFIX = "/web/api/v2.1"
 _DEFAULT_TIMEOUT = 30
 _DV_TIMEOUT = 60
 
@@ -170,7 +171,7 @@ def build_tools(
     """
     base_url, api_token = parse_compound_token(token, 2)
     base_url = (base_url or "").rstrip("/")
-    api_base = f"{base_url}{_API_PREFIX}"
+    api_base = f"{base_url}{management.API}"
     headers = {
         "Authorization": f"ApiToken {api_token}",
         "Content-Type": "application/json",
@@ -462,7 +463,7 @@ def build_tools(
         if infected:
             params["infected"] = str(infected).lower()
 
-        resp, err = await _api("get", "/agents", "list agents", params=params)
+        resp, err = await _api("get", management.AGENTS, "list agents", params=params)
         if err:
             return err
         agents = _data_list(resp)
@@ -484,7 +485,7 @@ def build_tools(
 
     async def get_sentinelone_agent(agent_id: str) -> str:
         """Get full details of a SentinelOne agent (endpoint) by ID."""
-        resp, err = await _api("get", "/agents", f"get agent {agent_id}", params={"ids": agent_id})
+        resp, err = await _api("get", management.AGENTS, f"get agent {agent_id}", params={"ids": agent_id})
         if err:
             return err
         agents = _data_list(resp)
@@ -855,7 +856,7 @@ def build_tools(
 
     async def list_sentinelone_sites(count: int = 25) -> str:
         """List sites in the SentinelOne tenant."""
-        resp, err = await _api("get", "/sites", "list sites", params={"limit": min(count, 100)})
+        resp, err = await _api("get", management.SITES, "list sites", params={"limit": min(count, 100)})
         if err:
             return err
         sites = _data_list(resp)
@@ -872,7 +873,7 @@ def build_tools(
 
     async def list_sentinelone_groups(count: int = 25) -> str:
         """List agent groups in the SentinelOne tenant."""
-        resp, err = await _api("get", "/groups", "list groups", params={"limit": min(count, 100)})
+        resp, err = await _api("get", management.GROUPS, "list groups", params={"limit": min(count, 100)})
         if err:
             return err
         groups = _data_list(resp)
@@ -894,7 +895,7 @@ def build_tools(
             params["query"] = query
         resp, err = await _api(
             "get",
-            "/installed-applications/cves",
+            management.APPLICATION_CVES,
             "list application CVEs",
             params=params,
         )

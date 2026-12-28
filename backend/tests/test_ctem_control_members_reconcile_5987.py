@@ -21,6 +21,7 @@ from typing import Any, cast
 
 import pytest
 
+from app.integrations.providers.defender import control_members
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_side_findings as side
@@ -272,7 +273,7 @@ def _machines() -> list[dict[str, Any]]:
 async def test_a_device_with_recent_activity_is_not_a_member() -> None:
     events = {"Results": [{"DeviceId": IDS["mac-0.corp"], "LastEvent": "2026-12-16T19:45:00Z"}]}
     http = _Http(get=_Resp(200, {"value": _machines()}), post=_Resp(200, events))
-    answer = await source.read_defender("t", "health", "nosensordata", client=http)
+    answer = await control_members.read_defender("t", "health", "nosensordata", client=http)
     # #6852: the read answers every device with its activity; the organization's threshold leaves one out.
     assert answer.read and answer.devices == ["mac-0.corp", "mac-1.corp"]
     applied = source.within_threshold(answer, HEALTH_KEY, 14, now=NOW)
@@ -284,9 +285,9 @@ async def test_a_device_with_recent_activity_is_not_a_member() -> None:
 
 async def test_a_refused_telemetry_query_keeps_every_device() -> None:
     http = _Http(get=_Resp(200, {"value": _machines()}), post=_Resp(403, {}))
-    answer = await source.read_defender("t", "health", "nosensordata", client=http)
+    answer = await control_members.read_defender("t", "health", "nosensordata", client=http)
     assert answer.read and answer.devices == ["mac-0.corp", "mac-1.corp"]
-    assert source.ADVANCED_QUERY_PERMISSION in answer.telemetry_error
+    assert control_members.ADVANCED_QUERY_PERMISSION in answer.telemetry_error
 
 
 async def test_name_variants_of_one_machine_are_one_device() -> None:
@@ -296,14 +297,16 @@ async def test_name_variants_of_one_machine_are_one_device() -> None:
         {"id": same, "computerDnsName": "MacBook-Pro-de-Alex", "lastSeen": "2026-12-09T10:00:00Z"},
     ]
     http = _Http(get=_Resp(200, {"value": machines}), post=_Resp(200, {"Results": []}))
-    answer = await source.read_defender("t", "health", "nosensordata", client=http)
+    answer = await control_members.read_defender("t", "health", "nosensordata", client=http)
     assert answer.devices == ["MacBook Pro de Alex"]
 
 
 def test_the_telemetry_query_writes_only_machine_ids() -> None:
-    assert 'DeviceId in ("' + IDS["mac-1.corp"] + '")' in source.telemetry_query([IDS["mac-1.corp"], 'x") | take 1'])
+    assert 'DeviceId in ("' + IDS["mac-1.corp"] + '")' in control_members.telemetry_query(
+        [IDS["mac-1.corp"], 'x") | take 1']
+    )
     with pytest.raises(ValueError):
-        source.telemetry_query(['x") | take 1'])
+        control_members.telemetry_query(['x") | take 1'])
 
 
 # --- Resolution by device id --------------------------------------------------------

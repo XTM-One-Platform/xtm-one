@@ -9,6 +9,7 @@ the finding and creates no signal, a cut read writes and closes nothing.
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -19,6 +20,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.integrations.providers.tenable import findings as tenable_findings
 from app.services import ctem_case_loop, ctem_code_findings, ctem_scanner_findings, ctem_signals
 from app.services import ctem_signal_sources as sources
 from app.services import exposure_findings as ef
@@ -302,7 +304,7 @@ async def test_intake_off_never_reads_the_integration(monkeypatch: pytest.Monkey
     monkeypatch.setattr(sources, "platform_connected_ids", _connected)
     monkeypatch.setattr(sources, "excluded_integrations", _none)
     monkeypatch.setattr(ef, "intake_states", _states)
-    monkeypatch.setitem(ctem_scanner_findings.READERS, "tenable", _reader)
+    monkeypatch.setattr(tenable_findings, "FINDINGS", dataclasses.replace(tenable_findings.FINDINGS, read=_reader))
     counts = await ctem_scanner_findings.sync_provider(cast(AsyncSession, _Db()), "tenable", ORG)
     assert counts == {"recorded": 0, "closed": 0, "failed": 0} and read == []
 

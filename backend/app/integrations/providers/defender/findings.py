@@ -11,7 +11,8 @@ from typing import Any
 from app.integrations.providers.vuln_intel import EPSS_BASE, KEV_FEED_URL
 from app.services.ctem.sources import scanner_findings as scans
 from app.services.ctem.sources.cve_scores import kev_and_epss, with_cve_scores
-from app.services.ctem.sources.scanner_findings import ScannerRead
+from app.services.ctem.sources.scanner_findings import ScannerRead, ScannerReading
+from app.services.ctem_code_findings import DEFENDER_TVM
 from app.services.exposure_finding_holds import activity_of
 
 logger = logging.getLogger(__name__)
@@ -87,3 +88,7 @@ def exchange_token(token: str, integration_id: str) -> Awaitable[tuple[str | Non
     from app.services.inventory.connectors.microsoft import mde_token
 
     return mde_token(token, integration_id)
+
+
+#: Its stored credential is exchanged for a bearer (delegated or app, #5219), its findings keep their own keys (#3927).
+FINDINGS = ScannerReading(read=read_defender, exchange=exchange_token, spec=DEFENDER_TVM)

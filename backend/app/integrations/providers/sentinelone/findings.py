@@ -9,11 +9,13 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from app.integrations.providers.sentinelone import client as management
 from app.services.ctem.sources import scanner_findings as scans
 from app.services.ctem.sources.scanner_findings import (
     CutReadError,
     ScannerFinding,
     ScannerRead,
+    ScannerReading,
     cves_of,
     mapping,
     strings,
@@ -21,7 +23,6 @@ from app.services.ctem.sources.scanner_findings import (
 
 logger = logging.getLogger(__name__)
 
-_S1_API = "/web/api/v2.1"
 #: Agents (or application CVEs) asked per SentinelOne page.
 S1_PAGE = 1000
 
@@ -87,47 +88,32 @@ def sentinelone_findings(
 async def read_sentinelone(token: str, *, client: Any = None) -> ScannerRead:
     """The application CVEs of every SentinelOne agent (``base_url||api_token``); never raises."""
     from app.core.egress import egress_client
-    from app.integrations.http import parse_compound_token, safe_request
+    from app.integrations.http import parse_compound_token
 
     result = ScannerRead()
     base_url, api_token = (p.strip() for p in parse_compound_token(token, 2))
     if not base_url or not api_token:
         result.error = "SentinelOne: no console URL or API token"
         return result
-    api = f"{base_url.rstrip('/')}{_S1_API}"
-    headers = {"Authorization": f"ApiToken {api_token}", "Accept": "application/json"}
+    api = f"{base_url.rstrip('/')}{management.API}"
+    headers = management.read_headers(api_token)
     own = client is None
     http = client or egress_client(timeout=120)
 
     async def _pages(path: str, what: str, extra: dict[str, Any]) -> list[Mapping[str, Any]]:
         items: list[Mapping[str, Any]] = []
-        cursor = ""
-        for page in range(scans.MAX_PAGES + 1):
-            if page == scans.MAX_PAGES:
-                raise CutReadError(f"SentinelOne: {what} cut at {scans.MAX_PAGES} pages")
-            params = {"limit": S1_PAGE, **extra, **({"cursor": cursor} if cursor else {})}
-            resp, err = await safe_request(
-                http, "get", f"{api}{path}", "SentinelOne", what, headers=headers, params=params
-            )
-            if err or resp is None:
-                raise CutReadError(err or f"SentinelOne: {what} unread")
-            body = mapping(resp.json())
-            if body.get("errors"):
-                raise CutReadError(f"SentinelOne: {what} answered an error")
-            data = body.get("data")
-            rows = [r for r in (data if isinstance(data, list) else []) if isinstance(r, Mapping)]
+        async for _body, rows in management.each_page(
+            http, api, headers, path, what, params={"limit": S1_PAGE, **extra}, max_pages=scans.MAX_PAGES
+        ):
             items.extend(rows)
             await scans.page_read(len(items))
-            cursor = str(mapping(body.get("pagination")).get("nextCursor") or "")
-            if not cursor or not rows:
-                return items
         return items
 
     try:
         if own:
             http = await http.__aenter__()
-        agents = await _pages("/agents", "read agents", {"isDecommissioned": "false"})
-        cves = await _pages("/installed-applications/cves", "read application CVEs", {})
+        agents = await _pages(management.AGENTS, "read agents", {"isDecommissioned": "false"})
+        cves = await _pages(management.APPLICATION_CVES, "read application CVEs", {})
         result.findings = sentinelone_findings(agents, cves)
         return result
     except CutReadError as cut:
@@ -140,3 +126,6 @@ async def read_sentinelone(token: str, *, client: Any = None) -> ScannerRead:
     finally:
         if own:
             await http.__aexit__(None, None, None)
+
+
+FINDINGS = ScannerReading(read=read_sentinelone)

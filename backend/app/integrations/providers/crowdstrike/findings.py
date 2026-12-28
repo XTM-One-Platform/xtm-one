@@ -8,19 +8,20 @@ import logging
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from app.integrations.providers.crowdstrike import client as falcon
 from app.services.ctem.sources import scanner_findings as scans
 from app.services.ctem.sources.scanner_findings import (
     OPEN_STATES,
     CutReadError,
     ScannerFinding,
     ScannerRead,
+    ScannerReading,
     cves_of,
     mapping,
 )
 
 logger = logging.getLogger(__name__)
 
-_SPOTLIGHT = "/spotlight/combined/vulnerabilities/v1"
 #: Spotlight vulnerabilities asked per page.
 SPOTLIGHT_PAGE = 400
 #: Open, reopened and closed records: a closed one lists its host so its CVE closes.
@@ -125,7 +126,7 @@ async def read_crowdstrike(token: str, *, client: Any = None) -> ScannerRead:
             resp, err = await safe_request(
                 http,
                 "get",
-                f"{api}{_SPOTLIGHT}",
+                f"{api}{falcon.SPOTLIGHT}",
                 "CrowdStrike Falcon",
                 "read Spotlight vulnerabilities",
                 headers=headers,
@@ -154,3 +155,6 @@ async def read_crowdstrike(token: str, *, client: Any = None) -> ScannerRead:
     finally:
         if own:
             await http.__aexit__(None, None, None)
+
+
+FINDINGS = ScannerReading(read=read_crowdstrike)
