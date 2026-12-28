@@ -43,7 +43,7 @@ Administrators see the same information, along with the global enable/disable to
 The servers accept a standard bearer token:
 
 - a **personal API key** (`fcp-...`), created in `My Profile > API Keys`, or
-- an **OAuth 2.1** access token — MCP clients that support OAuth discover the authorization flow automatically. Clients such as claude.ai, Claude Code and VS Code identify themselves with a client metadata document and need no registration; others register themselves. Either way you sign in and approve the client on an XTM One page that names it.
+- an **OAuth 2.1** access token — MCP clients that support OAuth discover the authorization flow automatically. Clients such as claude.ai, Claude Code and VS Code identify themselves with a client metadata document and need no registration; others register themselves, which an administrator must allow first (`MCP client self-registration`, off by default). Either way you sign in and approve the client on an XTM One page that names it.
 
 Every tool call runs **as you** on the platform. XTM One signs a short-lived token for your user (matched by email on the platform side), so your platform permissions, data markings, and audit trail all apply exactly as if you performed the action yourself. The platform's own API token is never stored in or proxied through XTM One.
 

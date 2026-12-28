@@ -500,7 +500,7 @@ async def update_nova_rule(
         rule.enabled = body.enabled
     if body.tags is not None:
         rule.tags = _owned_sync_tags(rule) + _client_tags(body.tags)
-    await apply_group_share_fields(db, rule, body, partial=True)
+    await apply_group_share_fields(db, rule, body, partial=True, acting_user_id=user.id)
 
     await handle_company_managed_toggle(
         db,
