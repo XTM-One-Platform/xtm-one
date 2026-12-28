@@ -18,6 +18,7 @@ backend/
 │   │   ├── cancellation.py  ← Cancellation-resilient cleanup (`uncancel_during_cleanup`, `run_cleanup_to_completion`, `run_to_completion`)
 │   │   ├── color.py         ← Pure-stdlib colour maths (parse_hex_color, format_hex, srgb_to_lab, delta_e, chroma)
 │   │   ├── config.py        ← Settings from env vars (Pydantic BaseSettings)
+│   │   ├── connection_gate.py ← Loopback SOCKS5 server opening a browser's connections to checked addresses
 │   │   ├── constants.py     ← Shared constants of services and API routes
 │   │   ├── cpu_time.py      ← What a budget on CPU work is charged: CPU time, never load
 │   │   ├── csp.py           ← Content-Security-Policy on every HTML document: report-only / enforce / off, the SPA policy, per-page policies (`register_page_policy`), inline scripts allowed by hash
@@ -62,7 +63,7 @@ backend/
 │   │   ├── security_controls.py ← Every security switch registered once and reported by the Security Audit with its state; see dev-docs/reference/backend-api-security-controls.md
 │   │   ├── security_options.py ← Security options: the environment variable first, then Settings > Security
 │   │   ├── session_transactions.py ← Where the transactions of one Session sit relative to each other (after-commit work tagged with the innermost transaction)
-│   │   ├── sessions.py      ← Web session absolute lifetime + idle timeout: `auth_time` / `sid` claims (a re-mint passes `continues=` to `create_access_token`), `verify_session()` on every surface accepting a session JWT (the web chat's open streams rechecked with `recheck_session()`), idle deadline in Redis written only by `record_activity()` (`POST /auth/session/activity`), sign-out kept in Redis by `end_session()` (`POST /auth/logout`, that session alone), fail-open without Redis
+│   │   ├── sessions.py      ← Web session absolute lifetime + idle timeout: `auth_time` / `sid` claims (a re-mint passes `continues=` to `create_access_token`), `verify_session()` on every surface accepting a session JWT (the web chat's open streams rechecked with `recheck_session()`), idle deadline in Redis written only by `record_activity()` (`POST /auth/session/activity`), fail-open without Redis
 │   │   ├── sso_helpers.py   ← SSO configuration helpers (OIDC/SAML)
 │   │   ├── startup_checks.py ← Pre-flight dependency checks with retry
 │   │   ├── startup_locks.py ← The database lock identities of the platform startup (shared by migrations and the watchdogs)
@@ -98,7 +99,7 @@ backend/
 │   │       ├── integration_catalog.py ← Provider catalog data (PROVIDER_CATALOG)
 │   │       ├── integration_openapi.py ← OpenAPI / Swagger integrations: spec preview (URL, file text or ZIP, JSON or YAML), detail, operation selection, refresh, replace, client certificate, device-code poll, implicit sign-in token intake; creation is `POST /integrations` with an `openapi` block
 │   │       ├── integration_elements.py ← Selectable elements (Teams channels, Slack channels, GitHub repos)
-│   │       ├── integration_notifications.py ← MS Graph + Slack notification handlers (sender authenticated by `services/integration_notification_auth.py`, Slack messages dispatched by `services/slack_events.py`)
+│   │       ├── integration_notifications.py ← MS Graph + Slack notification handlers (sender authenticated by `services/slack_notification_auth.py` and `services/graph_notification_auth.py`, Slack messages dispatched by `services/slack_events.py`)
 │   │       ├── integration_testing.py ← Integration connectivity test helpers (helper module, not a router)
 │   │       ├── binding_access.py ← Who may add a binding (MCP servers, integrations, channel bots, a trigger's integration) to an agent or an assignment: the save-time check
 │   │       ├── chat.py      ← Conversations + messages (the REST send) + the web chat's turn runner, `run_chat_connection` behind the `ChatConnection` protocol, served over SSE by `chat_web_stream.py`
@@ -156,6 +157,7 @@ backend/
 │   │       ├── metrics.py   ← Prometheus metrics endpoint (token-protected)
 │   │       ├── xtm_auth.py  ← JWKS public keys for cross-platform JWT verification
 │   │       ├── integration_github_webhooks.py ← GitHub webhook receiver
+│   │       ├── integration_notion_webhook.py ← What a Notion webhook subscription needs
 │   │       ├── graph_pagination.py ← Shared graph/connection pagination helper
 │   │       ├── platform_settings_helpers.py ← PlatformSettings load/update helpers
 │   │       ├── versioning_helpers.py ← Entity version snapshot/rollback helpers
@@ -165,7 +167,7 @@ backend/
 │   │   ├── chat_web_transport.py ← The web chat's SSE transport: `HeadlessTurnConnection` (one send, injected Stop / skip-wait), `DetachedTurnStreamResponse` (raw ASGI: a client gone only detaches, the graceful drain still cuts the turn), the per-process registry of streams running a turn
 │   │   ├── csp_reports.py   ← CSP violation reports: both formats parsed, URLs scrubbed, summary logging, `csp_violation_reports_total`, a per-directive per-UTC-day count shared by every replica (Redis hash `csp:violations:<YYYYMMDD>`, fail-open) read by `recent_violations()`; reports are never stored
 │   │   ├── registered_platform_origins.py ← Origins of active registered platforms allowed as CSP `frame-ancestors` (per-process snapshot, refreshed on registration changes and every 5 minutes)
-│   │   ├── xtm_hub_connect_origins.py ← The XTM Hub origin (`XTM_HUB_DEFAULT_URL`) the SPA document's `connect-src` names so the Filigran Experience card can probe the Hub from the browser; behind `FILIGRAN_EXPERIENCE` and XTM One mode
+│   │   ├── xtm_hub_connect_origins.py ← The XTM Hub origin (`XTM_HUB_DEFAULT_URL`) the SPA document's `connect-src` names so the Filigran Experience card can probe the Hub from the browser; XTM One mode only
 │   │   ├── agentschema/     ← Microsoft AgentSchema import/export format (vendored v1.0 JSON Schemas, safe YAML/JSON parsing, auto-detection, validation, field mapping; see dev-docs/agentschema-format.md)
 │   │   ├── builtin_tools/   ← Builtin tool builders package (code interpreter, image gen, KB search, template search, memory search, handover, agent builder, skills, tool filtering, message serialization); `__init__.py` re-exports the full surface
 │   │   ├── tool_classification.py ← The one read/write classifier of tools: `effects_of()` reads the effects a definition declares (`tools/effects.py`), `classify_tool_name()` the name of a tool the platform does not define; standard library only
@@ -237,7 +239,9 @@ backend/
 │   │   ├── integration_tools.py ← Integration tool wrappers
 │   │   ├── declarative_http_executor.py ← The runtime for data-defined HTTP tools (custom bundles + OpenAPI integrations): an `execution` spec places each argument and the credential; `validate_execution_spec()`, `make_declarative_handler()`; no generated code
 │   │   ├── openapi_import/  ← Swagger 2.0 / OpenAPI 3.x to tools: `document`, `bundle`, `discovery`, `schema`, `security`, `operations` (`analyze_spec`), `service` (persistence + `effective_tools`)
-│   │   ├── integration_notification_auth.py ← Sender authentication for the shared Slack / Graph notification endpoints; `verification_required()` reads the strict switch; `store_graph_subscription()` writes the encrypted `clientState`
+│   │   ├── graph_notification_auth.py ← Sender authentication of the Graph notification endpoint; `store_graph_subscription()` writes the encrypted `clientState`
+│   │   ├── integration_notification_auth.py ← Shared by the notification receivers: `verification_required()` reads the strict switch; rate-limited log lines
+│   │   ├── slack_notification_auth.py ← Sender authentication of the Slack notification endpoint (signing secret per integration)
 │   │   ├── integration_credentials.py ← The one rule for using a stored OAuth token (owner only unless they consented to share it), SQL + Python forms; pinned by tests/test_integration_credential_gate.py
 │   │   ├── trigger_integration_access.py ← Whether a run's acting user can see the integration its events come from: hourly warning + Security Audit finding when not (refusal is the save check in `api/v1/binding_access.py`)
 │   │   ├── agent_memory.py  ← Agent memory management (Redis)
@@ -253,7 +257,7 @@ backend/
 │   │   ├── mcp_oauth_tokens.py ← A remote MCP server's OAuth token kept fresh while a connection uses it (`StoredMCPOAuthToken`, the `httpx.Auth` hook of `build_mcp_runtime()`, refreshed through `token_refresh.current_mcp_access_token()`)
 │   │   ├── mcp_oauth_clients.py ← Who a client of the inbound MCP authorization server is: Client ID Metadata Documents (`resolve_client_metadata()`, kill switch `MCP_CIMD_ENABLED`), `redirect_uri_allowed()`, `redirect_uri_matches()`
 │   │   ├── oauth_client_registry.py ← The registered clients of that server for an administrator: `self_registered()`, `list_clients()`, `remove_clients()`
-│   │   ├── event_poller.py  ← Integration event polling
+│   │   ├── event_poller.py  ← Integration event polling (each provider: `integrations/poll_adapters/<provider>.py`)
 │   │   ├── langfuse_tracing.py ← Langfuse tracing integration
 │   │   ├── failure_causes.py ← The single "why did this agent run fail" classifier: `classify_run_failure(exc, ctx)` returns a `FailureCause` plus its determination (`structural` / `heuristic` / `unattributed`), persisted on `assignment_runs` and `llm_traces`, handed to the quota credit-back and reported per cause by Settings → Quotas
 │   │   ├── file_storage.py  ← S3/MinIO file storage (upload, download, presigned URLs)
