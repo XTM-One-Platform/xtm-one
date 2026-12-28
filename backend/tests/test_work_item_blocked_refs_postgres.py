@@ -224,3 +224,67 @@ async def test_a_blocked_status_needs_a_why_and_leaving_blocked_clears_it():
         assert why["text"].endswith("; the UX verdict, released by the UX Director")
         reopened = await wi_service.update_work_item(item["id"], user_id=str(user.id), status="open", writer=WRITER)
         assert reopened["blocked_reason"] is None and reopened["blocked_why"] is None
+
+
+async def test_two_removals_of_one_head_wake_both_kinds_of_items_twice(monkeypatch):
+    """A blocked reference and a bound pull request, through the real rows (#7031)."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.integrations import reference_state
+    from app.services import work_item_blocked_refs as refs_mod
+    from app.services import work_item_pull_requests as wipr
+
+    monkeypatch.setattr(reference_state, "_QUEUE_REMOVAL_DATERS", {})
+    woken: list[uuid.UUID] = []
+
+    async def dispatch(item_id, _done, _now):
+        woken.append(item_id)
+        return "dispatched"
+
+    monkeypatch.setattr(wipr, "_dispatch", dispatch)
+
+    async with _database() as sessions:
+        user = await _member(sessions)
+        waiting = await _blocked(user, "Waits for the merge", number=230, release_on="merged")
+        bound = await wi_service.create_work_item(
+            user_id=str(user.id),
+            title="Owns the pull request",
+            owner_agent_id=owner_of(user.id),
+            payload={"pull_requests": [{"repo": REPO, "number": 230}]},
+            writer=WRITER,
+        )
+
+        def removal(delivery_id: str | None, at: datetime) -> PullRequestEvent:
+            stamp = at.isoformat()
+            return PullRequestEvent(
+                kind="dequeued",
+                repo=REPO,
+                pr_numbers=(230,),
+                head_sha="a" * 40,
+                conclusion="failed_checks",
+                closed_at=stamp,
+                received_at=stamp if delivery_id else None,
+                delivery_id=delivery_id,
+            )
+
+        async def park_again() -> None:
+            # Its references are kept with what they recorded.
+            await wi_service.update_work_item(waiting["id"], user_id=str(user.id), status="blocked", writer=WRITER)
+
+        first = datetime.now(UTC)
+        for n, delivery_id in enumerate(("d-1", "d-2"), start=1):
+            # The same time on both removals: the delivery tells them apart.
+            out = await handle_pull_request_event(removal(delivery_id, first))
+            assert out["released"] == {"surfaced": 1, "noted": 0}
+            assert (await _get(user, waiting))["status"] == "open"
+            assert woken == [uuid.UUID(bound["id"])] * n
+            await park_again()
+            again = await handle_pull_request_event(removal(delivery_id, first + timedelta(minutes=5)))
+            assert again["released"] == {"surfaced": 0, "noted": 0}
+            assert len(woken) == n
+
+        # The poll reads the removal the webhook reported: no second wake.
+        read = removal(None, first - timedelta(seconds=2))
+        item_id = uuid.UUID(waiting["id"])
+        assert await refs_mod._apply_dequeue_to_item(item_id, read, datetime.now(UTC), polled=True) is None
+        assert (await _get(user, waiting))["status"] == "blocked"

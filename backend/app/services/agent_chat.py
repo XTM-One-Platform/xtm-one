@@ -8963,13 +8963,10 @@ async def run_agent_chat(
                                 }
                             )
                         if not _fin_result.is_error:
-                            from app.llm.base import ChatResponse as _FinResp
-
-                            response = _FinResp(
-                                content=_fin_result.content,
-                                model=response.model,
-                                usage=getattr(response, "usage", None),
-                            )
+                            # Only the text is the step's. How the loop ended
+                            # (its stop reason, the tasks it still waits on)
+                            # stays on the response for the caller (#7033).
+                            response.content = _fin_result.content
                             logger.info(
                                 "Pipeline FINALIZE succeeded: %d chars",
                                 len(_fin_result.content),

@@ -621,6 +621,8 @@ export function Sidebar({ impersonating = false }: { impersonating?: boolean }) 
           onCollapsedChange={setRail}
           header={navbarHeader}
           footer={<MadeByFiligran />}
+          collapseLabel={t_i18n("Collapse")}
+          expandLabel={t_i18n("Expand")}
           className="h-full"
         >
           {sections.map(renderSection)}

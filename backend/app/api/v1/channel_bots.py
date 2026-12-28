@@ -548,6 +548,18 @@ async def create_channel_bot(
 # ---------------------------------------------------------------------------
 
 
+#: The settings an update's audit entry names when they change; credentials are named apart.
+_AUDITED_SETTINGS = (
+    "name",
+    "allow_anonymous",
+    "allow_private",
+    "only_mention",
+    "requires_approval",
+    "allowed_receive_channels",
+    "allowed_publish_channels",
+)
+
+
 @router.put("/{bot_id}", response_model=ChannelBotResponse)
 async def update_channel_bot(
     bot_id: str,
@@ -557,11 +569,24 @@ async def update_channel_bot(
     db: AsyncSession = Depends(get_db),
     _ai_gate: None = Depends(require_ai_enabled),
 ):
-    """Update a channel bot's credentials or whitelists."""
+    """Update a channel bot's credentials or whitelists.
+
+    A field left out keeps what is stored. The audit entry names the fields that
+    changed, never a value.
+    """
     bot = await get_user_channel_bot(db, user.id, bot_id, is_admin=user.is_admin)
     # Channel bots are always company-managed — admin only.
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="Only admins can update channel bots")
+
+    settings_before = {name: getattr(bot, name) for name in _AUDITED_SETTINGS}
+    changed: list[str] = []
+    removed: list[str] = []
+    for field in ("api_key", "client_id", "client_secret"):
+        if value := getattr(body, field):
+            changed.append(field)
+        elif value is not None and getattr(bot, f"{field}_enc"):
+            removed.append(field)
 
     if body.name is not None:
         bot.name = body.name
@@ -584,9 +609,12 @@ async def update_channel_bot(
         # so a partial edit (e.g. changing only a WhatsApp verify_token)
         # previously wiped every other key (phone_number_id, tenant_id, …).
         # An explicit empty-string value removes that key.
-        existing = decrypt_json(bot.extra_config_enc) or {}
+        stored = decrypt_json(bot.extra_config_enc)
+        existing = stored if isinstance(stored, dict) else {}
         merged = {**existing, **body.extra_config}
         merged = {k: v for k, v in merged.items() if v != ""}
+        changed += sorted(k for k, v in merged.items() if v != existing.get(k))
+        removed += sorted(existing.keys() - merged.keys())
         bot.extra_config_enc = encrypt_value(json.dumps(merged)) if merged else None
     if body.allow_anonymous is not None:
         bot.allow_anonymous = body.allow_anonymous
@@ -607,6 +635,7 @@ async def update_channel_bot(
     bot.is_company_managed = True
     if bot.user_id is None:
         bot.user_id = user.id
+    changed += [name for name, before in settings_before.items() if getattr(bot, name) != before]
 
     await db.flush()
     await log_audit(
@@ -624,6 +653,9 @@ async def update_channel_bot(
             "allow_private": bot.allow_private,
             "only_mention": bot.only_mention,
             "requires_approval": bot.requires_approval,
+            # Names only, never a value.
+            "changed_fields": changed,
+            "removed_fields": removed,
         },
         request=request,
     )
@@ -1036,6 +1068,18 @@ async def _list_teams_channels(bot: ChannelBot) -> list[dict]:
     return elements
 
 
+def _stored_extra_keys(bot: ChannelBot) -> list[str]:
+    """The extra-config keys *bot* holds a value for: names only, none when the config is unreadable."""
+    try:
+        stored = decrypt_json(bot.extra_config_enc)
+    except Exception:
+        logger.warning("The extra config of channel bot %s cannot be read", bot.id)
+        return []
+    if not isinstance(stored, dict):
+        return []
+    return sorted(key for key, value in stored.items() if value not in (None, ""))
+
+
 def _to_response(
     bot: ChannelBot, *, owner_name: str | None = None, vault_viewer: VaultPrincipal | None = None
 ) -> ChannelBotResponse:
@@ -1051,6 +1095,7 @@ def _to_response(
         has_client_id=bool(bot.client_id_enc),
         has_client_secret=bool(bot.client_secret_enc),
         has_extra_config=bool(bot.extra_config_enc),
+        stored_extra_keys=_stored_extra_keys(bot),
         allow_anonymous=bot.allow_anonymous,
         allow_private=bot.allow_private,
         only_mention=bot.only_mention,

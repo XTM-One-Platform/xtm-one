@@ -19,8 +19,10 @@ as code (an XTM Hub UI round ended BLOCKED for want of a lab before this one):
    tokens in every state (active, last used, expired, revoked) when the API serves them, and registers three
    platforms (OpenCTI EE, OpenAEV CE, XTM One EE) for its organization so the home page's registered-platform
    cards render filled (logged, and read back with ``registeredPlatforms``).
-5. The front (``apps/frontend``) runs ``relay-compiler`` once, then ``next dev --turbopack``, the bundler XTM Hub's
-   own ``dev`` script uses (webpack refuses the ``export *`` of the design system's client components).
+5. The front (``apps/frontend``) runs its ``codegen`` script once (``graphql-codegen``, the typed GraphQL client; the
+   start exits 1 before any download when ``package.json`` has no such script, naming the ones it has), then
+   ``next dev --turbopack``, the bundler XTM Hub's own ``dev`` script uses (webpack refuses the ``export *`` of the
+   design system's client components).
    ``next/font/google`` cannot reach Google Fonts from a lab: ``NEXT_FONT_GOOGLE_MOCKED_RESPONSES`` (the Next.js hook
    its own tests use) names a module whose default export maps each stylesheet URL ``app/font.ts`` makes Turbopack ask
    for (built as Turbopack's ``get_stylesheet_url`` builds it, the variable axes read from Next's ``font-data.json``)
@@ -89,6 +91,8 @@ SUB_PATHS = (
     "apps/backend",
     "apps/frontend",
 )
+#: The script of apps/frontend/package.json that generates the front's GraphQL client.
+GENERATOR_SCRIPT = "codegen"
 #: Elasticsearch 8.18.3 (xtm-hub-dev/docker-compose.yml), the linux/amd64 manifest of docker.io/library/elasticsearch.
 #: Each layer is checked against the digest the manifest names, the manifest against this one.
 ES_REPOSITORY = "library/elasticsearch"
@@ -152,6 +156,18 @@ def hub_checkout() -> Path:
     return where
 
 
+def check_generator(root: Path) -> None:
+    """Refuse a front without the generator script, before the long steps: a renamed script is named, not found late."""
+    manifest = root / "apps" / "frontend" / "package.json"
+    scripts = json.loads(manifest.read_text(encoding="utf-8")).get("scripts") or {}
+    if GENERATOR_SCRIPT not in scripts:
+        raise SystemExit(
+            f"xtm-hub: {manifest} has no script {GENERATOR_SCRIPT!r}, the generator of the front's GraphQL client; its "
+            f"scripts: {', '.join(sorted(scripts)) or 'none'}. If it was renamed, set GENERATOR_SCRIPT in "
+            f".xtm-one/lab/{Path(__file__).name}"
+        )
+
+
 def api_env() -> dict[str, str]:
     """The backend's environment (config/custom-environment-variables.json): the lab's stores, no external service."""
     return {
@@ -181,10 +197,14 @@ def api_env() -> dict[str, str]:
 
 
 def front_env(mock: Path) -> dict[str, str]:
-    """next dev's environment: the browser calls the API through the preview port, the server calls it directly."""
+    """next dev's environment: the browser calls the API through the preview port, the server calls it directly.
+
+    The browser's API address is empty, so the front takes the page's own origin (src/lib/graphql-client.ts): a relative
+    ``/`` makes every browser query fail with ``Invalid URL``.
+    """
     return {
         "NODE_ENV": "development",
-        "NEXT_PUBLIC_CLIENT_HTTP_API": "/",
+        "NEXT_PUBLIC_CLIENT_HTTP_API": "",
         "SERVER_HTTP_API": f"http://127.0.0.1:{API_PORT}/",
         "NEXT_FONT_GOOGLE_MOCKED_RESPONSES": str(mock),
         "NEXT_TELEMETRY_DISABLED": "1",
@@ -700,6 +720,7 @@ class Front(proxy.Front):
 
 def main() -> None:
     root = hub_checkout()
+    check_generator(root)
     node, yarn, env = toolchain()
     lab.start_stores()
     lab.stores.ensure_database(stores_dest(), DATABASE)
@@ -709,7 +730,7 @@ def main() -> None:
     lab.run("yarn", [str(node), str(yarn), "install"], cwd=root, env=env)
     backend, frontend = root / "apps" / "backend", root / "apps" / "frontend"
     lab.spawn("xtm-hub-api", [str(node), str(yarn), "tsx", "src/index.ts"], cwd=backend, env={**env, **api_env()})
-    lab.run("relay", [str(node), str(yarn), "relay"], cwd=frontend, env=env)
+    lab.run(GENERATOR_SCRIPT, [str(node), str(yarn), GENERATOR_SCRIPT], cwd=frontend, env=env)
     mock = write_font_mock(font_faces(), font_calls((frontend / "app" / "font.ts").read_text(encoding="utf-8")),
                            next_font_data(root))
     serve_fonts()

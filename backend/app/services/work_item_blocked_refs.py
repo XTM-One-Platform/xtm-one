@@ -145,7 +145,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import Text, cast, select
 
 from app.core.utils import format_exception_message
-from app.integrations.pull_request_events import PullRequestEvent
+from app.integrations.pull_request_events import PullRequestEvent, removal_time_read
 from app.models.work_item import WorkItem
 
 logger = logging.getLogger(__name__)
@@ -1464,13 +1464,37 @@ async def _apply_to_item(item_id: uuid.UUID, event: PullRequestEvent, now: datet
     return outcome
 
 
+#: Deliveries remembered per reference, so a repeated one is told from a new removal.
+_MAX_DEQUEUE_DELIVERIES = 10
+
+
+def _removal_told(ref: dict[str, Any], event: PullRequestEvent, stamp: str) -> bool:
+    """Whether the merge queue removal *event* was already reported on *ref*. Pure.
+
+    A delivery is told by its id: two removals may be given the same time, and a
+    repeated delivery another one (#7031). Only a removal the polling fallback read
+    first, which has no id, is matched to its delivery by time. A removal read (or
+    delivered without an id) is told when the reference records one as late.
+    """
+    known = ref.get("dequeued_at")
+    if event.delivery_id:
+        if event.delivery_id in (ref.get("dequeued_deliveries") or []):
+            return True
+        return known == stamp and ref.get("dequeued_read") is True
+    if known == stamp:
+        return True
+    told, removed = _parse_stamp(known), _parse_stamp(stamp)
+    return told is not None and removed is not None and removed <= told
+
+
 def apply_dequeue_event(refs: list[dict[str, Any]], event: PullRequestEvent) -> tuple[list[dict[str, Any]], list[str]]:
     """*refs* after a merge queue removal *event*: ``(refs, removed)``. Pure.
 
     *removed* names each open reference waiting for the merge of the pull
     request the queue dropped (a pull request, or the merge stage of a
-    deployment). The removal is stamped on the reference (``dequeued_at``), so a
-    redelivery names nothing and a later removal of the same pull request does.
+    deployment). The removal is recorded on the reference (``dequeued_at``, its
+    delivery in ``dequeued_deliveries``), so a redelivery names nothing and another
+    removal of the same pull request does (:func:`_removal_told`).
     """
     if event.kind != "dequeued":
         return refs, []
@@ -1487,9 +1511,15 @@ def apply_dequeue_event(refs: list[dict[str, Any]], event: PullRequestEvent) -> 
             and ref.get("repo") == event.repo
             and ref.get("number") in event.pr_numbers
             and not _satisfied(ref)
-            and ref.get("dequeued_at") != stamp
+            and not _removal_told(ref, event, stamp)
         ):
             ref["dequeued_at"] = stamp
+            if event.delivery_id is None:
+                ref["dequeued_read"] = True
+            else:
+                ref.pop("dequeued_read", None)
+                told = [*(ref.get("dequeued_deliveries") or []), event.delivery_id]
+                ref["dequeued_deliveries"] = told[-_MAX_DEQUEUE_DELIVERIES:]
             removed.append(ref_label(ref))
         out.append(ref)
     return out, removed
@@ -1511,7 +1541,8 @@ def dequeued_note(removed: list[str], event: PullRequestEvent, now: datetime, *,
     from app.services.work_item_pull_requests import DEQUEUE_HINTS
 
     when = _host_stamp(event.closed_at)
-    at = f" at {when}" if when else ""
+    # The delivery's reception stands in for a removal time that was not read.
+    at = f"{'' if removal_time_read(event) else ' reported'} at {when}" if when else ""
     reason = event.conclusion or "unknown"
     hint = DEQUEUE_HINTS.get(reason)
     if hint:

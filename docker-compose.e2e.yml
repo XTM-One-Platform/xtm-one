@@ -38,7 +38,20 @@ x-e2e-environment: &e2e-environment
   LLM_PROVIDER_CUSTOM_OPENAI_API_KEY:
   LLM_PROVIDER_CUSTOM_OPENAI_MODELS:
 
+# The registry images carry the names of docker-compose.yml behind one variable:
+# the `e2e` job pulls them through a Docker Hub cache and names the registry that
+# answered. Unset, they come from Docker Hub. backend/tests/test_compose_object_storage.py
+# keeps their versions equal to the shipped ones.
 services:
+  rustfs:
+    image: ${E2E_IMAGE_REGISTRY:-docker.io}/rustfs/rustfs:1.0.7
+
+  postgres:
+    image: ${E2E_IMAGE_REGISTRY:-docker.io}/pgvector/pgvector:pg17
+
+  redis:
+    image: ${E2E_IMAGE_REGISTRY:-docker.io}/library/redis:8-alpine
+
   platform:
     # So a machine running ollama on the host can serve a real model at
     # http://host.docker.internal:11434. Inert when nothing points there.
@@ -75,7 +88,7 @@ services:
   # tomorrow. This one answers from scripts a spec arms:
   # https://github.com/XTM-One-Platform/e2e-tests/tree/main/scripted-llm
   scripted-llm:
-    image: docker.io/xtmone/scripted-llm:1.1.0@sha256:b3e9a19504689ef918082dea82f9d6fad4ceb5b1fb68a7b363fdcc1686081286
+    image: ${E2E_IMAGE_REGISTRY:-docker.io}/xtmone/scripted-llm:1.1.0@sha256:b3e9a19504689ef918082dea82f9d6fad4ceb5b1fb68a7b363fdcc1686081286
     container_name: scripted-llm
     ports:
       - "127.0.0.1:9099:9099"
