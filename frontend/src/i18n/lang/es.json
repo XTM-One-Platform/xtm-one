@@ -2738,6 +2738,7 @@
   "Enter a name...": "Introduzca un nombre...",
   "Enter a query above to test semantic search against the {count} embedded chunks.": "Introduzca una consulta arriba para probar la búsqueda semántica en los {count} fragmentos embebidos.",
   "Enter a recovery code": "Introduzca un código de recuperación",
+  "Your verification session has expired. Please sign in again.": "Su sesión de verificación ha caducado. Vuelva a iniciar sesión.",
   "Enter a search query to test against this knowledge base...": "Introduzca una consulta de búsqueda para probar en esta base de conocimiento...",
   "Enter a support code": "Introducir un código de soporte",
   "Enter a valid positive integer dimension before validating.": "Introduzca una dimensión entera positiva válida antes de validar.",
