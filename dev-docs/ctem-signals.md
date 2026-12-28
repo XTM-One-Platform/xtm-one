@@ -304,7 +304,9 @@ Defender integration is connected; taking it off the path stops the recording.
 Read-only: nothing is written to Defender.
 
 Vulnerability scanners on one shared finding model (#3927, slice 2,
-`ctem_scanner_findings`): each scanner reader answers `ScannerFinding`s per
+`ctem_scanner_findings`, the reader of each vendor in
+`integrations/providers/<vendor>/findings.py`, their shared model in
+`services/ctem/sources/scanner_findings.py`): each scanner reader answers `ScannerFinding`s per
 scanner asset id (asset name, identity keys: hostname, FQDN, IPs, the asset id;
 MACs; the CVE; the scanner's check id; severity; the installed and fixed
 versions the scanner wrote in its own output, never guessed; first and last
@@ -910,7 +912,7 @@ published advisories only, and `repository_advisory.reported` reaches no assignm
 selects no event (`webhooks._CONFIDENTIAL_EVENTS`).
 
 The open secret scanning alerts are also read daily and recorded as their deliveries are
-(`ctem_code_findings.GITHUB_SECRETS`): same source, path, id and switch, so an alert older
+(`GITHUB_SECRETS` of `providers/github/code_findings.py`): same source, path, id and switch, so an alert older
 than the webhook opens its case and a delivered one no second. They are routed in batches of
 100, and a run cut by an error is continued by the next one. A signal an agent recorded under
 another id is not matched to its alert.

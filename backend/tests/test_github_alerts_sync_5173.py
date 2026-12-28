@@ -7,7 +7,11 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from app.integrations.providers.github import GITHUB_API
+from app.integrations.providers.github.code_findings import github_signal_fields
+from app.integrations.providers.gitlab.code_findings import GITLAB
 from app.services import ctem_code_findings as ccf
+from app.services import ctem_scanner_findings
 from app.services import exposure_findings as ef
 from app.services.inventory.connectors import code
 
@@ -64,7 +68,7 @@ class _Client:
 
 
 def _read(routes: dict[str, _Resp]) -> code.CodeFindingsRead:
-    api = code.GITHUB_API
+    api = GITHUB_API
     base = {f"{api}/user/repos": _Resp(200, [REPO])}
     client = _Client({**base, **{f"{api}{k}": v for k, v in routes.items()}})
     return asyncio.run(code.read_code_findings("github", "t", api, client=client))
@@ -108,14 +112,14 @@ def test_an_unreadable_repository_is_an_access_gap_never_an_empty_list() -> None
 
 
 def test_an_archived_repository_is_not_read() -> None:
-    api = code.GITHUB_API
+    api = GITHUB_API
     client = _Client({f"{api}/user/repos": _Resp(200, [{**REPO, "archived": True}])})
     read = asyncio.run(code.read_code_findings("github", "t", api, client=client))
     assert read.repositories == 0 and read.findings == {}
 
 
 def test_a_refused_listing_is_the_read_error() -> None:
-    api = code.GITHUB_API
+    api = GITHUB_API
     client = _Client({f"{api}/user/repos": _Resp(403, {})})
     read = asyncio.run(code.read_code_findings("github", "t", api, client=client))
     assert read.error and read.findings == {}
@@ -123,7 +127,7 @@ def test_a_refused_listing_is_the_read_error() -> None:
 
 def test_the_repository_sync_reads_no_alert() -> None:
     """#5219: the asset sync reads repositories and dependencies only; the alerts belong to the findings reader."""
-    api = code.GITHUB_API
+    api = GITHUB_API
     calls: list[str] = []
 
     class _Spy(_Client):
@@ -143,14 +147,14 @@ def test_a_synced_alert_is_the_same_finding_as_its_webhook_delivery() -> None:
     from app.services import ctem_signal_listeners as listeners
 
     repository = {"id": "4242", "full_name": "acme/api"}
-    synced = ccf.github_signal_fields({"kind": "dependabot", "alert": CVE_ALERT, "repository": repository})
+    synced = github_signal_fields({"kind": "dependabot", "alert": CVE_ALERT, "repository": repository})
     row = next(r for r in listeners.LISTENERS if r.provider == "github" and r.trigger_path == "code_flaw")
     delivered = github.dependabot_signal(row, {"action": "created", "alert": CVE_ALERT, "repository": REPO})
     assert synced is not None and delivered is not None
     assert synced["external_id"] == delivered["external_id"] == "4242:7"
     rows, _ = ef.rows_of_read(
         {"acme/api": [{"kind": "dependabot", "alert": CVE_ALERT, "repository": repository}]},
-        ccf.github_signal_fields,
+        github_signal_fields,
         trigger_path="code_flaw",
     )
     finding = ef.from_signal_fields(delivered, asset_key="acme/api", trigger_path="code_flaw")
@@ -158,9 +162,9 @@ def test_a_synced_alert_is_the_same_finding_as_its_webhook_delivery() -> None:
 
 
 def test_the_github_sync_spec_writes_the_layer_only() -> None:
-    spec = ccf.spec_of("github")
+    spec = ccf.specs_of("github")[0]
     assert spec.provider == "github" and spec.layer_only
-    assert ccf.spec_of("defender") is ccf.DEFENDER_TVM and ccf.spec_of("gitlab") is ccf.GITLAB
+    assert ctem_scanner_findings.spec_of("defender") is ccf.DEFENDER_TVM and ccf.specs_of("gitlab") == (GITLAB,)
     fields = spec.fields(
         {"kind": "code_scanning", "alert": CODE_ALERT, "repository": {"id": 4242, "full_name": "acme/api"}}
     )

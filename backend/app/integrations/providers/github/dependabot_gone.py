@@ -590,7 +590,8 @@ async def _bounded(read: Awaitable[Any], deadline: float | None) -> Any:
 
 def github_get(token: str, client: Any) -> Get:
     """A :data:`Get` on the GitHub REST API with *token*."""
-    from app.services.inventory.connectors.code import GITHUB, GITHUB_API, _get, _headers
+    from app.integrations.providers.github._common import GITHUB_API
+    from app.services.inventory.connectors.code import GITHUB, _get, _headers
 
     headers = _headers(GITHUB, token)
 
