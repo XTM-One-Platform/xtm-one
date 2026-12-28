@@ -296,6 +296,7 @@ EXPECTED_CATEGORY_BY_CHECK: dict[str, str] = {
     # authentication
     "_check_authentication": "authentication",
     "_check_sso": "authentication",
+    "_check_password_reset_without_local_sign_in": "authentication",
     "_check_self_registration": "authentication",
     "_check_mfa": "authentication",
     "_check_sessions": "authentication",

@@ -31,6 +31,7 @@ from sqlalchemy import inspect, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.email_domains import parse_allowed_domains
 from app.core.security import SecretReferenceError, decrypt_value
 from app.core.utils import format_exception_message
@@ -193,6 +194,17 @@ async def password_is_idp_managed(db: AsyncSession, user: User) -> bool:
     if not signs_in_through_idp_only(user):
         return False
     return await _licensed(db)
+
+
+async def password_reset_refused(db: AsyncSession) -> bool:
+    """Whether no password is reset by a link, because local sign-in is off.
+
+    Only with ``password_reset_requires_local_sign_in``: by default a reset
+    works whether local sign-in is on or off.
+    """
+    if not settings.password_reset_requires_local_sign_in:
+        return False
+    return not (await get_sso_config(db)).local_auth_enabled
 
 
 def note_password_set(user: User) -> None:
