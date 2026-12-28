@@ -62,6 +62,7 @@ from app.services.graph_event_subscriptions import (
     note_notified,
     notified_event,
 )
+from app.services.graph_notification_auth import graph_notification_assignments
 from app.services.integration_credentials import agent_acting_user_id
 from app.services.integration_event_filters import (
     event_filter_reason,
@@ -74,16 +75,14 @@ from app.services.integration_event_filters import (
 )
 from app.services.integration_notification_auth import (
     admin_app_scoping_required,
-    check_slack_delivery,
-    graph_notification_assignments,
     log_across_processes,
-    slack_signing_secrets,
     verification_required,
     warn_unscoped_admin_app_delivery,
 )
 from app.services.integration_user_credentials import reader_clause, resolve_token_holder
 from app.services.relays import integration_egress_route
 from app.services.slack_events import claim_seen, dispatch_slack_message, release_seen, slack_message_skipped
+from app.services.slack_notification_auth import check_slack_delivery, slack_signing_secrets
 from app.services.trigger_integration_access import (
     TriggerIntegrationVisibility,
     assignment_acting_user_id,

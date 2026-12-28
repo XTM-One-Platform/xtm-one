@@ -25,7 +25,7 @@ import json as _json
 import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs
@@ -41,12 +41,10 @@ from app.core.integration_tool_slug import derive_tool_slug, tool_slug_error
 from app.core.module_versions import registered_version_reader
 from app.core.platform_identity import (
     RegisteredPlatform,
-    platform_for_integration,
     platforms_reached_internally,
-    registered_procedure_manifest,
 )
 from app.core.security import decrypt_json, decrypt_value, encrypt_value
-from app.integrations import entra_token_errors
+from app.integrations.connection_adapter import connection_adapter
 from app.integrations.http import (
     PLATFORM_JWT_MINTER_ATTR,
     RefreshableHeaders,
@@ -158,9 +156,7 @@ from app.integrations.providers.openapi import (
     GRANT_TOKEN as _OPENAPI_GRANT_TOKEN,
 )
 from app.integrations.providers.openapi import build_tools as openapi_tools
-from app.integrations.providers.openapi import load_openapi_runtime
 from app.integrations.providers.opencrq import build_tools as opencrq_tools
-from app.integrations.providers.opencrq.procedure_manifest import PROBE, Manifest, ProbeLater
 from app.integrations.providers.opencti import build_tools as opencti_tools
 from app.integrations.providers.ovhcloud import build_tools as ovhcloud_tools
 from app.integrations.providers.ovhcloud_ai_endpoints import build_tools as ovhcloud_ai_endpoints_tools
@@ -238,11 +234,11 @@ from app.integrations.service_token_exchange import (
     refresh_request,
     service_base_url,
 )
+from app.integrations.tool_build_adapter import ToolBuild, tool_build_adapter, tool_build_log_fields
 from app.models.channel_bot import ChannelBot
 from app.models.custom_integration_definition import CustomIntegrationDefinition
 from app.models.integration import Integration
 from app.models.integration_user_credential import IntegrationUserCredential
-from app.services.hitl_consent import hitl_history_approves
 from app.services.integration_credentials import (
     normalize_acting_user_id,
     oauth_credentials_usable_clause,
@@ -266,7 +262,6 @@ from app.services.openapi_import.service import (
 )
 from app.services.vault import (
     REFERENCE_COLUMNS,
-    SecretUnavailableError,
     invalidate_entity_secrets,
     reveal_field,
     reveal_json_field,
@@ -327,55 +322,6 @@ async def _noop_refresh() -> None:
 def _binding_owner_user_id(integ: Integration) -> str | None:
     """Return the owning Copilot user ID for logging."""
     return str(integ.user_id) if integ.user_id else None
-
-
-def _extract_github_binding_metadata(integ: Integration) -> dict[str, list[str]]:
-    """Return non-secret GitHub account/install metadata for binding logs."""
-    if integ.provider != "github" or not integ.extra_config_enc:
-        return {}
-
-    try:
-        extra = _decrypt_dict(integ.extra_config_enc)
-        installs = extra.get("installations", [])
-        if not installs and extra.get("installation_id"):
-            installs = [{"id": extra.get("installation_id")}]
-
-        if not isinstance(installs, list):
-            return {}
-
-        install_ids: list[str] = []
-        account_logins: list[str] = []
-        account_types: list[str] = []
-
-        for inst in installs:
-            if not isinstance(inst, dict):
-                continue
-            install_id = str(inst.get("id", "")).strip()
-            account_login = str(inst.get("account_login", "")).strip()
-            account_type = str(inst.get("account_type", "")).strip()
-            if install_id:
-                install_ids.append(install_id)
-            if account_login:
-                account_logins.append(account_login)
-            if account_type:
-                account_types.append(account_type)
-
-        return {
-            "github_installation_ids": sorted(set(install_ids)),
-            "github_account_logins": sorted(set(account_logins)),
-            "github_account_types": sorted(set(account_types)),
-        }
-    except Exception as exc:
-        # Non-critical (metadata for logs only) but should never silently
-        # vanish — without this log, broken GitHub installation rows
-        # produce empty audit fields with no visible cause.
-        logger.warning(
-            "Failed to extract GitHub installation metadata for integration %s: %s",
-            integ.id,
-            format_exception_message(exc),
-            exc_info=True,
-        )
-        return {}
 
 
 # ---------------------------------------------------------------------------
@@ -2192,10 +2138,9 @@ async def _do_inline_refresh(
         # by the handler below, like any other failed refresh.
         await assert_token_endpoint_allowed(token_url)
         client_options: dict[str, Any] = {}
-        if integ.provider == OPENAPI_PROVIDER:
-            from app.integrations.providers.openapi import token_client_options
-
-            client_options = token_client_options(app_row)
+        adapter = connection_adapter(integ.provider)
+        if adapter.token_client_options is not None:
+            client_options = adapter.token_client_options(app_row)
         async with egress_client(**client_options) as client:
             resp = await client.post(token_url, timeout=30, **request_kwargs)
             # A rotated client secret only matters to the standard token request.
@@ -2491,16 +2436,16 @@ async def _report_invalid_config(
         )
 
 
-#: The log fields :func:`_resolve_token` binds about the integration it resolved (#2197).
-INTEGRATION_LOG_FIELDS: tuple[str, ...] = (
-    "integration_name",
-    "integration_owner_user_id",
-    "integration_auth_type",
-    "integration_is_company_managed",
-    "github_installation_ids",
-    "github_account_logins",
-    "github_account_types",
-)
+@functools.cache
+def _integration_log_fields() -> tuple[str, ...]:
+    """The log fields :func:`_resolve_token` binds about the integration it resolved (#2197)."""
+    return (
+        "integration_name",
+        "integration_owner_user_id",
+        "integration_auth_type",
+        "integration_is_company_managed",
+        *tool_build_log_fields(),
+    )
 
 
 async def _get_token(
@@ -2525,7 +2470,7 @@ async def _get_token(
     itself once its block ends (the tool build loop, whose provider builders log
     under the integration they build).
     """
-    before = {k: v for k, v in structlog.contextvars.get_contextvars().items() if k in INTEGRATION_LOG_FIELDS}
+    before = {k: v for k, v in structlog.contextvars.get_contextvars().items() if k in _integration_log_fields()}
     try:
         return await _resolve_token(
             db,
@@ -2540,7 +2485,7 @@ async def _get_token(
         )
     finally:
         if not keep_log_context:
-            structlog.contextvars.unbind_contextvars(*INTEGRATION_LOG_FIELDS)
+            structlog.contextvars.unbind_contextvars(*_integration_log_fields())
             if before:
                 structlog.contextvars.bind_contextvars(**before)
 
@@ -2593,13 +2538,14 @@ async def _resolve_token(
     # every downstream warning (including inside provider build_tools())
     # can be traced back to a specific integration.
     binding_owner_user_id = _binding_owner_user_id(integ)
-    github_binding_meta = _extract_github_binding_metadata(integ)
+    log_fields = tool_build_adapter(integ.provider).log_fields
+    binding_fields = log_fields(integ) if log_fields is not None else {}
     structlog.contextvars.bind_contextvars(
         integration_name=integ.name,
         integration_owner_user_id=binding_owner_user_id,
         integration_auth_type=integ.auth_type,
         integration_is_company_managed=integ.is_company_managed,
-        **github_binding_meta,
+        **binding_fields,
     )
 
     if integ.provider == "github":
@@ -2612,8 +2558,8 @@ async def _resolve_token(
             binding_owner_user_id or "-",
             integ.is_company_managed,
             integ.auth_type,
-            github_binding_meta.get("github_account_logins") or [],
-            github_binding_meta.get("github_installation_ids") or [],
+            binding_fields.get("github_account_logins") or [],
+            binding_fields.get("github_installation_ids") or [],
         )
 
     # --- Provider mismatch guard ---
@@ -4990,78 +4936,6 @@ async def _parallel_refresh_expiring_tokens(
     return prefetched, attempted
 
 
-def _make_hitl_approval_fn(run_id: str) -> Callable[[str], Awaitable[bool]]:
-    """Create a callback that verifies a human approved a specific action.
-
-    The returned callable takes an action code (an opaque short digest of the
-    exact operation being requested) and returns True only when this run's
-    ``human_input_history`` records a human approving that code, as decided by
-    ``app.services.hitl_consent``. Binding the approval to a code means a human
-    who approved merging A into B has not thereby approved merging C into D,
-    and re-using a stale approval for a different operation fails.
-
-    The engine clears ``human_input_question`` / ``human_input_response`` when a
-    run resumes, so ``human_input_history`` is the only durable record of who
-    approved what — which is why this reads the database instead of trusting the
-    model to report the answer truthfully.
-
-    Runs on its own ``async_session`` for the same reason as
-    ``_make_persist_file_fn``: integration tools execute concurrently and
-    ``AsyncSession`` is single-connection. Fails closed (returns False) on any
-    lookup error.
-    """
-
-    async def _approved(action_code: str) -> bool:
-        code = (action_code or "").strip()
-        if not code:
-            return False
-        try:
-            from sqlalchemy import select
-
-            from app.core.database import async_session
-            from app.models.assignment import AssignmentRun
-
-            async with async_session() as own_db:
-                result = await own_db.execute(
-                    select(AssignmentRun.human_input_history).where(AssignmentRun.id == run_id)
-                )
-                history = result.scalar_one_or_none() or []
-        except Exception as exc:  # pragma: no cover - defensive
-            logger.warning(
-                "HITL approval lookup failed for run %s: %s",
-                run_id,
-                format_exception_message(exc),
-            )
-            return False
-
-        return hitl_history_approves(history, code)
-
-    return _approved
-
-
-def _make_case_draft_fn() -> Callable[[str], Awaitable[bool]]:
-    """A callback answering whether a draft holds a CTEM case's recorded threat package (#2089).
-
-    Bounds ``delete_opencti_draft`` on a fleet gating the draft validation:
-    the draft of a refused review's package may be discarded, never any other
-    open draft. Runs on its own ``async_session`` (integration tools execute
-    concurrently) and fails closed (False) on any lookup error.
-    """
-
-    async def _holds_case_package(draft_id: str) -> bool:
-        try:
-            from app.core.database import async_session
-            from app.services.ctem_threat_package_live import is_case_package_draft
-
-            async with async_session() as own_db:
-                return await is_case_package_draft(own_db, draft_id)
-        except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("CTEM case draft lookup failed: %s", format_exception_message(exc))
-            return False
-
-    return _holds_case_package
-
-
 def _make_persist_file_fn(
     context: dict[str, Any],
     executor: Any | None = None,
@@ -5134,564 +5008,6 @@ def _make_persist_file_fn(
     return _persist
 
 
-def _make_github_self_action_recorder(
-    integration_id: str,
-) -> Callable[[str, int], Awaitable[None]]:
-    """Create a self-action recorder bound to a specific GitHub integration.
-
-    Passed to the GitHub tool builder so its write tools can flag the
-    ``(integration, repo, issue/PR number)`` they just mutated. The webhook
-    receiver then drops the resulting echo event for assignments that opted into
-    ``ignore_self_triggered_events``. See ``services/github_echo.py``.
-    """
-
-    async def _record(repo: str, number: int) -> None:
-        from app.services.github_echo import record_self_action
-
-        await record_self_action(integration_id, repo, number)
-
-    return _record
-
-
-def _make_record_pull_request_fn(
-    context: dict[str, Any],
-) -> Callable[..., Awaitable[str]] | None:
-    """The ``record_pull_request`` callback a code host's create-PR tool gets.
-
-    Bound to the agent and the person the run acts for: the pull request is
-    named on the work item under the item's own write rules, as the agent's
-    ``update_work_item`` would. ``None`` without an agent (no work item to
-    write as), so the tool then offers no ``work_item_id``.
-    """
-    agent_id = context.get("agent_id")
-    if not agent_id:
-        return None
-    user_id = context.get("user_id") or None
-
-    async def _record(
-        work_item_id: str,
-        repo: str,
-        number: int,
-        head_branch: str | None = None,
-        head_sha: str | None = None,
-        url: str | None = None,
-        draft: bool | None = None,
-    ) -> str:
-        from app.core.database import async_session
-        from app.models.agent import Agent
-        from app.services.company_managed_writes import (
-            CompanyManagedWriteRefusedError,
-            agent_writer,
-        )
-        from app.services.work_item import get_work_item
-        from app.services.work_item_preflight import work_item_write_refusal
-        from app.services.work_item_pull_requests import record_pull_request
-
-        try:
-            # A cancelled item takes no pull request: the run is told to stop (#11554).
-            refusal = work_item_write_refusal(await get_work_item(work_item_id, user_id=user_id))
-            if refusal:
-                return f"Not named on the work item: {refusal}"
-            async with async_session() as db:
-                agent = await db.get(Agent, uuid.UUID(str(agent_id)))
-            writer = agent_writer(
-                is_company_managed=bool(agent and agent.is_company_managed),
-                agent_id=uuid.UUID(str(agent_id)),
-            )
-            item = await record_pull_request(
-                work_item_id,
-                user_id=user_id,
-                writer=writer,
-                repo=repo,
-                number=number,
-                head_branch=head_branch,
-                head_sha=head_sha,
-                url=url,
-                draft=draft,
-            )
-        except (ValueError, CompanyManagedWriteRefusedError) as exc:
-            return f"Not named on work item {work_item_id}: {exc}"
-        except Exception as exc:
-            logger.warning(
-                "Could not name %s#%s on work item %s: %s",
-                repo,
-                number,
-                work_item_id,
-                format_exception_message(exc),
-            )
-            return f"Not named on work item {work_item_id}: it could not be updated"
-        if item is None:
-            return f"Not named on work item {work_item_id}: not found or not writable"
-        return (
-            f"Named on work item {work_item_id}: it is dispatched to its owner again "
-            "when this PR's CI completes; the items blocked on it wait for this PR's "
-            "deployment when the platform observes this repository's deployments"
-        )
-
-    return _record
-
-
-def _make_work_item_write_check_fn(context: dict[str, Any]) -> Callable[[str], Awaitable[str | None]] | None:
-    """The ``check_work_item`` callback create_github_pr calls before it writes (#11554).
-
-    Answers the refusal text for a cancelled work item, ``None`` to go ahead
-    (an open, done or unreadable item: a failed read never blocks). ``None``
-    without an agent, like :func:`_make_record_pull_request_fn`.
-    """
-    if not context.get("agent_id"):
-        return None
-    user_id = context.get("user_id") or None
-
-    async def _check(work_item_id: str) -> str | None:
-        from app.services.work_item import get_work_item
-        from app.services.work_item_preflight import work_item_write_refusal
-
-        try:
-            return work_item_write_refusal(await get_work_item(work_item_id, user_id=user_id))
-        except Exception as exc:
-            logger.warning(
-                "Could not read work item %s before a write: %s", work_item_id, format_exception_message(exc)
-            )
-            return None
-
-    return _check
-
-
-def _make_park_full_ci_fn(context: dict[str, Any]) -> Callable[..., Awaitable[bool]] | None:
-    """The ``park_full_ci`` callback merge_github_pr gets (#12069).
-
-    Bound to the person the run acts for: their credential runs the parked
-    pull request's full CI again at its base's green. ``None`` without one.
-    """
-    user_id = str(context.get("user_id") or "").strip()
-    if not user_id:
-        return None
-
-    async def _park(repo: str, base: str, workflow: str, number: int, head_sha: str) -> bool:
-        from app.services.full_ci_parking import park
-
-        return await park("github", repo, base, workflow, number, head_sha, user_id)
-
-    return _park
-
-
-def _make_branch_lease_check_fn(context: dict[str, Any]) -> Callable[[str, str], Awaitable[str | None]] | None:
-    """The ``check_branch_lease`` callback the GitHub branch-moving tools get.
-
-    Bound to the calling run (``context["run_id"]``) and its person: a branch
-    another LIVE run leases (``hold="take"``) answers the refusal text, so the
-    write stands down. ``None`` outside a run: there is no holder to compare.
-    """
-    run_id = str(context.get("run_id") or "").strip()
-    if not run_id:
-        return None
-    user_id = context.get("user_id") or None
-
-    async def _check(repo: str, branch: str) -> str | None:
-        from app.services.shared_state_pull_requests import branch_lease_refusal, live_branch_lease
-
-        lease = await live_branch_lease(repo, branch, user_id=user_id, run_id=run_id)
-        return branch_lease_refusal(repo, branch, lease) if lease else None
-
-    return _check
-
-
-def _make_record_push_fn(
-    context: dict[str, Any],
-    record: Callable[..., Awaitable[str]] | None,
-) -> Callable[..., Awaitable[str]] | None:
-    """The ``record_push`` callback the GitHub commit tools get (#9819).
-
-    Names the open pull request a commit was pushed to on the work item the
-    run was dispatched for (``context["work_item_id"]``, written by the
-    assignment engine from the dispatcher's own record), so the run's end parks
-    the item on that pull request instead of releasing it with nothing to wait
-    for. ``None`` without a dispatched item.
-    """
-    work_item_id = str(context.get("work_item_id") or "").strip()
-    if record is None or not work_item_id:
-        return None
-
-    async def _record_push(
-        repo: str,
-        number: int,
-        head_branch: str | None = None,
-        head_sha: str | None = None,
-        url: str | None = None,
-        draft: bool | None = None,
-    ) -> str:
-        return await record(work_item_id, repo, number, head_branch, head_sha, url, draft)
-
-    return _record_push
-
-
-# Real SharePoint Online hosts are ``<tenant>.sharepoint.<tld>`` with a single
-# tenant label and a known top-level domain (commercial ``.com``, GCC High
-# ``.us``, legacy Germany ``.de``, 21Vianet China ``.cn``). The previous
-# open-ended ``\.sharepoint(?:\.[A-Za-z]+)+`` allowed a multi-segment suffix and
-# so matched look-alikes such as ``evil.sharepoint.com.evil.com``. Since this
-# host becomes an OAuth scope audience (``https://{host}/.default``) and the
-# base of SharePoint HTTP requests, pin it to a single tenant label + bounded
-# TLD so an unexpected host can never be used.
-# ``_acquire_sharepoint_token`` strips and lower-cases ``host`` itself before
-# matching, so the pattern is written in lower-case form.
-_SHAREPOINT_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.sharepoint\.(?:com|us|de|cn)$")
-
-
-async def _acquire_sharepoint_token(integration_id: str, host: str) -> str | None:
-    """Exchange the integration's delegated refresh token for a SharePoint token.
-
-    Microsoft stores Teams meeting transcripts embedded in the recording, and
-    the only delegated way to extract the text for a meeting you didn't organize
-    is the SharePoint Stream media endpoint
-    (``https://{host}/_api/v2.1/drives/{driveId}/items/{itemId}/media/transcripts``).
-    That endpoint lives on the SharePoint host, so it needs an access token whose
-    audience is ``https://{host}`` rather than Microsoft Graph.
-
-    Azure AD refresh tokens are not resource-bound, so we redeem the existing
-    delegated refresh token for a SharePoint-scoped access token. This requires
-    the app registration to have an Office 365 SharePoint Online delegated
-    permission (e.g. ``AllSites.Read``) consented. Returns ``None`` (degrading
-    gracefully) when prerequisites are missing or the exchange fails. Tokens are
-    cached in Redis per (integration, host) until shortly before they expire.
-    """
-    from app.core.database import async_session
-    from app.core.redis import redis_client
-
-    host = (host or "").strip().lower()
-    if not _SHAREPOINT_HOST_RE.match(host):
-        return None
-
-    # *integration_id* is the token holder's reference.
-    async with async_session() as fresh_db:
-        integ = await load_token_holder(fresh_db, integration_id)
-
-    if not integ or integ.provider != "microsoft":
-        return None
-    if not integ.client_id_enc or not integ.refresh_token_enc:
-        return None
-
-    cache_key = f"ms_sp_token:{integration_id}:{host}"
-    redis = None
-    try:
-        redis = await redis_client()
-        cached = await redis.get(cache_key)
-        if cached:
-            return cached.decode() if isinstance(cached, bytes) else cached
-    except Exception:
-        redis = None
-
-    client_id = decrypt_value(integ.client_id_enc)  # type: ignore[arg-type]  # guarded by caller
-    try:
-        client_secret = (await reveal_field(integration_of(integ), "client_secret_enc")) or ""
-    except SecretUnavailableError:
-        return None
-    refresh_token = decrypt_value(integ.refresh_token_enc)  # type: ignore[arg-type]  # guarded by caller
-
-    tenant_id = ""
-    if integ.extra_config_enc:
-        with contextlib.suppress(Exception):
-            extra = await _reveal_extra(integ)
-            tenant_id = (extra.get("tenant_id") or "").strip()
-    tenant_segment = tenant_id or "common"
-    token_url = f"https://login.microsoftonline.com/{tenant_segment}/oauth2/v2.0/token"
-
-    payload = {
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token,
-        "client_id": client_id,
-        "client_secret": client_secret,
-        # ``.default`` requests every statically-consented permission for the
-        # SharePoint resource and must be sent on its own — Azure AD v2 rejects
-        # combining ``/.default`` with other scopes, and ``offline_access`` is
-        # redundant on a refresh-token redemption (a rotated refresh token is
-        # still returned when the original grant included it).
-        "scope": f"https://{host}/.default",
-    }
-    try:
-        async with egress_client() as client:
-            resp = await client.post(
-                token_url,
-                data=payload,
-                headers={"Accept": "application/json"},
-                timeout=30,
-            )
-            resp.raise_for_status()
-            tokens = resp.json()
-    except httpx.HTTPStatusError as e:
-        body = ""
-        with contextlib.suppress(Exception):
-            body = e.response.text[:TRUNCATE_SNIPPET]
-        logger.warning(
-            "Microsoft SharePoint token exchange failed for '%s' (host=%s): %s | body: %s",
-            integ.name,
-            host,
-            format_exception_message(e),
-            body,
-        )
-        return None
-    except Exception as e:
-        logger.warning(
-            "Microsoft SharePoint token exchange failed for '%s' (host=%s): %s",
-            integ.name,
-            host,
-            format_exception_message(e),
-        )
-        return None
-
-    access = tokens.get("access_token")
-    if not access:
-        return None
-    # Rotate the stored refresh token if Azure AD issued a new one.
-    new_refresh = tokens.get("refresh_token")
-    if new_refresh:
-        with contextlib.suppress(Exception):
-            async with async_session() as upd_db:
-                fresh = await load_token_holder(upd_db, integration_id)
-                if fresh:
-                    fresh.refresh_token_enc = encrypt_value(new_refresh)
-                    await upd_db.commit()
-    expires_in = int(tokens.get("expires_in") or 3600)
-    if redis is not None:
-        with contextlib.suppress(Exception):
-            await redis.set(cache_key, access, ex=max(60, expires_in - 60))
-    return access
-
-
-def _make_sharepoint_token_fn(
-    integration_id: str,
-) -> Callable[[str], Awaitable[str | None]]:
-    """Create a SharePoint token callback (host -> token) for an integration."""
-
-    async def _sp_token(host: str) -> str | None:
-        return await _acquire_sharepoint_token(integration_id, host)
-
-    return _sp_token
-
-
-# Audiences a delegated Microsoft Defender XDR / Sentinel / Purview integration
-# may request a token for. Restricting to this allowlist means the per-audience
-# acquirer can never be coaxed into minting a token for an arbitrary resource.
-_AZURE_DELEGATED_SCOPES = frozenset(
-    {
-        # Defender XDR
-        "https://graph.microsoft.com/.default",
-        "https://api.securitycenter.microsoft.com/.default",
-        # Sentinel
-        "https://management.azure.com/.default",
-        "https://api.loganalytics.io/.default",
-        # Purview (Graph audience shared above + the Data Map governance audience)
-        "https://purview.azure.net/.default",
-    }
-)
-
-
-async def _acquire_azure_delegated_token(integration_id: str, scope: str) -> str | None:
-    """Redeem a delegated integration's refresh token for a per-audience token.
-
-    Microsoft Defender XDR, Microsoft Sentinel, and Microsoft Purview each span
-    two API audiences (Graph + Defender for Endpoint; Azure Resource Manager +
-    Log Analytics; and Graph + the Purview Data Map ``https://purview.azure.net``
-    respectively). A delegated OAuth access token is bound to a single resource,
-    so we keep the long-lived refresh token (multi-resource by design when the
-    grant included ``offline_access``) and redeem it on demand for whichever
-    ``scope`` a tool needs — exactly the pattern used for SharePoint media tokens.
-
-    ``scope`` must be one of :data:`_AZURE_DELEGATED_SCOPES` (a single resource's
-    ``/.default``). Tokens are cached in Redis per (integration, scope) until
-    shortly before they expire, and a rotated refresh token is persisted.
-    Returns ``None`` (degrading gracefully) when prerequisites are missing or
-    the exchange fails.
-    """
-    from app.core.database import async_session
-    from app.core.redis import redis_client
-
-    if scope not in _AZURE_DELEGATED_SCOPES:
-        logger.warning("Refusing to acquire delegated token for unknown scope: %s", scope)
-        return None
-
-    # *integration_id* is the token holder's reference.
-    async with async_session() as fresh_db:
-        integ = await load_token_holder(fresh_db, integration_id)
-
-    if not integ or integ.provider not in ("defender", "sentinel", "purview"):
-        return None
-    if not integ.client_id_enc or not integ.refresh_token_enc:
-        return None
-
-    cache_key = _azure_delegated_cache_key(integration_id, scope)
-    failure_key = entra_token_errors.delegated_key(integration_id, scope)
-    redis = None
-    try:
-        redis = await redis_client()
-        cached = await redis.get(cache_key)
-        if cached:
-            return cached.decode() if isinstance(cached, bytes) else cached
-    except Exception:
-        redis = None
-
-    client_id = decrypt_value(integ.client_id_enc)  # type: ignore[arg-type]  # guarded by caller
-    try:
-        client_secret = (await reveal_field(integration_of(integ), "client_secret_enc")) or ""
-    except SecretUnavailableError:
-        return None
-    refresh_token = decrypt_value(integ.refresh_token_enc)  # type: ignore[arg-type]  # guarded by caller
-
-    tenant_id = ""
-    if integ.extra_config_enc:
-        try:
-            extra = await _reveal_extra(integ)
-            tenant_id = (extra.get("tenant_id") or "").strip()
-        except Exception as exc:
-            # A decryption failure (corrupted ciphertext / rotated key) must not
-            # silently fall back to the /common/ tenant endpoint — that hides the
-            # real cause behind a later, confusing token-exchange error (the same
-            # regression class fixed in _get_token). Surface it and bail.
-            logger.warning(
-                "Failed to decrypt extra_config for '%s' (%s) while resolving the "
-                "tenant for delegated token exchange: %s",
-                integ.name,
-                integ.provider,
-                format_exception_message(exc),
-            )
-            return None
-    tenant_segment = tenant_id or "common"
-    token_url = f"https://login.microsoftonline.com/{tenant_segment}/oauth2/v2.0/token"
-
-    payload = {
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token,
-        "client_id": client_id,
-        "client_secret": client_secret,
-        # ``/.default`` requests every statically-consented permission for the
-        # target resource and must be sent on its own — Azure AD v2 rejects
-        # combining ``/.default`` with other scopes, and ``offline_access`` is
-        # redundant on a refresh-token redemption (a rotated refresh token is
-        # still returned when the original grant included it).
-        "scope": scope,
-    }
-    try:
-        async with egress_client() as client:
-            resp = await client.post(
-                token_url,
-                data=payload,
-                headers={"Accept": "application/json"},
-                timeout=30,
-            )
-            resp.raise_for_status()
-            tokens = resp.json()
-    except httpx.HTTPStatusError as e:
-        body = ""
-        with contextlib.suppress(Exception):
-            body = e.response.text[:TRUNCATE_SNIPPET]
-        logger.warning(
-            "Azure delegated token exchange failed for '%s' (scope=%s): %s | body: %s",
-            integ.name,
-            scope,
-            format_exception_message(e),
-            body,
-        )
-        # Kept for the tool that asked (#2386): a missing admin consent on this
-        # audience is not fixed by re-authorizing, an expired refresh token is.
-        entra_token_errors.remember(failure_key, entra_token_errors.classify(e.response.status_code, body))
-        return None
-    except Exception as e:
-        logger.warning(
-            "Azure delegated token exchange failed for '%s' (scope=%s): %s",
-            integ.name,
-            scope,
-            format_exception_message(e),
-        )
-        return None
-
-    access = tokens.get("access_token")
-    if not access:
-        return None
-    # Rotate the stored refresh token if Azure AD issued a new one.
-    new_refresh = tokens.get("refresh_token")
-    if new_refresh:
-        with contextlib.suppress(Exception):
-            async with async_session() as upd_db:
-                fresh = await load_token_holder(upd_db, integration_id)
-                if fresh:
-                    fresh.refresh_token_enc = encrypt_value(new_refresh)
-                    await upd_db.commit()
-    expires_in = int(tokens.get("expires_in") or 3600)
-    entra_token_errors.remember(failure_key, None)
-    if redis is not None:
-        with contextlib.suppress(Exception):
-            await redis.set(cache_key, access, ex=max(60, expires_in - 60))
-    return access
-
-
-def _azure_delegated_cache_key(holder: str, scope: str) -> str:
-    """The Redis key of a delegated per-audience token of *holder*."""
-    return f"azure_deleg_token:{holder}:{scope}"
-
-
-async def forget_azure_delegated_tokens(holder: str, scopes: Iterable[str] | None = None) -> None:
-    """Drop the cached per-audience delegated tokens of *holder* (#2386).
-
-    Called when the grant behind them changed (an OAuth callback, a credential
-    update) or when an API refused one: a token minted before an admin consent
-    would otherwise be served for up to an hour after it. Reads no credential.
-    """
-    from app.core.redis import redis_client
-
-    keys = [_azure_delegated_cache_key(holder, s) for s in (scopes or _AZURE_DELEGATED_SCOPES)]
-    for scope in scopes or _AZURE_DELEGATED_SCOPES:
-        entra_token_errors.remember(entra_token_errors.delegated_key(holder, scope), None)
-    with contextlib.suppress(Exception):
-        redis = await redis_client()
-        await redis.delete(*keys)
-
-
-class _AzureDelegatedTokenFn:
-    """A per-audience delegated token callback (scope -> token).
-
-    Passed to the Defender / Sentinel / Purview tool builders as
-    ``token_acquirer`` when the integration authenticates via delegated OAuth,
-    so each tool can obtain a token for whichever Microsoft audience it targets.
-    ``failure(scope)`` says why the last redemption for *scope* failed and
-    ``forget(scope)`` drops its cached token (#2386).
-    """
-
-    def __init__(self, holder: str) -> None:
-        self._holder = holder
-
-    async def __call__(self, scope: str) -> str | None:
-        return await _acquire_azure_delegated_token(self._holder, scope)
-
-    def failure(self, scope: str) -> entra_token_errors.EntraTokenFailure | None:
-        return entra_token_errors.recall(entra_token_errors.delegated_key(self._holder, scope))
-
-    async def forget(self, scope: str) -> None:
-        await forget_azure_delegated_tokens(self._holder, [scope])
-
-
-async def redeem_azure_delegated_audience(
-    holder: str, scope: str
-) -> tuple[str | None, entra_token_errors.EntraTokenFailure | None]:
-    """Redeem a fresh delegated token for one audience, for a connection test.
-
-    The cached token is dropped first, so the answer is Entra's verdict on the
-    grant as it stands now (an admin consent given since is seen at once);
-    the second value is why it refused, when it did (#2386). The caller has
-    already gated the tester on the integration (test_integration).
-    """
-    await forget_azure_delegated_tokens(holder, [scope])
-    access = await _acquire_azure_delegated_token(holder, scope)
-    failure = None if access else entra_token_errors.recall(entra_token_errors.delegated_key(holder, scope))
-    return access, failure
-
-
-def _make_azure_delegated_token_fn(
-    integration_id: str,
-) -> Callable[[str], Awaitable[str | None]]:
-    """Create a per-audience delegated token callback (scope -> token)."""
-    return _AzureDelegatedTokenFn(integration_id)
-
-
 async def _get_extra_config_value(db: AsyncSession, integration_id: str, key: str) -> str:
     """Return one optional, non-secret extra_config field of an integration.
 
@@ -5711,32 +5027,6 @@ async def _get_extra_config_value(db: AsyncSession, integration_id: str, key: st
     except Exception:
         return ""
     return str(extra.get(key) or "").strip()
-
-
-async def _opencrq_manifest(db: AsyncSession, integration_id: str) -> Manifest | ProbeLater | None:
-    """What an integration's OpenCRQ build is given of the instance's procedure manifest.
-
-    An integration no registration owns gets :data:`PROBE`: the provider reads the
-    manifest itself at the first call of one of its tools, once per build, never
-    here. A registration owns the others: the manifest it stored when that is the
-    one it reported last, so the tools the instance cannot serve are withheld at
-    build with no request; ``None`` otherwise (none stored yet, or one the platform
-    has moved past), every tool offered and no input checked. A registration that
-    cannot be read is no answer either, so the provider asks the instance itself.
-    """
-    try:
-        async with db.begin_nested():
-            platform = await platform_for_integration(db, integration_id)
-            if platform is None:
-                return PROBE
-            return await registered_procedure_manifest(db, platform)
-    except Exception as exc:
-        logger.warning(
-            "Could not read the platform registration of integration %s: %s",
-            integration_id,
-            format_exception_message(exc),
-        )
-        return PROBE
 
 
 def flatten_bindings(bindings: dict[str, list[str]]) -> dict[str, str]:
@@ -6475,29 +5765,6 @@ async def build_integration_tools(
     return with_source_labels(definitions), executor
 
 
-def _compose_style_of(integ: Any) -> str | None:
-    """The Compose style field of a Microsoft integration row, ``None`` when unset or unreadable.
-
-    Read from the row already loaded for the binding (no second query); a
-    value that cannot be decrypted leaves the default compose style.
-    """
-    encrypted = getattr(integ, "extra_config_enc", None)
-    if not encrypted:
-        return None
-    try:
-        value = _decrypt_dict(encrypted).get("compose_style")
-    except Exception as exc:
-        logger.warning(
-            "compose_style: failed to decrypt extra_config of integration %s: %s",
-            getattr(integ, "id", "?"),
-            exc,
-        )
-        return None
-    if not isinstance(value, str):
-        return None
-    return value.strip() or None
-
-
 def _holder_ref_of(holders: dict[str, Any], integration_id: str) -> str:
     """The token-holder reference a binding's callbacks are keyed by."""
     holder = holders.get(integration_id)
@@ -6970,217 +6237,12 @@ async def _build_integration_tools_inner(
                 _ctx_scope_headers = context.get("scope_headers")
                 if _ctx_scope_headers or (isinstance(_ctx_scope_headers, dict) and _declares(builder, "scope_headers")):
                     _builder_kwargs["scope_headers"] = _ctx_scope_headers
-                # Forward the autonomous (server-side, no interactive user) hint
-                # ONLY to providers that accept it — the OpenCTI builder uses it
-                # to auto-provision a draft instead of asking the user. Several
-                # other provider builders take a fixed signature (no **kwargs),
-                # so this must stay provider-scoped.
-                if provider == "opencti" and context.get("autonomous"):
-                    _builder_kwargs["autonomous"] = True
-                # The OpenCTI credential is the acting person's own account: the
-                # builder then pre-checks their role in chat too (#4464), never
-                # for a service account shared by everyone.
-                if provider == "opencti" and _acts_as_own_account(
-                    _row_cache.get(integration_id),
-                    _integ_auth_type,
-                    (context.get("binding_origin_map") or {}).get(binding_key)
-                    or (context.get("binding_origin_map") or {}).get(provider),
-                ):
-                    _builder_kwargs["user_credentials"] = True
-                # Platform MCP servers (/mcp/opencti) bypass the draft gate:
-                # they are stateless (a draft header set by one JSON-RPC
-                # request cannot persist to the next) so knowledge mutations
-                # write directly to the live graph. Provider-scoped like
-                # ``autonomous`` — other builders take fixed signatures.
-                if provider == "opencti" and context.get("direct_mutations"):
-                    _builder_kwargs["direct_mutations"] = True
-                # Live writes (off by default): knowledge changes skip the draft
-                # gate, and apply_opencti_draft and create_opencti_label are
-                # offered; off, neither is registered. The agent binding's
-                # override wins over the integration's setting, and a read-only
-                # binding never writes live (services/integration_live_writes).
-                # Every run type builds its OpenCTI tools here (chat, assignment,
-                # lending, handover, consult).
-                if provider == "opencti":
-                    from app.services.integration_live_writes import (
-                        LIVE_WRITES_CONTEXT_KEY,
-                        binding_override,
-                        effective_live_writes,
-                    )
-
-                    _override = binding_override(context.get(LIVE_WRITES_CONTEXT_KEY), integration_id)
-                    _live = (
-                        None
-                        if _override is not None
-                        else await _get_extra_config_value(db, integration_id, "live_writes")
-                    )
-                    if effective_live_writes(
-                        _live,
-                        _override,
-                        read_only=is_read_only_binding(integration_id, _read_only_ids),
-                    ):
-                        _builder_kwargs["live_writes"] = True
-                    # A fleet gate naming apply_opencti_draft (the CTEM analyst
-                    # review, #1480) offers it with Live writes off: the gate,
-                    # not the setting, decides the validation. Never on a
-                    # read-only binding.
-                    from app.agents.builtin_fleet_docs import (
-                        CTEM_VALIDATION_GATE,
-                        PIR_DRAFT_VALIDATION_GATE,
-                        PIR_DRAFT_VALIDATION_HIGH_GATE,
-                    )
-                    from app.services.fleet_autonomy import (
-                        FLEET_GATE_KEYS_CONTEXT_KEY,
-                        FLEET_GATED_TOOLS_CONTEXT_KEY,
-                        FLEET_WAITING_GATES_CONTEXT_KEY,
-                    )
-
-                    if "apply_opencti_draft" in (
-                        context.get(FLEET_GATED_TOOLS_CONTEXT_KEY) or ()
-                    ) and not is_read_only_binding(integration_id, _read_only_ids):
-                        _builder_kwargs["gated_draft_validation"] = True
-                        _builder_kwargs["case_draft_fn"] = _make_case_draft_fn()
-                        # #6073: a validation applies only what its approval card disclosed.
-                        from app.services.pir_draft_card import make_draft_card_fn
-
-                        _builder_kwargs["draft_card_fn"] = make_draft_card_fn(str(context.get("user_id") or "") or None)
-                        # #6167: a fleet carrying the PIR draft gates derives the
-                        # key from the draft's markings, never from the agent.
-                        if {PIR_DRAFT_VALIDATION_GATE, PIR_DRAFT_VALIDATION_HIGH_GATE} <= set(
-                            context.get(FLEET_GATE_KEYS_CONTEXT_KEY) or ()
-                        ):
-                            _builder_kwargs["draft_gate_keys"] = (
-                                PIR_DRAFT_VALIDATION_GATE,
-                                PIR_DRAFT_VALIDATION_HIGH_GATE,
-                            )
-                            _builder_kwargs["waiting_gates"] = frozenset(
-                                context.get(FLEET_WAITING_GATES_CONTEXT_KEY) or ()
-                            )
-                    # The CTEM validation gate waits: a security coverage
-                    # carrying a periodicity would start its OpenAEV scenario
-                    # before the decision, so the tool refuses it (#2102).
-                    if CTEM_VALIDATION_GATE in (context.get(FLEET_WAITING_GATES_CONTEXT_KEY) or ()):
-                        _builder_kwargs["waiting_validation_gate"] = CTEM_VALIDATION_GATE
-                # When HITL is on, give OpenCTI a way to VERIFY a human approved
-                # an irreversible action (entity merge) rather than trusting the
-                # model's word for it. The run's ``human_input_history`` is the
-                # only durable record of who answered what, so the check has to
-                # read the database — hence a closure bound to this run, in the
-                # same shape as ``persist_file_fn`` above.
-                if provider == "opencti" and context.get("hitl_enabled") and context.get("run_id"):
-                    _builder_kwargs["hitl_approval_fn"] = _make_hitl_approval_fn(str(context["run_id"]))
-                # GitHub write tools record a short-lived self-action marker per
-                # mutated issue/PR so assignments with
-                # ``ignore_self_triggered_events`` can drop the webhook echo of
-                # their own writes (loop protection). See services/github_echo.py.
-                if provider == "github":
-                    _builder_kwargs["self_action_recorder"] = _make_github_self_action_recorder(integration_id)
-                    # create_github_pr names the PR on the work item it is
-                    # opened for.
-                    _record_pr = _make_record_pull_request_fn(context)
-                    if _record_pr is not None:
-                        _builder_kwargs["record_pull_request"] = _record_pr
-                        # ...and refuses to open one for a cancelled item (#11554).
-                        _builder_kwargs["check_work_item"] = _make_work_item_write_check_fn(context)
-                    # A commit pushed to an open pull request names it on the
-                    # work item the run was dispatched for (#9819).
-                    _record_push = _make_record_push_fn(context, _record_pr)
-                    if _record_push is not None:
-                        _builder_kwargs["record_push"] = _record_push
-                    # merge_github_pr parks a PR whose full CI is red on its
-                    # base's own failure, run again at the base's green (#12069).
-                    _park = _make_park_full_ci_fn(context)
-                    if _park is not None:
-                        _builder_kwargs["park_full_ci"] = _park
-                    # A branch another live run leases is not moved by this run.
-                    _lease_check = _make_branch_lease_check_fn(context)
-                    if _lease_check is not None:
-                        _builder_kwargs["check_branch_lease"] = _lease_check
-                    # An enforced repository Scope(s) is a hard boundary on the
-                    # GitHub tools.
-                    from app.integrations.providers.github.scope import (
-                        repo_scope_from_bindings,
-                    )
-
-                    _repo_scope = repo_scope_from_bindings(_tool_scope)
-                    if _repo_scope is not None:
-                        _builder_kwargs["repo_scope"] = _repo_scope
-                # An enforced Slack channel Scope(s) is a hard boundary on the
-                # Slack tools, read from the same enforced scope.
-                if provider == "slack":
-                    from app.integrations.providers.slack_scope import (
-                        channel_scope_from_bindings,
-                    )
-
-                    _channel_scope = channel_scope_from_bindings(_tool_scope)
-                    if _channel_scope is not None:
-                        _builder_kwargs["channel_scope"] = _channel_scope
-                # A transcript embedded in a Teams recording (a channel's
-                # SharePoint folder, a OneDrive) is read via the SharePoint
-                # Stream media API, with a token for the recording's host.
                 # Every provider registered as an email sender signs through
                 # the same two kwargs (``email_signatures.MailSigner``).
                 _signature_plan = _signature_plans.get(str(_parsed_id))
                 if _signature_plan is not None:
                     _builder_kwargs["signature_plan"] = _signature_plan
                     _builder_kwargs["signature_fn"] = _signature_plan.signature_fn()
-                if provider == "microsoft":
-                    _builder_kwargs["sp_token_fn"] = _make_sharepoint_token_fn(_holder_ref_of(_holders, integration_id))
-                    # The Compose style field: the CSS of the text the mail
-                    # tools write (empty: Outlook's native compose style).
-                    _compose_style = _compose_style_of(_row_cache.get(integration_id))
-                    if _compose_style is not None:
-                        _builder_kwargs["compose_style"] = _compose_style
-                    # An enforced Teams channel Scope(s) is a hard boundary on
-                    # the Teams tools, read from the same enforced
-                    # scope as the GitHub one above.
-                    from app.integrations.providers.microsoft.teams_scope import (
-                        teams_channel_scope_from_bindings,
-                    )
-
-                    _teams_scope = teams_channel_scope_from_bindings(_tool_scope)
-                    if _teams_scope is not None:
-                        _builder_kwargs["teams_channel_scope"] = _teams_scope
-                # Defender XDR / Sentinel in delegated-OAuth mode mint a token per
-                # Microsoft audience (Graph + Defender for Endpoint, or ARM + Log
-                # Analytics) by redeeming the refresh token on demand.
-                if provider in ("defender", "sentinel"):
-                    _integ_auth_type = _meta_cache.get(integration_id, (None, None, None))[2]
-                    if _integ_auth_type == "oauth":
-                        _builder_kwargs["token_acquirer"] = _make_azure_delegated_token_fn(
-                            _holder_ref_of(_holders, integration_id)
-                        )
-                # Microsoft Purview spans two audiences (Graph for the compliance
-                # pillar + the Data Map https://purview.azure.net for governance).
-                # In delegated-OAuth mode the per-audience tokens are minted by
-                # redeeming the refresh token; the governance account name (for
-                # the Data Map base URL) is surfaced in both modes.
-                if provider == "purview":
-                    _builder_kwargs["account_name"] = await _get_extra_config_value(db, integration_id, "account_name")
-                    _integ_auth_type = _meta_cache.get(integration_id, (None, None, None))[2]
-                    if _integ_auth_type == "oauth":
-                        _builder_kwargs["token_acquirer"] = _make_azure_delegated_token_fn(
-                            _holder_ref_of(_holders, integration_id)
-                        )
-                # OpenAEV: the optional Tenant field picks the tenant on a
-                # multi-tenant platform (empty: chosen from the memberships).
-                if provider == "openaev":
-                    _builder_kwargs["tenant_id"] = await _get_extra_config_value(db, integration_id, "tenant_id")
-                # OpenCRQ: the connected instance's manifest decides which tools
-                # it can serve, so the provider withholds the others.
-                if provider == "opencrq":
-                    _builder_kwargs["opencrq_manifest"] = await _opencrq_manifest(db, integration_id)
-                # An enforced HubSpot CRM object-type Scope(s) is a hard
-                # boundary on the HubSpot tools, read from the same
-                # enforced scope as the GitHub one above.
-                if provider == "hubspot":
-                    from app.integrations.providers.hubspot_scope import (
-                        object_type_scope_from_bindings,
-                    )
-
-                    _object_type_scope = object_type_scope_from_bindings(_tool_scope)
-                    if _object_type_scope is not None:
-                        _builder_kwargs["object_type_scope"] = _object_type_scope
                 # The download tools of ``_PERSIST_FILE_PROVIDERS`` (HackerOne's
                 # report PDF, the Jira / ServiceNow / Slack attachment
                 # downloads, download_notion_file, download_figma_image,
@@ -7198,46 +6260,36 @@ async def _build_integration_tools_inner(
                     context.get(k) for k in ("user_id", "conversation_id", "run_id")
                 ):
                     _builder_kwargs["persist_file_fn"] = _make_persist_file_fn(context, executor)
-                # Pass integration_id to the Notion provider so it can track
-                # cross-run 404 failures on stale Notion references and emit
-                # an escalated WARNING after repeated misses.
-                # Microsoft: the mailbox an agent's send goes through, so that
-                # mailbox's new_email poller skips it.
-                # WhatsApp: the integration whose received messages its read
-                # tools return.
-                if provider in ("notion", "microsoft", "whatsapp"):
-                    _builder_kwargs["integration_id"] = str(integration_id)
-                # Platform email: the agent the daily limit counts and the
-                # person its audit entry is anchored on.
-                if provider == "platform_email":
-                    _builder_kwargs["agent_id"] = str(context.get("agent_id") or "")
-                    _builder_kwargs["user_id"] = str(context.get("user_id") or "")
-                # Microsoft: the agent the run acts for scopes the mail send
-                # guard (one answer per conversation across its runs).
-                if provider == "microsoft" and context.get("agent_id"):
-                    _builder_kwargs["agent_id"] = str(context["agent_id"])
-                # Microsoft, WhatsApp: what produced the run, logged with every
-                # message sent through an agent account on the integration.
-                if provider in ("microsoft", "whatsapp"):
-                    from app.services.agent_accounts.sent_log import origin_of
-
-                    _builder_kwargs["send_origin"] = origin_of(context)
-                # OpenAPI integrations carry their own API: pre-load the
-                # converted spec (selected tools + auth option) and the
-                # decrypted config the sync builder needs. No spec → no tools.
-                if provider == "openapi":
-                    _openapi_row = _row_cache.get(integration_id)
-                    _openapi_runtime = (
-                        await load_openapi_runtime(db, _openapi_row) if _openapi_row is not None else None
+                # What this provider's builder takes besides, from its own adapter.
+                _adapter = tool_build_adapter(provider)
+                if _adapter.builder_options is not None:
+                    _row = _row_cache.get(integration_id)
+                    _origins = context.get("binding_origin_map") or {}
+                    _options = await _adapter.builder_options(
+                        ToolBuild(
+                            db=db,
+                            integration_id=str(integration_id),
+                            integration=_row,
+                            auth_type=_integ_auth_type,
+                            holder=_holder_ref_of(_holders, integration_id),
+                            own_account=_acts_as_own_account(
+                                _row, _integ_auth_type, _origins.get(binding_key) or _origins.get(provider)
+                            ),
+                            read_only=is_read_only_binding(integration_id, _read_only_ids),
+                            context=context,
+                            element_scope=_tool_scope,
+                            extra_value=functools.partial(_get_extra_config_value, db, integration_id),
+                        )
                     )
-                    if _openapi_runtime is None:
+                    if _options is None:
                         logger.warning(
-                            "OpenAPI integration %s has no imported spec — no tools [%s]",
+                            "Integration %s (%s) offers no tools until its setup is complete [%s]",
                             integration_id,
+                            provider,
                             source_label,
                         )
                         continue
-                    _builder_kwargs["openapi_runtime"] = _openapi_runtime
+                    _builder_kwargs.update(_options)
                 # How the platform names what it holds, on this integration's
                 # own connection, for a caller that collects it.
                 _platform_names: list[Callable[..., Awaitable[Any]]] = []
@@ -7335,13 +6387,13 @@ async def _build_integration_tools_inner(
             structlog.contextvars.unbind_contextvars(
                 "integration_provider",
                 "integration_id",
-                *INTEGRATION_LOG_FIELDS,
+                *_integration_log_fields(),
             )
 
     return definitions, executor
 
 
-from app.channels.base import CHANNEL_TO_BOT_PROVIDER, teams_channel_component
+from app.channels.base import CHANNEL_TO_BOT_PROVIDER
 from app.core.utils import format_exception_message
 from app.services.outbound_markers import send_markers_as_links
 
@@ -7376,23 +6428,10 @@ async def _get_channel_bot_token(
 
     structlog.contextvars.bind_contextvars(integration_name=bot.name)
 
-    # Build the token in the format expected by each provider's tool builder
-    if provider == "teams_bot":
-        app_id = decrypt_value(bot.client_id_enc) if bot.client_id_enc else ""
-        app_secret = (await reveal_field(bot, "client_secret_enc")) or ""
-        extra = await reveal_json_field(bot, "extra_config_enc") or {}
-        tenant_id = extra.get("tenant_id", "")
-        # teams_bot builder expects "tenant_id||client_id||client_secret"
-        return (f"{tenant_id}||{app_id}||{app_secret}" if app_id else None), bot
-    elif provider == "whatsapp_bot":
-        access_token = (await reveal_field(bot, "api_key_enc")) or ""
-        extra = await reveal_json_field(bot, "extra_config_enc") or {}
-        phone_number_id = extra.get("phone_number_id", "")
-        # whatsapp_bot builder expects "phone_number_id||access_token"
-        return (f"{phone_number_id}||{access_token}" if access_token else None), bot
-    else:
-        # slack_bot, telegram_bot, discord_bot, googlechat_bot: simple api_key
-        return ((await reveal_field(bot, "api_key_enc")) or None), bot
+    bot_token = tool_build_adapter(provider).bot_token
+    if bot_token is not None:
+        return await bot_token(bot), bot
+    return ((await reveal_field(bot, "api_key_enc")) or None), bot
 
 
 def _effective_publish_channels(
@@ -7413,7 +6452,7 @@ def _effective_publish_channels(
     components), so each agent entry matches by exact ID first, then by the
     normalized channel component — the same per-entry rule the
     receive-whitelist matching uses (see ``_channel_id_matches`` in
-    ``channels/router.py`` and ``teams_channel_component``).
+    ``channels/router.py`` and the adapter's ``channel_component``).
 
     Returns ``(channels, blocked)``:
       - bot list empty → the agent list as-is (may be empty = unrestricted)
@@ -7429,7 +6468,8 @@ def _effective_publish_channels(
     if not agent_list:
         return bot_list, False
     bot_ids = {c.get("id") for c in bot_list if c.get("id")}
-    bot_components = {teams_channel_component(i) for i in bot_ids if i} if channel_type == "teams" else set()
+    component_of = tool_build_adapter(CHANNEL_TO_BOT_PROVIDER.get(channel_type or "")).channel_component
+    bot_components = {component_of(i) for i in bot_ids if i} if component_of is not None else set()
 
     def _matches(entry: dict) -> bool:
         entry_id = entry.get("id")
@@ -7437,7 +6477,7 @@ def _effective_publish_channels(
             return False
         if entry_id in bot_ids:
             return True
-        return bool(bot_components and teams_channel_component(entry_id) in bot_components)
+        return component_of is not None and component_of(entry_id) in bot_components
 
     merged = [c for c in agent_list if _matches(c)]
     return merged, not merged
