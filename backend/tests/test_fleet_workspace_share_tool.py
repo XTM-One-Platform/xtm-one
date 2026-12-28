@@ -100,7 +100,7 @@ def world(monkeypatch):
                 resolved.unknown_users.append(entry)
         return resolved
 
-    async def _apply_users(_db, entity, body, *, partial, acting_user_id):
+    async def _apply_users(_db, entity, body, *, partial, acting_user_id, grants_before):
         assert acting_user_id == state.caller.id
         if "shared_user_ids" in body.model_fields_set:
             entity.shared_user_ids = body.shared_user_ids

@@ -25,10 +25,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
-from app.api.v1 import custom_dashboards, settings
+from app.api.v1 import custom_dashboards, prompts, settings
 from app.core.database import get_db
 from app.models.custom_dashboard import CustomDashboard, CustomDashboardVersion
 from app.models.group import Group, GroupMember
+from app.models.prompt import Prompt
 from app.models.user import User
 from app.services.custom_dashboard_spec import validate_spec
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -50,6 +51,7 @@ async def _client(session_factory, user_id: uuid.UUID) -> AsyncIterator[httpx.As
     app = FastAPI()
     app.include_router(custom_dashboards.router, prefix="/api/v1/custom-dashboards")
     app.include_router(settings.router, prefix="/api/v1/settings")
+    app.include_router(prompts.router, prefix="/api/v1/prompts")
 
     async def _get_db():
         async with session_factory() as db:
@@ -279,6 +281,39 @@ async def test_a_manager_and_the_owner_still_give_the_strongest_level(who) -> No
             stored = await db.get(CustomDashboard, ids["dashboard"])
     assert given.status_code == 200, given.text
     assert stored.shared_user_permissions == {stranger: "config_with_chats"}
+
+
+@pytest.mark.parametrize(("who", "status"), [("lead", 200), ("member", 403)])
+async def test_a_catalog_object_follows_the_same_rule_when_a_right_moves_from_a_group_to_a_person(
+    who: str, status: int
+) -> None:
+    """The catalog routes write groups, then people: the caller's level is the one held before both."""
+    async with _world() as (scratch, ids):
+        stranger = str(ids["stranger"])
+        async with scratch.sessions() as db:
+            board = await db.get(CustomDashboard, ids["dashboard"])
+            prompt = Prompt(
+                user_id=ids["owner"],
+                name="Weekly brief",
+                content="Write the brief",
+                shared_group_ids=board.shared_group_ids,
+                shared_group_permissions=board.shared_group_permissions,
+            )
+            db.add(prompt)
+            await db.commit()
+            prompt_id = prompt.id
+        async with _client(scratch.sessions, ids[who]) as client:
+            moved = await client.put(
+                f"/api/v1/prompts/{prompt_id}",
+                json={
+                    "shared_group_ids": [],
+                    "shared_user_ids": [stranger],
+                    "shared_user_permissions": {stranger: "config_with_chats"},
+                },
+            )
+    assert moved.status_code == status, moved.text
+    if status == 200:
+        assert moved.json()["shared_user_permissions"] == {stranger: "config_with_chats"}
 
 
 async def test_every_write_is_a_version_and_a_restore_is_a_new_revision() -> None:

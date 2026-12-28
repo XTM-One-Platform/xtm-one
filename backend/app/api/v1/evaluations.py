@@ -63,6 +63,7 @@ from app.api.v1.helpers import (
     parse_path_id,
     parse_uuid,
     require_admin_for_company_managed,
+    share_grants_held,
     user_visible_filter,
     user_visible_query,
     validation_detail,
@@ -4203,6 +4204,7 @@ async def update_evaluation(
         evaluation.activity_columns = None
     if body.trigger_config is not None:
         evaluation.trigger_config = _trigger_config_after(body.trigger_config, evaluation.trigger_config)
+    grants_before = share_grants_held(evaluation)
     await apply_group_share_fields(db, evaluation, body, partial=True, null_keeps_stored=True, acting_user_id=user.id)
 
     # Headline composition: null reverts a headline to inherit-all, so
@@ -4306,7 +4308,9 @@ async def update_evaluation(
 
     # Per-user sharing, after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, evaluation, body, partial=True, acting_user_id=user.id)
+    await apply_user_share_fields(
+        db, evaluation, body, partial=True, acting_user_id=user.id, grants_before=grants_before
+    )
 
     # The models this request adds, on the owner's providers as the update
     # leaves the row.

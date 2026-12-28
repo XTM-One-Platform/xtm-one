@@ -46,6 +46,7 @@ from app.api.v1.helpers import (
     parse_uuid_list,
     require_admin_for_company_managed,
     resolve_owner_names,
+    share_grants_held,
     user_visible_filter,
     user_visible_query,
     wants_access_restriction,
@@ -360,6 +361,7 @@ async def update_workspace(
             await set_workspace_archived(db, workspace, body.is_archived)
         except WorkspaceActionRefusedError as exc:
             raise _refused(exc) from None
+    grants_before = share_grants_held(workspace)
     await apply_group_share_fields(db, workspace, body, partial=True, acting_user_id=user.id)
 
     await handle_company_managed_toggle(
@@ -374,7 +376,9 @@ async def update_workspace(
     )
     # After `is_company_managed` is applied: `access_restricted` is only
     # coherent relative to it.
-    await apply_user_share_fields(db, workspace, body, partial=True, acting_user_id=user.id)
+    await apply_user_share_fields(
+        db, workspace, body, partial=True, acting_user_id=user.id, grants_before=grants_before
+    )
 
     new_owner_id = safe_uuid(body.user_id)
     if user.is_admin and new_owner_id is not None and new_owner_id != workspace.user_id:

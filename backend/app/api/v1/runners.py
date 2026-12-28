@@ -73,6 +73,7 @@ from app.api.v1.helpers import (
     handle_company_managed_toggle,
     list_scope_admin_bypass,
     parse_path_id,
+    share_grants_held,
     user_visible_query,
     wants_access_restriction,
 )
@@ -705,12 +706,13 @@ async def update_runner(
         agent_field="runner_ids",
         keep_grants=wants_access_restriction(body, runner),
     )
+    grants_before = share_grants_held(runner)
     if not runner.is_company_managed:
         await apply_group_share_fields(db, runner, body, partial=True, null_keeps_stored=True, acting_user_id=user.id)
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, runner, body, partial=True, acting_user_id=user.id)
+    await apply_user_share_fields(db, runner, body, partial=True, acting_user_id=user.id, grants_before=grants_before)
 
     await log_audit(
         db,

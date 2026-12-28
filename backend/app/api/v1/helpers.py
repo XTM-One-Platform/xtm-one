@@ -20,6 +20,7 @@ from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from fastapi import HTTPException, Request
@@ -1145,6 +1146,20 @@ SHARE_ABOVE_OWN_TIER = (
 )
 
 
+def share_grants_held(entity: Any) -> SimpleNamespace:
+    """The grants *entity* holds now, for the *grants_before* of a write in several steps.
+
+    Taken before the first step: a caller who moves their own access from a
+    group to a person, or back, still holds it while the write is judged.
+    """
+    return SimpleNamespace(
+        shared_group_ids=getattr(entity, "shared_group_ids", None),
+        shared_group_permissions=getattr(entity, "shared_group_permissions", None),
+        shared_user_ids=getattr(entity, "shared_user_ids", None),
+        shared_user_permissions=getattr(entity, "shared_user_permissions", None),
+    )
+
+
 async def refuse_grants_above_own_tier(
     db: AsyncSession,
     entity: Any,
@@ -1158,8 +1173,9 @@ async def refuse_grants_above_own_tier(
     The one rule of every share write: whoever may edit an entity shares it, at
     their own tier or below. The owner and an admin give any tier. Both writers
     below and the tools' group writer ask it, so no route spells it. *raised*
-    comes from :func:`_highest_raised_tier`; *grants_before* holds the grants as
-    they were when an earlier step of the same write already changed them.
+    comes from :func:`_highest_raised_tier`; *grants_before*
+    (:func:`share_grants_held`) holds the grants as they were when an earlier
+    step of the same write already changed them.
 
     Everyone who may change an entity's sharing holds at least ``config`` on it,
     so a tier up to that one is never above theirs and costs no query. A
@@ -1192,6 +1208,7 @@ async def apply_group_share_fields(
     partial: bool,
     null_keeps_stored: bool = False,
     acting_user_id: uuid.UUID | str | None = None,
+    grants_before: Any = None,
 ) -> None:
     """Validate and copy ``shared_group_ids`` / ``shared_group_permissions``
     from *body* onto *entity* through :func:`normalize_group_grants`.
@@ -1205,7 +1222,7 @@ async def apply_group_share_fields(
     request changes either field, so a permission map is checked against the
     ids it ends up with; a request changing neither leaves the stored grants
     alone. An update names its caller in *acting_user_id*: nobody gives a tier
-    above their own (:func:`refuse_grants_above_own_tier`).
+    above their own (:func:`refuse_grants_above_own_tier`, which *grants_before* is for).
     """
     fields_set: set[str] = (
         {
@@ -1235,7 +1252,7 @@ async def apply_group_share_fields(
     )
     if partial:
         raised = _highest_raised_tier(stored_ids, getattr(entity, "shared_group_permissions", None), ids, permissions)
-        await refuse_grants_above_own_tier(db, entity, raised, acting_user_id)
+        await refuse_grants_above_own_tier(db, entity, raised, acting_user_id, grants_before=grants_before)
     entity.shared_group_ids, entity.shared_group_permissions = ids, permissions
 
 

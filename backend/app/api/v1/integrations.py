@@ -78,6 +78,7 @@ from app.api.v1.helpers import (
     require_allowed_base_urls,
     require_allowed_token_url,
     resolve_owner_names,
+    share_grants_held,
     user_visible_query,
     wants_access_restriction,
 )
@@ -2992,6 +2993,7 @@ async def update_integration(
     if body.client_id is None:
         await repair_onto_admin_oauth_app(db, integration)
 
+    grants_before = share_grants_held(integration)
     # Group sharing
     await apply_group_share_fields(db, integration, body, partial=True, acting_user_id=user.id)
 
@@ -3010,7 +3012,9 @@ async def update_integration(
     # Per-user sharing is applied before the consent below, so it sees
     # the final grant state: sharing with Alice is a share like sharing with
     # Alice's group.
-    await apply_user_share_fields(db, integration, body, partial=True, acting_user_id=user.id)
+    await apply_user_share_fields(
+        db, integration, body, partial=True, acting_user_id=user.id, grants_before=grants_before
+    )
 
     # One decision over the fully-updated state, whichever field above shared
     # the integration: a shared OAuth integration shares its

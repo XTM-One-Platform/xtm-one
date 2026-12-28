@@ -46,6 +46,7 @@ from app.api.v1.helpers import (
     get_user_group_ids,
     handle_company_managed_toggle,
     list_scope_admin_bypass,
+    share_grants_held,
     user_visible_query,
     wants_access_restriction,
 )
@@ -332,6 +333,7 @@ async def update_job(
         job_service.apply_plan(job, {k: getattr(body, k) for k in fields & job_service.PLAN_FIELDS})
     except job_service.TrainingJobInvalidError as exc:
         raise _bad_request(exc) from exc
+    grants_before = share_grants_held(job)
     # Sharing: groups, then the company-managed toggle (no agent binds a job),
     # then the per-user grants, which read it (``access_restricted``).
     await apply_group_share_fields(db, job, body, partial=True, acting_user_id=user.id)
@@ -343,7 +345,7 @@ async def update_job(
         agent_field=None,
         keep_grants=wants_access_restriction(body, job),
     )
-    await apply_user_share_fields(db, job, body, partial=True, acting_user_id=user.id)
+    await apply_user_share_fields(db, job, body, partial=True, acting_user_id=user.id, grants_before=grants_before)
     await log_audit(
         db,
         user=user,

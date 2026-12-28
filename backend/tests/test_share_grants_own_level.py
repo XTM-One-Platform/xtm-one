@@ -21,6 +21,7 @@ from app.api.v1.helpers import (
     SHARE_GRANTS_OWNER_ONLY,
     _highest_raised_tier,
     refuse_grants_above_own_tier,
+    share_grants_held,
 )
 from app.models.agent import Agent
 
@@ -96,8 +97,12 @@ async def test_the_owner_an_admin_and_a_holder_give_the_strongest_level(caller: 
 
 
 async def test_the_callers_level_is_the_one_held_before_the_write() -> None:
-    emptied = _entity(shared_group_ids=None, shared_group_permissions=None)
-    await refuse_grants_above_own_tier(_Db(), emptied, "config_with_chats", MEMBER, grants_before=_entity())
+    entity = _entity()
+    before = share_grants_held(entity)
+    entity.shared_group_ids = entity.shared_group_permissions = None
+    await refuse_grants_above_own_tier(_Db(), entity, "config_with_chats", MEMBER, grants_before=before)
+    with pytest.raises(HTTPException):
+        await refuse_grants_above_own_tier(_Db(), entity, "config_with_chats", MEMBER)
 
 
 async def test_an_agent_keeps_its_own_words() -> None:
@@ -128,4 +133,30 @@ def test_every_share_update_names_its_caller() -> None:
             if "acting_user_id" not in given:
                 missing.append(f"{path.relative_to(APP)}:{node.lineno}")
     assert seen > 30
+    assert missing == []
+
+
+def test_the_second_step_of_a_share_update_reads_the_grants_held_before_the_first() -> None:
+    """Without them, moving one's own access from a group to a person, or back, is refused."""
+    writers = ("apply_user_share_fields", "apply_group_share_fields", "_apply_group_sharing")
+    missing: list[str] = []
+    seen = 0
+    for path in sorted(APP.rglob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        if "_share_fields(" not in source:
+            continue
+        for function in ast.walk(ast.parse(source)):
+            if not isinstance(function, ast.AsyncFunctionDef):
+                continue
+            steps: list[tuple[int, set[str | None]]] = []
+            for node in ast.walk(function):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in writers:
+                    given = {keyword.arg for keyword in node.keywords}
+                    if "acting_user_id" in given:
+                        steps.append((node.lineno, given))
+            for line, given in sorted(steps, key=lambda step: step[0])[1:]:
+                seen += 1
+                if "grants_before" not in given:
+                    missing.append(f"{path.relative_to(APP)}:{line}")
+    assert seen > 15
     assert missing == []

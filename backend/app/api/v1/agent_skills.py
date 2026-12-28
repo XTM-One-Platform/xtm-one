@@ -72,6 +72,7 @@ from app.api.v1.helpers import (
     parse_path_id,
     require_admin_for_company_managed,
     resolve_owner_names,
+    share_grants_held,
     user_visible_filter,
     user_visible_query,
     wants_access_restriction,
@@ -2285,6 +2286,7 @@ async def update_skill(
     if body.hide_from_chat is not None:
         skill.hide_from_chat = body.hide_from_chat
 
+    grants_before = share_grants_held(skill)
     # Group sharing
     await apply_group_share_fields(db, skill, body, partial=True, acting_user_id=user.id)
 
@@ -2300,7 +2302,7 @@ async def update_skill(
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, skill, body, partial=True, acting_user_id=user.id)
+    await apply_user_share_fields(db, skill, body, partial=True, acting_user_id=user.id, grants_before=grants_before)
 
     # Owner transfer (admin only)
     await apply_owner_transfer(

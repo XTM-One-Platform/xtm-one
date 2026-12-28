@@ -2033,6 +2033,7 @@ async def _apply_group_sharing(
     perms: dict[str, str] | None,
     *,
     acting_user_id: uuid.UUID,
+    grants_before: Any = None,
 ) -> str | None:
     """Write parsed group-sharing arguments onto *entity*; the refusal, or ``None``.
 
@@ -2063,6 +2064,7 @@ async def _apply_group_sharing(
             SharingChange(shared_group_ids=final_ids, shared_group_permissions=current),
             partial=True,
             acting_user_id=acting_user_id,
+            grants_before=grants_before,
         )
     except HTTPException as exc:
         return f"{exc.detail}"
@@ -2147,7 +2149,7 @@ async def _apply_catalog_access(
     """
     from fastapi import HTTPException
 
-    from app.api.v1.helpers import apply_owner_transfer, apply_user_share_fields
+    from app.api.v1.helpers import apply_owner_transfer, apply_user_share_fields, share_grants_held
     from app.services.share_principals import (
         MAX_PRINCIPALS_PER_CALL,
         PrincipalIndex,
@@ -2223,6 +2225,7 @@ async def _apply_catalog_access(
                 if keep_former and former_owner_id:
                     lines.append("The former owner keeps manage access.")
 
+    grants_before = share_grants_held(entity)
     # 2. The people.
     if users_given or tier_given:
         if not users_given:
@@ -2345,7 +2348,9 @@ async def _apply_catalog_access(
             gone = set(group_ids or [])
             final_ids = [g for g in current_ids if g not in gone]
             final_perms = {g: t for g, t in current_perms.items() if g in final_ids}
-        refusal = await _apply_group_sharing(_db, entity, final_ids, final_perms, acting_user_id=acting_user_id)
+        refusal = await _apply_group_sharing(
+            _db, entity, final_ids, final_perms, acting_user_id=acting_user_id, grants_before=grants_before
+        )
         if refusal:
             return updated, lines, f"Cannot share {noun} **{entity.name}** with groups: {refusal}"
         after = [str(g) for g in entity.shared_group_ids or []]
