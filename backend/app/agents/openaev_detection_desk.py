@@ -824,8 +824,8 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             + " Otherwise (a gap with no case, or a step the case gate approved) propose the re-run of the "
             "simulation (or the atomic test) that found it as an approval keyed "
             f"{LAUNCH_PREFIX} followed by the scenario id, a colon and the asset id, with "
-            "dedupe_by key and the re-test item id and gap key in its payload as retest_ids and "
-            "gap_keys: a launch waits for a person, and one approval covers every gap of that "
+            "dedupe_by key and the re-test item id, gap key and injects to re-run in its payload as retest_ids, "
+            "gap_keys and inject_ids: a launch waits for a person, and one approval covers every gap of that "
             "scenario and asset (a re-test filed while it waits joins it; the answer says so). When the "
             "scenario or simulation to re-run is not found in OpenAEV, propose instead the re-run of a rebuilt "
             "or equivalent scenario of the same technique and asset under the same approval key shape, or, "
@@ -858,7 +858,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "simulation or schedule the re-test, or record the decision."
         ),
         apply=(
-            f"A launch ({LAUNCH_PREFIX}) approved: launch exactly the simulation the approval named, once "
+            f"A launch ({LAUNCH_PREFIX}) approved: launch exactly the simulation the approval named, once, with "
+            "every inject its payload lists as inject_ids (inject_list_incomplete set: without inject_ids, the whole "
+            "scenario, so no re-test is left out) "
             "(when the launch answers that its injects are outside the injects the validation gate approved, "
             "it never ran: file the case's re-run gate the answer names, scoped to those injects, block every "
             "re-test the approval lists on it, note the refusal on the approval, and stop, #5684), and "

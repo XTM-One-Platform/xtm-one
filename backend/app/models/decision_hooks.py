@@ -39,7 +39,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Table, event, select, update
@@ -165,18 +165,20 @@ def flow_transition(old_state: Any, new_state: Any) -> Transition:
 
 
 def work_item_transition(
-    old_needs: Any, new_needs: Any, *, answer: dict[str, Any] | None, ask_changed: bool = False
+    old_needs: Any, new_needs: Any, *, answer: dict[str, Any] | None, ask_changed: bool = False, widened: bool = False
 ) -> Transition:
     """What a work item's flush does to its decision (pure).
 
     An ask rewritten while the item keeps waiting for a person carries the new
     ask onto the open decision (``reask``), so a card sent after the rewrite
-    shows it (#2264).
+    shows it (#2264). An ask the platform *widened* (its revision went up, #7131)
+    opens a new decision row instead (``widen``): a card or link sent before
+    names the old row, so it answers nothing for what it did not show.
     """
     if new_needs and not old_needs:
         return ("open",)
     if new_needs and old_needs and ask_changed:
-        return ("reask",)
+        return ("widen",) if widened else ("reask",)
     if old_needs and not new_needs:
         if answer:
             kept = {k: answer[k] for k in ("option", "label", "text") if answer.get(k)}
@@ -252,11 +254,16 @@ def _apply(session: Session, source_type: str, source_id: Any, transition: Trans
     sid = source_id if isinstance(source_id, uuid.UUID) else uuid.UUID(str(source_id))
     now = datetime.now(UTC)
     surface = answer_surface.get()
-    if transition[0] == "open":
+    if transition[0] in ("open", "widen"):
         kind, ask, recipient, deadline = opener()
-        asked_at = (
-            carried_asked_at(_latest(session, source_type, sid), kind, ask) if source_type == "run" else None
-        ) or now
+        if transition[0] == "widen":
+            # The person has waited since the first asking: the queue release clock does not restart.
+            # One microsecond later than the row it replaces, so "the latest" is never a tie between the two.
+            first = _open_created_at(session, source_type, sid)
+            carried = first + timedelta(microseconds=1) if first else None
+        else:
+            carried = carried_asked_at(_latest(session, source_type, sid), kind, ask) if source_type == "run" else None
+        asked_at = carried or now
         for closed in _close_open(session, source_type, sid, {"status": "cancelled"}):
             session.add(DecisionEvent(decision_id=closed, event="cancelled", detail={"reason": "asked again"}))
         decision = Decision(
@@ -460,7 +467,7 @@ def _open_created_at(session: Session, source_type: str, source_id: Any) -> date
 
 def _sync_work_item(session: Session, item: Any) -> None:
     old_needs, new_needs, changed = _old_new(item, "needs_human")
-    _, _, ask_changed = _old_new(item, "ask")
+    old_ask, new_ask, ask_changed = _old_new(item, "ask")
     if not changed and not (new_needs and ask_changed):
         return
     payload = item.payload if isinstance(item.payload, dict) else {}
@@ -468,7 +475,6 @@ def _sync_work_item(session: Session, item: Any) -> None:
     answer = None
     if old_needs and not new_needs:
         stored = payload.get("answer")
-        old_ask, _, _ = _old_new(item, "ask")
         # Only an answer given for the open decision counts: an older one left in the
         # payload by an earlier decision never answers a later one. The flush that
         # clears needs_human is not always the one that stored the answer: a query run
@@ -480,7 +486,10 @@ def _sync_work_item(session: Session, item: Any) -> None:
             and answers_open_decision(stored, _open_created_at(session, "work_item", item.id), old_ask)
         ):
             answer = stored
-    transition = work_item_transition(old_needs, new_needs, answer=answer, ask_changed=ask_changed)
+    from app.services.decision_ask import card_revision
+
+    widened = card_revision(new_ask) > card_revision(old_ask)
+    transition = work_item_transition(old_needs, new_needs, answer=answer, ask_changed=ask_changed, widened=widened)
     _apply(session, "work_item", item.id, transition, lambda: work_item_opening(item))
 
 

@@ -861,7 +861,14 @@ behind `POST /api/v1/decisions/{id}/answer` (the id is `run:<uuid>`,
 `flow_run:<uuid>`, `work_item:<uuid>` or a row id; the answer goes to
 `answer_paused_run`, `answer_flow_park` or `answer_work_item`, the functions the
 old endpoints call, so the recipient rule is theirs; a refusal is a `refused`
-event), and `app/services/decision_links.py` (I.7, every bell route). The
+event), and `app/services/decision_links.py` (I.7, every bell route).
+A card the platform widens while it waits (a re-test joins a launch approval,
+#7131, `ctem_retest_launches.join_open_launch`) counts the change in
+`ask.revision` and opens a new decision row in place of the open one, so a card
+or link already sent answers nothing. The web cards send the revision they
+showed as `ask_revision`; `answer_work_item` compares it under the item's lock
+and refuses an older one with a 409. An ask its agent rewrites keeps its row
+(`reask`, #2264) and its revision. The
 missed scheduled one-off decision (reschedule or cancel) and the e2e through
 the router ride with S2b.
 

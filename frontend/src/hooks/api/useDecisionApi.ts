@@ -34,6 +34,8 @@ interface DecisionAsk {
   context?: string;
   /** The whole context when the card's cap cut `context` (#2800). */
   context_full?: string | null;
+  /** How often the platform widened what the card asks (#7131): an answer sends back the one it was read at. */
+  revision?: number;
   options?: { key: string; label: string; effect?: string | null }[];
   recommendation?: string | null;
   deadline?: string | null;
@@ -94,10 +96,11 @@ export function useWaitingDecisions(enabled = true, fleetId?: string) {
  */
 export function useAnswerDecision() {
   const qc = useQueryClient();
-  return useMutation<AnswerOutcome, Error, { id: string; option?: string; text?: string }>({
+  return useMutation<AnswerOutcome, Error, { id: string; option?: string; text?: string; ask_revision?: number }>({
     mutationFn: ({ id, ...body }) => api.post(`/decisions/${encodeURIComponent(id)}/answer`, { ...body, surface: "inbox" }),
     meta: { suppressGlobalErrorToast: true },
-    onSuccess: async () => {
+    // Refused too: the card may ask more than the one that was read (#7131), so it is read again.
+    onSettled: async () => {
       await Promise.all([
         qc.invalidateQueries({ queryKey: WAITING_DECISIONS_KEY }),
         qc.invalidateQueries({ queryKey: ["work-items"] }),

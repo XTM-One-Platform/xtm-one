@@ -1263,6 +1263,11 @@ def build_work_item_tools(
                 f"{named} (id: `{item['folded_into']}`{state}) of its case, which already waits "
                 "for the same person. Update that decision instead of filing another card."
             )
+        if item.get("dedupe_by") == "retest_launch":
+            from app.services.ctem_retest_launches import joined_answer
+
+            # The re-test was added to the approval still waiting (#4386): said as done, never as a refusal (#7131).
+            return joined_answer(item)
         if item.get("deduplicated"):
             # Sweep idempotence: the same remainder is never split twice.
             matched = {

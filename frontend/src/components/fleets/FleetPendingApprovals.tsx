@@ -135,7 +135,7 @@ function FleetDecisionPanel({ row, onAnswered }: { row: WaitingDecision; onAnswe
   const send = async ({ option, text }: { option?: string; text?: string }) => {
     if (aiOff || !mine || (!option && !text)) return;
     try {
-      const outcome = await answer.mutateAsync({ id: row.id, option, text });
+      const outcome = await answer.mutateAsync({ id: row.id, option, text, ask_revision: row.ask.revision });
       toast(
         heldAnswerToast(t_i18n, outcome) ?? {
           title: t_i18n("Answer sent"),

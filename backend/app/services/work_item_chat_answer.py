@@ -109,6 +109,50 @@ async def _recent_user_messages(db: Any, conversation_id: uuid.UUID) -> list[str
     return [str(content or "") for content in rows.scalars().all()]
 
 
+async def _card_revision_answered(db: Any, item_id: uuid.UUID, conversation_id: uuid.UUID, quote: str) -> int:
+    """The revision of the item's card, for an answer the person wrote once they could read it (#7131).
+
+    A card the platform widened (a re-test joined a launch approval) is not answered by words the person
+    wrote before: they did not know what was added.
+    """
+    from app.models.chat import Message
+    from app.models.decision import Decision, DecisionEvent
+    from app.models.work_item import WorkItem
+    from app.services.decision_ask import card_revision
+
+    revision = card_revision(await db.scalar(select(WorkItem.ask).where(WorkItem.id == item_id)))
+    if not revision:
+        return 0
+    widened_at = await db.scalar(
+        select(DecisionEvent.created_at)
+        .join(Decision, Decision.id == DecisionEvent.decision_id)
+        .where(
+            Decision.source_type == "work_item",
+            Decision.source_id == item_id,
+            Decision.status == "open",
+            DecisionEvent.event == "asked",
+        )
+        .order_by(DecisionEvent.created_at.desc())
+        .limit(1)
+    )
+    if widened_at is None:
+        return revision
+    since = await db.execute(
+        select(Message.content)
+        .where(
+            Message.conversation_id == conversation_id, Message.role == "user", Message.created_at >= widened_at
+        )
+        .order_by(Message.sequence.desc())
+        .limit(QUOTE_MESSAGES)
+    )
+    if not quote_in_messages(quote, [str(content or "") for content in since.scalars().all()]):
+        raise ChatAnswerRefusedError(
+            "more was added to this decision after the person wrote that: tell them what it covers now, "
+            "and record what they answer"
+        )
+    return revision
+
+
 def _pick(item_ids: list[uuid.UUID], raw: str) -> uuid.UUID:
     value = (raw or "").strip().lower()
     full = safe_uuid(value)
@@ -172,6 +216,7 @@ async def answer_in_conversation(
             raise ChatAnswerRefusedError(
                 "the quote is not in the person's messages of this conversation: record their own words, verbatim"
             )
+        revision = await _card_revision_answered(db, wid, cid, words)
         agent = await db.get(Agent, aid)
         agent_name = getattr(agent, "name", None) or str(aid)
         person_name = getattr(person, "full_name", None) or person.email
@@ -187,6 +232,7 @@ async def answer_in_conversation(
             answered_by=person_name,
             writer=person_writer(is_admin=is_admin, user_id=uid),
             in_conversation={"conversation_id": str(cid), "conversation_link": link, "agent": agent_name},
+            ask_revision=revision,
         )
     finally:
         answer_surface.reset(token)

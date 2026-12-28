@@ -256,10 +256,15 @@ export type AnsweredWorkItem = WorkItem & {
  */
 export function useAnswerWorkItem() {
   const qc = useQueryClient();
-  return useMutation<AnsweredWorkItem, Error, { id: string; option?: string; text?: string; accepted_until?: string }>({
+  return useMutation<
+    AnsweredWorkItem,
+    Error,
+    { id: string; option?: string; text?: string; accepted_until?: string; ask_revision?: number }
+  >({
     mutationFn: ({ id, ...body }) => api.post(`/work-items/${id}/answer`, body),
     meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["work-items"] }),
+    // Refused too: the card may ask more than the one that was read (#7131), so it is read again.
+    onSettled: () => qc.invalidateQueries({ queryKey: ["work-items"] }),
   });
 }
 

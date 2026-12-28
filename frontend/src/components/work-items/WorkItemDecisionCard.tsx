@@ -276,7 +276,13 @@ export function WorkItemDecisionCard({
     try {
       // An accepted risk's review date goes as the end of that day in UTC, as the case page sends it (#5174).
       const acceptedUntil = date ? acceptanceEndOfDay(date) : undefined;
-      const answered = await answer.mutateAsync({ id: item.id, option, text, accepted_until: acceptedUntil });
+      const answered = await answer.mutateAsync({
+        id: item.id,
+        option,
+        text,
+        accepted_until: acceptedUntil,
+        ask_revision: item.ask?.revision,
+      });
       setRound((n) => n + 1);
       // A keep-waiting option hands nothing back: the item keeps waiting with the answer on it (#2500).
       const keeps = !!keepsWaitingOption(item, option);

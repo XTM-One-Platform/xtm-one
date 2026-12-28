@@ -3874,6 +3874,10 @@ async def update_work_item(
 
             completed = with_unanswered_line(item.correlation_key, completed)
             asked_before = getattr(item, "ask", None)
+            from app.services.ctem_retest_launches import rewritten_card
+
+            # A launch approval re-tests joined keeps saying what it covers, whoever rewrites it (#7131).
+            completed = rewritten_card(asked_before, completed, item.payload, item.description)
             item.ask = with_source_links(completed, item.description, item.payload)
             if human and item.ask != asked_before:
                 # A new ask is a new question: the answer recorded on the previous one
@@ -6321,6 +6325,10 @@ class WorkItemNotWaitingError(ValueError):
     """The item asks nothing of a person: there is nothing to answer."""
 
 
+class WorkItemCardChangedError(WorkItemNotWaitingError):
+    """The card asks more than the one the person answered (#7131): they read it again first."""
+
+
 def _not_waiting_message(item: Any) -> str:
     """Why an answer is refused: who decided first and when (#1748), else the item no longer waits."""
     answer = (getattr(item, "payload", None) or {}).get("answer")
@@ -6468,6 +6476,7 @@ async def answer_work_item(
     no_end_date: bool = False,
     from_card: bool = False,
     held_since: datetime | None = None,
+    ask_revision: int | None = None,
 ) -> dict | None:
     """A person answers the decision an item waits for (#9437, slice 3).
 
@@ -6504,6 +6513,10 @@ async def answer_work_item(
     *held_since*: when the person gave the answer, set by the platform alone when it applies a not-relevant
     close held for joined signals after a re-check found nothing changed (#6580,
     ``ctem_held_close.apply_held_answers``); the conditions are read again here, under the item's lock.
+
+    *ask_revision* is the revision of the card the person read (``decision_ask.card_revision``): the
+    platform widened the card since (a re-test joined a launch approval, #7131), the answer is refused
+    with :class:`WorkItemCardChangedError`, nothing written. ``None``: the caller shows no card.
 
     Raises :class:`WorkItemNotWaitingError` when the item does not wait for
     a person (not ``needs_human``, or finished) and ``ValueError`` for an
@@ -6551,6 +6564,13 @@ async def answer_work_item(
         if not getattr(item, "needs_human", None) or item.status in WORK_ITEM_TERMINAL_STATUSES:
             raise WorkItemNotWaitingError(_not_waiting_message(item))
         ask = getattr(item, "ask", None) or {}
+        from app.services.decision_ask import card_revision
+
+        # Read under the item's lock: a re-test that joined first is seen, one that joins later finds it answered.
+        if ask_revision is not None and ask_revision != card_revision(ask):
+            raise WorkItemCardChangedError(
+                "this decision changed since you read it: more was added to it. Read it again, then answer"
+            )
         label = None
         chosen = None
         if key:
