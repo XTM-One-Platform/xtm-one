@@ -1521,7 +1521,6 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
             "access given without one: an older MCP client that does not send it can no longer "
             "sign in and needs an API key."
         ),
-        evidence="Each access token refused for this reason is logged with the endpoint.",
     ),
     SecurityControl(
         id="mcp.outbound_dynamic_client_registration",
