@@ -778,3 +778,61 @@ async def test_a_self_registered_client_keeps_no_openid_connect_scope(monkeypatc
 
     assert response.status_code == 201
     assert added[0].scope == kept
+
+
+# ── RP-Initiated Logout ──────────────────────────────────────────────────────
+
+
+class _OneClientDB:
+    def __init__(self, client):
+        self.client = client
+
+    async def execute(self, _statement):
+        return SimpleNamespace(scalar_one_or_none=lambda: self.client)
+
+
+POST_LOGOUT_URI = "https://opencrq.example.com/login"
+
+
+async def _logout(client, uri: str = POST_LOGOUT_URI):
+    return await mcp_oauth.end_session_get(client_id=CLIENT_ID, post_logout_redirect_uri=uri, db=_OneClientDB(client))
+
+
+def test_discovery_advertises_the_end_session_endpoint(monkeypatch):
+    doc = _discovery_client(monkeypatch, "").get("/.well-known/openid-configuration").json()
+
+    assert doc["end_session_endpoint"] == "https://intranet.example.com/mcp/oauth/logout"
+
+
+async def test_logout_ends_the_browser_session_and_returns_to_the_product():
+    resp = await _logout(_client())
+
+    body = resp.body.decode()
+    assert resp.headers["cache-control"] == "no-store"
+    assert "localStorage.removeItem('copilot_token')" in body
+    assert "localStorage.removeItem('copilot_admin_token')" in body
+    assert f'href="{POST_LOGOUT_URI}"' in body
+
+
+@pytest.mark.parametrize(
+    ("client", "uri"),
+    [
+        (None, POST_LOGOUT_URI),
+        (_client(), "https://elsewhere.example.net/login"),
+        (_client(), "http://opencrq.example.com/login"),
+        # A client anyone can register is not a sign-in client.
+        (_client(client_id="mcp-0123456789abcdef"), POST_LOGOUT_URI),
+    ],
+)
+async def test_logout_is_refused_outside_the_product_sign_in_client(client, uri):
+    with pytest.raises(HTTPException) as refused:
+        await _logout(client, uri)
+
+    assert refused.value.status_code == 400
+
+
+async def test_logout_is_refused_once_the_platform_registration_is_inactive(_active_platform):
+    _active_platform["active"] = False
+
+    with pytest.raises(HTTPException):
+        await _logout(_client())

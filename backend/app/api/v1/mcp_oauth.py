@@ -629,6 +629,7 @@ async def openid_configuration(path: str = ""):
     base = _base_url()
     metadata = {
         **_authorization_server_document(path),
+        "end_session_endpoint": f"{base}/mcp/oauth/logout",
         "jwks_uri": f"{base}{XTM_JWKS_PATH}",
         "scopes_supported": list(OIDC_SCOPES_SUPPORTED),
         "subject_types_supported": ["public"],
@@ -1602,6 +1603,60 @@ def _grant_response(target: str, *, client_name: str, app_name: str) -> HTMLResp
     return HTMLResponse(
         _return_to_client_html(target=target, client_name=client_name, app_name=app_name),
         headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
+# OpenID Connect RP-Initiated Logout. The session is a JWT in ``localStorage``,
+# so only a script on this origin can end it.
+_LOGOUT_SCRIPT = """
+try {
+  localStorage.removeItem('copilot_token');
+  localStorage.removeItem('copilot_admin_token');
+  // As signing out from the web app: this tab's unsaved agent drafts go too.
+  Object.keys(sessionStorage)
+    .filter(function (k) { return k.indexOf('xtm-one:agent-wizard-draft:') === 0; })
+    .forEach(function (k) { sessionStorage.removeItem(k); });
+} catch (e) {}
+window.location.replace(document.getElementById('return').href);
+"""
+
+register_page_policy(
+    "/mcp/oauth/logout",
+    PagePolicy(script_hashes=lambda: (script_hash_source(_LOGOUT_SCRIPT),), frame_ancestors="self"),
+)
+
+
+def _origin(url: str) -> tuple[str, str]:
+    parsed = urlparse(url)
+    return parsed.scheme, parsed.netloc
+
+
+@router.get("/logout")
+async def end_session_get(
+    client_id: str = Query(...),
+    post_logout_redirect_uri: str = Query(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """End the platform session of this browser, then send it back to the client.
+
+    Only for a platform's sign-in client, and only to an origin it already
+    receives codes on: anyone can register another client, which would make
+    this an open redirect.
+    """
+    result = await db.execute(select(OAuthClient).where(OAuthClient.client_id == client_id))
+    client = result.scalar_one_or_none()
+    signs_in = bool(client) and bool(await _granted_oidc_scope_for(db, "openid", client))
+    allowed = {_origin(uri) for uri in (client.redirect_uris or [])} if signs_in else set()
+    if _origin(post_logout_redirect_uri) not in allowed:
+        raise HTTPException(status_code=400, detail="post_logout_redirect_uri not registered")
+    url = html_module.escape(quote(post_logout_redirect_uri, safe=_REDIRECT_URL_SAFE), quote=True)
+    return HTMLResponse(
+        f'''<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Signing out</title></head>
+<body><a id="return" href="{url}">Continue</a><script>{_LOGOUT_SCRIPT}</script></body>
+</html>''',
+        headers={"Cache-Control": "no-store"},
     )
 
 
