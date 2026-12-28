@@ -247,8 +247,9 @@ async def closes_for_key(
 async def settled_record(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     """The newest relevance record of *case*, ``None`` when it has none or it is unreadable.
 
-    A record without ``below_bar_settled`` takes it from an earlier one with the same score and bar (#6685), as the
-    close guard reads it (``ctem_not_relevant_close``).
+    A record without ``below_bar_settled`` takes it from an earlier one with the same score and bar (#6685), and a
+    scoring run keeps the first flag recorded for it (#7177), as the close guard reads it
+    (``ctem_not_relevant_close``).
     """
     from app.models.ctem_case import CtemCaseEvent
     from app.services.ctem_case_loop import RELEVANCE_KIND, relevance_of
