@@ -219,8 +219,8 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 rendered["detection_gaps"] = view_of.detection_gaps_of(events)
                 from app.services.ctem_gate_order import pending_evidence_requests
 
-                # #6286: the open evidence requests by id and full text (events newest first), as the case tools.
-                rendered["pending_evidence_requests"] = pending_evidence_requests(list(reversed(events)))
+                # #6286: the open evidence requests by id and full text, as the case tools.
+                rendered["pending_evidence_requests"] = pending_evidence_requests(events)
                 # #5659: the collector misses and the detection figure counting direct reads.
                 rendered["product_defects"] = view_of.product_defects_of(events)
                 rendered["detection_coverage"] = view_of.detection_coverage_of(events)
