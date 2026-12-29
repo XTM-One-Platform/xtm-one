@@ -11,8 +11,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.models.ctem_case import CASE_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases as cc
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases as cc
 from app.services.ctem.risks import close_reasons
 from app.services.ctem.scoping import same_upgrade
 
@@ -232,7 +232,7 @@ def test_only_a_resolution_recompute_did_not_write_is_a_decided_closure() -> Non
     from types import SimpleNamespace
     from uuid import uuid4
 
-    from app.services.ctem_cases_store import _decided_closures
+    from app.services.ctem.cases.cases_store import _decided_closures
 
     def state(to: str, evidence: str | None) -> SimpleNamespace:
         return SimpleNamespace(kind="state", to_value=to, evidence=evidence, reason=None)

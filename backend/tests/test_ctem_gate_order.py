@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_gate_order as order
 from app.services.ctem.cases import evidence_requests, open_gates
+from app.services.ctem.decisions import gate_order as order
 
 _CASE = "3f0b8c52-8a7e-4c3e-9d0f-0c1d2e3f4a5b"
 _ASK = {
@@ -198,7 +198,7 @@ def test_an_open_evidence_request_holds_every_close_at_scoping() -> None:
 def test_record_evidence_request_writes_one_event_and_checks_its_fields() -> None:
     from types import SimpleNamespace
 
-    from app.services import ctem_cases as rules
+    from app.services.ctem.cases import cases as rules
     from app.services.ctem.cases import evidence_waits
 
     added: list[Any] = []

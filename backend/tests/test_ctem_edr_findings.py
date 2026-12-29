@@ -19,16 +19,14 @@ from app.core.config import settings
 from app.integrations.providers import crowdstrike as crowdstrike_provider
 from app.integrations.providers.crowdstrike import findings as crowdstrike_findings
 from app.integrations.providers.sentinelone import findings as sentinelone_findings
-from app.services import (
-    ctem_code_findings,
-    ctem_scanner_findings,
-    ctem_signals,
-)
-from app.services import ctem_signal_sources as sources
 from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals import source_paths
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.ctem.sources import scanner_findings
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 
 ORG = uuid.uuid4()
 AID = "4f2d1c0b9a8e7d6c5b4a3f2e1d0c9b8a"

@@ -18,9 +18,9 @@ from app.api import deps
 from app.api.v1 import ctem_cases as api_module
 from app.core.database import get_db
 from app.integrations.providers.openaev import _common as openaev_common
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_source as source
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_source as source
 
 
 def _write_db() -> SimpleNamespace:
@@ -41,7 +41,7 @@ def _write_db() -> SimpleNamespace:
 @pytest.fixture(autouse=True)
 def _no_gate_reads(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """The gate's reads prepared before the write phase (#1953), recorded instead of read."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     prepared: list[Any] = []
 
@@ -376,7 +376,7 @@ async def test_recompute_route_builds_the_callers_own_cases_and_is_throttled(mon
 @pytest.mark.asyncio
 async def test_recompute_route_answers_409_while_another_recompute_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     """#1953: one recompute per organization at a time; the route never queues a second one."""
-    from app.services import ctem_cases_refresh as refresh
+    from app.services.ctem.cases import cases_refresh as refresh
 
     async def busy(db: Any, *, organization_id: Any, user_id: str, vertical: str) -> dict[str, Any]:
         return refresh.busy_answer(vertical)

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_rescope as rescope
 from app.services.ctem.cases import case_rescope_run
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, world
 

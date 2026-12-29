@@ -23,9 +23,9 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_evidence_health as health
 from app.services.ctem.cases import case_open, coverage_cases, member_close
 from app.services.ctem.scoping import coverage_causes, fix_resolution, pending_events
+from app.services.ctem.sources import evidence_health as health
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 NOW = datetime(2026, 12, 15, 8, 30, tzinfo=UTC)
@@ -204,7 +204,7 @@ async def _database() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 
 @pytest.fixture
 def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
     from app.services.ctem.cases import opening_budget
     from app.services.ctem.scoping import opening_pause
 

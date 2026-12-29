@@ -11,9 +11,9 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_evidence_health as health
 from app.services.ctem.scheduling import evidence_health_pass
 from app.services.ctem.signals import evidence_pass
+from app.services.ctem.sources import evidence_health as health
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 11, 22, 11, 0, tzinfo=UTC)
@@ -216,7 +216,7 @@ def _patch_record(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 @pytest.mark.asyncio
 async def test_pass_signals_are_recorded_by_system_on_the_inside_lens(monkeypatch: pytest.MonkeyPatch) -> None:
     """A pass signal is recorded by ``system``: only an administrator reads it (ctem_signals visibility)."""
-    from app.services import ctem_signals
+    from app.services.ctem.signals import signals as ctem_signals
 
     recorded = _patch_record(monkeypatch)
     reader = _Reader({"s-1": _health(_asset("a1", "expired"), _asset("a2", "no_source", last=None))})

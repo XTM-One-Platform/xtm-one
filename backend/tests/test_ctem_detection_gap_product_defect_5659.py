@@ -23,9 +23,9 @@ from typing import Any
 import pytest
 
 from app.agents import openaev_detection_desk as desk
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_detection_gap_merge as merge
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases import detection_gap_merge as merge
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY, is_platform_cancel
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 

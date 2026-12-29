@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_coverage_watchdog as watchdog
-from app.services import ctem_validation_scenario as scenario_mod
 from app.services.ctem.cases import decision_notes
+from app.services.ctem.validation import coverage_watchdog as watchdog
 from app.services.ctem.validation import missing_scenario, scenario_ask
+from app.services.ctem.validation import validation_scenario as scenario_mod
 
 _NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
 _COVERAGE = "security-coverage--8a2f7c1e-3b4d-4e5f-9a6b-7c8d9e0f1a2b"

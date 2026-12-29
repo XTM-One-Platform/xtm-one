@@ -18,8 +18,8 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_cases as rules
 from app.services.builtin_tools import ctem_cases as tools_module
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import close_answers
 from tests.test_ctem_case_tools import _Db, env  # noqa: F401
 
@@ -104,7 +104,8 @@ class _CloseDb(_Db):
 @pytest.fixture
 def loop(env: Any, monkeypatch: pytest.MonkeyPatch) -> Any:  # noqa: F811
     """A case with a plan and an inconclusive newest validation, owned by a fleet whose level a test sets."""
-    from app.services import ctem_case_routing, fleet_autonomy, fleet_runs
+    from app.services import fleet_autonomy, fleet_runs
+    from app.services.ctem.cases import case_routing as ctem_case_routing
 
     env.case.state, env.case.remediation_kind = "validating", "manual"
     env.case.validation_plan, env.case.validations = True, [dict(INCONCLUSIVE)]

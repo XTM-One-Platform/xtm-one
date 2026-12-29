@@ -26,11 +26,12 @@ from app.models.organization import Organization
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.models.organization_profile import OrganizationProfileRecord
 from app.models.user import User
-from app.services import ctem_case_assets, ctem_case_signal_devices
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_sensor_coverage as coverage
 from app.services.ctem.assets import asset_keys
+from app.services.ctem.assets import case_assets as ctem_case_assets
+from app.services.ctem.assets import case_signal_devices as ctem_case_signal_devices
+from app.services.ctem.cases import case_rescope as rescope
 from app.services.ctem.cases import case_rescope_run, coverage_cases
+from app.services.ctem.cases import sensor_coverage as coverage
 from app.services.inventory import asset_records as records
 from app.services.inventory import asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database

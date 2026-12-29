@@ -19,8 +19,8 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset_record import OrganizationAssetChange, OrganizationAssetRecord
 from app.models.work_item import WorkItem
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_drift_declared as drift
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_drift_declared as drift
 from app.services.ctem.cases import case_topics, observed_hosts
 from app.services.ctem.scoping import pending_events
 from app.services.decision_ask import MAX_OPTIONS

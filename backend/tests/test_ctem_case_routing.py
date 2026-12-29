@@ -17,7 +17,7 @@ import pytest
 
 from app.agents.builtin_agents import CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT
 from app.models.ctem_signal import TRIGGER_PATHS
-from app.services import ctem_case_routing as routing
+from app.services.ctem.cases import case_routing as routing
 from app.services.ctem.cases import fleet_switches
 from app.services.integration_event_filters import payload_filter_reason
 

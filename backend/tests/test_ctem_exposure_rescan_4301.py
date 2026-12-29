@@ -21,9 +21,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_exposure_rescan as rescan
-from app.services import ctem_openaev_events as aev
 from app.services.ctem.cases import case_topics, rescan_plans, validation_record
+from app.services.ctem.cases import openaev_events as aev
+from app.services.ctem.scoping import exposure_rescan as rescan
 from app.services.ctem.scoping import pending_events
 
 NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)

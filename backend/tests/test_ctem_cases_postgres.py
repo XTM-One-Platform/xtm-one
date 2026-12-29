@@ -25,10 +25,10 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_announce, case_merge
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import close_reasons
 from app.services.ctem.scoping import case_history
@@ -72,7 +72,7 @@ async def _seed(session) -> tuple[uuid.UUID, uuid.UUID]:
 @pytest.fixture(autouse=True)
 def _gate_opens_a_case(monkeypatch: pytest.MonkeyPatch) -> None:
     """The scope gate decides ``case`` on every source signal: these tests are about the case store (#1529)."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def evaluate(db: Any, row: CtemSignal, **_: Any) -> None:
         row.state = "confirmed"
@@ -233,7 +233,7 @@ async def test_two_users_with_different_visibility_share_cases_and_see_only_thei
     Bob's detail aggregates are unknown (null with aggregates_restricted), never the
     CVE-1-only figures a reader takes for the case's.
     """
-    from app.services import ctem_cases_view as view_of
+    from app.services.ctem.reporting import cases_view as view_of
 
     def _view(*issues: SourceIssue) -> view_of.ViewerView:
         return view_of.ViewerView(issues={i.member_id: i for i in issues}, open_ids={i.member_id for i in issues})
@@ -380,7 +380,7 @@ async def test_a_manual_merge_keeps_the_survivor_and_maps_every_key_through_reco
 
 async def test_a_merged_id_finds_its_survivor_by_id_and_prefix() -> None:
     """#2289: the merge event names the survivor of a merged id; a never-merged id finds none."""
-    from app.services import ctem_case_run_start as run_start
+    from app.services.ctem.cases import case_run_start as run_start
 
     async with _database() as sessions, sessions() as session:
         org_id, _ = await _seed(session)
@@ -654,7 +654,7 @@ async def test_a_source_read_records_one_signal_per_issue_and_opens_the_case_fro
 
 async def test_a_source_signal_the_gate_keeps_out_opens_no_case(monkeypatch: pytest.MonkeyPatch) -> None:
     """#1529: a watchlisted source signal stays a signal; no case, no member."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def watch(db: Any, row: CtemSignal, **_: Any) -> None:
         row.state = "watchlist"
@@ -701,7 +701,7 @@ async def test_a_manual_split_announces_the_new_case() -> None:
 async def test_a_manual_split_inherits_the_source_loop_context_unless_told_not_to() -> None:
     """#3111: the split case carries the source's package, review, scenario and ticket; inherit=false nothing."""
     from app.services.ctem.cases import case_facts, review_gate
-    from app.services.ctem_case_split_inherit import REVIEW_GATE, Inheritance
+    from app.services.ctem.cases.case_split_inherit import REVIEW_GATE, Inheritance
 
     async with _database() as sessions, sessions() as session:
         org_id, owner_id = await _seed(session)
@@ -939,7 +939,7 @@ async def test_the_schema_refuses_an_incomplete_accepted_risk():
 
 async def test_recompute_reads_of_the_history_what_the_whole_history_says() -> None:
     """#6299: the newest ``versions`` record and the closure in force, without every event of every case."""
-    from app.services import ctem_case_version_history as version_history
+    from app.services.ctem.assets import case_version_history as version_history
 
     async with _database() as sessions, sessions() as session:
         org_id, _ = await _seed(session)

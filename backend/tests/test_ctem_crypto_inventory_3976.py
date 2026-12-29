@@ -20,10 +20,10 @@ from app.integrations.providers.tenable.crypto import (
     from_tenable,
 )
 from app.integrations.providers.wiz.crypto import from_wiz
-from app.services import ctem_crypto_inventory as inv
-from app.services import ctem_pqc_readiness as readiness
 from app.services.ctem.cases import crypto_severity
-from app.services.ctem_surface_crypto import TlsPosture
+from app.services.ctem.surface import crypto_inventory as inv
+from app.services.ctem.surface import pqc_readiness as readiness
+from app.services.ctem.surface.surface_crypto import TlsPosture
 
 # Group names as TLS registries spell them (kept off key= lines for the secret scan).
 GROUPS = ("x25519", "X25519MLKEM768")

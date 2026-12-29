@@ -18,13 +18,13 @@ import pytest
 
 from app.core.config import settings
 from app.models.ctem_case import CASE_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import CTEM_CASE_TOOL_NAMES, build_ctem_case_tools, offers_ctem_case_tools
 from app.services.builtin_tools import ctem_cases as tools_module
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_merge
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import case_history
 from app.services.inventory.asset_store import id_prefix
 from app.tools.base import ToolCall
@@ -149,10 +149,10 @@ def env(monkeypatch):
         return None
 
     # No delete audit row in this fake session (#2328): a miss stays "No case".
-    monkeypatch.setattr("app.services.ctem_case_delete.deleted_case_answer", _never_deleted)
+    monkeypatch.setattr("app.services.ctem.cases.case_delete.deleted_case_answer", _never_deleted)
 
     # The acting person holds a CTEM decide right (#2441: no right refuses every case tool).
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     seen.ctem_level = "decide"
 
@@ -313,7 +313,7 @@ async def test_the_tool_closing_a_case_cancels_its_open_work(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#2494: update_ctem_case into a closed state cancels through the shared helper, as the agent."""
-    from app.services import ctem_case_delete
+    from app.services.ctem.cases import case_delete as ctem_case_delete
 
     calls: list[dict[str, Any]] = []
 
@@ -484,8 +484,8 @@ async def test_a_ticket_reference_is_written_once_and_updated_in_place(env: Simp
 
 async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace, monkeypatch) -> None:
     """#917 slice 4: sync_ctem_case_ticket calls ctem_ticketing.sync_one for the case the user sees."""
-    from app.services import ctem_ticketing
     from app.services.ctem.cases import case_publish, remediation_preconditions
+    from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
     seen: dict = {}
     priorities: list[object] = []
@@ -589,8 +589,8 @@ async def test_the_ticket_sync_tool_moves_and_adopts_through_the_layer(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#5541: move_to and adopt_url reach sync_one, each alone; mixed with another action it is refused."""
-    from app.services import ctem_ticketing
     from app.services.ctem.cases import case_publish, remediation_preconditions
+    from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
     seen: list[dict[str, Any]] = []
 
@@ -821,8 +821,9 @@ def _remediation_env(
 
     The case has no owning fleet here, so the gate reads the caller's home fleet (#3611).
     """
-    from app.services import ctem_case_routing, fleet_autonomy, fleet_runs
+    from app.services import fleet_autonomy, fleet_runs
     from app.services import work_item as work_item_module
+    from app.services.ctem.cases import case_routing as ctem_case_routing
     from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
     from app.services.organization import profile as organization_context
 
@@ -970,7 +971,7 @@ async def test_unsourced_figures_are_refused_before_any_gate_or_ticket(
 async def test_a_failed_remediation_decision_writes_a_note_on_the_case(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_remediation_decision as decision_rules
+    from app.services.ctem.decisions import remediation_decision as decision_rules
 
     created = _remediation_env(monkeypatch, pin="wait", threshold=None)
 
@@ -999,7 +1000,7 @@ async def test_a_failed_remediation_decision_writes_a_note_on_the_case(
 async def test_an_unexpected_failure_is_noted_by_its_class_only(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_remediation_decision as decision_rules
+    from app.services.ctem.decisions import remediation_decision as decision_rules
 
     _remediation_env(monkeypatch, pin="wait", threshold=None)
 
@@ -1039,8 +1040,8 @@ async def test_a_failure_before_the_case_is_read_writes_nothing(
 
 def test_a_decision_filed_by_hand_under_the_remediation_key_shows_waiting_on_the_case_page() -> None:
     """#2930: no gate event on the case, only the item keyed ctem:remediation:<case id>: the page shows it waits."""
-    from app.services import ctem_case_gate_records as gate_records
     from app.services.ctem.cases import gate_keys
+    from app.services.ctem.decisions import case_gate_records as gate_records
 
     case_id = str(uuid.uuid4())
     assert gate_keys.item_keys(case_id)[f"ctem:remediation:{case_id}"] == "ctem.remediation.decision"
@@ -1110,7 +1111,7 @@ async def test_a_merge_rule_refusal_writes_nothing(env: SimpleNamespace, monkeyp
 
 def test_a_case_names_the_simulations_its_derived_items_are_matched_on() -> None:
     """#2389: the delete cascade reads the case's validation references and attack-path hops."""
-    from app.services import ctem_case_delete as case_delete
+    from app.services.ctem.cases import case_delete
 
     case = _case(
         validations=[{"provider": "openaev", "ref": "sim-1"}, {"provider": "openaev", "ref": "sim-1"}, {"ref": ""}],
@@ -1148,8 +1149,8 @@ def prefixes(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNam
         return f"Case {case_id} was deleted." if case_id in env.deleted else None
 
     monkeypatch.setattr(store, "case_ids_with_prefix", _with_prefix)
-    monkeypatch.setattr("app.services.ctem_case_delete.deleted_with_prefix", _deleted)
-    monkeypatch.setattr("app.services.ctem_case_delete.deleted_case_answer", _tombstone)
+    monkeypatch.setattr("app.services.ctem.cases.case_delete.deleted_with_prefix", _deleted)
+    monkeypatch.setattr("app.services.ctem.cases.case_delete.deleted_case_answer", _tombstone)
     return env
 
 
@@ -1258,8 +1259,7 @@ async def test_merge_takes_prefixes_and_refuses_the_whole_call_on_one_ambiguous_
 async def test_delete_and_rescope_resolve_prefixes_before_any_change(
     prefixes: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_case_delete as case_delete
-    from app.services.ctem.cases import case_rescope_run
+    from app.services.ctem.cases import case_delete, case_rescope_run
 
     async def _admin(_model: object, _id: object) -> SimpleNamespace:
         return SimpleNamespace(id=_id, is_admin=True, ctem_vertical=None)

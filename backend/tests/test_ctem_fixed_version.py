@@ -14,10 +14,10 @@ from typing import Any, cast
 import pytest
 
 from app.integrations.providers.opencti import _common as opencti_common
-from app.services import ctem_cases as cc
-from app.services import ctem_cases_source as source
-from app.services import ctem_fixed_version as fv
+from app.services.ctem.assets import fixed_version as fv
 from app.services.ctem.assets.source_issue import VERSION_UNKNOWN, SourceIssue
+from app.services.ctem.cases import cases as cc
+from app.services.ctem.cases import cases_source as source
 from app.services.organization.profile import SoftwareEntry
 
 # ---------------------------------------------------------------------------
@@ -246,7 +246,7 @@ def test_a_course_of_action_is_the_fallback_and_nothing_known_is_unknown():
 def test_the_case_view_carries_the_version_fields_of_the_viewers_own_read():
     from types import SimpleNamespace
 
-    from app.services import ctem_cases_view as view_mod
+    from app.services.ctem.reporting import cases_view as view_mod
 
     issue = next(
         i for i in source.opencti_issues(SOFTWARE, _stack("9.0.90"), RELATIONS, [], FIXES) if i.external_id == "v1"
@@ -331,9 +331,9 @@ def test_the_fix_is_searched_above_the_highest_exposed_version() -> None:
 def test_the_case_view_lists_each_version_outcome_and_reads_it_back() -> None:
     from types import SimpleNamespace
 
-    from app.services import ctem_cases_view as view_mod
-    from app.services import ctem_version_match as matching
+    from app.services.ctem.assets import version_match as matching
     from app.services.ctem.cases import case_facts
+    from app.services.ctem.reporting import cases_view as view_mod
 
     issue = next(
         i
@@ -359,7 +359,7 @@ def test_the_case_view_lists_each_version_outcome_and_reads_it_back() -> None:
 
 
 def test_no_version_placed_by_opencti_keeps_the_range_unknown() -> None:
-    from app.services import ctem_version_match as matching
+    from app.services.ctem.assets import version_match as matching
 
     assert matching.affected_from_outcomes([]) is None
     assert matching.affected_from_outcomes([{"version_outcomes": [{"version": "1.0", "outcome": "unknown"}]}]) is None
@@ -542,7 +542,7 @@ def test_a_remediating_software_without_platform_keeps_the_fix_generic() -> None
 
 
 def test_the_signal_and_the_opened_case_carry_the_fix_of_each_platform() -> None:
-    from app.services import ctem_source_signals as signals
+    from app.services.ctem.cases import source_signals as signals
     from app.services.ctem.scoping import fix_resolution
 
     (issue,) = source.opencti_issues(SOFTWARE, _stack("9.0.90"), RELATIONS[:1], [], PLATFORM_FIXES)

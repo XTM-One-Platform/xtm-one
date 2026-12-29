@@ -18,11 +18,11 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_side_findings as side
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
-from app.services import ctem_signals as signals
+from app.services.ctem.cases import case_side_findings as side
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases import close_cancel, side_finding_record, signal_admission, signal_record
+from app.services.ctem.signals import signals
 
 NOW = datetime(2026, 12, 11, 14, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -225,7 +225,7 @@ async def test_the_rescope_sweep_close_takes_the_same_guard(recorded: dict[str, 
 def test_the_rescope_close_calls_the_guard_before_it_closes() -> None:
     import inspect
 
-    from app.services import ctem_case_rescope as rescope
+    from app.services.ctem.cases import case_rescope as rescope
 
     source = inspect.getsource(rescope)
     guard = source.index("record_pending_before_close")
@@ -266,6 +266,6 @@ async def test_the_backfill_creates_the_two_signals_once(recorded: dict[str, Any
 
 
 def test_the_backfill_runs_with_the_upgrade_repairs() -> None:
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 
     assert "ctem-side-finding-backfill" in [name for name, _ in ctem_upgrade_repairs._repairs()]

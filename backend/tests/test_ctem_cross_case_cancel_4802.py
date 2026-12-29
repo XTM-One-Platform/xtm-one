@@ -17,8 +17,8 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.models.work_item import WorkItem
-from app.services import ctem_case_delete as case_delete
-from app.services import ctem_cross_case_cancel_repair as repair
+from app.services.ctem.cases import case_delete
+from app.services.ctem.repairs import cross_case_cancel_repair as repair
 
 NOW = datetime(2026, 12, 11, 6, 0, tzinfo=UTC)
 ASSET = "5d6c1e2a-0b3f-4c8d-9e7a-1f2b3c4d5e6f"
@@ -211,7 +211,7 @@ async def test_the_repair_reopens_another_case_cancel_once_and_leaves_own_cancel
 
 
 def test_the_repair_runs_with_the_upgrade_repairs() -> None:
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 
     assert "ctem-cross-case-cancel-repair" in [name for name, _ in ctem_upgrade_repairs._repairs()]
 
@@ -221,7 +221,7 @@ def test_the_repair_runs_with_the_upgrade_repairs() -> None:
 
 @pytest.mark.asyncio
 async def test_a_validating_case_without_a_retest_item_is_raised() -> None:
-    from app.services import ctem_case_stall as stall
+    from app.services.ctem.cases import case_stall as stall
     from app.services.ctem.scoping import pending_events
     from tests.test_ctem_case_stall import _case as stall_case
     from tests.test_ctem_case_stall import _session
@@ -245,7 +245,7 @@ def _retest_less_sql(cutoff: datetime) -> tuple[str, dict[str, Any]]:
     from sqlalchemy import cast as sql_cast
 
     from app.models.ctem_case import CtemCase
-    from app.services import ctem_case_stall as stall
+    from app.services.ctem.cases import case_stall as stall
 
     clause = stall._validating_without_retest(sql_cast(CtemCase.id, String), cutoff)
     dialect: Any = cast(Any, postgresql).dialect()
@@ -254,7 +254,7 @@ def _retest_less_sql(cutoff: datetime) -> tuple[str, dict[str, Any]]:
 
 
 def test_the_retest_less_branch_waits_one_window_in_validating() -> None:
-    from app.services import ctem_case_stall as stall
+    from app.services.ctem.cases import case_stall as stall
 
     cutoff = NOW - timedelta(hours=stall.stall_hours())
     sql, params = _retest_less_sql(cutoff)
@@ -269,7 +269,7 @@ def _retest_less_applies(case: Any, cutoff: datetime, *, retest_open: bool, rais
 
 
 def test_a_fresh_validating_case_is_not_raised_and_one_past_the_window_is_raised_once() -> None:
-    from app.services import ctem_case_stall as stall
+    from app.services.ctem.cases import case_stall as stall
 
     cutoff = NOW - timedelta(hours=stall.stall_hours())
     fresh = SimpleNamespace(state="validating", state_since=NOW - timedelta(minutes=5))

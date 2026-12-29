@@ -11,7 +11,7 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import inventory_rows, product_keys
 
 

@@ -22,10 +22,10 @@ from typing import Any, cast
 import pytest
 
 from app.integrations.providers.defender import control_members
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_device_case_fold_repair as repair
+from app.services.ctem.assets import case_assets
 from app.services.ctem.cases import case_fold, side_finding_record, source_control_reads
 from app.services.ctem.cases import control_members as ctem_control_members
+from app.services.ctem.repairs import device_case_fold_repair as repair
 from app.services.ctem.scoping import case_fix
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 

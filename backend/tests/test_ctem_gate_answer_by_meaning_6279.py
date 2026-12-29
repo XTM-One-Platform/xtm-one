@@ -24,9 +24,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import builtin_agents
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import gate_answers
+from app.services.ctem.decisions import gate_answer as answer
 from app.services.ctem.scoping import accept_answers, loop_requests, pending_events
 
 NOW = datetime(2026, 12, 19, 9, 0, tzinfo=UTC)

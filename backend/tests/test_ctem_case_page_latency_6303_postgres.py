@@ -30,16 +30,14 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.models.user import User
-from app.services import (
-    ctem_case_asset_table,
-    ctem_case_assets,
-    ctem_cases_source,
-    ctem_cases_view,
-    ctem_version_match,
-)
-from app.services import ctem_cases_view as ctem_ctem_cases_view
+from app.services.ctem.assets import case_assets as ctem_case_assets
 from app.services.ctem.assets import identifier_index
+from app.services.ctem.assets import version_match as ctem_version_match
+from app.services.ctem.cases import case_asset_table as ctem_case_asset_table
+from app.services.ctem.cases import cases_source as ctem_cases_source
 from app.services.ctem.cases import view_generation
+from app.services.ctem.reporting import cases_view as ctem_cases_view
+from app.services.ctem.reporting import cases_view as ctem_ctem_cases_view
 from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 from tests.test_ctem_cases_view_cache import FakeRedis

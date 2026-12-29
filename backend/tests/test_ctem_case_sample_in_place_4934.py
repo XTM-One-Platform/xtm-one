@@ -23,7 +23,9 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import build_tools, simulations
-from app.services import ctem_copy_simulation, ctem_openaev_copy_repair, ctem_validation_scenario
+from app.services.ctem.repairs import openaev_copy_repair as ctem_openaev_copy_repair
+from app.services.ctem.validation import copy_simulation as ctem_copy_simulation
+from app.services.ctem.validation import validation_scenario as ctem_validation_scenario
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

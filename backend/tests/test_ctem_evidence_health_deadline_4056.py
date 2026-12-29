@@ -21,9 +21,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_background_passes as passes
-from app.services import ctem_evidence_health as health
+from app.services.ctem.scheduling import background_passes as passes
 from app.services.ctem.scheduling import evidence_health_pass, pass_budget
+from app.services.ctem.sources import evidence_health as health
 from app.services.organization import profile as oc
 
 SIZES = (112, 111, 111, 111, 111, 111, 111, 111, 111)  # 9 scenarios, 1,000 gaps

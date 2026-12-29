@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_rescope as rescope
 from app.services.ctem.cases import case_rescope_run
 
 NOW = datetime(2026, 12, 8, 8, 0, tzinfo=UTC)
@@ -161,7 +161,7 @@ class _Clock:
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    from app.services import ctem_case_delete
+    from app.services.ctem.cases import case_delete as ctem_case_delete
     from app.services.ctem.cases import close_cancel, side_finding_record
     from app.services.ctem.scoping import open_cases
     from app.services.organization import profile as org_context

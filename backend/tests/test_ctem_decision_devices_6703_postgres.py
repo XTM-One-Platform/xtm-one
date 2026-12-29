@@ -20,12 +20,12 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.models.user import User
-from app.services import ctem_accepted_risks as accepted
-from app.services import ctem_cases_view as view
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signals as signals
 from app.services.ctem.cases import case_open, signal_record
+from app.services.ctem.reporting import cases_view as view
+from app.services.ctem.risks import accepted_risks as accepted
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.scoping.acceptance_fill import fill_cases
+from app.services.ctem.signals import signals
 from app.services.ctem.signals.case_link import COVERED_KIND
 from tests import test_ctem_settled_devices_6685_postgres as base
 

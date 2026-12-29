@@ -25,9 +25,9 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_cases_store as store
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_merge
+from app.services.ctem.cases import cases_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -47,7 +47,7 @@ async def _database() -> AsyncIterator[async_sessionmaker[Any]]:
 @pytest.fixture(autouse=True)
 def _gate_opens_a_case(monkeypatch: pytest.MonkeyPatch) -> None:
     """The scope gate decides ``case`` on every source signal: these tests are about the case store."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def evaluate(db: Any, row: CtemSignal, **_: Any) -> None:
         row.state = "confirmed"
@@ -368,6 +368,6 @@ async def test_the_boot_repair_folds_an_emptied_split_source_once() -> None:
 
 
 def test_the_repair_runs_with_the_upgrade_repairs() -> None:
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 
     assert "ctem-split-fold-repair" in [name for name, _ in ctem_upgrade_repairs._repairs()]

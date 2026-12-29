@@ -19,10 +19,10 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import cve_reads
-from app.services import ctem_cve_software
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets import cve_software as ctem_cve_software
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 28)

@@ -14,9 +14,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_view as view_of
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import view_generation
+from app.services.ctem.reporting import cases_view as view_of
 
 
 class FakeRedis:
@@ -66,7 +66,7 @@ def reads(monkeypatch):
     async def signal_members(db: Any, user_id: Any, **_kw: Any) -> set[str]:
         return set()
 
-    monkeypatch.setattr("app.services.ctem_cases_view.read_view", read_view)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_view", read_view)
     # The signal members are read live from the database on every call, cached or not:
     # out of this test's scope, which is the cached view.
     monkeypatch.setattr(view_of, "signal_members", signal_members)
@@ -132,9 +132,9 @@ def judged(monkeypatch):
         issues = {m: SourceIssue(source="opencti", external_id=m.split(":", 1)[1], name=m) for m in members}
         return view_of.ViewerView(issues={m: i for m, i in issues.items() if m.startswith("opencti:")})
 
-    monkeypatch.setattr("app.services.ctem_cases_view.read_view", read_view)
-    monkeypatch.setattr("app.services.ctem_cases_view.read_case_view", read_case_view)
-    monkeypatch.setattr("app.services.ctem_cases_source.signal_member_issues", signal_member_issues)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_view", read_view)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_case_view", read_case_view)
+    monkeypatch.setattr("app.services.ctem.cases.cases_source.signal_member_issues", signal_member_issues)
     monkeypatch.setattr(view_of, "signal_members", signal_members)
     monkeypatch.setattr(view_of, "source_signal_members", source_signal_members)
     return calls
@@ -205,7 +205,7 @@ async def test_a_scoped_read_keeps_the_seen_ids_of_a_product_that_does_not_answe
     async def none(db: Any, *a: Any, **_kw: Any) -> set[str]:
         return set()
 
-    monkeypatch.setattr("app.services.ctem_cases_view.read_case_view", read_case_view)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_case_view", read_case_view)
     monkeypatch.setattr(view_of, "signal_members", none)
     monkeypatch.setattr(view_of, "source_signal_members", none)
     redis.data[view_of._seen_key("u-1", "cyber")] = '["openaev:b", "openaev:other-case"]'
@@ -256,8 +256,8 @@ async def test_a_restricted_member_the_older_view_judged_answers_from_it(
     async def none(db: Any, *a: Any, **_kw: Any) -> set[str]:
         return set()
 
-    monkeypatch.setattr("app.services.ctem_cases_view.read_view", read_view)
-    monkeypatch.setattr("app.services.ctem_cases_view.read_case_view", read_case_view)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_view", read_view)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_case_view", read_case_view)
     monkeypatch.setattr(view_of, "signal_members", none)
     monkeypatch.setattr(view_of, "source_signal_members", none)
     await view_of.viewer_view(None, "u-1", "cyber")

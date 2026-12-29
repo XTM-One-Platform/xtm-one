@@ -19,9 +19,11 @@ from app.integrations.providers import crowdstrike as falcon
 from app.integrations.providers.crowdstrike import crypto as falcon_crypto
 from app.integrations.providers.wiz import crypto as wiz_crypto
 from app.integrations.providers.wiz.client import _Graph
-from app.services import ctem_crypto_store, ctem_crypto_sync, integration_tools
-from app.services import ctem_signal_sources as sources
+from app.services import integration_tools
+from app.services.ctem.signals import signal_sources as sources
 from app.services.ctem.sources import crypto_schedule, schedule
+from app.services.ctem.surface import crypto_store as ctem_crypto_store
+from app.services.ctem.surface import crypto_sync as ctem_crypto_sync
 
 ORG = uuid.uuid4()
 WIZ_TOKEN = "https://api.us1.app.wiz.io||client-id||client-secret"

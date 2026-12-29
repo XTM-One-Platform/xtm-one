@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_rescope as rescope
 from app.services.ctem.cases import case_rescope_run
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, world
 
@@ -288,9 +288,9 @@ async def test_the_daily_pass_runs_whether_path_6_is_excluded_or_not(
     monkeypatch: pytest.MonkeyPatch, path_6_excluded: bool
 ) -> None:
     """Path 12 has its own switch: with path 6 off its blind_spot cases are still re-scoped (review of #4252)."""
-    from app.services import ctem_inventory_staleness as staleness
-    from app.services import ctem_signal_sources as sources
+    from app.services.ctem.cases import inventory_staleness as staleness
     from app.services.ctem.cases import sensor_pass
+    from app.services.ctem.signals import signal_sources as sources
 
     calls: list[str] = []
 

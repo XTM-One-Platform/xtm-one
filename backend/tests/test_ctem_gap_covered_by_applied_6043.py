@@ -19,9 +19,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_view as view_of
 from app.services import work_item_case_decision_fold as fold
 from app.services.ctem.cases import case_facts
+from app.services.ctem.reporting import cases_view as view_of
 
 _NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 

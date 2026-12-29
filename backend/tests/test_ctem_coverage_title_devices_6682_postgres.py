@@ -28,9 +28,6 @@ from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import (
-    ctem_inventory_staleness,
-)
 from app.services.ctem.assets import identifier_index
 from app.services.ctem.cases import (
     case_open,
@@ -40,8 +37,9 @@ from app.services.ctem.cases import (
     coverage_titles,
     sensor_pass,
 )
+from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
+from app.services.ctem.cases.patch_case_title import set_case_title
 from app.services.ctem.scoping import pending_events
-from app.services.ctem_patch_case_title import set_case_title
 from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_case_host_join_6596_postgres import _alone, _inventory  # noqa: F401 - _alone is a fixture

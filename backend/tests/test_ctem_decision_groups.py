@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from app.services import ctem_decision_groups as groups
 from app.services.ctem.cases import decision_group_cards
+from app.services.ctem.decisions import decision_groups as groups
 
 NOW = datetime(2026, 11, 26, 7, 0, tzinfo=UTC)
 

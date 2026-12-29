@@ -15,15 +15,12 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.defender import findings as defender_findings
-from app.services import (
-    ctem_added_sources,
-    ctem_code_findings,
-    ctem_scanner_findings,
-    exposure_finding_inventory,
-    exposure_findings,
-)
-from app.services import ctem_signal_sources as sources
+from app.services import exposure_finding_inventory, exposure_findings
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.sources import added_sources as ctem_added_sources
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.ctem.sources import scanner_findings
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 from app.services.inventory.connectors import microsoft
 
 ORG = uuid.uuid4()

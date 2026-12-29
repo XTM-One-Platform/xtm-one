@@ -23,7 +23,7 @@ import pytest
 from app.integrations.providers.github import dependabot_close_guard as close_guard
 from app.integrations.providers.github import dependabot_gone as gone
 from app.models.ctem_case import CtemCaseIssue
-from app.services import ctem_case_versions as case_versions
+from app.services.ctem.assets import case_versions
 from app.services.ctem.cases import case_publish, close_cancel, close_hold, member_close, open_gates
 from app.services.ctem.core.check_results import RESCAN_KIND
 from tests.test_ctem_case_loop import NOW, ORG, CloseSession, _case, _signal

@@ -16,11 +16,7 @@ import pytest
 from app.core.config import settings
 from app.integrations.providers.github import dependabot_close_guard as guard
 from app.integrations.providers.gitlab.code_findings import GITLAB
-from app.services import (
-    ctem_case_audit,
-    ctem_code_findings,
-    ctem_source_reopen,
-)
+from app.services.ctem.cases import case_audit as ctem_case_audit
 from app.services.ctem.cases import (
     code_finding_events,
     member_close,
@@ -29,7 +25,9 @@ from app.services.ctem.cases import (
     source_contradiction,
     source_events,
 )
+from app.services.ctem.cases import source_reopen as ctem_source_reopen
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.ctem.sources import packages
 
 ORG = uuid.uuid4()

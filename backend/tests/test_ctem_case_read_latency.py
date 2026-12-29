@@ -18,11 +18,11 @@ import pytest
 
 from app.integrations.providers.openaev import _common as openaev_common
 from app.integrations.providers.opencti import _common as opencti_common
-from app.services import ctem_cases_source as source
-from app.services import ctem_cases_view
-from app.services import ctem_cases_view as view_of
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases_source as source
 from app.services.ctem.cases import view_generation
+from app.services.ctem.reporting import cases_view as ctem_cases_view
+from app.services.ctem.reporting import cases_view as view_of
 
 NO_DB: Any = None
 NO_CLIENT: Any = None
@@ -70,7 +70,7 @@ def slow_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     async def no_signals(db: Any, user_id: str, **_kw: Any) -> set[str]:
         return set()
 
-    monkeypatch.setattr("app.services.ctem_cases_view.read_view", read_view)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_view", read_view)
     monkeypatch.setattr(view_of, "signal_members", no_signals)
     return calls
 

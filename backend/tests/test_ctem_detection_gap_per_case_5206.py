@@ -25,10 +25,10 @@ import pytest
 
 from app.agents import openaev_detection_desk as desk
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases_store as store
-from app.services import ctem_detection_gap_merge as merge
-from app.services import ctem_gate_order as order
 from app.services import detection_desk_gap_reconcile as rec
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases import detection_gap_merge as merge
+from app.services.ctem.decisions import gate_order as order
 from tests.test_ctem_case_tools import _case, env  # noqa: F401 (env: fixture)
 
 SIM_X, SIM_Y = "exercise-x", "exercise-y"

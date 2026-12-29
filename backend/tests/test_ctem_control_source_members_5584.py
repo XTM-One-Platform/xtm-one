@@ -24,11 +24,11 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.defender import control_members
-from app.services import ctem_case_side_findings as side
-from app.services import ctem_control_source_members as source
+from app.services.ctem.cases import case_side_findings as side
 from app.services.ctem.cases import control_members as ctem_control_members
 from app.services.ctem.cases import side_finding_record, source_control_reads
 from app.services.ctem.scoping import case_fix, control_signals
+from app.services.ctem.sources import control_source_members as source
 
 NOW = datetime(2026, 12, 15, 14, 0, tzinfo=UTC)
 SCID_KEY = "restore_control:control/scid-5091"

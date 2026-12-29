@@ -23,10 +23,10 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_control_measurement as measurement
-from app.services import ctem_evidence_health as health
 from app.services.ctem.cases import case_open, first_measurement, first_measurement_merge, member_close
 from app.services.ctem.scoping import control_signals, fix_resolution, pending_events
+from app.services.ctem.sources import evidence_health as health
+from app.services.ctem.validation import control_measurement as measurement
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
@@ -141,7 +141,7 @@ async def _database() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 @pytest.fixture
 def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
     """No owner lookup, no inventory read, no opening budget: the roll-up is under test."""
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
     from app.services.ctem.cases import opening_budget
     from app.services.ctem.scoping import opening_pause
 

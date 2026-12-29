@@ -20,8 +20,7 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
-from app.services import ctem_case_opening as case_opening
-from app.services.ctem.cases import case_open, sweep_pace
+from app.services.ctem.cases import case_open, case_opening, sweep_pace
 from app.services.ctem.scheduling import case_sweep
 from app.services.ctem.scoping import opening_pause, pending_events
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -43,7 +42,9 @@ async def _database() -> AsyncIterator[async_sessionmaker]:
 @pytest.fixture(autouse=True)
 def _quiet(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
     """No owner lookup, no inventory read, no live frame or event bus: the switch is under test."""
-    from app.services import ctem_case_owner, ctem_loop_stream, platform_events
+    from app.services import platform_events
+    from app.services.ctem.cases import case_owner as ctem_case_owner
+    from app.services.ctem.core import loop_stream as ctem_loop_stream
 
     async def no_owner(_db: Any, _signal: Any, _case: Any = None) -> ctem_case_owner.Route:
         return ctem_case_owner.Route()
@@ -63,7 +64,7 @@ def _quiet(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
     async def no_owners(_items: Any) -> None:
         return None
 
-    from app.services import ctem_case_routing
+    from app.services.ctem.cases import case_routing as ctem_case_routing
     from app.services.ctem.cases import view_generation
 
     async def forget(_vertical: str) -> None:
@@ -142,8 +143,8 @@ async def test_off_the_sweep_opens_no_case_and_keeps_its_other_passes():
 
 
 async def test_off_the_gate_confirmation_opens_no_case(monkeypatch: pytest.MonkeyPatch):
-    from app.services import ctem_scope_gate_store as gate_store
     from app.services.ctem.cases import signal_admission
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def confirm(_db: Any, row: CtemSignal, **_: Any) -> None:
         row.state = "confirmed"
@@ -166,7 +167,7 @@ async def test_off_the_gate_confirmation_opens_no_case(monkeypatch: pytest.Monke
 
 
 async def test_off_a_source_read_opens_no_case():
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import cases_store as store
 
     async with _database() as sessions:
         async with sessions() as session:

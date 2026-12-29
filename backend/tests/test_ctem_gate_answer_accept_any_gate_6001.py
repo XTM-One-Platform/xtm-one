@@ -23,10 +23,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import builtin_agents
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store
-from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as ctem_cases_store
 from app.services.ctem.cases import open_gates
+from app.services.ctem.decisions import gate_answer as answer
 from app.services.ctem.scoping import accept_answers
 from app.services.work_item import accepts_as_person, accepts_risk_option, accepts_risk_text
 

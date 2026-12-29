@@ -17,8 +17,8 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_device_case_fold_repair as repair
 from app.services.ctem.cases import case_fold, duplicate_merge
+from app.services.ctem.repairs import device_case_fold_repair as repair
 from app.services.ctem.scoping import pending_events
 
 NOW = datetime.now(UTC).replace(microsecond=0)

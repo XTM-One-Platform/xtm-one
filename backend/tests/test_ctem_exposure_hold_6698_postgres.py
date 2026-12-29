@@ -21,16 +21,16 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_exposure_hold as hold
-from app.services import ctem_exposure_read as read
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals
+from app.services.ctem.assets import primary_assets as pa
 from app.services.ctem.cases import exposure_settle, signal_admission, signal_record
 from app.services.ctem.scoping import exposure_codes, opening_pause
+from app.services.ctem.scoping import exposure_hold as hold
+from app.services.ctem.scoping import exposure_read as read
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.signals import listed_assets
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 

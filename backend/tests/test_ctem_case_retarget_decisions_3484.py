@@ -19,11 +19,11 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
-from app.services import ctem_decision_retarget as retarget
-from app.services import ctem_gate_order as order
 from app.services.ctem.cases import case_merge, case_open, decision_notes, decision_recheck
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.decisions import decision_retarget as retarget
+from app.services.ctem.decisions import gate_order as order
 from app.services.ctem.scoping import pending_events, stale_decisions
 from tests.test_ctem_case_upgrade_family_3197 import _db, _opening_on, _Session, _signal  # noqa: F401 (fixture)
 
