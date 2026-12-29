@@ -214,9 +214,9 @@ async def test_a_refused_member_is_not_counted(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_control_case_key_names_a_control_or_fix_case_only() -> None:
-    assert control_cases.control_case_key(_case(["restore_control:control/scid-5091", "restore_control:asset/mac-1"])) == (
-        "restore_control:control/scid-5091"
-    )
+    assert control_cases.control_case_key(
+        _case(["restore_control:control/scid-5091", "restore_control:asset/mac-1"])
+    ) == ("restore_control:control/scid-5091")
     assert control_cases.control_case_key(_case(["restore_control:fix/policy-1"])) == "restore_control:fix/policy-1"
     assert control_cases.control_case_key(_case(["restore_control:asset/mac-1"])) is None
     patch = _case(["restore_control:control/scid-5091"])

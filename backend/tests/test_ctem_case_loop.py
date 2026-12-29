@@ -1,7 +1,7 @@
 """CTEM cases opened from signals, updated on events, closed on proof (#857).
 
 Rules of ``services/ctem/cases/`` and the proof rule of
-``services/ctem_cases.check_transition``, with a fake session: every
+``services/ctem/cases/cases.check_transition``, with a fake session: every
 transition, a case opened from a signal with no CVE, a validation result that
 updates a case without a recompute, a resolve refused without proof, an SLA
 breach raised once.
@@ -395,10 +395,14 @@ def test_a_software_subject_on_a_vulnerability_path_is_an_upgrade():
 def test_a_dependency_flaw_with_a_fixed_version_is_an_upgrade_to_that_version():
     """CTEM-25: an Aikido dependency issue names the package and its fix; a second issue on it joins the case."""
     evidence = {"affected_package": "lodash", "fixed_version": "4.17.21"}
-    fix = fix_resolution.fix_of(_signal(trigger_path="code_flaw", subject_kind="code", subject_ref="lodash", evidence=evidence))
+    fix = fix_resolution.fix_of(
+        _signal(trigger_path="code_flaw", subject_kind="code", subject_ref="lodash", evidence=evidence)
+    )
     assert fix.kind == "upgrade" and fix.key == "upgrade:-/lodash@4.17.21"
     assert fix.title == "Upgrade lodash to 4.17.21" and fix.fixed_version == "4.17.21"
-    other = fix_resolution.fix_of(_signal(trigger_path="code_flaw", subject_kind="code", subject_ref="x", evidence=evidence))
+    other = fix_resolution.fix_of(
+        _signal(trigger_path="code_flaw", subject_kind="code", subject_ref="x", evidence=evidence)
+    )
     assert other.key == fix.key
     plain = fix_resolution.fix_of(_signal(trigger_path="code_flaw", subject_kind="code", subject_ref="XSS in login"))
     assert plain.kind == "patch" and plain.fixed_version is None
@@ -411,7 +415,9 @@ def test_a_dependency_flaw_with_a_fixed_version_is_an_upgrade_to_that_version():
 def test_a_dependabot_alert_is_an_upgrade_in_its_repository():
     """#1331: the same package and fix in two repositories are two cases, each named after its repository."""
     evidence = {"affected_package": "lodash", "fixed_version": "4.17.21", "repository": "Filigran/Portal"}
-    fix = fix_resolution.fix_of(_signal(trigger_path="code_flaw", subject_kind="code", subject_ref="lodash", evidence=evidence))
+    fix = fix_resolution.fix_of(
+        _signal(trigger_path="code_flaw", subject_kind="code", subject_ref="lodash", evidence=evidence)
+    )
     assert fix.kind == "upgrade" and fix.key == "upgrade:filigran/portal/lodash@4.17.21"
     assert fix.title == "Upgrade lodash to 4.17.21 in Filigran/Portal" and fix.fixed_version == "4.17.21"
     other = fix_resolution.fix_of(
@@ -472,7 +478,9 @@ async def test_closed_at_source_keeps_the_case_open_while_other_members_are():
     signal = _signal(case_id=case.id, trigger_path="code_flaw", state="case_opened")
     member = CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=True)
     db = CloseSession([signal], [member], [(uuid.uuid4(),)], case)
-    closed = await member_close.close_signal_members(db, organization_id=ORG, provider="aikido", external_id="42", now=NOW)
+    closed = await member_close.close_signal_members(
+        db, organization_id=ORG, provider="aikido", external_id="42", now=NOW
+    )
     assert closed == 1 and case.state == "new" and case.validations == []
     assert await member_close.close_signal_members(db, organization_id=ORG, provider="aikido", external_id="") == 0
 
@@ -480,7 +488,9 @@ async def test_closed_at_source_keeps_the_case_open_while_other_members_are():
 @pytest.mark.parametrize("path,kind", [("new_exposure", "asset"), ("new_vulnerability", "software")])
 def test_a_long_subject_keeps_the_key_and_title_within_their_columns(path, kind):
     long_ref = "https://cdn.example.com/" + "a" * 400
-    fix = fix_resolution.fix_of(_signal(trigger_path=path, subject_kind=kind, subject_ref=long_ref, subject_label=long_ref))
+    fix = fix_resolution.fix_of(
+        _signal(trigger_path=path, subject_kind=kind, subject_ref=long_ref, subject_label=long_ref)
+    )
     assert len(fix.key) <= case_events.COLUMN_MAX and len(fix.title) <= case_events.COLUMN_MAX
     other = fix_resolution.fix_of(
         _signal(trigger_path=path, subject_kind=kind, subject_ref=long_ref + "b", subject_label=long_ref)
@@ -740,9 +750,13 @@ async def test_a_validation_without_run_order_keeps_the_entry_shape() -> None:
 @pytest.mark.asyncio
 async def test_a_validation_reference_needs_provider_ref_and_a_known_result():
     with pytest.raises(rules.CaseRuleError):
-        await validation_record.record_validation(FakeSession(), _case(), provider="", kind="k", ref="r", result="passed", now=NOW)
+        await validation_record.record_validation(
+            FakeSession(), _case(), provider="", kind="k", ref="r", result="passed", now=NOW
+        )
     with pytest.raises(rules.CaseRuleError):
-        await validation_record.record_validation(FakeSession(), _case(), provider="p", kind="k", ref="r", result="green", now=NOW)
+        await validation_record.record_validation(
+            FakeSession(), _case(), provider="p", kind="k", ref="r", result="green", now=NOW
+        )
 
 
 # --- SLA ---------------------------------------------------------------------

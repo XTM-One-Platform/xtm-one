@@ -112,7 +112,9 @@ def _entry(case: CtemCase, members: list[tuple[Member, str]], **facts: Any) -> l
 
 def _members(**facts: Any) -> dict[str, Any]:
     return {
-        "members": [Member(decision_subject.subject_of("asset", DEVICE), frozenset({CVE}), Devices((DEVICE.lower(),)), {})],
+        "members": [
+            Member(decision_subject.subject_of("asset", DEVICE), frozenset({CVE}), Devices((DEVICE.lower(),)), {})
+        ],
         "subjects": {decision_subject.subject_of("asset", DEVICE)},
         "facts": {"kev": False, "pir": False, "cvss": 6.8, "epss": 0.02, **facts},
         "fixed_versions": {FIXED},
@@ -192,7 +194,9 @@ async def test_a_member_signal_with_no_new_fact_is_held_on_the_accepted_cve_case
     assert not any(k.startswith(case_keys.DEVICE_KEY_PREFIX) for k in case.keys)
     session = _Session()
     signal = _signal()
-    assert await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    assert (
+        await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    )
     assert opening["taken"] == 0  # no case opened, so no gate and no SLA
     assert signal.state == "watchlist" and signal.case_id is None
     decision = signal.decision or {}
@@ -252,7 +256,9 @@ async def test_a_member_signal_naming_a_fixed_version_no_member_recorded_is_held
     case = opening["cases"][0]
     session = _Session()
     signal = _signal(fixed="7.13")
-    assert await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    assert (
+        await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    )
     assert opening["taken"] == 0  # no twin case
     assert signal.state == "watchlist" and signal.case_id is None
     assert (signal.decision or {})["reason_code"] == accepted.ACCEPTED_SAME_DEVICES_CODE

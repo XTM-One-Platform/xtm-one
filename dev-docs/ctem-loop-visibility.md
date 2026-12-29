@@ -142,7 +142,7 @@ loop, and why".
   a stage lights within the stream latency, without a reload.
 - **Data**: `GET /api/v1/ctem-signals/{id}` (signal, decision, case id) and
   `GET /api/v1/ctem-cases/{id}` (the case read per viewer, history). The
-  signal read also carries `case_progress` (#4447, `ctem_signals.case_progress`):
+  signal read also carries `case_progress` (#4447, `signals.case_progress`):
   the stage the signal's case waits at (`new` Prioritize, `analyzing` Validate,
   `waiting_decision` Decide, `remediating` Mobilize, `validating` Re-test, a
   closed status Close and feed back), `current`, `passed` or `stopped` (accepted

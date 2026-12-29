@@ -381,7 +381,9 @@ def test_os_rows_join_the_affected_assets_by_name() -> None:
         [{"asset_id": "a1", "name": "lapt-0002", "os_version": "10.0.26200.9911", "source": "intune"}],
         product_label="Microsoft Windows",
     )
-    by_asset = inventory_rows.versions_on_assets(rows, product_label="Microsoft Windows", fixed_version="10.0.26200.9974")
+    by_asset = inventory_rows.versions_on_assets(
+        rows, product_label="Microsoft Windows", fixed_version="10.0.26200.9974"
+    )
     assert by_asset["lapt-0002"] == {
         "asset_id": "a1",
         "platform": "Windows",

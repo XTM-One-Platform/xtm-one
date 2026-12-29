@@ -222,7 +222,9 @@ async def test_a_grouped_member_shows_the_new_count_on_its_group_card() -> None:
         session.add(member)
         await session.flush()
         line = {"item_id": str(member.id), "case_id": str(case.id), "title": member.title, "recommended": "A"}
-        decision_group_cards.write_group(group, decision_group_cards.FIRST_MEASURE, "user-x", [line], NOW, option_keys=["A", "B"])
+        decision_group_cards.write_group(
+            group, decision_group_cards.FIRST_MEASURE, "user-x", [line], NOW, option_keys=["A", "B"]
+        )
         await session.flush()
         assert OLD in group.ask["context"]
 

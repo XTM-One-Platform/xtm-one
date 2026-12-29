@@ -85,7 +85,7 @@ source products are the only judge):
   issue they cannot see is a bare `{"restricted": true}` row; priority,
   scores, assets and primary assets are computed on the visible issues; a
   history line about a hidden issue says "Restricted".
-- Recompute merges (`ctem_cases.plan_recompute`): it adds and reopens what the
+- Recompute merges (`cases.plan_recompute`): it adds and reopens what the
   caller sees open and closes a member only when the caller's read confirms
   it closed by id; a narrower view never closes or shrinks a case.
 - API and the four agent tools go through the same view; an owner must see

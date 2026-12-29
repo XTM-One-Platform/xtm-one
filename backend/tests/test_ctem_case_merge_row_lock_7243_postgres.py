@@ -446,7 +446,9 @@ async def test_a_pass_holding_its_open_cases_adds_a_key_to_what_the_case_holds_n
             await session.commit()
         async with sessions() as session:
             with open_cases.open_cases_per_pass():
-                held = next(c for c in await open_cases.read_open_cases(session, world.org, "cyber") if c.id == world.base)
+                held = next(
+                    c for c in await open_cases.read_open_cases(session, world.org, "cyber") if c.id == world.base
+                )
 
                 async def covering(*_a: object, **_kw: object) -> CtemCase:
                     return held

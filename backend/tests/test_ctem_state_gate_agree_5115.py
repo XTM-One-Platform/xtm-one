@@ -95,7 +95,9 @@ def test_an_applied_change_under_an_open_gate_is_recorded_and_the_case_stays_wai
 def test_without_an_open_gate_a_plan_still_moves_the_case_to_remediating(state: str) -> None:
     case = _case(state)
     db = _Recorder()
-    change_record.record_treatment_plan(cast(Any, db), case, {"id": PLAN_ID, "name": "Patch"}, None, now=T0, gated=False)
+    change_record.record_treatment_plan(
+        cast(Any, db), case, {"id": PLAN_ID, "name": "Patch"}, None, now=T0, gated=False
+    )
     assert case.state == "remediating"
     assert [(e.from_value, e.to_value, e.reason) for e in db.states()] == [
         (state, "remediating", "remediation decided")

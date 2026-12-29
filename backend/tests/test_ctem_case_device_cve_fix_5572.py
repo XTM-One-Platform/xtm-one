@@ -89,7 +89,9 @@ def _fix_key() -> str:
 
 
 def test_a_single_cve_device_signal_naming_a_fix_keys_on_the_cve_and_carries_the_fix() -> None:
-    fix = fix_resolution.fix_of(_signal("laptop-a", evidence={"cves": [CVE_A], "software": [PRODUCT], "recommended_update": FIX}))
+    fix = fix_resolution.fix_of(
+        _signal("laptop-a", evidence={"cves": [CVE_A], "software": [PRODUCT], "recommended_update": FIX})
+    )
     assert fix.key == f"patch:vulnerability/{CVE_A.lower()}"
     assert fix.title == f"Patch {CVE_A}"
     assert fix.aliases == (_fix_key(),)
@@ -154,7 +156,9 @@ async def test_a_two_cve_device_signal_joins_the_cve_case_holding_its_fix(monkey
         return [first]
 
     monkeypatch.setattr(ctem_open_cases, "read_open_cases", open_cases)
-    assert await ctem_open_cases.open_case_for_key(cast("AsyncSession", _Cases([first])), ORG, "cyber", both.key) is first
+    assert (
+        await ctem_open_cases.open_case_for_key(cast("AsyncSession", _Cases([first])), ORG, "cyber", both.key) is first
+    )
 
 
 @pytest.mark.asyncio

@@ -23,7 +23,6 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import build_tools, simulations
-from app.services.ctem.repairs import openaev_copy_repair as ctem_openaev_copy_repair
 from app.services.ctem.validation import copy_simulation as ctem_copy_simulation
 from app.services.ctem.validation import validation_scenario as ctem_validation_scenario
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -229,39 +228,6 @@ async def test_launching_cases_keeps_the_cases_that_still_validate(monkeypatch: 
 
 
 # --------------------------------------------------------------------------- the boot repair
-
-
-class _Case:
-    def __init__(self, validations: list[dict[str, Any]]) -> None:
-        self.id = uuid.UUID("12345678-0000-0000-0000-000000000000")
-        self.validations = validations
-
-
-async def test_the_boot_repair_links_a_sample_copy_once_and_keeps_its_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ctem_openaev_copy_repair, "flag_modified", lambda *_: None)
-
-    async def read(path: str) -> Any:
-        if path == "/api/exercises/sim-copy":
-            return {"exercise_scenario": {"scenario_id": "copy-1"}}
-        if path == "/api/exercises/sim-own":
-            return {"exercise_scenario": {"scenario_id": "s1"}}
-        return {"scenario_id": path.rsplit("/", 1)[-1], "scenario_name": "Coverage - sample ab12cd34 2026-12-10"}
-
-    async def write(path: str, body: dict[str, Any]) -> str | None:
-        raise AssertionError("a sample copy is linked, never renamed")
-
-    case = _Case([{"provider": "openaev", "ref": "sim-own"}, {"provider": "openaev", "ref": "sim-copy"}])
-    first = await ctem_openaev_copy_repair.repair_case(case, read, write, case_scenario_id="s1")  # type: ignore[arg-type]
-    assert first == (1, 0)
-    assert "copy_scenario_id" not in case.validations[0]
-    assert case.validations[1]["copy_scenario_id"] == "copy-1"
-    again = await ctem_openaev_copy_repair.repair_case(case, read, write, case_scenario_id="s1")  # type: ignore[arg-type]
-    assert again == (0, 0)
-
-
-def test_the_repair_version_is_bumped_so_the_next_boot_runs_it() -> None:
-    assert ctem_openaev_copy_repair.UPGRADE_REPAIR_VERSION == "4934"
-    assert ctem_openaev_copy_repair.UPGRADE_MARKER_KEY.endswith(":4934")
 
 
 # --------------------------------------------------------------------------- the case page

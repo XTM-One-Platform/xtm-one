@@ -256,7 +256,9 @@ def test_a_member_is_the_same_only_on_the_same_devices() -> None:
 
     assert advisory_members.unmatched_devices(signal("A")) == advisory_members.unmatched_devices(signal("a")) == {"a"}
     # The inventory matched them: the identity compares the assets, whatever each source writes.
-    assert advisory_members.unmatched_devices(signal("lap-b", reconcile={"assets": ["LAP-B.corp.example"]})) == frozenset()
+    assert (
+        advisory_members.unmatched_devices(signal("lap-b", reconcile={"assets": ["LAP-B.corp.example"]})) == frozenset()
+    )
     assert advisory_members.unmatched_devices(signal("x", reconcile={"assets": [], "unmatched_assets": ["x"]})) == {"x"}
     # A device id settles the device (#6688): the name it goes by never sets two of its signals apart.
     known = [signal("id-1", name, reconcile={"unmatched_assets": [name]}) for name in ("lap-b", "lap-b-old")]

@@ -196,7 +196,9 @@ def test_a_stored_map_with_two_names_reads_as_one_product() -> None:
     assert product_fixes.product_fixes(case.fixed_versions) == {"mac_os": TWO_LINES}
     assert product_fixes.product_fixes({"Windows 11": "10.0.1", "": "1"}) == {"Windows 11": ["10.0.1"]}
     # The higher fix of a line wins, a recorded fix is never lowered.
-    assert case_fixes.merged_product_fixes({"macOS": ["26.7.3", "27.2.1"]}, {"mac_os": "26.7.1"}) == {"macOS": TWO_LINES}
+    assert case_fixes.merged_product_fixes({"macOS": ["26.7.3", "27.2.1"]}, {"mac_os": "26.7.1"}) == {
+        "macOS": TWO_LINES
+    }
 
 
 def test_macos_beside_another_product_keeps_its_lines_apart() -> None:

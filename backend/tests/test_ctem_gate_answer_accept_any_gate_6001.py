@@ -339,36 +339,6 @@ async def test_a_persons_answer_edits_the_reason_of_an_accepted_case_with_one_hi
 # 5. The boot repair and the loop's prompt ----------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_the_repair_applies_a_mobilize_accept_left_open_once(writes: list[dict[str, Any]]) -> None:
-    case = _case("analyzing")
-    answered_at = NOW - timedelta(days=2)
-    events = [_gate(case, "waited", NOW - timedelta(days=3)), _gate(case, "answered", answered_at)]
-    payload = {"answer": {"text": WORDS, "answered_at": answered_at.isoformat(), "answered_by": PERSON}}
-    assert await answer._apply_missed_accept(cast(AsyncSession, _Session([], [payload])), case, events, now=NOW)
-    assert case.state == "accepted_risk" and case.accepted_reason == WORDS
-    assert writes[0]["actor"] == PERSON and writes[0]["actor_kind"] == "user"
-    # Idempotent: the case is closed now, a second pass writes nothing.
-    assert not await answer._apply_missed_accept(cast(AsyncSession, _Session([], [payload])), case, events, now=NOW)
-    assert len(writes) == 1
-
-
-@pytest.mark.asyncio
-async def test_the_repair_leaves_a_mobilize_approve_alone(writes: list[dict[str, Any]]) -> None:
-    case = _case("analyzing")
-    answered_at = NOW - timedelta(days=2)
-    events = [_gate(case, "answered", answered_at, option="approve")]
-    payload = {"answer": {"option": "approve", "label": "Approve", "answered_at": answered_at.isoformat()}}
-    assert not await answer._apply_missed_accept(cast(AsyncSession, _Session([], [payload])), case, events, now=NOW)
-    assert not writes and case.state == "analyzing"
-
-
-def test_the_repair_version_is_bumped_for_6001() -> None:
-    # #6279 bumped it again; the 6001 pass runs on every later version too.
-    assert int(answer.UPGRADE_REPAIR_VERSION) >= 6001
-    assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")
-
-
 def test_the_gate_answered_run_files_no_second_accept_card() -> None:
     prompt = builtin_agents._gate_answered_assignment({}, fleet_key="ctem-f2")["prompt"]
     assert "never file a card asking whether Accepted risk was set" in prompt

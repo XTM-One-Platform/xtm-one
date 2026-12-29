@@ -17,7 +17,6 @@ from app.services.ctem.assets import object_references as references
 from app.services.ctem.assets.listed_names import listed_assets
 from app.services.ctem.assets.primary_assets import decision_unmatched_assets, decision_unmatched_assets_more
 from app.services.ctem.cases import case_asset_table as table
-from app.services.ctem.cases import view_generation
 from app.services.ctem.reporting import cases_view as view
 from app.services.ctem.risks import accepted_risks as ledger
 from app.services.ctem.risks.decision_subject import member_of
@@ -244,7 +243,11 @@ async def test_an_accepted_risk_holds_its_own_asset_never_another_with_the_same_
 def test_two_assets_that_share_a_hostname_stay_two_cases_and_a_new_sighting_joins_its_own() -> None:
     first = _signal(asset_hostname=HOST)
     second = _signal(asset_hostname=HOST, resource_id="11111111-1e76-4bf2-82d5-7ccef29a4709")
-    assert fix_resolution.fix_of(first).key == f"close_exposure:asset/{REF}" == fix_resolution.fix_of(_signal(asset_hostname=HOST)).key
+    assert (
+        fix_resolution.fix_of(first).key
+        == f"close_exposure:asset/{REF}"
+        == fix_resolution.fix_of(_signal(asset_hostname=HOST)).key
+    )
     assert fix_resolution.fix_of(second).key != fix_resolution.fix_of(first).key
     assert _listed(first) == _listed(second) == (HOST,)
 
@@ -279,7 +282,10 @@ def _openaev(calls: list[str]) -> Any:
 @pytest.mark.asyncio
 async def test_the_covering_scan_is_found_by_the_asset_id() -> None:
     case: Any = SimpleNamespace(
-        id=uuid.uuid4(), keys=[fix_resolution.fix_of(_signal(asset_hostname=HOST)).key], validations=[], validation_plan=False
+        id=uuid.uuid4(),
+        keys=[fix_resolution.fix_of(_signal(asset_hostname=HOST)).key],
+        validations=[],
+        validation_plan=False,
     )
     added: list[Any] = []
 
@@ -306,47 +312,6 @@ def test_only_an_asset_reference_is_read_by_its_id() -> None:
 
 
 # --- The cached views --------------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_the_cached_views_are_retired_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.core import database, redis
-    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
-    from app.services.ctem.reporting import object_reference_views as upgrade
-
-    kept: dict[str, str] = {}
-    forgotten: list[str] = []
-
-    class _Redis:
-        async def exists(self, key: str) -> bool:
-            return key in kept
-
-        async def set(self, key: str, value: str) -> None:
-            kept[key] = value
-
-    class _Db:
-        async def __aenter__(self) -> _Db:
-            return self
-
-        async def __aexit__(self, *_exc: Any) -> None:
-            return None
-
-        async def execute(self, _statement: Any) -> Any:
-            return SimpleNamespace(scalars=lambda: ["cyber", "fraud"])
-
-    async def client() -> Any:
-        return _Redis()
-
-    async def forget(vertical: str) -> None:
-        forgotten.append(vertical)
-
-    monkeypatch.setattr(redis, "redis_client", client)
-    monkeypatch.setattr(database, "async_session", _Db)
-    monkeypatch.setattr(view_generation, "forget_all_views", forget)
-    assert await upgrade.run_upgrade_repair() == 2
-    assert await upgrade.run_upgrade_repair() == 0
-    assert forgotten == ["cyber", "fraud"]
-    assert "ctem-object-reference-views" in [name for name, _ in ctem_upgrade_repairs._repairs()]
 
 
 def test_the_fold_by_inventory_identity_keeps_one_name() -> None:

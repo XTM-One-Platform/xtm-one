@@ -234,7 +234,9 @@ async def test_a_card_refiled_after_the_refile_request_is_never_flagged_again(mo
 def test_newest_refile_request_ignores_other_loop_requests() -> None:
     from app.services.ctem.cases import agent_decisions
 
-    assert agent_decisions.newest_refile_request([SimpleNamespace(kind="loop_requested", at=NOW, reason="retry")]) is None
+    assert (
+        agent_decisions.newest_refile_request([SimpleNamespace(kind="loop_requested", at=NOW, reason="retry")]) is None
+    )
     assert agent_decisions.newest_refile_request([]) is None
 
 

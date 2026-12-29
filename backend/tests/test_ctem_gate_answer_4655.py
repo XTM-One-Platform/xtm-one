@@ -144,7 +144,9 @@ async def test_a_newer_decision_parks_the_case_on_that_gate_again(no_open_keys: 
     db = FakeSession(case, events)
     await answer.apply_answer(db, _item("ctem:validation:", case), option="run_check", by=PERSON, now=NOW)
     assert case.state == "validating"
-    threat_package.record_gate(db, case, key="ctem.mobilize", outcome="waited", by=PERSON, now=NOW + timedelta(minutes=5))
+    threat_package.record_gate(
+        db, case, key="ctem.mobilize", outcome="waited", by=PERSON, now=NOW + timedelta(minutes=5)
+    )
     assert case.state == "waiting_decision"
     assert audit.open_wait(_served(db.events))["gate"] == "ctem.mobilize"  # type: ignore[index]
 

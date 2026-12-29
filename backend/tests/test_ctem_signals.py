@@ -586,7 +586,10 @@ async def test_a_fixed_or_dismissed_dependabot_alert_closes_its_members(monkeypa
             is False
         )
     assert closed == [("github", "991:12"), ("github", "991:12")]
-    assert await source_events.note_event("github", "dependabot_alert.fixed", _dependabot("fixed"), verified=False) is False
+    assert (
+        await source_events.note_event("github", "dependabot_alert.fixed", _dependabot("fixed"), verified=False)
+        is False
+    )
     assert len(closed) == 2
 
 

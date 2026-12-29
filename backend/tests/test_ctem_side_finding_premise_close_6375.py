@@ -137,7 +137,9 @@ async def test_a_premise_refusal_is_a_verdict_the_close_never_retries(
     case, db = _case(), _session()
     (finding,) = side.parse([GAP])
     written: list[dict[str, Any]] = []
-    event, why = await side_finding_record.record(db, case, finding, actor="agent-1", now=NOW, recorded_via="tool", report=written)
+    event, why = await side_finding_record.record(
+        db, case, finding, actor="agent-1", now=NOW, recorded_via="tool", report=written
+    )
     assert why and "#4803" in why
     assert event.to_value == side.REFUSED_PREMISE and REFUSAL in (event.evidence or "")
     assert written == [
@@ -221,7 +223,9 @@ async def test_a_finding_unrecorded_for_another_reason_is_still_retried_and_answ
     paused = _Intake(refuse=False, error=signals.SignalIntakePausedError("signal intake is paused", kept=False))
     monkeypatch.setattr(signal_record, "record_signal", paused)
     case, db = _case(), _session()
-    event, why = await side_finding_record.record(db, case, side.parse([GAP])[0], actor="agent-1", now=NOW, recorded_via="tool")
+    event, why = await side_finding_record.record(
+        db, case, side.parse([GAP])[0], actor="agent-1", now=NOW, recorded_via="tool"
+    )
     assert why and event.to_value == side.UNRECORDED
     assert len(side.unrecorded(await side.history_of(db, case.id))) == 1
     reopened = _Intake(refuse=False)

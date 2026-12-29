@@ -354,7 +354,7 @@ Assignments (on the orchestrator):
 |---|---|---|
 | New relevant threat | `integration_event` OpenCTI create on Intrusion-Set, Campaign, Report (S2), listen-only (#1580) | Provisions the OpenCTI trigger; the webhook route records the `relevant_threat` signal, no run |
 | Threat activity flagged in a PIR | `integration_event` OpenCTI PIR playbook, listen-only (#1580) | Provisions the PIR playbook; the delivery records the `relevant_threat` signal, no run |
-| Threat signal recorded | `platform_event` `ctem_signal.recorded` and `ctem_signal.triaged`, filter `trigger_path` `relevant_threat`, `source_provider` `opencti`, `pir_floor_met` true (#1678: the listener stamps it when a PIR score at delivery reaches the policy's `pir_min_score_threat`; below it the signal waits for the weekly sweep), verdict `to_validate` or none; `max_concurrent_runs` 5, ordered by `signal_id`; takes the switch of New relevant threat on upgrade | Triage of a signal the case loop does not own yet; a confirmed signal opens its case through the case loop |
+| Threat signal recorded | `platform_event` `accepted_presence.recorded` and `ctem_signal.triaged`, filter `trigger_path` `relevant_threat`, `source_provider` `opencti`, `pir_floor_met` true (#1678: the listener stamps it when a PIR score at delivery reaches the policy's `pir_min_score_threat`; below it the signal waits for the weekly sweep), verdict `to_validate` or none; `max_concurrent_runs` 5, ordered by `signal_id`; takes the switch of New relevant threat on upgrade | Triage of a signal the case loop does not own yet; a confirmed signal opens its case through the case loop |
 | Weekly threat sweep | `schedule` `30 6 * * 1` (#1832) | Catches what events missed: records a signal per relevant entity created or updated in 7 days |
 | Re-test due | `work_item` prefix `ctem:f1:retest:` | Re-runs the validated scenario after a fix |
 
@@ -2321,7 +2321,7 @@ rows reviewed (#6413): both signals carry `rows_total`, `rows_reviewed` and `row
 rows left unreviewed after a re-query make the verdict `verdict_scope: partial` and keep the
 rule's hits item open. `record_ctem_signal` (tool or API) refuses a triage that is not partial
 while it or the rule's hits signal names rows not reviewed
-(`ctem_signals.triage_coverage_refusal`, `SignalCoverageRefusedError`, the counts in the
+(`signals.triage_coverage_refusal`, `SignalCoverageRefusedError`, the counts in the
 message). A signal that names a known host raises the threat's case and lists the host on it,
 whatever its verdict says (#7180), so the desk triages a rule's rows before it records them when
 the gate runs without approval: hosts of benign rows go in the words of the verdict, never under

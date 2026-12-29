@@ -74,7 +74,11 @@ class Held:
             )
             session.add(
                 CtemCaseEvent(
-                    case_id=self.case_id, actor="a", kind=case_relevance.RELEVANCE_KIND, at=at, evidence=json.dumps(relevance)
+                    case_id=self.case_id,
+                    actor="a",
+                    kind=case_relevance.RELEVANCE_KIND,
+                    at=at,
+                    evidence=json.dumps(relevance),
                 )
             )
             await session.commit()

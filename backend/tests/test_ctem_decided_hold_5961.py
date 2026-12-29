@@ -201,7 +201,9 @@ async def test_an_active_member_signal_with_the_same_facts_opens_no_case(opening
     assert not sighting.is_passive(_signal())
     session = _Session()
     signal = _signal()
-    assert await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    assert (
+        await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    )
     assert opening["taken"] == 0  # no case, so no gate and no SLA
     assert signal.state == "watchlist"
     assert signal.case_id is None
@@ -316,7 +318,10 @@ async def test_the_members_read_names_subjects_facts_and_fixed_versions() -> Non
     db = cast("AsyncSession", _Rows(rows=rows))
     members = await decided.decided_members(db, case)
     assert [m.devices.names for m in members["members"]] == [(DEVICE.lower(),), (OTHER_DEVICE,)]
-    assert members["subjects"] == {decision_subject.subject_of("asset", DEVICE), decision_subject.subject_of("asset", OTHER_DEVICE)}
+    assert members["subjects"] == {
+        decision_subject.subject_of("asset", DEVICE),
+        decision_subject.subject_of("asset", OTHER_DEVICE),
+    }
     assert members["fixed_versions"] == {"3.12.1"}
     assert members["facts"]["kev"] is True
     assert members["facts"]["cvss"] == 7.1

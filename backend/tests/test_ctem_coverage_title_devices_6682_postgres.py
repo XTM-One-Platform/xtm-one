@@ -351,9 +351,7 @@ async def test_a_title_someone_set_is_kept_by_a_join_and_by_the_pass() -> None:
             joining.state = "confirmed"
             session.add(joining)
             await session.flush()
-            joined = await case_open.open_from_signal(
-                session, joining, events=pending_events.PendingEvents(), now=NOW
-            )
+            joined = await case_open.open_from_signal(session, joining, events=pending_events.PendingEvents(), now=NOW)
             assert joined is not None and joined.id == world.case
             await session.commit()
         await world.daily_pass()

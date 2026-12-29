@@ -211,83 +211,6 @@ async def _run(db: ScratchDatabase, step: Any) -> None:
         await conn.run_sync(call)
 
 
-_INDEXES = (
-    "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'ctem_signals'"
-    " AND (indexdef LIKE '%named_cves%' OR indexname = 'ix_ctem_signals_org_reason') ORDER BY indexname"
-)
-
-
-async def test_the_revision_adds_the_keys_then_the_fill_reaches_every_row() -> None:
-    revision = _revision()
-    async with _database(trigger=False) as db:
-        async with db.sessions() as session:
-            org = await _organization(session)
-            session.add_all(
-                _signal(org, ref, decision={"reason_code": "asset_not_seen"}, **fields) for ref, fields in NAMED.items()
-            )
-            await session.commit()
-            declared = [tuple(r) for r in (await session.execute(text(_INDEXES))).all()]
-        assert len(declared) == 3
-
-        await _run(db, revision.downgrade)
-        async with db.engine.connect() as conn:
-            assert (await conn.execute(text(_INDEXES))).all() == []
-        for _ in range(2):  # A second run changes nothing.
-            await _run(db, revision.upgrade)
-        async with db.sessions() as session:
-            # The migration builds the indexes the model declares, and writes no row.
-            assert [tuple(r) for r in (await session.execute(text(_INDEXES))).all()] == declared
-            unfilled = text("SELECT count(*) FROM ctem_signals WHERE named_cves IS NULL")
-            assert (await session.execute(unfilled)).scalar() == len(NAMED)
-            # Half way through the fill: a signal written since is found with those not filled yet.
-            session.add(_signal(org, "new", evidence={"cve": CVE}, decision={"reason_code": "asset_not_seen"}))
-            await session.commit()
-            assert await _listed(session, org, cve=CVE) == {*NAMED, "new"}
-            assert await _listed(session, org, reason_code="asset_not_seen") == {*NAMED, "new"}
-            assert await _by_reason(session, org) == {"asset_not_seen": len(NAMED) + 1}
-
-            assert await keys.fill(session, batch=4) == len(NAMED)
-            assert (await session.execute(unfilled)).scalar() == 0
-            assert await _listed(session, org, cve=CVE) == {*NAMED, "new"}
-            assert await _listed(session, org, reason_code="asset_not_seen") == {*NAMED, "new"}
-            # The fill is no sighting and no decision: the clocks the rechecks select on do not move.
-            assert set((await session.execute(select(CtemSignal.updated_at))).scalars()) == {T0}
-        assert await keys.run_upgrade_repair() == 0
-
-        await _run(db, revision.downgrade)
-        async with db.engine.connect() as conn:
-            assert (await conn.execute(text(_INDEXES))).all() == []
-            assert not await conn.run_sync(keys.trigger_present)
-
-
-async def test_the_source_keys_reach_a_table_whose_other_keys_are_filled() -> None:
-    revision = _revision("s6303sigsrc01_ctem_signal_source_keys")
-    column = text(
-        "SELECT count(*) FROM information_schema.columns WHERE table_name = 'ctem_signals'"
-        " AND column_name = 'source_keys' AND table_schema = ANY(current_schemas(false))"
-    )
-    async with _database(trigger=False) as db:
-        async with db.sessions() as session:
-            org = await _organization(session)
-            session.add_all(_signal(org, ref, evidence=evidence) for ref, evidence in SOURCES.items())
-            await session.commit()
-            # As #6880 left them: filled, by a trigger that knew nothing of the sources.
-            await session.execute(text("UPDATE ctem_signals SET named_cves = '{}'"))
-            await session.commit()
-        await _run(db, revision.downgrade)
-        async with db.engine.connect() as conn:
-            assert (await conn.execute(column)).scalar() == 0
-            assert not await conn.run_sync(keys.trigger_present)
-        for _ in range(2):  # A second run changes nothing.
-            await _run(db, revision.upgrade)
-        async with db.sessions() as session:
-            assert await _by_source(session, org) == BY_SOURCE
-            assert await keys.fill(session, batch=2) == len(SOURCES)
-            assert await keys.fill(session) == 0
-            assert await _by_source(session, org) == BY_SOURCE
-            assert set((await session.execute(select(CtemSignal.updated_at))).scalars()) == {T0}
-
-
 async def test_an_older_revision_installs_the_trigger_before_the_newer_column_exists() -> None:
     """An install older than #6880 runs both revisions: a signal written between the two is not refused."""
     async with _database(trigger=False) as db:
@@ -299,15 +222,6 @@ async def test_an_older_revision_installs_the_trigger_before_the_newer_column_ex
             session.add(_signal(org, "between", evidence={"cve": CVE}))
             await session.commit()
             assert await _listed(session, org, cve=CVE) == {"between"}
-
-
-async def test_without_the_trigger_the_fill_writes_nothing() -> None:
-    async with _database(trigger=False) as db, db.sessions() as session:
-        org = await _organization(session)
-        session.add(_signal(org, "one", evidence={"cve": CVE}))
-        await session.commit()
-        assert await keys.fill(session) == 0
-        assert await _listed(session, org, cve=CVE) == {"one"}
 
 
 async def test_a_fresh_install_gets_the_trigger_at_startup(monkeypatch: pytest.MonkeyPatch) -> None:

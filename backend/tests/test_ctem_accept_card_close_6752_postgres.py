@@ -197,14 +197,6 @@ async def test_a_close_on_the_accept_card_closes_and_never_accepts(
             gates = [(e.to_value, e.evidence) for e in events if e.kind == "gate" and e.to_value != "waited"]
             assert gates == [("answered", close["key"])], "the wait is paired with what the person chose"
 
-            # A restart: the boot repair reads the same answer and accepts nothing.
-            async with db.sessions() as session:
-                counts = await ctem_gate_answer.repair(session)
-                await session.commit()
-            assert counts["missed_accepts_applied"] == 0
-            case, _ = await _read(db.sessions, ids)
-            assert case.state != "accepted_risk" and case.accepted_until is None
-
             said = await _close(ids, decision_item_id=str(ids.item))
             assert '"updated"' in said, said
             case, events = await _read(db.sessions, ids)
@@ -250,9 +242,6 @@ async def test_an_option_that_is_not_the_accept_is_left_to_the_run(
             async with db.sessions() as session:
                 item = await session.get(WorkItem, ids.item)
                 assert item is not None and item.status == "open", "the Gate answered run takes the answer"
-                counts = await ctem_gate_answer.repair(session)
-                await session.commit()
-            assert counts["missed_accepts_applied"] == 0
             case, events = await _read(db.sessions, ids)
             assert case.state != "accepted_risk" and case.accepted_until is None and case.accepted_reason is None
             gates = [(e.to_value, e.evidence) for e in events if e.kind == "gate" and e.to_value != "waited"]

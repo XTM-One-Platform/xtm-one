@@ -91,7 +91,10 @@ def _gate(case: CtemCase, outcome: str, minutes: int, *, by: str = "", option: s
 def _filed_for_a(case: CtemCase) -> list[CtemCaseEvent]:
     """Draft A recorded, its review filed and waiting (the level at filing gates it)."""
     a = _draft(GROUPING_A, DRAFT_A)
-    return [_package_event(case, a, 0), _gate(case, "waited", 1, by="full_gates", package=threat_package.package_ref(a))]
+    return [
+        _package_event(case, a, 0),
+        _gate(case, "waited", 1, by="full_gates", package=threat_package.package_ref(a)),
+    ]
 
 
 def test_the_waited_gate_records_the_package_it_was_filed_for() -> None:
@@ -104,7 +107,9 @@ def test_the_waited_gate_records_the_package_it_was_filed_for() -> None:
     )
     # Any other gate keeps no package.
     db = _Db()
-    threat_package.record_gate(cast(Any, db), case, key="ctem.remediation.decision", outcome="waited", package="package:x")
+    threat_package.record_gate(
+        cast(Any, db), case, key="ctem.remediation.decision", outcome="waited", package="package:x"
+    )
     assert next(r for r in db.added if r.kind == "gate").issue is None
 
 
@@ -173,7 +178,9 @@ def test_level_lowered_between_filing_and_answer() -> None:
     answer = {"key": REVIEW, "outcome": "answered", "by": "Alice", "option": "approve"}
     assert threat_package.review_package_refusal(events, answer, b)
     assert threat_package.review_package_refusal(events, passed, b) is None
-    gate = _gate(case, "passed_automatically", 6, by="level medium", package=threat_package.gate_package_ref(events, passed, b))
+    gate = _gate(
+        case, "passed_automatically", 6, by="level medium", package=threat_package.gate_package_ref(events, passed, b)
+    )
     shown = [*events, gate]
     assert review_gate.review_outcome(shown) == review_gate.REVIEW_APPROVED
     assert view_of.approved_package(shown) == f"package:{GROUPING_B}@{DRAFT_B}"
@@ -222,7 +229,10 @@ def test_gates_filed_before_the_binding_keep_the_former_rule() -> None:
     passed = {"key": REVIEW, "outcome": "passed_automatically", "by": "level medium"}
     assert threat_package.review_package_refusal(old, passed, a) is None
     # Another gate is never read for a package.
-    assert threat_package.review_package_refusal(old, {"key": "ctem.remediation.decision", "outcome": "answered"}, None) is None
+    assert (
+        threat_package.review_package_refusal(old, {"key": "ctem.remediation.decision", "outcome": "answered"}, None)
+        is None
+    )
 
 
 def test_the_history_never_names_the_package_reference_as_a_member() -> None:

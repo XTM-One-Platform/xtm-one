@@ -68,7 +68,10 @@ async def test_a_family_join_flags_the_open_decision_filed_for_the_old_version(
 ) -> None:
     session = _Session()
     case = await case_open.open_from_signal(
-        _db(session), _signal(old, repository=repository, package=package), events=pending_events.PendingEvents(), now=NOW
+        _db(session),
+        _signal(old, repository=repository, package=package),
+        events=pending_events.PendingEvents(),
+        now=NOW,
     )
     assert case is not None
     item = _decision(case.id, filed_for=old)
@@ -108,7 +111,10 @@ async def test_no_note_when_the_target_does_not_move(
 ) -> None:
     session = _Session()
     case = await case_open.open_from_signal(
-        _db(session), _signal(new, repository=repository, package=package), events=pending_events.PendingEvents(), now=NOW
+        _db(session),
+        _signal(new, repository=repository, package=package),
+        events=pending_events.PendingEvents(),
+        now=NOW,
     )
     assert case is not None
     item = _decision(case.id, filed_for=new)
@@ -146,7 +152,10 @@ async def test_a_decision_filed_for_the_new_version_and_a_second_pass_are_left_a
     assert flagged == [stale] and again == []
     assert stale.description.count("Case retargeted") == 1
     assert decision_recheck.STALE_KEY not in fresh.payload and decision_recheck.STALE_KEY not in other.payload
-    assert retarget.decision_version(fresh.payload, "11.0.8") == {decision_notes.FILED_FOR_KEY: "11.0.8", "stale": False}
+    assert retarget.decision_version(fresh.payload, "11.0.8") == {
+        decision_notes.FILED_FOR_KEY: "11.0.8",
+        "stale": False,
+    }
 
 
 @pytest.mark.asyncio

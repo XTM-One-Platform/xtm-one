@@ -2636,7 +2636,7 @@ async def test_expectation_by_attack_pattern_parses_the_real_payload(monkeypatch
 
 async def test_expectation_by_attack_pattern_accepts_an_inlined_object(monkeypatch):
     # Older builds that inline the attack pattern must still render, mirroring
-    # the defensive read in services/ctem_metrics_collector.
+    # the defensive read in services/ctem/reporting/metrics_collector.
     from app.integrations.providers.openaev import expectations as expectations_mod
 
     executor, _ = _build()

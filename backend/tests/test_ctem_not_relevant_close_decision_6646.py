@@ -77,7 +77,11 @@ class _CaseDb(_Db):
     def scope(self, verdict: str, hours: float, figures: dict[str, Any] | None = None) -> None:
         self.event("note", _ago(hours), reason=f"Verdict scoping: {verdict}.")
         if figures is not None:
-            self.event(case_relevance.RELEVANCE_KIND, _ago(hours), evidence=json.dumps(relevance_record.relevance_record(figures)))
+            self.event(
+                case_relevance.RELEVANCE_KIND,
+                _ago(hours),
+                evidence=json.dumps(relevance_record.relevance_record(figures)),
+            )
 
     def answer(self, gate: str, said: dict[str, Any], hours: float, *, by: str | None = PERSON, **extra: Any) -> str:
         """A person's answer on *gate* as the platform records it: the decision, and the gate event naming it."""

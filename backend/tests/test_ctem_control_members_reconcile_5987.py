@@ -23,9 +23,8 @@ import pytest
 
 from app.integrations.providers.defender import control_members
 from app.services.ctem.assets import case_assets
-from app.services.ctem.cases import case_fold, side_finding_record, source_control_reads
 from app.services.ctem.cases import control_members as ctem_control_members
-from app.services.ctem.repairs import device_case_fold_repair as repair
+from app.services.ctem.cases import side_finding_record, source_control_reads
 from app.services.ctem.scoping import case_fix
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
@@ -350,36 +349,3 @@ async def test_two_same_name_assets_resolve_by_the_device_id(monkeypatch: pytest
 
 
 # --- The boot repair ---------------------------------------------------------------
-
-
-def test_the_repair_version_runs_again_for_5987() -> None:
-    assert repair.UPGRADE_REPAIR_VERSION == "5987"
-    assert "controls_reconciled" in repair.COUNTS
-
-
-async def test_the_boot_repair_re_decides_open_folded_control_cases(monkeypatch: pytest.MonkeyPatch) -> None:
-    control, other = (
-        _case(),
-        SimpleNamespace(**{**vars(_case()), "keys": ["patch:CVE-2026-1"], "remediation_kind": "patch"}),
-    )
-    quiet = _case()
-    superseded: list[tuple[Any, str]] = []
-
-    async def open_cases(_db: Any, _vertical: str) -> list[Any]:
-        return [control, other, quiet]
-
-    async def record(_db: Any, case: Any, fix: Any, **_k: Any) -> int:
-        assert fix.key == HEALTH_KEY
-        return 4 if case is control else 0
-
-    async def supersede(_db: Any, case: Any, folded: int, _p: Any, _now: Any, _counts: Any, note: str = "") -> int:
-        superseded.append((case, note))
-        return 1
-
-    monkeypatch.setattr(repair, "_open_cases", open_cases)
-    monkeypatch.setattr(ctem_control_members, "record_control_members", record)
-    monkeypatch.setattr(case_fold, "supersede_after_fold", supersede)
-    changed = await repair.reconcile_control_cases(None, "cyber", None, NOW, {})  # type: ignore[arg-type]
-    assert changed == 1
-    assert [c for c, _n in superseded] == [control]
-    assert "4 member(s)" in superseded[0][1]

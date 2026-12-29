@@ -25,7 +25,6 @@ from app.models.organization import Organization
 from app.models.work_item import WorkItem
 from app.services.ctem.cases import case_asset_retire as retire
 from app.services.ctem.cases import case_rescope as rescope
-from app.services.ctem.repairs import openaev_finding_class_repair as repair
 from app.services.ctem.repairs import scope_gate_backfill as backfill
 from app.services.ctem.scoping import pending_events
 from app.services.ctem.scoping import scope_gate as gate
@@ -239,20 +238,6 @@ async def test_the_rescope_proposal_offers_the_close_on_the_open_decision() -> N
                 )
                 await session.commit()
         await _assert_close_offered(sessions, case_id, item_id, evidence=rescope.EVIDENCE_LEAD)
-        await _answer_closes(sessions, case_id, item_id)
-
-
-@pytest.mark.integration
-async def test_the_finding_class_repair_offers_the_close_on_the_open_decision(monkeypatch: pytest.MonkeyPatch) -> None:
-    _holds(monkeypatch)
-    async with _database() as sessions:
-        _, case_id, item_id = await _seed(sessions, path="proven_exploitable")
-        for _ in range(2):
-            async with sessions() as session:
-                case = await session.get(CtemCase, case_id)
-                assert await repair._close(session, case, [], ["note"], NOW) == "proposed"
-                await session.commit()
-        await _assert_close_offered(sessions, case_id, item_id, evidence=repair.LEAD)
         await _answer_closes(sessions, case_id, item_id)
 
 

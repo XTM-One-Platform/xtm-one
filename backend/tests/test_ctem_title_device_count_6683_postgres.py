@@ -149,9 +149,7 @@ async def test_a_join_a_merge_and_a_split_move_the_count_at_once() -> None:
             }
             session.add(joining)
             await session.flush()
-            joined = await case_open.open_from_signal(
-                session, joining, events=pending_events.PendingEvents(), now=NOW
-            )
+            joined = await case_open.open_from_signal(session, joining, events=pending_events.PendingEvents(), now=NOW)
             assert joined is not None and joined.id == world.case
             other = _case(world.org, "Another", "upgrade:y@1")
             other.remediation_kind = "upgrade"

@@ -174,7 +174,9 @@ class _OpenAev:
 
 async def _finish(openaev: _OpenAev) -> int:
     payload = {"_openaev_event": {"event_type": "simulation_finished", "resource_id": "simulation-1"}}
-    return await exposure_settle.note_finished_scan("simulation_finished", payload, integration_id=INTEGRATION, reader=openaev)
+    return await exposure_settle.note_finished_scan(
+        "simulation_finished", payload, integration_id=INTEGRATION, reader=openaev
+    )
 
 
 async def test_a_listed_asset_waits_and_a_port_found_later_decides_it(monkeypatch: pytest.MonkeyPatch) -> None:

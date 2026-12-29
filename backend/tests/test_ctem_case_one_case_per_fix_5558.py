@@ -106,7 +106,9 @@ def test_one_fix_on_eight_hosts_is_one_key_and_one_title_naming_the_fix() -> Non
 
 def test_two_cves_of_one_fix_on_one_host_are_one_key() -> None:
     both = fix_resolution.fix_of(_signal("laptop-a", evidence=dict(FIX_EVIDENCE)))
-    again = fix_resolution.fix_of(_signal("laptop-a", evidence={**FIX_EVIDENCE, "cves": [CVE_B, CVE_A, "CVE-2026-70003"]}))
+    again = fix_resolution.fix_of(
+        _signal("laptop-a", evidence={**FIX_EVIDENCE, "cves": [CVE_B, CVE_A, "CVE-2026-70003"]})
+    )
     assert both.key == again.key
 
 
@@ -172,7 +174,9 @@ def test_per_device_cases_of_one_fix_with_no_fix_case_fold_into_the_oldest() -> 
     a = _case(["patch:asset/laptop-a"], NOW - timedelta(days=2))
     b = _case(["patch:asset/laptop-b"], NOW - timedelta(days=1), title="Patch laptop-b")
     two = [CVE_A, CVE_B]
-    assert device_patch_folds.device_fix_folds([b, a], {a.id: two, b.id: two}, {a.id: fix, b.id: fix}) == [(a, [b], fix)]
+    assert device_patch_folds.device_fix_folds([b, a], {a.id: two, b.id: two}, {a.id: fix, b.id: fix}) == [
+        (a, [b], fix)
+    ]
 
 
 def test_a_two_cve_device_case_without_a_fix_and_a_single_cve_case_stay() -> None:

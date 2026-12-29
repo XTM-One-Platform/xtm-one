@@ -365,7 +365,9 @@ async def test_route_names_the_live_demo_copies_it_moved(monkeypatch: pytest.Mon
 
 async def test_an_unverified_delivery_moves_nothing() -> None:
     assert (
-        await openaev_deliveries.note_event("simulation_finished", _delivery("simulation_finished", "SIMULATION", "s"), verified=False)
+        await openaev_deliveries.note_event(
+            "simulation_finished", _delivery("simulation_finished", "SIMULATION", "s"), verified=False
+        )
         == 0
     )
 

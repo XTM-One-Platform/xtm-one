@@ -27,7 +27,6 @@ from app.services.ctem.assets import primary_assets as pa
 from app.services.ctem.assets import stated_versions
 from app.services.ctem.cases import evidence_waits
 from app.services.ctem.decisions import gate_order as order
-from app.services.ctem.repairs import scope_gate_backfill as backfill
 from app.services.ctem.scoping import case_relevance
 from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization import profile as oc
@@ -273,19 +272,3 @@ async def test_an_unconfirmed_card_in_the_agent_words_is_stored_and_answers_its_
 
 
 # ── acceptance test 5: the boot repair ──
-
-
-def _decision(code: str, *, basis: str | None = None) -> SimpleNamespace:
-    reconcile = {"score_lookup": gate.LOOKUP_READ}
-    if basis:
-        reconcile["version_basis"] = basis
-    return SimpleNamespace(outcome="to_validate", record={"reason_code": code, "reconcile": reconcile})
-
-
-def test_the_boot_repair_closes_a_case_of_the_unversioned_agent_shape_only() -> None:
-    row = SimpleNamespace(id="s1")
-    assert backfill.policy_closes([(row, _decision("version_not_verified", basis=gate.NO_VERSION_BASIS))])
-    in_range = SimpleNamespace(outcome="case", record={"reason_code": "in_scope", "reconcile": {}})
-    assert not backfill.policy_closes([(row, in_range)])
-    assert backfill.UPGRADE_REPAIR_VERSION == "5986"
-    assert backfill.UPGRADE_MARKER_KEY.endswith(":5986")

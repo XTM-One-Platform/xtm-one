@@ -145,7 +145,9 @@ def test_the_card_lists_each_case_with_its_option_and_never_says_launch() -> Non
     assert "launch" not in text and "not read-only" not in text
     # No member offers a decline: the card does not offer "decline all".
     assert decision_group_cards.DECLINE_ALL not in [o["key"] for o in ask["options"]]
-    with_decline = decision_group_cards.build_ask(decision_group_cards.FIRST_MEASURE, members, option_keys=sorted(SCANNER_SET))
+    with_decline = decision_group_cards.build_ask(
+        decision_group_cards.FIRST_MEASURE, members, option_keys=sorted(SCANNER_SET)
+    )
     assert decision_group_cards.DECLINE_ALL in [o["key"] for o in with_decline["options"]]
     from app.services.decision_ask import normalize_ask, person_ask_missing
 

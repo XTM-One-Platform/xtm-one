@@ -223,7 +223,9 @@ async def test_open_from_signal_takes_the_key_lock_before_its_lookup(monkeypatch
         async def execute(self, _statement: object, *_a: object, **_k: object) -> SimpleNamespace:
             return SimpleNamespace(scalars=lambda: iter([]))
 
-    await case_open.open_from_signal(_db(_Session()), _signal("CVE-2026-58867"), events=pending_events.PendingEvents(), now=NOW)
+    await case_open.open_from_signal(
+        _db(_Session()), _signal("CVE-2026-58867"), events=pending_events.PendingEvents(), now=NOW
+    )
     key = "patch:vulnerability/cve-2026-58867"
     assert order[:2] == [f"lock {key}", f"lookup {key}"]
 

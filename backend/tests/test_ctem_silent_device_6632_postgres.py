@@ -300,7 +300,9 @@ async def test_a_finding_an_older_build_closed_on_silence_is_repaired_once(world
     await world.session.execute(update(ExposureFinding).values(state="fixed", fixed_at=listed + DAY))
     proven = ExposureFinding.external_id == _record(1)["external_id"]
     await world.session.execute(update(ExposureFinding).where(proven).values(last_seen_at=contact - DAY))
-    await member_close.close_signal_members(world.session, organization_id=world.org, provider="defender", external_id=KEY)
+    await member_close.close_signal_members(
+        world.session, organization_id=world.org, provider="defender", external_id=KEY
+    )
     await world.session.commit()
     assert await world.state() == "resolved"
 

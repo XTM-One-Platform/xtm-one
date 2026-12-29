@@ -169,7 +169,9 @@ def test_the_entry_the_source_names_is_part_of_the_identity() -> None:
     org = uuid.uuid4()
     first = _signal(org, "1")
     assert advisory_members.join_identity(first) == advisory_members.join_identity(_signal(org, "2"))
-    assert advisory_members.join_identity(first) != advisory_members.join_identity(_signal(org, "3", entry=ENTRY_B)), "another branch"
+    assert advisory_members.join_identity(first) != advisory_members.join_identity(_signal(org, "3", entry=ENTRY_B)), (
+        "another branch"
+    )
     assert advisory_members.join_identity(_signal(org, "4", entry=None)) is None, "an unknown entry is never identical"
     assert advisory_members.join_identity(first) != advisory_members.join_identity(_signal(org, "5", ghsa=GHSA_2))
     assert advisory_members.member_identity(first) is None, "the boot repair never folds an advisory"
@@ -285,7 +287,12 @@ async def test_a_grouped_close_a_signal_holds_says_why_and_runs_the_case() -> No
         )
         reruns: list[Any] = []
         out = await groups.fan_out(
-            session, group, option=decision_group_cards.DECLINE_ALL, answer={"answered_by": "Ada"}, note="n", reruns=reruns
+            session,
+            group,
+            option=decision_group_cards.DECLINE_ALL,
+            answer={"answered_by": "Ada"},
+            note="n",
+            reruns=reruns,
         )
         assert out == ([], False)
         assert item.needs_human is True and "s1 joined the case" in (item.description or "").splitlines()[0]
@@ -348,7 +355,9 @@ async def test_a_folded_signal_closed_before_the_mark_existed_is_read_from_its_f
             )
         await session.flush()
         assert (
-            await member_close.close_signal_members(session, organization_id=org, provider="aikido", external_id="1", now=NOW)
+            await member_close.close_signal_members(
+                session, organization_id=org, provider="aikido", external_id="1", now=NOW
+            )
             == closed
         )
 

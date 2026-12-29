@@ -51,7 +51,9 @@ def test_the_exposure_is_read_from_ports_services_and_cves() -> None:
     assert exposed_service.exposure_of({"ips": ["203.0.113.35"]}) == []
     assert exposed_service.exposure_of(None) == []
     assert exposed_service.exposure_of({"ports": ["22/tcp", "22/tcp"]}) == ["22/tcp"]
-    assert exposed_service.exposure_of({"services": [{"port": 443, "transport": "tcp", "product": "nginx"}]}) == ["443/tcp nginx"]
+    assert exposed_service.exposure_of({"services": [{"port": 443, "transport": "tcp", "product": "nginx"}]}) == [
+        "443/tcp nginx"
+    ]
     assert exposed_service.exposure_of({"cves": ["CVE-2026-0001"]}) == ["CVE-2026-0001"]
 
 

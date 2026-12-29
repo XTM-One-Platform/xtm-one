@@ -42,7 +42,10 @@ WATCH = {"option": "keep_watching", "label": "Keep watching"}
 def test_any_decision_key_of_a_case_is_read_and_no_other_form() -> None:
     case_id = str(uuid.uuid4())
     assert gate_answers.case_decision_key(f"ctem:scoping-unread:{case_id}") == ("ctem.scoping-unread", case_id)
-    assert gate_answers.case_decision_key(f"ctem:f1:ticket-cancelled:{case_id}") == ("ctem.f1.ticket-cancelled", case_id)
+    assert gate_answers.case_decision_key(f"ctem:f1:ticket-cancelled:{case_id}") == (
+        "ctem.f1.ticket-cancelled",
+        case_id,
+    )
     assert gate_answers.case_decision_key(f"ctem:evidence:{case_id}") == ("ctem.evidence", case_id)
     assert gate_answers.case_decision_key(f"ctem:remediation:{case_id}") == (answer.REMEDIATION_GATE, case_id)
     for key in (
@@ -111,7 +114,11 @@ def _unsettled() -> list[Any]:
     return [
         SimpleNamespace(**{**base, "kind": "note", "reason": "Verdict scoping: unproven."}),
         SimpleNamespace(
-            **{**base, "kind": case_relevance.RELEVANCE_KIND, "evidence": json.dumps(relevance_record.relevance_record(figures))}
+            **{
+                **base,
+                "kind": case_relevance.RELEVANCE_KIND,
+                "evidence": json.dumps(relevance_record.relevance_record(figures)),
+            }
         ),
     ]
 

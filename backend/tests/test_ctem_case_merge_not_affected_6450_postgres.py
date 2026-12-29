@@ -21,8 +21,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.models.ctem_signal import CtemSignal
-from app.models.llm_trace import LLMSpan, LLMTrace
 from app.models.organization import Organization
 from app.services.ctem.cases import (
     case_facts,
@@ -39,7 +37,6 @@ from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases.case_scoping_origin import merged_from
 from app.services.ctem.core import clock
 from app.services.ctem.decisions import gate_order as order
-from app.services.ctem.repairs import merge_urgency_repair as urgency
 from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import case_relevance
 from app.services.ctem.scoping import settled_relevance as settled
@@ -51,7 +48,11 @@ NOW = datetime(2026, 12, 22, 4, 28, 50, tzinfo=UTC)
 OWN_SLA = NOW + timedelta(days=25)
 FALSE_SLA = NOW + timedelta(hours=23)
 AGENT = "11111111-1111-1111-1111-111111111111"
-AFFECTED, NOT_AFFECTED, UNPROVEN = scoping_verdicts.SCOPING_AFFECTED, scoping_verdicts.SCOPING_NOT_AFFECTED, scoping_verdicts.SCOPING_UNPROVEN
+AFFECTED, NOT_AFFECTED, UNPROVEN = (
+    scoping_verdicts.SCOPING_AFFECTED,
+    scoping_verdicts.SCOPING_NOT_AFFECTED,
+    scoping_verdicts.SCOPING_UNPROVEN,
+)
 
 
 @asynccontextmanager
@@ -91,12 +92,16 @@ def _scope(session: Any, case: CtemCase, verdict: str, at: datetime, score: int,
     """The three events ``update_case`` writes for a verdict."""
     base = {"case_id": case.id, "actor": AGENT, "at": at}
     relevance = {"score": score, "bar": 50, "relevant": score >= 50}
-    read = exposure_read_record.exposure_read_record({"sources": [{"name": source or f"read {score}", "result": "seen"}]})
+    read = exposure_read_record.exposure_read_record(
+        {"sources": [{"name": source or f"read {score}", "result": "seen"}]}
+    )
     session.add_all(
         [
             CtemCaseEvent(**base, kind="note", reason=f"Verdict scoping: {verdict}."),
             CtemCaseEvent(
-                **base, kind=case_relevance.RELEVANCE_KIND, evidence=json.dumps(relevance_record.relevance_record(relevance), sort_keys=True)
+                **base,
+                kind=case_relevance.RELEVANCE_KIND,
+                evidence=json.dumps(relevance_record.relevance_record(relevance), sort_keys=True),
             ),
             CtemCaseEvent(**base, kind=scoping_verdicts.EXPOSURE_READ_KIND, evidence=json.dumps(read)),
         ]
@@ -264,124 +269,3 @@ async def test_a_verdict_its_case_overruled_never_comes_back_through_a_second_me
 
 
 # --- The repair of the cases raised before the fix ----------------------------------------------
-
-
-def _call(session: Any, trace: LLMTrace, at: datetime, case_id: str, verdict: str) -> None:
-    session.add(
-        LLMSpan(
-            trace_id=trace.id,
-            type="TOOL",
-            name="tool:update_ctem_case",
-            started_at=at - timedelta(seconds=1),
-            ended_at=at + timedelta(seconds=1),
-            tool_arguments={"case_id": case_id, "note": f"Verdict scoping: {verdict}."},
-        )
-    )
-
-
-async def _raised(session: Any, *, folded_verdict: str = NOT_AFFECTED, called: bool = True) -> CtemCase:
-    """A P3 case an old merge raised to P1: moved notes unmarked, as every merge before #6450 left them."""
-    org_id = await _org(session)
-    case = await _case(session, org_id, "P1", FALSE_SLA)
-    folded_id = str(uuid.uuid4())
-    trace = LLMTrace(source="assignment", name="loop", started_at=NOW - timedelta(days=2))
-    session.add(trace)
-    await session.flush()
-    own_at, folded_at = NOW - timedelta(days=1), NOW - timedelta(seconds=15)
-    _scope(session, case, AFFECTED, own_at, 55)
-    _scope(session, case, folded_verdict, folded_at, 10)
-    if called:
-        _call(session, trace, own_at, str(case.id), AFFECTED)
-        _call(session, trace, folded_at, folded_id[:8], folded_verdict)
-    line = f"priority P3 -> P1; SLA {OWN_SLA.isoformat()} -> {FALSE_SLA.isoformat()}"
-    reason = f"Priority {case_merge.MERGE_PRIORITY_REASON}: {line}"
-    session.add_all(
-        [
-            CtemCaseEvent(case_id=case.id, actor=AGENT, kind="note", at=NOW, reason=reason),
-            CtemCaseEvent(case_id=case.id, actor=AGENT, kind="merge", at=NOW, from_value=folded_id),
-        ]
-    )
-    await session.commit()
-    return case
-
-
-async def test_the_repair_puts_the_priority_and_sla_back_once() -> None:
-    async with _database() as sessions, sessions() as session:
-        case = await _raised(session)
-        case.sla_breached_at = FALSE_SLA
-        await session.commit()
-        first = await urgency.repair(session, now=FALSE_SLA + timedelta(hours=1))
-        await session.commit()
-        assert (first["repaired"], first["verticals"]) == (1, ["cyber"])
-        assert (case.severity, clock.as_utc(case.sla_due_at)) == ("P3", OWN_SLA)
-        await session.refresh(case)
-        assert case.sla_breached_at is None
-        events = await _events(session, case.id)
-        assert urgency.REPAIR_REASON in (events[-1].reason or "")
-        scoping = view_of.scoping_of(events)
-        assert scoping is not None and scoping["verdict"] == AFFECTED
-
-        second = await urgency.repair(session, now=FALSE_SLA + timedelta(hours=2))
-        await session.commit()
-        assert (second["repaired"], second["changed_since"]) == (0, 1)
-        assert len(await _events(session, case.id)) == len(events)
-
-
-@pytest.mark.parametrize("change", ["severity", "sla", "merge", "signal"])
-async def test_the_repair_leaves_a_case_changed_since(change: str) -> None:
-    async with _database() as sessions, sessions() as session:
-        case = await _raised(session)
-        later = NOW + timedelta(hours=1)
-        if change == "severity":
-            case.severity = "P2"
-        elif change == "sla":
-            case.sla_due_at = later
-        elif change == "merge":
-            session.add(
-                CtemCaseEvent(case_id=case.id, actor=AGENT, kind="merge", at=later, from_value=str(uuid.uuid4()))
-            )
-        else:
-            session.add(
-                CtemSignal(
-                    organization_id=case.organization_id,
-                    trigger_path="new_vulnerability",
-                    lens="world",
-                    source_provider="manual",
-                    subject_kind="vulnerability",
-                    subject_ref="CVE-2026-0002",
-                    evidence={},
-                    decision={"severity": "P1"},
-                    dedupe_key="later-p1",
-                    state="case_opened",
-                    case_id=case.id,
-                    recorded_via="api",
-                    recorded_by="system",
-                    created_at=later,
-                )
-            )
-        await session.commit()
-        before = (case.severity, case.sla_due_at)
-        done = await urgency.repair(session, now=NOW + timedelta(hours=2))
-        assert (done["repaired"], done["changed_since"]) == (0, 1)
-        assert (case.severity, case.sla_due_at) == before
-
-
-@pytest.mark.parametrize("state", [{"folded_verdict": UNPROVEN}, {"folded_verdict": AFFECTED}, {"called": False}])
-async def test_the_repair_leaves_a_case_whose_folded_case_is_not_proven_not_affected(state: dict[str, Any]) -> None:
-    async with _database() as sessions, sessions() as session:
-        case = await _raised(session, **state)
-        done = await urgency.repair(session, now=NOW + timedelta(hours=2))
-        assert (done["repaired"], done["not_proven"]) == (0, 1)
-        assert (case.severity, clock.as_utc(case.sla_due_at)) == ("P1", FALSE_SLA)
-
-
-def test_the_note_of_a_merge_gives_back_only_values_it_names() -> None:
-    assert urgency.taken_values("Priority x: priority none -> P1; SLA none -> 2026-12-23T03:57:43+00:00") is None
-    assert urgency.taken_values("Priority x: due date none -> 2026-12-23T03:57:43+00:00") is None
-    assert urgency.taken_values("Priority x: priority P3 -> P1") == {"severity": ("P3", "P1")}
-
-
-def test_the_repair_runs_with_the_upgrade_repairs() -> None:
-    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
-
-    assert "ctem-merge-urgency-repair" in [name for name, _ in ctem_upgrade_repairs._repairs()]

@@ -394,6 +394,7 @@ def test_a_vulnerable_key_exchange_component_is_high() -> None:
     dh = inv.component("tenable", "ssh.corp.example", inv.ALGORITHM, "diffie-hellman-group14-sha256", protocol="SSH")
     assert dh is not None
     assert (
-        readiness.rollup({}, {}, components={"ssh.corp.example": [dh]})[readiness.UNGROUPED].severity == crypto_severity.HIGH
+        readiness.rollup({}, {}, components={"ssh.corp.example": [dh]})[readiness.UNGROUPED].severity
+        == crypto_severity.HIGH
     )
     assert group.evidence()["case_fix"]["kind"] == "migrate_cryptography"

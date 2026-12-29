@@ -214,7 +214,9 @@ async def test_the_sweep_never_rekeys_on_the_not_relevant_cve_and_folds_into_the
         rows.append((b.id, evidence_b, f"laptop-{n}", f"laptop-{n}"))
     session = _SweepSession([b, c, *devices], [closed], rows)
 
-    merged = await duplicate_merge.merge_open_duplicates(cast("AsyncSession", session), vertical="cyber", events=None, now=NOW)
+    merged = await duplicate_merge.merge_open_duplicates(
+        cast("AsyncSession", session), vertical="cyber", events=None, now=NOW
+    )
 
     assert all(f"patch:vulnerability/{CVE_A.lower()}" not in (case.keys or []) for case in [b, c, *devices])
     assert all(case.title != f"Patch {CVE_A}" for case in [b, c, *devices])
@@ -226,68 +228,3 @@ async def test_the_sweep_never_rekeys_on_the_not_relevant_cve_and_folds_into_the
     assert all(m["target_id"] == b.id for m in merges)
     assert b.keys[0] == fix.key and b.title == fix.title
     assert merged == 6 and b.id in superseded
-
-
-@pytest.mark.asyncio
-async def test_boot_repair_refolds_a_survivor_rekeyed_on_a_below_bar_cve(monkeypatch: pytest.MonkeyPatch) -> None:
-    merges, superseded = _stub(monkeypatch)
-    fix = _fix()
-    closed = _case([f"patch:vulnerability/{CVE_A.lower()}"], NOW - timedelta(days=20), state="resolved")
-    closed.resolution_kind = "not_relevant"
-    fix_case = _case([fix.key], NOW - timedelta(days=10), title=fix.title)
-    survivor = _case(
-        [f"patch:vulnerability/{CVE_A.lower()}", "patch:asset/laptop-0", "patch:asset/laptop-1"],
-        NOW - timedelta(days=5),
-        title=f"Patch {CVE_A}",
-    )
-    rows = [
-        (
-            survivor.id,
-            {"cves": [CVE_A, CVE_B], "software": [PRODUCT], "recommended_update": FIX},
-            "laptop-0",
-            "laptop-0",
-        ),
-        (fix_case.id, {"cves": [CVE_B, CVE_C], "software": [PRODUCT], "recommended_update": FIX}, "x", "x"),
-    ]
-    session = _SweepSession([fix_case, survivor], [closed], rows)
-
-    from app.services.ctem.repairs import device_case_fold_repair as repair
-
-    async def flush() -> None:
-        return None
-
-    session.flush = flush  # type: ignore[attr-defined]
-
-    async def accepted(*_a: object) -> int:
-        return 0
-
-    monkeypatch.setattr(repair, "note_accepted_devices", accepted)
-
-    # The #5572c steps (stored signals, re-keyed survivors, same fix, stale cards) have their own tests;
-    # this one reads the sweep the boot repair runs.
-    async def no_signals(*_a: object) -> dict[str, int]:
-        return {"signals_repaired": 0, "signals_split": 0}
-
-    async def none(*_a: object) -> int:
-        return 0
-
-    monkeypatch.setattr(repair, "repair_signal_cves", no_signals)
-    for step in ("repoint_orphan_signals", "refold_rekeyed_survivors", "fold_same_fix", "refresh_stale_cards"):
-        monkeypatch.setattr(repair, step, none)
-    out = await repair.repair_vertical(cast("AsyncSession", session), "cyber", now=NOW)
-
-    assert out["merged"] == 1
-    assert merges == [
-        {
-            "organization_id": ORG,
-            "vertical": "cyber",
-            "target_id": fix_case.id,
-            "source_ids": [survivor.id],
-            "actor": merges[0]["actor"],
-            "reason": duplicate_merge.FIX_MERGE_REASON,
-            "now": NOW,
-        }
-    ]
-    assert superseded == [fix_case.id]
-    # #5987 moved the version past 5606, so a deployment that ran 5606 runs the repair once more.
-    assert repair.UPGRADE_REPAIR_VERSION == "5987"

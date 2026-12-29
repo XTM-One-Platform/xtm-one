@@ -258,9 +258,7 @@ async def test_the_sample_run_is_added_only_to_a_card_that_launches(
 
     monkeypatch.setattr(validation_target_checks, "case_assets", case_assets)
     key = "ctem:validation:3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5e"
-    out = await scope_card_ask.complete_gate_ask(
-        cast(Any, None), key, ask, payload={"approved_inject_ids": []}
-    )
+    out = await scope_card_ask.complete_gate_ask(cast(Any, None), key, ask, payload={"approved_inject_ids": []})
     assert out == ask and bool(read) is reads_scopes
 
 

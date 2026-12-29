@@ -255,7 +255,9 @@ async def test_three_evidence_dates_of_one_device_hold_one_open_member() -> None
             signal.organization_id = org_id
             session.add(signal)
             await session.flush()
-            await case_open.open_from_signal(session, signal, events=pending_events.PendingEvents(), now=NOW + timedelta(days=day))
+            await case_open.open_from_signal(
+                session, signal, events=pending_events.PendingEvents(), now=NOW + timedelta(days=day)
+            )
             await session.flush()
         (case,) = await _open_cases(session, org_id)
         assert case.title == "Restore OpenCRQ coverage: OS version unreadable on 1 device"
@@ -268,7 +270,9 @@ async def test_a_case_that_counted_signals_is_corrected_once_with_its_history() 
     async with _database() as sessions, sessions() as session:
         org_id = await _org(session)
         case, readings = await _roll_up_of_signals(session, org_id)
-        closed = await coverage_cases.settle_coverage_members(session, organization_id=org_id, provider="opencrq", now=NOW)
+        closed = await coverage_cases.settle_coverage_members(
+            session, organization_id=org_id, provider="opencrq", now=NOW
+        )
         await session.flush()
         assert closed == 2 and case.state == "new"
         assert case.title == "Restore OpenCRQ coverage: OS version unreadable on 2 devices"
@@ -281,9 +285,13 @@ async def test_a_case_that_counted_signals_is_corrected_once_with_its_history() 
             select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "issue_closed")
         )
         assert len(events.scalars().all()) == 2
-        again = await coverage_cases.settle_coverage_members(session, organization_id=org_id, provider="opencrq", now=NOW)
+        again = await coverage_cases.settle_coverage_members(
+            session, organization_id=org_id, provider="opencrq", now=NOW
+        )
         assert again == 0
-        other = await coverage_cases.settle_coverage_members(session, organization_id=org_id, provider="xtm_one", now=NOW)
+        other = await coverage_cases.settle_coverage_members(
+            session, organization_id=org_id, provider="xtm_one", now=NOW
+        )
         assert other == 0
 
 

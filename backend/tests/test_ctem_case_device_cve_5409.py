@@ -163,7 +163,9 @@ def test_a_per_device_case_of_one_cve_folds_into_the_cve_case() -> None:
     cve_case = _case(["patch:vulnerability/cve-2026-96951"], NOW - timedelta(days=2))
     device = _case(["patch:asset/laptop-d"], NOW - timedelta(days=1), title="Patch laptop-d", severity="P3")
     other = _case(["patch:asset/laptop-e"], NOW - timedelta(days=1), title="Patch laptop-e")
-    folds = device_patch_folds.device_patch_folds([device, cve_case, other], {device.id: [CVE], other.id: [CVE, "CVE-2026-2"]})
+    folds = device_patch_folds.device_patch_folds(
+        [device, cve_case, other], {device.id: [CVE], other.id: [CVE, "CVE-2026-2"]}
+    )
     assert folds == [(cve_case, [device], CVE)]
 
 
@@ -182,7 +184,9 @@ def test_a_lone_per_device_case_with_no_cve_case_stays() -> None:
 def test_only_patch_cases_on_device_keys_alone_are_per_device_cases() -> None:
     assert device_patch_folds.is_device_patch_case(_case(["patch:asset/x"], NOW))
     assert not device_patch_folds.is_device_patch_case(_case(["patch:asset/x", "patch:vulnerability/cve-1-2"], NOW))
-    assert not device_patch_folds.is_device_patch_case(_case(["close_exposure:asset/x"], NOW, remediation_kind="close_exposure"))
+    assert not device_patch_folds.is_device_patch_case(
+        _case(["close_exposure:asset/x"], NOW, remediation_kind="close_exposure")
+    )
 
 
 @pytest.mark.asyncio
@@ -265,4 +269,6 @@ async def test_the_sweep_leaves_a_per_device_case_naming_two_cves(monkeypatch: p
         def begin_nested(self) -> _Savepoint:
             return _Savepoint()
 
-    assert await duplicate_merge.merge_open_duplicates(_db(_SweepSession()), vertical="cyber", events=None, now=NOW) == 0
+    assert (
+        await duplicate_merge.merge_open_duplicates(_db(_SweepSession()), vertical="cyber", events=None, now=NOW) == 0
+    )

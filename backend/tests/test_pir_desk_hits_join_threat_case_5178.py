@@ -217,7 +217,9 @@ async def test_hits_resolving_an_asset_join_the_threat_case_and_never_open_one()
     session = _Session()
     case = _threat_case(session)
     signal = _hits_signal(confirmed)
-    assert await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is case
+    assert (
+        await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is case
+    )
     assert signal.case_id == case.id
 
     empty = _Session()

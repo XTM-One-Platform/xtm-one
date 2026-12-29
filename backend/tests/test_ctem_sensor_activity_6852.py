@@ -150,7 +150,9 @@ def test_the_query_reads_the_tables_the_sensor_fills_and_no_status_table() -> No
 
 
 async def test_a_fresh_status_row_and_no_activity_keeps_the_device_and_its_open_issue() -> None:
-    answer = source_control_reads.within_threshold(await _read(_Defender({"mac-1": _ago(days=2)})), NO_DATA_KEY, 7, now=NOW)
+    answer = source_control_reads.within_threshold(
+        await _read(_Defender({"mac-1": _ago(days=2)})), NO_DATA_KEY, 7, now=NOW
+    )
     assert answer.devices == ["mac-0", "mac-2"]
     assert answer.left_out == ["mac-1"]
     signals, issues = _members()
@@ -175,7 +177,9 @@ async def test_activity_within_the_threshold_closes_the_issue_with_its_time() ->
 
 
 async def test_activity_older_than_the_threshold_is_silence_counted_from_it() -> None:
-    answer = source_control_reads.within_threshold(await _read(_Defender({"mac-0": _ago(days=9, hours=1)})), NO_DATA_KEY, 7, now=NOW)
+    answer = source_control_reads.within_threshold(
+        await _read(_Defender({"mac-0": _ago(days=9, hours=1)})), NO_DATA_KEY, 7, now=NOW
+    )
     assert "mac-0" in answer.devices
     signals, issues = _members()
     signals[0].evidence["days_silent"] = 0  # an earlier read counted from the check-in
@@ -187,7 +191,9 @@ async def test_activity_older_than_the_threshold_is_silence_counted_from_it() ->
 async def test_an_issue_closed_on_a_status_row_reopens_at_the_next_read() -> None:
     answer = source_control_reads.within_threshold(await _read(_Defender({})), NO_DATA_KEY, 7, now=NOW)
     signals, issues = _members("mac-0")
-    before = f"{ctem_control_members.CONTROL_MEMBER_RECOVERED}: read at 11:11 shows mac-0 reporting (last EDR event 11:06)"
+    before = (
+        f"{ctem_control_members.CONTROL_MEMBER_RECOVERED}: read at 11:11 shows mac-0 reporting (last EDR event 11:06)"
+    )
     db = _Db(signals, issues, [(f"{SIGNAL_SOURCE}:{signals[0].id}", before)])
     await ctem_control_members._reconcile_control_members(db, _case(), NO_DATA_KEY, answer, now=NOW)  # type: ignore[arg-type]
     assert _open(signals, issues) == NAMES
@@ -195,16 +201,22 @@ async def test_an_issue_closed_on_a_status_row_reopens_at_the_next_read() -> Non
 
 
 async def test_an_issue_closed_on_activity_reopens_once_the_device_is_silent() -> None:
-    answer = source_control_reads.within_threshold(await _read(_Defender({"mac-0": _ago(days=8)})), NO_DATA_KEY, 7, now=NOW)
+    answer = source_control_reads.within_threshold(
+        await _read(_Defender({"mac-0": _ago(days=8)})), NO_DATA_KEY, 7, now=NOW
+    )
     signals, issues = _members("mac-0")
-    db = _Db(signals, issues, [(f"{SIGNAL_SOURCE}:{signals[0].id}", f"{ctem_control_members.SENSOR_MEMBER_LEFT}: earlier")])
+    db = _Db(
+        signals, issues, [(f"{SIGNAL_SOURCE}:{signals[0].id}", f"{ctem_control_members.SENSOR_MEMBER_LEFT}: earlier")]
+    )
     await ctem_control_members._reconcile_control_members(db, _case(), NO_DATA_KEY, answer, now=NOW)  # type: ignore[arg-type]
     assert _open(signals, issues) == NAMES
 
 
 async def test_a_read_at_the_cap_closes_nobody_even_with_devices_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(source_control_reads, "MAX_DEVICES", 3)
-    answer = source_control_reads.within_threshold(await _read(_Defender({"mac-1": _ago(days=1)})), NO_DATA_KEY, 7, now=NOW)
+    answer = source_control_reads.within_threshold(
+        await _read(_Defender({"mac-1": _ago(days=1)})), NO_DATA_KEY, 7, now=NOW
+    )
     signals, issues = _members()
     await ctem_control_members._reconcile_control_members(_Db(signals, issues), _case(), NO_DATA_KEY, answer, now=NOW)  # type: ignore[arg-type]
     assert _open(signals, issues) == NAMES
@@ -285,7 +297,9 @@ async def test_an_activity_query_that_does_not_answer_keeps_every_device(
     text = ctem_control_members.source_read_text(NO_DATA_KEY, answer)
     # The history row shows the first sentence alone: the reason is in it.
     assert "none left out" in text.split(". ")[0] and why in text
-    facts = ctem_control_members.control_device_facts({"health_status": "nosensordata"}, answer.details["mac-0"], now=NOW)
+    facts = ctem_control_members.control_device_facts(
+        {"health_status": "nosensordata"}, answer.details["mac-0"], now=NOW
+    )
     assert facts["sensor_activity"] == "not known" and "days_silent" not in facts
 
 
@@ -297,7 +311,9 @@ async def test_a_device_in_impaired_communication_stays_whatever_it_sent() -> No
     answer = source_control_reads.within_threshold(await _read(http, "impairedcommunication"), IMPAIRED_KEY, 7, now=NOW)
     assert answer.devices == NAMES and answer.left_out == []
     signals, issues = _members(state="impairedcommunication")
-    await ctem_control_members._reconcile_control_members(_Db(signals, issues), _case(IMPAIRED_KEY), IMPAIRED_KEY, answer, now=NOW)  # type: ignore[arg-type]
+    await ctem_control_members._reconcile_control_members(
+        _Db(signals, issues), _case(IMPAIRED_KEY), IMPAIRED_KEY, answer, now=NOW
+    )  # type: ignore[arg-type]
     assert _open(signals, issues) == NAMES
 
 
@@ -310,7 +326,9 @@ async def test_an_inactive_device_follows_the_threshold() -> None:
 # --- An accepted risk (#6841) ---------------------------------------------------------
 
 
-@pytest.mark.parametrize("lead", [ctem_control_members.SENSOR_MEMBER_LEFT, ctem_control_members.CONTROL_MEMBER_RECOVERED])
+@pytest.mark.parametrize(
+    "lead", [ctem_control_members.SENSOR_MEMBER_LEFT, ctem_control_members.CONTROL_MEMBER_RECOVERED]
+)
 def test_a_control_read_close_never_proves_an_accepted_risk_fixed(lead: str) -> None:
     event = SimpleNamespace(kind="issue_closed", actor=SYSTEM_ACTOR, reason=f"{lead}: mac-0", evidence=None, at=NOW)
     signal = SimpleNamespace(evidence={"health_status": "nosensordata"}, decision={})

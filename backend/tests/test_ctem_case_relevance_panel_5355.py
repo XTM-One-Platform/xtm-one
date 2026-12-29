@@ -150,7 +150,9 @@ def test_the_factors_are_the_fixed_set_and_weights() -> None:
     ):
         with pytest.raises(rules.CaseRuleError):
             relevance_record.relevance_record({"score": 50, "bar": 50, "factors": bad})
-    record = relevance_record.relevance_record({"score": 50, "bar": 50, "factors": [{"name": "sector", "score": 50, "weight": 15}]})
+    record = relevance_record.relevance_record(
+        {"score": 50, "bar": 50, "factors": [{"name": "sector", "score": 50, "weight": 15}]}
+    )
     assert record["factors"][0]["weight"] == 15
 
 

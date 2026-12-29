@@ -179,19 +179,25 @@ async def test_join_case_flags_through_the_loop(
     ],
 )
 def test_a_close_answer_on_a_flagged_decision_is_stale(option: str) -> None:
-    item = _decision("c", payload={stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: ["s1"]})
+    item = _decision(
+        "c", payload={stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: ["s1"]}
+    )
     assert retarget.stale_evidence_close(item, option) == ["s1"]
 
 
 @pytest.mark.parametrize("option", ["approve", "keep_open", "investigate", "install_agent", "", None])
 def test_any_other_answer_or_an_unflagged_decision_applies(option: str | None) -> None:
-    flagged = _decision("c", payload={stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: ["s1"]})
+    flagged = _decision(
+        "c", payload={stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: ["s1"]}
+    )
     assert retarget.stale_evidence_close(flagged, option) is None
     assert retarget.stale_evidence_close(_decision("c"), "reject_and_close") is None
 
 
 def test_the_chosen_option_decides_over_the_typed_text() -> None:
-    flagged = _decision("c", payload={stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: ["s1"]})
+    flagged = _decision(
+        "c", payload={stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: ["s1"]}
+    )
     assert retarget.stale_evidence_answer(flagged, "approve", "Approve", "Resolve after the patch ships") is None
     assert retarget.stale_evidence_answer(flagged, "reject_and_close", "Reject and close", "ok") == ["s1"]
     assert retarget.stale_evidence_answer(flagged, "", None, "Close it, not relevant") == ["s1"]
@@ -239,7 +245,9 @@ async def test_the_case_goes_back_to_analysis_and_its_loop_runs(monkeypatch: pyt
     monkeypatch.setattr(case_history, "events_of", _events_of)
     monkeypatch.setattr(pending_events, "case_data", lambda c: {"case_id": str(c.id)})
     db = _Db()
-    item = _decision(case.id, payload={stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: ["s1"]})
+    item = _decision(
+        case.id, payload={stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: ["s1"]}
+    )
 
     events = await retarget.rerun_for_joined_signals(db, item, signals=["s1"], actor="person-1", now=NOW)
 
@@ -261,7 +269,9 @@ async def test_a_closed_case_is_never_rerun(monkeypatch: pytest.MonkeyPatch, sta
         return case
 
     monkeypatch.setattr(open_cases, "locked_case", _locked)
-    item = _decision(case.id, payload={stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: ["s1"]})
+    item = _decision(
+        case.id, payload={stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: ["s1"]}
+    )
     assert await retarget.rerun_for_joined_signals(_Db(), item, signals=["s1"], actor="p", now=NOW) is None
     assert case.state == state
 
@@ -270,7 +280,9 @@ async def test_a_closed_case_is_never_rerun(monkeypatch: pytest.MonkeyPatch, sta
 
 
 def test_fan_out_returns_a_flagged_close_member_to_its_own_card() -> None:
-    item = _decision("c", payload={stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: ["s1"]})
+    item = _decision(
+        "c", payload={stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: ["s1"]}
+    )
     # fan_out tests the mapped (option, label) pair of the member's own gate.
     assert retarget.stale_evidence_close(item, "reject_and_close", "Reject and close") == ["s1"]
     assert retarget.stale_evidence_close(item, "approve", "Approve") is None

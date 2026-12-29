@@ -552,7 +552,9 @@ async def test_a_reader_case_raises_its_events_once_and_takes_the_severity_of_it
         assert _names(reopening) == [case_topics.CASE_REOPENED]
         announced = (
             await session.execute(
-                select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == case_announce.ANNOUNCED)
+                select(CtemCaseEvent).where(
+                    CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == case_announce.ANNOUNCED
+                )
             )
         ).scalars()
         assert list(announced) == []

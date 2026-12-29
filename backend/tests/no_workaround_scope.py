@@ -235,7 +235,6 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/health/openaev_checks.py",
         "services/health/opencrq_checks.py",
         "services/health/opencti_checks.py",
-        "services/inventory/opencrq_detail_repair.py",
         "services/inventory/opencrq_primary_assets.py",
         "services/inventory/opencrq_tenant.py",
         "services/inventory/outbound_openaev.py",
@@ -371,16 +370,10 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/ctem/decisions/gate_answer.py",
         "services/ctem/decisions/gate_order.py",
         "services/ctem/decisions/remediation_decision.py",
-        "services/ctem/repairs/aikido_bare_name_repair.py",
         "services/ctem/repairs/family_key_repair.py",
-        "services/ctem/repairs/finding_subject_repair.py",
         "services/ctem/repairs/gate_state_repair.py",
-        "services/ctem/repairs/has_cve_key_repair.py",
         "services/ctem/repairs/openaev_asset_redecide.py",
-        "services/ctem/repairs/openaev_copy_repair.py",
-        "services/ctem/repairs/openaev_finding_class_repair.py",
         "services/ctem/repairs/openaev_finding_relabel.py",
-        "services/ctem/repairs/openaev_link_repair.py",
         "services/ctem/repairs/repository_scope_repair.py",
         "services/ctem/repairs/upgrade_repairs.py",
         "services/ctem/reporting/cases_overview.py",
@@ -833,10 +826,6 @@ KEPT: dict[str, dict[str, frozenset[str]]] = {
     },
     "a narration whose voice-over names no language: a named one always wins, and the speech model guesses otherwise": {
         "services/video_studio/voice.py": frozenset({"_ENGLISH_WORDS"}),
-    },
-    "a decision stored before #4326, read once by the repair at boot: nothing on it says a breach filed it, and the "
-    "dates alone would also name the decisions a person filed after the breach": {
-        "services/work_item_case_decision_fold.py": frozenset({"_SLA_FRAMING"}),
     },
 }
 

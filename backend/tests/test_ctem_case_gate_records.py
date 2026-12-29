@@ -73,7 +73,9 @@ def test_every_catalog_gate_has_its_item_key() -> None:
     from app.agents.builtin_agents import CTEM_SHARED_GATE_PREFIXES
     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
 
-    assert set(CTEM_GATE_KEYS) <= set(gate_keys.GATE_ITEM_PREFIXES), set(CTEM_GATE_KEYS) - set(gate_keys.GATE_ITEM_PREFIXES)
+    assert set(CTEM_GATE_KEYS) <= set(gate_keys.GATE_ITEM_PREFIXES), set(CTEM_GATE_KEYS) - set(
+        gate_keys.GATE_ITEM_PREFIXES
+    )
     for gate in ("ctem.production_change", "ctem.accept_risk", "ctem.close_without_retest"):
         assert set(gate_keys.GATE_ITEM_PREFIXES[gate]) <= set(CTEM_SHARED_GATE_PREFIXES), gate
 

@@ -71,11 +71,8 @@ each other open one to its facts. Null, the usual case: one issue only.
   with the version, product and severity of the issue asked, not its lead's.
 
 The findings an older build overwrote come back at the next whole read of their
-source; for a source that only delivers, `exposure_finding_issue_repair` rebuilds
-them once from the signals still kept. It reads which sources deliver once, then
-their signals alone, by id: never a question asked per signal, which read every
-finding of a source read whole each time. A run cut midway goes on from the last
-signal it read.
+source.
+
 
 ## Close and cut reads
 

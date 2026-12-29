@@ -132,10 +132,6 @@ def _gate(
     )
 
 
-def _request(case: CtemCase, state: str, what: str, at: datetime) -> Any:
-    return CtemCaseEvent(case_id=case.id, actor="agent", kind="evidence_request", at=at, to_value=state, reason=what)
-
-
 @pytest.mark.parametrize(
     ("text", "accepts"),
     [
@@ -242,127 +238,7 @@ async def test_the_same_text_by_a_delegated_agent_accepts_nothing(writes: list[d
     assert item.status == "open"
 
 
-@pytest.mark.asyncio
-async def test_the_repair_applies_a_pre_deploy_plain_accept_once(writes: list[dict[str, Any]]) -> None:
-    case = _case()
-    answered_at = NOW - timedelta(days=1)
-    events = [_gate(case, "waited", NOW - timedelta(days=2)), _gate(case, "answered", answered_at)]
-    payload = {"answer": {"text": PLAIN, "answered_at": answered_at.isoformat(), "answered_by": PERSON}}
-    assert await answer._apply_missed_accept(cast(AsyncSession, _Session([], [payload])), case, events, now=NOW)
-    assert case.state == "accepted_risk" and case.accepted_reason == PLAIN
-    assert writes[0]["actor"] == PERSON and writes[0]["actor_kind"] == "user"
-    assert not await answer._apply_missed_accept(cast(AsyncSession, _Session([], [])), case, events, now=NOW)
-    assert len(writes) == 1
-
-
-@pytest.mark.asyncio
-async def test_the_repair_leaves_a_delegated_plain_accept(writes: list[dict[str, Any]]) -> None:
-    case = _case()
-    answered_at = NOW - timedelta(days=1)
-    payload = {"answer": {"text": PLAIN, "answered_at": answered_at.isoformat(), "actor": "agent:delegate"}}
-    assert not await answer._apply_missed_accept(
-        cast(AsyncSession, _Session([], [payload])), case, [_gate(case, "answered", answered_at)], now=NOW
-    )
-    assert not writes
-
-
 # --- the boot repair: a case every gate of which is answered and nothing open waits on nobody ----------
-
-
-class _RepairDb:
-    """Serves the case ids, the cases, the gate events, then the decision payloads and evidence requests."""
-
-    def __init__(self, case: CtemCase, events: list[Any], *, payloads: list[Any], requests: list[Any]) -> None:
-        self.case, self.events, self.payloads, self.requests = case, events, payloads, requests
-        self.reads = 0
-        self.added: list[Any] = []
-
-    async def execute(self, stmt: Any) -> _Result:
-        self.reads += 1
-        if self.reads == 1:
-            return _Result([self.case.id])
-        if self.reads == 2:
-            return _Result([self.case])
-        if "decisions" in str(stmt):
-            # The asked cards (#5966): none recorded for this case.
-            return _Result([])
-        if "work_items" in str(stmt):
-            return _Result(self.payloads)
-        if "evidence_request" in stmt.compile().params.values():
-            return _Result(self.requests)
-        return _Result(self.events)
-
-    def add(self, row: Any) -> None:
-        self.added.append(row)
-
-
-@pytest.fixture
-def no_pairing(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _none(*_a: Any, **_k: Any) -> bool:
-        return False
-
-    monkeypatch.setattr(answer, "_pair_with_answer", _none)
-    monkeypatch.setattr(answer, "_end_withdrawn", _none)
-
-
-def _answered_case(text: str) -> tuple[CtemCase, list[Any], list[Any]]:
-    case = _case()
-    answered_at = NOW - timedelta(days=1)
-    events = [_gate(case, "waited", NOW - timedelta(days=2)), _gate(case, "answered", answered_at)]
-    return case, events, [{"answer": {"text": text, "answered_at": answered_at.isoformat()}}]
-
-
-@pytest.mark.asyncio
-async def test_the_repair_hands_back_an_answered_case_waiting_on_nothing(
-    writes: list[dict[str, Any]], no_pairing: None
-) -> None:
-    case, events, payloads = _answered_case("Please patch it this week.")
-    db: Any = _RepairDb(case, events, payloads=payloads, requests=[])
-    totals = await answer.repair(db, now=NOW)
-    assert totals["missed_accepts_applied"] == 0
-    assert totals["answered_cases_handed_back"] == 1
-    assert case.state == "analyzing" and not writes
-    [moved] = [r for r in db.added if getattr(r, "kind", None) == "state"]
-    assert (moved.from_value, moved.to_value) == ("waiting_decision", "analyzing")
-    # Idempotent: the case no longer waits on a decision.
-    again: Any = _RepairDb(case, events, payloads=payloads, requests=[])
-    assert (await answer.repair(again, now=NOW))["answered_cases_handed_back"] == 0
-
-
-@pytest.mark.asyncio
-async def test_the_repair_applies_the_widened_accept_instead_of_handing_back(
-    writes: list[dict[str, Any]], no_pairing: None
-) -> None:
-    case, events, payloads = _answered_case(PLAIN)
-    db: Any = _RepairDb(case, events, payloads=payloads, requests=[])
-    totals = await answer.repair(db, now=NOW)
-    assert totals["missed_accepts_applied"] == 1 and totals["answered_cases_handed_back"] == 0
-    assert case.state == "accepted_risk" and writes[0]["actor"] == PERSON
-
-
-@pytest.mark.asyncio
-async def test_the_repair_leaves_a_case_with_an_open_decision(
-    writes: list[dict[str, Any]], no_pairing: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def _other(_db: Any, case_id: str) -> set[str]:
-        return {f"ctem:validation:{case_id}"}
-
-    monkeypatch.setattr(open_gates, "open_gate_item_keys", _other)
-    case, events, payloads = _answered_case("Please patch it this week.")
-    db: Any = _RepairDb(case, events, payloads=payloads, requests=[])
-    assert (await answer.repair(db, now=NOW))["answered_cases_handed_back"] == 0
-    assert case.state == "waiting_decision" and db.added == []
-
-
-@pytest.mark.asyncio
-async def test_the_repair_leaves_a_case_with_an_open_evidence_request(
-    writes: list[dict[str, Any]], no_pairing: None
-) -> None:
-    case, events, payloads = _answered_case("Please patch it this week.")
-    request = _request(case, "open", "the server's exposure", NOW - timedelta(hours=2))
-    db: Any = _RepairDb(case, events, payloads=payloads, requests=[request])
-    assert (await answer.repair(db, now=NOW))["answered_cases_handed_back"] == 0
-    assert case.state == "waiting_decision" and db.added == []
 
 
 @pytest.mark.asyncio
@@ -388,8 +264,3 @@ async def test_the_hand_back_touches_only_waiting_decision(state: str) -> None:
     events = [_gate(case, "answered", NOW - timedelta(days=1))]
     assert not await answer._hand_back_answered(cast(AsyncSession, _Session([])), case, events, set(), now=NOW)
     assert case.state == state
-
-
-def test_the_repair_version_is_bumped() -> None:
-    assert int(answer.UPGRADE_REPAIR_VERSION) >= 5514
-    assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")

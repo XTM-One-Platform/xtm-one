@@ -38,21 +38,25 @@ OWN_PLATFORMS = frozenset({"filigran ai", "openaev", "opencrq", "opencti"})
 
 #: Modules that read one source, or hold one reader per source: they may name the sources, never a product.
 SOURCE_ADAPTERS: dict[str, str] = {
-    "services/ctem/repairs/aikido_bare_name_repair.py": "repairs the signals Aikido sent",
     "services/ctem/surface/attack_surface.py": "why each connected source it cannot read has no pass",
     "services/ctem/scheduling/background_passes.py": "the registry of the source passes",
     "services/ctem/sources/code_findings.py": "the spec of Defender's findings",
     "services/ctem/cases/source_control_reads.py": "reads Defender's members",
     "services/ctem/repairs/repository_scope_repair.py": "repairs the signals GitHub sent before #4205",
     "services/ctem/signals/signal_listeners.py": "one extractor per webhook source",
-    "services/ctem/repairs/upgrade_repairs.py": "the registry of the one-time repairs, each named after what it repairs",
 }
 
 #: ``(module, definition)`` holding a standard vocabulary, a format or a display name. None may decide whether a
 #: device is vulnerable.
 VOCABULARIES: dict[tuple[str, str], str] = {
-    ("services/ctem/reporting/cases_view.py", "_RULE_EXTENSIONS"): "file extension of each rule language, as agents write it",
-    ("services/ctem/assets/case_versions.py", "_ECOSYSTEM_ALIASES"): "package ecosystem names, mapped to their purl type",
+    (
+        "services/ctem/reporting/cases_view.py",
+        "_RULE_EXTENSIONS",
+    ): "file extension of each rule language, as agents write it",
+    (
+        "services/ctem/assets/case_versions.py",
+        "_ECOSYSTEM_ALIASES",
+    ): "package ecosystem names, mapped to their purl type",
     ("services/ctem/cases/source_control_reads.py", "SOURCE_LABEL"): "display name of the source",
     (
         "integrations/providers/github/dependabot_close_guard.py",
@@ -220,7 +224,7 @@ def test_generic_code_passes(source: str) -> None:
 
 def test_an_adapter_names_its_source_but_no_product() -> None:
     rows = product_rules.findings(ast.parse("def read(x):\n    return x == 'wiz' or x == 'macos'"))
-    assert {r.name for r in rows if not _kept("services/ctem/repairs/upgrade_repairs.py", r)} == {"macos"}
+    assert {r.name for r in rows if not _kept("services/ctem/repairs/repository_scope_repair.py", r)} == {"macos"}
     assert {r.name for r in rows if not _kept("services/ctem_new.py", r)} == {"wiz", "macos"}
 
 

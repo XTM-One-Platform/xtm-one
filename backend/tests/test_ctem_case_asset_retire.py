@@ -199,7 +199,10 @@ async def test_an_archived_repository_resolves_its_case_and_names_the_record() -
                     )
                 )
             ).all()
-            assert {(k, e) for k, e, _ in rows} >= {("issue_closed", close_reasons.ARCHIVED), ("state", close_reasons.ARCHIVED)}
+            assert {(k, e) for k, e, _ in rows} >= {
+                ("issue_closed", close_reasons.ARCHIVED),
+                ("state", close_reasons.ARCHIVED),
+            }
             # Every system close names the record id, its source and the status read (#3802).
             reasons = [r for k, _, r in rows if k in ("issue_closed", "state")]
             assert all(f"record {ids[2]}, source github, status inactive" in r for r in reasons)
@@ -401,7 +404,9 @@ async def test_the_heal_reopens_a_case_closed_on_an_activity_status() -> None:
                         evidence=close_reasons.ARCHIVED,
                     )
                 )
-                session.add(case_history.transition(case, "resolved", NOW, evidence=close_reasons.ARCHIVED, actor="system"))
+                session.add(
+                    case_history.transition(case, "resolved", NOW, evidence=close_reasons.ARCHIVED, actor="system")
+                )
                 case.resolution_kind = retire.RESOLUTION
             await session.commit()
             ids = (wrong.id, right.id)

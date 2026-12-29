@@ -30,7 +30,6 @@ from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.cases import case_asset_table as asset_table
 from app.services.ctem.cases import case_unaffected_close as close
 from app.services.ctem.cases import evidence_waits, product_fix_repair, relevance_record
-from app.services.ctem.repairs import unaffected_close_repair as repair
 from app.services.ctem.scoping import case_relevance
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -427,64 +426,3 @@ async def test_an_operating_system_build_is_dated_by_the_source_that_read_it() -
             case = await _case(session, org_id, name, **over)
             _scope(session, case, "proven affected")
             assert await _settle(session, case) is closes
-
-
-async def _closed(session: Any, case: CtemCase) -> None:
-    """*case* as the pass before #6661 left it."""
-    at = NOW - timedelta(days=1)
-    base = {"case_id": case.id, "actor": "system", "at": at}
-    member = (await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalar_one()
-    member.open = False
-    issue = f"signal:{member.external_id}"
-    session.add(CtemCaseEvent(**base, kind="issue_closed", issue=issue, evidence=close.EVIDENCE))
-    session.add(
-        CtemCaseEvent(
-            **base,
-            kind="state",
-            from_value="waiting_decision",
-            to_value="resolved",
-            reason=f"{close.EVIDENCE}: 1 not affected, 0 stale past 30 days",
-        )
-    )
-    case.state, case.resolution_kind = "resolved", close.RESOLUTION
-
-
-async def test_the_repair_reopens_what_the_pass_would_not_close_today() -> None:
-    async with _database() as sessions, sessions() as session:
-        org_id = await _org(session)
-        await _asset(session, org_id, "srv-1", ("red_hat", "kernel", DISTRIBUTION))
-        await _asset(session, org_id, "srv-2", ("linux", "kernel", "6.6.124"))
-        fixed: dict[str, Any] = {"fixed_versions": {"linux kernel": KERNEL_FIXES}}
-        exposed = await _case(session, org_id, "srv-1", hops=[_hop("srv-1")])
-        unsettled = await _case(session, org_id, "srv-2", **fixed)
-        _scope(session, unsettled, "unproven", below_bar_settled=False)
-        patched = await _case(session, org_id, "srv-2", **fixed)
-        _scope(session, patched, "proven affected")
-        decided = await _case(session, org_id, "srv-1", hops=[_hop("srv-1")])
-        by_person = await _case(session, org_id, "srv-1", hops=[_hop("srv-1")])
-        for case in (exposed, unsettled, patched, decided, by_person):
-            await _closed(session, case)
-        gate = {"kind": "gate", "from_value": "ctem.validation.non_readonly", "to_value": "answered"}
-        session.add(CtemCaseEvent(case_id=decided.id, actor=AGENT, at=NOW, **gate))
-        session.add(
-            CtemCaseEvent(
-                case_id=by_person.id, actor=AGENT, at=NOW, kind="state", from_value="analyzing", to_value="resolved"
-            )
-        )
-        await session.commit()
-
-        reopened, read, _last = await repair.reopen_wrong_unaffected_closes(session, now=NOW)
-        await session.commit()
-        assert (reopened, read) == (2, 5)
-        assert [c.state for c in (patched, decided, by_person)] == ["resolved"] * 3
-        for case, why in ((exposed, repair.MEMBER_EXPOSED), (unsettled, close.HELD_UNSETTLED)):
-            assert case.state != "resolved" and case.resolution_kind is None
-            member = (await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalar_one()
-            assert member.open is True
-            query = select(CtemCaseEvent.reason).where(
-                CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "state", CtemCaseEvent.at == NOW
-            )
-            assert list((await session.execute(query)).scalars()) == [repair.REOPEN_REASON.format(why=why)]
-        # The next sweep leaves them open, and a second repair changes nothing.
-        assert await _settle(session, exposed) is False and await _settle(session, unsettled) is False
-        assert (await repair.reopen_wrong_unaffected_closes(session, now=NOW))[0] == 0

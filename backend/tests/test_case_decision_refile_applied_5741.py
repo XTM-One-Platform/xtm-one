@@ -487,35 +487,3 @@ async def test_a_refiled_card_closes_when_an_applied_change_covers_it_6051(monke
         await _rule_applied(sessions, world, "tags: attack.T1016")
         assert await fold.settle_refiled_after_answer(world["case"], now=NOW) == 1
         assert key not in await _open_cards(sessions)
-
-
-@pytest.mark.integration
-async def test_existing_refiled_cards_are_untouched_by_the_boot_repair(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _database() as sessions:
-        world = await _world(sessions)
-        key = _gap_key(world["asset"], "T1110.001", "no_rule")
-        async with sessions() as session:
-            existing = WorkItem(
-                id=uuid.uuid4(),
-                user_id=world["user"].id,
-                title="Gap T1110.001",
-                description="Re-filed (#5611)",
-                payload={"ctem_case_id": str(world["case"]), "technique": "T1110.001", fold.REFILED_FROM_KEY: "x"},
-                status="blocked",
-                needs_human=True,
-                ask={
-                    "question": "Apply the drafted change of Gap T1110.001?",
-                    "options": [{"key": "done", "label": "Apply"}],
-                },
-                priority="high",
-                correlation_key=key,
-                source="agent",
-                last_activity_at=NOW,
-            )
-            session.add(existing)
-            await session.commit()
-            before = (dict(existing.ask or {}), existing.description, existing.status)
-            assert await fold.refile_ended_decisions(session, now=NOW) == []
-            await session.commit()
-            await session.refresh(existing)
-            assert (dict(existing.ask or {}), existing.description, existing.status) == before

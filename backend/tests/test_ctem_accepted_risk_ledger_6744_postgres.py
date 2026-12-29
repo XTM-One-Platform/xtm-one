@@ -156,7 +156,9 @@ async def test_an_asset_group_is_read_from_what_the_gate_resolved(world: Any) ->
     async with world.sessions() as session:
         inside, across = (frozenset({"lap-b", "laptops"}),), (frozenset({"lap-b", "laptops"}), frozenset({"srv-a"}))
         for reach, held in ((inside, 1), (across, 0)):
-            reading = await acceptance_cover.covering(session, world.signal("lap-b"), vertical="cyber", now=NOW, reach=reach)
+            reading = await acceptance_cover.covering(
+                session, world.signal("lap-b"), vertical="cyber", now=NOW, reach=reach
+            )
             assert len(reading.held) == held
 
 

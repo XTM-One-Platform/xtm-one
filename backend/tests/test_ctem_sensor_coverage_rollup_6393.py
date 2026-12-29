@@ -61,7 +61,10 @@ def _signal(asset_id: str, *, detail: str = "no_sensor") -> CtemSignal:
 
 @pytest.mark.parametrize("detail", ["no_sensor", "sensor_silent"])
 def test_a_sensor_blind_spot_keys_on_its_cause_not_its_device(detail: str) -> None:
-    first, second = fix_resolution.fix_of(_signal("a1", detail=detail)), fix_resolution.fix_of(_signal("a2", detail=detail))
+    first, second = (
+        fix_resolution.fix_of(_signal("a1", detail=detail)),
+        fix_resolution.fix_of(_signal("a2", detail=detail)),
+    )
     assert first.key == second.key == f"restore_coverage:cause/xtm_one/{detail}"
     assert first.kind == "restore_coverage"
     assert coverage_causes.coverage_cause(_signal("a1", detail=detail)) == ("xtm_one", detail)
@@ -193,7 +196,9 @@ async def test_a_device_under_the_open_cause_case_joins_it() -> None:
         later.organization_id = org_id
         session.add(later)
         await session.flush()
-        await case_open.open_from_signal(session, later, events=pending_events.PendingEvents(), now=NOW + timedelta(days=1))
+        await case_open.open_from_signal(
+            session, later, events=pending_events.PendingEvents(), now=NOW + timedelta(days=1)
+        )
         await session.flush()
         cases = await _open_cases(session, org_id)
         assert len(cases) == 1 and later.case_id == first.case_id == cases[0].id

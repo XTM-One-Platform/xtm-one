@@ -202,7 +202,9 @@ def _db(session: _Session) -> AsyncSession:
 async def test_an_active_signal_with_no_new_fact_opens_no_case(opening: dict[str, Any]) -> None:
     session = _Session()
     signal = _signal()
-    assert await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    assert (
+        await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    )
     assert opening["taken"] == 0  # no case, so no gate and no SLA
     assert signal.state == "watchlist"
     assert signal.case_id is None
@@ -232,7 +234,9 @@ async def test_a_signal_observed_before_the_settled_close_is_held_too(opening: d
     signal.observed_at = CLOSED - timedelta(hours=6)
     signal.last_seen_at = NOW
     session = _Session()
-    assert await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    assert (
+        await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    )
     assert opening["taken"] == 0
     assert signal.state == "watchlist" and signal.case_id is None
     assert (signal.decision or {})["reason_code"] == "settled_not_relevant"

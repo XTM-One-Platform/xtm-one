@@ -258,7 +258,9 @@ async def test_the_groups_of_one_already_open_fold_into_their_scenario_case() ->
             session.add(CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=True))
         await session.flush()
         assert len(await _open_cases(session, org_id)) == UNGROUPED_ASSETS
-        merged = await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW)
+        merged = await first_measurement_merge.merge_first_measurement_cases(
+            session, vertical="cyber", events=None, now=NOW
+        )
         await session.flush()
         cases = await _open_cases(session, org_id)
         # After: one case per scenario, plus the one a person triaged (kept as it is).
@@ -266,7 +268,10 @@ async def test_the_groups_of_one_already_open_fold_into_their_scenario_case() ->
         assert len(cases) == len(UNGROUPED_SCENARIOS) + 1
         keys = sorted(k for c in cases for k in c.keys if c.state == "new")
         assert keys == sorted(control_signals.first_measurement_key(s) for s in UNGROUPED_SCENARIOS)
-        assert await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW) == 0
+        assert (
+            await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW)
+            == 0
+        )
 
 
 @pytest.mark.integration
@@ -277,7 +282,9 @@ async def test_a_first_measurement_closes_its_member_and_the_last_one_resolves_t
         signals = [_signal(f"a{i}") for i in range(3)]
         await _open_all(session, org_id, signals)
         (case,) = await _open_cases(session, org_id)
-        closed = await member_close.close_first_measured(session, organization_id=org_id, measured_asset_ids={"a0"}, now=NOW)
+        closed = await member_close.close_first_measured(
+            session, organization_id=org_id, measured_asset_ids={"a0"}, now=NOW
+        )
         assert closed == 1
         assert case.title == "Measure 2 assets of Data theft for the first time (no test evidence yet)"
         assert case.state in OPEN_STATES
@@ -347,7 +354,9 @@ async def test_per_asset_first_measurement_cases_fold_into_their_group_once() ->
         )
         session.add(expired)
         await session.flush()
-        merged = await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW)
+        merged = await first_measurement_merge.merge_first_measurement_cases(
+            session, vertical="cyber", events=None, now=NOW
+        )
         await session.flush()
         assert merged == 3  # five cases, two groups: three folded into the two survivors
         cases = {c.title: c for c in await _open_cases(session, org_id)}
@@ -359,7 +368,10 @@ async def test_per_asset_first_measurement_cases_fold_into_their_group_once() ->
         theft = cases["Measure 3 assets of Data theft for the first time (no test evidence yet)"]
         assert theft.keys == ["restore_control:first_measurement/data theft"]
         # A re-run changes nothing; a new never-measured signal of the group joins the roll-up.
-        assert await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW) == 0
+        assert (
+            await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW)
+            == 0
+        )
         late = _signal("a9", scenario="Data theft")
         await _open_all(session, org_id, [late])
         assert late.case_id == theft.id
@@ -408,7 +420,10 @@ async def test_the_fold_takes_the_roll_up_of_the_same_organization_only() -> Non
             session.add(signal)
             session.add(CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=True))
         await session.flush()
-        assert await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW) == 1
+        assert (
+            await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW)
+            == 1
+        )
         await session.flush()
         (roll_up_b,) = await _open_cases(session, org_b)
         assert roll_up_b.id != roll_up_a.id

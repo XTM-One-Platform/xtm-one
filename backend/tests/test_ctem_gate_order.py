@@ -204,7 +204,9 @@ def test_record_evidence_request_writes_one_event_and_checks_its_fields() -> Non
     added: list[Any] = []
     db: Any = SimpleNamespace(add=added.append)
     case: Any = SimpleNamespace(id=uuid.uuid4())
-    evidence_waits.record_evidence_request(db, case, {"what": "Confirm polkit version", "assets": "39 Linux servers"}, actor="a")
+    evidence_waits.record_evidence_request(
+        db, case, {"what": "Confirm polkit version", "assets": "39 Linux servers"}, actor="a"
+    )
     assert [(e.kind, e.to_value, e.reason, e.evidence) for e in added] == [
         ("evidence_request", "open", "Confirm polkit version", "39 Linux servers")
     ]

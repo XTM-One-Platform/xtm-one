@@ -151,7 +151,9 @@ async def test_the_daily_pass_resolves_a_held_agent_gap(
     held_world.agents["aev-1"] = _agent_record("host-1", hours=2, external_id="aev-1")
     case = _gap_case(held_world, [_agent_signal("host-1", asset_id="aev-1")])
     held_world.gated.add(case.id)
-    out = await case_rescope_run.daily_blind_spot_pass(_CommitDb(), organization_id=ORG, now=NOW, clock=held_world.clock)  # type: ignore[arg-type]
+    out = await case_rescope_run.daily_blind_spot_pass(
+        _CommitDb(), organization_id=ORG, now=NOW, clock=held_world.clock
+    )  # type: ignore[arg-type]
     assert out["closed"] == 1 and out["closed_through_held_gate"] == 1 and out["close_proposed"] == 0
     assert case.state == "resolved"
 

@@ -239,7 +239,10 @@ async def test_off_open_from_signal_itself_opens_and_joins_nothing() -> None:
         async with sessions() as session:
             second = (await session.execute(select(CtemSignal).where(CtemSignal.case_id.is_(None)))).scalar_one()
             held = (await session.execute(select(CtemCase))).scalar_one()
-            assert await case_open.open_from_signal(session, second, events=pending_events.PendingEvents(), now=NOW) is None
+            assert (
+                await case_open.open_from_signal(session, second, events=pending_events.PendingEvents(), now=NOW)
+                is None
+            )
             assert await case_open.join_case(session, second, held, now=NOW) is False
             await session.commit()
             assert second.case_id is None and second.state == "confirmed"
@@ -280,7 +283,9 @@ async def test_off_the_sweep_after_a_pause_mid_transaction_reads_the_committed_s
             await _pause(sessions, world["admin"])
             assert await opening_pause.is_on(session, "cyber") is False
             counts = {"opened": 0, "joined": 0, "skipped": 0}
-            await case_open.open_waiting(session, vertical="cyber", events=pending_events.PendingEvents(), now=NOW, counts=counts)
+            await case_open.open_waiting(
+                session, vertical="cyber", events=pending_events.PendingEvents(), now=NOW, counts=counts
+            )
             await session.commit()
             assert counts == {"opened": 0, "joined": 0, "skipped": 0}
             assert await _cases(session) == 0

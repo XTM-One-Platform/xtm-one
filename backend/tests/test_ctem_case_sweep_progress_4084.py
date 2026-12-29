@@ -118,7 +118,9 @@ async def test_a_sweep_given_min_steps_runs_them_past_its_deadline(
 ) -> None:
     ran: list[str] = []
     _steps(monkeypatch, ran)
-    counts = await case_sweep.sweep(_Db(), events=pending_events.PendingEvents(), deadline=time.monotonic() - 1, min_steps=1)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(
+        _Db(), events=pending_events.PendingEvents(), deadline=time.monotonic() - 1, min_steps=1
+    )  # type: ignore[arg-type]
     assert ran == ["opening"]
     assert counts["steps_done"] == 1 and counts["stopped_at_step"] == case_sweep.SWEEP_STEPS.index("owners")
     # Without min_steps a sweep past its deadline still runs nothing (#4063 unchanged).

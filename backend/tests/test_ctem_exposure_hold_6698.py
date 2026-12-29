@@ -115,7 +115,9 @@ def test_an_asset_the_gate_refuses_keeps_its_own_reason() -> None:
 def test_another_surface_signal_is_decided_as_before() -> None:
     assert _decide(_listed(provider="attack_surface", detail="new_host", ports=[])).severity == "P3"
     assert _decide(_listed(event="", source="attack_surface")).outcome == "case"
-    assert _decide(_listed(cves=["CVE-2026-1000"])).record.get("reason_code") != exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE
+    assert (
+        _decide(_listed(cves=["CVE-2026-1000"])).record.get("reason_code") != exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE
+    )
 
 
 @pytest.mark.parametrize(
@@ -216,7 +218,10 @@ def test_open_ports_openaev_never_names_stop_the_wait_on_the_second_read() -> No
     first = hold.apply_look({"event": "asset_created"}, look, NOW)
     assert read.due_scans(first) == ["i1"] and OPEN_PORT_UNNAMED not in first
     waiting = _decide(_listed(**first))
-    assert (waiting.outcome, waiting.record["reason_code"]) == ("to_validate", exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE)
+    assert (waiting.outcome, waiting.record["reason_code"]) == (
+        "to_validate",
+        exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE,
+    )
     assert waiting.record["reason_params"] == {"open_port": "unnamed"}
     second = hold.apply_look(first, look, NOW)
     assert second[OPEN_PORT_UNNAMED] is True and not read.awaits_port_name(second)

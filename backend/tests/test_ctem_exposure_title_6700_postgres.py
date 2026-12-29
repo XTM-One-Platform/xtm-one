@@ -107,7 +107,9 @@ class World:
         async with self.sessions() as db:
             row = await db.get(CtemCase, case)
             fields: dict[str, Any] = {"kind": "rescan", "result": "failed", "conclusive": True, "source_mode": "active"}
-            await validation_record.record_validation(db, row, provider="openaev", ref=ref, now=NOW, **{**fields, **over})
+            await validation_record.record_validation(
+                db, row, provider="openaev", ref=ref, now=NOW, **{**fields, **over}
+            )
             await db.commit()
 
     async def set_title(self, case: uuid.UUID, title: str) -> None:

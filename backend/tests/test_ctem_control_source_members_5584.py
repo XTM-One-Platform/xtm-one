@@ -396,7 +396,8 @@ async def test_a_refused_member_is_recorded_again_a_recorded_one_is_not(monkeypa
     history = [
         (json.dumps({"source": ctem_control_members.CONTROL_MEMBER_SOURCE, "subject": "mac-1"}), side.RECORDED),
         (json.dumps({"source": ctem_control_members.CONTROL_MEMBER_SOURCE, "subject": "mac-2"}), side.UNRECORDED),
-        *[(json.dumps({"source": ctem_control_members.CONTROL_MEMBER_SOURCE, "subject": "mac-3"}), side.UNRECORDED)] * 3,
+        *[(json.dumps({"source": ctem_control_members.CONTROL_MEMBER_SOURCE, "subject": "mac-3"}), side.UNRECORDED)]
+        * 3,
     ]
     session = _Session([[({"check_id": "scid-5091"}, None)], history])
 
@@ -436,7 +437,9 @@ async def test_a_failed_read_is_noted_and_keeps_the_title(monkeypatch: pytest.Mo
     case = _case([SCID_KEY])
     fix = case_fix.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
     session = _Session([[({"check_id": "scid-5091"}, None)], []])
-    refused = source_control_reads.SourceRead(error=control_members.refused_message(403, "AdvancedQuery.Read.All"), tried_at="t0")
+    refused = source_control_reads.SourceRead(
+        error=control_members.refused_message(403, "AdvancedQuery.Read.All"), tried_at="t0"
+    )
 
     async def failing(*_a: Any, **_k: Any) -> source_control_reads.SourceRead:
         return refused
@@ -450,4 +453,7 @@ async def test_a_failed_read_is_noted_and_keeps_the_title(monkeypatch: pytest.Mo
 
 
 def test_the_title_without_a_name_uses_the_control_id_and_the_count() -> None:
-    assert ctem_control_members.control_case_title(SCID_KEY, _answer(["a"])) == "Restore the control scid-5091 (1 device failing)"
+    assert (
+        ctem_control_members.control_case_title(SCID_KEY, _answer(["a"]))
+        == "Restore the control scid-5091 (1 device failing)"
+    )

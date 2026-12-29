@@ -334,7 +334,9 @@ async def test_devices_the_inventory_covers_close_and_the_last_one_resolves() ->
             await _per_device_case(session, org_id, _signal(f"a{n}"), n)
         await coverage_cases.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW)
         await session.flush()
-        closed = await member_close.close_covered(session, organization_id=org_id, covered_asset_ids={"a0", "a1"}, now=NOW)
+        closed = await member_close.close_covered(
+            session, organization_id=org_id, covered_asset_ids={"a0", "a1"}, now=NOW
+        )
         await session.flush()
         cases = await _open_cases(session, org_id)
         assert closed == 2 and cases[0].title == "Restore OpenCRQ coverage: OS version unreadable on 1 device"

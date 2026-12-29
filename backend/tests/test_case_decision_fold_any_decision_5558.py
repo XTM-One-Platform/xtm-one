@@ -95,11 +95,6 @@ def test_two_gap_cards_of_one_case_have_distinct_titles() -> None:
     assert len(long) == 200 and long.startswith("Detection gap T1")
 
 
-def test_the_boot_repair_runs_again_for_5558() -> None:
-    assert fold.UPGRADE_REPAIR_VERSION == "5611-5558-3"
-    assert fold.UPGRADE_MARKER_KEY.endswith(":5611-5558-3")
-
-
 # -- PostgreSQL ------------------------------------------------------------------------------------
 
 
@@ -263,57 +258,3 @@ async def test_a_gap_card_folds_into_the_decision_routed_to_another_person() -> 
         card = await _gap_card(world, TECHNIQUES[1])
         assert card["folded_into"] == made["id"]
         assert await _waiting(sessions) == {uuid.UUID(made["id"])}
-
-
-@pytest.mark.integration
-async def test_the_boot_repair_folds_open_duplicates_without_losing_text() -> None:
-    async with _database() as sessions:
-        world = await _world(sessions)
-        async with sessions() as session:
-            decision = WorkItem(
-                id=uuid.uuid4(),
-                user_id=world["owner"].id,
-                title="Production change on a detection rule",
-                description="brief",
-                payload={"changes": [{"case_id": str(world["case"])}]},
-                status="blocked",
-                priority="high",
-                correlation_key="ctem:production-change:rule:edr-rule-2",
-                needs_human=True,
-                waits_for_user_id=world["owner"].id,
-                source="agent",
-                last_activity_at=NOW,
-            )
-            cards = [
-                WorkItem(
-                    id=uuid.uuid4(),
-                    user_id=world["user"].id,
-                    title=gap_card_title("Harden EDR", t),
-                    description=f"Drafted rule text {t}.",
-                    payload={"ctem_case_id": str(world["case"]), "technique": t},
-                    status="blocked",
-                    priority="high",
-                    correlation_key=_gap_key(world["asset"], t),
-                    needs_human=True,
-                    waits_for_user_id=world["user"].id,
-                    source="agent",
-                    last_activity_at=NOW,
-                )
-                for t in TECHNIQUES
-            ]
-            card_ids = [card.id for card in cards]
-            decision_id = decision.id
-            session.add_all([decision, *cards])
-            await session.commit()
-            counts = await fold.repair_case_decisions(session, now=NOW)
-            await session.commit()
-            assert counts["folded"] == len(TECHNIQUES)
-            session.expire_all()
-            kept = await session.get(WorkItem, decision_id)
-            assert kept is not None and kept.status == "blocked" and kept.needs_human
-            for t in TECHNIQUES:
-                assert f"Drafted rule text {t}." in kept.description
-            for card_id in card_ids:
-                ended = await session.get(WorkItem, card_id)
-                assert ended is not None and ended.status == "cancelled" and fold.is_platform_cancel(ended.payload)
-            assert (await fold.repair_case_decisions(session, now=NOW))["folded"] == 0

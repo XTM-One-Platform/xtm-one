@@ -102,7 +102,11 @@ class _World:
             await session.flush()
             session.add(
                 CtemCaseEvent(
-                    case_id=case.id, actor="agent", kind=case_relevance.RELEVANCE_KIND, at=at, evidence=json.dumps(record)
+                    case_id=case.id,
+                    actor="agent",
+                    kind=case_relevance.RELEVANCE_KIND,
+                    at=at,
+                    evidence=json.dumps(record),
                 )
             )
             session.add(self.signal(*hosts, kev=kev, cve=cve, case_id=case.id, **{"state": "case_opened", **member}))

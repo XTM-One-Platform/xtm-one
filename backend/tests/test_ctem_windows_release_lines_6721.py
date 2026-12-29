@@ -214,7 +214,9 @@ def test_one_product_name_keeps_the_fix_of_every_build_line() -> None:
 @pytest.mark.parametrize("last", [W26, "Windows 10 Version 1607"])
 def test_a_full_windows_advisory_fits_whatever_the_order(last: str) -> None:
     ordered = {**{p: f for p, f in ADVISORY.items() if p != last}, last: ADVISORY[last]}
-    offered = fix_resolution.with_product_fixes(case_fix.CaseFix(key="", kind="patch", title=""), {"fixes": ordered}).fixed_versions
+    offered = fix_resolution.with_product_fixes(
+        case_fix.CaseFix(key="", kind="patch", title=""), {"fixes": ordered}
+    ).fixed_versions
     assert offered == ADVISORY
 
 

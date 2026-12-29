@@ -77,7 +77,12 @@ def _group(group_id: uuid.UUID, items: list[SimpleNamespace], case_ids: list[uui
         }
         for n, (i, c) in enumerate(zip(items, case_ids, strict=True))
     ]
-    spec = {"kind": decision_group_cards.FIRST_MEASURE, "recipient": "user-1", "members": members, "option_keys": sorted(AGENT_SET)}
+    spec = {
+        "kind": decision_group_cards.FIRST_MEASURE,
+        "recipient": "user-1",
+        "members": members,
+        "option_keys": sorted(AGENT_SET),
+    }
     return SimpleNamespace(
         id=group_id,
         correlation_key=groups.group_key(decision_group_cards.FIRST_MEASURE, "user-1", sorted(AGENT_SET)),
@@ -290,7 +295,9 @@ async def test_the_retarget_releases_the_flagged_grouped_decisions(monkeypatch: 
 
     monkeypatch.setattr(stale_decisions, "open_decisions", _open)
     monkeypatch.setattr(decision_group_cards, "release_stale_members", _release)
-    flagged = await decision_recheck.flag_open_decisions(None, SimpleNamespace(id=case_id), old="11.0.1", new="11.0.8", now=NOW)
+    flagged = await decision_recheck.flag_open_decisions(
+        None, SimpleNamespace(id=case_id), old="11.0.1", new="11.0.8", now=NOW
+    )
     assert flagged == [item] and seen == [[item]]
 
 

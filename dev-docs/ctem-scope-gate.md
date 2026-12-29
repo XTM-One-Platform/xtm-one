@@ -211,15 +211,6 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   `unchanged`, `errors` (a case that raises is rolled back alone) and
   `next_cursor`. It reads no OpenCTI software remotely beyond the prefetch and
   adds nothing to `new_signal_recheck`.
-  #4442: the boot run (repair version `4442`) first decides again, per
-  organization, the `code_flaw` / `new_vulnerability` watchlist signals held
-  with `score_missing` (`scope_gate_store.recheck_score_missing`, 10
-  batches of 200, oldest first, each signal in its own savepoint): before
-  #4442 the gate read OpenCTI's CVSS v3 only, so a CVE scored in v4 alone was
-  "no score read". They are now weighed on the effective CVSS (v4, then v3,
-  then v2); a signal still unscored keeps `score_missing`, one the gate confirms
-  waits for the case sweep. Then the open cases are re-decided as above. The
-  totals add `score_missing_decided`.
   #6320: the same rows are also read again on schedule, by a pass of its own
   (`score_recheck`, `background_passes._score_recheck`, after the case
   sweep, on the kept gate reads). The OpenCTI update that scores a CVE sights
@@ -297,9 +288,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   a placeholder version (`0`, `0.0`, `*`, `-`: `libexpat 0 (<=2.8.3)` is
   `libexpat`); a bare release integer stays (`windows 11`). The same
   `split_family_keys` repair merges the signals split before, a sibling whose
-  evidence named no version giving its old key's family as its version; it runs
-  once at boot per repair version (`run_upgrade_repair`, a Redis marker, one
-  replica under an advisory lock), signals in a case or dismissed untouched.
+  evidence named no version giving its old key's family as its version, signals in a case or dismissed untouched.
 - The device's own operating system (#4282, #6609, #6750, version rule 6750): a reference
   that says a system and no release (`Windows`, `macOS`, its CPE included,
   `inventory/systems.py`), or a release of one numbered by releases, is compared on
@@ -497,9 +486,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    counts). The Signals page shows the row as New and says once, at the top,
    that OpenCTI is not answering and how many signals wait for it. A PIR desk
    hunt is complete without its threat read (its case opens on the threat id,
-   reach unproven by design). The boot repair `lookup_wait_repair` moved
-   the rows a build before #6237 left `exhausted` or incomplete back to `new`
-   (count logged). A failed read is never cached
+   reach unproven by design). A failed read is never cached
    as an answer (`_session_cached` keeps only `read` answers), so one miss does
    not decide the other signals of the same threat or CVE list for good. Within
    one bulk prefetch (`prepare_cve_reads`) a failure is met once per key: the
@@ -869,22 +856,6 @@ host the weakness is found on joins that case under the key's lock, so a burst
 of one family opens one case; the title names the weakness and the host, then
 counts the hosts (`Classical-only TLS key exchange on 12 hosts`). A CVE keeps
 its patch case.
-
-Boot repair `openaev_finding_class_repair` (version `4557-2`, one replica,
-a Redis marker): over the open cases no person decided whose members are all
-OpenAEV findings, a member stored without `finding_type` or
-`finding_observation` is read again (at most 1,000 per organization and boot;
-a finding OpenAEV no longer has is flagged `finding_orphan`). A case whose
-members are only notes, passive, orphan or unlinked findings closes
-`not_relevant` with the classes named, its cards and timers cancelled (a gate
-waiting for a person gets the close proposed instead). A case whose weakness
-members share one family and whose other members are notes, passive, orphan or
-unlinked findings sets those members aside (issue closed on the case, signal
-re-decided by its class, counted `set_aside`) and keeps the case; the per-host weakness
-cases of one family take the family key, fold into the oldest
-(`merge_open_duplicates`) and are re-titled with their host count. The run is
-recorded only when no finding was left unread and no case failed to repair
-(`repair_complete`), so the next boot retries both.
 
 ## 5. Policy fields (prioritization policy of the profile)
 

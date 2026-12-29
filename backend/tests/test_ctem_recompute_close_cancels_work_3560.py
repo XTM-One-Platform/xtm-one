@@ -130,7 +130,9 @@ async def _recompute(
     return db
 
 
-@pytest.mark.parametrize("evidence", [rules.FIXED_IN_INVENTORY, rules.ALL_FIXED_BELOW_RUNNING, close_reasons.CLOSED_AT_SOURCE])
+@pytest.mark.parametrize(
+    "evidence", [rules.FIXED_IN_INVENTORY, rules.ALL_FIXED_BELOW_RUNNING, close_reasons.CLOSED_AT_SOURCE]
+)
 async def test_a_recompute_resolve_cancels_the_case_work(
     work: dict[str, Any], monkeypatch: pytest.MonkeyPatch, evidence: str
 ) -> None:

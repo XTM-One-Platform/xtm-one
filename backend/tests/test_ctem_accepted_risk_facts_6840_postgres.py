@@ -18,7 +18,6 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import acceptance_edit
-from app.services.ctem.decisions import gate_answer as answers
 from app.services.ctem.risks import accepted_risk_edit as edits
 from app.services.ctem.risks import accepted_risk_fill as fill
 from app.services.ctem.risks import accepted_risk_view as views
@@ -283,31 +282,3 @@ async def test_a_reason_a_person_changed_in_the_ledger_is_kept(world: Any) -> No
             )  # fmt: skip
         await session.commit()
         assert await fill.correct_reason_sources(session, now=NOW) == 0
-
-
-@pytest.mark.parametrize("changed", [False, True], ids=["as recorded", "edited since"])
-async def test_a_reason_corrected_after_its_entry_was_written_is_corrected_on_both(
-    world: Any, desk: Any, changed: bool
-) -> None:
-    label = "Accept the risk with a review in 90 days"
-    case_id, _, entry = await _accepted(world, "srv-a")
-    async with world.sessions() as session:
-        case, row = await session.get(CtemCase, case_id), await session.get(CtemAcceptedRisk, entry.id)
-        case.accepted_reason, row.reason, row.reason_source = label, "My words" if changed else label, "person"
-        await session.commit()
-    item = uuid.UUID(await desk.answered(case_id, option="accept_90d"))
-    ask = {"question": "Accept?", "context": CARD, "options": [{"key": "accept_90d", "label": label}]}
-    async with world.sessions() as session:
-        from app.models.decision import Decision
-
-        decision = (await session.execute(select(Decision).where(Decision.source_id == item))).scalar_one()
-        decision.ask = ask
-        await session.commit()
-        case = await session.get(CtemCase, case_id)
-        assert await answers._correct_accepted_reason(session, case, [], now=NOW)
-        await session.commit()
-        assert not await answers._correct_accepted_reason(session, case, [], now=NOW)
-        assert case.accepted_reason == CARD
-    [now] = await _entries(world)
-    assert (now.reason, now.reason_source) == (("My words", "person") if changed else (CARD, "card"))
-    assert (now.covers, now.recheck_at, now.expires_at) == (entry.covers, entry.recheck_at, entry.expires_at)

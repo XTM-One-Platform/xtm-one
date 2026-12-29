@@ -43,7 +43,9 @@ OLD_KEY = f"control_decay:asset:{DEVICE}"
 def _member(key: str, **evidence: Any) -> side.SideFinding:
     named = source_control_reads.member_evidence(key)
     assert named is not None
-    return side.SideFinding(DEVICE, "asset", "control_decay", control_members.CONTROL_MEMBER_SOURCE, {**named, **evidence})
+    return side.SideFinding(
+        DEVICE, "asset", "control_decay", control_members.CONTROL_MEMBER_SOURCE, {**named, **evidence}
+    )
 
 
 # --- The key ---------------------------------------------------------------------------
@@ -203,7 +205,10 @@ async def _stored_under_the_old_key(session: Any, on: CtemCase | None, key: str)
         subject_kind="asset",
         subject_ref=DEVICE,
         dedupe_key=OLD_KEY,
-        evidence={**(source_control_reads.member_evidence(HEALTH) or {}), **(source_control_reads.member_evidence(key) or {})},
+        evidence={
+            **(source_control_reads.member_evidence(HEALTH) or {}),
+            **(source_control_reads.member_evidence(key) or {}),
+        },
         state="case_opened" if on else "new",
         case_id=on.id if on else None,
         recorded_via="listener",
@@ -230,7 +235,11 @@ def _recorded_event(case: CtemCase, signal: CtemSignal, key: str) -> CtemCaseEve
         issue=f"signal:{signal.id}",
         to_value=side.RECORDED,
         reason=json.dumps(
-            {"subject": DEVICE, "source": control_members.CONTROL_MEMBER_SOURCE, "evidence": source_control_reads.member_evidence(key)}
+            {
+                "subject": DEVICE,
+                "source": control_members.CONTROL_MEMBER_SOURCE,
+                "evidence": source_control_reads.member_evidence(key),
+            }
         ),
     )
 
@@ -243,7 +252,9 @@ async def test_a_device_the_old_key_left_on_another_case_joins_at_the_next_sweep
         org = await _org(session)
         a, b = await _case(session, org, HEALTH, first_state), await _case(session, org, SCID)
         old = await _stored_under_the_old_key(session, a, SCID)
-        assert control_signals.control_fix_of(old) == control_signals.control_fix_of(_Named(source_control_reads.member_evidence(SCID)))
+        assert control_signals.control_fix_of(old) == control_signals.control_fix_of(
+            _Named(source_control_reads.member_evidence(SCID))
+        )
         session.add(_recorded_event(b, old, SCID))
         await session.flush()
         await _sweep(session, b)

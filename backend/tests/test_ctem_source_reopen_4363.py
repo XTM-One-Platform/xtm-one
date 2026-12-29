@@ -88,7 +88,10 @@ async def test_close_then_reintroduced_reopens_the_member_once() -> None:
     member = _member(case, signal, open_=True)
     other = _member(case, _signal(case_id=case.id), open_=True)
     closing = CloseSession([signal], [member], [(other.external_id,)], case)
-    assert await member_close.close_signal_members(closing, organization_id=ORG, provider="github", external_id="1:775") == 1
+    assert (
+        await member_close.close_signal_members(closing, organization_id=ORG, provider="github", external_id="1:775")
+        == 1
+    )
     assert member.open is False and case.state == "analyzing"
 
     db = ReopenSession([signal], [member], case)
@@ -108,7 +111,12 @@ async def test_a_reopened_alert_reopens_a_case_its_source_close_resolved() -> No
     member = _member(case, signal, open_=True)
     closing = CloseSession([signal], [member], [None], case)
     await member_close.close_signal_members(
-        closing, organization_id=ORG, provider="github", external_id="1:775", events=pending_events.PendingEvents(), now=NOW
+        closing,
+        organization_id=ORG,
+        provider="github",
+        external_id="1:775",
+        events=pending_events.PendingEvents(),
+        now=NOW,
     )
     assert case.state == "resolved" and case.validations[-1]["kind"] == RESCAN_KIND
 
@@ -131,7 +139,9 @@ async def test_a_reopened_alert_whose_member_is_open_writes_nothing() -> None:
     db = ReopenSession([signal], [_member(case, signal, open_=True)], case)
     events = pending_events.PendingEvents()
     assert (
-        await member_reopen.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775", events=events)
+        await member_reopen.reopen_signal_members(
+            db, organization_id=ORG, provider="github", external_id="1:775", events=events
+        )
         == 0
     )
     assert db.added == [] and events.items == []
@@ -145,7 +155,9 @@ async def test_a_persons_close_is_never_undone() -> None:
     db = ReopenSession([signal], [member], case)
     events = pending_events.PendingEvents()
     assert (
-        await member_reopen.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775", events=events)
+        await member_reopen.reopen_signal_members(
+            db, organization_id=ORG, provider="github", external_id="1:775", events=events
+        )
         == 1
     )
     # The member counts under open_at_source_count; the decision stands.
@@ -158,7 +170,9 @@ async def test_a_resolve_by_a_person_after_the_rescan_is_never_undone() -> None:
     signal = _signal(case_id=case.id, trigger_path="code_flaw", state="case_opened")
     member = _member(case, signal, open_=False)
     db = ReopenSession([signal], [member, _state_event("user-1")], case)
-    assert await member_reopen.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775") == 1
+    assert (
+        await member_reopen.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775") == 1
+    )
     assert member.open is True and case.state == "resolved"
 
 
@@ -167,7 +181,9 @@ async def test_a_case_resolved_by_a_proving_check_is_never_undone() -> None:
     signal = _signal(case_id=case.id, trigger_path="code_flaw", state="case_opened")
     member = _member(case, signal, open_=False)
     db = ReopenSession([signal], [member], case)
-    assert await member_reopen.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775") == 1
+    assert (
+        await member_reopen.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775") == 1
+    )
     assert case.state == "resolved"
 
 

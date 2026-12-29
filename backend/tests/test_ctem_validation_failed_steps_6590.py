@@ -206,7 +206,9 @@ async def test_every_step_executed_leaves_the_pass_as_it_is(record: Any) -> None
 
 
 def test_the_store_keeps_the_named_rows_and_drops_the_unnamed_ones() -> None:
-    kept = validation_record._not_executed_row({"technique": "bogus", "status": "error", "inject_id": "inj-C", "title": "a\n b"})
+    kept = validation_record._not_executed_row(
+        {"technique": "bogus", "status": "error", "inject_id": "inj-C", "title": "a\n b"}
+    )
     assert kept == {"status": "ERROR", "inject_id": "inj-C", "title": "a b"}
     mapped = validation_record._not_executed_row({"technique": "t1113", "status": "ERROR"})
     assert mapped == {"technique": "T1113", "status": "ERROR"}
