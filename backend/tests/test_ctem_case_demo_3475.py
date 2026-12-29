@@ -127,7 +127,8 @@ def test_a_listed_demo_case_is_on_the_page_but_in_no_count() -> None:
 
 
 async def test_publish_drops_the_events_of_a_demo_case(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_publish, case_topics
+    from app.services.ctem.scoping import pending_events
 
     live, staged = uuid.uuid4(), uuid.uuid4()
 
@@ -157,10 +158,10 @@ async def test_publish_drops_the_events_of_a_demo_case(monkeypatch: pytest.Monke
     monkeypatch.setattr(database, "async_session", session)
     monkeypatch.setattr(platform_events, "publish", publish)
     monkeypatch.setattr(routing, "stamp_owners", stamp)
-    pending = loop.PendingEvents()
-    pending.add(loop.CASE_OPENED, {"case_id": str(live), "object_type": "ctem_case"}, "a")
-    pending.add(loop.CASE_OPENED, {"case_id": str(staged), "object_type": "ctem_case"}, "b")
-    assert await loop.publish_pending(pending) == 1
+    pending = pending_events.PendingEvents()
+    pending.add(case_topics.CASE_OPENED, {"case_id": str(live), "object_type": "ctem_case"}, "a")
+    pending.add(case_topics.CASE_OPENED, {"case_id": str(staged), "object_type": "ctem_case"}, "b")
+    assert await case_publish.publish_pending(pending) == 1
     assert published == [str(live)]
 
 
@@ -193,11 +194,11 @@ async def test_the_work_item_case_block_hides_a_demo_case_from_non_administrator
 
 def test_a_demo_case_queues_no_live_frame() -> None:
     """Aikido on #3477: a demo case's frame never reaches the activity channels of every active user."""
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.scoping import pending_events
 
     live = CtemCase(id=uuid.uuid4(), organization_id=uuid.uuid4(), demo=False, state="open")
     staged = CtemCase(id=uuid.uuid4(), organization_id=uuid.uuid4(), demo=True, state="open")
-    pending = loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     now = datetime.now(UTC)
     pending.frame(live, "validated", now)
     pending.frame(staged, "validated", now)
@@ -356,7 +357,7 @@ async def test_a_clone_of_a_resolved_and_an_open_case_copies_history_and_leaves_
 
 @pytest.mark.integration
 async def test_a_demo_case_is_in_no_list_count_or_loop_read_unless_asked() -> None:
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.scoping import open_cases
 
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
@@ -370,7 +371,7 @@ async def test_a_demo_case_is_in_no_list_count_or_loop_read_unless_asked() -> No
             )
         }
         assert clone.id not in default and clone.id in shown
-        assert clone.id not in {c.id for c in await loop._open_cases(session, world["org"], "cyber")}
+        assert clone.id not in {c.id for c in await open_cases.read_open_cases(session, world["org"], "cyber")}
         verdict = await run_start.case_start(session, clone.id)
         assert verdict.proceed is False and verdict.error == run_start.CASE_DEMO
         kept = await run_start.events_start(session, [{"object_type": "ctem_case", "object_id": str(clone.id)}])
@@ -480,12 +481,12 @@ async def test_the_signal_purge_and_the_package_repair_never_select_a_demo_case(
 
 
 async def test_no_clone_is_made_while_a_signal_purge_runs(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_signal_purge as purge
+    from app.services.ctem.cases import intake_pause
 
     async def running() -> bool:
         return True
 
-    monkeypatch.setattr(purge, "job_running", running)
+    monkeypatch.setattr(intake_pause, "job_running", running)
     source = CtemCase(organization_id=uuid.uuid4(), vertical="cyber", title="t", remediation_kind="upgrade")
     with pytest.raises(demo.CloneBusyError, match="signal purge is running"):
         await demo.clone_case(None, source, actor="admin")  # type: ignore[arg-type]

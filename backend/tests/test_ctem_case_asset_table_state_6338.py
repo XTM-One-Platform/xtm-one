@@ -17,7 +17,7 @@ from typing import Any
 
 from app.services import ctem_case_asset_table as table
 from app.services.ctem.assets import case_products
-from app.services.ctem_case_versions import CaseFlaw
+from app.services.ctem.assets.case_flaw import CaseFlaw
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 EARLY = (NOW - timedelta(days=3)).isoformat()

@@ -24,14 +24,24 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.llm_trace import LLMSpan, LLMTrace
 from app.models.organization import Organization
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_gate_order as order
 from app.services import ctem_merge_urgency_repair as urgency
-from app.services import ctem_not_relevant_close as not_relevant
 from app.services import ctem_settled_relevance as settled
+from app.services.ctem.cases import (
+    case_facts,
+    case_fold,
+    case_merge,
+    duplicate_merge,
+    exposure_read_record,
+    not_relevant_hold,
+    relevance_record,
+    scoping_verdicts,
+)
+from app.services.ctem.core import clock
+from app.services.ctem.scoping import case_relevance
 from app.services.ctem_case_scoping_origin import merged_from
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -41,7 +51,7 @@ NOW = datetime(2026, 12, 22, 4, 28, 50, tzinfo=UTC)
 OWN_SLA = NOW + timedelta(days=25)
 FALSE_SLA = NOW + timedelta(hours=23)
 AGENT = "11111111-1111-1111-1111-111111111111"
-AFFECTED, NOT_AFFECTED, UNPROVEN = loop.SCOPING_AFFECTED, loop.SCOPING_NOT_AFFECTED, loop.SCOPING_UNPROVEN
+AFFECTED, NOT_AFFECTED, UNPROVEN = scoping_verdicts.SCOPING_AFFECTED, scoping_verdicts.SCOPING_NOT_AFFECTED, scoping_verdicts.SCOPING_UNPROVEN
 
 
 @asynccontextmanager
@@ -81,14 +91,14 @@ def _scope(session: Any, case: CtemCase, verdict: str, at: datetime, score: int,
     """The three events ``update_case`` writes for a verdict."""
     base = {"case_id": case.id, "actor": AGENT, "at": at}
     relevance = {"score": score, "bar": 50, "relevant": score >= 50}
-    read = loop.exposure_read_record({"sources": [{"name": source or f"read {score}", "result": "seen"}]})
+    read = exposure_read_record.exposure_read_record({"sources": [{"name": source or f"read {score}", "result": "seen"}]})
     session.add_all(
         [
             CtemCaseEvent(**base, kind="note", reason=f"Verdict scoping: {verdict}."),
             CtemCaseEvent(
-                **base, kind=loop.RELEVANCE_KIND, evidence=json.dumps(loop.relevance_record(relevance), sort_keys=True)
+                **base, kind=case_relevance.RELEVANCE_KIND, evidence=json.dumps(relevance_record.relevance_record(relevance), sort_keys=True)
             ),
-            CtemCaseEvent(**base, kind=loop.EXPOSURE_READ_KIND, evidence=json.dumps(read)),
+            CtemCaseEvent(**base, kind=scoping_verdicts.EXPOSURE_READ_KIND, evidence=json.dumps(read)),
         ]
     )
 
@@ -100,7 +110,7 @@ async def _events(session: Any, case_id: uuid.UUID) -> list[CtemCaseEvent]:
 
 async def _merge(session: Any, target: CtemCase, *sources: CtemCase, now: datetime = NOW) -> None:
     await session.commit()
-    await store.merge_cases(
+    await case_merge.merge_cases(
         session,
         organization_id=target.organization_id,
         vertical="cyber",
@@ -115,8 +125,8 @@ async def _merge(session: Any, target: CtemCase, *sources: CtemCase, now: dateti
 
 async def _fold(session: Any, target: CtemCase, *sources: CtemCase) -> None:
     await session.commit()
-    assert await loop._fold_keeping_urgency(
-        session, target.organization_id, "cyber", target, list(sources), loop.DUPLICATE_MERGE_REASON, NOW
+    assert await case_fold.fold_keeping_urgency(
+        session, target.organization_id, "cyber", target, list(sources), duplicate_merge.DUPLICATE_MERGE_REASON, NOW
     )
     await session.commit()
 
@@ -126,7 +136,7 @@ async def _sweep(session: Any, target: CtemCase, *sources: CtemCase) -> None:
     for case in (target, *sources):
         case.keys = ["patch:vulnerability/CVE-2026-0001"]
     await session.commit()
-    assert await loop.merge_open_duplicates(session, vertical="cyber", events=None, now=NOW) == len(sources)
+    assert await duplicate_merge.merge_open_duplicates(session, vertical="cyber", events=None, now=NOW) == len(sources)
     await session.commit()
 
 
@@ -144,16 +154,16 @@ async def test_a_case_proven_not_affected_gives_nothing(merge: Any) -> None:
         await merge(session, kept, folded)
 
         assert await session.get(CtemCase, folded_id) is None
-        assert (kept.severity, rules.as_utc(kept.sla_due_at), kept.due_at) == ("P3", OWN_SLA, None)
+        assert (kept.severity, clock.as_utc(kept.sla_due_at), kept.due_at) == ("P3", OWN_SLA, None)
         events = await _events(session, kept.id)
         scoping = view_of.scoping_of(events)
         assert scoping is not None
         assert (scoping["verdict"], scoping["score"], scoping["bar"]) == (AFFECTED, 55, 50)
-        read = view_of.exposure_read_of(events)
+        read = case_facts.exposure_read_of(events)
         assert read is not None and [s["name"] for s in read["sources"]] == ["own"]
         moved = [e for e in events if e.kind == "note" and NOT_AFFECTED in (e.reason or "")]
         assert [merged_from(e) for e in moved] == [str(folded_id)]
-        assert not any(store.MERGE_PRIORITY_REASON in (e.reason or "") for e in events)
+        assert not any(case_merge.MERGE_PRIORITY_REASON in (e.reason or "") for e in events)
 
         own_record = await settled.settled_record(session, kept)
         assert own_record is not None and own_record["score"] == 55
@@ -182,7 +192,7 @@ async def test_every_other_folded_case_still_raises_the_survivor(merge: Any, ver
             _scope(session, folded, verdict, NOW - timedelta(seconds=15), 20)
         await merge(session, kept, folded)
 
-        assert (kept.severity, rules.as_utc(kept.sla_due_at)) == ("P1", FALSE_SLA)
+        assert (kept.severity, clock.as_utc(kept.sla_due_at)) == ("P1", FALSE_SLA)
         events = await _events(session, kept.id)
         scoping = view_of.scoping_of(events)
         assert scoping is not None and (scoping["verdict"], scoping["score"]) == (AFFECTED, 55)
@@ -197,7 +207,7 @@ async def test_the_urgency_comes_from_the_other_folded_cases_only() -> None:
         real = await _case(session, org_id, "P2", NOW + timedelta(days=3))
         _scope(session, harmless, NOT_AFFECTED, NOW - timedelta(minutes=1), 10)
         await _merge(session, kept, harmless, real)
-        assert (kept.severity, rules.as_utc(kept.sla_due_at)) == ("P2", NOW + timedelta(days=3))
+        assert (kept.severity, clock.as_utc(kept.sla_due_at)) == ("P2", NOW + timedelta(days=3))
 
 
 async def test_an_unscoped_survivor_stays_unscoped_after_a_not_affected_fold() -> None:
@@ -209,9 +219,9 @@ async def test_an_unscoped_survivor_stays_unscoped_after_a_not_affected_fold() -
         _scope(session, folded, NOT_AFFECTED, NOW - timedelta(minutes=1), 10)
         await _merge(session, kept, folded)
         events = await _events(session, kept.id)
-        assert view_of.scoping_of(events) is None and view_of.exposure_read_of(events) is None
-        assert not_relevant.scoping_of(events) is None
-        assert await not_relevant.held(session, kept, now=NOW) is None
+        assert view_of.scoping_of(events) is None and case_facts.exposure_read_of(events) is None
+        assert not_relevant_hold.scoping_of(events) is None
+        assert await not_relevant_hold.held(session, kept, now=NOW) is None
         assert kept.severity == "P3"
 
         # Its own verdict, once written, is the one served.
@@ -231,7 +241,7 @@ async def test_an_unscoped_survivor_takes_a_verdict_that_is_not_a_not_affected_o
         _scope(session, harmless, NOT_AFFECTED, NOW - timedelta(minutes=1), 10)
         await _merge(session, kept, affected, harmless)
         events = await _events(session, kept.id)
-        scoping, read = view_of.scoping_of(events), view_of.exposure_read_of(events)
+        scoping, read = view_of.scoping_of(events), case_facts.exposure_read_of(events)
         assert scoping is not None and (scoping["verdict"], scoping["score"]) == (AFFECTED, 60)
         assert read is not None and read["sources"][0]["name"] == "affected"
 
@@ -249,7 +259,7 @@ async def test_a_verdict_its_case_overruled_never_comes_back_through_a_second_me
         await _merge(session, last, middle, now=NOW + timedelta(minutes=1))
         events = await _events(session, last.id)
         assert view_of.scoping_of(events) is None
-        assert (last.severity, rules.as_utc(last.sla_due_at)) == ("P3", OWN_SLA)
+        assert (last.severity, clock.as_utc(last.sla_due_at)) == ("P3", OWN_SLA)
         assert str(first_id) in {merged_from(e) for e in events if e.kind == "note"}
 
 
@@ -284,7 +294,7 @@ async def _raised(session: Any, *, folded_verdict: str = NOT_AFFECTED, called: b
         _call(session, trace, own_at, str(case.id), AFFECTED)
         _call(session, trace, folded_at, folded_id[:8], folded_verdict)
     line = f"priority P3 -> P1; SLA {OWN_SLA.isoformat()} -> {FALSE_SLA.isoformat()}"
-    reason = f"Priority {store.MERGE_PRIORITY_REASON}: {line}"
+    reason = f"Priority {case_merge.MERGE_PRIORITY_REASON}: {line}"
     session.add_all(
         [
             CtemCaseEvent(case_id=case.id, actor=AGENT, kind="note", at=NOW, reason=reason),
@@ -303,7 +313,7 @@ async def test_the_repair_puts_the_priority_and_sla_back_once() -> None:
         first = await urgency.repair(session, now=FALSE_SLA + timedelta(hours=1))
         await session.commit()
         assert (first["repaired"], first["verticals"]) == (1, ["cyber"])
-        assert (case.severity, rules.as_utc(case.sla_due_at)) == ("P3", OWN_SLA)
+        assert (case.severity, clock.as_utc(case.sla_due_at)) == ("P3", OWN_SLA)
         await session.refresh(case)
         assert case.sla_breached_at is None
         events = await _events(session, case.id)
@@ -362,7 +372,7 @@ async def test_the_repair_leaves_a_case_whose_folded_case_is_not_proven_not_affe
         case = await _raised(session, **state)
         done = await urgency.repair(session, now=NOW + timedelta(hours=2))
         assert (done["repaired"], done["not_proven"]) == (0, 1)
-        assert (case.severity, rules.as_utc(case.sla_due_at)) == ("P1", FALSE_SLA)
+        assert (case.severity, clock.as_utc(case.sla_due_at)) == ("P1", FALSE_SLA)
 
 
 def test_the_note_of_a_merge_gives_back_only_values_it_names() -> None:

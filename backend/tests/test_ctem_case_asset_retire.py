@@ -20,7 +20,9 @@ from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetChange, OrganizationAssetRecord
 from app.models.work_item import WorkItem
 from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import case_topics
+from app.services.ctem.risks import case_events, close_reasons
+from app.services.ctem.scoping import case_history, pending_events
 
 NOW = datetime(2026, 11, 25, 13, 0, tzinfo=UTC)
 
@@ -46,7 +48,7 @@ def test_an_archived_tag_retires_the_asset_as_archived_and_names_the_record() ->
     records = [_read("filigranhq/scred-project", status="inactive", tags=("archived",), ext="123", rid="rec-1")]
     found = retire.retired_of(["filigranhq/scred-project", "123"], records, [])
     assert set(found) == {"filigranhq/scred-project", "123"}
-    assert found["123"].evidence == retire.ARCHIVED
+    assert found["123"].evidence == close_reasons.ARCHIVED
     assert found["123"].detail() == "record rec-1, source openaev, status inactive"
 
 
@@ -182,10 +184,10 @@ async def test_an_archived_repository_resolves_its_case_and_names_the_record() -
             await session.commit()
             ids = (archived.id, live.id, record.id)
         async with sessions() as session:
-            events = loop.PendingEvents()
+            events = pending_events.PendingEvents()
             assert await retire.close_retired_asset_cases(session, events=events, now=NOW) == 1
             await session.commit()
-            assert [name for name, _, _ in events.items] == [loop.CASE_RESOLVED]
+            assert [name for name, _, _ in events.items] == [case_topics.CASE_RESOLVED]
         async with sessions() as session:
             archived_case = await session.get(CtemCase, ids[0])
             assert archived_case.state == "resolved" and archived_case.resolution_kind == retire.RESOLUTION
@@ -197,7 +199,7 @@ async def test_an_archived_repository_resolves_its_case_and_names_the_record() -
                     )
                 )
             ).all()
-            assert {(k, e) for k, e, _ in rows} >= {("issue_closed", retire.ARCHIVED), ("state", retire.ARCHIVED)}
+            assert {(k, e) for k, e, _ in rows} >= {("issue_closed", close_reasons.ARCHIVED), ("state", close_reasons.ARCHIVED)}
             # Every system close names the record id, its source and the status read (#3802).
             reasons = [r for k, _, r in rows if k in ("issue_closed", "state")]
             assert all(f"record {ids[2]}, source github, status inactive" in r for r in reasons)
@@ -331,7 +333,7 @@ async def test_an_archive_chosen_on_an_option_with_preconditions_keeps_the_case_
                 ]
             )
             note = rd.outcome_note(rd.Decision(False, "answered by a person", chosen="A"), options)
-            session.add(loop._event(case.id, "system", "note", NOW, reason=note))
+            session.add(case_events.case_event(case.id, "system", "note", NOW, reason=note))
             await session.commit()
             case_id = case.id
         async with sessions() as session:
@@ -390,24 +392,24 @@ async def test_the_heal_reopens_a_case_closed_on_an_activity_status() -> None:
                 ).scalar_one()
                 member.open = False
                 session.add(
-                    loop._event(
+                    case_events.case_event(
                         case.id,
                         "system",
                         "issue_closed",
                         NOW,
                         issue=f"signal:{signal.id}",
-                        evidence=retire.ARCHIVED,
+                        evidence=close_reasons.ARCHIVED,
                     )
                 )
-                session.add(loop._transition(case, "resolved", NOW, evidence=retire.ARCHIVED, actor="system"))
+                session.add(case_history.transition(case, "resolved", NOW, evidence=close_reasons.ARCHIVED, actor="system"))
                 case.resolution_kind = retire.RESOLUTION
             await session.commit()
             ids = (wrong.id, right.id)
         async with sessions() as session:
-            events = loop.PendingEvents()
+            events = pending_events.PendingEvents()
             assert await retire.reopen_misretired_cases(session, events=events, now=NOW) == 1
             await session.commit()
-            assert [name for name, _, _ in events.items] == [loop.CASE_REOPENED]
+            assert [name for name, _, _ in events.items] == [case_topics.CASE_REOPENED]
         async with sessions() as session:
             reopened = await session.get(CtemCase, ids[0])
             assert reopened.state == "new" and reopened.resolution_kind is None

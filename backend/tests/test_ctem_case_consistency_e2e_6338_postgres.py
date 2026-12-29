@@ -33,7 +33,7 @@ from app.models.organization_profile import OrganizationProfileRecord
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_consistency as consistency
 from app.services import exposure_findings as ef
-from app.services.ctem_accepted_risk_fill import fill_cases
+from app.services.ctem.scoping.acceptance_fill import fill_cases
 from app.services.inventory import asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
