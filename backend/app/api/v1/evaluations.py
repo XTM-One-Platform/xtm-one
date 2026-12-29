@@ -960,7 +960,8 @@ async def _build_run_response(
         "agent_config_versions": run.agent_config_versions or None,
         "skill_versions": run.skill_versions or None,
         # What else the agent ran with (``evaluation/run_state.py``). Null on
-        # LLM Only, a flow, an external subject, or a run before the column.
+        # LLM Only, a flow, an external subject, a run before the column, or a
+        # state that could not be read.
         "run_state": run.run_state,
         # Score lineage. Null on runs scored before the column existed;
         # the UI renders that as unknown, never as fine.

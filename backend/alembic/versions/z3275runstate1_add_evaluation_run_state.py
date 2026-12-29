@@ -2,8 +2,8 @@
 
 The rest of what an evaluated agent runs with, read when its run starts
 (``app/services/evaluation/run_state.py``) and folded into every result's
-reuse fingerprint (#3275). NULL: LLM Only, a flow or an external subject, or a
-run before the column.
+reuse fingerprint (#3275). NULL: LLM Only, a flow or an external subject, a
+run before the column, or a state that could not be read.
 
 One nullable column, no default: metadata-only, but the ALTER takes ACCESS
 EXCLUSIVE on a table every run page and worker reads. Canonical pre-flight:

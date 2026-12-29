@@ -520,7 +520,8 @@ class EvaluationRun(_Subject, Base):
     # The rest of what the agent ran with, read when the run started
     # (``services/evaluation/run_state.py``): its settings and a digest of the
     # content they point to. Folded into every result's reuse fingerprint.
-    # NULL: LLM Only, a flow or an external subject, or a run before the column.
+    # NULL: LLM Only, a flow or an external subject, a run before the column, or
+    # a state that could not be read (that run reuses nothing).
     run_state: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True, default=None)
 
     # {dataset_id: version_number} pinned at trigger time. NULL: an older run,

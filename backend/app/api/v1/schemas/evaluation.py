@@ -809,7 +809,8 @@ class EvaluationRunResponse(BaseModel):
     skill_versions: dict[str, int] | None = None
     # The rest of what the agent ran with: its settings and a digest of the
     # content they point to (`services/evaluation/run_state.py`). `null` on LLM
-    # Only, a flow, an external subject, or a run older than the column.
+    # Only, a flow, an external subject, a run older than the column, or a state
+    # that could not be read.
     run_state: dict[str, Any] | None = None
     # Score lineage and judge provenance. `null` on runs older
     # than their column, and meaningful: the first reads "scored by an unknown

@@ -33,11 +33,13 @@ from app.models.prompt import Prompt
 from app.models.user import User
 from app.services import evaluation_engine as ee
 from app.services.evaluation.fingerprint import compute_input_fingerprint
+from app.services.evaluation.overrides import EvaluationOverrides
 from app.services.evaluation.run_state import (
     FINGERPRINTED_COLUMNS,
     NOT_AFFECTING_COLUMNS,
     PENDING_COLUMNS,
     RUN_STATE_COLUMNS,
+    load_agent_run_state,
 )
 from app.services.prompt_versioning import create_prompt_version
 from app.services.skill_versioning import create_skill_version
@@ -165,7 +167,8 @@ async def _evaluated_agent(
                 Prompt(user_id=owner.id, name="Second", description="two", content="2"),
             )
             kb = KnowledgeBase(name="Policies", description="The policies", user_id=owner.id)
-            s.add_all([skill, first, second, kb])
+            second_kb = KnowledgeBase(name="Runbooks", description="The runbooks", user_id=owner.id)
+            s.add_all([skill, first, second, kb, second_kb])
             await s.flush()
             if versioned_skill:
                 await create_skill_version(s, skill, author_id=owner.id)
@@ -180,7 +183,7 @@ async def _evaluated_agent(
                 skill_ids=[str(skill.id)],
                 skill_load_modes={str(skill.id): "always"},
                 prompt_ids=[str(first.id), str(second.id)],
-                knowledge_base_ids=[str(kb.id)],
+                knowledge_base_ids=[str(kb.id), str(second_kb.id)],
                 **(agent_fields or {}),
             )
             evaluation = Evaluation(
@@ -206,6 +209,7 @@ async def _evaluated_agent(
                 skill=skill.id,
                 prompts=[first.id, second.id],
                 kb=kb.id,
+                second_kb=second_kb.id,
                 evaluation=evaluation.id,
             )
 
@@ -245,8 +249,21 @@ async def _evaluated_agent(
             async with sm() as s:
                 return await evaluations_api.get_run(run_id=str(run_id), user=await s.get(User, ids.owner), db=s)
 
+        async def _state(overrides: dict) -> dict:
+            async with sm() as s:
+                return await load_agent_run_state(
+                    s, await s.get(Agent, ids.agent), EvaluationOverrides.of(overrides, evaluation_mode=True)
+                )
+
         yield SimpleNamespace(
-            run=_run, replay=_replay, change=_change, get_run=_get_run, agent_calls=agent_calls, ids=ids
+            run=_run,
+            replay=_replay,
+            change=_change,
+            get_run=_get_run,
+            state=_state,
+            sessions=sm,
+            agent_calls=agent_calls,
+            ids=ids,
         )
 
 
@@ -306,8 +323,7 @@ def _skills(state: dict) -> list[dict]:
 
 
 def _kb(state: dict) -> dict:
-    [kb] = state["knowledge_bases"]
-    return kb
+    return state["knowledge_bases"][0]
 
 
 # Each surface: its change, and what the second run's record shows.
@@ -346,9 +362,9 @@ _SURFACES: dict[str, tuple[Callable[[Any, SimpleNamespace], Awaitable[None]], Ca
         lambda s, ids: _set_prompt(s, ids, description="un"),
         lambda state: state["prompts"][0]["description"],
     ),
-    "prompt order": (
-        lambda s, ids: _set_agent(s, ids, prompt_ids=[str(ids.prompts[1]), str(ids.prompts[0])]),
-        lambda state: [prompt["name"] for prompt in state["prompts"]],
+    "prompt content sent live": (
+        lambda s, ids: _set_prompt(s, ids, content="one, edited"),
+        lambda state: state["prompts"][0]["content_digest"],
     ),
     "knowledge base name": (lambda s, ids: _set_kb(s, ids, name="Rules"), lambda state: _kb(state)["name"]),
     "knowledge base description": (
@@ -369,10 +385,6 @@ _SURFACES: dict[str, tuple[Callable[[Any, SimpleNamespace], Awaitable[None]], Ca
     "organization context mode": (
         lambda s, ids: _set_agent(s, ids, organization_context_mode="off"),
         lambda state: state["organization_context"],
-    ),
-    "organization notes": (
-        lambda s, ids: _set_agent(s, ids, customer_notes="Answer in French."),
-        lambda state: state.get("customer_notes_digest"),
     ),
     # Shared back with the evaluation's owner, who must still see the agent to run it.
     "owner": (
@@ -554,3 +566,198 @@ async def test_the_run_route_returns_the_run_state(monkeypatch):
 
     assert run.run_state["agent"]["name"] == "Agent"
     assert served["run_state"] == run.run_state
+
+
+# ── What the prompt carries beyond the agent row ─────────────────────────────
+
+
+async def _organization(s, name: str) -> None:
+    from app.models.organization import Organization
+    from app.models.organization_profile import OrganizationProfileRecord
+
+    organization = (await s.execute(select(Organization).where(Organization.role == "primary"))).scalar_one_or_none()
+    if organization is None:
+        organization = Organization(name=name, role="primary")
+        s.add(organization)
+        await s.flush()
+        s.add(OrganizationProfileRecord(organization_id=organization.id, profile={"name": name}, source="api"))
+        return
+    record = (
+        await s.execute(
+            select(OrganizationProfileRecord).where(OrganizationProfileRecord.organization_id == organization.id)
+        )
+    ).scalar_one()
+    record.profile = {**record.profile, "name": name}
+    record.revision += 1
+
+
+@pytest.mark.integration
+async def test_a_renamed_organization_executes_the_next_run(monkeypatch):
+    """The organization block opens the prompt: a new name is a new prompt."""
+    async with _evaluated_agent(monkeypatch) as evaluation:
+        await evaluation.change(lambda s, _ids: _organization(s, "Acme Bank"))
+        _first, first_run = await evaluation.run()
+        unchanged, _unchanged_run = await evaluation.run()
+        await evaluation.change(lambda s, _ids: _organization(s, "Globex Hospital"))
+        renamed, renamed_run = await evaluation.run()
+
+    assert first_run.run_state["organization_context"]["summary_digest"] is not None
+    assert unchanged.is_reused
+    assert not renamed.is_reused
+    assert (
+        renamed_run.run_state["organization_context"]["summary_digest"]
+        != first_run.run_state["organization_context"]["summary_digest"]
+    )
+
+
+@pytest.mark.integration
+async def test_a_change_of_the_fleets_autonomy_executes_the_next_run(monkeypatch):
+    """A fleet member's prompt states its fleet's autonomy level."""
+    from app.models.fleet import Fleet, FleetMember
+    from app.services.workspaces import create_workspace
+
+    async def _join_fleet(s, ids) -> None:
+        workspace = await create_workspace(s, user_id=ids.owner, name="Offices")
+        fleet = Fleet(user_id=ids.owner, slug="office", name="Office", workspace_id=workspace.id)
+        s.add(fleet)
+        await s.flush()
+        s.add(FleetMember(fleet_id=fleet.id, agent_id=ids.agent, role="member"))
+
+    async def _lower_autonomy(s, _ids) -> None:
+        (await s.execute(select(Fleet))).scalar_one().autonomy_level = "autonomous"
+
+    async with _evaluated_agent(monkeypatch) as evaluation:
+        await evaluation.change(_join_fleet)
+        _first, first_run = await evaluation.run()
+        await evaluation.change(_lower_autonomy)
+        second, second_run = await evaluation.run()
+
+    assert first_run.run_state["fleet_digest"] is not None
+    assert not second.is_reused
+    assert second_run.run_state["fleet_digest"] != first_run.run_state["fleet_digest"]
+
+
+@pytest.mark.integration
+async def test_reordering_prompts_sent_live_changes_nothing(monkeypatch):
+    """Prompts with no version are sent oldest first, whatever the agent's order."""
+    async with _evaluated_agent(monkeypatch) as evaluation:
+        await evaluation.run()
+        await evaluation.change(
+            lambda s, ids: _set_agent(s, ids, prompt_ids=[str(ids.prompts[1]), str(ids.prompts[0])])
+        )
+        second, second_run = await evaluation.run()
+
+    assert second.is_reused
+    assert [p["name"] for p in second_run.run_state["prompts"]] == ["First", "Second"]
+
+
+@pytest.mark.integration
+async def test_reordering_pinned_prompts_executes_the_next_run(monkeypatch):
+    """Pinned prompts are sent in pin order, which follows the agent's."""
+    async with _evaluated_agent(monkeypatch, versioned_prompts=True) as evaluation:
+        _first, first_run = await evaluation.run()
+        await evaluation.change(
+            lambda s, ids: _set_agent(s, ids, prompt_ids=[str(ids.prompts[1]), str(ids.prompts[0])])
+        )
+        second, second_run = await evaluation.run()
+
+    assert not second.is_reused
+    assert [p["name"] for p in second_run.run_state["prompts"]] == ["Second", "First"]
+    assert second_run.run_state["prompt_fragment_digest"] != first_run.run_state["prompt_fragment_digest"]
+
+
+@pytest.mark.integration
+async def test_reordering_knowledge_bases_executes_the_next_run(monkeypatch):
+    """The prompt lists the knowledge bases in the agent's order."""
+    async with _evaluated_agent(monkeypatch) as evaluation:
+        _first, first_run = await evaluation.run()
+        await evaluation.change(lambda s, ids: _set_agent(s, ids, knowledge_base_ids=[str(ids.second_kb), str(ids.kb)]))
+        second, second_run = await evaluation.run()
+
+    assert not second.is_reused
+    assert [kb["name"] for kb in first_run.run_state["knowledge_bases"]] == ["Policies", "Runbooks"]
+    assert [kb["name"] for kb in second_run.run_state["knowledge_bases"]] == ["Runbooks", "Policies"]
+
+
+@pytest.mark.integration
+async def test_dismissing_a_built_in_tools_notice_changes_nothing(monkeypatch):
+    """The notice dismissals the agent page stores in ``config`` are read by no turn."""
+    from app.services.builtin_tool_release_notice import DISMISSED_CONFIG_KEY
+
+    async with _evaluated_agent(monkeypatch) as evaluation:
+        await evaluation.run()
+        await evaluation.change(lambda s, ids: _set_agent(s, ids, config={DISMISSED_CONFIG_KEY: ["web.search"]}))
+        second, second_run = await evaluation.run()
+
+    assert second.is_reused
+    assert second_run.run_state["config"] == {}
+
+
+@pytest.mark.integration
+async def test_organization_notes_count_when_the_turn_sends_them(monkeypatch):
+    """With no pinned persona, the notes follow the agent's own persona."""
+    async with _evaluated_agent(monkeypatch, agent_fields={"persona": "Follow your skill."}) as evaluation:
+        _first, first_run = await evaluation.run()
+        await evaluation.change(lambda s, ids: _set_agent(s, ids, customer_notes="Answer in French."))
+        second, second_run = await evaluation.run()
+
+    assert first_run.persona_version_number is None
+    assert not second.is_reused
+    assert "customer_notes_digest" not in first_run.run_state
+    assert "customer_notes_digest" in second_run.run_state
+
+
+@pytest.mark.integration
+async def test_organization_notes_change_nothing_under_a_pinned_persona(monkeypatch):
+    """A run that pins its persona sends the pinned text alone, without the notes."""
+    async with _evaluated_agent(monkeypatch) as evaluation:
+        await evaluation.run()
+        await evaluation.change(lambda s, ids: _set_agent(s, ids, customer_notes="Answer in French."))
+        second, second_run = await evaluation.run()
+
+    assert second.is_reused
+    assert "customer_notes_digest" not in second_run.run_state
+
+
+@pytest.mark.integration
+async def test_a_resumed_run_keeps_the_record_of_its_first_start(monkeypatch):
+    """The record is the state of the run's first start; the entries still fingerprint the current one."""
+    first_start = {"recorded": "at the first start"}
+    async with _evaluated_agent(monkeypatch) as evaluation:
+        fresh, _fresh_run = await evaluation.run()
+        async with evaluation.sessions() as s:
+            [created] = await evaluations_api.trigger_evaluation(
+                evaluation_id=str(evaluation.ids.evaluation),
+                body=TriggerEvaluationRequest(reuse="off"),
+                user=await s.get(User, evaluation.ids.owner),
+                db=s,
+            )
+            (await s.get(EvaluationRun, uuid.UUID(str(created["id"])))).run_state = first_start
+            await s.commit()
+        async with evaluation.sessions() as s:
+            await ee.execute_evaluation_run(s, str(created["id"]))
+        async with evaluation.sessions() as s:
+            resumed = await s.get(EvaluationRun, uuid.UUID(str(created["id"])))
+            result = (
+                await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == resumed.id))
+            ).scalar_one()
+
+    assert resumed.run_state == first_start
+    assert result.input_fingerprint == fresh.input_fingerprint
+
+
+@pytest.mark.integration
+async def test_a_placebo_skill_is_recorded_as_the_text_the_run_sends(monkeypatch):
+    from app.services.builtin_tools import SkillSubstitute
+
+    async with _evaluated_agent(monkeypatch) as evaluation:
+        real = await evaluation.state({})
+        placebo = await evaluation.state(
+            {
+                "skill_substitutes": {
+                    str(evaluation.ids.skill): SkillSubstitute(name="neutral", description="", content="Be brief.")
+                }
+            }
+        )
+
+    assert real["skills"][0]["digest"] != placebo["skills"][0]["digest"]

@@ -3758,7 +3758,9 @@ async def execute_evaluation_run(
 
         # The rest of what the agent runs with (``evaluation/run_state.py``),
         # read once like the KB state and stored on the run as its record. A
-        # flow or an external subject has none.
+        # flow or an external subject has none. A resumed run fingerprints its
+        # remaining entries with the state read now, and keeps the record of
+        # its first start, as it keeps its other stamped settings.
         run_state: dict | None = None
         if run_execution_mode in ("full_loop", "skip_llm") and agent is not None and flow is None and external is None:
             run_state = await capture_run_state(
@@ -3771,8 +3773,9 @@ async def execute_evaluation_run(
             )
             if run_state is None:
                 reuse_enabled = False
-            run.run_state = run_state
-            await db.commit()
+            elif run.run_state is None:
+                run.run_state = run_state
+                await db.commit()
 
         if execution_mode_default == "full_loop" and agent is not None:
             try:

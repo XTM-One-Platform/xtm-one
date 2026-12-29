@@ -15,9 +15,10 @@
 
 The version numbers a run pins (persona, prompts, tracked config fields,
 skills) say which text was replayed, not everything the agent sends to the
-model. The run state is that rest: the raw values of the settings stored on
-the agent, and a digest of the content they point to (a skill's body, its
-bundled files). It is folded into every ``full_loop`` and ``skip_llm``
+model. The run state is that rest: the agent's settings, as stored or as the
+turn resolves them (the budget merged with the home fleet's, the platform
+defaults), and a digest of the content they point to (a skill's body, its
+bundled files, the organization and fleet blocks of the prompt). It is folded into every ``full_loop`` and ``skip_llm``
 fingerprint, so a change to any of it executes the next reuse-on run, and it is
 stored on the run (``EvaluationRun.run_state``) as the record of what ran.
 
@@ -42,7 +43,13 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.evaluation.overrides import EMPTY_OVERRIDES, EvaluationOverrides, without
+from app.services.evaluation.overrides import (
+    EMPTY_OVERRIDES,
+    EvaluationOverrides,
+    agent_turn_max_iterations,
+    turn_reasoning_effort,
+    without,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -204,6 +211,8 @@ async def _skills_state(
         access=await build_skill_access_context(db, agent.user_id, fallback_user_id=owner_id),
         always_load_ids=set(agent.always_load_skill_ids),
         version_pins=pins if isinstance(pins, dict) else None,
+        # A placebo arm's stand-ins, recorded as the text the run sends.
+        substitutes=overrides.get("skill_substitutes") or None,  # type: ignore[arg-type]
     )
     if not resolved:
         return []
@@ -230,14 +239,30 @@ async def _skills_state(
 async def _prompts_state(
     db: AsyncSession, agent: Any, overrides: EvaluationOverrides, prompt_pins: Mapping[str, object] | None
 ) -> list[dict[str, Any]]:
-    """The prompts the run sends, in order, with the name and description their
-    heading shows: those the run pins (*prompt_pins*, the run's
-    ``prompt_versions``) when its overrides carry their fragment, as a replay
-    sends them, else the agent's attached prompts, sent live."""
-    from app.models.prompt import Prompt
+    """The attached prompts the run sends, in the order it sends them, with the
+    name and description their heading shows.
 
-    sent = list(prompt_pins or ()) if overrides.has("prompt_fragment") else (agent.prompt_ids or ())
-    prompt_ids = [str(pid) for pid in sent]
+    A run whose overrides carry the prompt fragment sends the prompts it pins
+    (*prompt_pins*, the run's ``prompt_versions``), in pin order: their content
+    is the pinned version, and the fragment's own digest is recorded beside them
+    (``prompt_fragment_digest``). Otherwise the turn sends the attached prompts
+    live (``load_attached_prompts``: oldest first, empty ones dropped), so their
+    content is digested here.
+    """
+    from app.models.prompt import Prompt
+    from app.services.builtin_tools.prompting import load_attached_prompts
+
+    if not overrides.has("prompt_fragment"):
+        return [
+            {
+                "id": str(prompt.id),
+                "name": prompt.name,
+                "description": prompt.description or "",
+                "content_digest": _digest(prompt.content),
+            }
+            for prompt in await load_attached_prompts(db, agent.prompt_ids)
+        ]
+    prompt_ids = [str(pid) for pid in prompt_pins or ()]
     if not prompt_ids:
         return []
     rows = await db.execute(select(Prompt.id, Prompt.name, Prompt.description).where(Prompt.id.in_(prompt_ids)))
@@ -260,30 +285,47 @@ async def _knowledge_bases_state(db: AsyncSession, agent: Any, overrides: Evalua
     kbs = list((await db.execute(select(KnowledgeBase).where(KnowledgeBase.id.in_(kb_ids)))).scalars().all())
     granted = set(agent.writable_knowledge_base_ids)
     locks = await content_locked_knowledge_base_ids(db, [kb for kb in kbs if str(kb.id) in granted])
+    by_id = {str(kb.id): kb for kb in kbs}
+    # In the agent's order: the prompt lists them so.
     return [
         {
-            "id": str(kb.id),
-            "name": kb.name,
-            "description": kb.description or "",
-            "write_grant": str(kb.id) in granted,
-            "lock": locks.get(str(kb.id)),
+            "id": kb_id,
+            "name": by_id[kb_id].name,
+            "description": by_id[kb_id].description or "",
+            "write_grant": kb_id in granted,
+            "lock": locks.get(kb_id),
         }
-        for kb in sorted(kbs, key=lambda kb: str(kb.id))
+        for kb_id in kb_ids
+        if kb_id in by_id
     ]
 
 
-async def _effective_reasoning_effort(db: AsyncSession, agent: Any, overrides: EvaluationOverrides) -> str | None:
-    """A replay's pin, else the agent's own, else the platform default: the
-    resolution of ``run_agent_chat``."""
-    if overrides.has("reasoning_effort"):
-        pinned = overrides.get("reasoning_effort")
-        if isinstance(pinned, str) and pinned.strip():
-            return pinned
-    elif agent.reasoning_effort:
-        return str(agent.reasoning_effort)
-    from app.api.v1.platform_settings_helpers import get_platform_settings
+async def _organization_summary_digest(db: AsyncSession, agent: Any) -> str | None:
+    """A digest of the organization block that opens the prompt, ``None`` when
+    none is sent: its identity and category index, rendered without the counts
+    that move with every tracked item or imported asset."""
+    from app.services.organization.injection import effective_for, render_summary
+    from app.services.organization.profile import current_version
 
-    return (await get_platform_settings(db)).default_reasoning_effort
+    if not await effective_for(db, agent=agent):
+        return None
+    row = await current_version(db)
+    return _digest(render_summary(row)) if row is not None else None
+
+
+async def _fleet_digest(db: AsyncSession, agent: Any) -> str | None:
+    """A digest of the fleet blocks of the prompt (autonomy level and
+    instructions, who reads which facts), ``None`` outside any fleet. Read as
+    the evaluated turn reads them: the agent heads its own chain."""
+    from app.services.fleet_autonomy import turn_fleet_autonomy_block, turn_fleet_id
+    from app.services.fleet_source_holders import fleet_source_holders_block
+
+    chain = [str(agent.id)]
+    autonomy = await turn_fleet_autonomy_block(db, agent, chain)
+    if not autonomy:
+        return None
+    sources = await fleet_source_holders_block(db, agent, await turn_fleet_id(db, agent, chain))
+    return _digest([autonomy, sources or ""])
 
 
 async def load_agent_run_state(
@@ -305,9 +347,9 @@ async def load_agent_run_state(
     setting changes nothing.
     """
     from app.models.general_assistant_config import chat_loop_max_iterations
-    from app.services.evaluation.overrides import agent_turn_max_iterations
+    from app.services.builtin_tool_release_notice import DISMISSED_CONFIG_KEY
     from app.services.fleet_runs import fleet_run_defaults, member_budget_overrides
-    from app.services.organization.injection import effective_for, normalize_mode
+    from app.services.organization.injection import normalize_mode
 
     state: dict[str, Any] = {
         "agent": {
@@ -321,22 +363,28 @@ async def load_agent_run_state(
         "prompts": await _prompts_state(db, agent, overrides, prompt_pins),
         "skills": await _skills_state(db, agent, overrides, owner_id),
         "knowledge_bases": await _knowledge_bases_state(db, agent, overrides),
-        "config": agent.config or {},
+        # Less the notice dismissals the agent page writes there: no turn reads them.
+        "config": {key: value for key, value in (agent.config or {}).items() if key != DISMISSED_CONFIG_KEY},
         "budget": member_budget_overrides(agent.budget_config, await fleet_run_defaults(db, agent)).to_dict(),
-        "reasoning_effort": await _effective_reasoning_effort(db, agent, overrides),
+        "reasoning_effort": await turn_reasoning_effort(db, agent, overrides),
         "max_iterations": chat_loop_max_iterations(await agent_turn_max_iterations(db, agent, overrides)),
-        # The mode gates the organization tools, the cascade with the
-        # platform default the summary that opens the prompt.
+        # The mode gates the organization tools; the summary is the block
+        # that opens the prompt when the cascade with the platform resolves on.
         "organization_context": {
             "mode": normalize_mode(agent.organization_context_mode),
-            "summary": await effective_for(db, agent=agent),
+            "summary_digest": await _organization_summary_digest(db, agent),
         },
+        "fleet_digest": await _fleet_digest(db, agent),
     }
+    if overrides.has("prompt_fragment"):
+        state["prompt_fragment_digest"] = _digest(overrides.get("prompt_fragment") or "")
     output_format = agent.output_format or DEFAULT_OUTPUT_FORMAT
     if output_format != DEFAULT_OUTPUT_FORMAT:
         state["output_format"] = output_format
+    # Sent after the agent's own persona only: a run that pins its persona
+    # sends the pinned text alone.
     notes = (agent.customer_notes or "").strip()
-    if notes:
+    if notes and not overrides.has("persona"):
         state["customer_notes_digest"] = _digest(notes)
     if require_tool_approval:
         from app.services.hitl_whitelist import resolve_approve_tool_calls
