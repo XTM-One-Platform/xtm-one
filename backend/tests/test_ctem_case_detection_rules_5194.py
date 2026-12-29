@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.reporting import cases_view as view_of
 
 
 def _gap(key: str, **fields: object) -> dict[str, object]:

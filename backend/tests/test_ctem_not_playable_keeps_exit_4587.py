@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.validation import validation_scenario as scenario_mod
 from app.services.decision_ask import MAX_OPTIONS, normalize_ask
 
 _FOUND: dict[str, Any] = {

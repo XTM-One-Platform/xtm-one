@@ -28,10 +28,10 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_history as case_history
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import ctem_cases as tools_module
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import case_history
+from app.services.ctem.reporting import cases_view as view_of
 from tests.test_ctem_case_tools import ISSUE, env  # noqa: F401 (fixture)
 from tests.test_ctem_case_whole_history_2429 import busy  # noqa: F401 (fixture)
 

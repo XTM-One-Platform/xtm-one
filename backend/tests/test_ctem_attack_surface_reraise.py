@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services import ctem_attack_surface as surface
+from app.services.ctem.surface import attack_surface as surface
 
 NOW = datetime(2026, 11, 27, 16, 0, tzinfo=UTC)
 

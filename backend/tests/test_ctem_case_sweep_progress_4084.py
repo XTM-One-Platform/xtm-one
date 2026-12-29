@@ -23,8 +23,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_background_passes as passes
-from app.services import ctem_case_loop as loop
+from app.services.ctem.scheduling import background_passes as passes
+from app.services.ctem.scheduling import case_sweep, pass_budget
+from app.services.ctem.scoping import pending_events
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
 
 
@@ -53,7 +54,9 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
 def world(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     """``_case_sweep`` with a catch-up that ignores its deadline and spends the whole pass budget."""
     from app.core import database
-    from app.services import coordination_retention, ctem_case_routing, ctem_scope_gate_store
+    from app.services import coordination_retention
+    from app.services.ctem.cases import case_routing as ctem_case_routing
+    from app.services.ctem.scoping import parked_recheck
 
     state: dict[str, Any] = {"ran": [], "rechecks": 0, "released": 0, "catch_up_seconds": 0.06}
 
@@ -79,11 +82,11 @@ def world(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
         return {}
 
     monkeypatch.setattr(passes, "_paused", not_paused)
-    monkeypatch.setattr(loop, "sweep_due", due)
-    monkeypatch.setattr(loop, "release_sweep_slot", release)
+    monkeypatch.setattr(case_sweep, "sweep_due", due)
+    monkeypatch.setattr(case_sweep, "release_sweep_slot", release)
     monkeypatch.setattr(ctem_case_routing, "catch_up", greedy_catch_up)
     monkeypatch.setattr(coordination_retention, "effective_coordination_retention", retention)
-    monkeypatch.setattr(ctem_scope_gate_store, "recheck_parked", recheck)
+    monkeypatch.setattr(parked_recheck, "recheck_parked", recheck)
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     _steps(monkeypatch, state["ran"])
     return state
@@ -100,14 +103,14 @@ async def test_a_catch_up_that_spends_the_budget_still_lets_one_sweep_step_run(w
 
 
 async def test_over_one_call_per_step_every_sweep_step_runs(world: dict[str, Any], redis: _Redis) -> None:
-    for _ in loop.SWEEP_STEPS:
+    for _ in case_sweep.SWEEP_STEPS:
         await passes._case_sweep(time.monotonic() + 0.05)
     ran = {"merge first": "merge", "repair": "labels"}
     # The SLA step is inline (a query on the fake session), so no stub records it; the merge step records
     # two calls ("merge first") and the labels step two (#4213: "repair"): one step per call over the steps.
-    assert {ran.get(name, name) for name in world["ran"]} == set(loop.SWEEP_STEPS) - {"sla"}
-    assert len(world["ran"]) == len(loop.SWEEP_STEPS) + 1
-    assert world["released"] == len(loop.SWEEP_STEPS)
+    assert {ran.get(name, name) for name in world["ran"]} == set(case_sweep.SWEEP_STEPS) - {"sla"}
+    assert len(world["ran"]) == len(case_sweep.SWEEP_STEPS) + 1
+    assert world["released"] == len(case_sweep.SWEEP_STEPS)
 
 
 async def test_a_sweep_given_min_steps_runs_them_past_its_deadline(
@@ -115,18 +118,20 @@ async def test_a_sweep_given_min_steps_runs_them_past_its_deadline(
 ) -> None:
     ran: list[str] = []
     _steps(monkeypatch, ran)
-    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() - 1, min_steps=1)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(
+        _Db(), events=pending_events.PendingEvents(), deadline=time.monotonic() - 1, min_steps=1
+    )  # type: ignore[arg-type]
     assert ran == ["opening"]
-    assert counts["steps_done"] == 1 and counts["stopped_at_step"] == loop.SWEEP_STEPS.index("owners")
+    assert counts["steps_done"] == 1 and counts["stopped_at_step"] == case_sweep.SWEEP_STEPS.index("owners")
     # Without min_steps a sweep past its deadline still runs nothing (#4063 unchanged).
     ran.clear()
-    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() - 1)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(_Db(), events=pending_events.PendingEvents(), deadline=time.monotonic() - 1)  # type: ignore[arg-type]
     assert ran == [] and counts["steps_done"] == 0
 
 
 async def test_catch_up_with_a_past_deadline_returns_without_work(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core import database
-    from app.services import ctem_case_routing as routing
+    from app.services.ctem.cases import case_routing as routing
 
     def no_session() -> Any:
         raise AssertionError("a catch-up past its deadline opens no session")
@@ -140,7 +145,7 @@ async def test_catch_up_with_a_past_deadline_returns_without_work(monkeypatch: p
 async def test_a_forced_step_reads_a_short_floor_past_the_deadline_and_an_unforced_one_the_deadline(
     monkeypatch: pytest.MonkeyPatch, redis: _Redis
 ) -> None:
-    from app.services import ctem_case_drift_declared as drift
+    from app.services.ctem.cases import case_drift_declared as drift
 
     seen: list[float | None] = []
 
@@ -152,41 +157,43 @@ async def test_a_forced_step_reads_a_short_floor_past_the_deadline_and_an_unforc
     _steps(monkeypatch, ran)
     monkeypatch.setattr(drift, "close_declared_drift_cases", declared)
     # The cursor names 'declared' as the next step, so it is the forced one.
-    await loop._write_sweep_step(loop.SWEEP_STEPS.index("declared"), "next")
+    await case_sweep._write_sweep_step(case_sweep.SWEEP_STEPS.index("declared"), "next")
     past = time.monotonic() - 1
     started = time.monotonic()
-    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=past, min_steps=1)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(_Db(), events=pending_events.PendingEvents(), deadline=past, min_steps=1)  # type: ignore[arg-type]
     assert counts["steps_done"] == 1
     assert seen and seen[0] is not None
-    assert started + loop.FORCED_STEP_SECONDS - 1 <= seen[0] <= time.monotonic() + loop.FORCED_STEP_SECONDS
-    assert loop.FORCED_STEP_SECONDS < passes.PASS_GRACE_SECONDS
+    assert started + case_sweep.FORCED_STEP_SECONDS - 1 <= seen[0] <= time.monotonic() + case_sweep.FORCED_STEP_SECONDS
+    assert case_sweep.FORCED_STEP_SECONDS < pass_budget.PASS_GRACE_SECONDS
     # Within the budget the step reads the sweep's own deadline.
     seen.clear()
-    await loop._write_sweep_step(loop.SWEEP_STEPS.index("declared"), "next")
+    await case_sweep._write_sweep_step(case_sweep.SWEEP_STEPS.index("declared"), "next")
     future = time.monotonic() + 60
-    await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=future, min_steps=1)  # type: ignore[arg-type]
+    await case_sweep.sweep(_Db(), events=pending_events.PendingEvents(), deadline=future, min_steps=1)  # type: ignore[arg-type]
     assert seen == [future]
 
 
 async def test_a_complete_sweep_counts_every_step(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> None:
     ran: list[str] = []
     _steps(monkeypatch, ran)
-    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() + 60)  # type: ignore[arg-type]
-    assert counts["steps_done"] == len(loop.SWEEP_STEPS) and "stopped_at_step" not in counts
+    counts = await case_sweep.sweep(_Db(), events=pending_events.PendingEvents(), deadline=time.monotonic() + 60)  # type: ignore[arg-type]
+    assert counts["steps_done"] == len(case_sweep.SWEEP_STEPS) and "stopped_at_step" not in counts
 
 
 async def test_a_complete_sweep_with_nothing_to_do_is_still_logged(
     monkeypatch: pytest.MonkeyPatch, world: dict[str, Any], caplog: Any
 ) -> None:
-    from app.services import ctem_cases_store, ctem_decision_groups, ctem_retest_launches
+    from app.services.ctem.cases import cases_store as ctem_cases_store
+    from app.services.ctem.decisions import decision_groups as ctem_decision_groups
+    from app.services.ctem.validation import retest_launches as ctem_retest_launches
 
     async def idle(*_a: Any, **_k: Any) -> dict[str, int]:
-        return {"opened": 0, "steps_done": len(loop.SWEEP_STEPS)}
+        return {"opened": 0, "steps_done": len(case_sweep.SWEEP_STEPS)}
 
     async def nothing(*_a: Any, **_k: Any) -> int:
         return 0
 
-    monkeypatch.setattr(loop, "sweep", idle)
+    monkeypatch.setattr(case_sweep, "sweep", idle)
     # The passes after a complete sweep, idle too.
     monkeypatch.setattr(ctem_cases_store, "cancel_orphaned_close_work", nothing)
     monkeypatch.setattr(ctem_cases_store, "answer_orphaned_evidence_requests", nothing)
@@ -197,7 +204,7 @@ async def test_a_complete_sweep_with_nothing_to_do_is_still_logged(
     with caplog.at_level(logging.INFO, logger=passes.logger.name):
         await passes._case_sweep(time.monotonic() + 5)
     assert any(
-        "CTEM case sweep:" in r.getMessage() and f"'steps_done': {len(loop.SWEEP_STEPS)}" in r.getMessage()
+        "CTEM case sweep:" in r.getMessage() and f"'steps_done': {len(case_sweep.SWEEP_STEPS)}" in r.getMessage()
         for r in caplog.records
     )
 
@@ -208,7 +215,7 @@ async def test_a_sweep_stopped_before_its_first_step_is_logged(
     async def stopped_at_zero(*_a: Any, **_k: Any) -> dict[str, int]:
         return {"opened": 0, "stopped_at_step": 0, "steps_done": 0}
 
-    monkeypatch.setattr(loop, "sweep", stopped_at_zero)
+    monkeypatch.setattr(case_sweep, "sweep", stopped_at_zero)
     world["catch_up_seconds"] = 0.0
     with caplog.at_level(logging.INFO, logger=passes.logger.name):
         await passes._case_sweep(time.monotonic() + 5)

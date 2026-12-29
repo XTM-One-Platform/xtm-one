@@ -470,7 +470,7 @@ async def group_owners(
 
 async def default_owner_ref(db: AsyncSession, organization_id: uuid.UUID | None) -> OwnerRef | None:
     """The instance default case owner (#4963) as a user or group; ``None`` when unset or unmatched."""
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
 
     text = await ctem_case_owner.default_owner(db, organization_id)
     if not text:

@@ -18,8 +18,8 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_owner as owner_of
 from app.services.ctem.assets import signal_assets
+from app.services.ctem.cases import case_owner as owner_of
 from tests.test_ctem_case_owner import Session, _no_decider, _signal
 
 SAM = uuid.uuid4()
@@ -65,7 +65,7 @@ def test_the_subject_and_scope_come_first_then_the_matched_hosts_once() -> None:
 
 @pytest.mark.asyncio
 async def test_case_asset_names_reads_the_matched_host_not_the_installs(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     async def _installs(_db: Any, _case: Any) -> list[str]:
         return list(INSTALLS)

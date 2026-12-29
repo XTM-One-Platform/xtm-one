@@ -12,8 +12,9 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_version_match as matching
 from app.services import work_item
+from app.services.ctem.assets import gate_case
+from app.services.ctem.assets import version_match as matching
 from app.services.ctem.core import card_leads
 from app.services.ctem.signals import version_card
 
@@ -121,7 +122,7 @@ def test_the_line_follows_the_agent_subject_and_is_never_added_twice() -> None:
 )
 def test_only_the_remediation_and_mobilize_gate_keys_name_a_case(key: str, expected: bool) -> None:
     case_id = uuid.uuid4()
-    assert (matching.case_id_of(key.format(id=case_id)) == case_id) is expected
+    assert (gate_case.case_id_of(key.format(id=case_id)) == case_id) is expected
 
 
 class _Db:
@@ -137,7 +138,7 @@ def _case(kind: str = "upgrade") -> SimpleNamespace:
 
 
 async def test_the_platform_completes_a_mobilize_card_of_a_blind_upgrade_case(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     async def _no_inventory(_db: Any, _case: Any) -> None:
         return None
@@ -164,7 +165,7 @@ async def test_a_card_of_a_case_that_is_not_an_upgrade_or_of_another_key_is_unch
 
 
 async def test_an_unreadable_inventory_leaves_the_card_as_given(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     async def _fails(_db: Any, _case: Any) -> None:
         raise RuntimeError("inventory down")

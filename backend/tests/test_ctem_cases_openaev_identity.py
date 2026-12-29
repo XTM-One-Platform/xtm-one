@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import _common as openaev_common
-from app.services import ctem_cases_source as source
+from app.services.ctem.cases import cases_source as source
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 
@@ -147,7 +147,7 @@ async def test_the_remap_runs_only_when_openaev_answered(monkeypatch):
         return None
 
     monkeypatch.setattr(source, "_remap_gone_openaev", remap)
-    monkeypatch.setattr(source, "_organization_software", nothing)
+    monkeypatch.setattr(source, "organization_software", nothing)
     monkeypatch.setattr(source, "user_creds", nothing)
     read = await source.read_open_issues(None, "u", "cyber", remap=True)
     assert "openaev" in read.missing and called == []

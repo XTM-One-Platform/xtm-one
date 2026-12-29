@@ -15,20 +15,20 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.integration import Integration
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import ctem_added_sources as added
-from app.services import ctem_signal_path_use as path_use
-from app.services import ctem_signal_route_store as store
-from app.services import ctem_signal_routes_upgrade as upgrade
-from app.services import ctem_signal_sources as sources
-from app.services.ctem.signals import stored_routes
+from app.services.ctem.repairs import signal_routes_upgrade as upgrade
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import source_paths, stored_routes
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.stored_routes import Route, SourceRef
+from app.services.ctem.sources import added_sources as added
+from app.services.ctem.sources import signal_path_use as path_use
+from app.services.ctem.sources import signal_route_store as store
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 
 def _source(*, default_on: bool) -> tuple[str, str, str]:
-    for path, row in sources.PATH_SOURCES.items():
+    for path, row in source_paths.PATH_SOURCES.items():
         for s in row:
             if s.default_on is default_on and s.provider not in NO_INTEGRATION_PROVIDERS:
                 return s.provider, path, s.key
@@ -37,7 +37,7 @@ def _source(*, default_on: bool) -> tuple[str, str, str]:
 
 def _source_of_two_paths() -> tuple[str, str, str, str]:
     seen: dict[str, str] = {}
-    for path, row in sources.PATH_SOURCES.items():
+    for path, row in source_paths.PATH_SOURCES.items():
         for s in row:
             if s.provider in NO_INTEGRATION_PROVIDERS:
                 continue
@@ -110,7 +110,7 @@ async def test_switching_on_clears_an_older_exclusion_of_the_profile() -> None:
     provider, path, key = _source(default_on=True)
     async with _database() as sessions, sessions() as session:
         org, user, _ = await _organization(session, provider)
-        other = next(s.key for s in sources.PATH_SOURCES[path] if s.key != key)
+        other = next(s.key for s in source_paths.PATH_SOURCES[path] if s.key != key)
         profile = oc.parse_profile({"signal_sources": {"excluded": {path: [key, other]}}})
         await oc.save_version(session, profile, source="form", author_user_id=user, organization_id=org)
         await upgrade.write_upgrade(session, org, oc.parse_profile({}))
@@ -159,7 +159,7 @@ async def test_a_source_with_no_integration_added_gets_its_connected_ones() -> N
         # A source no connected integration can feed is refused, never reported as used.
         bare_path, bare = next(
             (p, s.key)
-            for p, row in sources.PATH_SOURCES.items()
+            for p, row in source_paths.PATH_SOURCES.items()
             for s in row
             if s.provider != provider and s.provider not in NO_INTEGRATION_PROVIDERS
         )
@@ -182,6 +182,6 @@ async def test_the_profile_lists_are_written_until_routes_exist(default_on: bool
 
 
 async def test_a_source_that_cannot_feed_the_path_is_refused() -> None:
-    path = next(iter(sources.PATH_SOURCES))
+    path = next(iter(source_paths.PATH_SOURCES))
     with pytest.raises(path_use.SourceUseError):
         await path_use.set_source_use(None, uuid.uuid4(), path, "nobody:pass", True, author_user_id=uuid.uuid4())  # type: ignore[arg-type]

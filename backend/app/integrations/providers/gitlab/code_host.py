@@ -141,7 +141,7 @@ def gitlab_dependency_findings(
 
     The dependency list answers them when the token may read the project's
     security dashboard; each one becomes a path 3 signal on the repository
-    asset (:mod:`app.services.ctem_code_findings`). Keyed ``<project id>:<vulnerability id>``.
+    asset (:mod:`app.services.ctem.sources.code_findings`). Keyed ``<project id>:<vulnerability id>``.
     """
     project_id = _text(project.get("external_id"), 40)
     if not project_id:

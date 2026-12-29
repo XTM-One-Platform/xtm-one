@@ -20,9 +20,9 @@ from app.core.base_path import public_url
 from app.integrations.providers.jira._common import markdown_to_adf
 from app.integrations.providers.servicenow import ticketing as sn_tk
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticket_contract as contract
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.ticketing import ticket_contract as contract
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)

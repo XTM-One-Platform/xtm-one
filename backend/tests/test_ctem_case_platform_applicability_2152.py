@@ -8,9 +8,9 @@ vulnerable Software naming no platform, an asset with no platform) keeps the mem
 
 from __future__ import annotations
 
-from app.services import ctem_case_versions as case_versions
-from app.services import ctem_cases_source as source
-from app.services import ctem_fixed_version as fixed_versions
+from app.services.ctem.assets import case_versions
+from app.services.ctem.assets import fixed_version as fixed_versions
+from app.services.ctem.cases import cases_source as source
 
 LABEL = "Oracle VirtualBox"
 WINDOWS_CPE = "cpe:2.3:a:oracle:vm_virtualbox:1.6.0:*:*:*:*:windows:*:*"

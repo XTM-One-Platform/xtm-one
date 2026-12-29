@@ -11,9 +11,10 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.core import case_tickets
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 
 NOW = datetime(2026, 12, 12, 14, 0, tzinfo=UTC)
 LEGACY = "11111111-1111-1111-1111-111111111111"
@@ -157,7 +158,7 @@ async def test_one_ticket_per_target_never_per_asset_with_182_assets(wired: dict
     assert apps_adapter.attached == []
     # Each target's ticket carries its own correlation; the description names it.
     assert infra.drafts[0].correlation.endswith("-infra") and infra.drafts[0].correlation in body
-    assert {tk.ticket_target(t) for t in tk.managed_tickets(case)} == {"infra", "apps"}
+    assert {case_tickets.ticket_target(t) for t in tk.managed_tickets(case)} == {"infra", "apps"}
     # A replay opens nothing more.
     again = await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=NOW)  # type: ignore[arg-type]
     assert not again.created and len(infra.drafts) == 1 and len(apps_adapter.drafts) == 1

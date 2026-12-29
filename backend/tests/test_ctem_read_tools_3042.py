@@ -24,12 +24,14 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
-from app.services import ctem_signal_sources as sources
-from app.services import ctem_signals as signals
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import CTEM_ADMIN_TOOL_NAMES, PASS_OUTCOMES_TOOL, build_ctem_admin_tools
 from app.services.builtin_tools.ctem_signals import signal_sources_report
+from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals, source_paths
+from app.services.ctem.sources import evidence_health as ctem_evidence_health
+from app.services.ctem.surface import attack_surface as ctem_attack_surface
 from app.services.inventory import query as q
 
 ORG = uuid.uuid4()
@@ -50,7 +52,7 @@ def _handler(user_id: str, name: str) -> Any:
 
 def _bound_on(path: str) -> Any:
     bound = sources.BoundSources()
-    for s in sources.PATH_SOURCES[path]:
+    for s in source_paths.PATH_SOURCES[path]:
         bound.add((s.provider, s.kind))
     return bound
 
@@ -78,8 +80,8 @@ def test_a_silent_live_path_says_why_with_its_last_evaluation() -> None:
 
 
 def test_a_path_with_signals_carries_its_counts_and_no_silent_reason() -> None:
-    first = sources.PATH_SOURCES["third_party_event"][0]
-    key = sources.source_key(first.provider, first.kind, first.name)
+    first = source_paths.PATH_SOURCES["third_party_event"][0]
+    key = source_paths.source_key(first.provider, first.kind, first.name)
     seen = {"count_30d": 4, "last_signal_at": "2026-11-28T10:00:00+00:00"}
     (path,) = signal_sources_report(
         _bound_on("third_party_event"),
@@ -238,6 +240,7 @@ class _Db:
 def admin_world(monkeypatch: pytest.MonkeyPatch) -> Any:
     from app.core import database
     from app.services import organizations
+    from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
 
     admin = SimpleNamespace(id=uuid.uuid4(), is_admin=True, email="admin@example.com")
 
@@ -249,7 +252,7 @@ def admin_world(monkeypatch: pytest.MonkeyPatch) -> Any:
 
     monkeypatch.setattr(database, "async_session", lambda: _Db(admin))
     monkeypatch.setattr(organizations, "get_primary", _primary)
-    for module in (ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness):
+    for module in (attack_surface_pass, evidence_health_pass, inventory_staleness_pass):
         monkeypatch.setattr(module, "scheduled_pass", _never)
     return admin
 

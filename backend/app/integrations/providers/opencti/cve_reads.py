@@ -3,7 +3,7 @@
 """What OpenCTI holds on a list of CVEs: their scores, their Software, their fixed versions and affected ranges.
 
 Reads only. Whose access a read runs with, its deadline and its cache are the caller's
-(:mod:`app.services.ctem_cve_software`). A read OpenCTI fails answers ``None``, never a guess.
+(:mod:`app.services.ctem.assets.cve_software`). A read OpenCTI fails answers ``None``, never a guess.
 """
 
 from __future__ import annotations
@@ -157,7 +157,7 @@ async def read_cve_scores(
 
 
 #: #6721: most pages of ``remediates`` relations one read of the product fixes follows: a Windows CVE alone names
-#: more than 20 products, and one read covers :data:`~app.services.ctem_cve_software.MAX_CVES` of them.
+#: more than 20 products, and one read covers :data:`~app.services.ctem.assets.cve_software.MAX_CVES` of them.
 PRODUCT_FIX_PAGES = 20
 
 #: Most ``has`` relations one bulk round trip reads (``MAX_RELATIONS`` per CVE list of a row before).
@@ -389,7 +389,7 @@ async def read_scores_bulk(
 
 def remediating_products(relations: list[dict[str, Any]]) -> tuple[tuple[str, str], ...]:
     """#6609: the ``(product, version)`` of each Software in *relations* that names both, each once (pure)."""
-    from app.services.ctem_fixed_version import parse_version
+    from app.services.ctem.assets.fixed_version import parse_version
 
     out: list[tuple[str, str]] = []
     for rel in relations:
@@ -403,7 +403,7 @@ def remediating_products(relations: list[dict[str, Any]]) -> tuple[tuple[str, st
 
 def remediating_versions(relations: list[dict[str, Any]]) -> list[str]:
     """#2829: the versions of the Software in *relations* (``remediates``), each once, in order (pure)."""
-    from app.services.ctem_fixed_version import parse_version
+    from app.services.ctem.assets.fixed_version import parse_version
 
     out: list[str] = []
     for rel in relations:
@@ -415,7 +415,7 @@ def remediating_versions(relations: list[dict[str, Any]]) -> list[str]:
 
 def course_of_action_versions(relations: list[dict[str, Any]]) -> list[str]:
     """#2829: the versions the Courses of Action in *relations* name as a plain upgrade, each once (pure)."""
-    from app.services.ctem_fixed_version import version_from_course_of_action
+    from app.services.ctem.assets.fixed_version import version_from_course_of_action
 
     out: list[str] = []
     for rel in relations:
@@ -432,7 +432,7 @@ def product_fixes(relations: list[dict[str, Any]]) -> dict[str, list[dict[str, s
     and version when the version field is empty or agrees (#2038). An entry without a product, a
     parsable version or a CVE name is dropped; each (product, version) is kept once per CVE.
     """
-    from app.services.ctem_fixed_version import parse_version, same_version
+    from app.services.ctem.assets.fixed_version import parse_version, same_version
 
     out: dict[str, list[dict[str, str]]] = {}
     for rel in relations:
@@ -509,7 +509,7 @@ type CveFixes = (
 
 def affected_ranges(relations: list[dict[str, Any]]) -> Pairs:
     """#6750: the ``(name, version)`` of each affected Software in *relations* that states a range, each once (pure)."""
-    from app.services.ctem_version_verdict import stated_ranges
+    from app.services.ctem.assets.version_verdict import stated_ranges
 
     out: dict[tuple[str, str], None] = {}
     for rel in relations:

@@ -24,14 +24,14 @@ from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding, ExposureIntake
 from app.models.integration import Integration
 from app.models.user import User
-from app.services import ctem_accepted_risk_fixed as risk_fixed
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
 from app.services import exposure_finding_issues as issues
 from app.services import exposure_finding_states as states
 from app.services import exposure_findings as ef
-from app.services.ctem_accepted_risk_fill import fill_cases
+from app.services.ctem.cases import acceptance_close, case_publish
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.risks import accepted_risk_fixed as risk_fixed
+from app.services.ctem.scoping.acceptance_fill import fill_cases
 from app.services.exposure_distribution_opencrq import evidence_body
 from tests import test_ctem_held_close_6580_postgres as cases
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -111,7 +111,7 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_World]:
     async def published(_pending: Any) -> None:
         return None
 
-    monkeypatch.setattr(loop, "publish_pending", published)
+    monkeypatch.setattr(case_publish, "publish_pending", published)
     async with scratch_database("findingstates", tables=ALL_TABLES, extensions=("vector",)) as db:
         world = _World(db.sessions)
         world.engine = db.engine
@@ -292,7 +292,7 @@ async def test_an_ignored_finding_does_not_end_an_accepted_risk(world: _World) -
         await session.commit()
     await world.check({"1": "ignored"})
     async with world.sessions() as session:
-        assert await risk_fixed.close_fixed_acceptances(session, now=NOW + timedelta(days=1)) == 0
+        assert await acceptance_close.close_fixed_acceptances(session, now=NOW + timedelta(days=1)) == 0
         signals = list((await session.execute(select(CtemSignal))).scalars())
         assert set((await risk_fixed.source_states(session, signals)).values()) == {"ended"}
         entry = (await session.execute(select(CtemAcceptedRisk))).scalar_one()

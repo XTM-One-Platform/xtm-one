@@ -21,7 +21,7 @@ export const CRYPTO_KIND_LABEL = {
   key: "Key",
 } as const satisfies Record<AssetCryptoComponent["kind"], string>;
 
-/** The verdicts, the most urgent first: the server's own order (ctem_crypto_store._order). */
+/** The verdicts, the most urgent first: the server's own order (crypto_store._order). */
 export const VERDICT_ORDER: readonly QuantumVerdict[] = ["yes", "unknown", "no"];
 
 /** The component as a person reads it: its name, with the key size when the source states one. */

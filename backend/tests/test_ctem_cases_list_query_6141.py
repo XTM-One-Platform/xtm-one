@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_list_query as lq
+from app.services.ctem.reporting import cases_list_query as lq
 
 NOW = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
 

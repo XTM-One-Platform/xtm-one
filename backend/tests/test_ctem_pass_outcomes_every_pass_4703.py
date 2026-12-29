@@ -20,12 +20,17 @@ from typing import Any
 import pytest
 
 from app.core import database
-from app.services import ctem_background_passes as passes
-from app.services import ctem_case_loop, ctem_pass_runs, ctem_signal_inbox, ctem_signal_inbox_metrics, organizations
 from app.services import fleet_health_signals as signals
+from app.services import organizations
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, build_ctem_admin_tools
+from app.services.ctem.cases import case_publish
 from app.services.ctem.core import pass_records
+from app.services.ctem.reporting import signal_inbox_metrics as ctem_signal_inbox_metrics
+from app.services.ctem.scheduling import background_passes as passes
+from app.services.ctem.scheduling import case_sweep, pass_budget
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
 ORG = uuid.uuid4()
 
@@ -115,12 +120,10 @@ class _Session:
 @pytest.fixture
 def sweep(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     """``_case_sweep`` with its collaborators stubbed; ``world['sweep']`` is the counts the sweep answers."""
-    from app.services import (
-        ctem_case_routing,
-        ctem_cases_store,
-        ctem_decision_groups,
-        ctem_retest_launches,
-    )
+    from app.services.ctem.cases import case_routing as ctem_case_routing
+    from app.services.ctem.cases import cases_store as ctem_cases_store
+    from app.services.ctem.decisions import decision_groups as ctem_decision_groups
+    from app.services.ctem.validation import retest_launches as ctem_retest_launches
 
     world: dict[str, Any] = {"sweep": {"steps_done": 11}, "sleep": 0.0}
 
@@ -144,8 +147,8 @@ def sweep(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     monkeypatch.setattr(passes, "_paused", not_paused)
     monkeypatch.setattr(database, "async_session", _Session)
     monkeypatch.setattr(ctem_case_routing, "catch_up", catch_up)
-    monkeypatch.setattr(ctem_case_loop, "sweep", do_sweep)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", publish_pending)
+    monkeypatch.setattr(case_sweep, "sweep", do_sweep)
+    monkeypatch.setattr(case_publish, "publish_pending", publish_pending)
     monkeypatch.setattr(ctem_cases_store, "cancel_orphaned_close_work", zero)
     monkeypatch.setattr(ctem_cases_store, "answer_orphaned_evidence_requests", zero)
     monkeypatch.setattr(ctem_decision_groups, "consolidate", zero)
@@ -161,11 +164,11 @@ async def test_a_completed_case_sweep_is_kept_with_its_settings_and_counts(
     run = await pass_records.read("case_sweep")
     assert run is not None and run["state"] == pass_records.COMPLETED
     assert run["outcome"]["steps_done"] == 11 and run["outcome"]["caught_up"] == 2
-    assert run["settings"]["budget_seconds"] == passes.PASS_BUDGET_SECONDS
+    assert run["settings"]["budget_seconds"] == pass_budget.PASS_BUDGET_SECONDS
     assert "recheck_budget_share" not in run["settings"]
     assert run["settings"]["min_steps"] == 1 and run["duration_s"] >= 0
     # A completed sweep keeps its slot for one cadence (#4049).
-    assert ctem_case_loop.SWEEP_SLOT_KEY in redis.store
+    assert case_sweep.SWEEP_SLOT_KEY in redis.store
 
 
 async def test_a_sweep_stopped_at_its_deadline_reads_partial_and_gives_its_slot_back(
@@ -176,14 +179,14 @@ async def test_a_sweep_stopped_at_its_deadline_reads_partial_and_gives_its_slot_
     run = await pass_records.read("case_sweep")
     assert run is not None and run["state"] == pass_records.PARTIAL
     assert run["outcome"]["stopped_at_step"] == 1
-    assert ctem_case_loop.SWEEP_SLOT_KEY not in redis.store
+    assert case_sweep.SWEEP_SLOT_KEY not in redis.store
 
 
 async def test_a_sweep_cancelled_past_its_budget_reads_interrupted_and_the_finding_names_its_id(
     monkeypatch: pytest.MonkeyPatch, redis: _Redis, sweep: dict[str, Any]
 ) -> None:
-    monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.05)
-    monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.05)
+    monkeypatch.setattr(pass_budget, "PASS_BUDGET_SECONDS", 0.05)
+    monkeypatch.setattr(pass_budget, "PASS_GRACE_SECONDS", 0.05)
     sweep["sleep"] = 60.0
     await passes.run_pass("case sweep", passes._case_sweep)
     run = await pass_records.read("case_sweep")
@@ -194,7 +197,7 @@ async def test_a_sweep_cancelled_past_its_budget_reads_interrupted_and_the_findi
     assert [r["state"] for r in history] == [pass_records.INTERRUPTED]
     # #6628: with the step it was in and the steps done.
     assert run["outcome"] == {"step": "owners", "steps_done": 1}
-    assert ctem_case_loop.SWEEP_SLOT_KEY not in redis.store
+    assert case_sweep.SWEEP_SLOT_KEY not in redis.store
     [finding] = await signals._cancelled_pass_findings()
     assert finding.evidence == ["case_sweep:1"]
 
@@ -237,7 +240,8 @@ def admin(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(ctem_signal_inbox, "dead_letter_count", _zero)
     monkeypatch.setattr(ctem_signal_inbox_metrics, "summary", _summary)
     # The outcomes the three profile passes keep are read elsewhere (#3042); here only their runs matter.
-    from app.services import ctem_evidence_health, ctem_inventory_staleness
+    from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
+    from app.services.ctem.sources import evidence_health as ctem_evidence_health
 
     async def _none(*_a: Any, **_k: Any) -> None:
         return None
@@ -280,7 +284,7 @@ async def test_case_sweep_by_name_answers_its_run_and_history(redis: _Redis, swe
         answer = json.loads(await _handler(admin)(name=name))
         assert answer["name"] == "case_sweep" and answer["tracked"] is True
         assert answer["run"]["state"] == pass_records.COMPLETED
-        assert answer["run"]["settings"]["budget_seconds"] == passes.PASS_BUDGET_SECONDS
+        assert answer["run"]["settings"]["budget_seconds"] == pass_budget.PASS_BUDGET_SECONDS
         assert [r["state"] for r in answer["history"]["case_sweep"]] == [pass_records.COMPLETED]
         assert answer["cancelled_last_hour"] is None
 

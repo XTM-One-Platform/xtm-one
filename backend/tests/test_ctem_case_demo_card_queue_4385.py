@@ -19,8 +19,8 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-from app.services import ctem_case_demo as demo
 from app.services import work_item as wi
+from app.services.ctem.cases import case_demo as demo
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)

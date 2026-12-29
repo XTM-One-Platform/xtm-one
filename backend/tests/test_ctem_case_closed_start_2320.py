@@ -17,8 +17,8 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES
-from app.services import ctem_case_run_start as run_start
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import case_run_start as run_start
+from app.services.ctem.cases import cases_store as store
 
 
 class _Db:

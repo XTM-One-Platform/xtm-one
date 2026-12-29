@@ -10,8 +10,8 @@ from __future__ import annotations
 from typing import Any
 
 from app.integrations.providers.opencti import posture_reads as octi_posture
-from app.services import ctem_metrics_collector as collector
-from app.services.ctem_funnel import LIVE, build_funnel
+from app.services.ctem.reporting import metrics_collector as collector
+from app.services.ctem.reporting.funnel import LIVE, build_funnel
 
 _SPLIT = {"total": 28, "reachable": 28, "unreachable": 0, "unknown": 0, "endpoints": 28}
 _STACK = [

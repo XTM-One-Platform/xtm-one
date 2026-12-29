@@ -14,7 +14,7 @@ import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_case_asset_retire as retire
+from app.services.ctem.cases import case_asset_retire as retire
 from tests.test_ctem_case_asset_retire import NOW, _database, _org, _record
 
 

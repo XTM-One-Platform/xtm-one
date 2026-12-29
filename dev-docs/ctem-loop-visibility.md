@@ -39,7 +39,7 @@ except the loop trace), what the user sees there, and the item that feeds it.
 | 3 | Scope gate | Same row, Prioritization stage page (watchlist count), loop trace | `case_opened` or `watchlist`, with the reason ("Watchlist: criticality medium, below high") | CTEM-02 scope gate (`ctem_signals.decision`) |
 | 4 | Case opened | Cases board, cases counts row, Act now, Done for you (outcomes lane) | New card on the board in "Needs attention", the counts row moves, an Act now row when the severity asks for it | CTEM-03 cases from signals, stream frame `ctem_case_update` |
 | 5 | Prioritise | Case page summary, Act now ranking | Severity P1 to P3 chip with its one-line why, SLA time left | CTEM-02 severity, CTEM-03 SLA |
-| 5b | Review (step 3) | Case page card "Analyst review", case page History | The threat package drafted in OpenCTI (the Grouping and its link, for a viewer who reads OpenCTI; "restricted" for anyone else), "Coverage requested in OpenCTI"; gate `ctem.analyst_review` as "Analyst review skipped by policy" (the default, never hidden), the waiting review on the unified work-item decision card (item `ctem:review:<case>`), or who answered: a person or the analyst's mark in OpenCTI; never blank | CTEM-16 (`manage_opencti_security_coverage`, `ctem_analyst_mark`), CTEM-16-UI (`threat_package` case event, `update_ctem_case` `threat_package`) |
+| 5b | Review (step 3) | Case page card "Analyst review", case page History | The threat package drafted in OpenCTI (the Grouping and its link, for a viewer who reads OpenCTI; "restricted" for anyone else), "Coverage requested in OpenCTI"; gate `ctem.analyst_review` as "Analyst review skipped by policy" (the default, never hidden), the waiting review on the unified work-item decision card (item `ctem:review:<case>`), or who answered: a person or the analyst's mark in OpenCTI; never blank | CTEM-16 (`manage_opencti_security_coverage`, `analyst_mark`), CTEM-16-UI (`threat_package` case event, `update_ctem_case` `threat_package`) |
 | 6 | Validate | Case page card "Validation", case page history, Validation stage page, loop trace | "Validation requested", then "Not exposed" (closes) or "Exposed on N assets" with the link to the OpenAEV run; per validation reference the run order of the target asset groups; gate A (`ctem.validation.non_readonly`) as passed automatically at the fleet's level, or the waiting test on the unified work-item decision card (item `ctem:validation:<case>`) | CTEM-15 OpenAEV events, CTEM-13 exposure result, CTEM-12 (`validations[].run_order`; `safe_mode` no longer rendered, #1810) |
 | 7 | Decide | Act now (case row: "Remediation decision waits"), case page card "Remediation decision", case History | "Decided by policy" with the option and why, or the waiting decision on the unified work-item decision card (options with figures, the recommendation; figures only for a reader of that item), or who answered and the option; each `gate` event of the History in words (gate, passed automatically, waited, answered) | CTEM-17 decision gate (`ctem.remediation.decision`), item `ctem:remediation:<case>` |
 | 8 | Mobilise | Cases board, case page | Owner, due date, ticket key and status chip | CTEM-19 ticketing |
@@ -47,7 +47,7 @@ except the loop trace), what the user sees there, and the item that feeds it.
 | 10 | Close and feed back | Cases board (Resolved), Governance and Risk, loop trace | The resolution kind (not exposed, mitigated, fixed, accepted risk) and its proof; what was fed back (scope, inventory, PIRs) | CTEM-03, CTEM-30 measures |
 
 Loop measures (stage 10, Governance and Risk, card "Loop measures"):
-`GET /ctem-cases/measures` (`services/ctem_loop_measures.py`) gives the median
+`GET /ctem-cases/measures` (`services/ctem/reporting/loop_measures.py`) gives the median
 hours from signal to case (the earliest origin signal's `observed_at` to the
 case's `created` event), case to first `validation` event, case to decision
 (the first `state` event to `in_progress` or `accepted_risk`; CTEM-17's
@@ -142,7 +142,7 @@ loop, and why".
   a stage lights within the stream latency, without a reload.
 - **Data**: `GET /api/v1/ctem-signals/{id}` (signal, decision, case id) and
   `GET /api/v1/ctem-cases/{id}` (the case read per viewer, history). The
-  signal read also carries `case_progress` (#4447, `ctem_signals.case_progress`):
+  signal read also carries `case_progress` (#4447, `signals.case_progress`):
   the stage the signal's case waits at (`new` Prioritize, `analyzing` Validate,
   `waiting_decision` Decide, `remediating` Mobilize, `validating` Re-test, a
   closed status Close and feed back), `current`, `passed` or `stopped` (accepted
@@ -166,7 +166,7 @@ loop, and why".
 ### 4.1 The case audit trail (#1490)
 
 `GET /ctem-cases/{id}` serves every `history` event with the audit fields
-`services/ctem_case_audit.py` derives at read time (no stored row rewritten,
+`services/ctem/cases/case_audit.py` derives at read time (no stored row rewritten,
 so an event written before #1490 renders the same way), on top of the
 viewer-filtered event:
 
@@ -214,11 +214,11 @@ No polling page and no new channel: the loop rides the activity stream
   `["ctem-cases", "list"]`, `["ctem-cases", "case", id]` and
   `["ctem-signals", "case", id]` (the "Opened by" card) and nothing else, so
   a busy pipeline does not refresh every query of the page.
-- **Writers**: `services/ctem_signals.record_signal` (and the decision and
+- **Writers**: `services/signal_record.record_signal` (and the decision and
   case writers after it) publish after the commit, best effort with a 2 s
   timeout like `scheduled_work_items`; a publish failure never fails the
   write. Target: a recorded signal shows in Live activity within 2 s. The case
-  writers of `services/ctem_case_loop.py` collect one frame per case open,
+  writers of `services/ctem/cases/` collect one frame per case open,
   signal join, validation and SLA breach on their `PendingEvents` and
   `publish_pending` sends them after the caller's commit (a rolled-back
   signal drops its frames with its events).
@@ -274,7 +274,7 @@ Delivered once `ctem-signals.md` is on main, in one PR:
 | `LoopTraceDialog` and its `?loop=` deep link | `frontend/src/pages/xtm-one/ctem/loop/LoopTraceDialog.tsx` | rows, cards, case page |
 | `loop-stages.ts`: the ten stages, the gates, a pure function from a signal (and its case) to the stage reached | `frontend/src/pages/xtm-one/ctem/loop/` | trace, stage counters |
 | `signal` activity event and its row (`ActivityEvent` kind `signal_received`) | `ctem/activity-feed.ts`, `ctem/ActivityFeed.tsx` | Live activity, Done for you |
-| `ctem_signal_update` and `ctem_case_update` frames, their routing | `services/ctem_signals.py` (publish), `hooks/useActivityStream.ts` | every later writer |
+| `ctem_signal_update` and `ctem_case_update` frames, their routing | `services/ctem/signals/signals.py` (publish), `hooks/useActivityStream.ts` | every later writer |
 | Demo seed and lab service | `.xtm-one/lab/`, `.xtm-one/checks.toml` | demos, UX rounds |
 
 Acceptance of S2: a signal recorded through the API shows in Live activity

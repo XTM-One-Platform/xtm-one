@@ -25,11 +25,11 @@ import pytest
 
 from app.agents import openaev_detection_desk as desk
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import CTEM_CASE_TOOL_NAMES
 from app.services.builtin_tools.inventory_query import INVENTORY_QUERY_TOOLS
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 SIMULATION = "exercise-7"
@@ -103,7 +103,7 @@ async def test_both_gaps_are_listed_on_the_case_with_draft_and_history(
     # Every desk item carries the case, under the desk's own key (the gate trigger takes it).
     assert [i["payload"]["ctem_case_id"] for i in filed] == [str(env.case.id)] * 2
     # #5659: an item is one fix (asset x remediation x root cause); #5206: the case first.
-    from app.services.ctem_detection_gap_merge import fix_fingerprint
+    from app.services.ctem.cases.detection_gap_merge import fix_fingerprint
 
     assert [i["correlation_key"] for i in filed] == [
         f"{desk.REMEDIATION_PREFIX}{env.case.id}:host-1:"

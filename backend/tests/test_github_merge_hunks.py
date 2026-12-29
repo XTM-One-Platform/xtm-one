@@ -201,8 +201,6 @@ class FakeGitHub:
 
         if method == "get" and url == API:
             return ok({"default_branch": "main"})
-        if method == "put" and url == f"{API}/pulls/7/update-branch":
-            return httpx.Response(422, json={"message": "merge conflict between base and head"}), "Error: 422"
         if method == "get" and url == f"{API}/pulls/7":
             return ok({"head": {"ref": "feat/x", "repo": {"full_name": "acme/app"}}, "base": {"ref": "main"}})
         if method == "post" and url == f"{API}/merges":
@@ -462,6 +460,11 @@ async def test_update_branch_refused_on_a_conflict_merges_line_by_line():
 
     assert result.startswith("GitHub refused to update the branch of PR #7 on a conflict; merged line by line"), result
     assert fake.merged
+    messages = [kwargs["json"]["commit_message"] for _, url, kwargs in fake.calls if url == f"{API}/merges"]
+    assert messages and set(messages) == {"chore(github): merge main into feat/x"}
+    inputs = [kwargs["json"]["variables"].get("input", {}) for _, url, kwargs in fake.calls if url == GRAPHQL]
+    headlines = [given["message"]["headline"] for given in inputs if "message" in given]
+    assert headlines and all(headline.startswith("chore(github): ") for headline in headlines)
     recorder.assert_awaited_once_with("acme/app", 7)
 
 

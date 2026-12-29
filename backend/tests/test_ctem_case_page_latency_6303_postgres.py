@@ -30,14 +30,14 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.models.user import User
-from app.services import (
-    ctem_case_asset_table,
-    ctem_case_assets,
-    ctem_cases_source,
-    ctem_cases_view,
-    ctem_version_match,
-)
+from app.services.ctem.assets import case_assets as ctem_case_assets
 from app.services.ctem.assets import identifier_index
+from app.services.ctem.assets import version_match as ctem_version_match
+from app.services.ctem.cases import case_asset_table as ctem_case_asset_table
+from app.services.ctem.cases import cases_source as ctem_cases_source
+from app.services.ctem.cases import view_generation
+from app.services.ctem.reporting import cases_view as ctem_cases_view
+from app.services.ctem.reporting import cases_view as ctem_ctem_cases_view
 from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 from tests.test_ctem_cases_view_cache import FakeRedis
@@ -62,7 +62,7 @@ def _alone(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     async def own_redis() -> Any:
         return redis
 
-    monkeypatch.setattr(ctem_cases_view, "_redis", own_redis)
+    monkeypatch.setattr(view_generation, "redis", own_redis)
     monkeypatch.setattr(ctem_cases_view, "_revalidate", lambda *_a, **_k: None)
     monkeypatch.setattr(api, "_require_xtm_one", lambda: None)
     identifier_index._identifier_memo.clear()
@@ -205,13 +205,13 @@ async def test_a_cold_worker_reads_the_index_once_for_concurrent_opens() -> None
 
 async def test_the_page_and_its_chat_share_one_scoped_view(monkeypatch: pytest.MonkeyPatch) -> None:
     reads: list[str] = []
-    real = ctem_cases_source.read_case_view
+    real = ctem_ctem_cases_view.read_case_view
 
     async def counted(db: Any, user_id: str, vertical: str, members: list[str]) -> Any:
         reads.append(user_id)
         return await real(db, user_id, vertical, members)
 
-    monkeypatch.setattr(ctem_cases_source, "read_case_view", counted)
+    monkeypatch.setattr(ctem_ctem_cases_view, "read_case_view", counted)
     async with _database() as db:
         async with db.sessions() as session:
             world = await _world(session)

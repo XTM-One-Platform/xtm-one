@@ -15,17 +15,16 @@ from __future__ import annotations
 
 import time
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
-from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_atomic_test_watch as watch
-from app.services import ctem_gate_answer as answer
-from app.services import ctem_gate_order
-from app.services import ctem_openaev_events as aev
+from app.services.ctem.cases import openaev_deliveries
+from app.services.ctem.cases import openaev_events as aev
+from app.services.ctem.scoping import openaev_injects
+from app.services.ctem.validation import atomic_test_watch as watch
 
 NOW = datetime(2026, 12, 11, 7, 0, tzinfo=UTC)
 END = "2026-12-11T06:56:02Z"
@@ -97,14 +96,14 @@ def test_pending_refs_keeps_the_openaev_atomic_refs_still_waiting() -> None:
 
 @pytest.mark.parametrize("status", ["EXECUTED", "PARTIAL", "ERROR", "SUCCESS"])
 def test_a_closed_inject_status_reads_as_finished(status: str) -> None:
-    got, end = aev.atomic_test_end(_body(status))
-    assert got in aev.CLOSED_INJECT_STATUSES and end == END
+    got, end = openaev_injects.atomic_test_end(_body(status))
+    assert got in openaev_injects.CLOSED_INJECT_STATUSES and end == END
 
 
 @pytest.mark.parametrize("status", ["PENDING", "EXECUTING", "QUEUING", "DRAFT"])
 def test_a_run_in_progress_is_not_finished(status: str) -> None:
-    got, _end = aev.atomic_test_end(_body(status))
-    assert got not in aev.CLOSED_INJECT_STATUSES
+    got, _end = openaev_injects.atomic_test_end(_body(status))
+    assert got not in openaev_injects.CLOSED_INJECT_STATUSES
 
 
 async def _route(monkeypatch: pytest.MonkeyPatch, cases: list[Any], payload: dict[str, Any], **kw: Any) -> Any:
@@ -189,7 +188,7 @@ async def test_the_pass_reads_the_ref_and_hands_a_finished_run_to_note_event(
     monkeypatch.setattr(watch, "_listener_integrations", _integrations)
     monkeypatch.setattr(watch, "_waiting_cases", _cases)
     monkeypatch.setattr(aev, "read_atomic_test", _read)
-    monkeypatch.setattr(aev, "note_event", _note)
+    monkeypatch.setattr(openaev_deliveries, "note_event", _note)
     counts = await watch.check(time.monotonic() + 30)
     assert counts == {"refs": 2, "read": 2, "finished": 1, "events": 1}
     [(event, payload, integration_id)] = calls
@@ -202,98 +201,3 @@ async def test_the_pass_reads_the_ref_and_hands_a_finished_run_to_note_event(
 
 
 # --- the boot repair of a wait whose decision was cancelled before #4777 ---------------------------
-
-GATE = "ctem.remediation.decision"
-
-
-class _Rows:
-    def __init__(self, value: Any) -> None:
-        self._value = value
-
-    def scalars(self) -> _Rows:
-        return self
-
-    def all(self) -> Any:
-        return self._value
-
-    def __iter__(self) -> Any:
-        return iter(self._value)
-
-
-class _RepairDb:
-    """Serves the case ids, the cases, the gate events, then the decision items."""
-
-    def __init__(self, case: CtemCase, events: list[CtemCaseEvent], items: list[tuple[str, Any, Any]]) -> None:
-        self.case, self.events, self.items = case, events, items
-        self.reads = 0
-        self.added: list[Any] = []
-
-    async def execute(self, stmt: Any) -> _Rows:
-        self.reads += 1
-        if self.reads == 1:
-            return _Rows([self.case.id])
-        if self.reads == 2:
-            return _Rows([self.case])
-        if "work_items" in str(stmt):
-            return _Rows(self.items)
-        return _Rows(self.events)
-
-    def add(self, row: Any) -> None:
-        self.added.append(row)
-
-
-@pytest.fixture
-def no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _none(*_a: Any, **_k: Any) -> bool:
-        return False
-
-    monkeypatch.setattr(answer, "_pair_with_answer", _none)
-    monkeypatch.setattr(ctem_gate_order, "waited_item_keys", lambda _g, cid: [f"ctem:remediation:{cid}"])
-
-
-def _open_case_waiting() -> tuple[CtemCase, list[CtemCaseEvent]]:
-    case = CtemCase(id=uuid.uuid4(), title="Close the exposure of portal", state="waiting_decision", state_since=NOW)
-    waited = CtemCaseEvent(
-        case_id=case.id, actor="agent", kind="gate", at=NOW - timedelta(days=2), from_value=GATE, to_value="waited"
-    )
-    return case, [waited]
-
-
-async def test_the_repair_ends_the_wait_of_a_decision_cancelled_before_4777(no_answer: None) -> None:
-    case, events = _open_case_waiting()
-    cancelled_at = NOW - timedelta(days=1)
-    db: Any = _RepairDb(case, events, [("cancelled", cancelled_at, cancelled_at)])
-    totals = await answer.repair(db, now=NOW)
-    assert totals["withdrawn_waits_ended"] == 1
-    [written] = db.added
-    assert (written.from_value, written.to_value, written.evidence) == (
-        GATE,
-        answer.WITHDRAWN,
-        answer.DECISION_WITHDRAWN,
-    )
-    assert written.at == cancelled_at
-    assert answer.unpaired_gates([*events, written]) == []
-
-
-@pytest.mark.parametrize(
-    "items",
-    [
-        [],  # no decision item at all: nothing to say it was withdrawn
-        [("open", None, NOW)],  # asked and still open
-        [("cancelled", NOW - timedelta(days=1), NOW), ("in_progress", None, NOW)],  # asked again, open
-        [("done", NOW - timedelta(hours=1), NOW)],  # answered: _pair_with_answer's
-    ],
-)
-async def test_the_repair_leaves_a_wait_that_is_not_withdrawn(no_answer: None, items: list[Any]) -> None:
-    case, events = _open_case_waiting()
-    db: Any = _RepairDb(case, events, items)
-    totals = await answer.repair(db, now=NOW)
-    assert totals["withdrawn_waits_ended"] == 0 and db.added == []
-
-
-def test_the_repair_runs_again_at_the_next_boot() -> None:
-    # A later rule bumps the version again (#5445); a boot whose marker predates
-    # #4879 still runs the repair, so the version is at least 4879 and the marker
-    # key follows the module constant.
-    assert int(answer.UPGRADE_REPAIR_VERSION) >= 4879
-    assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")

@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as asset_table
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_asset_table as asset_table
+from app.services.ctem.cases import case_unaffected_close as close
 from tests.test_ctem_unaffected_close_hold_6661_postgres import _asset, _case, _database, _hop, _org, _settle
 
 pytestmark = pytest.mark.integration

@@ -10,9 +10,11 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_version_match
+from app.services.ctem.assets import gate_case
+from app.services.ctem.assets import version_match as ctem_version_match
 from app.services.ctem.core import card_leads
 from app.services.ctem.core.one_line import one_line
+from app.services.ctem.signals import signals
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +23,7 @@ _MAX_CONTEXT_CHARS = 800
 #: The most exposure validations named on a card; the rest are counted.
 MAX_PROOFS = 2
 #: The products a validation provider is named by on a card (#3262), over the signal providers'
-#: names (``ctem_signals.provider_names``): the keys only a validation stores (#4818).
+#: names (``signals.provider_names``): the keys only a validation stores (#4818).
 _PROVIDER_NAMES = {
     "openaev": "OpenAEV",
     "opencti": "OpenCTI",
@@ -32,20 +34,18 @@ _PROVIDER_NAMES = {
 def reader_provider_name(key: object) -> str:
     """The name a person reads on a card for a validation provider key, never the raw key (#3262, #4818).
 
-    A known key reads as its product, a signal provider its ``ctem_signals.provider_names`` name, a vendor
-    or product form read through ``ctem_signals.canonical_provider`` (#5629: ``microsoft_defender`` and
+    A known key reads as its product, a signal provider its ``signals.provider_names`` name, a vendor
+    or product form read through ``signals.canonical_provider`` (#5629: ``microsoft_defender`` and
     ``microsoft_defender_tvm`` read "Microsoft Defender XDR", the integration's name); an unknown lower-case key is humanized,
     underscores and dashes to spaces in title case (``some_tool`` reads "Some Tool"); a name
     already written with capitals reads as written. A source several providers saw reads each
     name, comma-separated. Pure.
     """
-    from app.services.ctem_signals import canonical_provider, provider_keys, provider_names
-
     text = one_line(key)
     names: list[str] = []
-    signal_names = provider_names()
-    for part in provider_keys(text) if "+" in text else [text]:
-        known = _PROVIDER_NAMES.get(part.casefold()) or signal_names.get(canonical_provider(part))
+    signal_names = signals.provider_names()
+    for part in signals.provider_keys(text) if "+" in text else [text]:
+        known = _PROVIDER_NAMES.get(part.casefold()) or signal_names.get(signals.canonical_provider(part))
         if known:
             names.append(known)
         elif part:
@@ -153,7 +153,7 @@ async def complete_gate_ask(
     """
     if not ask or ctem_version_match.has_line(ask):
         return ask
-    case_id = ctem_version_match.case_id_of(correlation_key)
+    case_id = gate_case.case_id_of(correlation_key)
     if case_id is None:
         return ask
     from app.models.ctem_case import CtemCase

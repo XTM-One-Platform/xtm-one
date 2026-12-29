@@ -18,8 +18,8 @@ from typing import Any, cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import openaev_detection_desk
-from app.services import ctem_execution_failure_link as link
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import execution_failure_link as link
 
 CASE = "0b6e0f6a-4c55-4f0b-9b8e-5670a0c0ffee"
 INJECTOR = "injector-defender"

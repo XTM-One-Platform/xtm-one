@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_gate_route_repair as repair
-from app.services import ctem_decision_routing as routing
 from app.services import work_item as work_item_service
+from app.services.ctem.cases import decision_route
+from app.services.ctem.decisions import decision_routing as routing
 
 CASE = uuid.UUID("00000000-0000-4000-8000-0000000000c1")
 MEMBER = uuid.UUID("00000000-0000-4000-8000-000000000011")
@@ -21,8 +21,8 @@ OWNER = uuid.UUID("00000000-0000-4000-8000-000000000012")
 TEAM = uuid.UUID("00000000-0000-4000-8000-0000000000aa")
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 
-TEAM_ROUTE = routing.DecisionRoute(group_ids=(str(TEAM),), via=routing.VIA_GROUP_OWNER)
-OWNER_ROUTE = routing.DecisionRoute(user_id=OWNER, via=routing.VIA_OWNER)
+TEAM_ROUTE = decision_route.DecisionRoute(group_ids=(str(TEAM),), via=decision_route.VIA_GROUP_OWNER)
+OWNER_ROUTE = decision_route.DecisionRoute(user_id=OWNER, via=decision_route.VIA_OWNER)
 
 
 @pytest.mark.parametrize(
@@ -45,7 +45,7 @@ def test_every_case_gate_prefix_names_its_case(prefix: str) -> None:
 def test_the_shared_gate_prefixes_are_all_routed() -> None:
     from app.agents.builtin_agents import CTEM_F1_GATE_PREFIXES, CTEM_F2_GATE_PREFIXES
 
-    assert set(CTEM_F1_GATE_PREFIXES) | set(CTEM_F2_GATE_PREFIXES) <= set(routing.CASE_GATE_PREFIXES)
+    assert set(CTEM_F1_GATE_PREFIXES) | set(CTEM_F2_GATE_PREFIXES) <= set(decision_route.CASE_GATE_PREFIXES)
 
 
 @pytest.mark.parametrize("key", [None, "", "dev:xtm-one-6033", "ctem:production-change:not-a-case", "ctem:f1:state"])
@@ -60,8 +60,8 @@ def test_the_routed_note_keeps_the_named_person_as_context() -> None:
     assert "Named by the agent" not in routing.routed_note(TEAM_ROUTE)
 
 
-def _route_to(route: routing.DecisionRoute | None) -> Any:
-    async def _gate_route(_db: object, _key: object) -> routing.DecisionRoute | None:
+def _route_to(route: decision_route.DecisionRoute | None) -> Any:
+    async def _gate_route(_db: object, _key: object) -> decision_route.DecisionRoute | None:
         return route
 
     return _gate_route
@@ -178,17 +178,17 @@ async def test_an_owner_change_moves_an_open_accept_risk_card(monkeypatch: pytes
 
     card = _card(f"ctem:accept-risk:{CASE}")
 
-    async def _team(_db: object, _case: object) -> routing.DecisionRoute:
+    async def _team(_db: object, _case: object) -> decision_route.DecisionRoute:
         return TEAM_ROUTE
 
     async def _sync(_db: object, _item: object, _to: str) -> None:
         return None
 
-    monkeypatch.setattr(routing, "route_decision", _team)
+    monkeypatch.setattr(decision_route, "route_decision", _team)
     monkeypatch.setattr(work_item_group_reroute, "sync_open_decision", _sync)
     session = _Session([card])
     case = SimpleNamespace(id=CASE, owner_user_id=None, owner_group_id=TEAM, organization_id=None)
-    assert await routing.move_pending_cards(session, case, now=NOW) == 1
+    assert await decision_route.move_pending_cards(session, case, now=NOW) == 1
     assert card.waits_for_group_ids == [str(TEAM)] and card.waits_for_user_id is None
     sql = str(session.queries[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
     assert f"ctem:accept-risk:{CASE}" in sql and f"ctem:production-change:{CASE}" in sql
@@ -196,68 +196,12 @@ async def test_an_owner_change_moves_an_open_accept_risk_card(monkeypatch: pytes
 
 async def test_damping_still_holds_on_a_gate_that_just_moved(monkeypatch: pytest.MonkeyPatch) -> None:
     card = _card(f"ctem:accept-risk:{CASE}")
-    card.payload = {routing.MOVED_AT_KEY: (NOW - timedelta(minutes=5)).isoformat()}
+    card.payload = {decision_route.MOVED_AT_KEY: (NOW - timedelta(minutes=5)).isoformat()}
 
-    async def _team(_db: object, _case: object) -> routing.DecisionRoute:
+    async def _team(_db: object, _case: object) -> decision_route.DecisionRoute:
         return TEAM_ROUTE
 
-    monkeypatch.setattr(routing, "route_decision", _team)
+    monkeypatch.setattr(decision_route, "route_decision", _team)
     case = SimpleNamespace(id=CASE, owner_user_id=None, owner_group_id=TEAM, organization_id=None)
-    assert await routing.move_pending_cards(_Session([card]), case, now=NOW) == 0
+    assert await decision_route.move_pending_cards(_Session([card]), case, now=NOW) == 0
     assert card.waits_for_user_id == MEMBER
-
-
-async def test_the_boot_repair_moves_a_single_person_card_of_a_team_case(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import work_item_group_reroute
-
-    single = _card(f"ctem:production-change:{CASE}")
-    grouped = _card(f"ctem:review:{CASE}", user=None, groups=[str(TEAM)])
-    synced: list[tuple[uuid.UUID, str]] = []
-
-    async def _team(_db: object, _case: object) -> routing.DecisionRoute:
-        return TEAM_ROUTE
-
-    async def _sync(_db: object, item: SimpleNamespace, to: str) -> None:
-        synced.append((item.id, to))
-
-    monkeypatch.setattr(routing, "route_decision", _team)
-    monkeypatch.setattr(work_item_group_reroute, "sync_open_decision", _sync)
-    case = SimpleNamespace(id=CASE, owner_user_id=None, owner_group_id=TEAM, organization_id=None)
-    session = _Session([single, grouped], [case])
-    assert await repair.reroute_single_person_gates(session, now=NOW) == 1
-    assert single.waits_for_user_id is None and single.waits_for_group_ids == [str(TEAM)]
-    assert single.payload[routing.MOVED_AT_KEY] == NOW.isoformat()
-    assert str(MEMBER) in single.description.splitlines()[0]
-    assert synced == [(single.id, "groups")]
-    # the card already on the team is left as it is
-    assert grouped.description == "brief"
-
-
-async def test_the_boot_repair_reads_only_open_unanswered_cards() -> None:
-    from sqlalchemy.dialects import postgresql
-
-    session = _Session([])
-    assert await repair.reroute_single_person_gates(session, now=NOW) == 0
-    sql = str(session.queries[0].compile(dialect=postgresql.dialect()))
-    # an answered card has needs_human cleared, a finished one a terminal status: neither is read
-    assert "needs_human IS true" in sql
-    assert "status NOT IN" in sql
-    assert "waits_for_user_id IS NOT NULL" in sql
-
-
-async def test_the_boot_repair_leaves_a_person_route(monkeypatch: pytest.MonkeyPatch) -> None:
-    single = _card(f"ctem:production-change:{CASE}")
-
-    async def _owner(_db: object, _case: object) -> routing.DecisionRoute:
-        return OWNER_ROUTE
-
-    monkeypatch.setattr(routing, "route_decision", _owner)
-    case = SimpleNamespace(id=CASE, owner_user_id=OWNER, owner_group_id=None, organization_id=None)
-    assert await repair.reroute_single_person_gates(_Session([single], [case]), now=NOW) == 0
-    assert single.waits_for_user_id == MEMBER
-
-
-def test_the_repair_runs_with_the_upgrade_repairs() -> None:
-    from app.services import ctem_upgrade_repairs
-
-    assert "ctem-case-gate-route-repair" in [name for name, _ in ctem_upgrade_repairs._repairs()]

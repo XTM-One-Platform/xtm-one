@@ -14,8 +14,8 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
+from app.services.ctem.cases import source_events
+from app.services.ctem.scheduling import signal_resync as resync
 
 from ._common import _api, _headers, _search_body, finding_with_source, inject_source, parse_finding
 from .deliveries import finding_label, finding_meta
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 async def openaev_connection(sessions: Any, integration_id: str, actor_id: Any) -> tuple[str, Any] | None:
     """The base URL and headers of one OpenAEV integration with the purge starter's credential (#3196).
 
-    The same holder and token agents use for the purge's administrator (``ctem_signal_resync.starter_credential``):
+    The same holder and token agents use for the purge's administrator (``signal_resync.starter_credential``):
     on a platform-managed integration a JWT minted for them, never for the row's owner.
     ``None`` when there is no starter, the integration is not visible to them or no token resolves.
     """
@@ -68,7 +68,7 @@ _FINDINGS_PAGE = 200
 
 async def _openaev_findings_excluded(sessions: Any) -> bool:
     """Whether the ``finding_created`` listener source is off on path 5 in the current profile."""
-    from app.services.ctem_signal_sources import excluded_sources, is_excluded
+    from app.services.ctem.signals.signal_sources import excluded_sources, is_excluded
     from app.services.organizations import get_primary
 
     try:
@@ -173,13 +173,13 @@ async def resync_signals(
 ) -> dict[str, Any]:
     """Path 5 (#2641, #2643): the open findings of every enabled OpenAEV listener source.
 
-    Read through ``POST /api/findings/search`` page by page up to ``ctem_signal_resync.MAX_PER_ROUTE``,
+    Read through ``POST /api/findings/search`` page by page up to ``signal_resync.MAX_PER_ROUTE``,
     with the purge starter's credential (:func:`openaev_connection`, as the declared sources'
     routes, #3196), each delivered to ``note_event`` as the provisioned ``finding_created`` trigger. Skipped
     with its reason when that source is off on path 5; a refused read is one error line
     for its integration, the other integrations and routes go on.
     """
-    notify = note or listeners.note_event
+    notify = note or source_events.note_event
     open_connection = connect or functools.partial(openaev_connection, sessions, actor_id=actor_id)
     request = api or _api
     windows = windows or resync.default_spans()

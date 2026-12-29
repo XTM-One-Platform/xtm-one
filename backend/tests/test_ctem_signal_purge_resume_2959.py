@@ -19,9 +19,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_signal_purge as purge
-from app.services import ctem_signal_refused as refused
+from app.services.ctem.cases import intake_pause, refused_replay
 from app.services.ctem.core import redis_connection
+from app.services.ctem.scheduling import signal_purge as purge
+from app.services.ctem.signals import signal_refused as refused
 
 ORG = "00000000-0000-4000-8000-0000000000aa"
 ADMIN = uuid.UUID("00000000-0000-4000-8000-000000000001")
@@ -76,8 +77,8 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
         return fake
 
     monkeypatch.setattr(redis_connection, "connect", _client)
-    monkeypatch.setitem(purge._LOCAL, "paused", False)
-    monkeypatch.setitem(purge._LOCAL, "status", None)
+    monkeypatch.setitem(intake_pause.LOCAL, "paused", False)
+    monkeypatch.setitem(intake_pause.LOCAL, "status", None)
     return fake
 
 
@@ -142,7 +143,7 @@ def _patch_steps(monkeypatch: pytest.MonkeyPatch, redis: _Redis, seen: dict[str,
     async def _reraise(_sessions: Any) -> int:
         return 0
 
-    from app.services import ctem_signal_resync
+    from app.services.ctem.scheduling import signal_resync as ctem_signal_resync
 
     monkeypatch.setattr(purge, "purge_cases", _cases)
     monkeypatch.setattr(purge, "purge_signals", _signals)
@@ -166,12 +167,12 @@ def _patch_steps(monkeypatch: pytest.MonkeyPatch, redis: _Redis, seen: dict[str,
         if not order or order[-1] != ref:
             order.append(ref)
         # What another pod reads in Redis at this point.
-        raw = redis.data.get(purge.STATUS_KEY)
+        raw = redis.data.get(intake_pause.STATUS_KEY)
         stored.append(json.loads(raw) if raw else {})
         if ref in seen.get("hang", ()):
             await asyncio.Event().wait()
 
-    monkeypatch.setattr(refused, "_record_one", _one)
+    monkeypatch.setattr(refused_replay, "_record_one", _one)
 
 
 async def _resync(**_kw: Any) -> dict[str, Any]:
@@ -275,7 +276,7 @@ async def test_a_progress_report_that_fails_never_stops_the_replay(
     async def _broken(done: int, total: int) -> None:
         raise ConnectionError("status store gone")
 
-    counts = await refused.replay(sessions=object(), progress=_broken)
+    counts = await refused_replay.replay(sessions=object(), progress=_broken)
     assert counts == {"recorded": 3, "dropped": 0, "left": 0}
 
 
@@ -299,5 +300,5 @@ async def test_no_step_stays_pending_or_running_in_an_ended_job(
     states = {name: step["state"] for name, step in done["steps"].items()}
     assert not {"pending", "running"} & set(states.values()), states
     assert states == {"pause": "done", "purge": "failed", "resync": "skipped", "resume": "done"}
-    stored = json.loads(redis.data[purge.STATUS_KEY])
+    stored = json.loads(redis.data[intake_pause.STATUS_KEY])
     assert stored["state"] == "failed" and stored["step"] == "resume"

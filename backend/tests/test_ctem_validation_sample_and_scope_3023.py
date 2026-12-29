@@ -19,9 +19,9 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
 from app.services.builtin_tools.ctem_cases import _validation_scope
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import validation_record
 from app.services.organization import profile as oc
 
 
@@ -121,7 +121,7 @@ def _case() -> Any:
 
 async def test_record_validation_keeps_the_scope_the_count_and_the_label() -> None:
     case = _case()
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Db(),
         case,
         provider="openaev",
@@ -140,7 +140,9 @@ async def test_record_validation_keeps_the_scope_the_count_and_the_label() -> No
 
 async def test_record_validation_without_a_scope_writes_none_of_its_keys() -> None:
     case = _case()
-    await loop.record_validation(_Db(), case, provider="openaev", kind="validation", ref="sim-2", result="pending")
+    await validation_record.record_validation(
+        _Db(), case, provider="openaev", kind="validation", ref="sim-2", result="pending"
+    )
     entry = case.validations[-1]
     assert not {"scope", "asset_count", "scope_label"} & set(entry)
 
@@ -148,7 +150,7 @@ async def test_record_validation_without_a_scope_writes_none_of_its_keys() -> No
 @pytest.mark.parametrize("kwargs", [{"scope": "everything"}, {"asset_count": -1}])
 async def test_an_unknown_scope_or_a_negative_count_is_refused(kwargs: dict[str, Any]) -> None:
     with pytest.raises(rules.CaseRuleError):
-        await loop.record_validation(
+        await validation_record.record_validation(
             _Db(), _case(), provider="openaev", kind="validation", ref="sim-3", result="pending", **kwargs
         )
 
@@ -169,7 +171,7 @@ def test_the_tool_scope_object_maps_to_the_record_keywords() -> None:
 
 async def test_the_sample_run_answered_on_a_bounded_case_records_scope_sample() -> None:
     """#6272: the scope stamped on the answer of the card's sample run is what the validation entry keeps."""
-    from app.services.ctem_validation_scope_card import answer_scope
+    from app.services.ctem.validation.validation_scope_card import answer_scope
 
     stamped = answer_scope({"key": "SAMPLE", "label": "Run on the sample (Windows sample, 1 device)"})
     assert stamped is not None
@@ -181,7 +183,7 @@ async def test_the_sample_run_answered_on_a_bounded_case_records_scope_sample() 
         "scope_label": "Windows sample",
     }
     case = _case()
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Db(),
         case,
         provider="openaev",

@@ -49,8 +49,8 @@ from app.models.organization_asset_record import (
     OrganizationAssetRecord,
     OrganizationPrimaryAssetLink,
 )
-from app.services.ctem_case_versions import PACKAGE_ID, keys_match, publisher_key
-from app.services.ctem_fixed_version import compare_versions
+from app.services.ctem.assets.fixed_version import compare_versions
+from app.services.ctem.assets.inventory_rows import PACKAGE_ID, keys_match, publisher_key
 from app.services.inventory import asset_store as store
 from app.services.inventory import software_store, systems
 from app.services.inventory.source_catalog import INVENTORY_SOURCES
@@ -319,7 +319,7 @@ async def get_asset(
     software_limit: object = DEFAULT_PAGE,
 ) -> dict[str, Any] | None:
     """One asset by id, 8+ hex prefix or exact identifier, with its software page, groups and primary assets."""
-    from app.services.ctem_primary_assets import asset_primary_assets
+    from app.services.ctem.assets.primary_assets import asset_primary_assets
 
     resolved = await _resolve_asset(db, organization_id, asset)
     if resolved is None:
@@ -527,7 +527,7 @@ MAX_SOFTWARE_CANDIDATES = 20
 
 def _software_ref(text: str) -> tuple[str, str | None]:
     """``(name, ecosystem)`` of a software reference: ``npm:tar`` and ``pkg:npm/tar@7`` name an ecosystem (#3910)."""
-    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS, purl_fields
+    from app.services.ctem.assets.product_identity import ECOSYSTEM_TARGETS, purl_fields
 
     if text.lower().startswith("pkg:"):
         fields = purl_fields(text)
@@ -590,7 +590,7 @@ def _language_package(ecosystem: object, purl: object) -> bool:
     A cargo crate or an npm package named ``windows`` or ``linux`` is a library a build pulls in,
     never the operating system a host runs.
     """
-    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS, purl_fields
+    from app.services.ctem.assets.product_identity import ECOSYSTEM_TARGETS, purl_fields
 
     if str(ecosystem or "").strip():
         return True
@@ -606,7 +606,7 @@ async def _software_named(
 
     A software id (the id :func:`search_software` answers) names that software. A name matches
     a software whose product key is the name, or by the rule a CTEM case reads
-    (``ctem_case_versions.keys_match``): behind its publisher (``thunderbird`` is vendor
+    (``inventory_rows.keys_match``): behind its publisher (``thunderbird`` is vendor
     ``Mozilla`` product ``Mozilla Thunderbird``) and without the trailing architecture, locale
     and version qualifiers device inventories write (``Mozilla Thunderbird (x64 fr)``,
     ``Oracle VirtualBox 7.2.6``). An edition word is not a qualifier: ``Mozilla Thunderbird ESR``

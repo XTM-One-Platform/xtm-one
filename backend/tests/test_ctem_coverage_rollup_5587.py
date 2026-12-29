@@ -23,8 +23,9 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_case_loop as loop
-from app.services import ctem_evidence_health as health
+from app.services.ctem.cases import case_open, coverage_cases, member_close
+from app.services.ctem.scoping import coverage_causes, fix_resolution, pending_events
+from app.services.ctem.sources import evidence_health as health
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 NOW = datetime(2026, 12, 15, 8, 30, tzinfo=UTC)
@@ -52,26 +53,26 @@ def _signal(asset_id: str, *, state: str = "version_unknown", provider: str = "o
 
 
 def test_a_version_unknown_blind_spot_keys_on_its_cause_not_its_device() -> None:
-    first, second = loop.fix_of(_signal("a1")), loop.fix_of(_signal("a2"))
+    first, second = fix_resolution.fix_of(_signal("a1")), fix_resolution.fix_of(_signal("a2"))
     assert first.key == second.key == "restore_coverage:cause/opencrq/version_unknown"
     assert first.kind == "restore_coverage"
     assert first.title == "Restore OpenCRQ coverage: OS version unreadable on 1 device"
 
 
 def test_the_cause_title_counts_the_devices() -> None:
-    assert loop.coverage_cause_title("opencrq", "version_unknown", 293) == (
+    assert coverage_causes.coverage_cause_title("opencrq", "version_unknown", 293) == (
         "Restore OpenCRQ coverage: OS version unreadable on 293 devices"
     )
     assert (
-        loop.coverage_cause_title("opencrq", "no_source", 2)
+        coverage_causes.coverage_cause_title("opencrq", "no_source", 2)
         == "Restore OpenCRQ coverage: no source reports on 2 assets"
     )
 
 
 def test_another_blind_spot_keeps_its_own_fix() -> None:
     other = _signal("a1", state="source_emptied")
-    assert loop.coverage_cause(other) is None
-    assert not loop.fix_of(other).key.startswith(loop.COVERAGE_CAUSE_PREFIX)
+    assert coverage_causes.coverage_cause(other) is None
+    assert not fix_resolution.fix_of(other).key.startswith(coverage_causes.COVERAGE_CAUSE_PREFIX)
 
 
 # --- The pass (no database) ---------------------------------------------------
@@ -100,7 +101,7 @@ def _asset(asset_id: str, state: str = "version_unknown") -> dict[str, Any]:
 
 
 def _patch(monkeypatch: pytest.MonkeyPatch, *, opens: bool) -> dict[str, Any]:
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services.ctem.cases import case_topics, signal_admission, signal_record
 
     seen: dict[str, Any] = {"recorded": [], "gated": 0, "covered": set()}
 
@@ -112,19 +113,19 @@ def _patch(monkeypatch: pytest.MonkeyPatch, *, opens: bool) -> dict[str, Any]:
         seen["gated"] += 1
         if not opens:
             return None
-        events = ctem_case_loop.PendingEvents()
-        events.add(ctem_case_loop.CASE_OPENED, {}, f"e{seen['gated']}")
+        events = pending_events.PendingEvents()
+        events.add(case_topics.CASE_OPENED, {}, f"e{seen['gated']}")
         return events
 
     async def _zero(db: Any, **kw: Any) -> int:
         seen["covered"] |= set(kw.get("covered_asset_ids") or ())
         return 0
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
-    monkeypatch.setattr(ctem_case_loop, "close_first_measured", _zero)
-    monkeypatch.setattr(ctem_case_loop, "close_covered", _zero)
-    monkeypatch.setattr(ctem_case_loop, "settle_coverage_members", _zero)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _evaluate)
+    monkeypatch.setattr(member_close, "close_first_measured", _zero)
+    monkeypatch.setattr(member_close, "close_covered", _zero)
+    monkeypatch.setattr(coverage_cases, "settle_coverage_members", _zero)
     return seen
 
 
@@ -203,8 +204,9 @@ async def _database() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 
 @pytest.fixture
 def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_opening as case_opening
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
+    from app.services.ctem.cases import opening_budget
+    from app.services.ctem.scoping import opening_pause
 
     async def no_owner(_db: Any, _signal: Any, _case: Any = None) -> ctem_case_owner.Route:
         return ctem_case_owner.Route()
@@ -213,8 +215,8 @@ def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
         return True
 
     monkeypatch.setattr(ctem_case_owner, "route_for_signal", no_owner)
-    monkeypatch.setattr(case_opening, "is_on", yes)
-    monkeypatch.setattr(case_opening, "take_opening_token", yes)
+    monkeypatch.setattr(opening_pause, "is_on", yes)
+    monkeypatch.setattr(opening_budget, "take_opening_token", yes)
 
 
 async def _org(session: AsyncSession) -> uuid.UUID:
@@ -274,7 +276,7 @@ async def test_a_burst_of_blind_spots_opens_one_case_for_the_cause() -> None:
             session.add(signal)
         await session.flush()
         for signal in signals:
-            await loop.open_from_signal(session, signal, events=loop.PendingEvents(), now=NOW)
+            await case_open.open_from_signal(session, signal, events=pending_events.PendingEvents(), now=NOW)
         await session.flush()
         cases = await _open_cases(session, org_id)
         assert len(cases) == 1
@@ -289,13 +291,13 @@ async def test_the_sweep_folds_the_per_device_burst_and_is_idempotent() -> None:
         for n in range(21):
             await _per_device_case(session, org_id, _signal(f"a{n}"), n)
         assert len(await _open_cases(session, org_id)) == 21
-        merged = await loop.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW)
+        merged = await coverage_cases.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW)
         await session.flush()
         cases = await _open_cases(session, org_id)
         assert merged == 20 and len(cases) == 1
         assert cases[0].keys[0] == "restore_coverage:cause/opencrq/version_unknown"
         assert cases[0].title == "Restore OpenCRQ coverage: OS version unreadable on 21 devices"
-        assert await loop.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW) == 0
+        assert await coverage_cases.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW) == 0
 
 
 @pytest.mark.integration
@@ -314,13 +316,13 @@ async def test_a_burst_already_folded_by_hand_is_kept_and_rekeyed() -> None:
             session.add(CtemCaseIssue(case_id=hand.id, source="signal", external_id=str(signal.id), open=True))
         stray = await _per_device_case(session, org_id, _signal("a99"), 99)
         await session.flush()
-        merged = await loop.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW)
+        merged = await coverage_cases.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW)
         await session.flush()
         cases = await _open_cases(session, org_id)
         assert merged == 1 and [c.id for c in cases] == [hand.id]
         assert stray.id not in {c.id for c in cases}
         assert cases[0].title == "Restore OpenCRQ coverage: OS version unreadable on 19 devices"
-        assert await loop.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW) == 0
+        assert await coverage_cases.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW) == 0
 
 
 @pytest.mark.integration
@@ -330,12 +332,14 @@ async def test_devices_the_inventory_covers_close_and_the_last_one_resolves() ->
         org_id = await _org(session)
         for n in range(3):
             await _per_device_case(session, org_id, _signal(f"a{n}"), n)
-        await loop.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW)
+        await coverage_cases.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW)
         await session.flush()
-        closed = await loop.close_covered(session, organization_id=org_id, covered_asset_ids={"a0", "a1"}, now=NOW)
+        closed = await member_close.close_covered(
+            session, organization_id=org_id, covered_asset_ids={"a0", "a1"}, now=NOW
+        )
         await session.flush()
         cases = await _open_cases(session, org_id)
         assert closed == 2 and cases[0].title == "Restore OpenCRQ coverage: OS version unreadable on 1 device"
-        assert await loop.close_covered(session, organization_id=org_id, covered_asset_ids={"a2"}, now=NOW) == 1
+        assert await member_close.close_covered(session, organization_id=org_id, covered_asset_ids={"a2"}, now=NOW) == 1
         await session.flush()
         assert await _open_cases(session, org_id) == []

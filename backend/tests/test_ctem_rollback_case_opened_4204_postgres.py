@@ -23,8 +23,9 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.ctem_surface_pass import CtemSurfacePass
 from app.models.organization import Organization
-from app.services import ctem_attack_surface as surface
+from app.services.ctem.scoping import surface_source
 from app.services.ctem.signals.rollback import ROLLBACK_REASON_CODE
+from app.services.ctem.surface import attack_surface as surface
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -77,7 +78,7 @@ def _signal(
         source_provider="censys",
         subject_kind="host",
         subject_ref=host,
-        dedupe_key=f"outside:{surface.SOURCE}:{host}:port:443/tcp",
+        dedupe_key=f"outside:{surface_source.SOURCE}:{host}:port:443/tcp",
         state="case_opened" if case is not None else "confirmed",
         case_id=case.id if case is not None else None,
         decision={"outcome": "case", "state": "confirmed"},

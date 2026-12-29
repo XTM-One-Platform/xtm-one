@@ -12,10 +12,12 @@ from typing import Any
 import pytest
 
 from app.agents.builtin_agents import CTEM_F2_ASSIGNMENTS
-from app.services import ctem_case_loop, ctem_signals, exposure_findings
-from app.services import ctem_scope_gate as gate
+from app.services import exposure_findings
+from app.services.ctem.cases import device_patch_folds
 from app.services.ctem.core import evidence_scores
-from app.services.ctem_settled_relevance import signal_facts
+from app.services.ctem.risks.new_facts import signal_facts
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.integration_event_filters import payload_filter_reason
 
 CVE = "CVE-2026-33825"
@@ -154,7 +156,7 @@ async def test_a_device_read_takes_the_flag_written_as_text() -> None:
         async def execute(self, _statement: Any) -> Any:
             return SimpleNamespace(all=lambda: rows)
 
-    _related, _fixes, kev = await ctem_case_loop.device_related_reads(
+    _related, _fixes, kev = await device_patch_folds.device_related_reads(
         _Db(),  # type: ignore[arg-type]
         [SimpleNamespace(id=case_id, keys=[])],  # type: ignore[list-item]
     )

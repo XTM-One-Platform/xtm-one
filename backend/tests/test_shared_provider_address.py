@@ -21,7 +21,7 @@ from app.api.v1 import webhooks
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.api.v1.webhooks import _AssignmentMatcher, _ProviderRouting
 from app.integrations.webhook_adapter import webhook_adapter, webhook_adapters
-from app.services import ctem_signal_sources
+from app.services.ctem.signals import signal_sources as ctem_signal_sources
 
 #: The whole list. Adding a provider is a decision: its real events must arrive on this address.
 SERVED = {"github", "linkedin"}

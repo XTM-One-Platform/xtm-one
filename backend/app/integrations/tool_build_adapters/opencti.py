@@ -87,7 +87,7 @@ def _make_case_draft_fn() -> Callable[[str], Awaitable[bool]]:
     async def _holds_case_package(draft_id: str) -> bool:
         try:
             from app.core.database import async_session
-            from app.services.ctem_threat_package_live import is_case_package_draft
+            from app.services.ctem.validation.threat_package_live import is_case_package_draft
 
             async with async_session() as own_db:
                 return await is_case_package_draft(own_db, draft_id)

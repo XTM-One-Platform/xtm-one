@@ -1,0 +1,251 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""#4964: a validation gate needs the OpenAEV scenario its coverage was meant to build.
+
+A threat case records its threat package with the OpenCTI security coverage requested on it
+(``threat_package.record_threat_package``); OpenAEV builds the scenario from that coverage, and the
+case records it (``validation_scenario.record_scenario``). When OpenAEV built none, the loop
+used to file the validation decision anyway: a launch card on a test nobody can open.
+
+- :func:`missing_scenario`: the case's package when it carries a coverage and no scenario is recorded.
+- :func:`~app.services.ctem.validation.missing_scenario.scenario_missing_ask`: the validation card rewritten to a "Scenario missing" card whose options
+  never launch (retry the coverage, validate manually, reject and clean up). ``complete_gate_ask`` applies
+  it on every write of a validation card, so no launch card exists before a scenario is recorded.
+- :func:`check`: the background pass. A case whose coverage was requested more than
+  ``ctem_coverage_scenario_watchdog_minutes`` ago with no scenario gets exactly one case note and one
+  blind-spot finding linked to the case; a waiting validation card filed before the scenario existed is
+  withdrawn and the loop asked to run again, so the card is filed again with the scenario link.
+  The ask is a ``ctem_case.rescope_requested`` event raised after the case's commit (#5055): the
+  history row alone starts no loop run.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+import uuid
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import select
+
+from app.services.ctem.cases import case_facts, case_publish, decision_cancel, signal_record
+from app.services.ctem.core import clock
+from app.services.ctem.core.card_leads import MISSING_LEAD, has_lead
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import case_history, loop_requests, pending_events
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.validation import control_measurement
+from app.services.ctem.validation import validation_scenario as case_scenario
+
+logger = logging.getLogger(__name__)
+
+#: The reason of the one case note the watchdog writes, followed by the coverage id.
+NOTE_MARK = "coverage requested, no scenario"
+#: The result of a validation card the pass withdraws.
+WITHDRAWN_RESULT = (
+    "cancelled: filed before the OpenAEV scenario existed (#4964); the loop files it again once the scenario "
+    "is recorded on the case"
+)
+#: Most cases one pass reads.
+MAX_CASES_PER_PASS = 200
+
+
+def missing_scenario(events: list[Any]) -> dict[str, Any] | None:
+    """The threat package of the case when it names a coverage and no scenario is recorded, else ``None`` (pure)."""
+    package = case_facts.threat_package_of(events)
+    if not package or not package.get("coverage_id"):
+        return None
+    if case_scenario.scenario_of(events) is not None:
+        return None
+    return package
+
+
+def is_missing_ask(ask: object) -> bool:
+    """Whether *ask* is already a "Scenario missing" card (pure)."""
+    return isinstance(ask, Mapping) and has_lead(str(ask.get("context") or ""), MISSING_LEAD)
+
+
+def watchdog_due(events: list[Any], now: datetime, delay: timedelta) -> dict[str, Any] | None:
+    """The package to report when its coverage waits past *delay* with no scenario and no note yet, else ``None`` (pure)."""
+    package = missing_scenario(events)
+    if package is None or delay <= timedelta(0):
+        return None
+    at = clock.as_utc(datetime.fromisoformat(package["at"])) if package.get("at") else None
+    if at is None or now - at < delay:
+        return None
+    marker = f"{NOTE_MARK} ({package['coverage_id']})"
+    for event in events:
+        reason = str(getattr(event, "reason", "") or "")
+        if getattr(event, "kind", None) == "note" and reason.startswith(NOTE_MARK) and marker in reason:
+            return None
+    return package
+
+
+def note_text(package: Mapping[str, Any], minutes: int) -> str:
+    """The one case note of the watchdog (pure)."""
+    return (
+        f"{NOTE_MARK} ({package['coverage_id']}) after {minutes} minutes: OpenAEV built no scenario from the "
+        "security coverage, so no validation can be launched; retry the coverage or validate manually."
+    )[:2000]
+
+
+def dedupe_key(coverage_id: str) -> str:
+    """The dedupe key of the finding of one coverage: one finding per coverage, whatever the passes."""
+    return f"blind_spot:openaev:coverage:{coverage_id}"[:300]
+
+
+async def _record_finding(db: Any, case: Any, package: Mapping[str, Any], text: str, now: datetime) -> None:
+    """One blind-spot finding linked to *case*: never a new case, the case it is about already exists."""
+    signal, created = await signal_record.record_signal(
+        db,
+        organization_id=case.organization_id,
+        signal=ctem_signals.SignalInput(
+            trigger_path="blind_spot",
+            source_provider="openaev",
+            subject_kind="threat",
+            subject_ref=str(package.get("name") or package["coverage_id"]),
+            lens="inside",
+            subject_label=text[:300],
+            observed_at=now,
+            evidence={
+                "event": "coverage_without_scenario",
+                "coverage_id": package["coverage_id"],
+                "grouping_id": package.get("grouping_id"),
+                "case_id": str(case.id),
+                "reason": text,
+                ctem_signals.SOURCE_KEY_EVIDENCE: "openaev:coverage-watchdog",
+            },
+            dedupe_key=dedupe_key(str(package["coverage_id"])),
+        ),
+        recorded_via="listener",
+        recorded_by=ctem_signals.SYSTEM_ACTOR,
+        now=now,
+    )
+    if created:
+        signal.case_id = case.id
+        signal.state = "case_opened"
+
+
+async def _open_gates(db: Any, case_id: uuid.UUID) -> list[Any]:
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    keys = [f"{prefix}{case_id}" for prefix in control_measurement.GATE_KEY_PREFIXES]
+    rows = await db.execute(
+        select(WorkItem).where(
+            WorkItem.correlation_key.in_(keys),
+            WorkItem.status.notin_(list(WORK_ITEM_TERMINAL_STATUSES)),
+        )
+    )
+    return list(rows.scalars().all())
+
+
+async def withdraw_stale_gates(db: Any, case: Any, events: list[Any], *, now: datetime, pending: Any = None) -> int:
+    """Withdraw the waiting validation cards of *case* filed as a launch while no scenario is recorded; how many.
+
+    A card already rewritten to "Scenario missing" and an atomic re-test (#4913) stay. The loop is
+    asked to run again, so the gate is filed again with the scenario link once it is recorded, or a
+    "Scenario missing" card is filed. The ask is queued on *pending* (``pending_events.PendingEvents``,
+    #5055): the caller commits, then raises it with ``publish_pending``.
+    """
+    if missing_scenario(events) is None:
+        return 0
+    withdrawn = 0
+    for item in await _open_gates(db, case.id):
+        if is_missing_ask(item.ask) or case_scenario.is_atomic_gate(item.payload):
+            continue
+        item.status = "cancelled"
+        item.needs_human = False
+        item.completed_at = now
+        item.last_activity_at = now
+        item.result = WITHDRAWN_RESULT
+        await decision_cancel.cancel_decision_rows(db, item.id, "filed before the scenario existed (#4964)")
+        withdrawn += 1
+    if withdrawn:
+        loop_requests.request_loop(db, pending, case, actor="system", reason=WITHDRAWN_RESULT, history=events, now=now)
+    return withdrawn
+
+
+async def check_case(
+    db: Any, case: Any, events: list[Any], *, now: datetime, minutes: int, pending: Any = None
+) -> dict[str, int]:
+    """The watchdog on one case: the note and the finding once, then the stale cards.
+
+    The caller commits, then raises the events queued on *pending* (#5055).
+    """
+    counts = {"reported": 0, "withdrawn": 0}
+    package = watchdog_due(events, now, timedelta(minutes=minutes))
+    if package is not None:
+        line = note_text(package, minutes)
+        db.add(case_events.case_event(case.id, "system", "note", now, reason=line))
+        await _record_finding(db, case, package, line, now)
+        counts["reported"] = 1
+    counts["withdrawn"] = await withdraw_stale_gates(db, case, events, now=now, pending=pending)
+    return counts
+
+
+async def check(deadline: float, *, now: datetime | None = None) -> dict[str, int]:
+    """The background pass over the open cases; commits after each case, then raises its events. Stops at *deadline*."""
+    from app.core.config import settings
+    from app.core.database import async_session
+    from app.models.ctem_case import OPEN_STATES, CtemCase
+
+    counts = {"cases": 0, "reported": 0, "withdrawn": 0, "errors": 0, "published": 0}
+    minutes = int(getattr(settings, "ctem_coverage_scenario_watchdog_minutes", 30) or 0)
+    if minutes <= 0:
+        return counts
+    async with async_session() as db:
+        cases = list(
+            (
+                await db.execute(
+                    select(CtemCase)
+                    .where(CtemCase.state.in_(OPEN_STATES))
+                    .order_by(CtemCase.updated_at.desc())
+                    .limit(MAX_CASES_PER_PASS)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        history = await case_history.events_of(db, [case.id for case in cases])
+        for case in cases:
+            if time.monotonic() >= deadline:
+                break
+            events = history.get(case.id, [])
+            if missing_scenario(events) is None:
+                continue
+            counts["cases"] += 1
+            pending = pending_events.PendingEvents()
+            try:
+                async with db.begin_nested():
+                    done = await check_case(
+                        db, case, events, now=now or datetime.now(UTC), minutes=minutes, pending=pending
+                    )
+                await db.commit()
+            except Exception:
+                counts["errors"] += 1
+                logger.warning("CTEM coverage watchdog failed on case %s", case.id, exc_info=True)
+                continue
+            counts["reported"] += done["reported"]
+            counts["withdrawn"] += done["withdrawn"]
+            # #5055: the ask to run the loop again is raised once the withdrawal is committed.
+            try:
+                counts["published"] += await case_publish.publish_pending(pending)
+            except Exception:
+                logger.warning("CTEM coverage watchdog events not raised for case %s", case.id, exc_info=True)
+    return counts
+
+
+__all__ = [
+    "NOTE_MARK",
+    "WITHDRAWN_RESULT",
+    "check",
+    "check_case",
+    "dedupe_key",
+    "is_missing_ask",
+    "missing_scenario",
+    "note_text",
+    "watchdog_due",
+    "withdraw_stale_gates",
+]

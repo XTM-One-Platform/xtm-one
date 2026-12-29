@@ -78,12 +78,12 @@ PLATFORM_INTERNAL = {
     "services/autonomous_pentest.py": "registered OpenAEV platforms, reached at their registered API URL",
     "services/flow_platform.py": "a flow run's end posted to the registered platform that started it, at its registered URL",
     "services/builtin_tools/image_assets.py": "fetch_image_asset reaches the public web (SSRF-checked)",
-    "services/ctem_cases_source.py": "registered platforms, reached at their registered API URL (CTEM Cases, #11545)",
-    "services/ctem_cve_software.py": "registered OpenCTI, reached at its registered API URL with the recorder's access (#2171)",
-    "services/ctem_dependency_matches.py": "registered OpenCTI, reached at its registered API URL (#1331)",
-    "services/ctem_metrics_collector.py": "registered platforms, reached at their registered API URL",
-    "services/ctem_threat_package_live.py": "registered OpenCTI, reached at its registered API URL with the acting user's access (#1547)",
-    "services/ctem_threat_software.py": (
+    "services/ctem/cases/cases_source.py": "registered platforms, reached at their registered API URL (CTEM Cases, #11545)",
+    "services/ctem/assets/cve_software.py": "registered OpenCTI, reached at its registered API URL with the recorder's access (#2171)",
+    "services/ctem/cases/dependency_matches.py": "registered OpenCTI, reached at its registered API URL (#1331)",
+    "services/ctem/reporting/metrics_collector.py": "registered platforms, reached at their registered API URL",
+    "services/ctem/validation/threat_package_live.py": "registered OpenCTI, reached at its registered API URL with the acting user's access (#1547)",
+    "services/ctem/assets/threat_software.py": (
         "registered OpenCTI, reached at its registered API URL with the recorder's access (#2523)"
     ),
     "services/github_token_installations.py": "GitHub App installation tokens from api.github.com",

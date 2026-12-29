@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_consistency as consistency
-from app.services import ctem_case_owner as owner_of
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.cases import case_owner as owner_of
+from app.services.ctem.reporting import case_consistency as consistency
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 LATE = (NOW - timedelta(days=1)).isoformat()

@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
-from app.services import ctem_case_opening as case_opening
+from app.services.ctem.cases import case_opening
 
 
 async def test_stop_drains_cancels_only_the_paused_vertical(monkeypatch: pytest.MonkeyPatch) -> None:

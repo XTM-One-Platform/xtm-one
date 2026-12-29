@@ -1290,7 +1290,7 @@ def build_work_item_tools(
                 "for the same person. Update that decision instead of filing another card."
             )
         if item.get("dedupe_by") == "retest_launch":
-            from app.services.ctem_retest_launches import joined_answer
+            from app.services.ctem.validation.retest_launches import joined_answer
 
             # The re-test was added to the approval still waiting (#4386): said as done, never as a refusal (#7131).
             return joined_answer(item)
@@ -1378,7 +1378,7 @@ def build_work_item_tools(
 
     async def _relayed_reminder(item: dict[str, Any]) -> str | None:
         """A reminder no inbox of its owner takes, written on its decision by the platform (#6475)."""
-        from app.services.ctem_gate_reminder import relay_reminder
+        from app.services.ctem.decisions.gate_reminder import relay_reminder
 
         decision = await relay_reminder(item, user_id=acting_user_id, reader=writer)
         if decision is None:

@@ -25,9 +25,10 @@ import pytest
 
 from app.agents import openaev_detection_desk as desk
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.scoping import case_history
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 SIMULATION = "exercise-7"
@@ -68,7 +69,7 @@ def validated(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNa
         return [e for e in _written() if e.kind == view_of.ACCEPTED_CONTROL_KIND and e.from_value in wanted]
 
     monkeypatch.setattr(store, "case_ids_for_validation_ref", _for_ref)
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     monkeypatch.setattr(store, "accepted_control_events", _accepted)
     env.written = _written
     return env

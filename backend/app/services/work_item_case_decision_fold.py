@@ -40,8 +40,6 @@ The platform now folds them, whatever writes them:
   whose every blocker is an open decision of one open case; its ``work_item.past_due`` carries
   ``waits_on_case_decision`` (the fleet listener leaves it out), the decision gets one note, and
   the weekly check lists no ``past_due`` finding for it.
-* :func:`run_upgrade_repair`: once per :data:`UPGRADE_REPAIR_VERSION`, at boot, the cards filed
-  before the fold are ended (:func:`repair_case_decisions`).
 * :func:`absorb_into_new_decision` (``create_work_item``, #5558): a case decision filed after the
   cards about its case takes them in at its creation, the order the cards and the decision are
   filed in no longer matters.
@@ -54,7 +52,7 @@ whoever it is routed to (#5195). A folded card whose technique the decision alre
 another root cause says so on the decision: the person sees the contradiction, never two cards.
 
 A cancel written here carries :data:`PLATFORM_CANCEL_KEY` in its payload: it is never a
-person's cancel under #4312 (``ctem_case_loop.held_decision``, ``ctem_case_stall``).
+person's cancel under #4312 (``risk_facts.held_decision``, ``ctem_case_stall``).
 """
 
 from __future__ import annotations
@@ -62,12 +60,12 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import or_, select
 
 from app.core.utils import format_exception_message
 from app.services.ctem.core.card_leads import FOLDED_CONTEXT_LEAD, REFILED_LEAD
@@ -78,28 +76,12 @@ logger = logging.getLogger(__name__)
 PLATFORM_CANCEL_KEY = "_platform_cancel"
 #: Payload key of a decision that already got the "loop item past due" note for a due date.
 PAST_DUE_NOTED_KEY = "_case_loop_past_due_noted"
-#: Payload key of a pre-#4326 SLA-framed decision whose framing was noted as indicative.
-SLA_FRAMING_NOTED_KEY = "_sla_framing_noted"
-#: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-#: 4424: the unowned dated cards join the selection.
-#: 4950: a card naming its case by ``payload.ctem_case_id`` (the detection desk's gap card) folds.
-#: 5558: a card folds into any open decision of its case (payload-linked, per-rule, routed to another person).
-#: 5558-2: folded drafts carried whole, per-case execution faults merged per asset, desk re-run cards retired.
-#: 5611: a decision ended with folded drafts it did not decide re-files them as their own cards.
-#: 5611-5558-3: a legacy-keyed fault survivor takes the asset key and merges with the asset card of its
-#: injector; rule change decisions asking the generic question name their rule.
+#: What :data:`PLATFORM_CANCEL_KEY` holds on a card the platform cancelled.
 UPGRADE_REPAIR_VERSION = "5611-5558-3"
-#: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
-UPGRADE_MARKER_KEY = f"ctem:case-decision-fold:{UPGRADE_REPAIR_VERSION}"
-_UPGRADE_LOCK_KEY = "ctem-case-decision-fold"
 #: The key prefix of a CTEM gate, the case's own decision.
 CTEM_GATE_PREFIX = "ctem:"
-#: The key prefix of a case's remediation decision.
-REMEDIATION_PREFIX = "ctem:remediation:"
 #: A UUID written in a correlation key.
 _UUID_IN_KEY = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-#: The words of a decision an SLA breach re-filed before #4326.
-_SLA_FRAMING = re.compile(r"\bSLA\b|missed deadline|deadline missed|overdue", re.IGNORECASE)
 #: Text cap of a folded card's note.
 NOTE_CAP = 1500
 #: Payload key of a decision: the keys of the cards already folded into it, one note per key.
@@ -203,7 +185,7 @@ def never_folded(key: object) -> bool:
     fault's own follow-up (#5486).
     """
     from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
-    from app.services.ctem_execution_failure_link import REPAIR_KEY_PREFIX
+    from app.services.ctem.validation.execution_failure_link import REPAIR_KEY_PREFIX
 
     return is_ctem_gate(key) or (isinstance(key, str) and key.startswith((EXECUTION_FAILURE_PREFIX, REPAIR_KEY_PREFIX)))
 
@@ -213,7 +195,7 @@ def unowned_dated_clause(now: datetime | None = None) -> Any:
 
     Nobody but its person can act on it, so it waits for that person once due: with *now*, the
     cards already past due (``work_item._waits_for_person_clause``); without, every such card,
-    due or not yet (the fold and the boot repair, which act before the due date).
+    due or not yet (the fold, which acts before the due date).
     """
     from sqlalchemy import and_
 
@@ -739,7 +721,7 @@ class Applied:
 
 
 def _technique(value: object) -> str:
-    from app.services.ctem_cases_view import normalised_technique
+    from app.services.ctem.cases.case_facts import normalised_technique
 
     return normalised_technique(str(value or ""))
 
@@ -820,7 +802,7 @@ def applied_rule_changes(pushed: object, integration: object = None, at: object 
     no root cause (it matches any, a rule deployed for the technique is the fix whatever the cause);
     a pushed text naming no technique covers nothing.
     """
-    from app.services.ctem_cases_view import normalised_technique
+    from app.services.ctem.cases.case_facts import normalised_technique
 
     found = re.findall(r"\bT\d{4}(?:\.\d{3})?\b", str(pushed or ""), re.IGNORECASE)
     techniques = list(dict.fromkeys(normalised_technique(t) for t in found))
@@ -848,7 +830,7 @@ async def applied_on_case(db: Any, case_id: uuid.UUID) -> list[Applied]:
 
     from app.models.ctem_case import CtemCaseEvent
     from app.models.work_item import WorkItem
-    from app.services.ctem_cases_view import DETECTION_GAP_KIND, detection_gaps_of, rule_title_of
+    from app.services.ctem.reporting.cases_view import DETECTION_GAP_KIND, detection_gaps_of, rule_title_of
 
     found: list[Applied] = []
     events = (
@@ -922,7 +904,7 @@ def mobilize_change(payload: object) -> dict[str, Any] | None:
     ``approved_artefact`` carries; its asset scope ``asset_id`` (``None``: tenant-wide). A decision
     naming no technique approved no detection change this module can match.
     """
-    from app.services.ctem_cases_view import techniques_in
+    from app.services.ctem.cases.case_facts import techniques_in
 
     if not isinstance(payload, Mapping):
         return None
@@ -952,7 +934,7 @@ async def approved_mobilize_changes(db: Any, case_id: uuid.UUID) -> list[dict[st
     from sqlalchemy import or_
 
     from app.models.work_item import WorkItem
-    from app.services.ctem_mobilize_premise import MOBILIZE_PREFIXES
+    from app.services.ctem.ticketing.mobilize_premise import MOBILIZE_PREFIXES
 
     try:
         rows = (
@@ -991,8 +973,9 @@ async def settle_gaps_covered_by_applied(db: Any, case_id: uuid.UUID, *, now: da
     """
     from app.models.ctem_case import CtemCaseEvent
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-    from app.services import ctem_cases_view as view_of
-    from app.services.ctem_detection_gap_merge import GAP_PREFIX
+    from app.services.ctem.cases import case_facts
+    from app.services.ctem.cases.detection_gap_merge import GAP_PREFIX
+    from app.services.ctem.reporting import cases_view as view_of
     from app.services.fleet_health_cards import card_in_hand
 
     rows = (
@@ -1019,7 +1002,7 @@ async def settle_gaps_covered_by_applied(db: Any, case_id: uuid.UUID, *, now: da
         asset = str(payload.get("asset_id") or "").strip()
         # A fix card may hold several techniques of one asset (#5659): settled only when each is covered.
         named = [t for t in [*(payload.get("techniques") or []), payload.get("technique")] if t]
-        techniques = list(dict.fromkeys(view_of.normalised_technique(str(t)) for t in named))
+        techniques = list(dict.fromkeys(case_facts.normalised_technique(str(t)) for t in named))
         per_technique = [view_of.covering_changes(changes, t, asset) for t in techniques]
         if not techniques or not all(per_technique):
             continue
@@ -1211,7 +1194,7 @@ def _refiled_ask(
     )
     own = entry.get(ARTEFACT_ASK_FIELD)
     if isinstance(own, Mapping) and isinstance(own.get("options"), list) and own.get("options"):
-        from app.services.ctem_detection_gap_merge import corrected_gap_ask
+        from app.services.ctem.cases.detection_gap_merge import corrected_gap_ask
 
         card = entry.get(ARTEFACT_PAYLOAD_FIELD)
         # #6054: a no_response card filed with no drafted control is never asked again recommending Done.
@@ -1563,31 +1546,6 @@ async def refile_after_decision(decision_id: object, *, now: datetime | None = N
         return 0
 
 
-async def refile_ended_decisions(db: Any, *, now: datetime) -> list[Any]:
-    """Boot repair (#5611): the ended ``ctem:`` decisions still holding unsettled folded changes. The caller commits."""
-    from sqlalchemy import String, cast
-
-    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-
-    decisions = (
-        (
-            await db.execute(
-                select(WorkItem).where(
-                    WorkItem.status.in_(WORK_ITEM_TERMINAL_STATUSES),
-                    WorkItem.correlation_key.like(f"{CTEM_GATE_PREFIX}%"),
-                    cast(WorkItem.payload, String).like(f"%{FOLDED_ARTEFACTS_KEY}%"),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    refiled: list[Any] = []
-    for decision in decisions:
-        refiled.extend(await refile_folded_changes(db, decision, now=now))
-    return refiled
-
-
 async def absorb_into_new_decision(db: Any, decision: Any, *, now: datetime) -> int:
     """Fold the open cards of *decision*'s case into it at its creation (#5558); how many. The caller commits.
 
@@ -1794,424 +1752,6 @@ def is_platform_cancel(payload: object) -> bool:
     return isinstance(payload, Mapping) and payload.get(PLATFORM_CANCEL_KEY) is not None
 
 
-def has_sla_framing(item: Any) -> bool:
-    """Whether a decision's title or question frames it as an SLA breach (pre-#4326 re-file)."""
-    ask = getattr(item, "ask", None)
-    question = ask.get("question") if isinstance(ask, Mapping) else ""
-    return bool(_SLA_FRAMING.search(f"{getattr(item, 'title', '') or ''} {question or ''}"))
-
-
-def filed_by_breach(decision: Any, case: Any) -> bool:
-    """Whether *decision* was filed at or after its case's SLA breach, the provenance the repair needs.
-
-    The words of a title can say "overdue" for any reason; a decision the case had before its breach
-    is never an SLA re-file, so the repair never touches it.
-    """
-    breached = getattr(case, "sla_breached_at", None)
-    created = getattr(decision, "created_at", None)
-    if breached is None or created is None:
-        return False
-    if breached.tzinfo is None:
-        breached = breached.replace(tzinfo=UTC)
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=UTC)
-    return bool(created >= breached)
-
-
-def active_ticket(tickets: Iterable[object] | None) -> Mapping[str, Any] | None:
-    """The newest ticket of a case still in flight (``ctem_case_status.TICKET_ACTIVE``), else ``None``."""
-    from app.services.ctem_case_status import TICKET_ACTIVE
-
-    found: Mapping[str, Any] | None = None
-    for ticket in tickets or ():
-        if isinstance(ticket, Mapping) and str(ticket.get("status") or "open") in TICKET_ACTIVE:
-            found = ticket
-    return found
-
-
-async def restore_folded_artefacts(db: Any) -> int:
-    """Give the open decisions the whole text of the cards folded into them before #5558; how many. The caller commits.
-
-    The fold kept a folded card's text as a note capped at :data:`NOTE_CAP`: a drafted rule longer
-    than it was cut on the decision, its whole text left only on the cancelled card. Each folded key
-    with no :data:`FOLDED_ARTEFACTS_KEY` entry yet is read back from the card the platform
-    cancelled under that key and kept whole on the decision.
-    """
-    from sqlalchemy import String, cast
-
-    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-
-    decisions = (
-        (
-            await db.execute(
-                select(WorkItem).where(
-                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
-                    WorkItem.needs_human.is_(True),
-                    WorkItem.correlation_key.like(f"{CTEM_GATE_PREFIX}%"),
-                    cast(WorkItem.payload, String).like(f"%{FOLDED_KEYS_KEY}%"),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    restored = 0
-    for decision in decisions:
-        stored = decision.payload if isinstance(decision.payload, Mapping) else {}
-        have = {a.get("key") for a in stored.get(FOLDED_ARTEFACTS_KEY) or [] if isinstance(a, Mapping)}
-        missing = [k for k in stored.get(FOLDED_KEYS_KEY) or [] if isinstance(k, str) and k not in have]
-        for key in missing:
-            cards = (
-                (
-                    await db.execute(
-                        select(WorkItem)
-                        .where(
-                            WorkItem.correlation_key == key,
-                            WorkItem.status == "cancelled",
-                            WorkItem.result.like(f"%{decision.id}%"),
-                        )
-                        .order_by(WorkItem.completed_at.desc())
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            card = next((c for c in cards if is_platform_cancel(c.payload)), None)
-            if card is not None and keep_artefact(
-                decision, folded_artefact(key, card.payload, card.title, card.description)
-            ):
-                restored += 1
-    return restored
-
-
-#: A case's re-run gate key written in a card's text, the case id captured.
-_VALIDATION_GATE_IN_TEXT = re.compile(
-    r"ctem:validation:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
-)
-
-
-def rerun_case(payload: object, description: object) -> uuid.UUID | None:
-    """The case a desk re-run card is about: its payload ``case_id`` / ``ctem_case_id``, else the gate its text names. Pure."""
-    if isinstance(payload, Mapping):
-        for name in ("case_id", "ctem_case_id"):
-            found = _uuid(payload.get(name)) if payload.get(name) else None
-            if found is not None:
-                return found
-    match = _VALIDATION_GATE_IN_TEXT.search(str(description or ""))
-    return _uuid(match.group(1)) if match else None
-
-
-async def retire_desk_reruns(db: Any, *, now: datetime) -> int:
-    """Retire the desk's re-run cards of a case whose own re-run gate is open (#5558); how many. The caller commits.
-
-    The case's ``ctem:validation:<case>`` gate is its only re-run decision. A detection desk launch
-    card filed for the same case before #5558 asks it twice: its text (and any drafted rollback it
-    carries) is kept whole on the gate, as a note and in ``folded_artefacts``, and the card is cancelled
-    by the platform. A card held by a run or answered is left to its run; a launch card naming no
-    case (a simulation that validates none) is never touched.
-    """
-    from app.agents.openaev_detection_desk import LAUNCH_PREFIX
-    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-    from app.services.ctem_execution_failure_link import is_parked
-    from app.services.fleet_health_cards import card_in_hand
-
-    cards = (
-        (
-            await db.execute(
-                select(WorkItem).where(
-                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
-                    WorkItem.needs_human.is_(True),
-                    WorkItem.correlation_key.like(f"{LAUNCH_PREFIX}%"),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    retired = 0
-    for card in cards:
-        if card_in_hand(card):
-            continue
-        case_id = rerun_case(card.payload, card.description)
-        if case_id is None or not await _case_is_open(db, case_id):
-            continue
-        gate = (
-            (
-                await db.execute(
-                    select(WorkItem)
-                    .where(
-                        WorkItem.correlation_key == f"{CTEM_GATE_PREFIX}validation:{case_id}",
-                        WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
-                    )
-                    .order_by(WorkItem.created_at.asc())
-                )
-            )
-            .scalars()
-            .all()
-        )
-        gate = next((g for g in gate if g.needs_human or is_parked(g.blocked_reason)), None)
-        if gate is None:
-            continue
-        body = " ".join(p.strip() for p in (card.title or "", card.description or "") if p and p.strip())
-        prepend_note(
-            gate,
-            f"Retired at upgrade (#5558): the detection desk's re-run card {card.id} asked this case's re-run "
-            f"too; this gate is the only re-run decision. Its text: {body[:NOTE_CAP]}"
-            + (f"... (whole text in this gate's payload {FOLDED_ARTEFACTS_KEY})" if len(body) > NOTE_CAP else ""),
-            now,
-        )
-        keep_artefact(gate, folded_artefact(card.correlation_key, card.payload, card.title, card.description))
-        platform_cancel(
-            card,
-            f"Retired at upgrade (#5558): the case's re-run gate {gate.id} is its only re-run decision; this "
-            "card's text is a note on it.",
-            now,
-        )
-        retired += 1
-    return retired
-
-
-#: The question every production change decision of a rule asked before #5558 S5: two of them read the same.
-GENERIC_RULE_QUESTION = "Apply the response action to the existing detection rule?"
-
-
-async def reword_rule_decisions(db: Any, *, now: datetime) -> int:
-    """Give each open rule change decision filed with the generic question its own question and title (#5558 S5).
-
-    The question names the rule (else the case), the title is cut on a word and says "add"
-    once. The options, the recommendation and any answer are untouched; a card held by a run
-    is left to it. The caller commits; the count of decisions reworded.
-    """
-    from app.models.ctem_case import CtemCase
-    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-    from app.services.builtin_tools.ctem_cases import PRODUCTION_CHANGE_RULE_PREFIX, rule_change_texts
-    from app.services.fleet_health_cards import card_in_hand
-
-    rows = (
-        (
-            await db.execute(
-                select(WorkItem).where(
-                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
-                    WorkItem.correlation_key.startswith(PRODUCTION_CHANGE_RULE_PREFIX, autoescape=True),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    reworded = 0
-    for decision in rows:
-        ask = decision.ask if isinstance(decision.ask, Mapping) else None
-        if ask is None or card_in_hand(decision) or str(ask.get("question") or "").strip() != GENERIC_RULE_QUESTION:
-            continue
-        payload = decision.payload if isinstance(decision.payload, Mapping) else {}
-        case_id = _uuid(str(payload.get("ctem_case_id") or ""))
-        case = await db.get(CtemCase, case_id) if case_id else None
-        question, title = rule_change_texts(
-            payload.get("rule_id"), payload.get("response_action"), getattr(case, "title", None)
-        )
-        decision.ask = {**ask, "question": question}
-        decision.title = title
-        decision.last_activity_at = now
-        reworded += 1
-    return reworded
-
-
-async def repair_case_decisions(
-    db: Any, *, now: datetime | None = None, refiled_out: list[Any] | None = None
-) -> dict[str, int]:
-    """End the cards filed before #4388 that the fold now prevents; the counts. The caller commits.
-
-    * ``past_due``: an open fleet health ``past_due`` card whose item waits on an open decision
-      of its case alone is cancelled, the decision noted.
-    * ``folded``: an open card that waits for a person (:func:`waits_for_a_person_clause`:
-      ``needs_human``, or unowned with a due date, #4424) and is not a ``ctem:`` gate, on an open
-      case with an open decision for the same person, is cancelled, its text noted on the decision.
-    * ``sla_ticket``: an open SLA-framed ``ctem:remediation:<case>`` decision on a case already
-      ``remediating`` with a ticket in flight is cancelled, the ticket named.
-    * ``sla_noted``: the same decision on a case still ``waiting_decision`` is kept and noted:
-      the SLA is indicative (#4312).
-
-    * ``fault_cards_merged`` / ``fault_gates_reparked`` (#5558): the open per-case execution fault
-      cards of one injector and asset merged into one, their re-run gates parked behind it
-      (``ctem_execution_failure_link.merge_open_faults``).
-    * ``reruns_retired`` (#5558): a desk re-run card of a case whose own re-run gate is open,
-      its text kept on the gate (:func:`retire_desk_reruns`).
-    * ``artefacts_restored`` (#5558): a decision whose folded cards were cut by the note cap
-      gets each card's whole text back in ``folded_artefacts``, read from the cancelled card.
-    * ``folded_refiled`` (#5611): a decision already ended with folded drafted changes it did not
-      decide, its case open, re-files each as its own card (:func:`refile_folded_changes`).
-    * ``fault_cards_rekeyed`` (#5558 S5): a fault filed under a former key whose asset is known
-      (its payload, or the one asset its injector fails on) takes the asset key, so the next
-      filing on that asset joins it; a card of the same pair is merged first.
-    * ``rule_decisions_reworded`` (#5558 S5): an open rule change decision asking the generic
-      question gets one naming its rule or case (:func:`reword_rule_decisions`).
-
-    A held card (a run's, or answered) is left to its run. Idempotent.
-    """
-    from app.models.ctem_case import CtemCase
-    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-    from app.services.ctem_execution_failure_link import merge_open_faults
-    from app.services.fleet_health_cards import card_in_hand, is_past_due_card
-
-    now = now or datetime.now(UTC)
-    counts = {"past_due": 0, "folded": 0, "sla_ticket": 0, "sla_noted": 0}
-    counts.update(await merge_open_faults(db, now=now))
-    counts["reruns_retired"] = await retire_desk_reruns(db, now=now)
-    counts["artefacts_restored"] = await restore_folded_artefacts(db)
-    refiled = await refile_ended_decisions(db, now=now)
-    counts["folded_refiled"] = len(refiled)
-    if refiled_out is not None:
-        refiled_out.extend(refiled)
-    counts["rule_decisions_reworded"] = await reword_rule_decisions(db, now=now)
-    cards = (
-        (
-            await db.execute(
-                select(WorkItem).where(
-                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
-                    waits_for_a_person_clause(),
-                    WorkItem.correlation_key.isnot(None),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    for card in cards:
-        if card.status not in WORK_ITEM_OPEN_STATUSES or card_in_hand(card):
-            continue
-        key = card.correlation_key
-        if is_past_due_card(key):
-            item_id = _uuid(key.rsplit(":", 1)[-1])
-            item = await db.get(WorkItem, item_id) if item_id else None
-            decision = await case_decision_waited_on(db, item) if item is not None else None
-            if item is not None and decision is not None:
-                prepend_note(decision, past_due_note(item, item.due_at.isoformat() if item.due_at else None), now)
-                platform_cancel(
-                    card,
-                    f"Cancelled at upgrade (#4388): its item waits on the open decision {decision.id} of the "
-                    "same case alone; that decision is the only step owed.",
-                    now,
-                )
-                counts["past_due"] += 1
-                continue
-        if never_folded(key):
-            continue
-        fold = await fold_into_open_decision(
-            db,
-            key=key,
-            payload=card.payload,
-            title=card.title,
-            description=card.description,
-            person=person_of(card),
-            now=now,
-            ask=card.ask,
-        )
-        if fold is not None:
-            platform_cancel(
-                card,
-                f"Cancelled at upgrade (#4388, #4424): the case already has the open decision {fold.decision_id} for "
-                "the same person; this card's text is a note on it.",
-                now,
-            )
-            counts["folded"] += 1
-    remediation = (
-        (
-            await db.execute(
-                select(WorkItem).where(
-                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
-                    WorkItem.needs_human.is_(True),
-                    WorkItem.correlation_key.like(f"{REMEDIATION_PREFIX}%"),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    for decision in remediation:
-        if card_in_hand(decision) or not has_sla_framing(decision):
-            continue
-        case_id = _uuid(str(decision.correlation_key).rsplit(":", 1)[-1])
-        case = await db.get(CtemCase, case_id) if case_id else None
-        if case is None or not filed_by_breach(decision, case):
-            continue
-        ticket = active_ticket(case.tickets)
-        if case.state == "remediating" and ticket is not None:
-            platform_cancel(
-                decision,
-                f"Cancelled at upgrade (#4388): filed by an SLA breach before #4326; the case is remediating "
-                f"with ticket {ticket.get('key') or 'in flight'}, so this decision asks nothing.",
-                now,
-            )
-            counts["sla_ticket"] += 1
-        elif case.state == "waiting_decision" and not (decision.payload or {}).get(SLA_FRAMING_NOTED_KEY):
-            payload = dict(decision.payload or {})
-            payload[SLA_FRAMING_NOTED_KEY] = UPGRADE_REPAIR_VERSION
-            decision.payload = payload
-            prepend_note(
-                decision,
-                "This decision was filed by an SLA breach before #4326. The SLA is indicative (#4312): it is "
-                "not the reason to decide; the case's facts are.",
-                now,
-            )
-            counts["sla_noted"] += 1
-    return counts
-
-
-async def _upgrade_done() -> bool:
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        return bool(await client.get(UPGRADE_MARKER_KEY))
-    except Exception as exc:
-        logger.warning("CTEM case decision fold repair: marker not read (%s)", format_exception_message(exc))
-        return False
-
-
-async def _mark_upgrade_done() -> None:
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
-    except Exception as exc:
-        logger.warning("CTEM case decision fold repair: marker not written (%s)", format_exception_message(exc))
-
-
-async def run_upgrade_repair() -> dict[str, int]:
-    """#4388: :func:`repair_case_decisions` once per :data:`UPGRADE_REPAIR_VERSION`, at boot.
-
-    One replica at a time (a session advisory lock); the marker is written after a full pass.
-    Never raises; answers the counts.
-    """
-    from app.core.database import async_session
-
-    counts: dict[str, int] = {}
-    refiled: list[Any] = []
-    try:
-        if await _upgrade_done():
-            return counts
-        async with async_session() as lock_db:
-            taken = await lock_db.scalar(
-                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY}
-            )
-            if not taken:
-                return counts
-            try:
-                async with async_session() as db:
-                    counts = await repair_case_decisions(db, refiled_out=refiled)
-                    await db.commit()
-                await publish_refiled(refiled)
-                await _mark_upgrade_done()
-            finally:
-                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
-        logger.info("CTEM #4388 case decision fold at upgrade: %s", counts)
-    except Exception as exc:
-        logger.error("CTEM case decision fold at upgrade not run: %s", format_exception_message(exc))
-    return counts
-
-
 __all__ = [
     "PLATFORM_CANCEL_KEY",
     "UPGRADE_REPAIR_VERSION",
@@ -2219,7 +1759,6 @@ __all__ = [
     "Fold",
     "absorb_into_new_decision",
     "absorb_joined_case",
-    "active_ticket",
     "applied_cover",
     "applied_on_case",
     "case_decision_waited_on",
@@ -2231,7 +1770,6 @@ __all__ = [
     "fold_into_open_decision",
     "fold_note",
     "has_folded_artefacts",
-    "has_sla_framing",
     "is_ctem_gate",
     "is_platform_cancel",
     "is_refiled",
@@ -2245,10 +1783,7 @@ __all__ = [
     "platform_cancel",
     "publish_refiled",
     "refile_after_decision",
-    "refile_ended_decisions",
     "refile_folded_changes",
-    "repair_case_decisions",
-    "run_upgrade_repair",
     "settle_gaps_after_applied_change",
     "settle_gaps_covered_by_applied",
     "settle_refiled_after_answer",

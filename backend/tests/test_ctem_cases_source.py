@@ -18,9 +18,9 @@ from app.api import deps
 from app.api.v1 import ctem_cases as api_module
 from app.core.database import get_db
 from app.integrations.providers.openaev import _common as openaev_common
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_source as source
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_source as source
 
 
 def _write_db() -> SimpleNamespace:
@@ -41,7 +41,7 @@ def _write_db() -> SimpleNamespace:
 @pytest.fixture(autouse=True)
 def _no_gate_reads(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """The gate's reads prepared before the write phase (#1953), recorded instead of read."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     prepared: list[Any] = []
 
@@ -216,7 +216,7 @@ async def test_recompute_merges_and_resolves_only_what_the_reader_confirms_close
     monkeypatch.setattr(source, "read_open_issues", read)
     monkeypatch.setattr(source.store, "apply_recompute", apply)
     monkeypatch.setattr(source.store, "member_ids", members)
-    monkeypatch.setattr("app.services.ctem_cases_view.forget_view", forget)
+    monkeypatch.setattr("app.services.ctem.cases.view_generation.forget_view", forget)
     answer = await source.recompute_for_user(db, organization_id=uuid.uuid4(), user_id="u-1", vertical="cyber")
     assert answer["applied"] is True and answer["created"] == 1 and answer["issues"] == 1
     # #4592: the remap commits before the first case, the last case's write at the end; every write
@@ -307,14 +307,14 @@ async def test_recompute_applies_when_opencti_and_openaev_answer(monkeypatch):
         return None
 
     db = _write_db()
-    monkeypatch.setattr(source, "_organization_software", stack)
+    monkeypatch.setattr(source, "organization_software", stack)
     monkeypatch.setattr(source, "user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti", read_opencti)
     monkeypatch.setattr(source, "attach_probe", lambda headers, base_url: headers)
     monkeypatch.setattr(openaev_common, "_api", _aev_findings_api([]))
     monkeypatch.setattr(source.store, "member_ids", members)
     monkeypatch.setattr(source.store, "apply_recompute", apply)
-    monkeypatch.setattr("app.services.ctem_cases_view.forget_view", forget)
+    monkeypatch.setattr("app.services.ctem.cases.view_generation.forget_view", forget)
     answer = await source.recompute_for_user(db, organization_id=uuid.uuid4(), user_id="u-1", vertical="cyber")
     assert answer["missing"] == [] and answer["applied"] is True
     assert applied == [["openaev:f-1", "opencti:v-1"]]
@@ -376,7 +376,7 @@ async def test_recompute_route_builds_the_callers_own_cases_and_is_throttled(mon
 @pytest.mark.asyncio
 async def test_recompute_route_answers_409_while_another_recompute_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     """#1953: one recompute per organization at a time; the route never queues a second one."""
-    from app.services import ctem_cases_refresh as refresh
+    from app.services.ctem.cases import cases_refresh as refresh
 
     async def busy(db: Any, *, organization_id: Any, user_id: str, vertical: str) -> dict[str, Any]:
         return refresh.busy_answer(vertical)

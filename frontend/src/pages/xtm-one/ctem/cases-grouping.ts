@@ -25,7 +25,7 @@ export const CASE_GROUP_BY_LABEL: Record<CaseGroupBy, string> = {
 
 /**
  * The CTEM phases a case moves through, in order, with the name the case page
- * gives each (backend ctem_case_audit.PHASES: `remediation` is the Mobilization phase).
+ * gives each (backend case_audit.PHASES: `remediation` is the Mobilization phase).
  */
 export const CASE_PHASES: readonly CtemStageKey[] = CTEM_STAGE_KEYS;
 const CASE_PHASE_LABEL: Record<CtemStageKey, string> = {

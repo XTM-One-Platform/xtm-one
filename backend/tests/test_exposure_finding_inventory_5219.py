@@ -154,8 +154,8 @@ async def test_set_mode_refuses_an_unknown_value() -> None:
 
 def test_the_option_applies_to_every_findings_reader_and_to_no_inventory_only_source() -> None:
     """S5: the Sources page offers the option on the sources whose reader reconciles here, never elsewhere."""
-    from app.services.ctem_code_findings_sync import PROVIDERS
-    from app.services.ctem_scanner_findings import READERS
+    from app.services.ctem.sources.code_findings_sync import PROVIDERS
+    from app.services.ctem.sources.scanner_findings_sync import READERS
 
     providers = fa.reader_providers()
     assert providers == frozenset({*READERS, *PROVIDERS})

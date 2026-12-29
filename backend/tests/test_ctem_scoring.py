@@ -1,6 +1,6 @@
 """Unit tests for the pure CTEM scoring module (no I/O)."""
 
-from app.services.ctem_scoring import (
+from app.services.ctem.core.scoring import (
     STAGE_KEYS,
     band,
     compute_posture,

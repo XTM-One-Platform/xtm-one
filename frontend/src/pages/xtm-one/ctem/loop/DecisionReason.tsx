@@ -50,7 +50,7 @@ const SIGNAL_STATE_TONE: Record<CtemSignalFilterState, HotTone> = {
 
 /**
  * The sentence of each `reason_code` the reconcile and scope gate writes
- * (backend/app/services/ctem_scope_gate.py, one per outcome branch), with its
+ * (backend/app/services/ctem/scoping/scope_gate.py, one per outcome branch), with its
  * ICU params. A backend item that adds a code adds its sentence here and in
  * the four catalogs. @i18n-keys
  */
@@ -98,7 +98,7 @@ const REASON_SENTENCE = {
   finding_orphan: "OpenAEV finding linked to no asset, host or inject",
   finding_unlinked: "Host to review: OpenAEV linked it to no asset of your inventory",
   finding_unread: "OpenAEV finding not read yet",
-  // #5183: the PIR desk codes (#4968, #5178) and the join of an open case (#4840, ctem_case_loop.py).
+  // #5183: the PIR desk codes (#4968, #5178) and the join of an open case (#4840, admission.py).
   pir_desk_hunt: "Threat hunted for a PIR: case opened on the threat, reach to your assets not proven yet",
   pir_desk_hits_no_case: "Hits on a threat hunted for a PIR, and no open case of that threat to join",
   joined_open_case: "Joined an open case already covering it",
@@ -155,7 +155,7 @@ const ACCEPTED_NO_END_SENTENCE = {
 } as const;
 const ACCEPTED_NO_END_SENTENCES: Readonly<Record<string, string>> = ACCEPTED_NO_END_SENTENCE;
 
-/** The backend sends an empty `until` when the accepted risk has no end date (`until_day` in ctem_accepted_device.py). */
+/** The backend sends an empty `until` when the accepted risk has no end date (`until_day` in accepted_device.py). */
 function acceptedWithNoEnd(decision: CtemDecisionRecord): boolean {
   return Boolean(ACCEPTED_NO_END_SENTENCES[decision.reason_code ?? ""]) && !String(decision.reason_params?.until ?? "").trim();
 }
@@ -265,7 +265,7 @@ const NO_END_KNOWN_EXPLOITED_STEPS: Readonly<Record<string, string>> = {
   accepted_no_new_fact: NO_END_STEP.known_exploited,
 };
 
-/** #2542: the lookups that settle a decision (`ctem_scope_gate.LOOKUP_SETTLED`); any other one is a read that did not answer. */
+/** #2542: the lookups that settle a decision (`scope_gate.LOOKUP_SETTLED`); any other one is a read that did not answer. */
 const SETTLED_LOOKUPS = new Set(["read", "not needed", "not applicable"]);
 const FAILED_LOOKUPS = new Set(["OpenCTI did not answer", "no OpenCTI access"]);
 
@@ -526,7 +526,7 @@ export interface GateStep {
 /**
  * What a reconcile confidence means, in plain words (#5355): the level the gate gave from the
  * independent views that report the subject and whether anything proves it (`_confidence` in
- * backend/app/services/ctem_scope_gate.py). @i18n-keys
+ * backend/app/services/ctem/scoping/scope_gate.py). @i18n-keys
  */
 const CONFIDENCE_SENTENCE = {
   high: "Confidence high: proven on your side (a validation, an exploitation flag) or reported by three independent views",
@@ -537,8 +537,8 @@ const CONFIDENCE_SENTENCES: Readonly<Record<string, string>> = CONFIDENCE_SENTEN
 
 /**
  * Why a case is in scope when no asset matched (#5355): the threat path that opened it, by the
- * scope gate's reason code (`PIR_DESK_HUNT_CODE` in ctem_scope_gate.py, `JOINED_OPEN_CASE_CODE` in
- * ctem_case_loop.py). `joined_open_case` carries two joins: PIR desk hits joining their threat's case
+ * scope gate's reason code (`PIR_DESK_HUNT_CODE` in scope_gate.py, `JOINED_OPEN_CASE_CODE` in
+ * admission.py). `joined_open_case` carries two joins: PIR desk hits joining their threat's case
  * (`join_threat_hits`, #5178, no asset match needed) and a held dependency signal joining the upgrade
  * case covering its fix (`join_held_signal`, #4840: it matched, only an admission threshold held it),
  * told apart by `reason_params.held_on`, an admission hold code on the second only. @i18n-keys
@@ -548,7 +548,7 @@ const IN_SCOPE_NO_ASSET = {
   joined_open_case: "In scope with no asset matched: hits on a threat hunted for a PIR join that threat's open case",
 } as const;
 const IN_SCOPE_NO_ASSETS: Readonly<Record<string, string>> = IN_SCOPE_NO_ASSET;
-/** `ADMISSION_HOLD_CODES` in ctem_case_loop.py: the holds a covering open case overrides (#4840). */
+/** `ADMISSION_HOLD_CODES` in admission.py: the holds a covering open case overrides (#4840). */
 const ADMISSION_HOLDS: ReadonlySet<string> = new Set(["score_missing", "score_below_policy", "dev_dependency"]);
 
 /** The in-scope sentence of a passed scope gate (#5355), empty when the code has none. */

@@ -9,11 +9,12 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_validation_scopes as scopes
-from app.services import ctem_validation_targets as targets
+from app.services.ctem.assets import case_assets
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.reporting import validation_target_checks
+from app.services.ctem.validation import validation_scopes as scopes
+from app.services.ctem.validation import validation_targets as targets
 
 ORG = uuid.uuid4()
 CASE_ID = uuid.uuid4()
@@ -102,8 +103,8 @@ async def test_eight_issue_named_assets_three_on_shared_names_are_accepted(monke
     wired = _wire(monkeypatch, [*SINGLE, *SHARED], devices=DEVICE)
     db = cast("Any", wired["db"])
     payload = {"targets": [OPENAEV[n] for n in [*SINGLE, *SHARED]]}
-    await targets.refuse_targets_outside_case(db, _key(), payload, {}, READER)
-    held = await targets.case_assets(db, CASE_ID, READER)
+    await validation_target_checks.refuse_targets_outside_case(db, _key(), payload, {}, READER)
+    held = await validation_target_checks.case_assets(db, CASE_ID, READER)
     assert held is not None and len(held) == 8
     # The shared names resolved by their device id, as the case page resolves them (#5987).
     assert all(row.get("asset_id") for row in held)
@@ -113,14 +114,14 @@ async def test_eight_issue_named_assets_three_on_shared_names_are_accepted(monke
 async def test_openaev_external_id_and_inventory_id_are_both_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
     db = cast("Any", _wire(monkeypatch, [*SINGLE, *SHARED], devices=DEVICE)["db"])
     for target in (OPENAEV["dexpc"], str(INVENTORY["dexpc"]), "FREDO", OPENAEV["lapt-fili-0063"]):
-        await targets.refuse_targets_outside_case(db, _key(), {"targets": [target]}, {}, READER)
+        await validation_target_checks.refuse_targets_outside_case(db, _key(), {"targets": [target]}, {}, READER)
 
 
 @pytest.mark.asyncio
 async def test_a_foreign_host_is_refused_with_the_case_assets_and_their_ids(monkeypatch: pytest.MonkeyPatch) -> None:
     db = cast("Any", _wire(monkeypatch, [*SINGLE, *SHARED], devices=DEVICE)["db"])
     with pytest.raises(ValueError, match="not assets of its case: srv-foreign") as refused:
-        await targets.refuse_targets_outside_case(
+        await validation_target_checks.refuse_targets_outside_case(
             db, _key(), {"targets": ["srv-foreign", OPENAEV["fredo"]]}, {}, READER
         )
     text = str(refused.value)
@@ -134,16 +135,18 @@ async def test_a_foreign_host_is_refused_with_the_case_assets_and_their_ids(monk
 async def test_an_unresolved_case_asset_never_makes_an_id_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     # The shared names carry no device id: they stay unresolved, so an unmatched id may be theirs.
     db = cast("Any", _wire(monkeypatch, [*SINGLE, *SHARED], devices={})["db"])
-    await targets.refuse_targets_outside_case(db, _key(), {"targets": [OPENAEV["lapt-fili-0061"]]}, {}, READER)
+    await validation_target_checks.refuse_targets_outside_case(
+        db, _key(), {"targets": [OPENAEV["lapt-fili-0061"]]}, {}, READER
+    )
     with pytest.raises(ValueError, match="not resolved in the inventory") as refused:
-        await targets.refuse_targets_outside_case(db, _key(), {"targets": ["srv-foreign"]}, {}, READER)
+        await validation_target_checks.refuse_targets_outside_case(db, _key(), {"targets": ["srv-foreign"]}, {}, READER)
     assert "srv-foreign" in str(refused.value)
 
 
 @pytest.mark.asyncio
 async def test_the_guard_set_is_the_case_asset_count_of_the_same_read(monkeypatch: pytest.MonkeyPatch) -> None:
     wired = _wire(monkeypatch, [*SINGLE, *SHARED], devices=DEVICE)
-    held = await targets.case_assets(cast("Any", wired["db"]), CASE_ID, READER)
+    held = await validation_target_checks.case_assets(cast("Any", wired["db"]), CASE_ID, READER)
     rendered = wired["rendered"]
     counted = scopes.candidate_scopes(rendered["assets"], [], {})["case_asset_count"]
     assert held is not None
@@ -156,13 +159,13 @@ async def test_the_guard_set_is_the_case_asset_count_of_the_same_read(monkeypatc
 @pytest.mark.asyncio
 async def test_no_reader_or_an_unreadable_case_is_never_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     db = cast("Any", _wire(monkeypatch, SINGLE, devices={})["db"])
-    await targets.refuse_targets_outside_case(db, _key(), {"targets": ["srv-foreign"]}, {}, None)
+    await validation_target_checks.refuse_targets_outside_case(db, _key(), {"targets": ["srv-foreign"]}, {}, None)
 
     async def broken(*_a: Any, **_kw: Any) -> Any:
         raise RuntimeError("store down")
 
     monkeypatch.setattr(store, "get_case", broken)
-    await targets.refuse_targets_outside_case(db, _key(), {"targets": ["srv-foreign"]}, {}, READER)
+    await validation_target_checks.refuse_targets_outside_case(db, _key(), {"targets": ["srv-foreign"]}, {}, READER)
 
 
 def test_asset_ids_read_the_external_id_of_each_source() -> None:

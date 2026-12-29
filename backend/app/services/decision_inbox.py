@@ -104,7 +104,7 @@ async def _source_names(db: AsyncSession, rows: list[Decision]) -> dict[tuple[st
     from app.models.flow import Flow
     from app.models.flow_run import FlowRun
     from app.models.work_item import WorkItem
-    from app.services.ctem_decision_retarget import held_answer
+    from app.services.ctem.decisions.decision_retarget import held_answer
     from app.services.decision_artifacts import decision_artifacts
 
     by_type: dict[str, list[uuid.UUID]] = {}
@@ -190,10 +190,10 @@ def demo_card_decisions_clause() -> ColumnElement[bool]:
     """SQL: a work item decision whose item is a demo copy's gate card (#4385).
 
     The inbox leaves it out, as the "Waiting for me" count does
-    (:func:`app.services.ctem_case_demo.demo_card_clause`): the copy's page shows it and answers it.
+    (:func:`app.services.ctem.cases.case_demo.demo_card_clause`): the copy's page shows it and answers it.
     """
     from app.models.work_item import WorkItem
-    from app.services.ctem_case_demo import demo_card_clause
+    from app.services.ctem.cases.case_demo import demo_card_clause
 
     demo_cards = select(WorkItem.id).where(demo_card_clause())
     return and_(Decision.source_type == "work_item", Decision.source_id.in_(demo_cards))
@@ -316,7 +316,7 @@ async def past_due_rows(
     from datetime import UTC, datetime
 
     from app.models.work_item import WorkItem
-    from app.services.ctem_case_demo import demo_card_clause
+    from app.services.ctem.cases.case_demo import demo_card_clause
     from app.services.decision_links import work_item_link
     from app.services.work_item_case_decision_fold import unowned_dated_clause
     from app.services.work_item_plain_label import waiting_item_label

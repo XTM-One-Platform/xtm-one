@@ -20,18 +20,19 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_routing as routing
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_routing as routing
+from app.services.ctem.cases import case_topics
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.scoping import pending_events
 from tests.test_ctem_case_routing import _NOW, _OLD, LOOP, _case, _Db, _fleets, _loop
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW
 from tests.test_ctem_loop_close_cancels_work_3337 import _case as _store_case
 from tests.test_ctem_recompute_close_cancels_work_3560 import _Db as _StoreDb
 
 
-def _reopened(events: loop.PendingEvents) -> list[tuple[dict[str, Any], str]]:
-    return [(data, event_id) for name, data, event_id in events.items if name == loop.CASE_REOPENED]
+def _reopened(events: pending_events.PendingEvents) -> list[tuple[dict[str, Any], str]]:
+    return [(data, event_id) for name, data, event_id in events.items if name == case_topics.CASE_REOPENED]
 
 
 # -- update_case queues ctem_case.reopened --------------------------------------
@@ -41,7 +42,7 @@ def _reopened(events: loop.PendingEvents) -> list[tuple[dict[str, Any], str]]:
 @pytest.mark.parametrize("actor_kind", ["user", "agent"])
 async def test_a_reopen_queues_one_reopened_event(closed: str, actor_kind: str) -> None:
     case = _store_case(state=closed, owner_user_id=uuid.uuid4())
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     await store.update_case(
         _StoreDb(),  # type: ignore[arg-type]
         case,
@@ -56,7 +57,7 @@ async def test_a_reopen_queues_one_reopened_event(closed: str, actor_kind: str) 
     assert data["case_id"] == str(case.id)
     assert data["state"] == "analyzing"
     assert "resolution_kind" not in data
-    assert event_id == loop.case_event_id(loop.CASE_REOPENED, case, NOW.isoformat())
+    assert event_id == case_topics.case_event_id(case_topics.CASE_REOPENED, case, NOW.isoformat())
     assert case.resolution_kind is None
 
 
@@ -65,7 +66,7 @@ async def test_each_reopen_has_its_own_event_id_and_a_replay_the_same() -> None:
     ids = []
     for at in (NOW, NOW, NOW + timedelta(hours=1)):
         case.state = "resolved"
-        events = loop.PendingEvents()
+        events = pending_events.PendingEvents()
         await store.update_case(
             _StoreDb(),  # type: ignore[arg-type]
             case,
@@ -83,7 +84,7 @@ async def test_each_reopen_has_its_own_event_id_and_a_replay_the_same() -> None:
 
 async def test_a_move_between_open_states_or_a_close_raises_no_reopen() -> None:
     case = _store_case(state="analyzing", owner_user_id=uuid.uuid4())
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     await store.update_case(
         _StoreDb(),  # type: ignore[arg-type]
         case,

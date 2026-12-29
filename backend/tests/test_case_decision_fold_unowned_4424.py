@@ -147,36 +147,3 @@ async def test_an_agent_owned_dated_card_is_created_unchanged() -> None:
         world = await _world(sessions)
         created = await _sla_brief(world["user"], world["case"], owner_agent_id=owner_of(world["user"].id))
         assert "folded_into" not in created and created["correlation_key"] == f"sla-brief:{world['case']}"
-
-
-@pytest.mark.integration
-async def test_the_boot_repair_folds_a_card_filed_before_the_fix() -> None:
-    async with _database() as sessions:
-        world = await _world(sessions)
-        async with sessions() as session:
-            card = WorkItem(
-                id=uuid.uuid4(),
-                user_id=world["user"].id,
-                title="SLA briefing",
-                description="Filed before the upgrade.",
-                payload={},
-                status="open",
-                priority="medium",
-                correlation_key=f"sla-brief:{world['case']}",
-                due_at=NOW - timedelta(days=1),
-                source="agent",
-                last_activity_at=NOW,
-            )
-            card_id = card.id
-            session.add(card)
-            await session.commit()
-            counts = await fold.repair_case_decisions(session, now=NOW)
-            await session.commit()
-            assert counts["folded"] == 1
-            session.expire_all()
-            ended = await session.get(WorkItem, card_id)
-            decision = await session.get(WorkItem, world["decision"])
-            assert ended is not None and ended.status == "cancelled" and fold.is_platform_cancel(ended.payload)
-            assert decision is not None and "Filed before the upgrade." in decision.description
-            # Idempotent: a second pass has nothing left.
-            assert (await fold.repair_case_decisions(session, now=NOW))["folded"] == 0

@@ -58,7 +58,7 @@ jobs:
       # steps below load them under those names.
       COMPOSE_PROJECT_NAME: relay-e2e
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 

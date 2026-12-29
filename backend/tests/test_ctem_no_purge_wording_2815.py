@@ -18,9 +18,9 @@ import pytest
 
 from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.providers.opencti import signal_resync as opencti_resync
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.surface import attack_surface as surface
 
 NOW = datetime(2026, 11, 28, 16, 0, tzinfo=UTC)
 FORBIDDEN = re.compile(r"purge|resync|replay|re-?arm|\bheld\b", re.IGNORECASE)

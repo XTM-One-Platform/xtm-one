@@ -19,9 +19,9 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
-from app.services import ctem_case_asset_table as asset_table
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_code_findings
+from app.services.ctem.cases import case_asset_table as asset_table
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.exposure_finding_holds import DeviceActivity
 from app.services.inventory.asset_store import REPLACED
 from tests.test_ctem_silent_device_6632_postgres import DAY, KEY, World, _activity, _record, world

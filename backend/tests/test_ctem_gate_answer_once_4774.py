@@ -14,8 +14,8 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services.builtin_tools import ctem_cases as tools_module
+from app.services.ctem.cases import threat_package
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 from tests.test_ctem_case_tools_budget import history  # noqa: F401 - fixture
 
@@ -29,8 +29,8 @@ def _gates(history: SimpleNamespace) -> list[CtemCaseEvent]:  # noqa: F811
 
 def _platform_answer(history: SimpleNamespace, option: str) -> None:  # noqa: F811
     """What ``apply_answer`` writes: the wait, then the answer by the person's user id."""
-    loop.record_gate(history.db, history.case, key=GATE, outcome="waited", by="full_gates")
-    loop.record_gate(
+    threat_package.record_gate(history.db, history.case, key=GATE, outcome="waited", by="full_gates")
+    threat_package.record_gate(
         history.db, history.case, key=GATE, outcome="answered", by=PERSON_ID, option=option, actor=PERSON_ID
     )
 
@@ -76,7 +76,7 @@ async def test_another_option_after_the_answer_is_still_recorded(history: Simple
 
 async def test_a_new_wait_then_answer_cycle_is_still_recorded(history: SimpleNamespace) -> None:  # noqa: F811
     _platform_answer(history, "approve")
-    loop.record_gate(history.db, history.case, key=GATE, outcome="waited", by="full_gates")
+    threat_package.record_gate(history.db, history.case, key=GATE, outcome="waited", by="full_gates")
     updated = await _run_writes(history, by="Jane Doe", option="approve")
     assert updated["changed"] == ["gate"]
     assert [g.to_value for g in _gates(history)] == ["waited", "answered", "waited", "answered"]

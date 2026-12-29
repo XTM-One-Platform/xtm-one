@@ -14,7 +14,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.jira import ticketing as jira_tk
-from app.services import ctem_ticketing as tk
+from app.services.ctem.core import case_tickets
+from app.services.ctem.ticketing import ticketing as tk
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
 
@@ -100,7 +101,7 @@ async def test_relink_to_an_existing_issue_makes_it_the_managed_ticket() -> None
     assert managed is not None and managed["key"] == "ITS-9" and managed["sync"]["state"] == "in_sync"
     assert managed["sync"]["relinked_from"] == "ITS-1"
     old = next(t for t in case.tickets if t["key"] == "ITS-1")
-    assert tk.is_retired(old) and old["sync"]["retired_reason"] == "relinked to ITS-9"
+    assert case_tickets.is_retired(old) and old["sync"]["retired_reason"] == "relinked to ITS-9"
     # The next sync pulls the new ticket, never the deleted one.
     pulled = await tk.sync_case(FakeSession(), case, adapter, SYNC, integration="i", now=NOW)
     assert pulled.action == "pulled" and not pulled.error
@@ -131,7 +132,7 @@ async def test_recreate_opens_one_new_ticket_and_the_case_leaves_out_of_date() -
     assert outcome.created and outcome.action == "created" and adapter.created == 2 and not outcome.code
     managed = tk.managed_ticket(case)
     assert managed is not None and managed["key"] == "ITS-2" and managed["sync"]["state"] == "in_sync"
-    assert tk.is_retired(next(t for t in case.tickets if t["key"] == "ITS-1"))
+    assert case_tickets.is_retired(next(t for t in case.tickets if t["key"] == "ITS-1"))
     # A replayed recreate finds the live ticket by correlation, never a third one.
     again = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", now=NOW)
     assert not again.created and again.action == "relinked" and adapter.created == 2
@@ -201,7 +202,7 @@ async def test_an_agent_recreate_stops_at_the_daily_cap(monkeypatch: pytest.Monk
         FakeSession(), case, adapter, TicketingSync(max_tickets_per_day=3), integration="i", now=NOW
     )
     assert outcome.action == "none" and outcome.refused["code"] == tk.REFUSED_DAILY_CAP and adapter.created == 1
-    assert not tk.is_retired(tk.managed_ticket(case))
+    assert not case_tickets.is_retired(tk.managed_ticket(case))
 
 
 @pytest.mark.asyncio

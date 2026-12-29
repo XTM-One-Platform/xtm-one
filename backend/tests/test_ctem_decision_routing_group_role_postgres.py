@@ -14,7 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_decision_routing as routing
+from app.services.ctem.cases import decision_route
+from app.services.ctem.decisions import decision_routing as routing
 from tests.test_work_item_company_recipient_2367_postgres import _decide_group
 from tests.test_work_item_workspace_scope_postgres import _make_user, _temp_database
 
@@ -35,10 +36,10 @@ async def test_a_team_whose_role_decides_takes_its_case_decision(caplog: pytest.
 
         async with sessions() as session:
             with caplog.at_level(logging.WARNING, logger=routing.__name__):
-                route = await routing.route_decision(session, _case(group.id))
+                route = await decision_route.route_decision(session, _case(group.id))
 
     assert "CTEM decision routing unavailable" not in caplog.text
-    assert route.via == routing.VIA_GROUP_OWNER
+    assert route.via == decision_route.VIA_GROUP_OWNER
     assert route.group_ids == (str(group.id),)
     assert not route.owner_cannot_decide
 
@@ -53,7 +54,7 @@ async def test_a_view_only_team_does_not_take_its_case_decision(caplog: pytest.L
 
         async with sessions() as session:
             with caplog.at_level(logging.WARNING, logger=routing.__name__):
-                route = await routing.route_decision(session, _case(group.id))
+                route = await decision_route.route_decision(session, _case(group.id))
 
     assert "CTEM decision routing unavailable" not in caplog.text
-    assert route.via != routing.VIA_GROUP_OWNER
+    assert route.via != decision_route.VIA_GROUP_OWNER

@@ -7,9 +7,9 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.organization import events as organization_events
 from app.services.organization import profile as oc
 

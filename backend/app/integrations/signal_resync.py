@@ -4,7 +4,7 @@
 
 A provider declares its route here when its package is imported: the line the purge
 dialog shows, its default window and the module that reads it, or, when nothing lists
-its signals, why. The resync (``app.services.ctem_signal_resync``) draws the dialog,
+its signals, why. The resync (``app.services.ctem.scheduling.signal_resync``) draws the dialog,
 checks the credentials and reads the routes from these declarations and names no source.
 
 Light on purpose (no service import): the reading module is named, and only imported
@@ -12,7 +12,7 @@ when the route is checked or read. It holds two coroutines:
 
 - ``resync_signals(sessions, *, actor_id, windows, now=None, note=None)``: replay the open
   findings through the live recording point; the route's counts
-  (``ctem_signal_resync.route_counts``).
+  (``signal_resync.route_counts``).
 - ``check_signals(sessions, actor_id)``: one ``"ok"`` or problem per integration the
   administrator may read, ``[]`` without one.
 """

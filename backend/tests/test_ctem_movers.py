@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_movers
-from app.services.ctem_movers import compute_movers, snapshot_objects
+from app.services.ctem.reporting import movers as ctem_movers
+from app.services.ctem.reporting.movers import compute_movers, snapshot_objects
 
 BACKEND = Path(__file__).resolve().parent.parent
 

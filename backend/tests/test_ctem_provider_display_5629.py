@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import ctem_signals
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals import version_card
 
 DEFENDER_FORMS = [

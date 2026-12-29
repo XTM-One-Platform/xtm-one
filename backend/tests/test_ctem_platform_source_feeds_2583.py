@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.services import ctem_platform_sources as sources
+from app.services.ctem.sources import platform_sources as sources
 
 
 def test_the_opencti_live_listener_feeds_every_path_it_records() -> None:

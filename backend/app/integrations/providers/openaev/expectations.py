@@ -69,7 +69,7 @@ def _attack_pattern_label(entry: dict) -> str:
     (``@Schema(implementation = String.class)``), so it is a BARE ID STRING, not
     an object - calling ``.get()`` on it raises ``AttributeError``. Older builds
     that inline the object are still handled, mirroring the defensive read in
-    ``services/ctem_metrics_collector``.
+    ``services/ctem/reporting/metrics_collector``.
     """
     ap = entry.get("inject_attack_pattern")
     if isinstance(ap, dict):

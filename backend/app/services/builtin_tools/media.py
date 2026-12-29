@@ -29,7 +29,14 @@ from typing import TYPE_CHECKING, Any
 from app.core.utils import format_exception_message, safe_uuid
 from app.services import docx_render, pdf_render
 from app.tools.artifact_stream import report_artifact_edit_ended, report_artifact_saved
-from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, register_produced_file
+from app.tools.base import (
+    CallableToolExecutor,
+    ToolDefinition,
+    ToolResult,
+    file_notes_offered,
+    offered_tools,
+    register_produced_file,
+)
 from app.tools.effects import Effects
 
 from ._shared import (
@@ -1400,7 +1407,9 @@ def build_generate_file_tool(
 
         A file the context does not hold is registered in it once found, so
         it stays reachable for the rest of the run under the same ledgers as
-        every other file.
+        every other file. A working file (a page render, a slide capture)
+        joins it as a file fetched to read, as in ``register_result_refs``:
+        saving notes on one never puts it on a reply that does not name it.
         """
         ref = _resolve_file_ref(file_context, file_id)
         if ref is not None or file_context is None or not isinstance(file_id, str):
@@ -1417,7 +1426,9 @@ def build_generate_file_tool(
             )
             if refusal:
                 ambiguous[file_id] = refusal
-        if ref is not None:
+        if ref is not None and ref.is_working_file:
+            file_context.add_fetched(ref)
+        elif ref is not None:
             file_context.add(ref)
         return ref
 
@@ -1762,27 +1773,22 @@ def build_generate_file_tool(
                 content=(
                     header + f") - Error: already viewed at step {seen_step} this turn and "
                     "no notes were saved, so the pixels are not re-sent. Describe "
-                    "it from what you saw. Next time, right after viewing an image, "
-                    "save 1-3 lines of what it shows with "
-                    "annotate_file(file_id=..., notes=...) - they are returned "
-                    "instead of the pixels from then on."
+                    "it from what you saw."
+                    + (
+                        " Next time, right after viewing an image, "
+                        "save 1-3 lines of what it shows with "
+                        "annotate_file(file_id=..., notes=...) - they are returned "
+                        "instead of the pixels from then on."
+                        if file_notes_offered(offered_tools())
+                        else ""
+                    )
                 ),
                 is_error=True,
             )
         notes_line = _notes_line(ref)
-        # ONE sentence claims the attachment and asks for the notes: the loop
-        # cuts the declared sentence when the pixels are dropped, so "look at it
-        # now" goes with "is attached" instead of surviving next to a note that
-        # says the pixels are not re-sent - the two-statements shape.
-        if notes_line:
-            attached = header + ") - the image is attached to this result."
-        else:
-            attached = header + (
-                ") - the image is attached to this result; look at it now and save 1-3 lines "
-                "of what it shows with annotate_file(file_id=..., notes=...), because the "
-                "pixels are pruned from your context after a few steps and are not re-sent "
-                "this turn, so your notes are what you will work from."
-            )
+        # The claim alone: the loop asks for the notes, on every result that
+        # shows an image (``agent_loop._image_notes_ask``).
+        attached = header + ") - the image is attached to this result."
         return ToolResult(tool_call_id="", content=f"{attached}{notes_line}", files=[ref], attachment_sentence=attached)
 
     async def _read_file_content(
@@ -1794,7 +1800,6 @@ def build_generate_file_tool(
     ) -> ToolResult:
         from app.services.attachment_extract import attachment_kind, extract_attachment_text
         from app.services.code_interpreter import code_interpreter_offered, mount_path_hint
-        from app.tools.base import offered_tools
 
         ref = await _resolve(file_context, file_id)
         if ref is None:
@@ -2054,7 +2059,6 @@ def build_generate_file_tool(
         from app.core.parse_offload import run_parse
         from app.services.attachment_extract import run_json_query
         from app.services.code_interpreter import code_interpreter_offered
-        from app.tools.base import offered_tools
 
         ref = await _resolve(file_context, file_id)
         if ref is None:
@@ -2515,7 +2519,13 @@ def build_generate_file_tool(
         executor=executor,
     )
 
-    def _read_description(code_interpreter: bool) -> str:
+    def _read_description(code_interpreter: bool, notes: bool = True) -> str:
+        look = (
+            "save what it shows with annotate_file, and work from those notes (a second read returns the "
+            "notes, not the pixels; the notes also survive the pruning of the image from your context)"
+            if notes
+            else "write down what you need, a second read does not return the pixels"
+        )
         return (
             "Read a file attached to this conversation by file_id (or exact "
             "filename): a file YOU generated earlier (generate_file, code "
@@ -2524,10 +2534,8 @@ def build_generate_file_tool(
             "before describing or changing them; never reconstruct their content "
             "from memory. Returns the source text verbatim (windowed: offset / "
             "max_chars), the extracted text of a PDF/DOCX/XLSX, or shows an image "
-            "- ONCE per turn: look at it, save what it shows with annotate_file, "
-            "and work from those notes (a second read returns the notes, not the "
-            "pixels; the notes also survive the pruning of the image from your "
-            'context). For an HTML, JSON or CSV file pass mode="extract_structured" '
+            f"- ONCE per turn: look at it, {look}. "
+            'For an HTML, JSON or CSV file pass mode="extract_structured" '
             "to get the RENDERED text (styles, code and SVG geometry left out, "
             "embedded data summarised) instead of paging through the source; one "
             "JSON value is read with query_file_json. A few windows per file are "
@@ -2537,7 +2545,7 @@ def build_generate_file_tool(
     def _read_description_on(surface: tuple[ToolDefinition, ...]) -> str:
         from app.services.code_interpreter import code_interpreter_offered
 
-        return _read_description(code_interpreter_offered(surface))
+        return _read_description(code_interpreter_offered(surface), file_notes_offered(surface))
 
     read_definition = ToolDefinition(
         name="read_file_content",
@@ -2700,7 +2708,7 @@ def build_generate_file_tool(
         effects=Effects.ASKS,
         description=(
             "Save 1-3 lines describing what a file attached to this conversation "
-            "shows - call it right after read_file_content shows you an image "
+            "shows - call it right after a tool result shows you an image "
             "(colours, layout, text, what is wrong). The notes are stored with the "
             "file, listed next to it in Available Files, quoted when the image is "
             "pruned from your context, and returned by read_file_content instead "

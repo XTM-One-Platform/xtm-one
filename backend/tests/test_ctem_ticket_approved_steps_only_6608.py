@@ -17,9 +17,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import REMEDIATION_KINDS, CtemCase
-from app.services import ctem_ticket_contract as contract
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
+from app.services.ctem.ticketing import ticket_contract as contract
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticketing as tk
 from tests.test_ctem_ticket_ownership_6448 import (  # noqa: F401
     APPROVED,
     BASE,

@@ -3,7 +3,7 @@
 Every write of a case reads its row ``FOR UPDATE`` (#2373). Without a lock timeout
 the wait lasted the connection's whole 30 s ``statement_timeout`` and the tool
 answered "the case could not be changed right now" with no cause. The wait is now
-bounded by ``ctem_cases_store.CASE_LOCK_TIMEOUT`` and answered "Busy ... retry",
+bounded by ``case_locks.CASE_LOCK_TIMEOUT`` and answered "Busy ... retry",
 with nothing written. Long notes are stored whole, in parallel calls too.
 The lock needs two real transactions: it does not reproduce on SQLite or a fake.
 """
@@ -25,11 +25,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.organization import Organization
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import build_ctem_case_tools
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem_case_audit import readable_note
+from app.services.ctem.cases import case_locks
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases.case_audit import readable_note
+from app.services.ctem.reporting import cases_view as view_of
 from app.tools.base import ToolCall
 
 pytestmark = pytest.mark.integration
@@ -115,7 +116,7 @@ async def _notes(sessions: async_sessionmaker[AsyncSession], case_id: uuid.UUID)
 async def test_a_write_waiting_on_a_held_case_row_answers_busy_fast_and_writes_nothing(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(store, "CASE_LOCK_TIMEOUT", "500ms")
+    monkeypatch.setattr(case_locks, "CASE_LOCK_TIMEOUT", "500ms")
     async with _database() as sessions:
         world.org, case_id = await _seed(sessions)
         call = _caller()
@@ -140,12 +141,12 @@ async def test_a_busy_write_names_the_recompute_when_it_holds_its_lock(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#4592: the scheduled recompute is the holder, so the answer names it and gives a delay it can keep."""
-    from app.services import ctem_cases_refresh as refresh
+    from app.services.ctem.cases import cases_refresh as refresh
 
     async def running() -> bool:
         return True
 
-    monkeypatch.setattr(store, "CASE_LOCK_TIMEOUT", "300ms")
+    monkeypatch.setattr(case_locks, "CASE_LOCK_TIMEOUT", "300ms")
     monkeypatch.setattr(refresh, "recompute_running", running)
     async with _database() as sessions:
         world.org, case_id = await _seed(sessions)
@@ -168,7 +169,7 @@ async def test_a_recompute_committed_per_case_never_holds_a_case_an_agent_writes
         return view_of.ViewerView(issues=both, open_ids=set(both))
 
     monkeypatch.setattr(view_of, "viewer_view", _viewer)
-    monkeypatch.setattr(store, "CASE_LOCK_TIMEOUT", "500ms")
+    monkeypatch.setattr(case_locks, "CASE_LOCK_TIMEOUT", "500ms")
     async with _database() as sessions:
         world.org, first = await _seed(sessions)
         async with sessions() as session:
@@ -212,7 +213,7 @@ async def test_a_recompute_committed_per_case_never_holds_a_case_an_agent_writes
 
 
 async def test_every_locked_write_path_answers_busy(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(store, "CASE_LOCK_TIMEOUT", "300ms")
+    monkeypatch.setattr(case_locks, "CASE_LOCK_TIMEOUT", "300ms")
     async with _database() as sessions:
         world.org, case_id = await _seed(sessions)
         calls = {

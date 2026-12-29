@@ -732,7 +732,7 @@ async def _recheck_held_signals(db: AsyncSession, part: _Part | None = None) -> 
     connection with a commit, which would close the transaction the savepoint runs in.
     """
     from app.core.utils import is_statement_timeout
-    from app.services import ctem_scope_gate_store
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
     from app.services.organizations import get_primary
 
     part = part or _Part()
@@ -870,7 +870,7 @@ def _records_left_out(sync: OrganizationContextSync, plan: Any) -> bool:
 
 async def _discard_left_out(db: AsyncSession, source: str, left_out: dict[str, str]) -> dict[str, Any]:
     """#5083: the waiting signals of the repositories the read of *source* left out, discarded in a savepoint."""
-    from app.services import ctem_scope_gate_store
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
     from app.services.organizations import get_primary
 
     try:
@@ -917,7 +917,7 @@ async def _signal_recheck(
     ``version_recheck_pending``) for the next run, and the pass reads ``partial`` (``stopped``) when a part
     was cut or failed.
     """
-    from app.services import ctem_pass_runs
+    from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 
     owed = bool(previous.get("version_recheck_pending"))
     if sweep is None and (versions or written):
@@ -1041,7 +1041,7 @@ def version_recheck_products(plan: Any, result: dict[str, Any]) -> list[str]:
     #6609: and the OS family of the devices whose ``os_version`` it changed, with no software change at all: a Mac
     that updates is no longer below the fix of a parked macOS CVE.
     """
-    from app.services.ctem_scope_gate_store import versioned_products
+    from app.services.ctem.scoping.scope_gate_store import versioned_products
 
     if getattr(plan, "error", None):
         return []
@@ -1051,7 +1051,7 @@ def version_recheck_products(plan: Any, result: dict[str, Any]) -> list[str]:
 
 def written_recheck_products(plan: Any, result: dict[str, Any]) -> list[str]:
     """#6335: every product an endpoint read wrote, ``[]`` when it wrote none (pure)."""
-    from app.services.ctem_scope_gate_store import written_products
+    from app.services.ctem.scoping.scope_gate_store import written_products
 
     if getattr(plan, "error", None) or not result.get("software_changed"):
         return []
@@ -1086,7 +1086,7 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str, part: _Part |
     a failure there is the asset import's own and fails the sync, never a recheck warning.
     """
     from app.core.utils import is_statement_timeout
-    from app.services import ctem_scope_gate_store
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
     from app.services.organizations import get_primary
 
     if not source:
@@ -1170,7 +1170,7 @@ async def _recheck_version_unverified(
     matched too, when an earlier run left the recheck owed.
     """
     from app.core.utils import is_statement_timeout
-    from app.services import ctem_scope_gate_store
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
     from app.services.organizations import get_primary
 
     if not products and not written and not stored:
@@ -1337,7 +1337,7 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
             result["software_changed"] = await imp.store_endpoint_software(db, plan, user_id=owner.id)
         if _records_left_out(sync, plan):
             # #5083: the repositories this read left out (forks, archived), read by the CTEM gate.
-            from app.services.ctem_scope_gate_store import LEFT_OUT_REPOSITORIES_KEY
+            from app.services.ctem.scoping.scope_gate_store import LEFT_OUT_REPOSITORIES_KEY
 
             result[LEFT_OUT_REPOSITORIES_KEY] = dict(getattr(plan, "left_out", None) or {})
         held_due = not plan.error and bool(

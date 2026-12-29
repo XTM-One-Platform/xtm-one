@@ -1,11 +1,11 @@
 """A policy decision never writes a tenant-wide OpenCRQ rating nor closes a control_decay case unproven (#2937).
 
-- ``services/ctem_remediation_decision.py``: an option whose effect reaches past
+- ``services/ctem/decisions/remediation_decision.py``: an option whose effect reaches past
   the case (``tenant_wide``, declared by the agent) waits for a person whatever
   the pin and the approval threshold; a label recording a control capability in
   OpenCRQ without the flag is refused with its fix, never flagged in the
   agent's place and never forbidden (#3024).
-- ``services/ctem_cases.py`` ``check_transition``: an agent resolves a
+- ``services/ctem/cases/cases.py`` ``check_transition``: an agent resolves a
   ``control_decay`` case only on a passing validation reference or an answered
   ``ctem.close_without_retest``; a person's own move and ``not_relevant`` stay.
 """
@@ -17,8 +17,8 @@ from datetime import UTC, datetime
 import pytest
 
 from app.agents import builtin_agents as ba
-from app.services import ctem_cases as cc
-from app.services import ctem_remediation_decision as rd
+from app.services.ctem.cases import cases as cc
+from app.services.ctem.decisions import remediation_decision as rd
 
 NOW = datetime(2026, 11, 29, 6, 0, tzinfo=UTC)
 SOURCES = {"expected_loss_before": "what-if control recorded", "expected_loss_after": "what-if control recorded"}

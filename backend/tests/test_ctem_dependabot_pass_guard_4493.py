@@ -23,9 +23,8 @@ import pytest
 from app.integrations.providers.github import dependabot_close_guard as close_guard
 from app.integrations.providers.github import dependabot_gone as gone
 from app.models.ctem_case import CtemCaseIssue
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_versions as case_versions
-from app.services import ctem_cases_store, ctem_gate_order
+from app.services.ctem.assets import case_versions
+from app.services.ctem.cases import case_publish, close_cancel, close_hold, member_close, open_gates
 from app.services.ctem.core.check_results import RESCAN_KIND
 from tests.test_ctem_case_loop import NOW, ORG, CloseSession, _case, _signal
 
@@ -75,7 +74,7 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
 
     monkeypatch.setattr(gone, "open_members", members)
     monkeypatch.setattr(gone, "closed_members", none)
-    monkeypatch.setattr(loop, "publish_pending", publish)
+    monkeypatch.setattr(case_publish, "publish_pending", publish)
     return found
 
 
@@ -206,10 +205,10 @@ async def test_a_source_close_never_resolves_a_case_whose_decision_waits_on_a_pe
     async def no_cancel(*_a: Any, **_kw: Any) -> None:
         raise AssertionError("an open decision is never cancelled by a source close")
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", keys)
-    monkeypatch.setattr(ctem_cases_store, "cancel_on_close", no_cancel)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", keys)
+    monkeypatch.setattr(close_cancel, "cancel_on_close", no_cancel)
     db, member = _closing(case)
-    closed = await loop.close_signal_members(
+    closed = await member_close.close_signal_members(
         db,  # type: ignore[arg-type]
         organization_id=ORG,
         provider="github",
@@ -222,7 +221,7 @@ async def test_a_source_close_never_resolves_a_case_whose_decision_waits_on_a_pe
     entry = case.validations[-1]
     assert entry["kind"] == RESCAN_KIND and entry["result"] == "inconclusive" and entry["conclusive"] is False
     [note] = db.events("note")
-    assert (note.reason or "").startswith(loop.CLOSE_PROPOSED)
+    assert (note.reason or "").startswith(close_hold.CLOSE_PROPOSED)
 
 
 @pytest.mark.asyncio
@@ -235,10 +234,10 @@ async def test_a_source_close_with_assets_still_below_fixed_keeps_the_case(monke
     async def below(_db: Any, _case: Any, **_kw: Any) -> dict[str, Any]:
         return {"assets_below_fixed": 1, "assets_on_fixed": 0}
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", no_keys)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", no_keys)
     monkeypatch.setattr(case_versions, "for_case", below)
     db, _member_row = _closing(case)
-    await loop.close_signal_members(
+    await member_close.close_signal_members(
         db,  # type: ignore[arg-type]
         organization_id=ORG,
         provider="github",
@@ -260,10 +259,10 @@ async def test_a_source_close_with_every_asset_fixed_resolves_as_before(monkeypa
     async def fixed(_db: Any, _case: Any, **_kw: Any) -> dict[str, Any]:
         return {"assets_below_fixed": 0, "assets_on_fixed": 1}
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", no_keys)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", no_keys)
     monkeypatch.setattr(case_versions, "for_case", fixed)
     db, _member_row = _closing(case)
-    await loop.close_signal_members(
+    await member_close.close_signal_members(
         db,  # type: ignore[arg-type]
         organization_id=ORG,
         provider="github",
@@ -281,6 +280,6 @@ async def test_a_hold_read_that_fails_keeps_the_earlier_close(monkeypatch: pytes
     async def broken(*_a: Any, **_kw: Any) -> Any:
         raise RuntimeError("down")
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", broken)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", broken)
     monkeypatch.setattr(case_versions, "for_case", broken)
-    assert await loop.source_close_hold(CloseSession([], [], [], case), case) is None  # type: ignore[arg-type]
+    assert await close_hold.source_close_hold(CloseSession([], [], [], case), case) is None  # type: ignore[arg-type]

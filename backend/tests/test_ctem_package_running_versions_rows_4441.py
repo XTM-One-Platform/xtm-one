@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import inventory_rows
 
 MANIFEST = {"manifest_path": "yarn.lock", "scope": "runtime"}
 EVIDENCES: list[dict[str, Any]] = [
@@ -78,5 +79,5 @@ def test_rows_past_the_target_are_fixed_and_name_no_fix_of_their_own() -> None:
 
 def test_no_row_names_a_fix_lower_than_its_version_beside_a_passing_status() -> None:
     for row in _answer("10.11.0", "12.0.1", "12.1.0", "13.2.3")["versions"]:
-        if row.get("status") in ("fixed", versions.NOT_AFFECTED):
+        if row.get("status") in ("fixed", inventory_rows.NOT_AFFECTED):
             assert "fixed_version" not in row, row["version"]

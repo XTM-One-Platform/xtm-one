@@ -2,14 +2,14 @@
 
 /**
  * The loop gates of a case in words (CTEM-17-UI): the `gate` events the case
- * history holds (CTEM-34, `ctem_case_loop.record_gate`: `from` the catalog key,
+ * history holds (CTEM-34, `threat_package.record_gate`: `from` the catalog key,
  * `to` the outcome, `reason` what let it run or who answered, `evidence` the
  * option chosen), and the remediation decision read from them. Pure: the case
  * page and Act now draw these, nothing here reads the network.
  */
 import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
 
-/** The remediation decision gate (gate B, `ctem_remediation_decision.GATE_KEY`). */
+/** The remediation decision gate (gate B, `remediation_decision.GATE_KEY`). */
 export const REMEDIATION_GATE = "ctem.remediation.decision";
 
 /** The work item a waiting remediation decision opens (`ctem_cases._park`). */
@@ -118,7 +118,7 @@ export const GATE_REASON_LABEL = {
 export type GateReason = { kind: keyof typeof GATE_REASON_LABEL; runbook?: string };
 
 /**
- * The kind of reason a `gate` event carries (`ctem_remediation_decision.decide`,
+ * The kind of reason a `gate` event carries (`remediation_decision.decide`,
  * `record_gate` by: the level or pin, or a person), so the screen renders it
  * with translated words and never prints the backend text. A person (answered)
  * is not a reason: the caller names them. Unknown text gives null: no line.
@@ -138,9 +138,11 @@ export function gateReason(reason: string | null | undefined, outcome: string | 
 
 /** The facts of an option line, in words. @i18n-keys */
 export const OPTION_FACT_LABEL = {
+  accepted_until: "Expires on",
   residual_risk: "Residual risk",
   time_to_apply: "Time to apply",
   runbook: "Pre-approved runbook",
+  how: "How",
   not_priced: "Not priced",
   preconditions: "Before applying",
 } as const;
@@ -158,9 +160,14 @@ export type RemediationOptionLine = { key: string; label: string; facts: OptionF
 
 /** The heads `option_effect` (backend ctem_remediation_decision) writes, without figures. */
 const FACT_PREFIX: ReadonlyArray<[keyof typeof OPTION_FACT_LABEL, string]> = [
+  ["accepted_until", "accepted until "],
+  ["accepted_until", "accepted with "],
+  ["residual_risk", "residual risk: "],
+  // A note written before #4793.
   ["residual_risk", "residual risk "],
   ["time_to_apply", "time to apply "],
   ["runbook", "pre-approved runbook "],
+  ["how", "how: "],
   ["not_priced", "not priced: "],
   ["preconditions", "before applying: "],
 ];

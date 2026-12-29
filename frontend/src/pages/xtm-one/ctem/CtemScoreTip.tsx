@@ -13,8 +13,8 @@
  * one line on how the context reading is derived, or the link to add it.
  *
  * The definitions come from the code, never a paraphrase: the measured score
- * is `ctem_scoring.score_stage` (the connected modules' facts only) and the
- * in-context score is `ctem_context_scoring.qualitative_stage_score`, the
+ * is `scoring.score_stage` (the connected modules' facts only) and the
+ * in-context score is `context_scoring.qualitative_stage_score`, the
  * measured score times 0.4 + 0.6 x the share of the stage's context fields
  * filled (Prioritization also averages in the known-exploited CVEs of the
  * declared software inventory). It is content for `Tip`: no trigger, no state, no

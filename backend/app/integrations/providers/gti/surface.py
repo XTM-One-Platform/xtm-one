@@ -2,7 +2,7 @@
 
 """The attack surface Google Threat Intelligence ASM sees: the IP entities of the account's projects (#7208).
 
-Read by the attack surface pass (``services/ctem_attack_surface``).
+Read by the attack surface pass (``services/ctem/surface/attack_surface``).
 """
 
 from __future__ import annotations
@@ -10,15 +10,13 @@ from __future__ import annotations
 import ipaddress
 from typing import Any
 
-from app.services.ctem_attack_surface import (
+from app.services.ctem.cases.observed_hosts import host_key, in_ranges, owned_domain
+from app.services.ctem.surface.attack_surface import (
     Observation,
     Port,
     ReadCoverage,
     SurfaceReadError,
     _earliest,
-    _in_ranges,
-    _owned_domain,
-    host_key,
     read_key,
 )
 
@@ -133,9 +131,9 @@ class GtiAsmSurfaceReader:
             ipaddress.ip_address(ip)
         except ValueError:
             return
-        names = [host_key(n) for n in summary.get("resolutions") or [] if _owned_domain(host_key(n), domains)]
+        names = [host_key(n) for n in summary.get("resolutions") or [] if owned_domain(host_key(n), domains)]
         if not names:
-            if not _in_ranges(ip, ranges):
+            if not in_ranges(ip, ranges):
                 return
             names = [ip]
         ports = _gti_ports(summary)

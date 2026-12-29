@@ -9,10 +9,10 @@ import pytest
 from app.integrations.providers.github.code_findings import github_signal_fields
 from app.integrations.providers.gitlab.code_findings import signal_fields
 from app.integrations.providers.snyk import signals as snyk
-from app.services import ctem_code_findings
 from app.services import exposure_finding_issues as issues
 from app.services import exposure_findings as ef
-from app.services.ctem_signal_listeners import match
+from app.services.ctem.signals.signal_listeners import match
+from app.services.ctem.sources import code_findings as ctem_code_findings
 
 REPO = {"id": 7, "full_name": "acme/shop"}
 

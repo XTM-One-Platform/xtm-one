@@ -54,7 +54,7 @@ which can still answer the merge commit for a moment), is compared by blob
 id with every resolved path, and a mismatch is an error naming the expected
 and found blob id of each path. A branch still pointing elsewhere after a
 short re-read is named as a warning. A call stopped between two chunks leaves the branch on
-``Resolve the merge of <ref>: N files (k/n)``; its replay meets a merge
+``chore(github): resolve the merge of <ref>: N files (k/n)``; its replay meets a merge
 already there (the Merges API answers 204), so the resolutions it was given
 are checked against the tip and, when the tip is that stopped commit, the
 paths still missing are written (:func:`finish_stopped_resolution`), never
@@ -92,6 +92,14 @@ from .contents import (
     _rest_signature_verdict,
     _scratch_branch_name,
     _sweep_stale_scratch_branches,
+)
+from .merge_messages import (
+    ALIGNMENT_HEADLINE_RE,
+    RESOLUTION_HEADLINE_RE,
+    CommitText,
+    alignment_text,
+    resolution_text,
+    restore_text,
 )
 
 #: What ``keep`` takes: the branch's own version, the merged ref's, or both sides' lines in each overlapping hunk
@@ -528,7 +536,7 @@ async def _signed_commits(
     repo_url: str,
     branch: str,
     tip: str,
-    headline: str,
+    text: CommitText,
     payload: dict[str, bytes | None],
 ) -> _Chain:
     """Commit *payload* (``None`` deletes the path) in signed commits each under the cap, chained from *tip*."""
@@ -538,14 +546,15 @@ async def _signed_commits(
         part = f" ({number}/{len(batches)})" if len(batches) > 1 else ""
         additions = {path: data for path in paths if (data := payload[path]) is not None}
         deletions = [path for path in paths if payload[path] is None]
+        headline = text.headline + part
         made = await _signed_commit(
-            client, headers, repo, repo_url, branch, chain.tip, headline + part, additions, deletions
+            client, headers, repo, repo_url, branch, chain.tip, headline, additions, deletions, text.body
         )
         if isinstance(made, str) and await _branch_tip(client, headers, repo, repo_url, branch) == chain.tip:
             # Refused while the branch did not move (a transient GraphQL refusal): the same chunk once more, so a
             # split is not left at (k/n) by one bad answer. A branch that moved is never written over.
             made = await _signed_commit(
-                client, headers, repo, repo_url, branch, chain.tip, headline + part, additions, deletions
+                client, headers, repo, repo_url, branch, chain.tip, headline, additions, deletions, text.body
             )
         if isinstance(made, _Lost | str):
             chain.failure = made
@@ -613,8 +622,6 @@ async def _restore_head(
     return f"branch '{branch}' points at {now[:12] or 'an unreadable commit'} after the ref update."
 
 
-#: The headline of an alignment commit (step 1) this tool writes, the batch suffix of a split included.
-_ALIGNMENT_HEADLINE_RE = re.compile(r"^Take .+'s version of \d+ conflicting files? before the merge(?: \(\d+/\d+\))?$")
 #: Alignment commits walked back from a branch tip at most: the read budget splits into fewer batches than this.
 _MAX_STOPPED_ALIGNMENT = 16
 
@@ -661,13 +668,13 @@ async def drop_stopped_alignment(
     refusal: merging over it would lose those paths.
     """
     link = await _commit_link(client, headers, repo, repo_url, branch)
-    if link is None or not _ALIGNMENT_HEADLINE_RE.fullmatch(link[2]):
+    if link is None or not ALIGNMENT_HEADLINE_RE.fullmatch(link[2]):
         return "", None
     tip, parent = link[0], link[1]
     dropped = [tip]
     while len(dropped) < _MAX_STOPPED_ALIGNMENT:
         before = await _commit_link(client, headers, repo, repo_url, parent)
-        if before is None or not _ALIGNMENT_HEADLINE_RE.fullmatch(before[2]):
+        if before is None or not ALIGNMENT_HEADLINE_RE.fullmatch(before[2]):
             break
         dropped.append(before[0])
         parent = before[1]
@@ -724,7 +731,7 @@ async def _alignment_failed(
         repo_url,
         branch,
         chain.tip,
-        f"Restore {shown or branch}'s version of the files a stopped merge needed",
+        restore_text(shown or branch, "stopped"),
         {path: back[path] for path in landed},
     )
     if undone.failure is not None:
@@ -799,10 +806,6 @@ async def _settled_tip(
     return now
 
 
-#: The headline of a resolution commit (step 3) this tool writes, its batch number and count captured.
-_RESOLUTION_HEADLINE_RE = re.compile(r"^Resolve the merge of (?P<head>.+): \d+ files? \((?P<part>\d+)/(?P<of>\d+)\)$")
-
-
 async def finish_stopped_resolution(
     client: Any,
     headers: dict[str, str],
@@ -815,8 +818,8 @@ async def finish_stopped_resolution(
     """The answer to a call whose merge is already on *branch* while *resolutions* were given, or None.
 
     A call stopped between two resolution commits of a split (a worker stop, a deploy) leaves the branch on
-    ``Resolve the merge of <ref>: N files (k/n)`` with k < n. Its replay finds the merge already there (the
-    Merges API answers 204) and would answer "no change" over a branch missing the last chunks. So the
+    ``chore(github): resolve the merge of <ref>: N files (k/n)`` with k < n. Its replay finds the merge already
+    there (the Merges API answers 204) and would answer "no change" over a branch missing the last chunks. So the
     resolutions whose written content is known (``content``, ``workspace_path``) are compared with the tip by
     blob id; a ``keep`` is settled per overlapping hunk from the merge base, so it is named as not checked.
     When the tip is such a stopped resolution commit, the paths still missing are written in signed commits
@@ -849,7 +852,7 @@ async def finish_stopped_resolution(
         # Nothing can be checked by blob id. A tip that is a resolution this tool left stopped still lacks its
         # last chunks: "no change" would hide them, so the stopped commit and the unchecked paths are named.
         link = await _commit_link(client, headers, repo, repo_url, branch)
-        stopped = _RESOLUTION_HEADLINE_RE.fullmatch(link[2]) if link is not None else None
+        stopped = RESOLUTION_HEADLINE_RE.fullmatch(link[2]) if link is not None else None
         if link is None or stopped is None or int(stopped["part"]) >= int(stopped["of"]):
             return None
         return (
@@ -875,7 +878,7 @@ async def finish_stopped_resolution(
         )
     wrong_paths = [item.path for item in wrong]
     link = await _commit_link(client, headers, repo, repo_url, branch)
-    stopped = _RESOLUTION_HEADLINE_RE.fullmatch(link[2]) if link is not None else None
+    stopped = RESOLUTION_HEADLINE_RE.fullmatch(link[2]) if link is not None else None
     if link is None or stopped is None or int(stopped["part"]) >= int(stopped["of"]):
         return (
             f"Error: {lead}, but its tip does not hold the resolved content of {_mismatch_text(wrong)}, and it is not "
@@ -889,7 +892,7 @@ async def finish_stopped_resolution(
         repo_url,
         branch,
         link[0],
-        f"Resolve the merge of {head}: {len(wrong)} file{'s' if len(wrong) != 1 else ''} left by a stopped call",
+        resolution_text(head, len(wrong), left=True),
         {path: expected[path] for path in wrong_paths},
     )
     lines = _chain_lines("3", chain, "the resolved content of")
@@ -971,7 +974,7 @@ async def _undo_alignment(
         repo_url,
         branch,
         tip,
-        f"Restore {shown or branch}'s version of the files a refused merge needed",
+        restore_text(shown or branch, "refused"),
         back,
     )
     if undone.failure is not None:
@@ -1285,7 +1288,7 @@ async def _resolve_and_merge_on(
             repo_url,
             branch,
             tip,
-            f"Take {head}'s version of {len(aligned)} conflicting file{'s' if len(aligned) != 1 else ''} before the merge",
+            alignment_text(head, len(aligned)),
             to_ref,
         )
         if chain.failure is not None:
@@ -1379,7 +1382,7 @@ async def _resolve_and_merge_on(
             repo_url,
             branch,
             tip,
-            f"Restore {shown}'s version of the files a refused merge needed",
+            restore_text(shown, "refused"),
             back,
         )
         if undone.failure is not None:
@@ -1427,7 +1430,7 @@ async def _resolve_and_merge_on(
             repo_url,
             branch,
             tip,
-            f"Resolve the merge of {head}: {len(changed)} file{'s' if len(changed) != 1 else ''}",
+            resolution_text(head, len(changed)),
             final,
         )
         lines += _chain_lines("3", chain, "the resolved content of")

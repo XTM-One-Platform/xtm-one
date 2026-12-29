@@ -4,7 +4,7 @@
  * The geometry and copy keys of the CTEM prioritization funnel (#11546), kept
  * pure so `prioritization-funnel.test.ts` pins them without a DOM.
  *
- * The backend (`services/ctem_funnel.py`) sends the layers in order, each with
+ * The backend (`services/ctem/reporting/funnel.py`) sends the layers in order, each with
  * an exact count, the drop against the live layer above, and a state. This
  * module decides how wide each layer is drawn and where a layer leads:
  *

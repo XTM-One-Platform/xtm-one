@@ -64,7 +64,7 @@ export const CASE_FACT_ICON = {
   order: "list-ordered",
 } as const satisfies Record<string, IconName>;
 
-/** The icon of each kind of case history event (`ctem_cases_store` kinds), a plain dot when unknown. */
+/** The icon of each kind of case history event (`cases_store` kinds), a plain dot when unknown. */
 const CASE_EVENT_ICON: Readonly<Record<string, IconName>> = {
   created: "circle-plus",
   issue_added: "plus",

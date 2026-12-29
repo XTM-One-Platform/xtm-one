@@ -16,8 +16,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets import case_assets
+from app.services.ctem.cases import asset_alias_repair, view_generation
 
 HOST = "3b328d59-d131-4de2-8ad8-e04f2a0402ee"
 OTHER = "7c0e1a2b-0000-4000-8000-000000000002"
@@ -51,12 +51,12 @@ def repair(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(case_assets, "_signal_names_by_case", names)
     monkeypatch.setattr(case_assets, "inventory_names", inventory)
-    monkeypatch.setattr(view_of, "forget_all_views", forget)
+    monkeypatch.setattr(view_generation, "forget_all_views", forget)
     return bumps
 
 
 async def _run(dry_run: bool) -> dict[str, Any]:
-    return await case_assets.repair_case_asset_aliases(_NoWriteDb(), uuid.uuid4(), dry_run=dry_run)  # type: ignore[arg-type]
+    return await asset_alias_repair.repair_case_asset_aliases(_NoWriteDb(), uuid.uuid4(), dry_run=dry_run)  # type: ignore[arg-type]
 
 
 @pytest.mark.asyncio
@@ -99,7 +99,7 @@ async def test_an_apply_with_nothing_folded_refreshes_nothing(monkeypatch: pytes
 
     monkeypatch.setattr(case_assets, "_signal_names_by_case", names)
     monkeypatch.setattr(case_assets, "inventory_names", inventory)
-    monkeypatch.setattr(view_of, "forget_all_views", forget)
+    monkeypatch.setattr(view_generation, "forget_all_views", forget)
     answer = await _run(False)
     assert bumps == [] and "view_cache_refreshed" not in answer
     assert answer["post_check"] == {"cases_read": 0, "cases_still_listing_duplicates": 0}

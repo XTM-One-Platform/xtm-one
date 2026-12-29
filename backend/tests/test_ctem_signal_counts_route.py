@@ -14,7 +14,7 @@ from fastapi import HTTPException
 
 from app.api.v1 import ctem_signals as route
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_signals
+from app.services.ctem.signals import signals as ctem_signals
 
 
 def test_lens_is_a_count_dimension_on_the_signal_lens() -> None:

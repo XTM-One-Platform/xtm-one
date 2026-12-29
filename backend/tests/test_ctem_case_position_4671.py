@@ -20,8 +20,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_audit as audit
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 PEOPLE = [str(uuid.UUID(int=n + 1)) for n in range(3)]
@@ -160,7 +160,7 @@ def test_an_empty_history_has_no_position() -> None:
 
 def test_a_note_cut_to_the_read_length_keeps_its_phase() -> None:
     # The store reads a note's first POSITION_NOTE_CHARS characters: its opening words name its phase.
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import cases_store as store
 
     body = "Validation plan: " + "x" * 5000
     assert audit.note_phase(body[: store.POSITION_NOTE_CHARS]) == audit.note_phase(body)

@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from itertools import pairwise
 from typing import Any
 
-from app.services.ctem_finding_subject import FindingSubject, fold, has_owner, last_segment
+from app.services.ctem.assets.finding_subject import FindingSubject, fold, has_owner, last_segment
 
 #: The signal provider, and the ``source`` of an inventory row keyed by an Aikido id.
 SOURCE = "aikido"

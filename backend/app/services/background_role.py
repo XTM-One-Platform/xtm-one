@@ -126,7 +126,7 @@ async def _sync_loop() -> None:
 async def _upgrade_repairs_once() -> None:
     """#4671: the CTEM one-off repairs of an upgrade, once at the worker's start, one after the other."""
     try:
-        from app.services.ctem_upgrade_repairs import run_in_worker
+        from app.services.ctem.repairs.upgrade_repairs import run_in_worker
 
         await run_in_worker()
     except Exception as exc:  # never stops the heartbeat or the loops beside it
@@ -158,7 +158,7 @@ async def run_worker_loops(parts: frozenset[str] = ALL_PARTS) -> None:
     The heartbeat is written before any loop starts, so a web process stops taking the work at its next
     cycle. Cancelled at the worker's stop, which clears the heartbeat (only the process that holds it).
     """
-    from app.services import ctem_background_passes
+    from app.services.ctem.scheduling import background_passes as ctem_background_passes
 
     holds_heartbeat = PASSES in parts
     tasks: list[asyncio.Task[Any]] = []

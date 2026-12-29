@@ -60,7 +60,7 @@ def test_no_peer_leaves_the_peer_rows_out():
 
 
 def test_version_events_read_back_as_a_history():
-    from app.services import ctem_case_version_history as history
+    from app.services.ctem.assets import case_version_history as history
 
     module = _load(SEED, "lab_seed_ctem_screens_states_versions")
     events = [SimpleNamespace(**event) for event in module.version_events(NOW)]
@@ -73,7 +73,7 @@ def test_version_events_read_back_as_a_history():
 
 def test_the_skipped_run_is_what_the_stage_card_reads():
     from app.api.v1.ctem_metrics import _no_module_account_modules
-    from app.services.ctem_module_preflight import NO_MODULE_ACCOUNT, STAGE_NEEDS
+    from app.services.ctem.scheduling.module_preflight import NO_MODULE_ACCOUNT, STAGE_NEEDS
 
     module = _load(SEED, "lab_seed_ctem_screens_states_run")
     assert module.SKIPPED_STAGE_SLUG in STAGE_NEEDS

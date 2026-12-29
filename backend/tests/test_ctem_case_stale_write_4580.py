@@ -16,9 +16,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_write_guard as guard
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import case_topics
+from app.services.ctem.cases import case_write_guard as guard
+from app.services.ctem.scoping import case_history
 from tests.test_ctem_case_tools import NOW, env  # noqa: F401  (fixture)
 
 PERSON = str(uuid.uuid4())
@@ -44,7 +44,7 @@ def _closed_by_person(env: Any, monkeypatch: pytest.MonkeyPatch, *extra: CtemCas
     async def _people(_db: object, _history: object) -> set[str]:
         return {PERSON}
 
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     monkeypatch.setattr(guard, "people_among", _people)
 
 
@@ -61,7 +61,7 @@ async def test_an_agent_reopen_after_a_person_close_is_refused(env: Any, monkeyp
     assert "reopen needs new evidence" in answer
     assert env.case.state == "resolved"
     assert _state_rows(env) == []
-    assert loop.CASE_REOPENED not in env.published
+    assert case_topics.CASE_REOPENED not in env.published
     assert env.db.commits == 0
 
 

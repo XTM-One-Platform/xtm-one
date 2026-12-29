@@ -83,7 +83,7 @@ PARKED_WHERE = (
 PARKED_PROOF = "(coalesce(decision ->> 'profile_read_at', decision ->> 'decided_at', '') COLLATE \"C\")"
 
 
-#: #6685: the decision key naming the rule a settled hold was decided on (``ctem_settled_relevance.HOLD_RULE``).
+#: #6685: the decision key naming the rule a settled hold was decided on (``new_facts.HOLD_RULE``).
 HOLD_RULE_KEY = "hold_rule"
 #: #6685, #6703: the rows of ``ix_ctem_signals_case_hold``: the signals held on a closed or accepted case before the
 #: devices were compared. An acceptance of the policy names no case. Every hold written since names its rule, so the
@@ -187,7 +187,7 @@ class CtemSignal(Base):
     #: The reconcile and scope gate decision: its inputs, outcome and reason.
     decision: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     #: #6880: the decision's reason code and every CVE id the subject, the label or the evidence names, for the SQL
-    #: filters. A trigger derives both (``services/ctem_signal_filter_keys``): never set them, and read them in SQL,
+    #: filters. A trigger derives both (``services/ctem/signals/signal_filter_keys``): never set them, and read them in SQL,
     #: since a flushed object does not see the values. ``named_cves`` NULL: a row written before the trigger.
     reason_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     named_cves: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)

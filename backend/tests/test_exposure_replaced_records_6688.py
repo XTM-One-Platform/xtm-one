@@ -9,11 +9,12 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_unaffected_close as close
 from app.services import exposure_replaced_records as replaced
 from app.services.ctem.assets import case_findings
-from app.services.ctem_case_versions import CaseFlaw
+from app.services.ctem.assets.case_flaw import CaseFlaw
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.risks import close_reasons
 from app.services.exposure_replaced_records import CurrentRecord, OldFinding, Reading, Ref, judge, read_version
 
 READ = datetime(2026, 12, 23, 10, 3, tzinfo=UTC)
@@ -192,7 +193,7 @@ def test_the_last_contact_is_read_on_a_row_with_a_version_reading_too() -> None:
 @pytest.mark.parametrize(
     ("row", "verdict"),
     [
-        pytest.param({"settled_by_current": ("defender", READ)}, close.NOT_AFFECTED, id="settled"),
+        pytest.param({"settled_by_current": ("defender", READ)}, close_reasons.NOT_AFFECTED, id="settled"),
         pytest.param(
             {"settled_by_current": ("defender", READ), "status": "below_fixed"}, close.EXPOSED, id="runs below the fix"
         ),

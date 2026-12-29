@@ -447,7 +447,7 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
     ),
     ("services/builtin_tools/flow_builder.py", "_get_flow_examples"): "seeded examples",
     ("services/ctem/core/product_credentials.py", "user_creds"): "system credential lookup",
-    ("services/ctem_validation_healthcheck.py", "_configured_tenant"): (
+    ("services/ctem/validation/validation_healthcheck.py", "_configured_tenant"): (
         "the Tenant field of the company-managed OpenAEV row user_creds picks (#5552), ANDed with "
         "integration_visible_filter for the item's user; a system credential lookup, lists nothing to a caller"
     ),

@@ -19,9 +19,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_versions as case_versions
-from app.services import ctem_version_match as match
-from app.services import ctem_version_missing as version_missing
+from app.services.ctem.assets import case_versions, version_missing
+from app.services.ctem.assets import version_match as match
 
 CASE_ID = uuid.UUID("00000000-0000-4000-8000-000000005903")
 
@@ -187,5 +186,5 @@ def test_both_list_reads_reconcile_their_page() -> None:
     from app.api.v1 import ctem_cases as api
 
     assert "reconcile_rows_unverified" in inspect.getsource(api.list_ctem_cases)
-    tool = Path(inspect.getfile(match)).parent / "builtin_tools" / "ctem_cases.py"
+    tool = Path(inspect.getfile(match)).parents[2] / "builtin_tools" / "ctem_cases.py"
     assert "version_match.reconcile_rows_unverified(db, rows)" in tool.read_text(encoding="utf-8")

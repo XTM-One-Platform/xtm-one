@@ -12,8 +12,8 @@ import uuid
 from types import SimpleNamespace
 
 from app.api.v1 import ctem_metrics
-from app.services.ctem_scoring import STAGE_KEYS
-from app.services.ctem_verticals import CTEM_STAGE_AGENT_SLUGS
+from app.services.ctem.core.scoring import STAGE_KEYS
+from app.services.ctem.core.verticals import CTEM_STAGE_AGENT_SLUGS
 
 
 def _agent(slug: str | None = None, *, enabled: bool = True):

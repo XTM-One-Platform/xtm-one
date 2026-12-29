@@ -15,8 +15,8 @@ import pytest
 from app.core.security import decrypt_json, encrypt_value
 from app.integrations.providers.jira import _common as jira
 from app.integrations.providers.jira import ticketing as jira_tk
-from app.services import ctem_case_loop as case_loop
-from app.services import ctem_ticketing as tk
+from app.services.ctem.cases import ticket_record
+from app.services.ctem.ticketing import ticketing as tk
 
 CLOUD = "11111111-2222-3333-4444-555555555555"
 SITE = "https://acme.atlassian.net"
@@ -155,12 +155,12 @@ class _Db:
 def test_a_sync_rewrites_a_stored_gateway_link_in_place_without_a_ticket_event():
     case = SimpleNamespace(id=uuid.uuid4(), state="remediating", tickets=[], validation_plan=None)
     db = _Db()
-    case_loop.record_ticket(db, case, integration="jira-1", key="ITS-503", url=f"{GATEWAY}/browse/ITS-503", now=NOW)
+    ticket_record.record_ticket(db, case, integration="jira-1", key="ITS-503", url=f"{GATEWAY}/browse/ITS-503", now=NOW)
     events = len(db.added)
-    case_loop.record_ticket(db, case, integration="jira-1", key="ITS-503", url=f"{SITE}/browse/ITS-503", now=NOW)
+    ticket_record.record_ticket(db, case, integration="jira-1", key="ITS-503", url=f"{SITE}/browse/ITS-503", now=NOW)
     assert case.tickets[-1]["url"] == f"{SITE}/browse/ITS-503"
     assert len(case.tickets) == 1
     assert len(db.added) == events
     # A write with no url keeps the stored one.
-    case_loop.record_ticket(db, case, integration="jira-1", key="ITS-503", url=None, now=NOW)
+    ticket_record.record_ticket(db, case, integration="jira-1", key="ITS-503", url=None, now=NOW)
     assert case.tickets[-1]["url"] == f"{SITE}/browse/ITS-503"

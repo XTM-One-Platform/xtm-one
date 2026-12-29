@@ -98,11 +98,11 @@ def test_every_endpoint_source_is_audited() -> None:
 @pytest.mark.parametrize("source", sorted(k for k, v in FINDINGS_OWNER.items() if v))
 def test_each_findings_owner_is_scheduled_apart_from_the_inventory(source: str) -> None:
     owner = FINDINGS_OWNER[source]
-    passes = (APP / "services/ctem_background_passes.py").read_text(encoding="utf-8")
+    passes = (APP / "services/ctem/scheduling/background_passes.py").read_text(encoding="utf-8")
     calls = (f"{owner}.scheduled_pass", f'reads.start("{owner}")', f'reads.read_in_pass("{owner}", ')
     assert any(call in passes for call in calls)
     if owner == "ctem_scanner_findings":
-        from app.services import ctem_scanner_findings
+        from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 
         assert source in ctem_scanner_findings.READERS
 
@@ -120,5 +120,5 @@ def test_no_inventory_read_or_plan_carries_findings() -> None:
 
 
 def test_the_code_findings_readers_are_scheduled_with_the_scanners() -> None:
-    source = (APP / "services/ctem_background_passes.py").read_text(encoding="utf-8")
+    source = (APP / "services/ctem/scheduling/background_passes.py").read_text(encoding="utf-8")
     assert "ctem_code_findings_sync.scheduled_pass" in source

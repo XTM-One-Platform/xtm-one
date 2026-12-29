@@ -13,8 +13,9 @@ import httpx
 import pytest
 
 from app.integrations.providers.okta import signals as risk
-from app.services import ctem_signal_sources as sources
-from app.services import ctem_signals
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.signals import source_paths
 from app.services.ctem.sources import schedule
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000bb")
@@ -106,7 +107,7 @@ def test_the_spec_records_on_path_10_lens_world_subject_identity() -> None:
 
 
 def test_the_okta_source_is_on_path_10_off_by_default_and_bound_when_connected() -> None:
-    (source,) = [s for s in sources.PATH_SOURCES["credential_leak"] if s.provider == "okta"]
+    (source,) = [s for s in source_paths.PATH_SOURCES["credential_leak"] if s.provider == "okta"]
     assert source.kind == "sync" and source.default_on is False
     assert ("okta", "sync") in sources.sync_pairs({"okta": {"i-1"}})
     assert ctem_signals.provider_name("okta") == "Okta"
@@ -179,7 +180,8 @@ class _SyncDb:
 
 
 def _connected(monkeypatch: pytest.MonkeyPatch, taken_off: dict[str, set[str]]) -> list[dict[str, Any]]:
-    from app.services import ctem_code_findings, integration_tools
+    from app.services import integration_tools
+    from app.services.ctem.sources import code_findings as ctem_code_findings
 
     calls: list[dict[str, Any]] = []
     first, second = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"

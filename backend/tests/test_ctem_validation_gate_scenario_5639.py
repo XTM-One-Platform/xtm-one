@@ -19,9 +19,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_validation_healthcheck as healthcheck
-from app.services import ctem_validation_scenario as scenario_mod
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import scenario_ask
+from app.services.ctem.validation import validation_healthcheck as healthcheck
+from app.services.ctem.validation import validation_scenario as scenario_mod
 
 _NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 _S1 = "11111111-1111-4111-8111-111111111111"
@@ -77,7 +78,7 @@ class _Db:
 
 
 async def _gate(monkeypatch: pytest.MonkeyPatch, events: list[Any], payload: Any) -> tuple[Any, list[object]]:
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.scoping import case_history
 
     case = SimpleNamespace(id=uuid.uuid4(), validations=[], remediation_kind=None)
     read: list[object] = []
@@ -89,9 +90,9 @@ async def _gate(monkeypatch: pytest.MonkeyPatch, events: list[Any], payload: Any
         read.append(scenario_id)
         return []
 
-    monkeypatch.setattr(store, "events_of", _events_of)
+    monkeypatch.setattr(case_history, "events_of", _events_of)
     monkeypatch.setattr(healthcheck, "scenario_errors", _errors)
-    out = await scenario_mod.complete_gate_ask(
+    out = await scenario_ask.complete_gate_ask(
         _Db(case),  # type: ignore[arg-type]
         f"ctem:validation:{case.id}",
         _ASK,
@@ -179,10 +180,10 @@ async def test_the_filing_records_the_scenario_of_a_one_scenario_case(monkeypatc
         return _Resp(), None
 
     from app.integrations.providers.openaev import _common
-    from app.services import ctem_cases_store
     from app.services.ctem.core import product_credentials
+    from app.services.ctem.scoping import case_history
 
-    monkeypatch.setattr(ctem_cases_store, "events_of", events_of)
+    monkeypatch.setattr(case_history, "events_of", events_of)
     monkeypatch.setattr(product_credentials, "user_creds", creds)
     monkeypatch.setattr(_common, "_api", api)
     key = f"ctem:validation:{case_id}"

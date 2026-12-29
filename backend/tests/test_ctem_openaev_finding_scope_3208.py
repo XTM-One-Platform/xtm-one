@@ -11,9 +11,9 @@ import pytest
 
 from app.integrations.providers.openaev import deliveries as openaev
 from app.integrations.providers.openaev import signal_resync as openaev_resync
-from app.services import ctem_openaev_events as events
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import openaev_events as events
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 30)

@@ -9,7 +9,7 @@ no longer as fields of the organization profile:
 - ``GET`` / ``PUT /api/v1/exposure-policy``;
 - ``GET`` / ``PUT /api/v1/cases/settings``;
 - the ticket behaviours of the cases (#5258): ``/api/v1/cases/ticket-behaviors``, one
-  Default and one per team (``services/ctem_ticket_behaviors.py``).
+  Default and one per team (``services/ctem/ticketing/ticket_behaviors.py``).
 
 ``GET`` (any signed-in user) answers the domain's fields, each field never saved
 at its default, and the domain's ``revision``. ``PUT`` (administrators) sets the

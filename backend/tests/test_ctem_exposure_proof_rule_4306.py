@@ -18,7 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.agents import builtin_agents as ba
-from app.services.ctem_case_loop import PATH_REMEDIATION
+from app.services.ctem.scoping.case_fix import PATH_REMEDIATION
 
 _PERSONAS = Path(ba.__file__).parent / "seed_data" / "agent_persona"
 

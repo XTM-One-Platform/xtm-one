@@ -206,13 +206,8 @@ from app.models.assignment import (
 )
 from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
-from app.services import (
-    ctem_signal_inbox,
-    ctem_signal_listeners,
-    ctem_signal_sources,
-    webhook_deliveries,
-)
 from app.services import event_enrichment_retry as enrichment_retry
+from app.services import webhook_deliveries
 from app.services.assignment_engine import (
     QUOTA_DROP_REASON,
     queue_busy_pushed_event,
@@ -225,6 +220,10 @@ from app.services.assignment_pause import (
     is_paused_by_deactivated_owner,
     owner_not_deactivated,
 )
+from app.services.ctem.cases import source_events
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
+from app.services.ctem.signals import signal_listeners as ctem_signal_listeners
+from app.services.ctem.signals import signal_sources as ctem_signal_sources
 from app.services.event_enrichment import (
     enrichment_for,
     enrichment_retryable,
@@ -255,7 +254,7 @@ from app.services.vault import SecretOwner, SecretUnavailableError, reveal_ciphe
 
 if TYPE_CHECKING:
     from app.integrations.pull_request_events import PullRequestEvent
-    from app.services.ctem_signal_source_admission import SourceFacts
+    from app.services.ctem.sources.signal_source_admission import SourceFacts
 
 logger = logging.getLogger(__name__)
 router = APIRouter(route_class=RecordedEventRoute)
@@ -1550,7 +1549,7 @@ def _filter_reads_as_agent(trigger_config: object) -> bool:
     mints its token for that user: without the agent it has no identity and
     drops every delivery, the ones above the threshold included.
     """
-    from app.services.ctem_trigger_rules import pir_rule_of
+    from app.services.ctem.scoping.trigger_rules import pir_rule_of
 
     return needs_enrichment(trigger_filter(trigger_config)) or pir_rule_of(trigger_config)
 
@@ -1951,10 +1950,10 @@ async def _note_ctem_delivery(
 ) -> None:
     """Hand a delivery to the CTEM listeners (#826) without holding the request on its recording (#6119).
 
-    A verified delivery a listener records (``ctem_signal_listeners.records_event``) of any provider but one
+    A verified delivery a listener records (``signal_listeners.records_event``) of any provider but one
     recorded on the request (``WebhookAdapter.signals_on_request``: its route runs recorders of its own after it,
     on the same delivery) is written to the durable signal inbox
-    (``ctem_signal_inbox.accept``, #2570) and recorded by its drain on the worker, off the web loop and on the
+    (``signal_inbox.accept``, #2570) and recorded by its drain on the worker, off the web loop and on the
     intake engine: an Aikido issue delivery read its issue detail, its repository, upserted its finding and
     recorded its signal inline, 31 to 47 s a request, and a burst of them took the web pods to the OOM kill.
     An unverified delivery records nothing (``note_event`` refuses it), nor does Copilot mode: nothing is
@@ -1964,9 +1963,7 @@ async def _note_ctem_delivery(
     from app.core.config import settings
 
     if webhook_adapter(provider).signals_on_request or not ctem_signal_listeners.records_event(provider, event_key):
-        await ctem_signal_listeners.note_event(
-            provider, event_key, payload, verified=verified, integration_id=integration_id
-        )
+        await source_events.note_event(provider, event_key, payload, verified=verified, integration_id=integration_id)
         return
     if not verified or settings.is_copilot_like:
         return
@@ -1974,9 +1971,7 @@ async def _note_ctem_delivery(
         await ctem_signal_inbox.accept(provider, str(integration_id or ""), event_key, payload, verified=True)
     except Exception:
         logger.warning("CTEM %s %s delivery not queued; recorded on the request", provider, event_key, exc_info=True)
-        await ctem_signal_listeners.note_event(
-            provider, event_key, payload, verified=verified, integration_id=integration_id
-        )
+        await source_events.note_event(provider, event_key, payload, verified=verified, integration_id=integration_id)
 
 
 # ---------------------------------------------------------------------------
@@ -4075,14 +4070,14 @@ async def receive_ctem_webhook_source(source_id: str, request: Request) -> dict:
     ``X-XTM-Signature: sha256=<hex HMAC-SHA256 of the raw body>`` with the
     source's own secret: a wrong or missing signature answers 401 and records
     nothing, the source on or off. A verified delivery to a source that is on
-    records one signal on its path (``ctem_webhook_sources.receive``); fleets
-    subscribe through ``ctem_signal.recorded``. No run starts here.
+    records one signal on its path (``webhook_sources.receive``); fleets
+    subscribe through ``accepted_presence.recorded``. No run starts here.
     """
     from app.api.v1.helpers import parse_path_id
     from app.models.ctem_webhook_source import CtemWebhookSource
-    from app.services import ctem_case_loop, ctem_scope_gate_store
-    from app.services import ctem_webhook_sources as webhook_sources
-    from app.services.ctem_loop_stream import publish_signal_update
+    from app.services.ctem.cases import case_publish, signal_admission
+    from app.services.ctem.core.loop_stream import publish_signal_update
+    from app.services.ctem.sources import webhook_sources
 
     source_uuid = parse_path_id(source_id, not_found_detail="webhook source not found")
     await enforce_rate_limit(
@@ -4109,10 +4104,10 @@ async def receive_ctem_webhook_source(source_id: str, request: Request) -> dict:
         if signal is None:
             await db.commit()
             return result
-        pending = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=bool(result.get("created")))
+        pending = await signal_admission.evaluate_after_record(db, signal, created=bool(result.get("created")))
         result["signal_id"] = str(signal.id)
         await db.commit()
-        await ctem_case_loop.publish_pending(pending)
+        await case_publish.publish_pending(pending)
         await publish_signal_update(db, signal)
     return result
 
@@ -4127,15 +4122,15 @@ async def receive_signal_source_webhook(
     """Receive a delivery of a platform signal source (#2434): records the signal, starts no run.
 
     The OpenCTI and OpenAEV objects an enabled source provisions
-    (``services/ctem_platform_sources.py``) post here, never to an assignment.
+    (``services/ctem/sources/platform_sources.py``) post here, never to an assignment.
     The same gates as the per-assignment receiver: the integration's
     ``webhook_secret`` (``X-Webhook-Token`` / ``X-OpenAEV-Token``), a
     per-source throttle and the delivery de-duplication. A verified delivery
     is written to the durable inbox and answered at once (#2570:
-    ``ctem_signal_inbox.accept``); the autonomous tick then records its signal
-    (``ctem_signal_listeners.note_event``) and moves the CTEM cases an OpenAEV
-    result concerns (``ctem_openaev_events.note_event``);
-    fleets subscribe through ``ctem_signal.recorded``. A source that is off or
+    ``signal_inbox.accept``); the autonomous tick then records its signal
+    (``source_events.note_event``) and moves the CTEM cases an OpenAEV
+    result concerns (``openaev_deliveries.note_event``);
+    fleets subscribe through ``accepted_presence.recorded``. A source that is off or
     unknown is ignored, so disabling it stops its deliveries at once.
 
     #2584: the inbox drain records on its own connection budget
@@ -4152,7 +4147,7 @@ async def receive_signal_source_webhook(
     source_uuid = safe_uuid(source_id)
     if not is_valid_uuid(integration_id) or source_uuid is None:
         return _ignored("invalid integration or source id")
-    from app.services.ctem_signal_source_admission import ADMISSION
+    from app.services.ctem.sources.signal_source_admission import ADMISSION
 
     await ADMISSION.enter()
     try:
@@ -4168,7 +4163,7 @@ async def _load_signal_source_facts(integration_id: str, source_uuid: _uuid_mod.
     rest of the provisioning state is never decoded on the request path.
     """
     from app.models.ctem_signal_source import CtemSignalSource
-    from app.services.ctem_signal_source_admission import SourceFacts as Facts
+    from app.services.ctem.sources.signal_source_admission import SourceFacts as Facts
 
     # One path read (``#>``): PostgreSQL returns the organizations alone, never the whole state.
     organizations = CtemSignalSource.state[("paths", "third_party_event", "organizations")]
@@ -4255,12 +4250,12 @@ async def _receive_signal_source_delivery(
             adapter.stamp_signal(facts, payload)
         webhook_deliveries.note_event(event_key)
         # #2570: written to the durable inbox and answered at once, never held while it is
-        # recorded; the autonomous tick records it off the request path (ctem_signal_inbox.drain),
+        # recorded; the autonomous tick records it off the request path (inbox_drain.drain),
         # on the intake engine's own connections (#2584). A burst waits at the admission before
         # the body is read, never refused (#4354).
         await ctem_signal_inbox.accept(provider, str(integration_id), event_key, payload, verified=verified)
         # #4281: counted per minute and per source, the inbox's accepted rate and baseline (never raises).
-        from app.services.ctem_signal_inbox_metrics import note_accepted
+        from app.services.ctem.reporting.signal_inbox_metrics import note_accepted
 
         await note_accepted(provider, str(integration_id), event_key)
         response.status_code = status.HTTP_202_ACCEPTED

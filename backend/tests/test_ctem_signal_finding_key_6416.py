@@ -25,8 +25,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_side_findings as side
-from app.services import ctem_signals as signals
+from app.services.ctem.cases import case_side_findings as side
+from app.services.ctem.scoping import control_findings
+from app.services.ctem.signals import signals
 
 ORG = uuid.UUID("00000000-0000-0000-0000-000000006416")
 NOW = datetime(2026, 12, 21, 13, 0, tzinfo=UTC)
@@ -158,7 +159,7 @@ class _Db:
 async def test_a_signal_recorded_before_the_change_for_the_same_finding_is_met_under_its_old_key() -> None:
     clean = signals.normalize(_exposure(NETWORK))
     db: Any = _Db({"new_exposure:asset:laptop-42": {"summary": "x", "technique": "T1071.001"}})
-    met = await signals._same_finding_key(db, ORG, "user-1", clean)
+    met = await control_findings.same_finding_key(db, ORG, "user-1", clean)
     assert met.dedupe_key == "new_exposure:asset:laptop-42"
 
 
@@ -166,10 +167,10 @@ async def test_a_legacy_signal_of_another_finding_stays_apart() -> None:
     clean = signals.normalize(_exposure(KEYCHAIN))
     for stored in ({"summary": "x", "technique": "T1071.001"}, {"summary": "no technique named"}):
         db: Any = _Db({"new_exposure:asset:laptop-42": stored})
-        assert (await signals._same_finding_key(db, ORG, "user-1", clean)).dedupe_key == clean.dedupe_key
+        assert (await control_findings.same_finding_key(db, ORG, "user-1", clean)).dedupe_key == clean.dedupe_key
     # A signal already under the new key is that signal, whatever the legacy one holds.
     both: Any = _Db({clean.dedupe_key or "": KEYCHAIN, "new_exposure:asset:laptop-42": KEYCHAIN})
-    assert (await signals._same_finding_key(both, ORG, "user-1", clean)).dedupe_key == clean.dedupe_key
+    assert (await control_findings.same_finding_key(both, ORG, "user-1", clean)).dedupe_key == clean.dedupe_key
 
 
 @pytest.mark.parametrize(("state", "back"), [("remediating", False), ("resolved", True), ("accepted_risk", True)])
@@ -231,7 +232,7 @@ async def test_a_signal_under_the_legacy_key_is_met_for_the_same_label_only() ->
     legacy = "new_exposure:asset:laptop-42"
     for label, key in ((TOOL, legacy), (PORT, clean.dedupe_key), (None, clean.dedupe_key)):
         db: Any = _Db({legacy: {"summary": "x"}}, label=label)
-        assert (await signals._same_finding_key(db, ORG, "user-1", clean, claimed=True)).dedupe_key == key
+        assert (await control_findings.same_finding_key(db, ORG, "user-1", clean, claimed=True)).dedupe_key == key
 
 
 def test_a_claim_changed_without_a_summary_is_told_by_its_label_or_title() -> None:

@@ -4,10 +4,11 @@
 
 import pytest
 
-from app.services import ctem_case_gate_products as gate_products
-from app.services import ctem_case_versions as versions
-from app.services import ctem_primary_assets as assets
-from app.services.ctem_fixed_version import platform_of_software
+from app.services.ctem.assets import case_gate_products as gate_products
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import inventory_rows
+from app.services.ctem.assets import primary_assets as assets
+from app.services.ctem.assets.fixed_version import platform_of_software
 from app.services.inventory import systems
 
 
@@ -83,10 +84,10 @@ def test_the_fix_of_another_release_places_no_system(system: str) -> None:
 
 
 def test_a_case_on_a_system_takes_the_rows_of_its_releases() -> None:
-    assert versions.matches_case("macOS", "Apple", "macOS 26")
-    assert versions.matches_case("Windows", "Microsoft", "Windows 11")
-    assert not versions.matches_case("Windows", "Microsoft", "Windows Server 2022")
-    assert not versions.matches_case("macOS", "Apple", "macOS Server")
+    assert inventory_rows.matches_case("macOS", "Apple", "macOS 26")
+    assert inventory_rows.matches_case("Windows", "Microsoft", "Windows 11")
+    assert not inventory_rows.matches_case("Windows", "Microsoft", "Windows Server 2022")
+    assert not inventory_rows.matches_case("macOS", "Apple", "macOS Server")
 
 
 def test_the_older_copy_that_decides_is_named_by_its_product() -> None:

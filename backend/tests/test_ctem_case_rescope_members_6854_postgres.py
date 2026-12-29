@@ -26,9 +26,12 @@ from app.models.organization import Organization
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.models.organization_profile import OrganizationProfileRecord
 from app.models.user import User
-from app.services import ctem_case_assets, ctem_case_loop, ctem_case_signal_devices
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_sensor_coverage as coverage
+from app.services.ctem.assets import asset_keys
+from app.services.ctem.assets import case_assets as ctem_case_assets
+from app.services.ctem.assets import case_signal_devices as ctem_case_signal_devices
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import case_rescope_run, coverage_cases
+from app.services.ctem.cases import sensor_coverage as coverage
 from app.services.inventory import asset_records as records
 from app.services.inventory import asset_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -59,7 +62,7 @@ async def _sensor(world: World, key: str, *, hours: int = 1) -> None:
 
 async def _rescope(world: World, **options: Any) -> dict[str, Any]:
     async with world.sessions() as session:
-        out = await rescope.rescope(
+        out = await case_rescope_run.rescope(
             session, organization_id=world.org, trigger_paths=["blind_spot"], now=NOW, **{"dry_run": False, **options}
         )
         await session.commit()
@@ -185,7 +188,7 @@ async def _raise_on(world: World, external_id: str, cause: str, *also: str, **ev
 async def _settled_page(world: World) -> dict[str, Any]:
     """The case page once the title followed the devices, both giving one count."""
     async with world.sessions() as session:
-        await ctem_case_loop.settle_coverage_case(session, await _load(session, world), now=NOW)
+        await coverage_cases.settle_coverage_case(session, await _load(session, world), now=NOW)
         await session.commit()
         user = await session.get(User, world.admin)
         page: dict[str, Any] = await api.get_ctem_case(world.case, Response(), session, user)
@@ -209,8 +212,8 @@ async def test_one_finding_that_matched_two_spellings_is_one_device_found_by_bot
         assert row["asset_id"] == world.assets["i-1"] and not row.get("ambiguous")
         (issue,) = page["issues"]
         listed = {*issue["assets"], *(n for names in issue.get("asset_aliases", {}).values() for n in names)}
-        assert {ctem_case_assets.asset_key(n) for n in listed} == {
-            ctem_case_assets.asset_key(n) for n in ("Jasons-MacBook-Air", "Jason’s MacBook Air")
+        assert {asset_keys.asset_key(n) for n in listed} == {
+            asset_keys.asset_key(n) for n in ("Jasons-MacBook-Air", "Jason’s MacBook Air")
         }
 
 

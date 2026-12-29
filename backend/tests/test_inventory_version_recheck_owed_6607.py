@@ -17,9 +17,10 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_pass_runs, organizations
-from app.services import ctem_scope_gate_store as store
+from app.services import organizations
 from app.services.ctem.core import pass_records
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.inventory import import_jobs
 from app.services.inventory import sync as osync
 

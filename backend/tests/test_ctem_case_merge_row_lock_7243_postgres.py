@@ -25,9 +25,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.organization import Organization
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import case_fold, case_locks, case_merge, case_open, duplicate_merge
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.scoping import admission, case_fix, case_join, fix_resolution, open_cases
 
 pytestmark = pytest.mark.integration
 
@@ -74,7 +75,7 @@ async def _seed(sessions: Sessions, *names: str) -> SimpleNamespace:
 
 
 async def _merge(session: AsyncSession, world: SimpleNamespace, target: uuid.UUID, *sources: uuid.UUID) -> CtemCase:
-    return await store.merge_cases(
+    return await case_merge.merge_cases(
         session,
         organization_id=world.org,
         vertical="cyber",
@@ -201,7 +202,7 @@ async def test_a_merge_that_cannot_lock_in_time_is_busy_and_changes_nothing(
     """The service raises the lock wait; the tool and the API answer it as every other case write does."""
     from app.api.v1 import ctem_cases as api
 
-    monkeypatch.setattr(store, "CASE_LOCK_TIMEOUT", "200ms")
+    monkeypatch.setattr(case_locks, "CASE_LOCK_TIMEOUT", "200ms")
     async with _database() as sessions:
         world = await _seed(sessions, "a")
 
@@ -224,7 +225,7 @@ async def test_a_merge_that_cannot_lock_in_time_is_busy_and_changes_nothing(
             with pytest.raises(Exception) as raised:
                 async with asyncio.timeout(20):
                     await _merged_alone(sessions, world, world.base, world.a)
-            assert store.is_lock_wait(raised.value), raised.value
+            assert case_locks.is_lock_wait(raised.value), raised.value
             async with sessions() as session:
                 with pytest.raises(HTTPException) as answered:
                     await api.merge_ctem_cases(
@@ -249,7 +250,7 @@ def test_a_deadlock_postgresql_breaks_is_answered_busy() -> None:
 
     wrapper = RuntimeError("statement failed")
     wrapper.__cause__ = DeadlockDetectedError("deadlock detected")
-    assert store.is_lock_wait(wrapper)
+    assert case_locks.is_lock_wait(wrapper)
 
 
 # --- The sweep's folds ------------------------------------------------------------------
@@ -258,8 +259,8 @@ def test_a_deadlock_postgresql_breaks_is_answered_busy() -> None:
 async def _fold(session: AsyncSession, world: SimpleNamespace, target: uuid.UUID, source: uuid.UUID) -> bool:
     survivor, other = await session.get(CtemCase, target), await session.get(CtemCase, source)
     assert survivor is not None and other is not None
-    return await loop._fold_cases(
-        session, world.org, "cyber", survivor, [other], loop.DUPLICATE_MERGE_REASON, datetime.now(UTC)
+    return await case_fold.fold_cases(
+        session, world.org, "cyber", survivor, [other], duplicate_merge.DUPLICATE_MERGE_REASON, datetime.now(UTC)
     )
 
 
@@ -287,7 +288,7 @@ async def test_a_sweep_fold_and_an_agent_merge_on_one_survivor_both_land(sweep_f
 
 
 async def test_a_sweep_skips_a_busy_fold_and_takes_it_on_its_next_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(store, "CASE_LOCK_TIMEOUT", "200ms")
+    monkeypatch.setattr(case_locks, "CASE_LOCK_TIMEOUT", "200ms")
     async with _database() as sessions:
         world = await _seed(sessions, "a", "b")
         async with sessions() as sweep:
@@ -306,7 +307,7 @@ async def test_a_sweep_skips_a_busy_fold_and_takes_it_on_its_next_pass(monkeypat
 async def test_a_sweep_re_keys_a_lone_case_from_the_keys_it_holds_now_or_leaves_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(store, "CASE_LOCK_TIMEOUT", "200ms")
+    monkeypatch.setattr(case_locks, "CASE_LOCK_TIMEOUT", "200ms")
     async with _database() as sessions:
         world = await _seed(sessions, "a")
         async with sessions() as sweep:
@@ -316,12 +317,12 @@ async def test_a_sweep_re_keys_a_lone_case_from_the_keys_it_holds_now_or_leaves_
             async with sessions() as holder:
                 await holder.execute(select(CtemCase).where(CtemCase.id == world.base).with_for_update())
                 async with asyncio.timeout(20):
-                    assert await loop._held_for_rekey(sweep, case) is False
+                    assert await case_locks.held_for_rekey(sweep, case) is False
                 assert await sweep.scalar(text("SELECT 1")) == 1, "the pass goes on"
                 await holder.rollback()
             await _merged_alone(sessions, world, world.base, world.a)
-            assert await loop._held_for_rekey(sweep, case) is True and case.keys == [BASE, KEY_A]
-            assert await loop._held_for_rekey(sweep, gone) is False
+            assert await case_locks.held_for_rekey(sweep, case) is True and case.keys == [BASE, KEY_A]
+            assert await case_locks.held_for_rekey(sweep, gone) is False
             await sweep.rollback()
 
 
@@ -358,7 +359,7 @@ async def test_a_merge_keeps_what_its_own_transaction_changed_on_the_cases() -> 
 
 async def _join(sessions: Sessions, world: SimpleNamespace, alias: str) -> uuid.UUID | None:
     async with sessions() as session:
-        case = await loop._open_case_for_key(session, world.org, "cyber", KEY_NEW, (alias,))
+        case = await open_cases.open_case_for_key(session, world.org, "cyber", KEY_NEW, (alias,))
         await session.commit()
         return case.id if case is not None else None
 
@@ -383,7 +384,7 @@ async def test_adding_a_key_keeps_what_the_join_already_changed_on_the_case() ->
             case = await session.get(CtemCase, world.base)
             assert case is not None
             case.severity, case.product_label = "P1", "left-pad"
-            assert await loop._add_keys(session, case, KEY_NEW)
+            assert await open_cases.add_keys(session, case, KEY_NEW)
             await session.commit()
         async with sessions() as session:
             stored = await session.get(CtemCase, world.base)
@@ -404,7 +405,7 @@ async def test_a_family_join_during_a_merge_adds_its_key_to_the_survivor() -> No
 
         async def join() -> None:
             async with sessions() as session:
-                await loop._open_case_for_family(session, world.org, "cyber", fix, now=datetime.now(UTC))  # type: ignore[arg-type]
+                await case_open._open_case_for_family(session, world.org, "cyber", fix, now=datetime.now(UTC))  # type: ignore[arg-type]
                 await session.commit()
 
         async with sessions() as first:
@@ -422,7 +423,7 @@ async def test_a_pass_holding_its_open_cases_adds_a_key_to_what_the_case_holds_n
         id=uuid.uuid4(),
         organization_id=None,
         case_id=None,
-        decision={"outcome": "watchlist", "reason_code": sorted(loop.ADMISSION_HOLD_CODES)[0]},
+        decision={"outcome": "watchlist", "reason_code": sorted(admission.ADMISSION_HOLD_CODES)[0]},
     )
 
     async def yes(*_a: object, **_kw: object) -> bool:
@@ -431,11 +432,11 @@ async def test_a_pass_holding_its_open_cases_adds_a_key_to_what_the_case_holds_n
     async def no(*_a: object, **_kw: object) -> None:
         return None
 
-    monkeypatch.setattr("app.services.ctem_case_opening.is_on", yes)
-    monkeypatch.setattr("app.services.ctem_accepted_device.hold_on_accepted", no)
-    monkeypatch.setattr(loop, "upgrade_join_refused", no)
-    monkeypatch.setattr(loop, "_link", yes)
-    monkeypatch.setattr(loop, "fix_of", lambda _signal: SimpleNamespace(key=KEY_NEW))
+    monkeypatch.setattr("app.services.ctem.scoping.opening_pause.is_on", yes)
+    monkeypatch.setattr("app.services.ctem.scoping.accepted_sightings.hold_on_accepted", no)
+    monkeypatch.setattr(case_join, "upgrade_join_refused", no)
+    monkeypatch.setattr(case_join, "link_signal", yes)
+    monkeypatch.setattr(fix_resolution, "fix_of", lambda _signal: SimpleNamespace(key=KEY_NEW))
     async with _database() as sessions:
         world = await _seed(sessions, "a")
         async with sessions() as session:
@@ -444,15 +445,17 @@ async def test_a_pass_holding_its_open_cases_adds_a_key_to_what_the_case_holds_n
             case.remediation_kind = "upgrade"
             await session.commit()
         async with sessions() as session:
-            with loop.open_cases_per_pass():
-                held = next(c for c in await loop._open_cases(session, world.org, "cyber") if c.id == world.base)
+            with open_cases.open_cases_per_pass():
+                held = next(
+                    c for c in await open_cases.read_open_cases(session, world.org, "cyber") if c.id == world.base
+                )
 
                 async def covering(*_a: object, **_kw: object) -> CtemCase:
                     return held
 
-                monkeypatch.setattr(loop, "covering_case", covering)
+                monkeypatch.setattr(case_join, "covering_case", covering)
                 await _merged_alone(sessions, world, world.base, world.a)
-                assert await loop.join_held_signal(session, signal) is held  # type: ignore[arg-type]
+                assert await case_join.join_held_signal(session, signal) is held  # type: ignore[arg-type]
                 await session.commit()
         state = await _state(sessions, world.base)
         assert state is not None and state.keys == [BASE, KEY_A, KEY_NEW]
@@ -475,7 +478,7 @@ async def test_a_signal_whose_case_goes_before_its_fix_key_is_added_never_links_
         subject_ref="host-1",
         subject_label="host-1",
     )
-    fix = loop.CaseFix(key=KEY_A, kind="patch", title="Patch a", extra_keys=(KEY_NEW,))
+    fix = case_fix.CaseFix(key=KEY_A, kind="patch", title="Patch a", extra_keys=(KEY_NEW,))
     looked_up: list[uuid.UUID] = []
     linked: list[uuid.UUID] = []
 
@@ -490,19 +493,19 @@ async def test_a_signal_whose_case_goes_before_its_fix_key_is_added_never_links_
         return True
 
     for target in (
-        "ctem_accepted_device.hold_on_accepted",
-        "ctem_case_drift_declared.drop_if_declared",
-        "ctem_resolved_sighting.hold_on_resolved",
-        "ctem_settled_relevance.hold_on_settled",
-        "ctem_decided_hold.hold_on_decided",
-        "ctem_case_title_count.follow_devices",
+        "scoping.accepted_sightings.hold_on_accepted",
+        "cases.case_drift_declared.drop_if_declared",
+        "scoping.resolved_sighting.hold_on_resolved",
+        "scoping.settled_relevance.hold_on_settled",
+        "scoping.decided_hold.hold_on_decided",
+        "cases.case_title_count.follow_devices",
     ):
-        monkeypatch.setattr(f"app.services.{target}", no)
-    monkeypatch.setattr("app.services.ctem_case_opening.is_on", yes)
-    monkeypatch.setattr("app.services.ctem_case_opening.take_opening_token", yes)
-    monkeypatch.setattr(loop, "fix_of", lambda _signal: fix)
-    monkeypatch.setattr(loop, "_link", link)
-    monkeypatch.setattr(loop, "_resolved_on_inventory", no)
+        monkeypatch.setattr(f"app.services.ctem.{target}", no)
+    monkeypatch.setattr("app.services.ctem.scoping.opening_pause.is_on", yes)
+    monkeypatch.setattr("app.services.ctem.cases.opening_budget.take_opening_token", yes)
+    monkeypatch.setattr(fix_resolution, "fix_of", lambda _signal: fix)
+    monkeypatch.setattr(case_join, "link_signal", link)
+    monkeypatch.setattr(case_open, "_resolved_on_inventory", no)
     async with _database() as sessions:
         world = await _seed(sessions, "a")
         signal.organization_id = world.org
@@ -521,10 +524,10 @@ async def test_a_signal_whose_case_goes_before_its_fix_key_is_added_never_links_
                     await other.commit()
             return False
 
-        monkeypatch.setattr(loop, "upgrade_join_refused", goes_meanwhile)
+        monkeypatch.setattr(case_join, "upgrade_join_refused", goes_meanwhile)
         async with sessions() as session:
             async with asyncio.timeout(20):
-                joined = await loop.open_from_signal(session, signal)  # type: ignore[arg-type]
+                joined = await case_open.open_from_signal(session, signal)  # type: ignore[arg-type]
             await session.commit()
             assert joined is not None
             joined_id = joined.id

@@ -11,7 +11,7 @@ A tool XTM One has no integration for posts JSON to a path through one of these:
 - ``mapping`` names, per signal field (``id``, ``label``, ``severity``), the
   dotted path of the posted JSON it is read from;
 - deliveries reach ``/api/hooks/ctem-webhook-sources/{id}``
-  (``services/ctem_webhook_sources.receive``), signed ``X-XTM-Signature:
+  (``services/ctem/sources/webhook_sources.receive``), signed ``X-XTM-Signature:
   sha256=<hex HMAC-SHA256 of the raw body>``; a wrong or missing signature is
   refused with 401 and records nothing.
 """

@@ -12,8 +12,9 @@ from dataclasses import replace
 from datetime import date
 from typing import Any
 
-from app.services import ctem_scope_gate as gate
-from app.services.ctem_primary_assets import decision_unmatched_assets, is_opaque_identifier
+from app.services.ctem.assets.opaque_ids import is_opaque_identifier
+from app.services.ctem.assets.primary_assets import decision_unmatched_assets
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization.profile import AssetEntry, OrganizationProfile
 
 DIRECTORY_ID = "d08d26c6-e8ed-4e75-8669-a944b6b9a806"

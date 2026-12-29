@@ -13,7 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_case_delete, roi_backfill, roi_records
+from app.services import roi_backfill, roi_records
+from app.services.ctem.cases import case_delete as ctem_case_delete
 
 _NOW = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 

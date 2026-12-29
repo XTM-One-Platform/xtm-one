@@ -19,8 +19,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_view as view_of
 from app.services import work_item_case_decision_fold as fold
+from app.services.ctem.cases import case_facts
+from app.services.ctem.reporting import cases_view as view_of
 
 _NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 
@@ -51,9 +52,9 @@ def _applied(
 
 
 def test_techniques_in_reads_ids_once_upper_cased() -> None:
-    assert view_of.techniques_in("t1221 then T1221 and T1059.001") == ["T1221", "T1059.001"]
-    assert view_of.techniques_in(["T1003", None, "no id"]) == ["T1003"]
-    assert view_of.techniques_in(None) == []
+    assert case_facts.techniques_in("t1221 then T1221 and T1059.001") == ["T1221", "T1059.001"]
+    assert case_facts.techniques_in(["T1003", None, "no id"]) == ["T1003"]
+    assert case_facts.techniques_in(None) == []
 
 
 def test_applied_changes_read_old_rows_from_their_pushed_text() -> None:
@@ -82,7 +83,7 @@ def test_covering_changes_match_technique_and_scope() -> None:
 
 
 def test_record_applied_change_writes_techniques_and_asset() -> None:
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import change_record
 
     added: list[Any] = []
     db: Any = SimpleNamespace(add=added.append)
@@ -97,7 +98,7 @@ def test_record_applied_change_writes_techniques_and_asset() -> None:
     }
     # The status move reads more of the case than this fake holds; the event is added before it.
     with contextlib.suppress(Exception):
-        loop.record_applied_change(db, case, change, actor="agent", now=_NOW)
+        change_record.record_applied_change(db, case, change, actor="agent", now=_NOW)
     event = next(e for e in added if getattr(e, "kind", "") == "applied_change")
     detail = json.loads(event.evidence)
     assert detail["techniques"] == ["T1221"] and detail["asset"] == "host-1"

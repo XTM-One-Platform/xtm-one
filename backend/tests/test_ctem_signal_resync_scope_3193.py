@@ -12,8 +12,9 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.github import signal_resync as github_resync
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals
+from app.services.ctem.cases import signal_record, source_events
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signals as ctem_signals
 from tests.test_ctem_signal_resync_credentials_3157 import GH, NOW, _github, _Session
 
 ALERT = {"number": 4, "created_at": "2026-11-29T00:00:00Z", "repository": {"id": 9}}
@@ -134,7 +135,7 @@ async def test_the_recording_point_stamps_the_replay_and_skips_the_delivery_time
     async def _delivery(provider: str, integration_id: str, **_k: Any) -> None:
         stamped.append(integration_id)
 
-    monkeypatch.setattr("app.services.ctem_signal_sources.note_delivery", _delivery)
+    monkeypatch.setattr("app.services.ctem.signals.signal_sources.note_delivery", _delivery)
     row = SimpleNamespace(trigger_path="inside_exposure", source="dependabot_alert", lens="l", subject_kind="k")
     monkeypatch.setattr(
         listeners,
@@ -163,13 +164,13 @@ async def test_the_recording_point_stamps_the_replay_and_skips_the_delivery_time
         return SimpleNamespace(id="s"), True
 
     monkeypatch.setattr("app.services.organizations.get_primary", _primary)
-    monkeypatch.setattr("app.services.ctem_signal_sources.cached_exclusions", lambda: None)
-    monkeypatch.setattr("app.services.ctem_signal_sources.cached_integration_exclusions", lambda: None)
-    monkeypatch.setattr("app.services.ctem_signal_sources.excluded_sources", _nothing)
-    monkeypatch.setattr("app.services.ctem_signal_sources.excluded_integrations", _nothing)
-    monkeypatch.setattr("app.services.ctem_signal_sources.is_excluded", lambda *_a: False)
-    monkeypatch.setattr("app.services.ctem_signal_sources.integration_excluded", lambda *_a: False)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
+    monkeypatch.setattr("app.services.ctem.signals.signal_sources.cached_exclusions", lambda: None)
+    monkeypatch.setattr("app.services.ctem.signals.signal_sources.cached_integration_exclusions", lambda: None)
+    monkeypatch.setattr("app.services.ctem.signals.signal_sources.excluded_sources", _nothing)
+    monkeypatch.setattr("app.services.ctem.signals.signal_sources.excluded_integrations", _nothing)
+    monkeypatch.setattr("app.services.ctem.signals.signal_sources.is_excluded", lambda *_a: False)
+    monkeypatch.setattr("app.services.ctem.signals.signal_sources.integration_excluded", lambda *_a: False)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
 
     async def _evaluate(*_a: Any, **_k: Any) -> list[Any]:
         return []
@@ -177,14 +178,14 @@ async def test_the_recording_point_stamps_the_replay_and_skips_the_delivery_time
     async def _publish(*_a: Any, **_k: Any) -> None:
         return None
 
-    monkeypatch.setattr("app.services.ctem_scope_gate_store.evaluate_after_record", _evaluate)
-    monkeypatch.setattr("app.services.ctem_case_loop.publish_pending", _publish)
-    monkeypatch.setattr("app.services.ctem_loop_stream.publish_signal_update", _publish)
+    monkeypatch.setattr("app.services.ctem.cases.signal_admission.evaluate_after_record", _evaluate)
+    monkeypatch.setattr("app.services.ctem.cases.case_publish.publish_pending", _publish)
+    monkeypatch.setattr("app.services.ctem.core.loop_stream.publish_signal_update", _publish)
 
     payload = {"action": "reopened", "alert": ALERT, "repository": ALERT["repository"]}
     kw: dict[str, Any] = {"verified": True, "session_factory": lambda: _Db(), "integration_id": "i-1"}
-    assert await listeners.note_event("github", "dependabot_alert.reopened", payload, replay=True, **kw)
-    assert await listeners.note_event("github", "dependabot_alert.reopened", payload, **kw)
+    assert await source_events.note_event("github", "dependabot_alert.reopened", payload, replay=True, **kw)
+    assert await source_events.note_event("github", "dependabot_alert.reopened", payload, **kw)
     assert recorded[0][ctem_signals.REPLAY_EVIDENCE] is True
     assert ctem_signals.REPLAY_EVIDENCE not in recorded[1]
     assert recorded[0][ctem_signals.SOURCE_KEY_EVIDENCE] == recorded[1][ctem_signals.SOURCE_KEY_EVIDENCE]

@@ -13,10 +13,10 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.aikido import signal_resync as aikido_resync
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
-from app.services import ctem_signal_sources as sources
-from app.services import ctem_signals
+from app.services.ctem.cases import signal_record, source_events
+from app.services.ctem.scheduling import signal_resync as resync
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.organization.profile import SignalSourcesSettings
 
 ORG_A = str(uuid.uuid4())
@@ -83,19 +83,18 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict[str, Any]]]:
         return None
 
     import app.core.database as database
-    import app.services.ctem_case_loop as case_loop
-    import app.services.ctem_loop_stream as loop_stream
-    import app.services.ctem_scope_gate_store as gate_store
+    import app.services.ctem.core.loop_stream as loop_stream
     import app.services.organizations as organizations
+    from app.services.ctem.cases import case_publish, signal_admission
 
     monkeypatch.setattr(database, "async_session", lambda: _Db())
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(sources, "excluded_sources", _no_exclusions)
     monkeypatch.setattr(sources, "excluded_integrations", _by_integration)
     monkeypatch.setattr(sources, "note_delivery", _stamp)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(gate_store, "evaluate_after_record", _nothing)
-    monkeypatch.setattr(case_loop, "publish_pending", _nothing)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _nothing)
+    monkeypatch.setattr(case_publish, "publish_pending", _nothing)
     monkeypatch.setattr(loop_stream, "publish_signal_update", _nothing)
     sources.forget_exclusions()
     yield recorded
@@ -104,7 +103,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict[str, Any]]]:
 
 async def test_each_integration_of_a_source_records_its_own_deliveries(recorder: list[dict[str, Any]]) -> None:
     for integration in (ORG_A, ORG_B):
-        assert await listeners.note_event(
+        assert await source_events.note_event(
             "github", "dependabot_alert.created", _dependabot(), verified=True, integration_id=integration
         )
     attributed = [r["signal"].evidence[ctem_signals.INTEGRATION_EVIDENCE] for r in recorder]
@@ -115,10 +114,10 @@ async def test_each_integration_of_a_source_records_its_own_deliveries(recorder:
 
 
 async def test_an_integration_taken_off_the_source_stops_alone(recorder: list[dict[str, Any]]) -> None:
-    assert not await listeners.note_event(
+    assert not await source_events.note_event(
         "github", "dependabot_alert.created", _dependabot(), verified=True, integration_id=ORG_C
     )
-    assert await listeners.note_event(
+    assert await source_events.note_event(
         "github", "dependabot_alert.created", _dependabot(), verified=True, integration_id=ORG_A
     )
     assert [r["signal"].evidence[ctem_signals.INTEGRATION_EVIDENCE] for r in recorder] == [ORG_A]

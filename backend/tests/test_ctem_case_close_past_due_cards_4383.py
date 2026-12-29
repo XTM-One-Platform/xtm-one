@@ -18,7 +18,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_delete, ctem_past_due_repair, fleet_health_cards
+from app.services import fleet_health_cards
+from app.services.ctem.cases import case_delete as ctem_case_delete
 
 NOW = datetime(2026, 12, 8, 22, 0, tzinfo=UTC)
 
@@ -149,61 +150,6 @@ async def test_the_repair_cancels_an_orphan_card_and_leaves_an_open_item_card() 
     assert in_hand.status == "open"
     # Idempotent: the second run finds nothing.
     assert await fleet_health_cards.cancel_orphaned_past_due_cards(db, now=NOW) == {}
-
-
-def test_case_ids_in_key() -> None:
-    a, b = uuid.uuid4(), uuid.uuid4()
-    assert ctem_past_due_repair.case_ids_in_key(f"sla-brief:{a}") == [a]
-    assert ctem_past_due_repair.case_ids_in_key(f"x:{a}:{b}:{a}") == [a, b]
-    assert ctem_past_due_repair.case_ids_in_key("sla-brief:1a2b3c4d") == []
-    assert ctem_past_due_repair.case_ids_in_key(None) == []
-
-
-class _Repair:
-    """The two reads of :func:`cancel_closed_case_items`: the open items, then the closed cases."""
-
-    def __init__(self, items: list[Any], cases: list[Any]) -> None:
-        self.items = items
-        self.cases = cases
-
-    async def execute(self, statement: Any) -> Any:
-        sql = str(statement)
-        if "FROM ctem_cases" in sql:
-            cases = list(self.cases)
-            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: cases))
-        live = [
-            (i.correlation_key, i.payload, i.created_at)
-            for i in self.items
-            if i.status not in ("done", "cancelled") and i.claimed_by_run_id is None
-        ]
-        return SimpleNamespace(all=lambda: live)
-
-
-async def test_the_repair_ends_an_item_keyed_on_a_closed_case_filed_before_the_close(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    closed = SimpleNamespace(id=uuid.uuid4(), state="resolved", state_since=NOW - timedelta(days=1))
-    reopened_later = SimpleNamespace(id=uuid.uuid4(), state="resolved", state_since=NOW - timedelta(days=3))
-    brief = _row(f"sla-brief:{closed.id}")
-    new_work = _row(f"sla-brief:{reopened_later.id}")
-    calls: list[Any] = []
-
-    async def _cancel(_db: Any, case: Any, **kw: Any) -> tuple[list[Any], list[Any]]:
-        calls.append((case.id, kw))
-        brief.status = "cancelled"
-        return [brief], []
-
-    monkeypatch.setattr(ctem_case_delete, "cancel_case_work", _cancel)
-    db = _Repair([brief, new_work], [closed, reopened_later])
-    assert await ctem_past_due_repair.cancel_closed_case_items(db, now=NOW) == 1  # type: ignore[arg-type]
-    assert [c for c, _ in calls] == [closed.id]
-    kw = calls[0][1]
-    assert kw["keep_held"] is True and kw["filed_before"] == closed.state_since
-    assert "#4383" in kw["item_result"] and str(closed.id) in kw["item_result"]
-    # Idempotent: the cancelled item no longer selects its case.
-    calls.clear()
-    assert await ctem_past_due_repair.cancel_closed_case_items(db, now=NOW) == 0  # type: ignore[arg-type]
-    assert calls == []
 
 
 async def test_the_card_read_compiles_on_postgres() -> None:

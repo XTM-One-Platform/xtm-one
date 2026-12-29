@@ -15,9 +15,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_routing as routing
 from app.services import event_batching
 from app.services.assignment_engine import PLATFORM_EVENT_QUEUE_FULL_REASON, QUEUE_DROP_ERROR_PREFIX
+from app.services.ctem.cases import case_routing as routing
 from tests.test_ctem_case_catch_up_batch_2447 import _batch, _opened
 from tests.test_ctem_case_routing import _NOW, _OLD, LOOP, _case, _Db, _fleets, _loop, _Result
 

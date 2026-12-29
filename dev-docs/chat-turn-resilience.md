@@ -626,8 +626,9 @@ twenty pasted files, its result) dropped every round.
   refused on every resume until an argument changed (issue #8819).
   `merge_github_branch` is replay-safe too: its repeat drops the alignment
   commits a stopped call left, answers a merge already landed, and writes the
-  resolution chunks a call stopped at `Resolve the merge of <ref>: N files
-  (k/n)` left unwritten (`finish_stopped_resolution`); a replay whose
+  resolution chunks a call stopped at `chore(github): resolve the merge of
+  <ref>: N files (k/n)` left unwritten (`finish_stopped_resolution`; the
+  unprefixed headline of older builds is recognised too); a replay whose
   resolutions cannot be checked by blob id (`keep` only) over such a tip is an
   error naming the stopped commit, never "No change". Observed: a rollout cut a
   call after `(1/2)`, the resumed turn refused the repeat, and the branch read

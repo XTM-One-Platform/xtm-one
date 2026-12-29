@@ -18,8 +18,9 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import device_patch_folds, duplicate_merge
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.scoping import case_fix, fix_resolution, open_cases, pending_events
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -97,38 +98,40 @@ class _Savepoint:
 
 
 def test_one_fix_on_eight_hosts_is_one_key_and_one_title_naming_the_fix() -> None:
-    fixes = [loop.fix_of(_signal(f"laptop-{n}", evidence=dict(FIX_EVIDENCE))) for n in range(8)]
+    fixes = [fix_resolution.fix_of(_signal(f"laptop-{n}", evidence=dict(FIX_EVIDENCE))) for n in range(8)]
     assert {f.key for f in fixes} == {f"patch:fix/{PRODUCT}/{FIX.lower()}"}
     assert {f.title for f in fixes} == {f"{FIX} ({PRODUCT})"}
     assert all(f.kind == "patch" and "laptop" not in f.title for f in fixes)
 
 
 def test_two_cves_of_one_fix_on_one_host_are_one_key() -> None:
-    both = loop.fix_of(_signal("laptop-a", evidence=dict(FIX_EVIDENCE)))
-    again = loop.fix_of(_signal("laptop-a", evidence={**FIX_EVIDENCE, "cves": [CVE_B, CVE_A, "CVE-2026-70003"]}))
+    both = fix_resolution.fix_of(_signal("laptop-a", evidence=dict(FIX_EVIDENCE)))
+    again = fix_resolution.fix_of(
+        _signal("laptop-a", evidence={**FIX_EVIDENCE, "cves": [CVE_B, CVE_A, "CVE-2026-70003"]})
+    )
     assert both.key == again.key
 
 
 def test_a_fixed_version_with_the_product_names_the_fix() -> None:
     evidence = {"cves": [CVE_A, CVE_B], "software": [PRODUCT], "fixed_version": "6.0.36"}
-    fix = loop.fix_of(_signal("laptop-a", evidence=evidence))
+    fix = fix_resolution.fix_of(_signal("laptop-a", evidence=evidence))
     assert fix.key == f"patch:fix/{PRODUCT}/6.0.36"
     assert fix.title == f"Apply 6.0.36 to {PRODUCT}"
 
 
 def test_a_bare_update_id_reads_as_the_fix_to_apply() -> None:
     evidence = {"cves": [CVE_A, CVE_B], "software": [PRODUCT], "recommended_update": "KB5050001"}
-    assert loop.fix_of(_signal("laptop-a", evidence=evidence)).title == f"Apply KB5050001 to {PRODUCT}"
+    assert fix_resolution.fix_of(_signal("laptop-a", evidence=evidence)).title == f"Apply KB5050001 to {PRODUCT}"
 
 
 def test_no_named_fix_keeps_the_per_device_case() -> None:
-    fix = loop.fix_of(_signal("laptop-a", evidence={"cves": [CVE_A, CVE_B], "software": [PRODUCT]}))
+    fix = fix_resolution.fix_of(_signal("laptop-a", evidence={"cves": [CVE_A, CVE_B], "software": [PRODUCT]}))
     assert fix.key == "patch:asset/laptop-a"
     assert fix.title == "Patch laptop-a"
 
 
 def test_a_fixed_version_without_a_product_is_no_named_fix() -> None:
-    fix = loop.fix_of(_signal("laptop-a", evidence={"cves": [CVE_A, CVE_B], "fixed_version": "6.0.36"}))
+    fix = fix_resolution.fix_of(_signal("laptop-a", evidence={"cves": [CVE_A, CVE_B], "fixed_version": "6.0.36"}))
     assert fix.key == "patch:asset/laptop-a"
 
 
@@ -138,20 +141,20 @@ def test_an_advisory_paragraph_is_no_named_fix() -> None:
         f"affected releases ({CVE_A})."
     )
     evidence = {"cves": [CVE_A, CVE_B], "software": [PRODUCT], "recommended_update": advisory}
-    assert loop.fix_of(_signal("laptop-a", evidence=evidence)).key == "patch:asset/laptop-a"
+    assert fix_resolution.fix_of(_signal("laptop-a", evidence=evidence)).key == "patch:asset/laptop-a"
 
 
 def test_a_device_signal_of_one_cve_still_keys_on_the_cve() -> None:
     # #5409 untouched: a named fix never takes a single-CVE device signal away from its CVE case.
-    fix = loop.fix_of(_signal("laptop-a", evidence={**FIX_EVIDENCE, "cves": [CVE_A]}))
+    fix = fix_resolution.fix_of(_signal("laptop-a", evidence={**FIX_EVIDENCE, "cves": [CVE_A]}))
     assert fix.key == f"patch:vulnerability/{CVE_A.lower()}"
 
 
 # --- The sweep folds per-device cases of one fix -------------------------------------
 
 
-def _fix() -> loop.CaseFix:
-    found = loop.device_fix_of(_signal("laptop-a", evidence=dict(FIX_EVIDENCE)))
+def _fix() -> case_fix.CaseFix:
+    found = fix_resolution.device_fix_of(_signal("laptop-a", evidence=dict(FIX_EVIDENCE)))
     assert found is not None
     return found
 
@@ -162,7 +165,7 @@ def test_per_device_cases_of_one_fix_fold_into_the_open_fix_case() -> None:
     a = _case(["patch:asset/laptop-a"], NOW - timedelta(days=2))
     b = _case(["patch:asset/laptop-b"], NOW - timedelta(days=1), title="Patch laptop-b")
     two = [CVE_A, CVE_B]
-    folds = loop.device_fix_folds([b, target, a], {a.id: two, b.id: two}, {a.id: fix, b.id: fix})
+    folds = device_patch_folds.device_fix_folds([b, target, a], {a.id: two, b.id: two}, {a.id: fix, b.id: fix})
     assert folds == [(target, [a, b], fix)]
 
 
@@ -171,7 +174,9 @@ def test_per_device_cases_of_one_fix_with_no_fix_case_fold_into_the_oldest() -> 
     a = _case(["patch:asset/laptop-a"], NOW - timedelta(days=2))
     b = _case(["patch:asset/laptop-b"], NOW - timedelta(days=1), title="Patch laptop-b")
     two = [CVE_A, CVE_B]
-    assert loop.device_fix_folds([b, a], {a.id: two, b.id: two}, {a.id: fix, b.id: fix}) == [(a, [b], fix)]
+    assert device_patch_folds.device_fix_folds([b, a], {a.id: two, b.id: two}, {a.id: fix, b.id: fix}) == [
+        (a, [b], fix)
+    ]
 
 
 def test_a_two_cve_device_case_without_a_fix_and_a_single_cve_case_stay() -> None:
@@ -179,7 +184,7 @@ def test_a_two_cve_device_case_without_a_fix_and_a_single_cve_case_stay() -> Non
     target = _case([fix.key], NOW - timedelta(days=3), title=fix.title)
     no_fix = _case(["patch:asset/laptop-a"], NOW - timedelta(days=2))
     one_cve = _case(["patch:asset/laptop-b"], NOW - timedelta(days=1), title="Patch laptop-b")
-    folds = loop.device_fix_folds(
+    folds = device_patch_folds.device_fix_folds(
         [target, no_fix, one_cve], {no_fix.id: [CVE_A, CVE_B], one_cve.id: [CVE_A]}, {one_cve.id: fix}
     )
     assert folds == []
@@ -221,7 +226,7 @@ async def test_the_sweep_rekeys_the_oldest_per_device_case_on_the_fix_and_keeps_
     c = _case(["patch:asset/laptop-c"], NOW - timedelta(hours=5), title="Patch laptop-c")
     merges: list[dict[str, Any]] = []
 
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import case_merge
 
     async def merge_cases(_session: object, **kw: Any) -> CtemCase:
         merges.append(kw)
@@ -230,23 +235,23 @@ async def test_the_sweep_rekeys_the_oldest_per_device_case_on_the_fix_and_keeps_
     async def nothing(*_a: object, **_k: object) -> None:
         return None
 
-    monkeypatch.setattr(store, "merge_cases", merge_cases)
-    monkeypatch.setattr(loop, "hold_key_lock", nothing)
+    monkeypatch.setattr(case_merge, "merge_cases", merge_cases)
+    monkeypatch.setattr(open_cases, "hold_key_lock", nothing)
     rows = [
         (a.id, dict(FIX_EVIDENCE), "laptop-a", "laptop-a"),
         (b.id, dict(FIX_EVIDENCE), "laptop-b", "laptop-b"),
         (c.id, {"cves": [CVE_A, CVE_B], "software": [PRODUCT]}, "laptop-c", "laptop-c"),
     ]
-    events = loop.PendingEvents()
-    merged = await loop.merge_open_duplicates(
+    events = pending_events.PendingEvents()
+    merged = await duplicate_merge.merge_open_duplicates(
         _db(_SweepSession([a, b, c], rows)), vertical="cyber", events=events, now=NOW
     )
     assert merged == 1
     assert len(merges) == 1
     call = merges[0]
     assert call["target_id"] == a.id and call["source_ids"] == [b.id]
-    assert call["actor"] == SYSTEM_ACTOR and call["reason"] == loop.FIX_MERGE_REASON
-    assert loop.FIX_MERGE_REASON == "per-device patch case of the same fix (#5558)"
+    assert call["actor"] == SYSTEM_ACTOR and call["reason"] == duplicate_merge.FIX_MERGE_REASON
+    assert duplicate_merge.FIX_MERGE_REASON == "per-device patch case of the same fix (#5558)"
     fix = _fix()
     assert a.keys == [fix.key, "patch:asset/laptop-a"]
     assert a.title == fix.title
@@ -260,12 +265,12 @@ async def test_the_sweep_rekeys_the_oldest_per_device_case_on_the_fix_and_keeps_
 async def test_the_sweep_leaves_per_device_cases_naming_different_fixes(monkeypatch: pytest.MonkeyPatch) -> None:
     a = _case(["patch:asset/laptop-a"], NOW - timedelta(days=2))
     b = _case(["patch:asset/laptop-b"], NOW - timedelta(days=1), title="Patch laptop-b")
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import case_merge
 
     async def merge_cases(_session: object, **_kw: Any) -> CtemCase:
         raise AssertionError("no merge expected")
 
-    monkeypatch.setattr(store, "merge_cases", merge_cases)
+    monkeypatch.setattr(case_merge, "merge_cases", merge_cases)
     other = {**FIX_EVIDENCE, "recommended_update": "Upgrade to runtime 8"}
     rows = [
         (a.id, dict(FIX_EVIDENCE), "laptop-a", "laptop-a"),
@@ -273,4 +278,4 @@ async def test_the_sweep_leaves_per_device_cases_naming_different_fixes(monkeypa
         (b.id, dict(FIX_EVIDENCE), "laptop-b", "laptop-b"),
     ]
     session = _SweepSession([a, b], rows)
-    assert await loop.merge_open_duplicates(_db(session), vertical="cyber", events=None, now=NOW) == 0
+    assert await duplicate_merge.merge_open_duplicates(_db(session), vertical="cyber", events=None, now=NOW) == 0

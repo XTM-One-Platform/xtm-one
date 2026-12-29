@@ -16,12 +16,14 @@ from app.api.v1 import ctem_accepted_risks as api
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_accepted_risk_edit as edits
-from app.services import ctem_accepted_risk_fill as fill
-from app.services import ctem_accepted_risk_view as views
-from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_gate_answer as answers
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import acceptance_edit
+from app.services.ctem.risks import accepted_risk_edit as edits
+from app.services.ctem.risks import accepted_risk_fill as fill
+from app.services.ctem.risks import accepted_risk_view as views
+from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.risks import corrected_reason
+from app.services.ctem.scoping import acceptance_cover, acceptance_fill
 from tests import test_ctem_accepted_risk_page_6744_postgres as pages
 from tests import test_ctem_accepted_risk_tools_6744_postgres as agents
 from tests import test_ctem_decision_devices_6703_postgres as devices
@@ -67,7 +69,7 @@ async def _passes(world: Any) -> None:
     async with world.sessions() as session:
         await ledger.settle(session, now=NOW)
         await fill.fill_policy(session, now=NOW)
-        await fill.fill_cases(session, now=NOW)
+        await acceptance_fill.fill_cases(session, now=NOW)
         await fill.correct_reason_sources(session, now=NOW)
         await ledger.complete_facts(session)
         await session.commit()
@@ -207,7 +209,7 @@ async def _moved(world: Any, case_id: uuid.UUID, *later: tuple[str, str], reason
         await session.commit()
 
 
-NOTE = ("note", answers.REASON_CORRECTED_NOTE.format(reason=CARD))
+NOTE = ("note", corrected_reason.REASON_CORRECTED_NOTE.format(reason=CARD))
 HISTORIES = [
     pytest.param([NOTE], CARD, "card", id="corrected"),
     pytest.param([NOTE, ("accepted_reason", "My own words")], "My own words", "person", id="edited since"),
@@ -222,7 +224,7 @@ async def test_the_reason_the_card_proposed_is_the_card_s(world: Any, later: Any
     await _moved(world, case_id, *later, reason=reason)
     async with world.sessions() as session:
         await session.execute(delete(CtemAcceptedRisk))
-        await fill.fill_cases(session, now=NOW)
+        await acceptance_fill.fill_cases(session, now=NOW)
         await session.commit()
     [entry] = await _entries(world)
     assert (entry.reason, entry.reason_source) == (reason, source)
@@ -241,8 +243,8 @@ async def _answers(world: Any) -> list[Any]:
         for signal in (
             world.signal("srv-a"), world.signal("srv-a", kev=True), world.signal("lap-c"), world.signal("srv-a", cve=B),
         ):  # fmt: skip
-            read = await ledger.covering(session, signal, vertical="cyber", now=NOW)
-            out.append((ledger.weighs(entry, signal), [e.id for e in read.held], await ledger.takes(session, case, signal, now=NOW)))  # fmt: skip
+            read = await acceptance_cover.covering(session, signal, vertical="cyber", now=NOW)
+            out.append((ledger.weighs(entry, signal), [e.id for e in read.held], await acceptance_cover.takes(session, case, signal, now=NOW)))  # fmt: skip
     return out
 
 
@@ -274,37 +276,9 @@ async def test_a_reason_a_person_changed_in_the_ledger_is_kept(world: Any) -> No
         row = await session.get(CtemAcceptedRisk, entry.id)
         for words in ("My own words", CARD):
             accepted = ledger.Acceptance(by=uuid.uuid4(), at=NOW, reason_source="person")
-            await edits.apply(
+            await acceptance_edit.apply(
                 session, row, edits.Change(reason=words), actor=str(accepted.by), actor_kind="user",
                 accepted=accepted, why="clearer", now=NOW,
             )  # fmt: skip
         await session.commit()
         assert await fill.correct_reason_sources(session, now=NOW) == 0
-
-
-@pytest.mark.parametrize("changed", [False, True], ids=["as recorded", "edited since"])
-async def test_a_reason_corrected_after_its_entry_was_written_is_corrected_on_both(
-    world: Any, desk: Any, changed: bool
-) -> None:
-    label = "Accept the risk with a review in 90 days"
-    case_id, _, entry = await _accepted(world, "srv-a")
-    async with world.sessions() as session:
-        case, row = await session.get(CtemCase, case_id), await session.get(CtemAcceptedRisk, entry.id)
-        case.accepted_reason, row.reason, row.reason_source = label, "My words" if changed else label, "person"
-        await session.commit()
-    item = uuid.UUID(await desk.answered(case_id, option="accept_90d"))
-    ask = {"question": "Accept?", "context": CARD, "options": [{"key": "accept_90d", "label": label}]}
-    async with world.sessions() as session:
-        from app.models.decision import Decision
-
-        decision = (await session.execute(select(Decision).where(Decision.source_id == item))).scalar_one()
-        decision.ask = ask
-        await session.commit()
-        case = await session.get(CtemCase, case_id)
-        assert await answers._correct_accepted_reason(session, case, [], now=NOW)
-        await session.commit()
-        assert not await answers._correct_accepted_reason(session, case, [], now=NOW)
-        assert case.accepted_reason == CARD
-    [now] = await _entries(world)
-    assert (now.reason, now.reason_source) == (("My words", "person") if changed else (CARD, "card"))
-    assert (now.covers, now.recheck_at, now.expires_at) == (entry.covers, entry.recheck_at, entry.expires_at)

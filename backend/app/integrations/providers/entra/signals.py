@@ -30,8 +30,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.sources.code_findings import FindingSpec
 from app.services.ctem.sources.schedule import ScheduledRead
-from app.services.ctem_code_findings import FindingSpec
 
 from ._common import CutReadError, EntraClient, GetJson, read_collection
 
@@ -208,11 +208,11 @@ BACKOFF_SECONDS = 3600
 
 async def sync_entra(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, int]:
     """Read every connected Entra ID integration not taken off ``entra:sync`` and record its accounts."""
-    from app.services import ctem_code_findings
-    from app.services.ctem.sources import connected
+    from app.services.ctem.sources import code_findings as ctem_code_findings
+    from app.services.ctem.surface import connected as ctem_connected
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
-    async for source in connected.walk(db, PROVIDER, organization_id):
+    async for source in ctem_connected.walk(db, PROVIDER, organization_id):
         integration_id = source.integration_id
         if not source.token:
             counts["failed"] += 1

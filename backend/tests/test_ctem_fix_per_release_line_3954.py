@@ -15,12 +15,13 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_versions as versions
-from app.services import ctem_fixed_version as fixed_versions
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_version_verdict as verdicts
-from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import fixed_version as fixed_versions
+from app.services.ctem.assets import inventory_rows, signal_facts
+from app.services.ctem.assets import version_verdict as verdicts
+from app.services.ctem.cases import case_fixes
+from app.services.ctem.scoping import case_fix, fix_resolution
+from app.services.ctem.scoping import scope_gate as gate
 
 NODE_FIXES = [
     {"product": "Node.js", "fixed_version": "22.23.4", "running_versions": ["22.20.0"]},
@@ -82,21 +83,22 @@ def test_signal_fixes_keep_one_entry_per_release_line() -> None:
 
 
 def test_a_cve_case_fix_keeps_the_list_of_lines() -> None:
-    fix = loop._with_product_fixes(
-        loop.CaseFix(key="patch:vulnerability/cve-x", kind="patch", title="Patch"), {"fixes": NODE_FIXES}
+    fix = fix_resolution.with_product_fixes(
+        case_fix.CaseFix(key="patch:vulnerability/cve-x", kind="patch", title="Patch"), {"fixes": NODE_FIXES}
     )
     assert fix.fixed_versions == {"Node.js": LINES}
     assert fix.fixed_version is None
-    one = loop._with_product_fixes(
-        loop.CaseFix(key="k", kind="patch", title="t"), {"fixes": [{"product": "Node.js", "fixed_version": "24.22.1"}]}
+    one = fix_resolution.with_product_fixes(
+        case_fix.CaseFix(key="k", kind="patch", title="t"),
+        {"fixes": [{"product": "Node.js", "fixed_version": "24.22.1"}]},
     )
     assert one.fixed_versions == {"Node.js": "24.22.1"} and one.fixed_version == "24.22.1"
 
 
 def test_a_stored_collapsed_fix_takes_the_lines_a_joining_signal_names() -> None:
-    merged = loop.merged_product_fixes({"Node.js": "26.12.1"}, {"Node.js": LINES})
+    merged = case_fixes.merged_product_fixes({"Node.js": "26.12.1"}, {"Node.js": LINES})
     assert merged == {"Node.js": LINES}
-    assert loop.merged_product_fixes({"Node.js": "26.12.1"}, {"Node.js": "26.12.2"}) == {"Node.js": "26.12.2"}
+    assert case_fixes.merged_product_fixes({"Node.js": "26.12.1"}, {"Node.js": "26.12.2"}) == {"Node.js": "26.12.2"}
 
 
 def test_running_versions_compare_each_version_with_its_own_line() -> None:
@@ -109,7 +111,7 @@ def test_running_versions_compare_each_version_with_its_own_line() -> None:
     assert status["24.22.1"] == ("fixed", None, "24.22.1")
     assert status["22.20.0"] == ("below_fixed", None, "22.23.4")
     assert status["26.12.1"] == ("fixed", None, "26.12.1")
-    assert status["20.19.0"] == ("not_comparable", versions.FIX_NOT_KNOWN_FOR_LINE, None)
+    assert status["20.19.0"] == ("not_comparable", inventory_rows.FIX_NOT_KNOWN_FOR_LINE, None)
     assert (answer["assets_on_fixed"], answer["assets_below_fixed"], answer["assets_not_comparable"]) == (2, 1, 1)
     assert answer["assets_fix_not_known_for_line"] == 1
     assert answer["fixed_lines"] == LINES
@@ -177,7 +179,7 @@ def test_patch_product_states_read_each_asset_against_its_line() -> None:
             "sources": ["defender"],
         },
     ]
-    states = versions.patch_product_states("Node.js", LINES, found)
+    states = inventory_rows.patch_product_states("Node.js", LINES, found)
     assert states["web-1"]["seen"]["status"] == "fixed"
     assert states["web-2"]["seen"]["status"] == "below_fixed"
 

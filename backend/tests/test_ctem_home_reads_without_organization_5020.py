@@ -18,7 +18,7 @@ from fastapi import HTTPException
 from app.api.v1 import ctem_cases as cases_route
 from app.api.v1 import ctem_signals as signals_route
 from app.api.v1 import exposure_findings as findings_route
-from app.services import ctem_signals
+from app.services.ctem.signals import signals as ctem_signals
 
 
 async def _no_primary(_db: Any) -> None:
@@ -123,7 +123,7 @@ async def test_the_exposure_findings_are_empty_without_an_organization() -> None
 
 @pytest.mark.usefixtures("no_organization")
 async def test_the_pqc_compliance_lists_every_requirement_unmeasured_without_an_organization() -> None:
-    from app.services import ctem_pqc_compliance as compliance
+    from app.services.ctem.surface import pqc_compliance as compliance
 
     answer = await cases_route.ctem_pqc_compliance(db=None, user=None)  # type: ignore[arg-type]
     assert answer["group_rows"] == []

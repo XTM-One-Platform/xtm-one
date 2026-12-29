@@ -6,8 +6,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_unaffected_close as close
+from app.services.ctem.assets import case_assets
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.risks import close_reasons
 
 T0 = datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
 LAPTOPS = [f"lapt-{n}" for n in range(1, 8)]
@@ -19,8 +20,8 @@ def _request(what: str, assets: str | None, status: str = "open", minutes: int =
     )
 
 
-def _verdicts(names: list[str]) -> list[close.Verdict]:
-    return [close.Verdict(n, close.NOT_AFFECTED, f"{n}: not affected, product not seen") for n in names]
+def _verdicts(names: list[str]) -> list[close_reasons.Verdict]:
+    return [close_reasons.Verdict(n, close_reasons.NOT_AFFECTED, f"{n}: not affected, product not seen") for n in names]
 
 
 def test_the_host_an_evidence_request_asks_about_joins_the_case_assets_once() -> None:

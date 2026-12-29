@@ -8,7 +8,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from app.services.ctem_crypto_inventory import (
+from app.services.ctem.surface.crypto_inventory import (
     ALGORITHM,
     CERTIFICATE,
     PROTOCOL,

@@ -11,10 +11,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signals as signals
 from app.services import platform_events as pe
+from app.services.ctem.cases import case_open, signal_admission
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signals
 
 
 def _signal(**extra) -> SimpleNamespace:
@@ -50,7 +51,7 @@ class _Db:
 
 
 def _decide_to(monkeypatch, state: str) -> None:
-    from app.services import ctem_scope_gate as gate
+    from app.services.ctem.scoping import scope_gate as gate
 
     async def profile(db, organization_id):
         return None
@@ -88,9 +89,9 @@ async def test_a_first_sighting_raises_recorded_with_the_gate_verdict(monkeypatc
     async def no_case(db, row, *, events):
         return None
 
-    monkeypatch.setattr(loop, "open_from_signal", no_case)
+    monkeypatch.setattr(case_open, "open_from_signal", no_case)
     row = _signal()
-    pending = await store.evaluate_after_record(_Db(), row, created=True)
+    pending = await signal_admission.evaluate_after_record(_Db(), row, created=True)
     names = [name for name, _, _ in pending.items]
     assert names == ["ctem_signal.recorded"]
     _, data, event_id = pending.items[0]
@@ -108,9 +109,9 @@ async def test_a_confirmed_first_sighting_keeps_its_verdict_ahead_of_the_case_ev
         row.case_id = uuid.uuid4()
         events.add("ctem_case.opened", {"case_id": str(row.case_id)}, "c1")
 
-    monkeypatch.setattr(loop, "open_from_signal", open_case)
+    monkeypatch.setattr(case_open, "open_from_signal", open_case)
     row = _signal()
-    pending = await store.evaluate_after_record(_Db(), row, created=True)
+    pending = await signal_admission.evaluate_after_record(_Db(), row, created=True)
     assert [name for name, _, _ in pending.items] == ["ctem_signal.recorded", "ctem_case.opened"]
     data = pending.items[0][1]
     assert data["verdict"] == "confirmed" and data["case_id"] == str(row.case_id)
@@ -118,7 +119,7 @@ async def test_a_confirmed_first_sighting_keeps_its_verdict_ahead_of_the_case_ev
 
 @pytest.mark.asyncio
 async def test_a_re_sighting_raises_nothing():
-    pending = await store.evaluate_after_record(_Db(), _signal(state="to_validate"), created=False)
+    pending = await signal_admission.evaluate_after_record(_Db(), _signal(state="to_validate"), created=False)
     assert pending.items == []
 
 
@@ -126,13 +127,13 @@ async def test_a_re_sighting_raises_nothing():
 async def test_a_verdict_change_raises_triaged_and_an_unchanged_one_nothing(monkeypatch):
     _decide_to(monkeypatch, "confirmed")
     row = _signal(state="to_validate")
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     await store.evaluate(_Db(), row, events=events)
     assert [name for name, _, _ in events.items] == ["ctem_signal.triaged"]
     data = events.items[0][1]
     assert data["previous_verdict"] == "to_validate" and data["verdict"] == "confirmed"
 
-    again = loop.PendingEvents()
+    again = pending_events.PendingEvents()
     await store.evaluate(_Db(), row, events=again)
     assert again.items == []
 
@@ -140,7 +141,7 @@ async def test_a_verdict_change_raises_triaged_and_an_unchanged_one_nothing(monk
 @pytest.mark.asyncio
 async def test_the_first_verdict_of_a_new_signal_is_not_a_triage(monkeypatch):
     _decide_to(monkeypatch, "watchlist")
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     await store.evaluate(_Db(), _signal(state="new"), events=events)
     assert events.items == []
 
@@ -225,7 +226,7 @@ async def test_filters_match_on_routing_fields(world):
 @pytest.mark.asyncio
 async def test_user_reads_signal_is_admin_or_a_ctem_right(monkeypatch):
     """#2441: an administrator or a CTEM view or decide right reads a signal; recording it grants nothing."""
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     recorder, admin, viewer = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 

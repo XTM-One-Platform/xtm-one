@@ -10,11 +10,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_gate_products as gate_products
-from app.services import ctem_case_versions as versions
-from app.services.ctem.assets import case_products
-from app.services.ctem_program_names import program_key
+from app.services.ctem.assets import case_flaw, case_products, inventory_rows, member_states, product_keys
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.core.program_names import program_key
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 EARLY = (NOW - timedelta(days=3)).isoformat()
@@ -36,9 +35,9 @@ FIX = "24.22.1"
     ],
 )
 def test_one_program_spelled_two_ways_is_one_product(label: str, vendor: str, product: str) -> None:
-    assert versions.matches_case(label, vendor, product)
+    assert inventory_rows.matches_case(label, vendor, product)
     assert case_products.is_case_product({"software_vendor": vendor, "software_product": product}, [label])
-    assert product in versions.covered_keys((product, "firefox"), versions.product_keys(label))
+    assert product in inventory_rows.covered_keys((product, "firefox"), product_keys.product_keys(label))
     assert product in versions.matching_product_keys((product, "firefox"), [label])
 
 
@@ -55,7 +54,7 @@ def test_one_program_spelled_two_ways_is_one_product(label: str, vendor: str, pr
     ],
 )
 def test_another_program_is_never_the_product(label: str, vendor: str, product: str) -> None:
-    assert not versions.matches_case(label, vendor, product)
+    assert not inventory_rows.matches_case(label, vendor, product)
 
 
 @pytest.mark.parametrize(
@@ -63,9 +62,9 @@ def test_another_program_is_never_the_product(label: str, vendor: str, product: 
     [("cross-env", "crossenv"), ("lodash.merge", "lodash-merge"), ("node-fetch", "nodefetch")],
 )
 def test_two_packages_apart_by_a_separator_stay_two(label: str, product: str) -> None:
-    assert not versions.matches_case(label, "", product, package=True)
-    assert versions.matches_case(label, "", label, package=True)
-    assert not versions.row_matches(label, {"product": product, "package": True})
+    assert not inventory_rows.matches_case(label, "", product, package=True)
+    assert inventory_rows.matches_case(label, "", label, package=True)
+    assert not inventory_rows.row_matches(label, {"product": product, "package": True})
     for marker in ({"software_purl": f"pkg:npm/{product}@1.0.0"}, {"software_ecosystem": "npm"}):
         assert not case_products.is_case_product({"software_product": product, **marker}, [label])
     assert not case_products.is_case_product({"software_product": product}, [label], package=True)
@@ -79,8 +78,8 @@ def test_a_word_of_the_label_is_tested_on_the_label_as_written() -> None:
     for product, label in (("node", "node-fetch"), ("react", "react-dom"), ("lodash", "lodash.merge")):
         assert not case_products.is_case_product({"software_product": product}, [label]), label
     # The words a label is cut at are its own: no bare "js" or "fetch".
-    assert versions.product_keys("Node.js") == ("node.js",)
-    assert versions.product_keys("node-fetch") == ("node-fetch",)
+    assert product_keys.product_keys("Node.js") == ("node.js",)
+    assert product_keys.product_keys("node-fetch") == ("node-fetch",)
 
 
 def test_the_key_keeps_what_a_separator_says() -> None:
@@ -105,7 +104,7 @@ def _row(name: str, version: str, product: str = "nodejs", **over: Any) -> dict[
 
 
 #: The affected range a source states for the flaw: it says 24.23.0 is past it (#6750).
-STATED = versions.CaseFlaw((("Node.js 24.0.0", f"<{FIX}"),))
+STATED = case_flaw.CaseFlaw((("Node.js 24.0.0", f"<{FIX}"),))
 
 
 def _on(
@@ -113,9 +112,9 @@ def _on(
     *,
     fixed: str | None = FIX,
     lines: tuple[str, ...] = (),
-    flaw: versions.CaseFlaw = versions.NO_FLAW,
+    flaw: case_flaw.CaseFlaw = case_flaw.NO_FLAW,
 ) -> dict[str, Any]:
-    return versions.versions_on_assets(
+    return inventory_rows.versions_on_assets(
         rows, product_label="Node.js", fixed_version=fixed, platform_neutral=True, fixed_lines=lines, flaw=flaw
     )["lapt-1"]
 
@@ -143,7 +142,7 @@ def test_a_version_on_its_own_line_is_compared_with_the_fix_of_that_line() -> No
     lines = ("24.22.1", "26.0.5")
     assert _on([_row("lapt-1", "26.1.0")], fixed=None, lines=lines)["status"] == "fixed"
     seen = _on([_row("lapt-1", "25.1.0")], fixed=None, lines=lines)
-    assert (seen["status"], seen["status_reason"]) == ("not_comparable", versions.FIX_NOT_KNOWN_FOR_LINE)
+    assert (seen["status"], seen["status_reason"]) == ("not_comparable", inventory_rows.FIX_NOT_KNOWN_FOR_LINE)
 
 
 def _fold(asset: dict[str, Any], findings: list[dict[str, Any]] | None = None, **over: Any) -> dict[str, Any]:
@@ -236,7 +235,7 @@ def test_the_finding_of_the_other_spelling_is_the_case_product_never_another_pro
 
 
 def test_the_gate_reads_the_other_spelling_and_the_close_pass_keeps_the_member_open() -> None:
-    states = gate_products.member_states("Node.js", FIX, [_row("lapt-1", "24.12.0.0")])
+    states = member_states.member_states("Node.js", FIX, [_row("lapt-1", "24.12.0.0")])
     assert states["lapt-1"]["seen"]["status"] == "below_fixed"
     package = _row("lapt-1", "6.0.0", product="crossenv", package=True)
-    assert gate_products.member_states("cross-env", "7.0.0", [package]) == {}
+    assert member_states.member_states("cross-env", "7.0.0", [package]) == {}

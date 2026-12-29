@@ -14,10 +14,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencrq import supporting_assets
-from app.services import ctem_upgrade_repairs
 from app.services.inventory import asset_identity as ident
 from app.services.inventory import asset_store as store
-from app.services.inventory import opencrq_detail_repair as repair
 from app.services.inventory import query as q
 from app.services.organization.profile import AssetEntry
 from tests.opencrq_stub import stub_trpc
@@ -124,13 +122,6 @@ def test_name_hints_are_bounded_and_one_per_pair() -> None:
 
 def test_name_key_is_an_aggregation_field() -> None:
     assert "name_key" in q.ASSET_GROUP_FIELDS
-
-
-def test_the_upgrade_repair_is_registered() -> None:
-    assert repair.UPGRADE_REPAIR_VERSION == "5458"
-    names = [name for name, _fn in ctem_upgrade_repairs._repairs()]
-    assert "inventory-opencrq-detail-repair" in names
-    assert names.index("inventory-opencrq-detail-repair") < names.index("ctem-vulnerability-backfill")
 
 
 def test_identity_kinds_unchanged() -> None:

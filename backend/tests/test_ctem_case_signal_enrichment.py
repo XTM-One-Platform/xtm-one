@@ -14,11 +14,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases_source as source
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_version_match as version_match
+from app.services.ctem.assets import version_match
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem_scope_gate import signal_cve_ids
+from app.services.ctem.cases import case_facts
+from app.services.ctem.cases import cases_source as source
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.scoping.scope_gate import signal_cve_ids
 
 NOW = datetime.now(UTC)
 
@@ -132,10 +133,10 @@ def test_a_kev_cve_beside_an_unread_one_keeps_the_member_kev_and_the_count_unkno
 
 def test_a_member_cached_before_unknown_cves_still_reads() -> None:
     (issue,) = source.enrich_signal_issues([_signal("s1")], {"signal:s1": ["CVE-2023-28432"]}, [])
-    data = view_of._issue_json(issue)
+    data = case_facts.issue_json(issue)
     data.pop("unknown_cves")
-    assert view_of._issue_from_json(data).unknown_cves == ()
-    assert view_of._issue_from_json(view_of._issue_json(issue)).unknown_cves == ("CVE-2023-28432",)
+    assert case_facts.issue_from_json(data).unknown_cves == ()
+    assert case_facts.issue_from_json(case_facts.issue_json(issue)).unknown_cves == ("CVE-2023-28432",)
 
 
 def test_signal_without_cve_is_left_as_it_is_and_does_not_mark_the_case() -> None:

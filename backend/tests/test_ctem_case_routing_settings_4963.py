@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
-from app.services import ctem_case_owner as owner_of
+from app.services.ctem.cases import case_owner as owner_of
 
 
 def _event(reason: str | None, actor: str = "system", basis: dict[str, object] | None = None) -> SimpleNamespace:

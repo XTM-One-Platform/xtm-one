@@ -1532,7 +1532,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             if enabled is None:
                 return "enabled (true/false) is required for action 'activation'."
             if enabled and scope == "scenario":
-                from app.services.ctem_copy_simulation import launching_cases
+                from app.services.ctem.validation.copy_simulation import launching_cases
 
                 cases = await launching_cases(parent_id)
                 if cases:

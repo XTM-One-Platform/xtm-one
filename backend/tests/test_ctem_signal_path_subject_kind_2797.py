@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_signals as signals
-from app.services import ctem_webhook_sources as webhook_sources
+from app.services.ctem.signals import signals
+from app.services.ctem.sources import webhook_sources
 from tests.test_ctem_signals import ALICE, ONE_PER_PATH, _Db, client, store, tools  # noqa: F401
 
 CVE = "CVE-2026-27970"
@@ -83,12 +83,12 @@ async def test_the_bulk_tool_refuses_that_row_by_index_and_keeps_the_others(
     tools: Any,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_scope_gate_store
+    from app.services.ctem.cases import signal_admission
 
     async def _no_gate(_db: Any, _row: Any, *, created: bool) -> None:
         return None
 
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _no_gate)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _no_gate)
     _, call = tools(ALICE)
     rows = [
         _row("relevant_threat", "opencti", "threat", "APT-X"),

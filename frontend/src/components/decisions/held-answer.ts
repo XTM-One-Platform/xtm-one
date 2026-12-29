@@ -25,7 +25,7 @@ type Translate = ReturnType<typeof useFormatter>["t_i18n"];
 /** Why an answer is held: signals joined the case, its version moved, or its words ask for another scope. */
 export type HeldAnswerReason = "stale_evidence" | "stale_target" | "rescope_requested";
 
-/** The held answer of a decision, as the inbox and the answer link serve it (`ctem_decision_retarget.held_answer`). */
+/** The held answer of a decision, as the inbox and the answer link serve it (`decision_retarget.held_answer`). */
 export interface HeldAnswer {
   reason: HeldAnswerReason;
   label: string | null;
@@ -98,6 +98,20 @@ export function changedDecisionToast(
     description: t_i18n("More was added to it since you opened it, so your answer was not sent. Read the card again, then answer."),
     variant: "warning",
   };
+}
+
+/** Whether the server refused an accept because the end date it carries has passed (gate_answer.ACCEPT_DATE_PASSED, #7270). Pure. */
+export function endDatePassed(message: string | null | undefined): boolean {
+  return /the end date on this decision, [\d-]+, has passed/i.test(message ?? "");
+}
+
+/**
+ * That refusal on a card with no date field (the inbox, the fleet, an answer link): sending again never works, so it
+ * sends the person to the link beside the card, "Open the source", which asks the new date. Null for any other failure. Pure.
+ */
+export function endDatePassedRefusal(t_i18n: Translate, error: unknown): string | null {
+  if (!(error instanceof Error) || !endDatePassed(error.message)) return null;
+  return t_i18n("The end date on this decision has passed, so nothing was accepted. Open the source and pick a new end date.");
 }
 
 /** A held answer as the shared card shows it, in place of the options; null when none. Pure. */

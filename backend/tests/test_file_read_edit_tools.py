@@ -702,7 +702,8 @@ def _carried_by_a_request(ctx: FileContext, ref: FileRef, step: int = 1) -> None
 
 @pytest.mark.asyncio
 async def test_an_image_is_attached_once_per_turn_and_then_answered_with_the_notes(monkeypatch):
-    """First read: pixels + the request to save notes. annotate_file stores
+    """First read: pixels; the loop asks for the notes (``test_image_notes_ask``),
+    never the tool. annotate_file stores
     them. Second read of the SAME file this turn, once a request carried the
     first: the notes, no pixels, not an error - the model works from what it
     wrote."""
@@ -714,7 +715,7 @@ async def test_an_image_is_attached_once_per_turn_and_then_answered_with_the_not
     assert first.is_error is False
     assert first.files == [ref]
     assert "the image is attached to this result" in first.content
-    assert "annotate_file" in first.content, "the footer asks for the notes"
+    assert "annotate_file" not in first.content, "asked once, by the loop, for every tool"
     # The tool records nothing: a view is the loop's to date, when a request
     # has carried the pixels. Until then a re-read carries them again.
     assert ref.file_id not in ctx.vision_views
@@ -769,13 +770,16 @@ async def test_a_file_another_tool_already_showed_this_turn_is_not_re_sent(monke
 
 @pytest.mark.asyncio
 async def test_a_second_read_without_notes_is_an_explicit_error_never_a_retry_hint(monkeypatch):
-    _defs, executor = _build(monkeypatch, [])
+    from app.tools.base import offering_tools
+
+    defs, executor = _build(monkeypatch, [])
     ctx, (ref,) = _image_context("diagram.png")
     executor.file_context = ctx
 
     await _call(executor, "read_file_content", file_id=ref.file_id)
     _carried_by_a_request(ctx, ref, step=1)
-    again = await _call(executor, "read_file_content", file_id=ref.file_id)
+    with offering_tools(defs):
+        again = await _call(executor, "read_file_content", file_id=ref.file_id)
     assert again.is_error is True
     assert again.files is None
     assert "already viewed at step 1" in again.content
@@ -783,8 +787,11 @@ async def test_a_second_read_without_notes_is_an_explicit_error_never_a_retry_hi
     assert "annotate_file" in again.content
     assert "call read_file_content" not in again.content
     # And a third ask reads the same: the answer does not change by asking.
-    third = await _call(executor, "read_file_content", file_id=ref.file_id)
+    with offering_tools([d for d in defs if d.name != "annotate_file"]):
+        third = await _call(executor, "read_file_content", file_id=ref.file_id)
     assert third.is_error is True and third.files is None
+    assert "no notes were saved" in third.content
+    assert "annotate_file" not in third.content, "a run without the tool is never told to call it"
 
 
 @pytest.mark.asyncio
@@ -1116,11 +1123,10 @@ async def test_delete_conversation_file_says_when_the_row_is_still_there(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_the_first_view_claim_and_its_ask_are_one_declared_sentence_cut_whole(monkeypatch):
+async def test_the_first_view_claim_is_one_declared_sentence_cut_whole(monkeypatch):
     """The loop cuts the sentence the tool declares as claiming the
-    attachment; "look at it now" must be part of it, or a dropped result
-    would read "Look at it now ..." next to a note saying the pixels are not
-    re-sent - two statements about the same pixels."""
+    attachment, and its own ask for notes with it: nothing of the claim may
+    stay next to a note saying the pixels are not re-sent."""
     from app.tools.agent_loop import _without_attachment_sentence
 
     _defs, _executor = _build(monkeypatch, [])
@@ -1128,11 +1134,10 @@ async def test_the_first_view_claim_and_its_ask_are_one_declared_sentence_cut_wh
     _executor.file_context = ctx
 
     first = await _call(_executor, "read_file_content", file_id=ref.file_id)
-    assert "the image is attached to this result; look at it now" in first.content
+    assert "the image is attached to this result." in first.content
     assert first.attachment_sentence and first.attachment_sentence in first.content
     stripped = _without_attachment_sentence(first.content, first.attachment_sentence)
-    assert "look at it now" not in stripped.lower()
-    assert "annotate_file" not in stripped, "the ask went with the claim; the dropped-files note carries its own"
+    assert "attached" not in stripped
 
 
 def test_a_listing_quotes_the_notes_cut_not_whole():

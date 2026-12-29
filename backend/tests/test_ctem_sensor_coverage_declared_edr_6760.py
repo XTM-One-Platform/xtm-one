@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_sensor_coverage as coverage
 from app.services import source_types
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import sensor_coverage as coverage
 
 NOW = datetime(2026, 12, 26, 7, 0, tzinfo=UTC)
 LIMIT = NOW - timedelta(days=14)

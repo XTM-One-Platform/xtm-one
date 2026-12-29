@@ -21,9 +21,9 @@ from typing import Any
 import pytest
 
 from app.agents import builtin_agents as ba
-from app.services import ctem_signals as signals
 from app.services import platform_events as pe
-from app.services.ctem_trigger_rules import PIR_FLOOR_KEY, pir_floor_met
+from app.services.ctem.scoping.trigger_rules import PIR_FLOOR_KEY, pir_floor_met
+from app.services.ctem.signals import signals
 from app.services.integration_event_filters import payload_filter_reason
 
 _PERSONAS = Path(ba.__file__).parent / "seed_data" / "agent_persona"
@@ -89,7 +89,7 @@ def test_the_threat_signal_run_filters_on_the_floor():
 
 @pytest.mark.asyncio
 async def test_the_listener_floor_reads_the_policy_threshold(monkeypatch):
-    from app.services import ctem_signal_listeners as listeners
+    from app.services.ctem.scoping import pir_floor
     from app.services.organization import profile as org_context
 
     policy = org_context.PrioritizationPolicy(pir_min_score_threat=60)
@@ -98,17 +98,17 @@ async def test_the_listener_floor_reads_the_policy_threshold(monkeypatch):
         return object(), SimpleNamespace(prioritization_policy=policy)
 
     monkeypatch.setattr(org_context, "current_profile", profile)
-    assert await listeners._pir_floor(None, uuid.uuid4(), [{"pir_id": "a", "score_at_delivery": 60}])
-    assert not await listeners._pir_floor(None, uuid.uuid4(), [{"pir_id": "a", "score_at_delivery": 59}])
-    assert not await listeners._pir_floor(None, uuid.uuid4(), [])
+    assert await pir_floor.pir_floor(None, uuid.uuid4(), [{"pir_id": "a", "score_at_delivery": 60}])
+    assert not await pir_floor.pir_floor(None, uuid.uuid4(), [{"pir_id": "a", "score_at_delivery": 59}])
+    assert not await pir_floor.pir_floor(None, uuid.uuid4(), [])
 
     async def broken(db, organization_id):
         raise RuntimeError("no profile")
 
     # A profile that cannot be read holds the policy default (75).
     monkeypatch.setattr(org_context, "current_profile", broken)
-    assert not await listeners._pir_floor(None, uuid.uuid4(), [{"pir_id": "a", "score_at_delivery": 70}])
-    assert await listeners._pir_floor(None, uuid.uuid4(), [{"pir_id": "a", "score_at_delivery": 75}])
+    assert not await pir_floor.pir_floor(None, uuid.uuid4(), [{"pir_id": "a", "score_at_delivery": 70}])
+    assert await pir_floor.pir_floor(None, uuid.uuid4(), [{"pir_id": "a", "score_at_delivery": 75}])
 
 
 def test_one_rule_in_the_seed_the_personas_and_the_prompts():

@@ -259,7 +259,7 @@ class Fleet(VisibilityColumns, Base):
     hide_activity_from_non_admins: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
-    #: The CTEM cases this fleet runs (#1966, ``services/ctem_case_routing.py``):
+    #: The CTEM cases this fleet runs (#1966, ``services/ctem/cases/case_routing.py``):
     #: ``{"paths": null | [trigger path, ...], "key": "ctem:..."}``, ``paths``
     #: null = every path, ``key`` the prefix of its case work items
     #: (``<key>:case:<case id>``). Taken only while one of its home members'

@@ -79,7 +79,7 @@ jobs:
           EOF
           chmod +x "$RUNNER_TEMP/limited-git/git"
           echo "path=$RUNNER_TEMP/limited-git:$PATH" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -115,7 +115,7 @@ jobs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -137,7 +137,7 @@ jobs:
         include: ${{ fromJson(needs.sandbox-image-matrix.outputs.matrix) }}
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -417,7 +417,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -508,7 +508,7 @@ jobs:
       IMAGE: sandbox-${{ matrix.target }}:ci
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -670,7 +670,7 @@ jobs:
       IMAGE: sandbox-${{ matrix.target }}:ci
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -789,7 +789,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:

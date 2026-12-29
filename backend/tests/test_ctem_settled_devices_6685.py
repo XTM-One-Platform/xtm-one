@@ -11,8 +11,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from app.services import ctem_settled_devices as devices
-from app.services import ctem_settled_relevance as settled
+from app.services.ctem.assets import settled_devices as devices
+from app.services.ctem.risks import new_facts
+from app.services.ctem.scoping import settled_relevance as settled
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -96,7 +97,7 @@ def test_the_reason_is_true_for_each_case_that_holds(settles: tuple[bool, ...], 
     assert all(str(h.case.id) in decision["reason"] for h in held)
     assert ("score" in decision["reason_params"]) is all(settles)
     assert decision["reason_params"]["known_exploited"] == 1
-    assert decision["hold_rule"] == settled.HOLD_RULE
+    assert decision["hold_rule"] == new_facts.HOLD_RULE
 
 
 TWIN = {"twin": ("asset-1", "asset-2"), "a" * 40: ("asset-1",), "b" * 40: ("asset-2",)}

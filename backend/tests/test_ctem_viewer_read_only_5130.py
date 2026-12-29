@@ -138,7 +138,7 @@ async def test_require_ctem_reader_by_right(
 ) -> None:
     from fastapi import HTTPException
 
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     async def _level(_db: Any, _user: Any) -> str | None:
         return level

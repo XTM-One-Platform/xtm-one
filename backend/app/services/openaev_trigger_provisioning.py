@@ -429,7 +429,7 @@ async def integration_connection(db: Any, integration_id: str, user_id: Any) -> 
     """``(api, integration_id, secret)`` on one OpenAEV integration as *user_id*, or the reason it cannot be built.
 
     Shared by the assignment provisioning above and the platform signal sources
-    (``services/ctem_platform_sources.py``, #2434), which name their integration
+    (``services/ctem/sources/platform_sources.py``, #2434), which name their integration
     and run-as themselves.
     """
     from app.integrations.providers.openaev._common import _api, _headers, is_not_found_error

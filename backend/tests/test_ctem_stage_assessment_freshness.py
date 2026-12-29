@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 from app.agents.fleet_opt_in import ENABLED_BY_DEFAULT_ALLOWLIST
 from app.api.v1 import ctem_metrics
-from app.services.ctem_scoring import STAGE_KEYS
+from app.services.ctem.core.scoring import STAGE_KEYS
 from app.services.organization.profile import BRIEF_NOTICE_LINE
 
 

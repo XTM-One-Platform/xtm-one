@@ -16,9 +16,9 @@ from typing import Any
 import pytest
 
 from app.agents import openaev_detection_desk as desk
-from app.services import ctem_background_passes as passes
 from app.services import detection_desk_gap_reconcile as rec
 from app.services import shared_state
+from app.services.ctem.scheduling import background_passes as passes
 
 _GAP_A = f"{desk.REMEDIATION_PREFIX}asset-1:T1059.001:no_rule"
 _GAP_B = f"{desk.REMEDIATION_PREFIX}asset-2:T1003:no_log"
@@ -195,7 +195,7 @@ async def test_the_pass_runs_once_per_window(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_the_background_pass_is_the_single_runner() -> None:
     # #5124: the one-off boot repair is gone; the pass reconciles every window.
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 
     assert not hasattr(rec, "run_upgrade_repair")
     assert "ctem-detection-desk-gap-reconcile" not in [name for name, _ in ctem_upgrade_repairs._repairs()]

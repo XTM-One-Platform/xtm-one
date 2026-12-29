@@ -19,11 +19,12 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_versions as versions
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_validation_scopes as scopes
+from app.services.ctem.assets import case_assets
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_facts
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.validation import validation_scopes as scopes
 
 NOW = datetime.now(UTC)
 HOST = "3b328d59-d131-4de2-8ad8-e04f2a0402ee"
@@ -121,12 +122,12 @@ def test_nothing_resolved_leaves_the_issue_as_it_was() -> None:
 def test_the_aliases_survive_the_view_cache() -> None:
     resolved = {FQDN: (HOST, RECORD), RECORD: (HOST, RECORD)}
     issue = case_assets.fold_issue(_signal("s-1", FQDN, RECORD), resolved)
-    back = view_of._issue_from_json(view_of._issue_json(issue))
+    back = case_facts.issue_from_json(case_facts.issue_json(issue))
     assert back.assets == (RECORD,) and back.asset_aliases == ((RECORD, (FQDN,)),)
     # A view cached before #4295 carries none.
-    old = view_of._issue_json(_signal("s-2", FQDN))
+    old = case_facts.issue_json(_signal("s-2", FQDN))
     old.pop("asset_aliases")
-    assert view_of._issue_from_json(old).asset_aliases == ()
+    assert case_facts.issue_from_json(old).asset_aliases == ()
 
 
 def test_a_host_recorded_not_in_inventory_that_the_inventory_now_holds_folds_to_one_alias() -> None:

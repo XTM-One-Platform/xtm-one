@@ -16,12 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.integration import Integration
 from app.models.organization import Organization
-from app.services import ctem_added_sources as added
-from app.services import ctem_signal_route_store as store
-from app.services import ctem_signal_sources as sources
-from app.services.ctem.signals import stored_routes
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import source_paths, stored_routes
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.stored_routes import Route, SourceRef
+from app.services.ctem.sources import added_sources as added
+from app.services.ctem.sources import signal_route_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 
@@ -29,7 +29,7 @@ def test_the_catalog_lists_every_provider_and_path_of_the_compatibility_table() 
     rows = added.catalog()
     by_provider = {r["provider"]: r for r in rows}
     assert [r["provider"] for r in rows] == sorted(by_provider)
-    for path, row in sources.PATH_SOURCES.items():
+    for path, row in source_paths.PATH_SOURCES.items():
         for s in row:
             entry = by_provider[s.provider]
             assert path in entry["paths"]
@@ -142,7 +142,7 @@ def test_each_provider_produces_the_kinds_of_the_paths_it_feeds() -> None:
     from app.services.exposure_findings import PATH_KINDS
 
     kinds = added.provider_kinds()
-    for path, row in sources.PATH_SOURCES.items():
+    for path, row in source_paths.PATH_SOURCES.items():
         for s in row:
             if path in PATH_KINDS:
                 assert PATH_KINDS[path] in kinds[s.provider]
@@ -198,7 +198,7 @@ def test_the_last_read_column_sorts_reads_then_errors_then_never_read() -> None:
 
 def _routable_provider() -> tuple[str, str, str]:
     """A provider needing an integration, one path its first source feeds, and that source's key."""
-    for path, row in sources.PATH_SOURCES.items():
+    for path, row in source_paths.PATH_SOURCES.items():
         for s in row:
             if s.provider not in NO_INTEGRATION_PROVIDERS:
                 return s.provider, path, s.key
@@ -240,7 +240,7 @@ async def test_a_source_is_added_once_paused_resumed_and_removed_with_its_routes
         # path of the source with no route there is taken off it, never listed as fed by it.
         routed = await sources.routed_maps(session, org.id)
         assert routed is not None
-        others = [p for p, row_ in sources.PATH_SOURCES.items() if p != path and any(s.key == key for s in row_)]
+        others = [p for p, row_ in source_paths.PATH_SOURCES.items() if p != path and any(s.key == key for s in row_)]
         for other in others:
             assert tuple(key.split(":", 2)) in routed[0].get(other, set())
         assert tuple(key.split(":", 2)) not in routed[0].get(path, set())

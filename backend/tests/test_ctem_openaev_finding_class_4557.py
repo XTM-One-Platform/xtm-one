@@ -20,8 +20,8 @@ import pytest
 from app.integrations.providers.openaev import deliveries as openaev
 from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.providers.openaev._common import parse_finding
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.organization import profile as oc
 from tests.ctem_related import echo
 
@@ -318,7 +318,7 @@ def test_an_active_source_with_no_observation_stays_active() -> None:
 
 @pytest.mark.asyncio
 async def test_live_intake_reads_the_inject_for_its_source(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_openaev_events as events
+    from app.services.ctem.cases import openaev_events as events
 
     async def _read(_iid: str, path: str) -> Any:
         assert path == "/api/injects/inj-1"
@@ -335,7 +335,7 @@ async def test_live_intake_reads_the_inject_for_its_source(monkeypatch: pytest.M
 
 @pytest.mark.asyncio
 async def test_an_unread_inject_leaves_the_finding_as_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_openaev_events as events
+    from app.services.ctem.cases import openaev_events as events
 
     async def _read(_iid: str, _path: str) -> Any:
         return None

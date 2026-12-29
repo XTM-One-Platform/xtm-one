@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_assets as case_assets
+from app.services.ctem.assets import ambiguous_names, case_assets
 from app.services.ctem.assets.source_issue import SourceIssue
 
 LAPTOP = "5f0a1c2e-0000-4000-8000-000000000001"
@@ -49,7 +49,7 @@ def test_an_ambiguous_id_with_no_candidate_on_the_issue_stays_unresolved() -> No
 def test_an_ambiguous_id_two_of_whose_candidates_are_on_the_issue_is_never_guessed() -> None:
     resolved = {"lapt-x": (LAPTOP, "lapt-x"), "lapt-y": (OTHER, "lapt-y")}
     ambiguous = {DEVICE_ID: [(LAPTOP, "lapt-x"), (OTHER, "lapt-y")]}
-    assert case_assets.settle_ambiguous(["lapt-x", "lapt-y", DEVICE_ID], resolved, ambiguous) == {}
+    assert ambiguous_names.settle_ambiguous(["lapt-x", "lapt-y", DEVICE_ID], resolved, ambiguous) == {}
 
 
 @pytest.mark.asyncio

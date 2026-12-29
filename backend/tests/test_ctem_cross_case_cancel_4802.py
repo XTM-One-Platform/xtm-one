@@ -17,8 +17,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.models.work_item import WorkItem
-from app.services import ctem_case_delete as case_delete
-from app.services import ctem_cross_case_cancel_repair as repair
+from app.services.ctem.cases import case_delete
 
 NOW = datetime(2026, 12, 11, 6, 0, tzinfo=UTC)
 ASSET = "5d6c1e2a-0b3f-4c8d-9e7a-1f2b3c4d5e6f"
@@ -147,88 +146,19 @@ def test_a_real_simulation_still_reaches_a_pre_link_item_of_the_same_case() -> N
 # ── 3. the boot repair ──
 
 
-class _Result:
-    def __init__(self, rows: list[Any]) -> None:
-        self._rows = rows
-
-    def scalars(self) -> list[Any]:
-        return list(self._rows)
-
-
-class _Session:
-    """Answers the repair's two reads: the cancelled items, then the open case ids."""
-
-    def __init__(self, items: list[Any], open_ids: set[uuid.UUID]) -> None:
-        self.items = items
-        self.open_ids = open_ids
-        self.calls = 0
-
-    async def execute(self, _statement: object) -> _Result:
-        self.calls += 1
-        if self.calls % 2 == 1:
-            return _Result([i for i in self.items if i.status == "cancelled"])
-        return _Result(sorted(self.open_ids, key=str))
-
-
-def _item(key: str, result: str, payload: dict[str, Any] | None = None) -> SimpleNamespace:
-    return SimpleNamespace(
-        correlation_key=key,
-        payload=payload or {},
-        status="cancelled",
-        result=result,
-        completed_at=NOW - timedelta(hours=17),
-        not_before=None,
-        description="brief",
-        last_activity_at=None,
-    )
-
-
-def test_result_case_reads_every_cancel_writer() -> None:
-    cid = uuid.uuid4()
-    assert repair.result_case(f"Cancelled: CTEM case {cid} moved to resolved by agent x: nothing") == cid
-    assert repair.result_case(f"Cancelled: CTEM case {cid} was deleted by an administrator (a). r") == cid
-    assert repair.result_case(f"Cancelled: CTEM case {cid} resolved, retired (s): nothing") == cid
-    assert repair.result_case("Done") is None
-
-
-@pytest.mark.asyncio
-async def test_the_repair_reopens_another_case_cancel_once_and_leaves_own_cancels() -> None:
-    """Acceptance 3: reopened while its own case is open; own and closed-case cancels untouched; idempotent."""
-    a, b, closed = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    lost = _item(f"ctem:f1:retest:{b}", f"Cancelled: CTEM case {a} moved to resolved by agent loop: nothing")
-    own = _item(f"ctem:f1:retest:{a}", f"Cancelled: CTEM case {a} moved to resolved by agent loop: nothing")
-    of_closed = _item(f"ctem:f1:retest:{closed}", f"Cancelled: CTEM case {a} moved to resolved by agent loop: x")
-    linked = _item("openaev:detection-desk:gap:i:a", f"Cancelled: CTEM case {a} was deleted", {"ctem_case_id": str(b)})
-    db = _Session([lost, own, of_closed, linked], {a, b})
-    assert await repair.reopen_cross_case_cancels(cast(Any, db), now=NOW) == 2
-    for item in (lost, linked):
-        assert item.status == "open" and item.not_before == NOW
-        assert item.result is None and item.completed_at is None
-        assert "reopened: cancelled by the close of another case" in item.description
-    assert own.status == "cancelled" and of_closed.status == "cancelled"
-    # Idempotent: a second run finds nothing to reopen.
-    assert await repair.reopen_cross_case_cancels(cast(Any, db), now=NOW) == 0
-
-
-def test_the_repair_runs_with_the_upgrade_repairs() -> None:
-    from app.services import ctem_upgrade_repairs
-
-    assert "ctem-cross-case-cancel-repair" in [name for name, _ in ctem_upgrade_repairs._repairs()]
-
-
 # ── 4. the stalled pass raises a validating case with no re-test item ──
 
 
 @pytest.mark.asyncio
 async def test_a_validating_case_without_a_retest_item_is_raised() -> None:
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_case_stall as stall
+    from app.services.ctem.cases import case_stall as stall
+    from app.services.ctem.scoping import pending_events
     from tests.test_ctem_case_stall import _case as stall_case
     from tests.test_ctem_case_stall import _session
 
     case = stall_case(state="validating", state_since=NOW - timedelta(days=1), updated_at=NOW - timedelta(minutes=5))
     db, session = _session([case])
-    assert await stall.sweep_stalled(session, events=loop.PendingEvents(), now=NOW) == 1
+    assert await stall.sweep_stalled(session, events=pending_events.PendingEvents(), now=NOW) == 1
     event: Any = db.added[0]
     assert "no open re-test item" in (event.reason or "")
     dialect: Any = cast(Any, postgresql).dialect()
@@ -245,7 +175,7 @@ def _retest_less_sql(cutoff: datetime) -> tuple[str, dict[str, Any]]:
     from sqlalchemy import cast as sql_cast
 
     from app.models.ctem_case import CtemCase
-    from app.services import ctem_case_stall as stall
+    from app.services.ctem.cases import case_stall as stall
 
     clause = stall._validating_without_retest(sql_cast(CtemCase.id, String), cutoff)
     dialect: Any = cast(Any, postgresql).dialect()
@@ -254,7 +184,7 @@ def _retest_less_sql(cutoff: datetime) -> tuple[str, dict[str, Any]]:
 
 
 def test_the_retest_less_branch_waits_one_window_in_validating() -> None:
-    from app.services import ctem_case_stall as stall
+    from app.services.ctem.cases import case_stall as stall
 
     cutoff = NOW - timedelta(hours=stall.stall_hours())
     sql, params = _retest_less_sql(cutoff)
@@ -269,7 +199,7 @@ def _retest_less_applies(case: Any, cutoff: datetime, *, retest_open: bool, rais
 
 
 def test_a_fresh_validating_case_is_not_raised_and_one_past_the_window_is_raised_once() -> None:
-    from app.services import ctem_case_stall as stall
+    from app.services.ctem.cases import case_stall as stall
 
     cutoff = NOW - timedelta(hours=stall.stall_hours())
     fresh = SimpleNamespace(state="validating", state_since=NOW - timedelta(minutes=5))

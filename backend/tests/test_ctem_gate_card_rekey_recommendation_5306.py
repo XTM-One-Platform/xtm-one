@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from app.services.ctem_card_quality import refuse_low_quality
+from app.services.ctem.decisions.card_quality import refuse_low_quality
 from app.services.decision_ask import RECOMMENDATION_DROPPED_LEAD, keep_composed_ask_readable
 
 KEY = "ctem:validation:f0c80049-39ca-444c-9856-a0a1520f968d"

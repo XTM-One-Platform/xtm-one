@@ -16,9 +16,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticketing_targets as tt
 from app.services import fleet_capability_slots as slots
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticketing_targets as tt
 from app.services.fleet_capability_slots import IntegrationRef, SlotBindingRefusedError
 
 _CATALOG = {

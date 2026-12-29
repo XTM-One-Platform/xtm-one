@@ -3,7 +3,7 @@
 """Which devices of a case a passed check speaks for, and the ones it leaves out (#7279, pure).
 
 A pass closes a case only when no device it leaves out is still exposed. The devices, and what is still exposed on
-each, are the rows of the case's asset table (``ctem_case_asset_table.device_rows``), so the page and the close agree.
+each, are the rows of the case's asset table (``case_asset_table.device_rows``), so the page and the close agree.
 
 - A pass that names devices covers these only, whatever count it states. One that names none covers the case.
 - Several passes add up: a device an earlier pass named stays covered until a source lists it after that pass, or a
@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from app.services import ctem_case_check_evidence as evidence
+from app.services.ctem.assets import case_check_evidence as evidence
 from app.services.ctem.core.check_results import PASSING_RESULTS
 
 #: The field of a pass that names the devices it left out: ``{devices, count, held}``, ``unread`` when not known.
@@ -126,7 +126,7 @@ def adds_names(before: Mapping[str, Any], entry: Mapping[str, Any]) -> bool:
 
 
 def closing_pass(validations: Any, said: str | None) -> Mapping[str, Any] | None:
-    """The pass the evidence *said* of a close names (``ctem_case_loop.record_validation``), else ``None``."""
+    """The pass the evidence *said* of a close names (``validation_record.record_validation``), else ``None``."""
     for v in reversed(validations or []):
         if proves(v, mitigation=True) and said == close_evidence(v):
             return v if isinstance(v, Mapping) else None

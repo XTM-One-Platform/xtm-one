@@ -17,9 +17,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.primary_assets import decision_assets, proven_hop
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem_primary_assets import decision_assets, proven_hop
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime.now(UTC)
 HOSTS = [f"WKS-{n:02d}" for n in range(1, 10)]

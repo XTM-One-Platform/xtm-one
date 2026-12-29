@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import inventory_rows, product_keys
 
 
 @pytest.mark.parametrize(
@@ -24,7 +25,7 @@ from app.services import ctem_case_versions as versions
     ],
 )
 def test_trailing_qualifiers_are_dropped(stored: str, folded: str) -> None:
-    assert versions.product_match_key(stored) == folded
+    assert inventory_rows.product_match_key(stored) == folded
 
 
 @pytest.mark.parametrize(
@@ -44,31 +45,31 @@ def test_trailing_qualifiers_are_dropped(stored: str, folded: str) -> None:
     ],
 )
 def test_a_name_without_trailing_qualifier_is_unchanged(name: str) -> None:
-    assert versions.product_match_key(name) == versions._key(name)
+    assert inventory_rows.product_match_key(name) == product_keys.folded_key(name)
 
 
 def test_suffixed_rows_match_their_product_and_nothing_else() -> None:
-    assert versions.matches_case("Mozilla Thunderbird", "Mozilla", "Mozilla Thunderbird (x64 fr)")
-    assert versions.matches_case("Thunderbird", "Mozilla", "Mozilla Thunderbird (x64 en-US)")
-    assert versions.matches_case("Mozilla Firefox", "Mozilla", "Mozilla Firefox (x64 en-GB)")
-    assert versions.matches_case("Oracle VirtualBox", "Oracle Corporation", "Oracle VirtualBox 7.2.22")
-    assert versions.matches_case("VirtualBox", "Oracle Corporation", "Oracle VirtualBox 7.0.20")
+    assert inventory_rows.matches_case("Mozilla Thunderbird", "Mozilla", "Mozilla Thunderbird (x64 fr)")
+    assert inventory_rows.matches_case("Thunderbird", "Mozilla", "Mozilla Thunderbird (x64 en-US)")
+    assert inventory_rows.matches_case("Mozilla Firefox", "Mozilla", "Mozilla Firefox (x64 en-GB)")
+    assert inventory_rows.matches_case("Oracle VirtualBox", "Oracle Corporation", "Oracle VirtualBox 7.2.22")
+    assert inventory_rows.matches_case("VirtualBox", "Oracle Corporation", "Oracle VirtualBox 7.0.20")
     # Distinct products never meet: an edition, another product, a word inside the name.
-    assert not versions.matches_case("Mozilla Thunderbird", "Mozilla", "Mozilla Firefox (x64 fr)")
-    assert not versions.matches_case("Mozilla Thunderbird", "Mozilla", "Mozilla Thunderbird ESR (x64 fr)")
-    assert not versions.matches_case("Windows", "Microsoft", "Windows Defender")
-    assert not versions.matches_case("Microsoft Windows", "Microsoft", "Microsoft Windows Server 2022")
-    assert not versions.matches_case("Microsoft Windows 10", "Microsoft", "Microsoft Windows 11")
+    assert not inventory_rows.matches_case("Mozilla Thunderbird", "Mozilla", "Mozilla Firefox (x64 fr)")
+    assert not inventory_rows.matches_case("Mozilla Thunderbird", "Mozilla", "Mozilla Thunderbird ESR (x64 fr)")
+    assert not inventory_rows.matches_case("Windows", "Microsoft", "Windows Defender")
+    assert not inventory_rows.matches_case("Microsoft Windows", "Microsoft", "Microsoft Windows Server 2022")
+    assert not inventory_rows.matches_case("Microsoft Windows 10", "Microsoft", "Microsoft Windows 11")
     # #6750: a system named with no release is every release of it, as macOS already was (#6694).
-    assert versions.matches_case("Microsoft Windows", "Microsoft", "Microsoft Windows 11")
+    assert inventory_rows.matches_case("Microsoft Windows", "Microsoft", "Microsoft Windows 11")
     # A label naming a version is never folded: it does not widen to every row of the product.
-    assert not versions.matches_case("Oracle VirtualBox 7.2.6", "Oracle", "Oracle VirtualBox 7.0.20")
+    assert not inventory_rows.matches_case("Oracle VirtualBox 7.2.6", "Oracle", "Oracle VirtualBox 7.0.20")
 
 
 def test_the_database_filter_reads_the_suffixed_rows() -> None:
-    keys = versions.product_keys("Mozilla Thunderbird")
+    keys = product_keys.product_keys("Mozilla Thunderbird")
     suffixed = "mozilla thunderbird (x64 fr)"
-    assert versions.covered_keys((suffixed, "firefox"), keys) == (suffixed,)
+    assert inventory_rows.covered_keys((suffixed, "firefox"), keys) == (suffixed,)
 
 
 def test_running_versions_count_the_suffixed_rows() -> None:

@@ -10,8 +10,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.risks import close_reasons
 
 NOW = datetime(2026, 12, 19, 9, 0, tzinfo=UTC)
 STALE_DAYS = 30
@@ -53,7 +54,7 @@ def test_a_product_not_seen_member_with_a_signal_version_is_exposed() -> None:
 
 def test_a_product_not_seen_member_without_a_signal_version_stays_not_affected() -> None:
     verdict = close.member_verdict(_row(apart_reason="product_not_seen"), now=NOW, stale_days=STALE_DAYS)
-    assert verdict.verdict == close.NOT_AFFECTED
+    assert verdict.verdict == close_reasons.NOT_AFFECTED
     assert "not affected, product not seen" in verdict.line
 
 
@@ -86,7 +87,7 @@ async def test_the_close_pass_keeps_open_a_case_whose_signal_contradicts_the_inv
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Integration of the read path: the inventory holds the device without the product, its signal reads it running."""
-    from app.services import ctem_case_assets as case_assets
+    from app.services.ctem.assets import case_assets
 
     async def assets_for_case(_db: Any, _case: Any, _issues: Any) -> dict[str, Any]:
         return _answer()
@@ -108,7 +109,7 @@ async def test_the_close_pass_keeps_open_a_case_whose_signal_contradicts_the_inv
     async def software_known(_db: Any, _case: Any, asset_ids: Any) -> set[str]:
         return set(asset_ids)
 
-    async def none_beside(*_a: Any, **_kw: Any) -> list[close.Verdict]:
+    async def none_beside(*_a: Any, **_kw: Any) -> list[close_reasons.Verdict]:
         return []  # #6724: the findings on other devices, read on PostgreSQL in its own test
 
     monkeypatch.setattr(close, "_open_beside", none_beside)
@@ -120,7 +121,7 @@ async def test_the_close_pass_keeps_open_a_case_whose_signal_contradicts_the_inv
     assert not close.settles(verdicts)
 
     without = await close.decide_case(None, case, [_signal(evidence={})], now=NOW, stale_days=STALE_DAYS)  # type: ignore[arg-type]
-    assert [v.verdict for v in without] == [close.NOT_AFFECTED]
+    assert [v.verdict for v in without] == [close_reasons.NOT_AFFECTED]
 
 
 async def test_set_apart_with_signals_reads_the_case_signals(monkeypatch: pytest.MonkeyPatch) -> None:

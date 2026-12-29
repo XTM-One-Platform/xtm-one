@@ -3,7 +3,7 @@
 A CTEM case's validation simulation ends with 2 injects TIMEOUT on one injector, both
 fleets on: the case's re-run gate ``ctem:validation:<case>`` and the desk's
 ``openaev:detection-desk:execution-failure:<injector>`` item are linked where they
-are written (``services/ctem_execution_failure_link.py``). These drive the link
+are written (``services/ctem/validation/execution_failure_link.py``). These drive the link
 on fake rows through a fake session: exactly one card is open at first, ``fixed``
 gives the re-run back, ``accept`` gives a narrowed one, and each item names the other.
 """
@@ -18,7 +18,8 @@ from typing import Any
 import pytest
 
 from app.agents import builtin_agents, openaev_detection_desk
-from app.services import ctem_execution_failure_link as link
+from app.services.ctem.decisions import execution_failure_cases
+from app.services.ctem.validation import execution_failure_link as link
 
 # A fixed id: a random one at import names the parametrized cases differently on each xdist worker.
 CASE = "5d8f3c2a-1b4e-4a6f-9c7d-2e1f0a9b8c7d"
@@ -198,11 +199,11 @@ async def test_a_fault_with_no_waiting_gate_links_the_case_and_says_the_next_val
     # #5558: the report and the payload list every case the fault hits.
     assert linked.report == {
         "case_id": CASE,
-        link.CASE_IDS_KEY: [CASE],
+        execution_failure_cases.CASE_IDS_KEY: [CASE],
         link.GATE_ID_KEY: None,
         link.NEXT_VALIDATION_KEY: True,
     }
-    assert linked.payload[link.CASE_IDS_KEY] == [CASE]
+    assert linked.payload[execution_failure_cases.CASE_IDS_KEY] == [CASE]
     assert done_gate.status == "done" and done_gate.blocked_on is None
 
 
@@ -223,8 +224,8 @@ async def test_the_next_gate_of_a_case_with_an_open_fault_is_parked_behind_it() 
 
 
 async def test_the_case_lists_its_open_fault_among_its_pending_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_gate_order as order
     from app.services import work_item as work_item_service
+    from app.services.ctem.decisions import gate_order as order
 
     async def _list(**kwargs: Any) -> list[dict[str, Any]]:
         if kwargs.get("correlation_key_prefix") != openaev_detection_desk.EXECUTION_FAILURE_PREFIX:
@@ -934,8 +935,8 @@ async def test_two_cases_one_injector_file_two_linked_items_released_apart() -> 
 
 
 async def test_each_case_lists_its_own_fault_among_its_pending_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_gate_order as order
     from app.services import work_item as work_item_service
+    from app.services.ctem.decisions import gate_order as order
 
     async def _list(**kwargs: Any) -> list[dict[str, Any]]:
         if kwargs.get("correlation_key_prefix") != openaev_detection_desk.EXECUTION_FAILURE_PREFIX:

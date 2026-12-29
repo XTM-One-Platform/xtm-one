@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_assets
+from app.services.ctem.assets import case_versions as versions
 
 
 def _answer(*names: str) -> dict[str, Any]:

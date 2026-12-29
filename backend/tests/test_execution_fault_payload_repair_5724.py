@@ -21,8 +21,8 @@ from typing import Any
 import pytest
 
 from app.agents import openaev_detection_desk as desk
-from app.services import ctem_execution_failure_link as link
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import execution_failure_link as link
 
 INJECTOR = "injector-implant"
 # A fixed id: a random one in a parametrize id makes pytest-xdist workers collect different tests.

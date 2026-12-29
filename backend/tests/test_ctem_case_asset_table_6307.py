@@ -18,7 +18,7 @@ from typing import Any, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_asset_table as table
+from app.services.ctem.cases import case_asset_table as table
 from tests.test_source_findings_5213 import AT, ORG, _Result, _row, _sql
 
 LAPTOPS = ["lapt-fili-0028", "lapt-fili-0045", "lapt-fili-0069", "lapt-fili-0101", "lapt-fili-0062", "lapt-fili-7618"]

@@ -25,9 +25,9 @@ from app.models.ctem_case import CtemCase
 from app.models.orchestration import OrchestrationExecution
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_stall as stall
 from app.services.assignment_dispatch import ORDERING_KEY_CONTEXT
+from app.services.ctem.cases import case_stall as stall
+from app.services.ctem.scoping import pending_events
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -87,7 +87,7 @@ async def _reminder_run(session: AsyncSession, agent_id: uuid.UUID, case_id: uui
 
 async def _raised(session: AsyncSession) -> int:
     """How many cases the sweep raises now; its writes are rolled back so the next read starts clean."""
-    count = await stall.sweep_stalled(session, events=loop.PendingEvents(), now=NOW)
+    count = await stall.sweep_stalled(session, events=pending_events.PendingEvents(), now=NOW)
     await session.rollback()
     return count
 

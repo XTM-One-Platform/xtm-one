@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_store as store
-from app.services import ctem_gate_order as order
 from app.services import work_item as wi
+from app.services.ctem.decisions import gate_order as order
+from app.services.ctem.scoping import case_history
 
 _CASE = uuid.UUID("5e0c9a12-3b4d-4e5f-8a6b-7c8d9e0f1a2b")
 _CLOSE = f"ctem:close-without-retest:{_CASE}"
@@ -52,7 +52,7 @@ def history(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     async def _events_of(_db: Any, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
         return {cid: list(events) for cid in case_ids}
 
-    monkeypatch.setattr(store, "events_of", _events_of)
+    monkeypatch.setattr(case_history, "events_of", _events_of)
     return events
 
 

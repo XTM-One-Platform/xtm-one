@@ -7,10 +7,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_versions as case_versions
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_version_verdict as versions
+from app.services.ctem.assets import case_flaw, case_versions
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.assets import version_verdict as versions
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization import profile as oc
 
 
@@ -100,7 +100,7 @@ def test_the_gate_answers_the_shared_list(
 def test_the_case_answers_the_shared_list(
     product: str, version: str, fixes: tuple[str, ...], ranges: tuple[tuple[str, str], ...], expected: str
 ) -> None:
-    status, _reason, _fix = case_versions.status_on_own_line(product, version, fixes, case_versions.CaseFlaw(ranges))
+    status, _reason, _fix = case_versions.status_on_own_line(product, version, fixes, case_flaw.CaseFlaw(ranges))
     assert status == expected
 
 

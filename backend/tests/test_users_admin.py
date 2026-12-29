@@ -148,7 +148,7 @@ async def test_create_user_assigns_ctem_assistant_in_xtm_one_mode(monkeypatch, a
     assert resp.email == "alice@example.com"
     # The new account is offered to each seeded group joined at creation ("All users"
     # and "CTEM Viewers", #5243) once, after the flush: one lookup per seed key.
-    from app.services.ctem_groups import JOINED_AT_CREATION_KEYS
+    from app.services.ctem.core.groups import JOINED_AT_CREATION_KEYS
 
     assert captured["post_flush_count"] == len(JOINED_AT_CREATION_KEYS), (
         f"each group joined at creation must be looked up once after the flush; got {captured['post_flush_count']}"

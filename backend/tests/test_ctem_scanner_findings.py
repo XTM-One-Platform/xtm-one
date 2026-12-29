@@ -23,16 +23,15 @@ from app.core.config import settings
 from app.integrations.providers.qualys import findings as qualys_findings
 from app.integrations.providers.rapid7 import findings as rapid7_findings
 from app.integrations.providers.tenable import findings as tenable_findings
-from app.services import (
-    ctem_case_loop,
-    ctem_code_findings,
-    ctem_scanner_findings,
-    ctem_scope_gate_store,
-    ctem_signals,
-    ctem_source_reopen,
-)
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
+from app.services.ctem.cases import source_reopen as ctem_source_reopen
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.signals import source_paths
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.ctem.sources import scanner_findings, schedule
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 
 ORG = uuid.uuid4()
 ASSET = "5b4f2a10-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
@@ -114,13 +113,13 @@ def test_a_finding_is_a_path_1_signal_on_the_cve_with_the_asset_identity() -> No
 
 
 def test_the_tenable_sync_source_is_on_path_1_on_by_default_and_bound_when_connected() -> None:
-    (source,) = [s for s in sources.PATH_SOURCES["new_vulnerability"] if s.provider == "tenable"]
+    (source,) = [s for s in source_paths.PATH_SOURCES["new_vulnerability"] if s.provider == "tenable"]
     assert (source.kind, source.default_on) == ("sync", True)
     assert ("tenable", "sync") in sources.sync_pairs({"tenable": {"i-1"}})
     assert ctem_signals.provider_name("tenable") == "Tenable"
     assert set(ctem_scanner_findings.READERS) == {
         s.provider
-        for s in sources.PATH_SOURCES["new_vulnerability"]
+        for s in source_paths.PATH_SOURCES["new_vulnerability"]
         # A provider declaring its own scheduled read is read there, not from the inventory sync (#6849).
         if s.kind == "sync" and s.provider not in sources.SCHEDULED_READERS
     } - {"cloudflare", "prisma_cloud"}  # Defender: its own reader since #5219; Cloudflare: the crypto read
@@ -129,7 +128,7 @@ def test_the_tenable_sync_source_is_on_path_1_on_by_default_and_bound_when_conne
 
 @pytest.mark.parametrize(("provider", "name"), [("qualys", "Qualys"), ("rapid7", "Rapid7 InsightVM")])
 def test_qualys_and_rapid7_sync_sources_are_on_path_1_on_by_default(provider: str, name: str) -> None:
-    (source,) = [s for s in sources.PATH_SOURCES["new_vulnerability"] if s.provider == provider]
+    (source,) = [s for s in source_paths.PATH_SOURCES["new_vulnerability"] if s.provider == provider]
     assert (source.kind, source.default_on) == ("sync", True)
     assert (provider, "sync") in sources.sync_pairs({provider: {"i-1"}})
     assert ctem_signals.provider_name(provider) == name
@@ -600,8 +599,8 @@ def _wire(monkeypatch: pytest.MonkeyPatch, recorded: list[Any], closed: list[str
         recorded.append(kw)
         return SimpleNamespace(id=uuid.uuid4()), True
 
-    async def _gate(_db: Any, _signal: Any, *, created: bool) -> ctem_case_loop.PendingEvents:
-        return ctem_case_loop.PendingEvents()
+    async def _gate(_db: Any, _signal: Any, *, created: bool) -> pending_events.PendingEvents:
+        return pending_events.PendingEvents()
 
     async def _stored(_db: Any, _org: Any, _assets: set[str], provider: str) -> set[str]:
         assert provider == "tenable"
@@ -614,12 +613,12 @@ def _wire(monkeypatch: pytest.MonkeyPatch, recorded: list[Any], closed: list[str
     async def _excluded(_db: Any, _org: Any) -> dict[str, Any]:
         return excluded
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
-    monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
+    monkeypatch.setattr(member_close, "close_signal_members", _close)
     monkeypatch.setattr(ctem_source_reopen, "reopen_listed", AsyncMock(return_value=0))
-    monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
+    monkeypatch.setattr(code_finding_events, "publish_after_commit", lambda _db, _p: None)
     monkeypatch.setattr(sources, "excluded_sources", _excluded)
 
 

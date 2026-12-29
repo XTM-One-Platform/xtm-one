@@ -17,11 +17,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticket_contract as contract
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticket_contract as contract
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 from app.services.organization import profile as oc
 from tests.test_ctem_ticket_ownership_6448 import (  # noqa: F401
     APPROVED,
@@ -232,7 +232,7 @@ async def test_the_comment_names_no_csv_the_ticket_does_not_have() -> None:
 async def test_the_comment_of_a_long_plan_fits_the_ticketing_system(
     provider: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     async def _scope(*_a: Any, **_k: Any) -> dict[str, Any]:
         return {"names": [f"host-{n:04}.example.internal" for n in range(3000)], "more": 7}

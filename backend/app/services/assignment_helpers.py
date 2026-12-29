@@ -154,7 +154,7 @@ def run_ctem_vertical(run: object) -> str | None:
     value = context.get("ctem_vertical")
     if not isinstance(value, str) or not value.strip():
         return None
-    from app.services.ctem_verticals import normalize_vertical
+    from app.services.ctem.core.verticals import normalize_vertical
 
     return normalize_vertical(value)
 

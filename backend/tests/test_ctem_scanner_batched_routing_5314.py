@@ -14,15 +14,12 @@ import pytest
 
 from app.core.config import settings
 from app.integrations.providers.gitlab.code_findings import GITLAB
-from app.services import (
-    ctem_case_loop,
-    ctem_code_findings,
-    ctem_scanner_findings,
-    ctem_scope_gate_store,
-    ctem_signals,
-    exposure_findings,
-)
-from app.services import ctem_signal_sources as sources
+from app.services import exposure_findings
+from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.sources import code_findings as ctem_code_findings
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 from app.services.ctem.sources import schedule
 
 ORG = uuid.uuid4()
@@ -73,9 +70,9 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             raise MemoryError("worker taken back")
         return SimpleNamespace(id=uuid.uuid4()), True
 
-    async def _gate(_db: Any, _signal: Any, *, created: bool) -> ctem_case_loop.PendingEvents:
+    async def _gate(_db: Any, _signal: Any, *, created: bool) -> pending_events.PendingEvents:
         # One case event per finding: what the batch holds until its commit.
-        found = ctem_case_loop.PendingEvents()
+        found = pending_events.PendingEvents()
         found.add("ctem_case_updated", {}, str(uuid.uuid4()))
         return found
 
@@ -94,14 +91,14 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         seen["used"].append(len(keys))
         return len(keys)
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
-    monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
+    monkeypatch.setattr(member_close, "close_signal_members", _close)
     monkeypatch.setattr(exposure_findings, "record", _layer)
     monkeypatch.setattr(exposure_findings, "mark_used", _used)
     monkeypatch.setattr(
-        ctem_code_findings, "_publish_after_commit", lambda _db, p: seen["published"].append(len(p.items))
+        code_finding_events, "publish_after_commit", lambda _db, p: seen["published"].append(len(p.items))
     )
     return seen
 

@@ -25,9 +25,10 @@ from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
 from app.models import decision_hooks
 from app.models.user import User
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-from app.services import ctem_execution_failure_link as link
 from app.services import work_item as wi_service
 from app.services.company_managed_writes import person_writer
+from app.services.ctem.decisions import execution_failure_cases
+from app.services.ctem.validation import execution_failure_link as link
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner, owner_of
 
@@ -64,9 +65,9 @@ def test_a_fault_naming_its_asset_is_keyed_by_injector_and_asset() -> None:
 
 def test_every_case_and_the_asset_are_read_from_the_item() -> None:
     payload = {"case_id": CASES[0], "ctem_case_id": CASES[0], "case_ids": [CASES[0], CASES[1], "nope"]}
-    assert link.failure_cases(ASSET_KEY, payload) == [CASES[0], CASES[1]]
+    assert execution_failure_cases.failure_cases(ASSET_KEY, payload) == [CASES[0], CASES[1]]
     assert link.failure_case(ASSET_KEY, payload) == CASES[0]
-    assert link.failure_cases("ctem:validation:x", payload) == []
+    assert execution_failure_cases.failure_cases("ctem:validation:x", payload) == []
     assert link.asset_of(ASSET_KEY) == ASSET
     assert link.asset_of(f"{FORMER}:{CASES[0]}", {"asset_id": "other"}) == "other"
     assert link.asset_of(f"{FORMER}:{CASES[0]}") is None
@@ -181,7 +182,7 @@ async def test_one_injector_on_one_asset_across_four_cases_is_one_card_and_fixed
         fault = faults[0]
         assert fault.needs_human is True
         fault_payload = fault.payload or {}
-        assert fault_payload[link.CASE_IDS_KEY] == list(CASES)
+        assert fault_payload[execution_failure_cases.CASE_IDS_KEY] == list(CASES)
         assert fault_payload[link.ASSET_ID_KEY] == ASSET
         assert sorted(fault_payload[link.GATE_IDS_KEY]) == sorted(str(g) for g in gates)
         for case in CASES[1:]:

@@ -24,11 +24,11 @@ from app.integrations.providers.jira import ticketing as jira_tk
 from app.integrations.providers.jira._common import markdown_to_adf
 from app.integrations.providers.servicenow import ticketing as sn_tk
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
-from app.services.ctem_ticket_behaviors import DEFAULT_ID
-from app.services.ctem_ticket_contract import RemoteTicket, TicketDraft, TicketingError, is_refusal
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
+from app.services.ctem.ticketing.ticket_behaviors import DEFAULT_ID
+from app.services.ctem.ticketing.ticket_contract import RemoteTicket, TicketDraft, TicketingError, is_refusal
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticket_ownership_6448 import NOW, Session, _case, _no_reads  # noqa: F401
 

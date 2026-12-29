@@ -3,7 +3,7 @@
 /**
  * What an evidence health signal says (CTEM-28-UI): the blind spots and the
  * evidence decay the evidence health pass records on trigger paths 9 and 12
- * (backend services/ctem_evidence_health.py, dev-docs/ctem-evidence-health.md).
+ * (backend services/ctem/sources/evidence_health.py, dev-docs/ctem-evidence-health.md).
  *
  * A gap never reads as safe: the state is named in words, "No evidence since"
  * gives the date of the newest evidence or says it was never measured (never

@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases as rules
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases as rules
 
 KEY = "upgrade:vendor/product@latest"
 A, B = "CVE-2026-1001", "CVE-2026-1002"

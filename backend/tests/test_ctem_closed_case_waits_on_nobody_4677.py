@@ -16,10 +16,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_cases_store as store
-from app.services import ctem_gate_answer as answer
-from app.services.ctem_cases_view import ViewerView, case_position
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import close_cancel, gate_answers
+from app.services.ctem.reporting.cases_view import ViewerView, case_position
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
@@ -89,7 +88,7 @@ def test_unpaired_gates_names_each_gate_left_waiting() -> None:
         _gate(case, "ctem.validation.non_readonly", "answered", NOW - timedelta(days=1)),
         _gate(case, "ctem.mobilize", "passed_automatically", NOW - timedelta(days=1)),
     ]
-    assert [e.from_value for e in answer.unpaired_gates(events)] == [GATE]
+    assert [e.from_value for e in gate_answers.unpaired_gates(events)] == [GATE]
 
 
 class _Result:
@@ -126,11 +125,11 @@ class _Db:
 async def test_the_close_answers_every_gate_still_waiting() -> None:
     case, events = _waited_then_closed("resolved")
     db: Any = _Db(events)
-    assert await answer.pair_waits_on_close(db, case, now=NOW) == 1
+    assert await gate_answers.pair_waits_on_close(db, case, now=NOW) == 1
     written = db.added[0]
     # Nobody answered (#4777): the close ends the wait as withdrawn, never answered.
-    assert (written.kind, written.from_value, written.to_value) == ("gate", GATE, answer.WITHDRAWN)
-    assert written.evidence == answer.CLOSED_WITH_CASE
+    assert (written.kind, written.from_value, written.to_value) == ("gate", GATE, gate_answers.WITHDRAWN)
+    assert written.evidence == gate_answers.CLOSED_WITH_CASE
     # The history tells the story the read model serves, open state or not.
     served = [
         {"at": e.at.isoformat(), "actor": e.actor, "kind": e.kind, "from": e.from_value, "to": e.to_value}
@@ -139,12 +138,12 @@ async def test_the_close_answers_every_gate_still_waiting() -> None:
     wait = audit.open_wait(served)
     assert wait is None or wait.get("gate") is None
     # Idempotent: a second close writes nothing.
-    assert await answer.pair_waits_on_close(db, case, now=NOW) == 0
+    assert await gate_answers.pair_waits_on_close(db, case, now=NOW) == 0
 
 
 @pytest.mark.asyncio
 async def test_cancel_on_close_pairs_the_waits(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_delete
+    from app.services.ctem.cases import case_delete as ctem_case_delete
 
     async def _cancel(*_a: Any, **_k: Any) -> tuple[list[Any], list[Any]]:
         return [], []
@@ -152,15 +151,15 @@ async def test_cancel_on_close_pairs_the_waits(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(ctem_case_delete, "cancel_case_work", _cancel)
     case, events = _waited_then_closed("resolved")
     db: Any = _Db(events)
-    await store.cancel_on_close(db, case, state="resolved", actor=PERSON, actor_kind="user", now=NOW)
-    assert [(e.from_value, e.evidence) for e in db.added] == [(GATE, answer.CLOSED_WITH_CASE)]
+    await close_cancel.cancel_on_close(db, case, state="resolved", actor=PERSON, actor_kind="user", now=NOW)
+    assert [(e.from_value, e.evidence) for e in db.added] == [(GATE, gate_answers.CLOSED_WITH_CASE)]
 
 
 @pytest.mark.asyncio
 async def test_a_retired_asset_close_pairs_the_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     # Review of #4690: the retired-asset sweep and the drift close go through _cancel_decisions.
-    from app.services import ctem_case_asset_retire as retire
-    from app.services import ctem_case_delete
+    from app.services.ctem.cases import case_asset_retire as retire
+    from app.services.ctem.cases import case_delete as ctem_case_delete
 
     async def _cancel(*_a: Any, **_k: Any) -> tuple[list[Any], list[Any]]:
         return [], []
@@ -169,11 +168,11 @@ async def test_a_retired_asset_close_pairs_the_waits(monkeypatch: pytest.MonkeyP
         return 0
 
     monkeypatch.setattr(ctem_case_delete, "cancel_case_work", _cancel)
-    monkeypatch.setattr(store, "answer_open_evidence_requests", _requests)
+    monkeypatch.setattr(close_cancel, "answer_open_evidence_requests", _requests)
     case, events = _waited_then_closed("resolved")
     db: Any = _Db(events)
     await retire._cancel_decisions(db, case, evidence=retire.REMOVED, subject="host-1", now=NOW)
-    assert [(e.from_value, e.evidence) for e in db.added] == [(GATE, answer.CLOSED_WITH_CASE)]
+    assert [(e.from_value, e.evidence) for e in db.added] == [(GATE, gate_answers.CLOSED_WITH_CASE)]
 
 
 @pytest.mark.asyncio
@@ -181,11 +180,4 @@ async def test_a_demo_case_is_left_as_it_is() -> None:
     case, events = _waited_then_closed("resolved")
     case.demo = True
     db: Any = _Db(events)
-    assert await answer.pair_waits_on_close(db, case, now=NOW) == 0
-
-
-def test_the_repair_runs_again_for_closed_cases() -> None:
-    # #4677 bumped it, #4879 and #5445 bumped it again: a boot whose marker predates
-    # #4677 still runs the repair that ends the waits of closed cases.
-    assert int(answer.UPGRADE_REPAIR_VERSION) >= 4677
-    assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")
+    assert await gate_answers.pair_waits_on_close(db, case, now=NOW) == 0

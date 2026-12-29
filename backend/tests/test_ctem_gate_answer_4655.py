@@ -16,9 +16,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_gate_answer as answer
-from app.services import ctem_gate_order
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import gate_answers, open_gates
+from app.services.ctem.decisions import gate_answer as answer
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
@@ -94,7 +94,7 @@ def no_open_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
 
 
 def _item(gate_prefix: str, case: CtemCase) -> Any:
@@ -137,14 +137,16 @@ async def test_run_check_moves_the_case_to_validating_and_clears_waiting_on(no_o
 @pytest.mark.asyncio
 async def test_a_newer_decision_parks_the_case_on_that_gate_again(no_open_keys: None) -> None:
     # Acceptance 3: after the answer, the loop files ctem.mobilize: waiting_decision on that gate.
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import threat_package
 
     case = _case()
     events = [_gate(case, "ctem.validation.non_readonly", "waited", NOW - timedelta(hours=1), PERSON)]
     db = FakeSession(case, events)
     await answer.apply_answer(db, _item("ctem:validation:", case), option="run_check", by=PERSON, now=NOW)
     assert case.state == "validating"
-    loop.record_gate(db, case, key="ctem.mobilize", outcome="waited", by=PERSON, now=NOW + timedelta(minutes=5))
+    threat_package.record_gate(
+        db, case, key="ctem.mobilize", outcome="waited", by=PERSON, now=NOW + timedelta(minutes=5)
+    )
     assert case.state == "waiting_decision"
     assert audit.open_wait(_served(db.events))["gate"] == "ctem.mobilize"  # type: ignore[index]
 
@@ -160,7 +162,7 @@ async def test_the_case_keeps_waiting_while_another_decision_or_evidence_is_open
     async def _other(_db: Any, case_id: str) -> set[str]:
         return {f"ctem:validation:{case_id}", f"ctem:accept-risk:{case_id}"}
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _other)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _other)
     await answer.apply_answer(
         FakeSession(case, events), _item("ctem:validation:", case), option="run_check", by=PERSON, now=NOW
     )
@@ -169,7 +171,7 @@ async def test_the_case_keeps_waiting_while_another_decision_or_evidence_is_open
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
     case2 = _case()
     evidence = CtemCaseEvent(
         case_id=case2.id,
@@ -218,10 +220,10 @@ async def test_an_already_paired_wait_is_not_answered_twice(no_open_keys: None) 
 
 def test_keys_and_options() -> None:
     cid = str(uuid.uuid4())
-    assert answer.gate_key(f"ctem:validation:{cid}") == ("ctem.validation.non_readonly", cid)
-    assert answer.gate_key(f"ctem:f1:launch:{cid}") == ("ctem.validation.non_readonly", cid)
-    assert answer.gate_key(f"ctem:f2:mobilize:{cid}") == ("ctem.mobilize", cid)
-    assert answer.gate_key("dev:xtm-one-4655") is None
-    assert answer.starts_work("run_check") and answer.starts_work("approve")
+    assert gate_answers.gate_key(f"ctem:validation:{cid}") == ("ctem.validation.non_readonly", cid)
+    assert gate_answers.gate_key(f"ctem:f1:launch:{cid}") == ("ctem.validation.non_readonly", cid)
+    assert gate_answers.gate_key(f"ctem:f2:mobilize:{cid}") == ("ctem.mobilize", cid)
+    assert gate_answers.gate_key("dev:xtm-one-4655") is None
+    assert gate_answers.starts_work("run_check") and gate_answers.starts_work("approve")
     for nothing in ("", None, "decline", "do_not_run", "reject", "park", "later", "reject_and_close"):
-        assert not answer.starts_work(nothing)
+        assert not gate_answers.starts_work(nothing)

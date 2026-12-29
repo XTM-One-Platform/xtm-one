@@ -19,8 +19,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_gate_order, work_item_pir_desk_cards
 from app.services import work_item_ctem_case as ctem_case
+from app.services import work_item_pir_desk_cards
+from app.services.ctem.decisions import gate_order as ctem_gate_order
 
 DRAFT = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
 DRAFT_KEY = f"opencti:pir-desk:approval:draft:{DRAFT}"

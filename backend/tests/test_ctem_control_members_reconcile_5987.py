@@ -22,11 +22,10 @@ from typing import Any, cast
 import pytest
 
 from app.integrations.providers.defender import control_members
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_side_findings as side
-from app.services import ctem_control_source_members as source
-from app.services import ctem_device_case_fold_repair as repair
+from app.services.ctem.assets import case_assets
+from app.services.ctem.cases import control_members as ctem_control_members
+from app.services.ctem.cases import side_finding_record, source_control_reads
+from app.services.ctem.scoping import case_fix
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 NOW = datetime(2026, 12, 16, 20, 0, tzinfo=UTC)
@@ -36,11 +35,11 @@ IDS = {f"mac-{n}.corp": f"{n:040x}" for n in range(8)}
 
 @pytest.fixture(autouse=True)
 def _no_cache() -> Iterator[None]:
-    source._CACHE.clear()
-    source._PENDING.clear()
+    source_control_reads._CACHE.clear()
+    source_control_reads._PENDING.clear()
     yield
-    source._CACHE.clear()
-    source._PENDING.clear()
+    source_control_reads._CACHE.clear()
+    source_control_reads._PENDING.clear()
 
 
 def _case() -> Any:
@@ -107,9 +106,9 @@ def _members(names: list[str], *, closed: tuple[str, ...] = ()) -> tuple[list[An
     return signals, issues
 
 
-def _read(devices: list[str], **kw: Any) -> source.SourceRead:
+def _read(devices: list[str], **kw: Any) -> source_control_reads.SourceRead:
     details = {d.lower(): {"device_id": IDS.get(d, ""), "last_seen": "2026-12-10T08:00:00+00:00"} for d in devices}
-    return source.SourceRead(devices=devices, details=details, tried_at="2026-12-16T19:59:00+00:00", **kw)
+    return source_control_reads.SourceRead(devices=devices, details=details, tried_at="2026-12-16T19:59:00+00:00", **kw)
 
 
 # --- Reconcile on each read --------------------------------------------------------
@@ -120,15 +119,15 @@ async def test_members_the_read_shows_healthy_close_with_the_read_as_evidence() 
     signals, issues = _members(names)
     db = _Session(signals, issues)
     answer = _read([*names[:3], "mac-5.corp", "mac-6.corp"])
-    changed = await loop._reconcile_control_members(db, _case(), HEALTH_KEY, answer, now=NOW)  # type: ignore[arg-type]
+    changed = await ctem_control_members._reconcile_control_members(db, _case(), HEALTH_KEY, answer, now=NOW)  # type: ignore[arg-type]
     assert changed == 2
     assert [m.open for m in issues] == [True, True, True, False, False]
     closed = [e for e in db.added if e.kind == "issue_closed"]
     assert len(closed) == 2
     for event in closed:
         # #6852: a health state no longer listed is not sensor activity, so it is not called recovered.
-        assert event.reason.startswith(loop.SENSOR_MEMBER_LEFT)
-        assert source.SOURCE_LABEL in event.reason and "2026-12-16T19:59:00" in event.reason
+        assert event.reason.startswith(ctem_control_members.SENSOR_MEMBER_LEFT)
+        assert source_control_reads.SOURCE_LABEL in event.reason and "2026-12-16T19:59:00" in event.reason
         assert "sensor-health-nosensordata" in event.reason
 
 
@@ -137,8 +136,8 @@ async def test_a_closed_member_the_read_lists_again_reopens() -> None:
     signals, issues = _members(names, closed=("mac-1.corp",))
     db = _Session(signals, issues)
     issue = f"{SIGNAL_SOURCE}:{signals[1].id}"
-    db.answers.append([(issue, f"{loop.CONTROL_MEMBER_RECOVERED}: an earlier read")])
-    changed = await loop._reconcile_control_members(db, _case(), HEALTH_KEY, _read(names), now=NOW)  # type: ignore[arg-type]
+    db.answers.append([(issue, f"{ctem_control_members.CONTROL_MEMBER_RECOVERED}: an earlier read")])
+    changed = await ctem_control_members._reconcile_control_members(db, _case(), HEALTH_KEY, _read(names), now=NOW)  # type: ignore[arg-type]
     assert changed == 1 and all(m.open for m in issues)
     assert [e.kind for e in db.added] == ["issue_reopened"]
 
@@ -150,12 +149,12 @@ async def test_a_member_another_pass_closed_stays_closed_when_the_read_lists_it(
     db = _Session(signals, issues)
     db.answers.append(
         [
-            (f"{SIGNAL_SOURCE}:{signals[1].id}", f"{loop.CONTROL_MEMBER_RECOVERED}: an earlier read"),
+            (f"{SIGNAL_SOURCE}:{signals[1].id}", f"{ctem_control_members.CONTROL_MEMBER_RECOVERED}: an earlier read"),
             (f"{SIGNAL_SOURCE}:{signals[1].id}", "Asset retired: mac-1.corp (tag decommissioned)"),
             (f"{SIGNAL_SOURCE}:{signals[2].id}", "Asset retired: mac-2.corp (tag archived)"),
         ]
     )
-    changed = await loop._reconcile_control_members(db, _case(), HEALTH_KEY, _read(names), now=NOW)  # type: ignore[arg-type]
+    changed = await ctem_control_members._reconcile_control_members(db, _case(), HEALTH_KEY, _read(names), now=NOW)  # type: ignore[arg-type]
     assert changed == 0
     assert [m.open for m in issues] == [True, False, False]
     assert db.added == []
@@ -167,27 +166,27 @@ async def test_a_listed_member_carries_the_device_id_last_seen_and_days_silent()
     answer = _read(["mac-0.corp"])
     # #6852: the silence counts from the last activity, never from lastSeen.
     answer.details["mac-0.corp"]["sensor_last_event"] = "2026-12-10T07:00:00Z"
-    await loop._reconcile_control_members(db, _case(), HEALTH_KEY, answer, now=NOW)  # type: ignore[arg-type]
+    await ctem_control_members._reconcile_control_members(db, _case(), HEALTH_KEY, answer, now=NOW)  # type: ignore[arg-type]
     evidence = signals[0].evidence
     assert evidence["device_id"] == IDS["mac-0.corp"]
     assert evidence["last_seen"] == "2026-12-10T08:00:00+00:00"
     assert evidence["days_silent"] == 6
-    assert evidence["stale_policy"] == source.STALE_POLICY_LINE
+    assert evidence["stale_policy"] == source_control_reads.STALE_POLICY_LINE
 
 
 async def test_a_read_that_lists_nobody_closes_nobody() -> None:
     # The control passing is the validation's call, never a members' reconcile.
     signals, issues = _members(["mac-0.corp", "mac-1.corp"])
     db = _Session(signals, issues)
-    changed = await loop._reconcile_control_members(db, _case(), HEALTH_KEY, _read([]), now=NOW)  # type: ignore[arg-type]
+    changed = await ctem_control_members._reconcile_control_members(db, _case(), HEALTH_KEY, _read([]), now=NOW)  # type: ignore[arg-type]
     assert changed == 0 and all(m.open for m in issues)
 
 
 async def test_a_read_cut_at_the_page_cap_closes_nobody(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(source, "MAX_DEVICES", 2)
+    monkeypatch.setattr(source_control_reads, "MAX_DEVICES", 2)
     signals, issues = _members(["mac-0.corp", "mac-1.corp", "mac-2.corp"])
     db = _Session(signals, issues)
-    changed = await loop._reconcile_control_members(
+    changed = await ctem_control_members._reconcile_control_members(
         cast("Any", db), _case(), HEALTH_KEY, _read(["mac-0.corp", "mac-1.corp"]), now=NOW
     )
     assert changed == 0 and all(m.open for m in issues)
@@ -206,7 +205,7 @@ async def test_the_case_ends_with_exactly_the_failing_devices(monkeypatch: pytes
     db = _Session([], [])
     db.answers = [[(s.evidence, s.subject_ref) for s in signals], [], signals, issues]
 
-    async def read(_db: Any, key: str, **_k: Any) -> source.SourceRead:
+    async def read(_db: Any, key: str, **_k: Any) -> source_control_reads.SourceRead:
         assert key == HEALTH_KEY
         return answer
 
@@ -221,13 +220,13 @@ async def test_the_case_ends_with_exactly_the_failing_devices(monkeypatch: pytes
     async def nothing(*_a: Any, **_k: Any) -> None:
         return None
 
-    monkeypatch.setattr(source, "read_source", read)
-    monkeypatch.setattr(side, "record", record)
-    monkeypatch.setattr(loop, "_join_loose_control_signals", join)
-    monkeypatch.setattr(loop, "_note_source_read", nothing)
-    monkeypatch.setattr(loop, "_retitle_control_case", nothing)
-    fix = loop.CaseFix(key=HEALTH_KEY, kind="restore_control", title=case.title)
-    moved = await loop._record_control_members(db, case, fix, now=NOW)  # type: ignore[arg-type]
+    monkeypatch.setattr(source_control_reads, "read_source", read)
+    monkeypatch.setattr(side_finding_record, "record", record)
+    monkeypatch.setattr(ctem_control_members, "join_loose_control_signals", join)
+    monkeypatch.setattr(ctem_control_members, "_note_source_read", nothing)
+    monkeypatch.setattr(ctem_control_members, "_retitle_control_case", nothing)
+    fix = case_fix.CaseFix(key=HEALTH_KEY, kind="restore_control", title=case.title)
+    moved = await ctem_control_members.record_control_members(db, case, fix, now=NOW)  # type: ignore[arg-type]
     open_members = {s.subject_ref for s, m in zip(signals, issues, strict=True) if m.open}
     assert open_members | {f.subject for f in recorded} == set(answer.devices)
     assert sorted(f.subject for f in recorded) == ["mac-5.corp", "mac-6.corp"]
@@ -277,7 +276,7 @@ async def test_a_device_with_recent_activity_is_not_a_member() -> None:
     answer = await control_members.read_defender("t", "health", "nosensordata", client=http)
     # #6852: the read answers every device with its activity; the organization's threshold leaves one out.
     assert answer.read and answer.devices == ["mac-0.corp", "mac-1.corp"]
-    applied = source.within_threshold(answer, HEALTH_KEY, 14, now=NOW)
+    applied = source_control_reads.within_threshold(answer, HEALTH_KEY, 14, now=NOW)
     assert applied.devices == ["mac-1.corp"] and applied.left_out == ["mac-0.corp"]
     assert answer.details["mac-0.corp"]["sensor_last_event"] == "2026-12-16T19:45:00Z"
     assert answer.details["mac-1.corp"]["device_id"] == IDS["mac-1.corp"]
@@ -350,36 +349,3 @@ async def test_two_same_name_assets_resolve_by_the_device_id(monkeypatch: pytest
 
 
 # --- The boot repair ---------------------------------------------------------------
-
-
-def test_the_repair_version_runs_again_for_5987() -> None:
-    assert repair.UPGRADE_REPAIR_VERSION == "5987"
-    assert "controls_reconciled" in repair.COUNTS
-
-
-async def test_the_boot_repair_re_decides_open_folded_control_cases(monkeypatch: pytest.MonkeyPatch) -> None:
-    control, other = (
-        _case(),
-        SimpleNamespace(**{**vars(_case()), "keys": ["patch:CVE-2026-1"], "remediation_kind": "patch"}),
-    )
-    quiet = _case()
-    superseded: list[tuple[Any, str]] = []
-
-    async def open_cases(_db: Any, _vertical: str) -> list[Any]:
-        return [control, other, quiet]
-
-    async def record(_db: Any, case: Any, fix: Any, **_k: Any) -> int:
-        assert fix.key == HEALTH_KEY
-        return 4 if case is control else 0
-
-    async def supersede(_db: Any, case: Any, folded: int, _p: Any, _now: Any, _counts: Any, note: str = "") -> int:
-        superseded.append((case, note))
-        return 1
-
-    monkeypatch.setattr(repair, "_open_cases", open_cases)
-    monkeypatch.setattr(loop, "_record_control_members", record)
-    monkeypatch.setattr(loop, "supersede_after_fold", supersede)
-    changed = await repair.reconcile_control_cases(None, "cyber", None, NOW, {})  # type: ignore[arg-type]
-    assert changed == 1
-    assert [c for c, _n in superseded] == [control]
-    assert "4 member(s)" in superseded[0][1]

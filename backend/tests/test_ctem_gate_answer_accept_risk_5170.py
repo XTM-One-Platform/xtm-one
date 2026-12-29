@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_gate_answer as answer
-from app.services import ctem_gate_order
+from app.services.ctem.cases import gate_answers, open_gates
+from app.services.ctem.decisions import gate_answer as answer
 
 NOW = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
@@ -61,7 +61,7 @@ def _no_open_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
 
 
 def _waiting_case() -> tuple[CtemCase, list[CtemCaseEvent]]:
@@ -121,10 +121,10 @@ async def test_decline_park_and_close_are_unchanged(option: str) -> None:
 
 
 def test_accepts_risk_reads_the_key_or_the_label() -> None:
-    assert answer.accepts_risk("accept_risk") and answer.accepts_risk("accept")
-    assert answer.accepts_risk("accept the risk") and answer.accepts_risk("x", "Accept the risk: keep it")
+    assert gate_answers.accepts_risk("accept_risk") and gate_answers.accepts_risk("accept")
+    assert gate_answers.accepts_risk("accept the risk") and gate_answers.accepts_risk("x", "Accept the risk: keep it")
     for other in ("approve", "acceptance_test", "accepted_ticket", "", None):
-        assert not answer.accepts_risk(other)
-    assert not answer.starts_work("accept_risk")
-    assert not answer.starts_work("keep", "Accept the risk until review")
-    assert answer.starts_work("approve", "Approve and remediate")
+        assert not gate_answers.accepts_risk(other)
+    assert not gate_answers.starts_work("accept_risk")
+    assert not gate_answers.starts_work("keep", "Accept the risk until review")
+    assert gate_answers.starts_work("approve", "Approve and remediate")

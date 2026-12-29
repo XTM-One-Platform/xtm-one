@@ -25,7 +25,7 @@ from app.integrations.providers.openaev import build_tools, simulations
 from app.integrations.providers.openaev._common import inject_targets_line, target_selector
 from app.integrations.providers.openaev.simulations import own_target_list, sample_targets_change
 from app.integrations.providers.openaev.testing import readiness_line
-from app.services import ctem_copy_simulation
+from app.services.ctem.validation import copy_simulation as ctem_copy_simulation
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

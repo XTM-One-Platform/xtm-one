@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_versions as cv
+from app.services.ctem.assets import case_versions as cv
 from app.services.inventory import software_store
 
 ORG = uuid.uuid4()

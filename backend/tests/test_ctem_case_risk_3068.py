@@ -1,6 +1,6 @@
 """A remediated case carries its expected loss before, planned, after and avoided (#3068).
 
-``ctem_case_loop.record_risk`` (the fleet's write of what risk quantification
+``change_record.record_risk`` (the fleet's write of what risk quantification
 read, in the currency it was read in, each figure sourced),
 ``ctem_cases_view.risk_for`` (before, planned, after and the loss avoided, to a
 viewer who reads OpenCRQ only), and ``ctem_remediation_decision.figure_currency``
@@ -19,12 +19,12 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_remediation_decision as rd
-from app.services.ctem_scoring import STAGE_REMEDIATION
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import change_record
+from app.services.ctem.core.scoring import STAGE_REMEDIATION
+from app.services.ctem.decisions import remediation_decision as rd
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime(2026, 11, 29, 16, 0, tzinfo=UTC)
 SCENARIO = "scenario-workstations-ransomware"
@@ -58,7 +58,7 @@ def _case() -> CtemCase:
 
 def test_record_writes_one_risk_event_in_the_currency_read() -> None:
     db, case = FakeSession(), _case()
-    loop.record_risk(db.db, case, PRICED, actor="agent-1", now=NOW)
+    change_record.record_risk(db.db, case, PRICED, actor="agent-1", now=NOW)
     (event,) = db.risk()
     assert (event.actor, event.to_value, event.from_value) == ("agent-1", "priced", SCENARIO)
     record = json.loads(event.evidence or "{}")
@@ -84,7 +84,7 @@ def test_record_writes_one_risk_event_in_the_currency_read() -> None:
 def test_an_unsourced_or_malformed_figure_is_refused_and_nothing_written(risk: object) -> None:
     db, case = FakeSession(), _case()
     with pytest.raises(rules.CaseRuleError):
-        loop.record_risk(db.db, case, cast(Any, risk), now=NOW)
+        change_record.record_risk(db.db, case, cast(Any, risk), now=NOW)
     assert db.risk() == []
 
 

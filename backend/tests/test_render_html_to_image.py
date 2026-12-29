@@ -410,7 +410,7 @@ async def test_render_stores_the_png_and_its_html_source_and_reports_a_clean_pro
     assert "1600x900 px at 2x" in result.content
     assert "system fonts were used" in result.content
     assert "Visual summary:" in result.content
-    assert "annotate_file" in result.content
+    assert "annotate_file" not in result.content, "asked once, by the loop, for every tool"
 
 
 @pytest.mark.asyncio

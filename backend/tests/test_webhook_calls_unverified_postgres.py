@@ -19,7 +19,8 @@ from app.channels import discord, google_chat, teams, telegram, whatsapp
 from app.core.config import settings
 from app.core.redis import redis_client
 from app.models.ctem_signal_source import CtemSignalSource
-from app.services import ctem_signal_inbox, webhook_call_store, webhook_deliveries
+from app.services import webhook_call_store, webhook_deliveries
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 from app.services.graph_notification_auth import GRAPH_SUBSCRIPTION_KEY_PREFIX
 from app.services.webhook_call_views import checked_filter
 from tests.inbound_webhook_world import OTHER, SECRET, World, _github, _issue, _listener, _oauth_default, _post, _world

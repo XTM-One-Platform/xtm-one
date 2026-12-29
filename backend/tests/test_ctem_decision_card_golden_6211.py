@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_card_quality as quality
 from app.services.ctem.core import card_leads
+from app.services.ctem.decisions import card_quality as quality
 from app.services.decision_ask import normalize_ask
 
 _NOT_RELEVANT_KEY = "ctem:scoping-not-relevant:7e328a27-6506-4313-a7cd-423e3a29ccb7"

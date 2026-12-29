@@ -15,7 +15,7 @@ export const GOVERNANCE_DAYS = 90;
 /** The furthest expiry the accepted risk strip draws to scale; later ones sit at its end. */
 export const RISK_HORIZON_DAYS = 90;
 
-/** The five band zones of the posture score, low to high (the BANDS of ctem_scoring.py). */
+/** The five band zones of the posture score, low to high (the BANDS of scoring.py). */
 export const BAND_ZONES: readonly { band: Exclude<CtemBand, "unknown">; from: number; to: number }[] = [
   { band: "critical", from: 0, to: 40 },
   { band: "at_risk", from: 40, to: 60 },

@@ -4,7 +4,7 @@
 
 A provider declares here, when its package is imported, each trigger path it feeds: the
 kind of source, the line the Signal sources page shows, whether it is on by default and
-whether it measures weaknesses. ``app.services.ctem_signal_sources`` builds the table of
+whether it measures weaknesses. ``app.services.ctem.signals.signal_sources`` builds the table of
 the paths from these declarations and names no source.
 
 Light on purpose (no service import), so any provider package can declare.
@@ -20,9 +20,9 @@ from dataclasses import dataclass
 class SignalSource:
     """One way a provider fires one trigger path."""
 
-    #: The trigger path (a key of ``ctem_signal_sources.PATH_DESCRIPTIONS``).
+    #: The trigger path (a key of ``source_paths.PATH_DESCRIPTIONS``).
     path: str
-    #: How the signal arrives (``ctem_signal_sources.SOURCE_KINDS``). A ``pass`` declared here is the
+    #: How the signal arrives (``signal_sources.SOURCE_KINDS``). A ``pass`` declared here is the
     #: attack-surface pass, which reads the provider.
     kind: str
     #: What fires it, in English: a catalog key of the UI.
@@ -47,7 +47,7 @@ class ProviderSignals:
     #: The evidence events (``evidence.event``) whose ``assets`` are the identifiers of one device (#6306).
     one_device_events: tuple[str, ...] = ()
     #: The module reading what a finding sits on when the evidence also holds the source's own ids (#6672): its
-    #: ``read_subject(evidence)`` answers a ``ctem_finding_subject.FindingSubject``. Imported at the first read.
+    #: ``read_subject(evidence)`` answers a ``finding_subject.FindingSubject``. Imported at the first read.
     finding_subject: str = ""
     #: The module reading the provider on the CTEM schedule (#6849): its ``READING`` is a
     #: ``services.ctem.sources.contract.SourceReading``, or its ``SCHEDULE`` a
@@ -63,19 +63,19 @@ class ProviderSignals:
     #: ``services.ctem.signals.deliveries.SourceDeliveries``. Imported at the first delivery.
     deliveries: str = ""
     #: The module reading the cryptography the provider inventories, once a day (#7208): its
-    #: ``read_crypto(token)`` answers a ``services.ctem_crypto_sync.CryptoRead`` and never raises.
+    #: ``read_crypto(token)`` answers a ``services.ctem.surface.crypto_sync.CryptoRead`` and never raises.
     crypto_read: str = ""
     #: The module reading the findings the provider lists per asset it scans (#7208): its ``FINDINGS`` is a
     #: ``services.ctem.sources.scanner_findings.ScannerReading``. Imported at the first sync.
     scanner_read: str = ""
     #: The module reading the provider's outside view for the attack-surface pass (#7208): its ``READER(credential)``
-    #: is a ``services.ctem_attack_surface.SurfaceReader``. Imported at the first pass.
+    #: is a ``services.ctem.surface.attack_surface.SurfaceReader``. Imported at the first pass.
     surface_read: str = ""
     #: The module reading the provider's repositories and their findings (#7208): its ``HOST`` is a
     #: ``services.inventory.connectors.code.CodeHost``. Imported at the first read.
     code_host: str = ""
     #: The module reading the devices that fail a control (#7208): its ``CONTROL`` is a
-    #: ``services.ctem_control_source_members.ControlReading``. Imported at the first control case that asks.
+    #: ``services.source_control_reads.ControlReading``. Imported at the first control case that asks.
     control_members: str = ""
 
 

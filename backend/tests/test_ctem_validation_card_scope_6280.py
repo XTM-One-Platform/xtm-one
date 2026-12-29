@@ -16,8 +16,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.integrations.providers.openaev import expectation_coverage as cov
-from app.services import ctem_validation_healthcheck as healthcheck
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import validation_healthcheck as healthcheck
 
 _COLLECTOR = ["security_system_collector"]
 _PLATFORMS = [{"asset_id": "edr-1", "security_platform_type": "EDR", "security_platform_collectors": ["col-1"]}]

@@ -18,8 +18,8 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import cve_case_repair
 
 NOW = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
 CVE = "CVE-2025-66666"
@@ -102,8 +102,8 @@ def no_cursor(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     async def write(vertical: str, value: str, _seconds: int) -> None:
         written.append((vertical, value))
 
-    monkeypatch.setattr(loop, "_cve_repair_cursor", read)
-    monkeypatch.setattr(loop, "_write_cve_repair_cursor", write)
+    monkeypatch.setattr(cve_case_repair, "_cve_repair_cursor", read)
+    monkeypatch.setattr(cve_case_repair, "_write_cve_repair_cursor", write)
     return written
 
 
@@ -121,13 +121,13 @@ def _row(version: str, asset: str) -> dict[str, Any]:
 async def test_one_pass_relabels_the_case_and_keeps_one_fix_per_line() -> None:
     case = _case()
     db = _Session([case], [_listener_signal(case.id), _fixes_signal(case.id)])
-    assert await loop.repair_cve_cases(db, now=NOW) == 1  # type: ignore[arg-type]
+    assert await cve_case_repair.repair_cve_cases(db, now=NOW) == 1  # type: ignore[arg-type]
     assert case.product_label == "Node.js"
     assert case.fixed_versions == {"Node.js": LINES}
     assert case.fixed_version is None
     assert case.title == f"Patch {CVE} on Node.js"
     [note] = db.notes()
-    assert note.reason == loop.CVE_REPAIR_REASON == "repair #4213"
+    assert note.reason == cve_case_repair.CVE_REPAIR_REASON == "repair #4213"
     assert note.from_value is not None and OUTLIER in note.from_value and "26.12.1" in note.from_value
     assert note.to_value is not None and note.to_value.startswith("Node.js:") and "24.22.1" in note.to_value
     # The inventory re-test now reads each asset against its own line.
@@ -148,9 +148,9 @@ async def test_one_pass_relabels_the_case_and_keeps_one_fix_per_line() -> None:
 async def test_a_second_pass_changes_nothing_and_writes_no_note() -> None:
     case = _case()
     signals = [_listener_signal(case.id), _fixes_signal(case.id)]
-    assert await loop.repair_cve_cases(_Session([case], signals), now=NOW) == 1  # type: ignore[arg-type]
+    assert await cve_case_repair.repair_cve_cases(_Session([case], signals), now=NOW) == 1  # type: ignore[arg-type]
     again = _Session([case], signals)
-    assert await loop.repair_cve_cases(again, now=NOW) == 0  # type: ignore[arg-type]
+    assert await cve_case_repair.repair_cve_cases(again, now=NOW) == 0  # type: ignore[arg-type]
     assert again.notes() == []
     assert case.product_label == "Node.js" and case.fixed_versions == {"Node.js": LINES}
 
@@ -159,20 +159,20 @@ async def test_a_second_pass_changes_nothing_and_writes_no_note() -> None:
 async def test_a_case_whose_label_is_in_its_fix_map_is_untouched() -> None:
     case = _case(product_label="Node.js", title=f"Patch {CVE}", fixed_versions={"Node.js": LINES}, fixed_version=None)
     db = _Session([case], [_listener_signal(case.id), _fixes_signal(case.id)])
-    assert await loop.repair_cve_cases(db, now=NOW) == 0  # type: ignore[arg-type]
+    assert await cve_case_repair.repair_cve_cases(db, now=NOW) == 0  # type: ignore[arg-type]
     assert db.notes() == [] and case.title == f"Patch {CVE}"
 
 
 def test_an_upgrade_case_is_never_repaired() -> None:
     case = _case(remediation_kind="upgrade", fixed_versions={})
-    assert loop.repaired_cve_case(case, [_listener_signal(case.id), _fixes_signal(case.id)]) is None
+    assert cve_case_repair.repaired_cve_case(case, [_listener_signal(case.id), _fixes_signal(case.id)]) is None
     assert case.product_label == OUTLIER and case.fixed_versions == {}
 
 
 def test_a_case_without_a_signal_offering_fixes_keeps_its_label_off_the_fix_map() -> None:
     # The fix map names another product and no signal resolves Node.js: nothing to replace.
     case = _case(fixed_versions={OUTLIER: "2.0"}, fixed_version="2.0")
-    assert loop.repaired_cve_case(case, [_listener_signal(case.id)]) is None
+    assert cve_case_repair.repaired_cve_case(case, [_listener_signal(case.id)]) is None
     assert case.product_label == OUTLIER
 
 
@@ -180,10 +180,10 @@ def test_a_case_without_a_signal_offering_fixes_keeps_its_label_off_the_fix_map(
 async def test_a_full_scan_marks_the_cursor_done_and_a_full_batch_keeps_its_place(
     no_cursor: list[tuple[str, str]],
 ) -> None:
-    await loop.repair_cve_cases(_Session([], []), now=NOW)  # type: ignore[arg-type]
+    await cve_case_repair.repair_cve_cases(_Session([], []), now=NOW)  # type: ignore[arg-type]
     assert no_cursor[-1] == ("cyber", "done")
     first, second = _case(), _case()
-    await loop.repair_cve_cases(_Session([first, second], []), now=NOW, batch=2)  # type: ignore[arg-type]
+    await cve_case_repair.repair_cve_cases(_Session([first, second], []), now=NOW, batch=2)  # type: ignore[arg-type]
     assert no_cursor[-1] == ("cyber", f"{second.created_at.isoformat()}|{second.id}")
 
 
@@ -192,9 +192,9 @@ async def test_a_done_cursor_reads_nothing(monkeypatch: pytest.MonkeyPatch) -> N
     async def done(_vertical: str) -> str:
         return "done"
 
-    monkeypatch.setattr(loop, "_cve_repair_cursor", done)
+    monkeypatch.setattr(cve_case_repair, "_cve_repair_cursor", done)
     db = _Session([_case()], [])
-    assert await loop.repair_cve_cases(db, now=NOW) == 0  # type: ignore[arg-type]
+    assert await cve_case_repair.repair_cve_cases(db, now=NOW) == 0  # type: ignore[arg-type]
     assert db.calls == 0
 
 
@@ -212,7 +212,7 @@ async def test_the_repair_reads_open_cve_cases_oldest_first() -> None:
             return await super().execute(statement)
 
     db = _Capture()
-    await loop.repair_cve_cases(db, now=NOW)  # type: ignore[arg-type]
+    await cve_case_repair.repair_cve_cases(db, now=NOW)  # type: ignore[arg-type]
     sql = str(db.statements[0].compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
     assert "ORDER BY ctem_cases.created_at, ctem_cases.id" in sql
     assert "ctem_cases.remediation_kind !=" in sql and "ctem_cases.trigger_path =" in sql

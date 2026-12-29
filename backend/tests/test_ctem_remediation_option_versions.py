@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app.services import ctem_remediation_decision as decision_rules
+from app.services.ctem.decisions import remediation_decision as decision_rules
 from tests.test_ctem_case_tools import SUMMARY, env  # noqa: F401 - fixture
 
 

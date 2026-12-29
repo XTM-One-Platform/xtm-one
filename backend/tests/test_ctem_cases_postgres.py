@@ -25,10 +25,13 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_announce, case_merge
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.risks import close_reasons
+from app.services.ctem.scoping import case_history
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -69,7 +72,7 @@ async def _seed(session) -> tuple[uuid.UUID, uuid.UUID]:
 @pytest.fixture(autouse=True)
 def _gate_opens_a_case(monkeypatch: pytest.MonkeyPatch) -> None:
     """The scope gate decides ``case`` on every source signal: these tests are about the case store (#1529)."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def evaluate(db: Any, row: CtemSignal, **_: Any) -> None:
         row.state = "confirmed"
@@ -147,7 +150,7 @@ async def test_recompute_keeps_state_owner_and_due_date_and_resolves_when_all_cl
             .scalars()
             .first()
         )
-        assert last.evidence == rules.CLOSED_AT_SOURCE and last.actor == SYSTEM_ACTOR
+        assert last.evidence == close_reasons.CLOSED_AT_SOURCE and last.actor == SYSTEM_ACTOR
         assert await _members(session, case) == {"opencti:v1": False, "opencti:v2": False}
 
 
@@ -230,7 +233,7 @@ async def test_two_users_with_different_visibility_share_cases_and_see_only_thei
     Bob's detail aggregates are unknown (null with aggregates_restricted), never the
     CVE-1-only figures a reader takes for the case's.
     """
-    from app.services import ctem_cases_view as view_of
+    from app.services.ctem.reporting import cases_view as view_of
 
     def _view(*issues: SourceIssue) -> view_of.ViewerView:
         return view_of.ViewerView(issues={i.member_id: i for i in issues}, open_ids={i.member_id for i in issues})
@@ -336,7 +339,7 @@ async def test_a_manual_merge_keeps_the_survivor_and_maps_every_key_through_reco
         )
         await session.commit()
 
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session,
             organization_id=org_id,
             vertical="cyber",
@@ -365,7 +368,7 @@ async def test_a_manual_merge_keeps_the_survivor_and_maps_every_key_through_reco
         assert counts["created"] == 0
         assert len((await session.execute(select(CtemCase))).scalars().all()) == 1
         with pytest.raises(rules.CaseRuleError):
-            await store.merge_cases(
+            await case_merge.merge_cases(
                 session,
                 organization_id=org_id,
                 vertical="cyber",
@@ -377,7 +380,7 @@ async def test_a_manual_merge_keeps_the_survivor_and_maps_every_key_through_reco
 
 async def test_a_merged_id_finds_its_survivor_by_id_and_prefix() -> None:
     """#2289: the merge event names the survivor of a merged id; a never-merged id finds none."""
-    from app.services import ctem_case_run_start as run_start
+    from app.services.ctem.cases import case_run_start as run_start
 
     async with _database() as sessions, sessions() as session:
         org_id, _ = await _seed(session)
@@ -388,7 +391,7 @@ async def test_a_merged_id_finds_its_survivor_by_id_and_prefix() -> None:
             (await session.execute(select(CtemCase))).scalars(), key=lambda c: "Tomcat" not in c.title
         )
         target_id, merged_id = target.id, merged.id
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session,
             organization_id=org_id,
             vertical="cyber",
@@ -413,7 +416,8 @@ async def test_a_merged_id_finds_its_survivor_by_id_and_prefix() -> None:
 
 async def test_a_merged_duplicate_never_comes_back_and_the_survivor_keeps_its_sla() -> None:
     """#2037: merge, then two recompute passes: no new case, no ctem_case.opened, the SLA of the survivor kept."""
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_topics
+    from app.services.ctem.scoping import pending_events
 
     async with _database() as sessions, sessions() as session:
         org_id, _ = await _seed(session)
@@ -424,7 +428,7 @@ async def test_a_merged_duplicate_never_comes_back_and_the_survivor_keeps_its_sl
             (await session.execute(select(CtemCase))).scalars(), key=lambda c: "Tomcat" not in c.title
         )
         sla, target_id = target.sla_due_at, target.id
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session,
             organization_id=org_id,
             vertical="cyber",
@@ -435,7 +439,7 @@ async def test_a_merged_duplicate_never_comes_back_and_the_survivor_keeps_its_sl
         )
         await session.commit()
         for hours in (1, 2):
-            events = loop.PendingEvents()
+            events = pending_events.PendingEvents()
             counts = await store.apply_recompute(
                 session,
                 organization_id=org_id,
@@ -445,7 +449,7 @@ async def test_a_merged_duplicate_never_comes_back_and_the_survivor_keeps_its_sl
                 now=NOW + timedelta(hours=hours),
             )
             await session.commit()
-            assert counts["created"] == 0 and loop.CASE_OPENED not in _names(events)
+            assert counts["created"] == 0 and case_topics.CASE_OPENED not in _names(events)
         (survivor,) = (await session.execute(select(CtemCase))).scalars().all()
         assert survivor.id == target_id and survivor.sla_due_at == sla
         merge = (
@@ -486,22 +490,23 @@ def _names(events: Any) -> list[str]:
 
 async def test_a_reader_case_raises_its_events_once_and_takes_the_severity_of_its_priority() -> None:
     """#1206: opened on a new case, nothing on a repeat, resolved when all close, reopened after."""
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_publish, case_topics
+    from app.services.ctem.scoping import pending_events
 
     async with _database() as sessions, sessions() as session:
         org_id, _ = await _seed(session)
-        events = loop.PendingEvents()
+        events = pending_events.PendingEvents()
         await store.apply_recompute(
             session, organization_id=org_id, vertical="cyber", issues=[_issue("v1", "CVE-1")], events=events, now=NOW
         )
         await session.commit()
         case = (await session.execute(select(CtemCase))).scalar_one()
-        assert _names(events) == [loop.CASE_OPENED]
+        assert _names(events) == [case_topics.CASE_OPENED]
         assert events.items[0][1]["case_id"] == str(case.id)
         # CVSS 9.8 is critical: the scope gate's P1 and its 24 hour SLA, no human ranks it.
         assert (case.severity, case.sla_due_at) == ("P1", NOW + timedelta(hours=24))
 
-        again = loop.PendingEvents()
+        again = pending_events.PendingEvents()
         await store.apply_recompute(
             session,
             organization_id=org_id,
@@ -512,7 +517,7 @@ async def test_a_reader_case_raises_its_events_once_and_takes_the_severity_of_it
         )
         await session.commit()
         assert again.items == []
-        assert await loop.announce_unannounced(session, events=again, now=NOW) == 0
+        assert await case_publish.announce_unannounced(session, events=again, now=NOW) == 0
         # Opened from its signal (#1529): the ``created`` event names the signal, no backfill announce.
         created = (
             await session.execute(
@@ -521,7 +526,7 @@ async def test_a_reader_case_raises_its_events_once_and_takes_the_severity_of_it
         ).scalar_one()
         assert (created.reason or "").startswith("signal ")
 
-        closing = loop.PendingEvents()
+        closing = pending_events.PendingEvents()
         await store.apply_recompute(
             session,
             organization_id=org_id,
@@ -532,9 +537,9 @@ async def test_a_reader_case_raises_its_events_once_and_takes_the_severity_of_it
             now=NOW + timedelta(hours=2),
         )
         await session.commit()
-        assert _names(closing) == [loop.CASE_RESOLVED]
+        assert _names(closing) == [case_topics.CASE_RESOLVED]
 
-        reopening = loop.PendingEvents()
+        reopening = pending_events.PendingEvents()
         await store.apply_recompute(
             session,
             organization_id=org_id,
@@ -544,10 +549,12 @@ async def test_a_reader_case_raises_its_events_once_and_takes_the_severity_of_it
             now=NOW + timedelta(hours=3),
         )
         await session.commit()
-        assert _names(reopening) == [loop.CASE_REOPENED]
+        assert _names(reopening) == [case_topics.CASE_REOPENED]
         announced = (
             await session.execute(
-                select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == store.ANNOUNCED)
+                select(CtemCaseEvent).where(
+                    CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == case_announce.ANNOUNCED
+                )
             )
         ).scalars()
         assert list(announced) == []
@@ -577,7 +584,8 @@ async def test_a_lower_priority_read_never_relaxes_the_severity() -> None:
 
 async def test_the_backfill_announces_every_open_case_once() -> None:
     """#1206: cases written before their own event raise ctem_case.opened once on the sweep, never twice."""
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_publish, case_topics
+    from app.services.ctem.scoping import pending_events
 
     async with _database() as sessions, sessions() as session:
         org_id, _ = await _seed(session)
@@ -603,16 +611,16 @@ async def test_the_backfill_announces_every_open_case_once() -> None:
         cases = (await session.execute(select(CtemCase))).scalars().all()
         resolved = next(c for c in cases if c.state == "resolved")
 
-        first = loop.PendingEvents()
-        assert await loop.announce_unannounced(session, events=first, now=NOW) == 1
+        first = pending_events.PendingEvents()
+        assert await case_publish.announce_unannounced(session, events=first, now=NOW) == 1
         await session.commit()
-        assert _names(first) == [loop.CASE_OPENED]
+        assert _names(first) == [case_topics.CASE_OPENED]
         assert first.items[0][1]["case_id"] != str(resolved.id)
 
-        second = loop.PendingEvents()
-        assert await loop.announce_unannounced(session, events=second, now=NOW) == 0
+        second = pending_events.PendingEvents()
+        assert await case_publish.announce_unannounced(session, events=second, now=NOW) == 0
         assert second.items == []
-        assert await loop.announce_unannounced(session, events=None, now=NOW) == 0
+        assert await case_publish.announce_unannounced(session, events=None, now=NOW) == 0
 
 
 async def test_a_source_read_records_one_signal_per_issue_and_opens_the_case_from_it() -> None:
@@ -648,7 +656,7 @@ async def test_a_source_read_records_one_signal_per_issue_and_opens_the_case_fro
 
 async def test_a_source_signal_the_gate_keeps_out_opens_no_case(monkeypatch: pytest.MonkeyPatch) -> None:
     """#1529: a watchlisted source signal stays a signal; no case, no member."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def watch(db: Any, row: CtemSignal, **_: Any) -> None:
         row.state = "watchlist"
@@ -668,13 +676,14 @@ async def test_a_source_signal_the_gate_keeps_out_opens_no_case(monkeypatch: pyt
 
 
 async def test_a_manual_split_announces_the_new_case() -> None:
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_topics
+    from app.services.ctem.scoping import pending_events
 
     async with _database() as sessions, sessions() as session:
         org_id, owner_id = await _seed(session)
         issues = [_issue("v1", "CVE-1"), _issue("v2", "CVE-2")]
         await store.apply_recompute(session, organization_id=org_id, vertical="cyber", issues=issues, now=NOW)
-        events = loop.PendingEvents()
+        events = pending_events.PendingEvents()
         manual = await store.create_manual_case(
             session,
             organization_id=org_id,
@@ -687,14 +696,14 @@ async def test_a_manual_split_announces_the_new_case() -> None:
             now=NOW,
         )
         await session.commit()
-        assert _names(events) == [loop.CASE_OPENED]
+        assert _names(events) == [case_topics.CASE_OPENED]
         assert events.items[0][1]["case_id"] == str(manual.id)
 
 
 async def test_a_manual_split_inherits_the_source_loop_context_unless_told_not_to() -> None:
     """#3111: the split case carries the source's package, review, scenario and ticket; inherit=false nothing."""
-    from app.services import ctem_cases_view as view_of
-    from app.services.ctem_case_split_inherit import REVIEW_GATE, Inheritance
+    from app.services.ctem.cases import case_facts, review_gate
+    from app.services.ctem.cases.case_split_inherit import REVIEW_GATE, Inheritance
 
     async with _database() as sessions, sessions() as session:
         org_id, owner_id = await _seed(session)
@@ -765,13 +774,13 @@ async def test_a_manual_split_inherits_the_source_loop_context_unless_told_not_t
             inherit=False,
         )
         await session.commit()
-        history = await store.events_of(session, [source.id, manual.id, bare.id])
+        history = await case_history.events_of(session, [source.id, manual.id, bare.id])
         assert {"threat_package", "scenario", "ticket"} <= set(report.inherited) and report.not_inherited == []
-        assert (view_of.threat_package_of(history[manual.id]) or {})["url"] == page
-        assert view_of.review_outcome(history[manual.id]) == view_of.REVIEW_APPROVED
+        assert (case_facts.threat_package_of(history[manual.id]) or {})["url"] == page
+        assert review_gate.review_outcome(history[manual.id]) == review_gate.REVIEW_APPROVED
         assert manual.tickets == [ticket] and source.tickets == [ticket]
-        assert (view_of.threat_package_of(history[source.id]) or {})["url"] == page
-        assert bare.tickets == [] and view_of.threat_package_of(history[bare.id]) is None
+        assert (case_facts.threat_package_of(history[source.id]) or {})["url"] == page
+        assert bare.tickets == [] and case_facts.threat_package_of(history[bare.id]) is None
         assert {e.kind for e in history[bare.id]} <= {"created", "announced"}
 
 
@@ -932,7 +941,7 @@ async def test_the_schema_refuses_an_incomplete_accepted_risk():
 
 async def test_recompute_reads_of_the_history_what_the_whole_history_says() -> None:
     """#6299: the newest ``versions`` record and the closure in force, without every event of every case."""
-    from app.services import ctem_case_version_history as version_history
+    from app.services.ctem.assets import case_version_history as version_history
 
     async with _database() as sessions, sessions() as session:
         org_id, _ = await _seed(session)
@@ -966,7 +975,7 @@ async def test_recompute_reads_of_the_history_what_the_whole_history_says() -> N
             )
         await session.flush()
 
-        whole = await store.events_of(session, [c.id for c in cases])
+        whole = await case_history.events_of(session, [c.id for c in cases])
         read = await store._recompute_history(session, cases)
         for case in cases:
             newest, expected = version_history.latest(read[case.id]), version_history.latest(whole[case.id])

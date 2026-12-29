@@ -22,8 +22,8 @@ import pytest
 from app.agents.builtin_fleet_docs import _ctem_gates
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import package_reads
-from app.services import ctem_cases as rules
-from app.services import ctem_threat_package_live as package_live
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.validation import threat_package_live as package_live
 
 GROUPING = "8a3e2f10-4c5d-4b6e-9f70-1a2b3c4d5e6f"
 OPEN_DRAFT = "7c6b5a49-3829-4176-a5b4-c3d2e1f0a9b8"

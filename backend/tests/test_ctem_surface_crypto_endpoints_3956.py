@@ -12,8 +12,9 @@ from typing import Any
 
 from app.integrations.providers.censys.surface import CensysSurfaceReader
 from app.integrations.providers.shodan.surface import ShodanSurfaceReader
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_surface_crypto as crypto
+from app.services.ctem.cases import observed_hosts
+from app.services.ctem.surface import attack_surface as surface
+from app.services.ctem.surface import surface_crypto as crypto
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 5, 7, 0, tzinfo=UTC)
@@ -68,7 +69,7 @@ def _shodan_observations() -> list[surface.Observation]:
     hosts: dict[str, surface.Observation] = {}
 
     def _host(name: str) -> surface.Observation:
-        return hosts.setdefault(surface.host_key(name), surface.Observation(host=surface.host_key(name)))
+        return hosts.setdefault(observed_hosts.host_key(name), surface.Observation(host=observed_hosts.host_key(name)))
 
     match = {
         "ip_str": IP,
@@ -138,7 +139,7 @@ def test_a_regression_of_a_shared_reading_raises_one_signal_not_one_per_name() -
         for name in NAMES
     }
     now = _censys_observations(CLASSICAL_GROUP)
-    previous = surface.PreviousPass(at=NOW - timedelta(days=1), statuses={"censys|corp.example": "complete"})
+    previous = observed_hosts.PreviousPass(at=NOW - timedelta(days=1), statuses={"censys|corp.example": "complete"})
     found = surface.diff(_profile(), now, baseline, now=NOW, provider="censys", previous=previous)
     crypto_found = [f for f in found if f.detail.startswith(crypto.DETAIL_PREFIX)]
     assert [f.detail for f in crypto_found] == [crypto.detail("443/tcp", "kex_classical")]

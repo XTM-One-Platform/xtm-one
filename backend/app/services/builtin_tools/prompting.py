@@ -126,7 +126,7 @@ def format_ctem_vertical_line(vertical: str | None) -> str | None:
     from app.core.config import settings
 
     if settings.is_xtm_one:
-        from app.services.ctem_verticals import VERTICAL_LABELS, normalize_vertical
+        from app.services.ctem.core.verticals import VERTICAL_LABELS, normalize_vertical
 
         v = normalize_vertical(vertical)
         return f"\nActive CTEM vertical: {v} ({VERTICAL_LABELS.get(v, v)})."
@@ -411,6 +411,9 @@ def serialize_messages(messages: list) -> list[dict]:
     result: list[dict] = []
     for m in messages:
         msg: dict = {"role": m.role, "content": m.content}
+        if getattr(m, "image_notes_ask", ""):
+            # The files are not stored, so the ask to look at them is not either.
+            msg["content"] = m.without_image_notes_ask()
         if m.tool_calls:
             msg["tool_calls"] = [{"id": tc.id, "name": tc.name, "arguments": tc.arguments} for tc in m.tool_calls]
         if m.tool_call_id:

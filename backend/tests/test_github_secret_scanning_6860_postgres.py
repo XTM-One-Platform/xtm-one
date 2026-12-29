@@ -18,9 +18,9 @@ from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding as F
 from app.models.organization import Organization
 from app.models.organization_profile import OrganizationProfileRecord
-from app.services import ctem_code_findings as ccf
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.cases import source_events
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.sources import code_findings as ccf
 from app.services.inventory.connectors import code
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 
@@ -104,7 +104,7 @@ async def _daily_read(
 
 
 async def _deliver(db: ScratchDatabase, number: int, action: str = "created") -> None:
-    await listeners.note_event(
+    await source_events.note_event(
         "github",
         f"secret_scanning_alert.{action}",
         {"action": action, "alert": _secret(number), "repository": REPO},
@@ -172,7 +172,7 @@ async def test_an_unpublished_advisory_keeps_nothing(store: Any) -> None:
     db = await store(on=True)
     advisory = {"ghsa_id": "GHSA-aaaa-bbbb-cccc", "state": "triage", "summary": "private report", "severity": "high"}
     for action in ("reported", "published"):
-        recorded = await listeners.note_event(
+        recorded = await source_events.note_event(
             "github",
             f"repository_advisory.{action}",
             {"action": action, "repository_advisory": advisory, "repository": REPO},

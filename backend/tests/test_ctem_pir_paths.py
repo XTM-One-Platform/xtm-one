@@ -9,10 +9,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_platform_sources as sources
 from app.services import opencti_trigger_provisioning as prov
 from app.services.ctem.signals import source_status
-from app.services.ctem_signal_sources import PIR_PATHS, pir_selection
+from app.services.ctem.signals.signal_sources import PIR_PATHS, pir_selection
+from app.services.ctem.sources import platform_sources as sources
 from app.services.organization import pirs as organization_pirs
 from app.services.organization import profile as org_context
 

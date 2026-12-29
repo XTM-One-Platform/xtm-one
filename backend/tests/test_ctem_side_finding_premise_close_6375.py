@@ -19,11 +19,11 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_case_side_findings as side
-from app.services import ctem_cases_store as store
-from app.services import ctem_scope_gate_store
-from app.services import ctem_signals as signals
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import case_side_findings as side
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases import close_cancel, side_finding_record, signal_admission, signal_record
+from app.services.ctem.signals import signals
 
 NOW = datetime(2026, 12, 21, 7, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -109,8 +109,8 @@ def no_work(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _gate(_db: Any, _row: Any, *, created: bool) -> Any:
         return None
 
-    monkeypatch.setattr(store, "cancel_on_close", _nothing)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(close_cancel, "cancel_on_close", _nothing)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
 
 
 async def _close(db: _Db, case: Any, *, kind: str = "agent", report: list[dict[str, Any]] | None = None) -> None:
@@ -133,11 +133,13 @@ async def test_a_premise_refusal_is_a_verdict_the_close_never_retries(
 ) -> None:
     """(a) A device silent everywhere: refused on the write, the close succeeds and records nothing."""
     intake = _Intake(refuse=True)
-    monkeypatch.setattr(signals, "record_signal", intake)
+    monkeypatch.setattr(signal_record, "record_signal", intake)
     case, db = _case(), _session()
     (finding,) = side.parse([GAP])
     written: list[dict[str, Any]] = []
-    event, why = await side.record(db, case, finding, actor="agent-1", now=NOW, recorded_via="tool", report=written)
+    event, why = await side_finding_record.record(
+        db, case, finding, actor="agent-1", now=NOW, recorded_via="tool", report=written
+    )
     assert why and "#4803" in why
     assert event.to_value == side.REFUSED_PREMISE and REFUSAL in (event.evidence or "")
     assert written == [
@@ -166,7 +168,7 @@ async def test_a_held_finding_retried_at_close_meets_the_premise_check(
     """A finding held unrecorded (written before this fix, or paused) is retried through the closer's intake
     and the premise check: refused there, it becomes the verdict and the close goes on."""
     intake = _Intake(refuse=True)
-    monkeypatch.setattr(signals, "record_signal", intake)
+    monkeypatch.setattr(signal_record, "record_signal", intake)
     case = _case()
     held = side._event(case.id, "agent-1", side.parse([GAP])[0], now=NOW - timedelta(hours=1), ref=None, why="paused")
     db = _Db([held])
@@ -183,11 +185,11 @@ async def test_the_sweeps_listener_retry_meets_the_premise_check_too(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     intake = _Intake(refuse=True)
-    monkeypatch.setattr(signals, "record_signal", intake)
+    monkeypatch.setattr(signal_record, "record_signal", intake)
     case = _case()
     held = side._event(case.id, "agent-1", side.parse([GAP])[0], now=NOW - timedelta(hours=1), ref=None, why="paused")
     db = _Db([held])
-    assert await side.record_pending_before_close(db, case, actor="system", now=NOW) == []  # type: ignore[arg-type]
+    assert await side_finding_record.record_pending_before_close(db, case, actor="system", now=NOW) == []  # type: ignore[arg-type]
     assert intake.calls[-1]["recorded_via"] == "listener" and intake.calls[-1]["check_premise"] is True
     assert intake.rows == {} and held.to_value == side.REFUSED_PREMISE
 
@@ -197,10 +199,10 @@ async def test_a_real_gap_is_recorded_on_the_write_and_the_close_adds_nothing(
 ) -> None:
     """(b) Another source fresher than the sensor: recorded at once, the close records nothing more."""
     intake = _Intake(refuse=False)
-    monkeypatch.setattr(signals, "record_signal", intake)
+    monkeypatch.setattr(signal_record, "record_signal", intake)
     case, db = _case(), _session()
     written: list[dict[str, Any]] = []
-    event, why = await side.record(
+    event, why = await side_finding_record.record(
         db, case, side.parse([GAP])[0], actor="agent-1", now=NOW, recorded_via="tool", report=written
     )
     assert why is None and event.to_value == side.RECORDED
@@ -219,13 +221,15 @@ async def test_a_finding_unrecorded_for_another_reason_is_still_retried_and_answ
 ) -> None:
     """(c) Unrecorded for another reason (a pause): retried at close, the outcome answered with its ids."""
     paused = _Intake(refuse=False, error=signals.SignalIntakePausedError("signal intake is paused", kept=False))
-    monkeypatch.setattr(signals, "record_signal", paused)
+    monkeypatch.setattr(signal_record, "record_signal", paused)
     case, db = _case(), _session()
-    event, why = await side.record(db, case, side.parse([GAP])[0], actor="agent-1", now=NOW, recorded_via="tool")
+    event, why = await side_finding_record.record(
+        db, case, side.parse([GAP])[0], actor="agent-1", now=NOW, recorded_via="tool"
+    )
     assert why and event.to_value == side.UNRECORDED
     assert len(side.unrecorded(await side.history_of(db, case.id))) == 1
     reopened = _Intake(refuse=False)
-    monkeypatch.setattr(signals, "record_signal", reopened)
+    monkeypatch.setattr(signal_record, "record_signal", reopened)
     report: list[dict[str, Any]] = []
     await _close(db, case, report=report)
     assert case.state == "resolved"

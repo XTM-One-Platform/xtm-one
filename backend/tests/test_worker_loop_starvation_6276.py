@@ -21,8 +21,8 @@ import pytest
 
 from app.llm import http_clients
 from app.services import chunking
-from app.services import ctem_cases_source as source
-from app.services import ctem_metrics_collector as collector
+from app.services.ctem.cases import cases_source as source
+from app.services.ctem.cases import stack_matcher
 from app.services.inventory import software_store
 from app.services.organization import profile as org_context
 
@@ -165,7 +165,7 @@ async def test_a_store_write_moves_the_generation_at_commit(monkeypatch: pytest.
 async def test_the_stack_build_reads_no_profile_and_releases_between_reads(
     monkeypatch: pytest.MonkeyPatch, no_profile_read: uuid.UUID
 ) -> None:
-    from app.services import ctem_case_versions as cv
+    from app.services.ctem.assets import case_versions as cv
 
     rollbacks: list[int] = []
     db = SimpleNamespace()
@@ -186,7 +186,7 @@ async def test_the_stack_build_reads_no_profile_and_releases_between_reads(
         assert organization_id == no_profile_read
         return {}
 
-    monkeypatch.setattr(source, "_organization_software", stack)
+    monkeypatch.setattr(source, "organization_software", stack)
     monkeypatch.setattr(cv, "inventory_versions", versions)
     monkeypatch.setattr(cv, "inventory_platforms", platforms)
     out = await source._compute_matcher_stack(db, release=True)  # type: ignore[arg-type]
@@ -206,4 +206,4 @@ async def test_organization_software_reads_no_profile(
         return []
 
     monkeypatch.setattr(software_store, "matcher_software", matcher)
-    assert await collector._organization_software(SimpleNamespace()) == []  # type: ignore[arg-type]
+    assert await stack_matcher.organization_software(SimpleNamespace()) == []  # type: ignore[arg-type]

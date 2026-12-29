@@ -20,9 +20,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.integrations.providers.openaev import build_tools, simulations
-from app.services import ctem_openaev_events as aev
-from app.services import ctem_validation_window as window_mod
 from app.services import platform_events
+from app.services.ctem.cases import openaev_events as aev
+from app.services.ctem.cases import validation_state
+from app.services.ctem.validation import validation_window as window_mod
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"
@@ -69,7 +70,7 @@ def _api(launch_body: Any):
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """The window on, with a memory store for the kept windows, no case, and the raised events recorded."""
-    monkeypatch.setattr(window_mod, "ACTIVE", True)
+    monkeypatch.setattr(validation_state, "ACTIVE", True)
     state: dict[str, Any] = {"published": [], "kept": {}, "history": []}
 
     async def keep(window):
@@ -87,7 +88,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return event_id
 
     monkeypatch.setattr(window_mod, "_keep_window", keep)
-    monkeypatch.setattr(window_mod, "read_window", read)
+    monkeypatch.setattr(validation_state, "read_window", read)
     monkeypatch.setattr(aev, "read_window", read)
     monkeypatch.setattr(window_mod, "write_history", history)
     monkeypatch.setattr(platform_events, "publish", publish)
@@ -155,7 +156,7 @@ async def test_a_launch_without_a_simulation_id_raises_nothing(monkeypatch, worl
 
 
 async def test_the_unit_suite_default_keeps_the_declaration_off(monkeypatch) -> None:
-    monkeypatch.setattr(window_mod, "ACTIVE", False)
+    monkeypatch.setattr(validation_state, "ACTIVE", False)
     assert (
         await window_mod.declare(
             lambda _p: None,
@@ -179,7 +180,7 @@ async def test_cased_windows_raise_one_start_per_case_with_its_owner(monkeypatch
         for data in datas:
             data["owner_fleet"] = "ctem-loop"
 
-    from app.services import ctem_case_routing
+    from app.services.ctem.cases import case_routing as ctem_case_routing
 
     monkeypatch.setattr(window_mod, "write_history", history)
     monkeypatch.setattr(ctem_case_routing, "stamp_owners", stamp)
@@ -237,7 +238,7 @@ async def test_an_undeclared_caseless_finish_still_raises_nothing(monkeypatch, w
 
 
 async def test_a_caseless_window_reaches_ctem_readers_only(monkeypatch) -> None:
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     levels = {"reader": "view", "outsider": None}
 

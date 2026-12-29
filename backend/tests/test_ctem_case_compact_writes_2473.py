@@ -15,10 +15,11 @@ from types import SimpleNamespace
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_case_loop
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_publish
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.scoping import case_history, pending_events
 from tests.test_ctem_case_tools import env  # noqa: F401  (the shared fixture)
 
 ISSUES = 300
@@ -53,13 +54,13 @@ def large(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamesp
         added = [r for r in env.db.added if isinstance(r, CtemCaseEvent)]
         return {cid: [r for r in added if r.case_id == cid] for cid in case_ids}
 
-    async def _publish(_pending: ctem_case_loop.PendingEvents) -> None:
+    async def _publish(_pending: pending_events.PendingEvents) -> None:
         return None
 
     monkeypatch.setattr(store, "get_case", _get)
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     monkeypatch.setattr(view_of, "viewer_view", _viewer)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     return env
 
 
@@ -132,7 +133,7 @@ async def test_a_history_read_failing_after_the_commit_never_reports_a_failure(
             raise RuntimeError("database gone")
         return {cid: [] for cid in case_ids}
 
-    monkeypatch.setattr(store, "events_of", _flaky)
+    monkeypatch.setattr(case_history, "events_of", _flaky)
     answer = json.loads(
         await large.call(
             "record_ctem_case_validation", case_id=str(large.case.id), provider="openaev", ref="s-9", result="pending"

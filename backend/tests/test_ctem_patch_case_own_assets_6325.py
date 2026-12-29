@@ -17,8 +17,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import close_hold
 
 EDGE_ADVISORY = "Microsoft Edge (Chromium-based)"
 EDGE_FIX = "154.0.4258.62"
@@ -146,11 +146,11 @@ async def test_acceptance_the_close_guard_holds_below_the_fix(
     async def no_gates(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    from app.services import ctem_gate_order
+    from app.services.ctem.cases import open_gates
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", no_gates)
-    held = await loop.source_close_hold(_Db(), case)  # type: ignore[arg-type]
-    assert held == loop.CLOSE_HELD_BELOW_FIXED.format(count=1)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", no_gates)
+    held = await close_hold.source_close_hold(_Db(), case)  # type: ignore[arg-type]
+    assert held == close_hold.CLOSE_HELD_BELOW_FIXED.format(count=1)
 
 
 @pytest.mark.asyncio
@@ -204,7 +204,7 @@ async def test_a_multi_product_case_keeps_both_fixes_read_on_its_own_assets(monk
 async def test_a_case_device_read_below_the_fix_is_never_set_apart(
     scoped_reads: list[tuple[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_case_assets
+    from app.services.ctem.assets import case_assets as ctem_case_assets
     from app.services.ctem.assets import signal_assets
 
     async def _resolve(_db: Any, _org: Any, names: list[str]) -> dict[str, dict[str, Any]]:

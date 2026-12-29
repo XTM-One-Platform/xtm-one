@@ -18,7 +18,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import case_open
+from app.services.ctem.scoping import case_join, open_cases, pending_events
 from tests.test_ctem_case_upgrade_family_3197 import NOW, _db, _opening_on, _Session, _signal  # noqa: F401 (fixture)
 
 PACKAGE, REPO = "tar", "acme/web"
@@ -53,8 +54,8 @@ def _held(fixed: str) -> Any:
 
 
 async def _open_case(session: _Session, fixed: str = "8.0.2") -> Any:
-    case = await loop.open_from_signal(
-        _db(session), _signal(fixed, package=PACKAGE), events=loop.PendingEvents(), now=NOW
+    case = await case_open.open_from_signal(
+        _db(session), _signal(fixed, package=PACKAGE), events=pending_events.PendingEvents(), now=NOW
     )
     assert case is not None
     return case
@@ -67,9 +68,9 @@ async def test_a_25_row_batch_of_held_rows_joins_in_under_5_seconds_with_one_ope
     session.open_case_reads = 0
     rows = [_held("8.0.0") for _ in range(25)]
     started = time.monotonic()
-    with loop.open_cases_per_pass():
+    with open_cases.open_cases_per_pass():
         for index, row in enumerate(rows):
-            joined = await loop.join_held_signal(_db(session), row, now=NOW + timedelta(seconds=index))
+            joined = await case_join.join_held_signal(_db(session), row, now=NOW + timedelta(seconds=index))
             assert joined is case
     took = time.monotonic() - started
     # One read for the batch; per row it was 25 reads, 25 x 0.2 s = 5 s on the decide step alone.
@@ -84,18 +85,18 @@ async def test_outside_a_pass_every_join_reads_the_open_cases_as_before() -> Non
     await _open_case(session)
     session.open_case_reads = 0
     for row in [_held("8.0.0") for _ in range(3)]:
-        await loop.join_held_signal(_db(session), row, now=NOW)
+        await case_join.join_held_signal(_db(session), row, now=NOW)
     assert session.open_case_reads == 3
 
 
 @pytest.mark.asyncio
 async def test_a_case_opened_inside_the_pass_is_joined_by_the_next_held_row() -> None:
     session = _TimedSession()
-    with loop.open_cases_per_pass():
+    with open_cases.open_cases_per_pass():
         # The pass reads the open cases first (none), then opens one: the next row must see it.
-        assert await loop.join_held_signal(_db(session), _held("8.0.0"), now=NOW) is None
+        assert await case_join.join_held_signal(_db(session), _held("8.0.0"), now=NOW) is None
         case = await _open_case(session)
-        joined = await loop.join_held_signal(_db(session), _held("8.0.0"), now=NOW + timedelta(minutes=1))
+        joined = await case_join.join_held_signal(_db(session), _held("8.0.0"), now=NOW + timedelta(minutes=1))
     assert joined is case
     assert len(session.cases) == 1
 
@@ -103,8 +104,8 @@ async def test_a_case_opened_inside_the_pass_is_joined_by_the_next_held_row() ->
 @pytest.mark.asyncio
 async def test_opening_a_case_reads_the_open_cases_fresh_inside_a_pass() -> None:
     session = _TimedSession()
-    with loop.open_cases_per_pass():
-        assert await loop.join_held_signal(_db(session), _held("8.0.0"), now=NOW) is None
+    with open_cases.open_cases_per_pass():
+        assert await case_join.join_held_signal(_db(session), _held("8.0.0"), now=NOW) is None
         reads = session.open_case_reads
         first = await _open_case(session)
         assert session.open_case_reads > reads
@@ -118,10 +119,10 @@ async def test_a_rolled_back_row_drops_the_pass_read() -> None:
     session = _TimedSession()
     await _open_case(session)
     session.open_case_reads = 0
-    with loop.open_cases_per_pass():
-        await loop.join_held_signal(_db(session), _held("8.0.0"), now=NOW)
-        loop.forget_pass_open_cases()
-        await loop.join_held_signal(_db(session), _held("8.0.0"), now=NOW)
+    with open_cases.open_cases_per_pass():
+        await case_join.join_held_signal(_db(session), _held("8.0.0"), now=NOW)
+        open_cases.forget_pass_open_cases()
+        await case_join.join_held_signal(_db(session), _held("8.0.0"), now=NOW)
     assert session.open_case_reads == 2
 
 
@@ -129,7 +130,7 @@ async def test_a_rolled_back_row_drops_the_pass_read() -> None:
 async def test_a_case_closed_during_the_pass_is_no_longer_joined() -> None:
     session = _TimedSession()
     case = await _open_case(session)
-    with loop.open_cases_per_pass():
-        assert await loop.join_held_signal(_db(session), _held("8.0.0"), now=NOW) is case
+    with open_cases.open_cases_per_pass():
+        assert await case_join.join_held_signal(_db(session), _held("8.0.0"), now=NOW) is case
         case.state = "resolved"
-        assert await loop.join_held_signal(_db(session), _held("8.0.0"), now=NOW) is None
+        assert await case_join.join_held_signal(_db(session), _held("8.0.0"), now=NOW) is None

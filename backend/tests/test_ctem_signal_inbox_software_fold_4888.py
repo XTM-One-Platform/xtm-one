@@ -19,9 +19,10 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import deliveries as opencti
-from app.services import ctem_signal_inbox as inbox
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
+from app.services.ctem.cases import inbox_drain
+from app.services.ctem.signals import signal_inbox as inbox
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signals
 
 CVE = "CVE-2026-488801"
 
@@ -157,7 +158,7 @@ def test_other_deliveries_are_never_signal_folded() -> None:
 
 def test_the_signal_fold_reads_no_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
     """Order independence: the fold is pure; no profile or inventory read can drop a delivery."""
-    from app.services import ctem_primary_assets
+    from app.services.ctem.assets import primary_assets as ctem_primary_assets
 
     def _never(*_a: Any, **_k: Any) -> Any:
         raise AssertionError("the inbox fold never reads the inventory")
@@ -263,12 +264,12 @@ async def test_the_drain_records_one_signal_per_batch_and_counts_the_folds(monke
 
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     monkeypatch.setattr(inbox, "claim", claim)
-    monkeypatch.setattr(inbox, "record", record)
+    monkeypatch.setattr(inbox_drain, "record", record)
     monkeypatch.setattr(inbox, "_delete_many", delete_many)
     monkeypatch.setattr(inbox, "_superseded", nothing)
     monkeypatch.setattr(inbox, "_fold_into_later", nothing)
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
-    counts = await inbox.drain(400, deadline=time.monotonic() + 60.0)
+    counts = await inbox_drain.drain(400, deadline=time.monotonic() + 60.0)
     # #6301: one CVE, one signal: the 400 deliveries of two products record once.
     assert counts["recorded"] == 1 and counts["coalesced"] == 399
     assert sorted(deleted) == list(range(400))

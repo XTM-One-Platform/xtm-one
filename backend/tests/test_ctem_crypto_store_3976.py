@@ -18,9 +18,11 @@ from sqlalchemy.sql.dml import Delete
 
 from app.integrations.providers.tenable import findings as tenable_findings
 from app.integrations.providers.tenable.crypto import TENABLE_CERTIFICATE
-from app.services import ctem_crypto_inventory as inventory
-from app.services import ctem_crypto_store, ctem_scanner_findings, ctem_signals
+from app.services.ctem.cases import signal_record
 from app.services.ctem.sources import scanner_findings
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
+from app.services.ctem.surface import crypto_inventory as inventory
+from app.services.ctem.surface import crypto_store as ctem_crypto_store
 
 ORG = uuid.uuid4()
 HOST = "pay.acme.io"
@@ -105,7 +107,7 @@ async def test_store_replaces_the_inventory_and_records_one_drift(monkeypatch: p
         recorded.append(kw["signal"])
         return SimpleNamespace(), True
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
     counts = await ctem_crypto_store.store_inventory(
         cast(AsyncSession, db), ORG, "tenable", [old, _rsa(), _rsa(ref="new.acme.io")], critical=lambda _ref: True
     )
@@ -175,8 +177,8 @@ def test_the_tenable_export_states_the_certificate_components_of_open_rows() -> 
 
 
 async def test_a_complete_tenable_sync_stores_its_crypto_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_code_findings
-    from app.services import ctem_signal_sources as sources
+    from app.services.ctem.signals import signal_sources as sources
+    from app.services.ctem.sources import code_findings as ctem_code_findings
 
     stored: list[Any] = []
 
@@ -223,8 +225,8 @@ async def test_a_complete_tenable_sync_stores_its_crypto_inventory(monkeypatch: 
 
 
 async def test_a_pass_with_an_unread_integration_keeps_the_stored_refs(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_code_findings
-    from app.services import ctem_signal_sources as sources
+    from app.services.ctem.signals import signal_sources as sources
+    from app.services.ctem.sources import code_findings as ctem_code_findings
 
     stored: list[Any] = []
     first, second = sorted(str(uuid.uuid4()) for _ in range(2))

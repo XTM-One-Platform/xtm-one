@@ -157,7 +157,7 @@ from app.services.builtin_tool_catalog import (
     withhold_health_tools,
 )
 from app.services.coordination_retention import coordination_retention_days
-from app.services.ctem_verticals import normalize_vertical
+from app.services.ctem.core.verticals import normalize_vertical
 from app.services.handover_types import with_added_handover_targets
 from app.services.integration_notification_auth import mark_oauth_default_changed
 from app.services.kb_helpers import count_provider_failures, enqueue_reembedding, retry_provider_failures_now

@@ -9,8 +9,9 @@ from typing import Any
 import pytest
 
 from app.models.work_item import WorkItem
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_drift_declared as drift
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_drift_declared as drift
+from app.services.ctem.risks import close_reasons
 from app.services.decision_ask import unreadable_reasons
 from app.services.work_item_ask_backfill import card_unreadable
 from tests.test_ctem_case_proposed_close_4194 import (
@@ -32,7 +33,7 @@ RECORD = "3f2b8c1e-9a4d-4b7e-8c21-5d6e7f809a1b"
 
 def _archived_reason() -> str:
     return retire._reason(
-        retire.Retirement(retire.ARCHIVED, RECORD, "github", "inactive"), "cookie in o/r", read_at=NOW
+        retire.Retirement(close_reasons.ARCHIVED, RECORD, "github", "inactive"), "cookie in o/r", read_at=NOW
     )
 
 
@@ -46,7 +47,7 @@ def _readable(option: dict[str, str]) -> bool:
 def test_the_archived_reason_names_the_record_but_the_option_does_not() -> None:
     reason = _archived_reason()
     assert RECORD in reason
-    option = retire.close_option(evidence=retire.ARCHIVED, reason=reason, resolution=retire.RESOLUTION)
+    option = retire.close_option(evidence=close_reasons.ARCHIVED, reason=reason, resolution=retire.RESOLUTION)
     assert _readable(option)
     assert RECORD not in option["effect"]
     assert option["effect"].endswith("asset archived: cookie in o/r")
@@ -54,9 +55,9 @@ def test_the_archived_reason_names_the_record_but_the_option_does_not() -> None:
 
 def test_a_reason_still_unreadable_falls_back_to_the_evidence() -> None:
     option = retire.close_option(
-        evidence=retire.ARCHIVED, reason=f"asset archived: repo {RECORD}", resolution=retire.RESOLUTION
+        evidence=close_reasons.ARCHIVED, reason=f"asset archived: repo {RECORD}", resolution=retire.RESOLUTION
     )
-    assert _readable(option) and option["effect"].endswith(retire.ARCHIVED)
+    assert _readable(option) and option["effect"].endswith(close_reasons.ARCHIVED)
 
 
 def test_a_spoiled_close_option_is_rewritten_once_from_the_payload() -> None:
@@ -69,7 +70,7 @@ def test_a_spoiled_close_option_is_rewritten_once_from_the_payload() -> None:
     assert card_unreadable(spoiled)
     payload = {
         retire.PROPOSED_CLOSE_PAYLOAD: {
-            "evidence": retire.ARCHIVED,
+            "evidence": close_reasons.ARCHIVED,
             "reason": _archived_reason(),
             "resolution": retire.RESOLUTION,
         }

@@ -27,10 +27,11 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_case_versions
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import ctem_cases as tools_module
 from app.services.builtin_tools.ctem import build_ctem_tools
+from app.services.ctem.assets import case_versions as ctem_case_versions
+from app.services.ctem.cases import review_gate
+from app.services.ctem.reporting import cases_view as view_of
 from app.tools.base import ToolCall
 from tests.test_ctem_case_tools import AGENT, ISSUE, _case, env  # noqa: F401 (fixture)
 
@@ -64,7 +65,7 @@ def busy(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespa
     t0 = datetime.now(UTC) - timedelta(days=2)
     cid = env.case.id
     old = [
-        _row(cid, "gate", t0, from_value=view_of.REVIEW_GATE, to_value="waiting", reason="analyst"),
+        _row(cid, "gate", t0, from_value=review_gate.REVIEW_GATE, to_value="waiting", reason="analyst"),
         _row(cid, "treatment_plan", t0 + timedelta(minutes=1), to_value="plan-1", reason="Patch plan"),
         _row(cid, "threat_package", t0 + timedelta(minutes=2), from_value=COVERAGE, to_value=GROUPING, evidence=PAGE),
     ]

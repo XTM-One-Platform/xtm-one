@@ -4,7 +4,7 @@
 every issue fixed below the running versions, every member closed at source)
 and ``remap_members`` retiring every member of an open case cancel the case's
 open ``ctem:`` items (``needs_human`` cleared) and its armed timers through
-``ctem_cases_store.cancel_on_close``, as the loop's own closes do (#3337). An
+``close_cancel.cancel_on_close``, as the loop's own closes do (#3337). An
 item a run holds stays with that run; a recompute that reopens a resolved case
 cancels nothing.
 """
@@ -19,11 +19,15 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_case_delete, ctem_case_versions, ctem_gate_order, roi_records
-from app.services import ctem_case_version_history as version_history
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
+from app.services import roi_records
+from app.services.ctem.assets import case_version_history as version_history
+from app.services.ctem.assets import case_versions as ctem_case_versions
+from app.services.ctem.cases import case_delete as ctem_case_delete
+from app.services.ctem.cases import case_merge, close_cancel, evidence_requests
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.risks import close_reasons
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _assert_cancelled, _case, _item
 
 
@@ -88,8 +92,8 @@ def _scope(monkeypatch: pytest.MonkeyPatch, case: CtemCase, members: list[CtemCa
     async def _none(*_a: Any, **_k: Any) -> None:
         return None
 
-    monkeypatch.setattr(store, "_scope_cases", _cases)
-    monkeypatch.setattr(store, "_members", _members)
+    monkeypatch.setattr(case_merge, "scope_cases", _cases)
+    monkeypatch.setattr(case_merge, "members_by_case", _members)
     monkeypatch.setattr(store, "_recompute_history", _events)
     monkeypatch.setattr(ctem_case_versions, "for_case", _none)
     monkeypatch.setattr(version_history, "record", _none)
@@ -126,7 +130,9 @@ async def _recompute(
     return db
 
 
-@pytest.mark.parametrize("evidence", [rules.FIXED_IN_INVENTORY, rules.ALL_FIXED_BELOW_RUNNING, rules.CLOSED_AT_SOURCE])
+@pytest.mark.parametrize(
+    "evidence", [rules.FIXED_IN_INVENTORY, rules.ALL_FIXED_BELOW_RUNNING, close_reasons.CLOSED_AT_SOURCE]
+)
 async def test_a_recompute_resolve_cancels_the_case_work(
     work: dict[str, Any], monkeypatch: pytest.MonkeyPatch, evidence: str
 ) -> None:
@@ -186,7 +192,7 @@ async def test_a_system_close_cancels_the_evidence_item_too(
     work["bind"](case)
     evidence = _item(f"ctem:evidence:{case.id}")
     work["items"].insert(0, evidence)
-    await _recompute(monkeypatch, case, new_state="resolved", evidence=rules.CLOSED_AT_SOURCE)
+    await _recompute(monkeypatch, case, new_state="resolved", evidence=close_reasons.CLOSED_AT_SOURCE)
     assert evidence.status == "cancelled" and evidence.needs_human is False
     assert "the platform" in evidence.result
 
@@ -208,9 +214,9 @@ async def test_a_system_close_answers_the_open_evidence_requests(
     db = await _recompute(monkeypatch, case, new_state="resolved", evidence=rules.FIXED_IN_INVENTORY, events=history)
     answered = [e for e in db.added if isinstance(e, CtemCaseEvent) and e.kind == "evidence_request"]
     assert [(e.to_value, e.reason, e.evidence) for e in answered] == [
-        ("answered", "Installed version of openssl on the Linux servers", store.OBSOLETE_EVIDENCE_REQUEST)
+        ("answered", "Installed version of openssl on the Linux servers", close_cancel.OBSOLETE_EVIDENCE_REQUEST)
     ]
-    assert ctem_gate_order.open_evidence_requests([*history, *answered]) == []
+    assert evidence_requests.open_evidence_requests([*history, *answered]) == []
 
 
 async def test_a_person_close_leaves_the_evidence_requests(
@@ -219,7 +225,7 @@ async def test_a_person_close_leaves_the_evidence_requests(
     case = _case(state="analyzing")
     work["bind"](case)
     db = _Db([_request(case, "Installed version", "open")])
-    await store.cancel_on_close(db, case, state="resolved", actor="u1", actor_kind="user", now=NOW)  # type: ignore[arg-type]
+    await close_cancel.cancel_on_close(db, case, state="resolved", actor="u1", actor_kind="user", now=NOW)  # type: ignore[arg-type]
     assert db.added == []
 
 
@@ -303,20 +309,20 @@ async def test_a_system_close_keeps_an_item_a_flow_holds(work: dict[str, Any]) -
     flow_item = _item(f"ctem:remediation:{case.id}", status="claimed")
     work["items"].append(flow_item)
     db = _FlowDb([str(flow_item.id)])
-    await store.cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=NOW)  # type: ignore[arg-type]
+    await close_cancel.cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=NOW)  # type: ignore[arg-type]
     assert flow_item.status == "claimed"
     assert {i.status for i in work["items"] if i is not flow_item} == {"cancelled"}
 
 
 async def test_a_retired_asset_resolve_answers_the_open_evidence_requests(work: dict[str, Any]) -> None:
-    from app.services import ctem_case_asset_retire as retire
+    from app.services.ctem.cases import case_asset_retire as retire
 
     case = _case(state="analyzing")
     work["bind"](case)
     db = _Db([_request(case, "Installed version", "open")])
     await retire._cancel_decisions(db, case, evidence=retire.REMOVED, subject="host-1", now=NOW)  # type: ignore[arg-type]
     answered = [e for e in db.added if isinstance(e, CtemCaseEvent) and e.kind == "evidence_request"]
-    assert [(e.to_value, e.evidence) for e in answered] == [("answered", store.OBSOLETE_EVIDENCE_REQUEST)]
+    assert [(e.to_value, e.evidence) for e in answered] == [("answered", close_cancel.OBSOLETE_EVIDENCE_REQUEST)]
 
 
 async def test_the_cleanup_leaves_an_item_requeued_after_the_close(work: dict[str, Any]) -> None:

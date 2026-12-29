@@ -4,7 +4,7 @@
 
 Each degrades to an empty value or ``None`` when OpenCTI cannot answer, so one failing query never
 blocks the others. What a posture asks and how it scores the answers is
-:mod:`app.services.ctem_metrics_collector`.
+:mod:`app.services.ctem.reporting.metrics_collector`.
 """
 
 from __future__ import annotations

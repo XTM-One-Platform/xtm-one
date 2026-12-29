@@ -13,9 +13,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_validation_healthcheck as healthcheck
-from app.services import ctem_validation_scenario as scenario
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import validation_healthcheck as healthcheck
+from app.services.ctem.validation import validation_scenario as scenario
 from app.services.decision_ask import MAX_EFFECT_CHARS
 
 _COLLECTOR = ["security_system_collector"]

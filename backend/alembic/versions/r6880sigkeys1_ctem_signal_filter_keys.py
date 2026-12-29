@@ -33,7 +33,7 @@ import sqlalchemy as sa
 
 from alembic import op
 from app.core.migration_ddl import column_exists, create_index_in_place, set_lock_timeout, terminate_lock_holders
-from app.services import ctem_signal_filter_keys as keys
+from app.services.ctem.signals import signal_filter_keys as keys
 
 revision: str = "r6880sigkeys1"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase

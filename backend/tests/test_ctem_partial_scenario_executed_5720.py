@@ -18,9 +18,10 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_validation_scenario as scenario_mod
-from app.services import ctem_validation_window as window_mod
+from app.services.ctem.cases import case_publish
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.validation import validation_scenario as scenario_mod
+from app.services.ctem.validation import validation_window as window_mod
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 _SCENARIO_ID = "5a2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b5720"
@@ -154,7 +155,7 @@ async def test_an_unreadable_record_read_answers_none() -> None:
     assert await window_mod.inject_executions(read, "sim-5720") is None
 
 
-async def _no_publish(_pending: loop.PendingEvents) -> None:
+async def _no_publish(_pending: pending_events.PendingEvents) -> None:
     return None
 
 
@@ -172,11 +173,11 @@ async def test_the_validation_entry_records_what_executed(
         seen["read"] = (user_id, simulation_id)
         return _executions(A="SUCCESS", B="ERROR", C="TIMEOUT"), False
 
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.scoping import case_history
 
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     monkeypatch.setattr(window_mod, "executions_at_record", _read)
-    monkeypatch.setattr(loop, "publish_pending", _no_publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _no_publish)
     body = json.loads(
         await env.call(
             "record_ctem_case_validation",

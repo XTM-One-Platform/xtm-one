@@ -15,7 +15,7 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_assets as case_assets
+from app.services.ctem.assets import case_assets
 
 ORG = uuid.uuid4()
 HOST = uuid.uuid4()
@@ -137,11 +137,11 @@ async def test_a_store_that_cannot_be_read_leaves_the_rows_as_they_are() -> None
 def test_the_case_read_and_the_case_page_resolve_the_issue_named_rows() -> None:
     from pathlib import Path
 
-    root = Path(case_assets.__file__).resolve().parents[1]
+    root = Path(case_assets.__file__).resolve().parents[3]
     tool = (root / "services" / "builtin_tools" / "ctem_cases.py").read_text()
     page = (root / "api" / "v1" / "ctem_cases.py").read_text()
     assert "case_assets.resolve_named_rows(" in tool
     # #6307: the page resolves them through the asset table's shared input, the agents' case read too.
-    shared = (root / "services" / "ctem_case_asset_table.py").read_text()
+    shared = (root / "services" / "ctem" / "cases" / "case_asset_table.py").read_text()
     assert "ctem_case_asset_table.affected_for_case(" in page
     assert "case_assets.resolve_named_rows(" in shared

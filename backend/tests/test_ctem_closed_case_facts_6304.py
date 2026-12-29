@@ -18,9 +18,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools.ctem_cases import _cve_rollups
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
 CVE = "CVE-2026-6304"

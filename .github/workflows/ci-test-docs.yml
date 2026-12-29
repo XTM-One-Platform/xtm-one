@@ -37,7 +37,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
           # git-revision-date-localized >= 1.6.0 detects a shallow clone and
@@ -50,14 +50,14 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.15"
+          version: "0.14.0"
           enable-cache: false
 
       # docs/.venv, then first on the PATH for mkdocs and mike.
@@ -80,7 +80,7 @@ jobs:
         run: echo "prefix=docs-git-committers-${{ hashFiles('docs/mkdocs.yml', 'docs/uv.lock') }}-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
 
       - name: Restore page contributors cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: docs/.cache/plugin/git-committers
           key: ${{ steps.contributors-cache.outputs.prefix }}-${{ github.run_id }}
@@ -111,7 +111,7 @@ jobs:
       # plugin writes it before --strict aborts, partial lists included.
       - name: Save page contributors cache
         if: steps.build.outputs.contributors == 'complete'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: docs/.cache/plugin/git-committers
           key: ${{ steps.contributors-cache.outputs.prefix }}-${{ github.run_id }}

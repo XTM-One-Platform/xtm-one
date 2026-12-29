@@ -18,13 +18,14 @@ from app.integrations.providers.aikido import deliveries as aikido
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-from app.services import ctem_case_issue_fold as fold
-from app.services import ctem_open_devices as opened
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_refused as refused
-from app.services import ctem_signals as signals
-from app.services.ctem_case_unaffected_close import close_unaffected_patch_cases
-from app.services.ctem_settled_devices import named_devices
+from app.services.ctem.assets.settled_devices import named_devices
+from app.services.ctem.cases import signal_record
+from app.services.ctem.cases.case_unaffected_close import close_unaffected_patch_cases
+from app.services.ctem.scoping import advisory_members
+from app.services.ctem.signals import open_devices as opened
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signal_refused as refused
+from app.services.ctem.signals import signals
 from tests import test_ctem_member_devices_6728_postgres as members
 from tests import test_ctem_settled_devices_6685_postgres as base
 
@@ -100,7 +101,7 @@ async def test_a_claim_worded_differently_keeps_the_device(world: Any) -> None:
 
     async def claim(host: str, summary: str) -> CtemSignal:
         async with world.sessions() as session:
-            row, _ = await signals.record_signal(
+            row, _ = await signal_record.record_signal(
                 session,
                 organization_id=world.org,
                 signal=signals.SignalInput(
@@ -115,10 +116,10 @@ async def test_a_claim_worded_differently_keeps_the_device(world: Any) -> None:
                 now=NOW,
             )
             await base._confirm(session, row)
-            from app.services import ctem_case_loop as loop
+            from app.services.ctem.cases import case_open
 
             if row.case_id is None:
-                await loop.open_from_signal(session, row, now=NOW)
+                await case_open.open_from_signal(session, row, now=NOW)
             await session.commit()
             found: CtemSignal = row
             return found
@@ -253,16 +254,18 @@ def test_a_member_is_the_same_only_on_the_same_devices() -> None:
             decision={"reconcile": reconcile} if reconcile is not None else {},
         )
 
-    assert fold.unmatched_devices(signal("A")) == fold.unmatched_devices(signal("a")) == {"a"}
+    assert advisory_members.unmatched_devices(signal("A")) == advisory_members.unmatched_devices(signal("a")) == {"a"}
     # The inventory matched them: the identity compares the assets, whatever each source writes.
-    assert fold.unmatched_devices(signal("lap-b", reconcile={"assets": ["LAP-B.corp.example"]})) == frozenset()
-    assert fold.unmatched_devices(signal("x", reconcile={"assets": [], "unmatched_assets": ["x"]})) == {"x"}
+    assert (
+        advisory_members.unmatched_devices(signal("lap-b", reconcile={"assets": ["LAP-B.corp.example"]})) == frozenset()
+    )
+    assert advisory_members.unmatched_devices(signal("x", reconcile={"assets": [], "unmatched_assets": ["x"]})) == {"x"}
     # A device id settles the device (#6688): the name it goes by never sets two of its signals apart.
     known = [signal("id-1", name, reconcile={"unmatched_assets": [name]}) for name in ("lap-b", "lap-b-old")]
     for row in known:
         row.source_provider, row.source_external_id = "crowdstrike", "id-1:finding"
         row.evidence = {**row.evidence, "cve_id": CVE}
-    held = [(fold.member_identity(row, {}), fold.unmatched_devices(row)) for row in known]
+    held = [(advisory_members.member_identity(row, {}), advisory_members.unmatched_devices(row)) for row in known]
     assert held[0] == held[1] == (("crowdstrike", (CVE,), ("device:id-1",)), frozenset())
 
 

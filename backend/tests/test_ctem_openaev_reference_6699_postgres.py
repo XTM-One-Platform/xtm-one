@@ -21,11 +21,13 @@ from app.models.organization_asset import OrganizationAsset, OrganizationAssetSo
 from app.models.organization_asset_owner import OrganizationAssetOwner
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.models.user import User
-from app.services import ctem_case_assets, ctem_cases_view
-from app.services import ctem_case_owner as owner_of
 from app.services import exposure_findings as ef
+from app.services.ctem.assets import case_assets as ctem_case_assets
 from app.services.ctem.assets import identifier_index
-from app.services.ctem_case_devices import case_devices
+from app.services.ctem.assets.case_devices import case_devices
+from app.services.ctem.cases import case_owner as owner_of
+from app.services.ctem.cases import view_generation
+from app.services.ctem.reporting import cases_view as ctem_cases_view
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_cases_view_cache import FakeRedis
 
@@ -42,7 +44,7 @@ def _alone(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     async def own_redis() -> Any:
         return redis
 
-    monkeypatch.setattr(ctem_cases_view, "_redis", own_redis)
+    monkeypatch.setattr(view_generation, "redis", own_redis)
     monkeypatch.setattr(ctem_cases_view, "_revalidate", lambda *_a, **_k: None)
     monkeypatch.setattr(api, "_require_xtm_one", lambda: None)
     monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)

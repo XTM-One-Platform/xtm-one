@@ -177,7 +177,7 @@ OTHER_COLUMN_READS: dict[str, str] = {
     "integrations/providers/openapi.py:decrypt_extra": _PENDING_EXTRA_CONFIG,
     "services/builtin_tools/agent_builder.py:build_agent_builder_tool._update_integration": _PENDING_EXTRA_CONFIG,
     # Reads the list of webhooks XTM One made (target, events) alone, never a credential (#6860).
-    "services/ctem_signal_sources.py:managed_webhooks": _PENDING_EXTRA_CONFIG,
+    "services/ctem/signals/signal_sources.py:managed_webhooks": _PENDING_EXTRA_CONFIG,
     "services/slack_notification_auth.py:load_slack_signing_secrets": _PENDING_EXTRA_CONFIG,
     "services/integration_user_credentials.py:account_extra": _PENDING_EXTRA_CONFIG,
     "services/integration_user_credentials.py:configuration_extra": _PENDING_EXTRA_CONFIG,

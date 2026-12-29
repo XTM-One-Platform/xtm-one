@@ -24,11 +24,11 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.integrations.providers.opencti import cve_reads
-from app.services import ctem_background_passes as passes
-from app.services import ctem_cve_software as cve
-from app.services import ctem_pass_runs
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets import cve_software as cve
+from app.services.ctem.scheduling import background_passes as passes
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization.profile import PrioritizationPolicy
 
 NOW = datetime(2026, 12, 20, 10, 0, tzinfo=UTC)

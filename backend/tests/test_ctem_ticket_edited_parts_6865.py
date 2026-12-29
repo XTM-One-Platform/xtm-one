@@ -18,8 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.providers.github import ticketing as gh_tk
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticketing as tk
 from tests.test_ctem_ticket_fields_6865 import Jira, ServiceNow
 from tests.test_ctem_ticket_ownership_6448 import (  # noqa: F401
     APPROVED,

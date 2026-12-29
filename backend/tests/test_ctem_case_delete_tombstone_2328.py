@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_case_delete as case_delete
+from app.services.ctem.cases import case_delete
 
 NOW = datetime(2026, 11, 25, 10, 0, tzinfo=UTC)
 DRAFT = "https://ctem.octi.example/dashboard/data/import/draft/52ad5359-0000-4000-8000-000000000000"

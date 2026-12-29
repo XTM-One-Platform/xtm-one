@@ -3,7 +3,7 @@
 """The cryptographic inventories the discovery tools state, stored per asset (#3976, slice 3b).
 
 One row per organization, source and asset ref: the components that source read
-on that asset at its last complete read (``ctem_crypto_inventory.CryptoComponent``
+on that asset at its last complete read (``crypto_inventory.CryptoComponent``
 as dicts), replaced whole by the next read. The post-quantum readiness roll-up
 joins them to the asset's readiness group; the drift rule compares a read with the
 row it replaces (a first read is the baseline).

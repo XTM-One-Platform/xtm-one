@@ -523,7 +523,7 @@ async def _carry_case_ownership(db: AsyncSession, source: Fleet, fork: Fleet, co
     at the fork, so they never hear the source's cases, and the copies get the
     ``ctem`` tool group (a built-in source holds the case tools by being built-in).
     """
-    from app.services.ctem_case_routing import parse_declaration, point_case_listeners
+    from app.services.ctem.cases.case_routing import parse_declaration, point_case_listeners
 
     declared = parse_declaration(source.case_ownership)
     if declared is None:

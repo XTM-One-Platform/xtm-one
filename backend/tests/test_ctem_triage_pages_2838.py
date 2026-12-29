@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signals as signals
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signals
 
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 

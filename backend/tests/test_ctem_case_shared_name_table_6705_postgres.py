@@ -16,9 +16,9 @@ from sqlalchemy import update
 
 from app.models.ctem_case import CtemCase
 from app.models.organization_asset import OrganizationAssetSource
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_unaffected_close as unaffected
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.cases import case_unaffected_close as unaffected
 from tests.test_ctem_case_former_name_6705_postgres import OTHER, _known_as, _shared
 from tests.test_ctem_unaffected_close_hold_6661_postgres import NOW
 from tests.test_ctem_upgrade_case_one_device_list_6705_postgres import (

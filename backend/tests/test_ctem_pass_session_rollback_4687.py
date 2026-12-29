@@ -28,11 +28,14 @@ from typing import Any
 import pytest
 from sqlalchemy.exc import DBAPIError, PendingRollbackError
 
-from app.services import ctem_background_passes as passes
-from app.services import ctem_pass_runs, ctem_signal_inbox
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
 from app.services.ctem.core import pass_records
+from app.services.ctem.scheduling import background_passes as passes
+from app.services.ctem.scheduling import pass_budget
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+from app.services.ctem.scoping import gate_reads
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
 NOW = datetime(2026, 12, 10, 14, 0, tzinfo=UTC)
 
@@ -125,7 +128,7 @@ def pass_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
 
     monkeypatch.setattr(store, "lookup_retry_due", _due)
     monkeypatch.setattr(passes, "_paused", _not_paused)
-    monkeypatch.setattr(ctem_signal_inbox, "gate_reads_ready", _ready)
+    monkeypatch.setattr(gate_reads, "gate_reads_ready", _ready)
     fresh: dict[tuple[Any, ...], tuple[float, Any]] = {}
     monkeypatch.setattr(ctem_signal_inbox, "shared_gate_reads", lambda: fresh)
     monkeypatch.setattr(database, "async_session", _Session)
@@ -136,8 +139,8 @@ def pass_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
     monkeypatch.setattr(pass_records, "read", _read)
     monkeypatch.setattr(ctem_pass_runs, "lookup_retry_settings", dict)
     monkeypatch.setattr(passes, "_record_cancel", _record_cancel)
-    monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.1)
-    monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.2)
+    monkeypatch.setattr(pass_budget, "PASS_BUDGET_SECONDS", 0.1)
+    monkeypatch.setattr(pass_budget, "PASS_GRACE_SECONDS", 0.2)
     return seen
 
 

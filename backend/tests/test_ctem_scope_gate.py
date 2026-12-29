@@ -12,8 +12,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import cve_reads
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization import profile as oc
 from tests.ctem_related import echo
 
@@ -158,7 +158,7 @@ def test_a_policy_exclusion_discards():
 
 @pytest.mark.parametrize("kev", [False, True])
 def test_a_signal_the_accepted_risks_cover_goes_to_the_watchlist(kev):
-    """#6744: the ledger says what is covered (``ctem_accepted_risks.covering``); the gate records its reason."""
+    """#6744: the ledger says what is covered (``acceptance_cover.covering``); the gate records its reason."""
     held = ("accepted as a risk", "accepted_no_new_fact", {"owner": "CISO", "until": "2027-01-31"})
     facts = _facts(path="new_vulnerability", lens="world", kind="software", ref="nginx", cve="CVE-2026-12345", kev=kev)
     accepted = gate.decide(_profile(), facts, today=TODAY, accepted=held)

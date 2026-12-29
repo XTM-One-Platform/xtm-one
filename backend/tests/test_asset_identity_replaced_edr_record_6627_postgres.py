@@ -26,13 +26,12 @@ from app.models.organization_asset import OrganizationAsset, OrganizationAssetSo
 from app.models.organization_asset_owner import OrganizationAssetOwner
 from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
 from app.models.organization_profile import OrganizationProfileRecord
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_inventory_staleness as staleness
-from app.services import ctem_sensor_coverage as coverage
 from app.services import exposure_finding_assets as links
 from app.services import exposure_findings as ef
-from app.services.ctem.assets import live_devices
+from app.services.ctem.assets import case_assets, live_devices
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import inventory_staleness as staleness
+from app.services.ctem.cases import sensor_coverage as coverage
 from app.services.inventory import asset_owners as owners
 from app.services.inventory import asset_records as records
 from app.services.inventory import asset_store as store

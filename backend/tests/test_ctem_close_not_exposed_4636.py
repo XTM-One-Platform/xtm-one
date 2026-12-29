@@ -20,10 +20,11 @@ import pytest
 
 from app.agents import builtin_agents as ba
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
-from app.services import ctem_reachability_control as reach
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases import close_cancel, validation_record
+from app.services.ctem.scoping import same_upgrade
+from app.services.ctem.validation import reachability_control as reach
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 SCAN = "openaev one-off nmap -Pn -sT sim-42: 22/tcp filtered, 3389/tcp filtered"
@@ -83,7 +84,7 @@ def closes(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         seen.append((case.id, kw["state"]))
         return 1
 
-    monkeypatch.setattr(store, "cancel_on_close", _cancel)
+    monkeypatch.setattr(close_cancel, "cancel_on_close", _cancel)
     return seen
 
 
@@ -141,7 +142,7 @@ async def test_no_close_answer_is_no_close_decision(gates: list[Any]) -> None:
 
 async def test_choosing_the_close_option_resolves_not_relevant_with_the_scan(closes: list[Any]) -> None:
     db, case = _Db([_gate("ctem.validation.non_readonly", "close_not_exposed")]), _case()
-    await _close(db, case, rules.NOT_RELEVANT)
+    await _close(db, case, same_upgrade.NOT_RELEVANT)
     assert (case.state, case.resolution_kind) == ("resolved", "not_relevant")
     assert closes == [(case.id, "resolved")]
 
@@ -166,7 +167,7 @@ def test_a_free_text_close_is_recorded_as_the_close_option() -> None:
 
 async def test_a_free_text_close_recorded_with_the_option_closes(closes: list[Any]) -> None:
     db, case = _Db([_gate("ctem.validation.non_readonly", "close_not_exposed")]), _case()
-    await _close(db, case, rules.NOT_RELEVANT)
+    await _close(db, case, same_upgrade.NOT_RELEVANT)
     gates = [e for e in db.added if getattr(e, "kind", None) == "gate"]
     assert case.state == "resolved" and not any(g.from_value == "ctem.close_without_retest" for g in gates)
 
@@ -217,7 +218,7 @@ async def test_a_derived_inventory_control_that_answered_makes_all_filtered_not_
 
             return _Savepoint()
 
-    await loop.record_validation(
+    await validation_record.record_validation(
         cast(Any, _Session()),
         case,
         provider="openaev",
@@ -249,4 +250,4 @@ def test_a_dead_derived_control_is_still_an_egress_fault() -> None:
     # a pending control (answered None, #4772) is recorded, never an egress fault.
     assert 'if checked is not None and checked["answered"] is False:' in source
     fault = source.index("reach.alert_scanner_egress")
-    assert fault < source.index("await case_loop.record_validation(", fault - 2000)
+    assert fault < source.index("await validation_record.record_validation(", fault - 2000)

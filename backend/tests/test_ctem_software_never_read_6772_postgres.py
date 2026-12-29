@@ -14,11 +14,10 @@ from sqlalchemy import select, update
 from app.models.ctem_case import CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAssetSoftware
-from app.services import ctem_case_asset_table as asset_table
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
-from app.services import ctem_unaffected_close_repair as repair
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_asset_table as asset_table
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.cases import product_fix_repair
 from tests.test_ctem_unaffected_close_hold_6661_postgres import (
     NOW,
     READ_SINCE,
@@ -122,26 +121,14 @@ async def test_the_history_names_no_member_with_no_software_listed_as_set_apart(
         case = await _member(session, *software, case=EDITOR)
         signal = (await session.execute(select(CtemSignal))).scalar_one()
         signal.subject_kind, signal.subject_ref = "asset", "host-1"
-        await loop._record_set_apart(session, case, [signal], now=NOW)
+        await product_fix_repair._record_set_apart(session, case, [signal], now=NOW)
         await session.flush()
-        query = select(CtemCaseEvent.to_value).where(CtemCaseEvent.reason == loop.SET_APART_REASON)
+        query = select(CtemCaseEvent.to_value).where(CtemCaseEvent.reason == product_fix_repair.SET_APART_REASON)
         assert (await session.execute(query)).scalar_one_or_none() == noted
 
 
-async def test_the_upgrade_repair_does_not_reopen_a_case_closed_on_such_a_device() -> None:
-    async with _database() as sessions, sessions() as session:
-        case = await _member(session, OTHER, case=EDITOR)
-        assert await _settle(session, case) is True
-        # As a case closed before this rule: its one member has no software listed.
-        for row in (await session.execute(select(OrganizationAssetSoftware))).scalars():
-            await session.delete(row)
-        await session.commit()
-        reopened, read, _last = await repair.reopen_wrong_unaffected_closes(session, now=NOW + timedelta(hours=1))
-        assert (reopened, read) == (0, 1) and case.state == "resolved"
-
-
 async def test_the_software_of_another_organization_says_nothing() -> None:
-    from app.services.ctem_case_gate_products import with_software_listed
+    from app.services.ctem.assets.case_gate_products import with_software_listed
 
     async with _database() as sessions, sessions() as session:
         org_id = await _org(session)

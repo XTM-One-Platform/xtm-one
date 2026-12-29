@@ -18,8 +18,8 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_case_demo as demo
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import case_demo as demo
+from app.services.ctem.cases import cases_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 NOW = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
@@ -334,13 +334,9 @@ async def test_a_copy_reset_to_scoping_of_a_case_closed_not_relevant_waits_on_th
 
 @pytest.mark.integration
 async def test_a_copy_of_a_card_flagged_stale_on_retarget_starts_unflagged() -> None:
-    from app.services.ctem_decision_retarget import (
-        FILED_FOR_KEY,
-        RETARGETED_TO_KEY,
-        STALE_KEY,
-        decision_version,
-        stale_retarget,
-    )
+    from app.services.ctem.cases.decision_notes import FILED_FOR_KEY, RETARGETED_TO_KEY
+    from app.services.ctem.cases.decision_recheck import STALE_KEY
+    from app.services.ctem.decisions.decision_retarget import decision_version, stale_retarget
 
     async with _database() as sessions, sessions() as session:
         world = await _world(session)

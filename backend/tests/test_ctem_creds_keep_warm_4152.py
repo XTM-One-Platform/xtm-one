@@ -14,7 +14,7 @@ import asyncio
 
 import pytest
 
-from app.services import ctem_cases_source as source
+from app.services.ctem.cases import cases_source as source
 from app.services.ctem.core import own_session
 
 

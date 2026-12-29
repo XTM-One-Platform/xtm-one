@@ -10,8 +10,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_sensor_coverage as coverage
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import sensor_coverage as coverage
 from app.services.inventory.connectors import microsoft
 from tests.test_ctem_case_rescope_4181 import NOW
 from tests.test_ctem_case_rescope_blind_spot_4216 import _sensor_signal

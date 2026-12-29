@@ -38,7 +38,7 @@ describe("signal source settings (#2436)", () => {
     expect(sourceKindText(t, { kind: "listener", name: "code_scanning" })).toBe("Live listener · Code scanning");
     expect(sourceKindText(t, { kind: "listener", name: "secret_scanning" })).toBe("Live listener · Secret scanning");
     expect(sourceKindText(t, { kind: "pass" })).toBe("Scheduled pass");
-    // Every name the backend declares has a label (backend/app/services/ctem_signal_sources.py).
+    // Every name the backend declares has a label (backend/app/services/ctem/signals/signal_sources.py).
     for (const name of ["indicator_sighting", "code_scanning", "secret_scanning", "finding_created", "asset_created"] as const) {
       expect(SOURCE_NAME_LABEL[name]).toBeTruthy();
     }

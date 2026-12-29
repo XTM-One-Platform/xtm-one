@@ -11,7 +11,7 @@ a one-word package names a dotted reference only before an ecosystem suffix (``E
 
 from __future__ import annotations
 
-from app.services import ctem_primary_assets as pa
+from app.services.ctem.assets import primary_assets as pa
 
 CODE = "Source code"
 WORKSTATIONS = "Employee workstations"

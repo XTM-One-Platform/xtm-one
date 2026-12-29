@@ -23,7 +23,7 @@ import pytest
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import package_reads
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_threat_package_live as package_live
+from app.services.ctem.validation import threat_package_live as package_live
 from tests.test_ctem_case_tools import _Db, env  # noqa: F401  (fixture)
 
 GROUPING = "8a3e2f10-4c5d-4b6e-9f70-1a2b3c4d5e6f"

@@ -24,7 +24,7 @@ from app.models.organization import Organization
 from app.models.platform_timer import TIMER_ARMED, TIMER_CANCELLED, PlatformTimer
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import cases_store as store
 
 pytestmark = pytest.mark.integration
 

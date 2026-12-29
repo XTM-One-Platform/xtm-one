@@ -43,7 +43,7 @@ RETENTION_KEYS: dict[str, str] = {
     # last activity (completed_at, else created_at): services/run_retention.py.
     "assignment_run_days": "assignment_run_retention_days",
     # CTEM signals the scope gate discarded, deleted N days after their last sighting
-    # (``last_seen_at``), a person's dismissal and a signal in a case never: services/ctem_signal_retention.py.
+    # (``last_seen_at``), a person's dismissal and a signal in a case never: services/ctem/scheduling/signal_retention.py.
     "ctem_signal_discarded_days": "ctem_signal_discarded_retention_days",
     # Watchlist CTEM signals, deleted N days after their last sighting (#2581).
     "ctem_signal_watchlist_days": "ctem_signal_watchlist_retention_days",

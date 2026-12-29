@@ -15,7 +15,7 @@
 
 ``compact`` and ``fields`` have the names, the refusals and the behaviour they have on ``list_ctem_signals``
 (#4225). They also say which reads the page needs: a read whose keys are not answered is not made, so a short
-answer costs less than the full one. Pure: the filters run in ``ctem_cases_view.list_for_viewer``.
+answer costs less than the full one. Pure: the filters run in ``cases_view.list_for_viewer``.
 """
 
 from __future__ import annotations
@@ -29,12 +29,12 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from datetime import datetime
 
-#: The keys of a row that come from the case history (``ctem_case_version_history.with_asset_count``).
+#: The keys of a row that come from the case history (``case_version_history.with_asset_count``).
 ASSET_COUNT_KEYS: frozenset[str] = frozenset(
     {"asset_count", "asset_count_source", "asset_count_as_of", "asset_count_reason"}
 )
 #: Those the inventory's running versions and the evidence requests of the history settle
-#: (``ctem_version_match.reconcile_rows_unverified``).
+#: (``version_match.reconcile_rows_unverified``).
 VERSION_KEYS: frozenset[str] = frozenset(
     {
         "version_unverified",
@@ -44,9 +44,9 @@ VERSION_KEYS: frozenset[str] = frozenset(
         "version_inventory_unread",
     }
 )
-#: The one the routing backlog gives (``ctem_case_routing.catch_up_places``).
+#: The one the routing backlog gives (``case_routing.catch_up_places``).
 CATCH_UP_KEYS: frozenset[str] = frozenset({"catch_up"})
-#: The ``fields`` a full list may keep: the keys of ``ctem_cases_view.summary``, then those the reads above and
+#: The ``fields`` a full list may keep: the keys of ``cases_view.summary``, then those the reads above and
 #: the tool add. A key a full row leaves out (``catch_up`` of a case that waits for nothing) is left out here too.
 CASE_KEYS: tuple[str, ...] = (
     "id",

@@ -25,7 +25,7 @@ decision routed to one of them is re-addressed, in order, to:
 
 1. its other recipient groups that still have an active member;
 2. the CTEM ``decide`` groups with notify on and an active member
-   (``ctem_access.gate_recipient``), for a decision that waited on groups;
+   (``access.gate_recipient``), for a decision that waited on groups;
 3. the owner of its owner agent's home fleet, when a person owns that fleet;
 4. its own user, when that user is an active person;
 5. the administrators (no recipient stored): they are notified at once, never
@@ -121,7 +121,7 @@ async def groups_without_active_member(db: Any, group_ids: Iterable[Any]) -> set
 
 
 async def _ctem_groups(db: Any, dead: set[str]) -> list[str]:
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
     from app.services.work_item_recipient import group_refs
 
     refs = group_refs(await ctem_access.gate_recipient(db)) or []

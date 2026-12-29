@@ -13,8 +13,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from app.services import ctem_code_findings as code
 from app.services import exposure_findings as ef
+from app.services.ctem.sources import code_findings as code
 from app.services.software_names import display_software
 
 

@@ -11,7 +11,8 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import inventory_rows, product_keys
 
 
 def _row(
@@ -32,7 +33,7 @@ def test_the_platform_read_binds_the_product_keys_never_the_asset_ids() -> None:
     from sqlalchemy.dialects import postgresql
 
     org = uuid.uuid4()
-    statement = versions._platforms_query(org, ("google chrome",))
+    statement = inventory_rows._platforms_query(org, ("google chrome",))
     compiled = statement.compile(dialect=postgresql.dialect())  # type: ignore[no-untyped-call]
     sql = str(compiled)
     assert "organization_asset_software" in sql
@@ -83,28 +84,28 @@ def test_a_known_fixed_version_counts_the_assets_below_and_on_it():
 
 
 def test_the_product_matches_on_the_label_or_vendor_and_product():
-    assert versions.matches_case("Microsoft Windows", "Microsoft", "Windows")
-    assert versions.matches_case("Microsoft Windows", "", "microsoft  windows")
-    assert not versions.matches_case("Microsoft Windows", "Microsoft", "Office")
-    assert not versions.matches_case("nginx", "F5", "nginx plus")
-    assert versions.product_keys("Microsoft Windows") == ("microsoft windows", "windows", "microsoft_windows")
-    assert versions.product_keys("nginx") == ("nginx",)
-    assert versions.product_keys(None) == ()
+    assert inventory_rows.matches_case("Microsoft Windows", "Microsoft", "Windows")
+    assert inventory_rows.matches_case("Microsoft Windows", "", "microsoft  windows")
+    assert not inventory_rows.matches_case("Microsoft Windows", "Microsoft", "Office")
+    assert not inventory_rows.matches_case("nginx", "F5", "nginx plus")
+    assert product_keys.product_keys("Microsoft Windows") == ("microsoft windows", "windows", "microsoft_windows")
+    assert product_keys.product_keys("nginx") == ("nginx",)
+    assert product_keys.product_keys(None) == ()
 
 
 def test_a_publisher_spelled_with_its_company_form_still_matches() -> None:
     """#1736: device inventories write the publisher as ``Google LLC`` or prefix the product with it."""
-    assert versions.publisher_key("Google LLC") == "google"
-    assert versions.publisher_key("Microsoft Corporation") == "microsoft"
-    assert versions.publisher_key("Mozilla, Inc.") == "mozilla"
-    assert versions.publisher_key("LLC") == "llc"
-    assert versions.matches_case("Google Chrome", "Google LLC", "Chrome")
-    assert versions.matches_case("Google Chrome", "Google LLC", "Google LLC Google Chrome")
-    assert versions.matches_case("Google Chrome", "", "Google LLC Google Chrome")
-    assert versions.matches_case("Chrome", "Google LLC", "Google LLC Chrome")
+    assert inventory_rows.publisher_key("Google LLC") == "google"
+    assert inventory_rows.publisher_key("Microsoft Corporation") == "microsoft"
+    assert inventory_rows.publisher_key("Mozilla, Inc.") == "mozilla"
+    assert inventory_rows.publisher_key("LLC") == "llc"
+    assert inventory_rows.matches_case("Google Chrome", "Google LLC", "Chrome")
+    assert inventory_rows.matches_case("Google Chrome", "Google LLC", "Google LLC Google Chrome")
+    assert inventory_rows.matches_case("Google Chrome", "", "Google LLC Google Chrome")
+    assert inventory_rows.matches_case("Chrome", "Google LLC", "Google LLC Chrome")
     # Never a product that merely ends with the label behind something that is not its publisher.
-    assert not versions.matches_case("Chrome", "Google LLC", "Remote Desktop Chrome")
-    assert not versions.matches_case("nginx", "F5", "nginx plus")
+    assert not inventory_rows.matches_case("Chrome", "Google LLC", "Remote Desktop Chrome")
+    assert not inventory_rows.matches_case("nginx", "F5", "nginx plus")
 
 
 def test_running_versions_count_the_publisher_prefixed_rows() -> None:
@@ -123,7 +124,7 @@ def test_running_versions_count_the_publisher_prefixed_rows() -> None:
 
 def test_the_product_read_also_covers_the_publisher_prefixed_key() -> None:
     stored = ("google llc google_chrome%", "google_chrome%", "googlexchromey")
-    assert versions.covered_keys(stored, ("google_chrome%", "x")) == stored[:2]
+    assert inventory_rows.covered_keys(stored, ("google_chrome%", "x")) == stored[:2]
 
 
 def test_no_asset_running_the_product_answers_none():
@@ -301,7 +302,7 @@ def test_versions_on_assets_take_the_worst_status_per_asset() -> None:
         },
         {"name": "db-01", "asset_id": "a2", "vendor": "Oracle", "product": "MySQL", "version": "1", "sources": []},
     ]
-    out = versions.versions_on_assets(rows, product_label="Oracle Java", fixed_version="8.0.9")
+    out = inventory_rows.versions_on_assets(rows, product_label="Oracle Java", fixed_version="8.0.9")
     assert out["web-01"]["versions"] == ["8.0.1", "8.0.9"]
     assert out["web-01"]["sources"] == ["intune", "sbom"]
     assert out["web-01"]["status"] == "below_fixed"
@@ -311,7 +312,7 @@ def test_versions_on_assets_take_the_worst_status_per_asset() -> None:
         "sources": ["openaev"],
         "status": "not_comparable",
     }
-    no_fix = versions.versions_on_assets(rows, product_label="Oracle Java", fixed_version=None)
+    no_fix = inventory_rows.versions_on_assets(rows, product_label="Oracle Java", fixed_version=None)
     assert "status" not in no_fix["web-01"]
 
 
@@ -341,13 +342,13 @@ async def test_an_unreadable_inventory_keeps_the_asset_list() -> None:
 
 
 def test_an_operating_system_case_names_the_os_family_of_the_assets() -> None:
-    assert versions.os_family_of("Microsoft Windows") == "Windows"
-    assert versions.os_family_of("  apple  macOS ") == "macOS"
+    assert product_keys.os_family_of("Microsoft Windows") == "Windows"
+    assert product_keys.os_family_of("  apple  macOS ") == "macOS"
     # Whole labels only: a product that only contains an OS word is not the asset's OS.
-    assert versions.os_family_of("Cisco IOS") is None
-    assert versions.os_family_of("Google Chrome") is None
-    assert versions.os_family_of("Microsoft Windows Server Update Services") is None
-    assert versions.os_family_of(None) is None
+    assert product_keys.os_family_of("Cisco IOS") is None
+    assert product_keys.os_family_of("Google Chrome") is None
+    assert product_keys.os_family_of("Microsoft Windows Server Update Services") is None
+    assert product_keys.os_family_of(None) is None
 
 
 def test_windows_assets_count_as_running_versions_from_their_os_version() -> None:
@@ -380,7 +381,9 @@ def test_os_rows_join_the_affected_assets_by_name() -> None:
         [{"asset_id": "a1", "name": "lapt-0002", "os_version": "10.0.26200.9911", "source": "intune"}],
         product_label="Microsoft Windows",
     )
-    by_asset = versions.versions_on_assets(rows, product_label="Microsoft Windows", fixed_version="10.0.26200.9974")
+    by_asset = inventory_rows.versions_on_assets(
+        rows, product_label="Microsoft Windows", fixed_version="10.0.26200.9974"
+    )
     assert by_asset["lapt-0002"] == {
         "asset_id": "a1",
         "platform": "Windows",
@@ -435,7 +438,7 @@ def test_a_generic_fix_over_several_platforms_never_resolves_the_case() -> None:
     assert answer is not None
     assert answer["platform_unverified"] is True
     statuses = {(v["version"], v["platform"]): (v["status"], v.get("status_reason")) for v in answer["versions"]}
-    assert statuses[("36.0", "macOS")] == ("not_comparable", versions.FIX_NOT_KNOWN_FOR_PLATFORM)
+    assert statuses[("36.0", "macOS")] == ("not_comparable", inventory_rows.FIX_NOT_KNOWN_FOR_PLATFORM)
     assert statuses[("35.0", "Windows")] == ("below_fixed", None)
     # Below the fix stays below; nothing reads fixed while the fix is not verified per platform.
     assert answer["assets_below_fixed"] == 1
@@ -492,12 +495,12 @@ def test_versions_on_assets_use_the_fix_of_the_asset_platform() -> None:
         {"name": "mac-1", "asset_id": "m1", "version": "36.0", "sources": ["intune"], "platform": "macOS", **browser},
         {"name": "win-1", "asset_id": "w1", "version": "36.0", "sources": ["intune"], "platform": "Windows", **browser},
     ]
-    by_platform = versions.versions_on_assets(
+    by_platform = inventory_rows.versions_on_assets(
         rows,
         product_label="Acme Browser",
         fixed_version="37.0",
         fixed_versions_by_platform={"Windows": "36.0", "macOS": "37.0"},
     )
     assert (by_platform["mac-1"]["status"], by_platform["win-1"]["status"]) == ("below_fixed", "fixed")
-    generic = versions.versions_on_assets(rows, product_label="Acme Browser", fixed_version="36.0")
-    assert generic["mac-1"]["status_reason"] == versions.FIX_NOT_KNOWN_FOR_PLATFORM
+    generic = inventory_rows.versions_on_assets(rows, product_label="Acme Browser", fixed_version="36.0")
+    assert generic["mac-1"]["status_reason"] == inventory_rows.FIX_NOT_KNOWN_FOR_PLATFORM

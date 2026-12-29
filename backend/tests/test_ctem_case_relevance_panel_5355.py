@@ -19,10 +19,11 @@ from typing import Any
 import pytest
 
 from app.agents.builtin_agents import CTEM_RELEVANCE_WEIGHTS
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools.ctem_relevance import weighted_score
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import relevance_record
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.scoping import case_relevance
 
 _T0 = datetime(2026, 12, 13, 9, 0, tzinfo=UTC)
 
@@ -52,7 +53,7 @@ def _row(kind: str, at: datetime, **over: Any) -> Any:
 def _served(**relevance: Any) -> dict[str, Any]:
     events = [
         _row("note", _T0, reason="Verdict scoping: unproven."),
-        _row(loop.RELEVANCE_KIND, _T0, evidence=json.dumps(loop.relevance_record(relevance))),
+        _row(case_relevance.RELEVANCE_KIND, _T0, evidence=json.dumps(relevance_record.relevance_record(relevance))),
     ]
     served = view_of.scoping_of(events)
     assert served is not None
@@ -135,7 +136,7 @@ def test_a_rule_the_figures_contradict_is_refused() -> None:
         {"score": 60, "bar": 50, "rule": "gut_feeling"},
     ):
         with pytest.raises(rules.CaseRuleError):
-            loop.relevance_record(bad)
+            relevance_record.relevance_record(bad)
 
 
 def test_the_factors_are_the_fixed_set_and_weights() -> None:
@@ -148,17 +149,19 @@ def test_the_factors_are_the_fixed_set_and_weights() -> None:
         [{"name": "sector", "score": 50, "applicable": "yes"}],
     ):
         with pytest.raises(rules.CaseRuleError):
-            loop.relevance_record({"score": 50, "bar": 50, "factors": bad})
-    record = loop.relevance_record({"score": 50, "bar": 50, "factors": [{"name": "sector", "score": 50, "weight": 15}]})
+            relevance_record.relevance_record({"score": 50, "bar": 50, "factors": bad})
+    record = relevance_record.relevance_record(
+        {"score": 50, "bar": 50, "factors": [{"name": "sector", "score": 50, "weight": 15}]}
+    )
     assert record["factors"][0]["weight"] == 15
 
 
 def test_the_scorer_names_the_agent_with_its_run_and_time() -> None:
     with pytest.raises(rules.CaseRuleError):
-        loop.relevance_record({"score": 50, "bar": 50, "scorer": {"run_id": "r"}})
+        relevance_record.relevance_record({"score": 50, "bar": 50, "scorer": {"run_id": "r"}})
     with pytest.raises(rules.CaseRuleError):
-        loop.relevance_record({"score": 50, "bar": 50, "scorer": {"agent_name": "A", "at": "yesterday"}})
-    record = loop.relevance_record(
+        relevance_record.relevance_record({"score": 50, "bar": 50, "scorer": {"agent_name": "A", "at": "yesterday"}})
+    record = relevance_record.relevance_record(
         {
             "score": 50,
             "bar": 50,
@@ -186,7 +189,7 @@ def test_name_match_cves_are_structured_input_quality_caveats() -> None:
     assert panel["name_match_cves"] == [{"cve": "CVE-2024-1234", "confidence": 50}]
     for bad in ([{"cve": "not a cve", "confidence": 50}], [{"cve": "CVE-2024-1234", "confidence": 150}], "CVE-1"):
         with pytest.raises(rules.CaseRuleError):
-            loop.relevance_record({"score": 50, "bar": 50, "name_match_cves": bad})
+            relevance_record.relevance_record({"score": 50, "bar": 50, "name_match_cves": bad})
 
 
 def test_the_decisive_pir_names_its_empty_policy_fields() -> None:

@@ -18,11 +18,11 @@ from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetRecord
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_open
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
 from tests.test_ctem_case_host_join_6596_postgres import NOW, _alone
 from tests.test_ctem_same_name_devices_6688_postgres import DEVICE, World, _rows, world
 
@@ -63,7 +63,7 @@ async def _issue(world: World, *names: str, cve: str = "CVE-2026-2000") -> None:
     signal = await world.signal("", cve=cve)
     signal.source_provider, signal.source_external_id = "opencti", None
     signal.evidence, signal.decision = {"cve_id": cve}, {"outcome": "case", "reconcile": {"assets": list(names)}}
-    assert await loop.join_case(world.session, signal, world.case, now=NOW)
+    assert await case_open.join_case(world.session, signal, world.case, now=NOW)
     await world.session.commit()
 
 

@@ -11,8 +11,10 @@ from typing import Any
 import pytest
 
 from app.agents.builtin_agents import CTEM_OPENAEV_LOOP_EVENTS
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.cases import source_events
+from app.services.ctem.signals import listener, source_paths
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signal_sources as sources
 from app.services.organization.profile import SignalSourcesSettings
 
 NEW_SOURCES = {
@@ -51,7 +53,7 @@ NEW_NON_LISTENER_SOURCES = {
 }
 
 
-def _match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[listeners.Listener, dict[str, Any]]:
+def _match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[listener.Listener, dict[str, Any]]:
     found = listeners.match(provider, event_key, payload)
     assert found is not None
     return found
@@ -68,14 +70,14 @@ def _profile(
 def test_every_new_source_is_named_off_by_default_and_has_its_listener_row() -> None:
     declared = {
         (path, s.provider, s.name)
-        for path, row in sources.PATH_SOURCES.items()
+        for path, row in source_paths.PATH_SOURCES.items()
         for s in row
         if not s.default_on and s.kind == "listener"
     }
     assert declared == NEW_SOURCES
     others = {
         (path, s.provider, s.kind)
-        for path, row in sources.PATH_SOURCES.items()
+        for path, row in source_paths.PATH_SOURCES.items()
         for s in row
         if not s.default_on and s.kind != "listener"
     }
@@ -86,8 +88,8 @@ def test_every_new_source_is_named_off_by_default_and_has_its_listener_row() -> 
 
 def test_every_named_listener_row_names_a_source_of_its_path() -> None:
     for row in listeners.LISTENERS:
-        keys = {s.key for s in sources.PATH_SOURCES[row.trigger_path]}
-        assert sources.source_key(row.provider, "listener", row.source) in keys, row
+        keys = {s.key for s in source_paths.PATH_SOURCES[row.trigger_path]}
+        assert source_paths.source_key(row.provider, "listener", row.source) in keys, row
 
 
 def test_a_default_off_source_is_excluded_until_included() -> None:
@@ -240,14 +242,14 @@ async def test_a_new_source_records_nothing_until_it_is_included(monkeypatch: py
         raise RuntimeError("stop after the gate")
 
     import app.core.database as database
-    import app.services.ctem_signals as ctem_signals
     import app.services.organizations as organizations
+    from app.services.ctem.cases import signal_record
 
     monkeypatch.setattr(database, "async_session", lambda: _Db())
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(sources, "excluded_sources", _excluded)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    assert await listeners.note_event("github", "code_scanning_alert.created", _code(), verified=True) is False
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    assert await source_events.note_event("github", "code_scanning_alert.created", _code(), verified=True) is False
     assert recorded == []
 
     async def _included(_db: object, _org: object) -> dict[str, set[tuple[str, ...]]]:
@@ -256,7 +258,7 @@ async def test_a_new_source_records_nothing_until_it_is_included(monkeypatch: py
     monkeypatch.setattr(sources, "excluded_sources", _included)
     # A profile save forgets the cached exclusion map (#2583 point 7).
     sources.forget_exclusions()
-    await listeners.note_event("github", "code_scanning_alert.created", _code(), verified=True)
+    await source_events.note_event("github", "code_scanning_alert.created", _code(), verified=True)
     assert len(recorded) == 1 and recorded[0]["signal"].trigger_path == "code_flaw"
 
 
@@ -298,17 +300,17 @@ async def test_an_excluded_delivery_keeps_its_finding_and_records_no_signal(
     async def _record(*_a: object, **kw: Any) -> None:
         recorded.append(kw)
 
-    import app.services.ctem_signals as ctem_signals
     import app.services.organizations as organizations
+    from app.services.ctem.cases import signal_record
 
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(sources, "excluded_sources", _no_read)
     monkeypatch.setattr(exposure_findings, "intake_enabled", _on)
     monkeypatch.setattr(exposure_findings, "record", _keep)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
     sources.remember_exclusions("org", sources.parse_excluded(_profile()))
     assert (
-        await listeners.note_event(
+        await source_events.note_event(
             "github", "code_scanning_alert.created", _code(), verified=True, session_factory=lambda: _Db()
         )
         is False
@@ -328,7 +330,7 @@ async def test_a_resolved_secret_or_a_fixed_code_alert_closes_its_members(monkey
         closed.append((provider, external_id))
         return 1
 
-    monkeypatch.setattr(listeners, "close_at_source", _close)
-    await listeners.note_event("github", "secret_scanning_alert.resolved", _secret("resolved"), verified=True)
-    await listeners.note_event("github", "code_scanning_alert.fixed", _code("fixed"), verified=True)
+    monkeypatch.setattr(source_events, "close_at_source", _close)
+    await source_events.note_event("github", "secret_scanning_alert.resolved", _secret("resolved"), verified=True)
+    await source_events.note_event("github", "code_scanning_alert.fixed", _code("fixed"), verified=True)
     assert closed == [("github", "991:secret:4"), ("github", "991:code:7")]

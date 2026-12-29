@@ -21,12 +21,12 @@ from app.integrations.providers.github import deliveries as github
 from app.models.exposure_finding import ExposureFinding
 from app.models.oauth_default import OAuthDefault
 from app.models.organization import Organization
-from app.services import ctem_code_findings as ccf
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_sources as sources
 from app.services import exposure_distribution_opencrq as crq
 from app.services import exposure_findings as ef
 from app.services import exposure_findings_push as push
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.sources import code_findings as ccf
 from app.services.inventory import outbound_opencti as cti
 
 pytestmark = pytest.mark.integration

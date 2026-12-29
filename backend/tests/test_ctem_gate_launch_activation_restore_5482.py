@@ -26,7 +26,9 @@ import pytest
 from app.agents import builtin_agents
 from app.integrations.providers.openaev import build_tools, simulations
 from app.integrations.providers.openaev import injects as injects_module
-from app.services import ctem_copy_simulation, ctem_validation_scenario
+from app.services.ctem.cases import decision_notes
+from app.services.ctem.validation import copy_simulation as ctem_copy_simulation
+from app.services.ctem.validation import validation_scenario as ctem_validation_scenario
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"
@@ -441,7 +443,7 @@ async def test_a_validation_gate_records_its_scenario_activations(monkeypatch: p
     case_id = uuid.uuid4()
 
     class _Event:
-        kind = ctem_validation_scenario.SCENARIO_KIND
+        kind = decision_notes.SCENARIO_KIND
 
     async def events_of(db: Any, ids: list[Any]) -> dict[Any, list[Any]]:
         return {case_id: [_Event()]}
@@ -454,10 +456,10 @@ async def test_a_validation_gate_records_its_scenario_activations(monkeypatch: p
         return _Resp([{"inject_id": "a", "inject_enabled": False}, {"inject_id": "b", "inject_enabled": True}]), None
 
     from app.integrations.providers.openaev import _common
-    from app.services import ctem_cases_store
     from app.services.ctem.core import product_credentials
+    from app.services.ctem.scoping import case_history
 
-    monkeypatch.setattr(ctem_cases_store, "events_of", events_of)
+    monkeypatch.setattr(case_history, "events_of", events_of)
     monkeypatch.setattr(ctem_validation_scenario, "scenario_of", lambda events: {"scenario_id": "s1"})
     monkeypatch.setattr(product_credentials, "user_creds", creds)
     monkeypatch.setattr(_common, "_api", api)

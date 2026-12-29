@@ -20,13 +20,15 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_asset_table, ctem_case_versions, ctem_cases_source, ctem_cases_store
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_owner as owner_of
-from app.services import ctem_cases as rules
-from app.services import ctem_patch_case_title as titles
-from app.services.ctem.assets import identifier_index, signal_assets
+from app.services.ctem.assets import case_assets, identifier_index, signal_assets
+from app.services.ctem.assets import case_versions as ctem_case_versions
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_asset_table as ctem_case_asset_table
+from app.services.ctem.cases import case_owner as owner_of
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_source as ctem_cases_source
+from app.services.ctem.cases import cases_store as ctem_cases_store
+from app.services.ctem.cases import patch_case_title as titles
 from app.services.inventory import asset_owners, asset_store
 from tests.test_ctem_case_owner import CLOUD, CLOUD_REF, IT, IT_REF, Session, _eff, _no_decider, _sweep
 
@@ -261,8 +263,8 @@ def swept(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return None
 
     monkeypatch.setattr(titles, "_case_reads", reads)
-    monkeypatch.setattr("app.services.ctem_decision_retitle.refresh_open_decisions", no_cards)
-    monkeypatch.setattr("app.services.ctem_decision_routing.move_pending_cards", no_cards)
+    monkeypatch.setattr("app.services.ctem.cases.decision_titles.refresh_open_decisions", no_cards)
+    monkeypatch.setattr("app.services.ctem.cases.decision_route.move_pending_cards", no_cards)
     return SimpleNamespace(
         id=uuid.uuid4(),
         organization_id=ORG,

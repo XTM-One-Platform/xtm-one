@@ -11,7 +11,7 @@ import pytest
 
 from app.integrations.providers.opencti import package_reads
 from app.integrations.providers.opencti._common import _context_failure_message
-from app.services import ctem_case_delete as case_delete
+from app.services.ctem.cases import case_delete
 
 DRAFT = "52ad5359-0000-4000-8000-000000000000"
 DRAFT_PAGE = f"https://ctem.octi.example/dashboard/data/import/draft/{DRAFT}"

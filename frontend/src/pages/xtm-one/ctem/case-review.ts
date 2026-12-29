@@ -23,7 +23,7 @@ export type ReviewAnswerer = { kind: "person"; id: string } | { kind: "mark" } |
 
 /**
  * Who answered the review, from the gate event's `by` (`record_gate`): a user
- * id names a person; the mark answers in OpenCTI (`ctem_analyst_mark`,
+ * id names a person; the mark answers in OpenCTI (`analyst_mark`,
  * "OpenCTI analyst mark") is named as such, never as "a person".
  */
 export function reviewAnswerer(by: string | null | undefined): ReviewAnswerer {

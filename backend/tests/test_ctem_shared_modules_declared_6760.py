@@ -21,14 +21,14 @@ import pytest
 from app.integrations import data_context as contexts
 from app.integrations import signal_sources as registry
 from app.integrations.signal_sources import register_signal_sources
-from app.services import ctem_data_context_loop as loop
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.assets.finding_subject import FindingSubject, split_unmatched, subject_of
+from app.services.ctem.assets.settled_devices import named_devices
+from app.services.ctem.cases import data_context_loop as loop
 from app.services.ctem.core.declared_signals import ONE_DEVICE_EVENTS, SUBJECT_READERS
-from app.services.ctem_cases_view import surface_change
-from app.services.ctem_exposure_title import opening_title
-from app.services.ctem_finding_subject import FindingSubject, split_unmatched, subject_of
-from app.services.ctem_settled_devices import named_devices
+from app.services.ctem.reporting.cases_view import surface_change
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping.exposure_title import opening_title
+from app.services.ctem.signals import signal_sources as sources
 from app.services.inventory.connectors import code
 from app.services.organization import profile as oc
 

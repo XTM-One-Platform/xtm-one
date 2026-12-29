@@ -6,9 +6,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.ctem.assets.settled_devices import Devices
 from app.services.ctem.core.card_leads import ACCEPT_COVERS_LEAD, FOLDED_CONTEXT_LEAD
 from app.services.ctem.decisions.accept_card import covers_text
-from app.services.ctem_accepted_risks import (
+from app.services.ctem.decisions.gate_answer import ACCEPT_RISK_GATE, proposed_reason
+from app.services.ctem.risks.accepted_risks import (
     DEVICES,
     EVERYWHERE,
     NO_DEVICE,
@@ -18,8 +20,6 @@ from app.services.ctem_accepted_risks import (
     offers_more,
     stored_item,
 )
-from app.services.ctem_gate_answer import ACCEPT_RISK_GATE, proposed_reason
-from app.services.ctem_settled_devices import Devices
 from app.services.decision_ask import MAX_CONTEXT_CHARS, compose_context
 
 A, B = "CVE-2026-1001", "CVE-2026-1002"

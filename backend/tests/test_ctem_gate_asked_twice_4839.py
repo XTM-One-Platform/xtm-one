@@ -18,11 +18,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_status as case_status
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_gate_answer
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import case_status, gate_answers, threat_package
+from app.services.ctem.reporting import cases_view as view_of
 
 GATE = "ctem.remediation.decision"
 OWNER = str(uuid.UUID(int=7))
@@ -137,8 +135,8 @@ def test_the_pairing_helper_answers_every_earlier_ask_of_its_gate_only() -> None
 
 def test_the_boot_repair_finds_nothing_to_pair_on_this_history() -> None:
     # The pairing is computed at read: the gate's newest event is the answer, no data repair is owed.
-    assert ctem_gate_answer.unpaired_waited(_history(), GATE) is None
-    assert ctem_gate_answer.unpaired_gates(_history()) == []
+    assert gate_answers.unpaired_waited(_history(), GATE) is None
+    assert gate_answers.unpaired_gates(_history()) == []
 
 
 class _Recorder:
@@ -157,7 +155,9 @@ def test_a_second_ask_of_an_open_gate_is_not_written() -> None:
     recorder = _Recorder()
     case = _case()
     history = [_row("gate", T0, frm=GATE, to="waited", reason="loop")]
-    loop.record_gate(cast(Any, recorder), case, key=GATE, outcome="waited", by="SLA breach", now=T0, history=history)
+    threat_package.record_gate(
+        cast(Any, recorder), case, key=GATE, outcome="waited", by="SLA breach", now=T0, history=history
+    )
     assert recorder.rows == []
 
 
@@ -165,6 +165,8 @@ def test_a_gate_answered_since_is_asked_again() -> None:
     recorder = _Recorder()
     case = _case()
     history = [_row("gate", T0, frm=GATE, to="waited"), _row("gate", T1, frm=GATE, to="answered", reason=PERSON)]
-    loop.record_gate(cast(Any, recorder), case, key=GATE, outcome="waited", by="loop", now=T2, history=history)
+    threat_package.record_gate(
+        cast(Any, recorder), case, key=GATE, outcome="waited", by="loop", now=T2, history=history
+    )
     gates = [r for r in recorder.rows if isinstance(r, CtemCaseEvent) and r.kind == "gate"]
     assert [(g.from_value, g.to_value) for g in gates] == [(GATE, "waited")]

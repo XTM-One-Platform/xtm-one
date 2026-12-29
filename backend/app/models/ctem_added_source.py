@@ -15,7 +15,7 @@ two acts. A row here is one added source:
   (the integrations that fed a path before #4686, written once at upgrade).
 
 Removing a source deletes its row and its routes (``ctem_signal_routes``).
-``services/ctem_added_sources`` reads and writes them.
+``services/ctem/sources/added_sources`` reads and writes them.
 """
 
 import uuid

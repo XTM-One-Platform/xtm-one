@@ -8,7 +8,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from app.services.ctem_crypto_inventory import (
+from app.services.ctem.surface.crypto_inventory import (
     ALGORITHM,
     CERTIFICATE,
     PROTOCOL,
@@ -23,7 +23,7 @@ from app.services.ctem_crypto_inventory import (
     quantum_vulnerability,
     unique,
 )
-from app.services.ctem_crypto_sync import MAX_ENTITIES, CryptoRead
+from app.services.ctem.surface.crypto_sync import MAX_ENTITIES, CryptoRead
 
 logger = logging.getLogger(__name__)
 

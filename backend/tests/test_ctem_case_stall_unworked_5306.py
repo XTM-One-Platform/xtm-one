@@ -19,8 +19,8 @@ from sqlalchemy import cast as sql_cast
 from sqlalchemy.dialects import postgresql
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_stall as stall
+from app.services.ctem.cases import case_stall as stall
+from app.services.ctem.scoping import pending_events
 from tests.test_ctem_case_stall import _case, _session
 
 NOW = datetime(2026, 12, 12, 13, 30, tzinfo=UTC)
@@ -44,7 +44,7 @@ def test_the_branch_reads_the_loop_runs_of_the_window_and_the_state_age() -> Non
 @pytest.mark.asyncio
 async def test_the_sweep_offers_the_branch_beside_the_idle_and_validating_ones() -> None:
     db, session = _session([])
-    await stall.sweep_stalled(session, events=loop.PendingEvents(), now=NOW)
+    await stall.sweep_stalled(session, events=pending_events.PendingEvents(), now=NOW)
     sql, _ = _compiled(cast(Any, db.statements[0]))
     where, _, _ = sql.partition(" ORDER BY ")
     # The idle branch, the validating branch and the unworked branch, under the gate and in-flight exclusions.
@@ -80,6 +80,6 @@ def test_a_case_new_to_its_state_waits_one_window() -> None:
 async def test_a_selected_case_gets_one_stalled_event() -> None:
     case = _case(updated_at=NOW - timedelta(minutes=5), state_since=NOW - timedelta(hours=7))
     db, session = _session([case])
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     assert await stall.sweep_stalled(session, events=events, now=NOW) == 1
     assert [getattr(row, "kind", None) for row in db.added] == [stall.STALLED]

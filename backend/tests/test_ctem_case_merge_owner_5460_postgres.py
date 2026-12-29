@@ -22,9 +22,10 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import ctem_case_owner
-from app.services import ctem_cases_store as store
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_merge
+from app.services.ctem.cases import case_owner as ctem_case_owner
+from app.services.ctem.cases import cases_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -43,7 +44,7 @@ async def _database() -> AsyncIterator[async_sessionmaker]:
 @pytest.fixture(autouse=True)
 def _gate_opens_a_case(monkeypatch: pytest.MonkeyPatch) -> None:
     """The scope gate decides ``case`` on every source signal: these tests are about the merge."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def evaluate(db: Any, row: CtemSignal, **_: Any) -> None:
         row.state = "confirmed"
@@ -103,14 +104,14 @@ async def _events(session: Any, case_id: uuid.UUID) -> list[CtemCaseEvent]:
 
 async def test_a_merged_newer_case_never_gives_the_survivor_its_owner_basis(monkeypatch: pytest.MonkeyPatch) -> None:
     """The acceptance test of #5460: group A's basis stays, owner unchanged, both histories kept."""
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_topics
 
     queued: list[Any] = []
-    monkeypatch.setattr(loop, "queue_owner_changed", lambda *a, **k: queued.append((a, k)), raising=False)
+    monkeypatch.setattr(case_topics, "queue_owner_changed", lambda *a, **k: queued.append((a, k)), raising=False)
     async with _database() as sessions, sessions() as session:
         org_id, survivor_id, merged_id = await _two_cases(session)
         owner_before = (await session.get(CtemCase, survivor_id)).owner_user_id
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session,
             organization_id=org_id,
             vertical="cyber",
@@ -152,7 +153,7 @@ async def test_a_person_set_owner_is_restated_as_it_was() -> None:
             )
         )
         await session.commit()
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session,
             organization_id=org_id,
             vertical="cyber",

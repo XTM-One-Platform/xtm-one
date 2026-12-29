@@ -13,9 +13,9 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.github import ticketing as gh_tk
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticketing_targets as tt
-from app.services.ctem_ticket_behaviors import TicketBehaviorFields
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticketing_targets as tt
+from app.services.ctem.ticketing.ticket_behaviors import TicketBehaviorFields
 from app.services.organization.profile import TicketingSync
 
 TEAM_CLOUD = str(uuid.uuid4())
@@ -148,8 +148,8 @@ class _Ctx:
 @pytest.mark.asyncio
 async def test_github_issues_adapter_creates_finds_closes_and_reopens(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations.providers.github import _common as gh
-    from app.services import ctem_ticketing as tk
-    from app.services.ctem_ticket_contract import TicketDraft
+    from app.services.ctem.ticketing import ticketing as tk
+    from app.services.ctem.ticketing.ticket_contract import TicketDraft
 
     fake = _FakeGitHub()
     monkeypatch.setattr(gh, "safe_request", fake.request)
@@ -202,8 +202,8 @@ class _GitHubIntegrationSession:
 async def test_adapter_for_a_github_target_files_in_its_repository_or_the_findings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_ticketing as tk
     from app.services import integration_tools
+    from app.services.ctem.ticketing import ticketing as tk
 
     async def _token(*args: Any, **kwargs: Any) -> str:
         return "t"
@@ -223,8 +223,8 @@ async def test_adapter_for_a_github_target_files_in_its_repository_or_the_findin
 @pytest.mark.asyncio
 async def test_the_save_refuses_a_behaviour_whose_repository_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations.providers.github import _common as gh
-    from app.services import ctem_ticketing as tk
     from app.services import integration_tools
+    from app.services.ctem.ticketing import ticketing as tk
 
     async def _token(*args: Any, **kwargs: Any) -> str:
         return "t"

@@ -2,7 +2,7 @@
 """#5481: a caseless window close never starts a case loop run.
 
 A finished OpenAEV simulation no case references raises ``ctem_case.validation_finished``
-with ``case_id`` null (``ctem_validation_window.caseless_data``, #3620). That close is for the
+with ``case_id`` null (``validation_state.caseless_data``, #3620). That close is for the
 CTEM readers (``object_type`` ``openaev_simulation``); the seeded "Case opened or reopened"
 listeners of both case fleets require a ``case_id``, so it starts none of them, while a
 per-case close still starts its case's run, ordered by ``case_id``.
@@ -21,9 +21,9 @@ from app.agents.builtin_agents import (
     CTEM_F1_CASE_ASSIGNMENT,
     CTEM_F2_CASE_ASSIGNMENT,
 )
-from app.services import ctem_openaev_events as aev
-from app.services import ctem_validation_window as window_mod
 from app.services import platform_events
+from app.services.ctem.cases import openaev_events as aev
+from app.services.ctem.cases import validation_state
 from app.services.integration_event_filters import payload_filter_reason
 
 CASE_LISTENERS = (CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT)
@@ -32,7 +32,7 @@ WINDOW = {"simulation_id": "sim-9", "scenario_id": "s9", "assets": [{"id": "a1"}
 
 
 def _caseless_close() -> dict[str, Any]:
-    return {**window_mod.caseless_data(WINDOW), **window_mod.finish_data(WINDOW, NOW)}
+    return {**validation_state.caseless_data(WINDOW), **validation_state.finish_data(WINDOW, NOW)}
 
 
 def _heard(payload: dict[str, Any]) -> list[str]:
@@ -69,7 +69,7 @@ def test_a_case_close_still_starts_its_case_run_ordered_by_case(owner: str | Non
     payload: dict[str, Any] = {
         "case_id": "c-1",
         "trigger_path": "relevant_threat",
-        **window_mod.finish_data(WINDOW, NOW),
+        **validation_state.finish_data(WINDOW, NOW),
     }
     if owner:
         payload["owner_fleet"] = owner
@@ -95,6 +95,6 @@ async def test_the_caseless_close_is_still_raised_for_the_ctem_readers(monkeypat
     [(name, data, eid)] = await aev.route(None, "simulation_finished", delivery, now=NOW)  # type: ignore[arg-type]
     assert name == aev.CASE_VALIDATION_FINISHED and eid == "ctem-window-sim-9-finished"
     # The CTEM readers decide on the simulation object, never on a case.
-    assert data["case_id"] is None and data["object_type"] == window_mod.SIMULATION_OBJECT
+    assert data["case_id"] is None and data["object_type"] == validation_state.SIMULATION_OBJECT
     assert name in platform_events.VIEWER_CHECKED_EVENTS
     assert _heard(data) == []

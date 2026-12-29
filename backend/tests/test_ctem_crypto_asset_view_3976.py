@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from app.services import ctem_crypto_store as store
+from app.services.ctem.surface import crypto_store as store
 
 
 def test_the_asset_refs_are_its_name_and_its_records_host_keys() -> None:

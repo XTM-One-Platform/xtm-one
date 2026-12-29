@@ -29,8 +29,10 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset_record import OrganizationAssetRecord
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_publish
+from app.services.ctem.risks import close_reasons
+from app.services.ctem.scoping import control_signals, pending_events
 
 NOW = datetime(2026, 12, 8, 17, 0, tzinfo=UTC)
 REPO = "FiligranHQ/scred-project"
@@ -63,18 +65,18 @@ def test_an_asset_names_the_repository_that_owns_it(key: str, owner: str) -> Non
 
 
 def test_a_workflow_retires_with_its_archived_repository_and_names_it() -> None:
-    owner = retire.Retirement(retire.ARCHIVED, "rec-1", "openaev", "inactive")
+    owner = retire.Retirement(close_reasons.ARCHIVED, "rec-1", "openaev", "inactive")
     found = retire.owned_retired_of(
         ["filigranhq/scred-project: ci", "acme/live: ci"], {"filigranhq/scred-project": owner}, {}
     )
     assert set(found) == {"filigranhq/scred-project: ci"}
     hit = found["filigranhq/scred-project: ci"]
-    assert hit.evidence == retire.ARCHIVED
+    assert hit.evidence == close_reasons.ARCHIVED
     assert hit.detail() == "record rec-1, source openaev, status inactive, owned by repository filigranhq/scred-project"
 
 
 def test_an_asset_of_another_category_named_like_a_repository_keeps_its_lifecycle() -> None:
-    owner = retire.Retirement(retire.ARCHIVED, "rec-1", "openaev", "inactive")
+    owner = retire.Retirement(close_reasons.ARCHIVED, "rec-1", "openaev", "inactive")
     key = "filigranhq/scred-project: ci"
     assert retire.owned_retired_of([key], {"filigranhq/scred-project": owner}, {key: {"host"}}) == {}
     assert set(retire.owned_retired_of([key], {"filigranhq/scred-project": owner}, {key: {"source_code"}})) == {key}
@@ -137,7 +139,7 @@ async def test_the_pass_closes_an_archived_repository_and_counts_no_error(monkey
         return {}
 
     monkeypatch.setattr(gone, "closed_members", no_closed)
-    monkeypatch.setattr(loop, "publish_pending", publish)
+    monkeypatch.setattr(case_publish, "publish_pending", publish)
     closed: list[tuple[str, str]] = []
 
     async def close(_db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, note: str) -> int:
@@ -269,7 +271,7 @@ async def test_a_multi_asset_case_closes_the_archived_repository_and_its_workflo
                 session,
                 org,
                 path="control_decay",
-                title=loop.first_measurement_title("Source code", 3),
+                title=control_signals.first_measurement_title("Source code", 3),
                 kind="restore_control",
             )
             await _signal(session, org, case, kind="asset", ref=REPO)
@@ -278,14 +280,14 @@ async def test_a_multi_asset_case_closes_the_archived_repository_and_its_workflo
             await session.commit()
             ids = (case.id, str(live.id))
         async with sessions() as session:
-            events = loop.PendingEvents()
+            events = pending_events.PendingEvents()
             assert await retire.close_retired_asset_cases(session, events=events, now=NOW) == 0
             await session.commit()
             assert events.items == []
         async with sessions() as session:
             stored = await session.get(CtemCase, ids[0])
             assert stored.state == "remediating"
-            assert stored.title == loop.first_measurement_title("Source code", 1)
+            assert stored.title == control_signals.first_measurement_title("Source code", 1)
             still_open = (
                 (
                     await session.execute(
@@ -305,7 +307,7 @@ async def test_a_multi_asset_case_closes_the_archived_repository_and_its_workflo
                     )
                 )
             ).all()
-            assert len(closes) == 2 and all(e == retire.ARCHIVED for e, _ in closes)
+            assert len(closes) == 2 and all(e == close_reasons.ARCHIVED for e, _ in closes)
             assert any("owned by repository filigranhq/scred-project" in r for _, r in closes)
             # A second pass finds nothing left to close.
             assert await retire.close_retired_asset_cases(session, now=NOW) == 0

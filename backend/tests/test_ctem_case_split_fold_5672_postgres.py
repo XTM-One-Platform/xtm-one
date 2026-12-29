@@ -25,8 +25,9 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_cases_store as store
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_merge
+from app.services.ctem.cases import cases_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -46,7 +47,7 @@ async def _database() -> AsyncIterator[async_sessionmaker[Any]]:
 @pytest.fixture(autouse=True)
 def _gate_opens_a_case(monkeypatch: pytest.MonkeyPatch) -> None:
     """The scope gate decides ``case`` on every source signal: these tests are about the case store."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def evaluate(db: Any, row: CtemSignal, **_: Any) -> None:
         row.state = "confirmed"
@@ -220,7 +221,7 @@ async def test_a_partial_split_leaves_the_source_its_members_and_their_keys() ->
             now=NOW,
         )
         cases = {c.keys[0]: c for c in (await session.execute(select(CtemCase))).scalars()}
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session,
             organization_id=org_id,
             vertical="cyber",
@@ -278,7 +279,7 @@ async def test_a_merge_hands_a_pir_desk_draft_card_to_the_survivor() -> None:
         session.add_all([card, gate])
         await session.commit()
 
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session,
             organization_id=org_id,
             vertical="cyber",
@@ -297,76 +298,3 @@ async def test_a_merge_hands_a_pir_desk_draft_card_to_the_survivor() -> None:
         assert f"merged into {survivor}" in (card.description or "")
         # The merged case's own decision still ends with it (#4379).
         assert gate.status == "cancelled"
-
-
-async def test_the_boot_repair_folds_an_emptied_split_source_once() -> None:
-    async with _database() as sessions:
-        async with sessions() as session:
-            org_id, _ = await _seed(session)
-            emptied = CtemCase(
-                organization_id=org_id,
-                vertical="cyber",
-                title="Patch CVE-1 on 16 devices",
-                remediation_kind="patch",
-                keys=["patch:vulnerability/cve-1"],
-                pinned_issues=[],
-                state="analyzing",
-                state_since=NOW,
-                severity="P1",
-                sla_due_at=NOW + timedelta(days=2),
-            )
-            new = CtemCase(
-                organization_id=org_id,
-                vertical="cyber",
-                title="Patch CVE-1",
-                remediation_kind="manual",
-                keys=[],
-                pinned_issues=["signal:x"],
-                state="remediating",
-                state_since=NOW,
-            )
-            kept = CtemCase(
-                organization_id=org_id,
-                vertical="cyber",
-                title="Still holds a device",
-                remediation_kind="patch",
-                keys=["patch:vulnerability/cve-2"],
-                pinned_issues=[],
-                state="analyzing",
-                state_since=NOW,
-            )
-            session.add_all([emptied, new, kept])
-            await session.flush()
-            session.add_all(
-                [
-                    CtemCaseEvent(
-                        case_id=emptied.id,
-                        at=NOW,
-                        actor="someone",
-                        kind="split",
-                        issue="signal:a",
-                        to_value=str(new.id),
-                    ),
-                    CtemCaseEvent(
-                        case_id=kept.id, at=NOW, actor="someone", kind="split", issue="signal:b", to_value=str(new.id)
-                    ),
-                    CtemCaseIssue(case_id=kept.id, source="opencti", external_id="d2", open=True),
-                ]
-            )
-            await session.commit()
-            ids = (emptied.id, new.id, kept.id)
-        async with sessions() as session:
-            assert await store.fold_emptied_split_sources(session, now=NOW + timedelta(hours=3)) == {"cases": 1}
-            await session.commit()
-        async with sessions() as session:
-            assert await session.get(CtemCase, ids[0]) is None
-            survivor = await session.get(CtemCase, ids[1])
-            assert survivor is not None and survivor.keys == ["patch:vulnerability/cve-1"]
-            assert await session.get(CtemCase, ids[2]) is not None
-            assert await store.fold_emptied_split_sources(session, now=NOW + timedelta(hours=4)) == {"cases": 0}
-
-
-def test_the_repair_runs_with_the_upgrade_repairs() -> None:
-    from app.services import ctem_upgrade_repairs
-
-    assert "ctem-split-fold-repair" in [name for name, _ in ctem_upgrade_repairs._repairs()]

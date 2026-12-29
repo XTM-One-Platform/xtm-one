@@ -89,7 +89,7 @@ async def test_a_removal_that_left_nothing_retires_the_holders_whose_source_deli
     async def connected(_db: Any, _provider: str, kind: str, _integration_id: Any) -> bool:
         return kind == "listener"
 
-    monkeypatch.setattr("app.services.ctem_platform_sources.source_connected", connected)
+    monkeypatch.setattr("app.services.ctem.sources.platform_sources.source_connected", connected)
     await prov._retire_cleared_holders(None, "i1", now=NOW)
     assert delivered.trigger_config[prov.STATE_KEY] == {
         "status": prov.RETIRED,

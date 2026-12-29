@@ -9,10 +9,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem_source_signals import signal_of
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases.source_signals import signal_of
+from app.services.ctem.scoping import fix_resolution
 
 
 def _issue(source: str = "opencti", ext: str = "v1") -> SourceIssue:
@@ -46,7 +46,7 @@ def test_an_opencti_vulnerability_is_a_new_vulnerability_signal_keyed_on_its_fix
     assert signal.evidence["software"] == ["Apache Tomcat"]
     assert signal.evidence["case_fix"]["key"] == "upgrade:apache/tomcat@9.0.98"
     # The case the signal opens groups on the same fix key the recompute groups on.
-    case_fix = loop.source_fix_of(signal.evidence)
+    case_fix = fix_resolution.source_fix_of(signal.evidence)
     assert case_fix is not None and case_fix.key == fix.key and case_fix.kind == "upgrade"
 
 
@@ -67,9 +67,10 @@ class _Db:
 
 def _run_reader(monkeypatch: pytest.MonkeyPatch, excluded: dict[str, set[tuple[str, ...]]]) -> list[Any]:
     """One source issue through the cases recompute's reader; the signals it handed to record_signal."""
-    from app.services import ctem_cases_store as store
-    from app.services import ctem_scope_gate_store as gate_store
-    from app.services import ctem_signal_sources, ctem_signals
+    from app.services.ctem.cases import cases_store as store
+    from app.services.ctem.cases import signal_record
+    from app.services.ctem.scoping import scope_gate_store as gate_store
+    from app.services.ctem.signals import signal_sources as ctem_signal_sources
 
     recorded: list[Any] = []
 
@@ -84,7 +85,7 @@ def _run_reader(monkeypatch: pytest.MonkeyPatch, excluded: dict[str, set[tuple[s
         return None
 
     monkeypatch.setattr(ctem_signal_sources, "excluded_sources", _excluded)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
     monkeypatch.setattr(gate_store, "evaluate", _evaluate)
     issue = _issue()
     fix = rules.remediation_of(issue)
@@ -101,7 +102,7 @@ def test_the_cases_reader_records_nothing_on_a_path_off_for_its_provider(monkeyp
 
 
 def test_the_cases_reader_records_as_its_own_source_when_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_signals
+    from app.services.ctem.signals import signals as ctem_signals
 
     recorded = _run_reader(monkeypatch, {})
     assert len(recorded) == 1
@@ -135,5 +136,5 @@ def test_an_unknown_source_records_nothing() -> None:
 
 
 def test_a_malformed_case_fix_falls_back_to_the_path_rule() -> None:
-    assert loop.source_fix_of({"case_fix": {"key": "k", "kind": "nope", "title": "t"}}) is None
-    assert loop.source_fix_of({}) is None
+    assert fix_resolution.source_fix_of({"case_fix": {"key": "k", "kind": "nope", "title": "t"}}) is None
+    assert fix_resolution.source_fix_of({}) is None

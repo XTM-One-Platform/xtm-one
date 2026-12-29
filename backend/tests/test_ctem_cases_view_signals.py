@@ -11,7 +11,7 @@ import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime.now(UTC)
 
@@ -195,7 +195,7 @@ async def test_signal_members_reads_every_case_signal_with_a_right_and_none_with
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#2441: no own-signals fallback; an administrator or a view/decide right reads them all."""
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     seen: list[str] = []
     member = uuid.uuid4()

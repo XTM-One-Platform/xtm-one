@@ -23,7 +23,7 @@ from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.services.assignment_helpers import _build_system_message, run_ctem_vertical
 from app.services.builtin_tools.prompting import build_identity_context
-from app.services.ctem_verticals import CTEM_STAGE_AGENT_SLUGS
+from app.services.ctem.core.verticals import CTEM_STAGE_AGENT_SLUGS
 
 _FIMI_USER = SimpleNamespace(
     full_name="Ada Lovelace",

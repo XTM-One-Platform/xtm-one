@@ -18,11 +18,11 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.work_item import WorkItem
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_drift_declared as drift
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_openaev_asset_redecide as redecide
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_drift_declared as drift
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import observed_hosts
+from app.services.ctem.repairs import openaev_asset_redecide as redecide
 from app.services.decision_ask import MAX_OPTIONS
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
@@ -54,7 +54,7 @@ def _inventory(*records: tuple[str, dict[str, list[str]], set[tuple[str, str]]])
 
 def _index(inventory: store.IdentifierIndex | None, *assets: Any) -> drift.DeclaredIndex:
     profile = SimpleNamespace(owned_domains=["corp.example"], assets_exposure=list(assets))
-    return drift.DeclaredIndex(surface._declared(profile), inventory)
+    return drift.DeclaredIndex(observed_hosts.declared_hosts(profile), inventory)
 
 
 #: Two other hosts on one shared hosting address, a host alone on its address, and the drifted host's own record.

@@ -13,8 +13,8 @@ import pytest
 from app.integrations.finding_states import PUSHED, HeldFinding
 from app.integrations.providers.openaev import finding_states as openaev
 from app.integrations.providers.openaev.signal_resync import finding_delivery
-from app.services import ctem_openaev_events as events
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import openaev_events as events
+from app.services.ctem.signals import signal_listeners as listeners
 
 
 def _row(finding: str = "f1", **facts: Any) -> dict[str, Any]:

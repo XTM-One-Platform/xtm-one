@@ -12,14 +12,14 @@ import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.scoping.exposure_read import PORT_FINDING_TYPES, host_key, parse_port_value
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.ctem.signals.deliveries import SourceDeliveries
-from app.services.ctem_exposure_read import PORT_FINDING_TYPES, host_key, parse_port_value
 
 from ._common import aev_ui_url
 
 if TYPE_CHECKING:
-    from app.services.ctem_signal_listeners import Listener
+    from app.services.ctem.signals.listener import Listener
 
 
 def _text(value: object) -> str:
@@ -32,7 +32,7 @@ _HOST_FINDING_TYPES = frozenset({"text", "ipv4", "ipv6", "port", "portscan", "co
 _SECRET_FINDING_TYPES = frozenset({"credentials"})
 #: #4557: the finding types whose value the evidence keeps: a host type, or a weakness described in words.
 _VALUE_FINDING_TYPES = _HOST_FINDING_TYPES | frozenset({"vulnerability", "weakness"})
-#: #4557: the facts of a finding's class the gate reads (``ctem_scope_gate.finding_class``).
+#: #4557: the facts of a finding's class the gate reads (``scope_gate.finding_class``).
 FINDING_CLASS_KEYS: tuple[str, ...] = (
     "finding_observation",
     "finding_tags",

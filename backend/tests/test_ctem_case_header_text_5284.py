@@ -11,14 +11,15 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_header_rewrite as header
-from app.services.ctem_case_header_text import (
+from app.services.ctem.cases import case_header_rewrite as header
+from app.services.ctem.cases.case_facts import threat_package_of
+from app.services.ctem.core.case_header_text import (
     clean_header_text,
     header_text,
     needs_rewrite,
     rewrite_refusal,
 )
-from app.services.ctem_cases_view import case_position, open_detection_gap_count, threat_package_of
+from app.services.ctem.reporting.cases_view import case_position, open_detection_gap_count
 
 AT = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
 UUID = "d5180942-4edf-4ae6-b992-552c967342e8"
@@ -71,7 +72,7 @@ def test_an_internal_step_is_no_header_text() -> None:
 
 def test_a_long_next_check_is_cleaned_before_the_cap() -> None:
     """A step longer than the cap with an id at its end: the id never survives as a cut fragment (UX r2 self-check)."""
-    from app.services import ctem_case_stall as stall
+    from app.services.ctem.cases import case_stall as stall
 
     hosts = ", ".join(f"fs-paris-{i:02d}" for i in range(1, 12))
     action = f"Re-read the SMB build of {hosts} in Microsoft Defender XDR, read-only (case {uuid.uuid4()})"

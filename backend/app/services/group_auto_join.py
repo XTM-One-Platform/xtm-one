@@ -21,7 +21,7 @@ This module is the one writer of the memberships it grants
   one granted here; an administrator can, and the next single sign-on grants it
   again while the toggle stays on;
 * a seeded group whose auto join is served at account creation
-  (``ctem_groups.JOINED_AT_CREATION_KEYS``, "CTEM Viewers") is skipped here, so
+  (``groups.JOINED_AT_CREATION_KEYS``, "CTEM Viewers") is skipped here, so
   an administrator's removal from it holds at the next sign-in (#2478).
 """
 
@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.services.audit import log_system_audit
-from app.services.ctem_groups import JOINED_AT_CREATION_KEYS
+from app.services.ctem.core.groups import JOINED_AT_CREATION_KEYS
 
 #: ``GroupMember.source`` of a membership granted at a single sign-on.
 AUTO_JOIN_SOURCE = "auto_join"

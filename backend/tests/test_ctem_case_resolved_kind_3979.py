@@ -19,11 +19,14 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import RESOLUTION_KINDS, CtemCase, CtemCaseIssue
-from app.services import ctem_case_delete, roi_records
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
 from app.services import platform_events as pe
+from app.services import roi_records
+from app.services.ctem.cases import case_delete as ctem_case_delete
+from app.services.ctem.cases import case_topics
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.risks import close_reasons
+from app.services.ctem.scoping import pending_events
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _case
 from tests.test_ctem_recompute_close_cancels_work_3560 import _Db, _scope
 
@@ -45,7 +48,7 @@ def _no_case_work(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def _recompute(
     monkeypatch: pytest.MonkeyPatch, case: CtemCase, *, new_state: str, evidence: str
-) -> loop.PendingEvents:
+) -> pending_events.PendingEvents:
     _scope(monkeypatch, case, [])
     plan = SimpleNamespace(
         case_id=str(case.id),
@@ -61,7 +64,7 @@ async def _recompute(
         evidence=evidence,
     )
     monkeypatch.setattr(rules, "plan_recompute", lambda *_a, **_k: [plan])
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     await store.apply_recompute(
         _Db(),  # type: ignore[arg-type]
         organization_id=case.organization_id,
@@ -73,7 +76,7 @@ async def _recompute(
     return events
 
 
-def _only(events: loop.PendingEvents, name: str) -> dict[str, Any]:
+def _only(events: pending_events.PendingEvents, name: str) -> dict[str, Any]:
     raised = [data for event, data, _id in events.items if event == name]
     assert len(raised) == 1, events.items
     return raised[0]
@@ -89,7 +92,7 @@ def test_the_new_kinds_are_resolution_kinds() -> None:
     [
         (rules.FIXED_IN_INVENTORY, "fixed"),
         (rules.ALL_FIXED_BELOW_RUNNING, "fixed"),
-        (rules.CLOSED_AT_SOURCE, rules.CLOSED_AT_SOURCE_KIND),
+        (close_reasons.CLOSED_AT_SOURCE, rules.CLOSED_AT_SOURCE_KIND),
     ],
 )
 async def test_a_recompute_close_sets_the_kind_and_the_event_carries_it(
@@ -98,21 +101,21 @@ async def test_a_recompute_close_sets_the_kind_and_the_event_carries_it(
     case = _case(state="waiting_decision", remediation_kind="upgrade", fixed_version="2.4.1")
     events = await _recompute(monkeypatch, case, new_state="resolved", evidence=evidence)
     assert (case.state, case.resolution_kind) == ("resolved", kind)
-    assert _only(events, loop.CASE_RESOLVED)["resolution_kind"] == kind
+    assert _only(events, case_topics.CASE_RESOLVED)["resolution_kind"] == kind
 
 
 async def test_a_recompute_reopen_clears_the_kind(monkeypatch: pytest.MonkeyPatch) -> None:
     case = _case(state="resolved", remediation_kind="upgrade", fixed_version="2.4.1", resolution_kind="fixed")
     events = await _recompute(monkeypatch, case, new_state="new", evidence="reopened at source")
     assert (case.state, case.resolution_kind) == ("new", None)
-    assert "resolution_kind" not in _only(events, loop.CASE_REOPENED)
+    assert "resolution_kind" not in _only(events, case_topics.CASE_REOPENED)
 
 
 async def test_the_retire_path_resolves_with_its_own_kind(monkeypatch: pytest.MonkeyPatch) -> None:
     case = _case(state="waiting_decision")
     member = CtemCaseIssue(case_id=case.id, source="github", external_id="42", open=True)
     _scope(monkeypatch, case, [member])
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     counts = await store.remap_members(
         _Db(),  # type: ignore[arg-type]
         organization_id=case.organization_id,
@@ -124,11 +127,11 @@ async def test_the_retire_path_resolves_with_its_own_kind(monkeypatch: pytest.Mo
     )
     assert counts["resolved"] == 1
     assert (case.state, case.resolution_kind) == ("resolved", rules.RETIRED_KIND)
-    assert _only(events, loop.CASE_RESOLVED)["resolution_kind"] == rules.RETIRED_KIND
+    assert _only(events, case_topics.CASE_RESOLVED)["resolution_kind"] == rules.RETIRED_KIND
 
 
 def test_an_open_case_payload_has_no_resolution_kind() -> None:
-    assert "resolution_kind" not in loop.case_data(_case(state="analyzing"))
+    assert "resolution_kind" not in pending_events.case_data(_case(state="analyzing"))
 
 
 def test_the_catalog_lists_resolution_kind_on_ctem_case_resolved() -> None:
@@ -191,7 +194,7 @@ async def test_a_fixed_filter_hears_one_close_of_three(delivered: dict[str, Any]
     delivered["subs"] = [(filtered, row, None), (unfiltered, row, None)]
     kinds = ("fixed", rules.RETIRED_KIND, rules.DISMISSED)
     for n, kind in enumerate(kinds):
-        payload = loop.case_data(_case(state="resolved", resolution_kind=kind))
+        payload = pending_events.case_data(_case(state="resolved", resolution_kind=kind))
         assert payload["resolution_kind"] == kind
         await pe.dispatch_event("ctem_case.resolved", {**payload, "event": "ctem_case.resolved", "event_id": f"e{n}"})
     assert delivered["delivered"].count(filtered.assignment_id) == 1

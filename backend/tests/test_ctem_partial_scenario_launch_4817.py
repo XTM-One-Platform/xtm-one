@@ -16,9 +16,10 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_cases as rules
-from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import decision_notes
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import validation_scenario as scenario_mod
 
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 _URL = f"https://aev.example.com/admin/scenarios/{_SCENARIO_ID}"
@@ -256,7 +257,7 @@ def test_only_the_scenario_provider_reads_the_untested_part(provider: str | None
 
 def test_legacy_figures_still_read() -> None:
     row = SimpleNamespace(
-        kind=scenario_mod.SCENARIO_KIND,
+        kind=decision_notes.SCENARIO_KIND,
         at=datetime.now(UTC),
         to_value=_SCENARIO_ID,
         from_value="2/3|credential dumping",

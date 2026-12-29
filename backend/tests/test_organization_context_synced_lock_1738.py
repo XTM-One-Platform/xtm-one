@@ -93,7 +93,7 @@ def _store(
     monkeypatch.setattr(oc, "current_version", current_version)
     monkeypatch.setattr(oc, "hydrated_profile", hydrated_profile)
     monkeypatch.setattr(oc, "save_version", save_version)
-    monkeypatch.setattr("app.services.ctem_ticketing.target_problem", no_problem)
+    monkeypatch.setattr("app.services.ctem.ticketing.ticketing.target_problem", no_problem)
     monkeypatch.setattr("app.services.organization.opencti_pirs.name_saved_pirs", named)
     return saved
 

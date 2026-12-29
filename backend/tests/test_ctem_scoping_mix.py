@@ -8,7 +8,7 @@ No DB / network.
 from __future__ import annotations
 
 from app.api.v1 import ctem_metrics
-from app.services import ctem_metrics_collector as collector
+from app.services.ctem.reporting import metrics_collector as collector
 
 
 def test_named_rows_sorts_largest_first_drops_zeros_and_caps() -> None:

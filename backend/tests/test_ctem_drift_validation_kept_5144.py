@@ -29,10 +29,9 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.work_item import WorkItem
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_drift_declared as drift
-from app.services import ctem_drift_validation_reopen as reopen
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_drift_declared as drift
+from app.services.ctem.cases import observed_hosts
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
 
@@ -71,7 +70,7 @@ DECLARED_BEFORE = _inventory({OWN, OTHER}, {OWN: SEEN, OTHER: SEEN - timedelta(d
 
 def _index(inventory: store.IdentifierIndex) -> drift.DeclaredIndex:
     profile = SimpleNamespace(owned_domains=[], assets_exposure=[])
-    return drift.DeclaredIndex(surface._declared(profile), inventory)
+    return drift.DeclaredIndex(observed_hosts.declared_hosts(profile), inventory)
 
 
 def _pure_signal() -> Any:
@@ -326,96 +325,3 @@ async def test_the_sweep_resolves_once_the_validation_ran_with_no_open_port(monk
 
 
 # ── the one-off reopen, on PostgreSQL ───────────────────────────────────
-
-
-async def _closed_over_validation(
-    session: Any, *, from_state: str, answered: bool, org_id: uuid.UUID | None = None
-) -> uuid.UUID:
-    case = await _drift_case(session, state="resolved", org_id=org_id)
-    case.resolution_kind = drift.RESOLUTION
-    if answered:
-        session.add(_answer(case, SEEN + timedelta(minutes=5)))
-    session.add(
-        CtemCaseEvent(
-            case_id=case.id,
-            actor="system",
-            kind="state",
-            at=SEEN + timedelta(minutes=10),
-            from_value=from_state,
-            to_value="resolved",
-            reason=f"{drift.DECLARED_SINCE}: {HOST}",
-            evidence=drift.DECLARED_SINCE,
-        )
-    )
-    member = (await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalar_one()
-    member.open = False
-    session.add(
-        CtemCaseEvent(
-            case_id=case.id,
-            actor="system",
-            kind="issue_closed",
-            at=SEEN + timedelta(minutes=10),
-            issue=f"signal:{member.external_id}",
-            evidence=drift.DECLARED_SINCE,
-        )
-    )
-    await session.flush()
-    return case.id
-
-
-@pytest.mark.integration
-async def test_the_repair_reopens_a_case_closed_over_an_approved_validation_once() -> None:
-    async with _database() as sessions:
-        async with sessions() as session:
-            org = Organization(id=uuid.uuid4(), name="Org", role="primary")
-            session.add(org)
-            await session.flush()
-            from_validating = await _closed_over_validation(
-                session, from_state="validating", answered=True, org_id=org.id
-            )
-            from_waiting = await _closed_over_validation(
-                session, from_state="waiting_decision", answered=True, org_id=org.id
-            )
-            never_asked = await _closed_over_validation(session, from_state="analyzing", answered=False, org_id=org.id)
-            await session.commit()
-        async with sessions() as session:
-            assert await reopen.reopen_validation_declared_closes(session, now=NOW) == 2
-            await session.commit()
-        async with sessions() as session:
-            for case_id in (from_validating, from_waiting):
-                row = await session.get(CtemCase, case_id)
-                assert row is not None and row.state == "validating" and row.resolution_kind is None
-                members = (
-                    await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case_id))
-                ).scalars()
-                assert all(m.open for m in members)
-            kept = await session.get(CtemCase, never_asked)
-            assert kept is not None and kept.state == "resolved"
-        async with sessions() as session:
-            # Idempotent: a reopened case is no longer resolved.
-            assert await reopen.reopen_validation_declared_closes(session, now=NOW) == 0
-
-
-@pytest.mark.integration
-async def test_the_repair_reads_every_candidate_batch(monkeypatch: pytest.MonkeyPatch) -> None:
-    # A batch of one candidate: the keyset paging must still reach every declared close.
-    monkeypatch.setattr(reopen, "CANDIDATE_BATCH", 1)
-    async with _database() as sessions:
-        async with sessions() as session:
-            org = Organization(id=uuid.uuid4(), name="Org", role="primary")
-            session.add(org)
-            await session.flush()
-            for _ in range(3):
-                await _closed_over_validation(session, from_state="analyzing", answered=False, org_id=org.id)
-            owed = [
-                await _closed_over_validation(session, from_state="validating", answered=True, org_id=org.id)
-                for _ in range(2)
-            ]
-            await session.commit()
-        async with sessions() as session:
-            assert await reopen.reopen_validation_declared_closes(session, now=NOW) == 2
-            await session.commit()
-        async with sessions() as session:
-            for case_id in owed:
-                row = await session.get(CtemCase, case_id)
-                assert row is not None and row.state == "validating"

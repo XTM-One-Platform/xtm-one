@@ -11,6 +11,8 @@
  */
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { useFormatter } from "@/i18n";
+import { formatEndDay } from "@/lib/accepted-risk-end-day";
+import { acceptanceEndOfDay } from "./case-acceptance";
 import { OPTION_FACT_LABEL, OPTION_FLAG_LABEL, type RemediationOptionLine } from "./case-gates";
 import { CaseIcon } from "./case-icons";
 
@@ -21,7 +23,9 @@ export function RemediationOptionCards({
   options: readonly RemediationOptionLine[];
   testId?: string;
 }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
+  // The end date of an accept option (#7270), the day the decision card opens on; its note writes a day or "no end date".
+  const endDay = (value: string) => (/^\d{4}-\d{2}-\d{2}$/.test(value) ? formatEndDay(intl, acceptanceEndOfDay(value)) : t_i18n("No end date"));
   if (options.length === 0) return null;
   return (
     <ul className="grid grid-cols-1 gap-2" aria-label={t_i18n("Remediation options")} data-testid={testId}>
@@ -43,7 +47,7 @@ export function RemediationOptionCards({
                 {values.map((fact, factIndex) => (
                   <div key={`${fact.kind}-${factIndex}`} className="flex min-w-0 flex-col" data-testid={`${testId}-fact`} data-fact={fact.kind}>
                     <dt className="content-compact text-default-secondary">{t_i18n(OPTION_FACT_LABEL[fact.kind as keyof typeof OPTION_FACT_LABEL])}</dt>
-                    <dd className="min-w-0 break-words">{fact.value}</dd>
+                    <dd className="min-w-0 break-words">{fact.kind === "accepted_until" ? endDay(fact.value ?? "") : fact.value}</dd>
                   </div>
                 ))}
               </dl>

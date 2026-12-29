@@ -2,7 +2,7 @@
 
 /**
  * When the loop looks again at a deferred case, and for what (#4309): the case's
- * armed loop reminder (`next_check` of the case reads, `ctem_case_stall.with_next_check`).
+ * armed loop reminder (`next_check` of the case reads, `case_stall.with_next_check`).
  * Drawn on any open state by the Kanban card, the board, the list's "Waits on"
  * column and the case page, so a case the loop parked on a scheduled step never
  * reads as abandoned. A check due after the SLA due date reads in warning tone.

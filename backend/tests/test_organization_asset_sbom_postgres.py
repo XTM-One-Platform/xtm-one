@@ -164,7 +164,7 @@ CBOM = {
 
 
 async def test_a_cbom_fills_the_asset_crypto_and_keeps_its_software() -> None:
-    from app.services.ctem_crypto_store import components_for_asset
+    from app.services.ctem.surface.crypto_store import components_for_asset
 
     async with _database() as sessions, sessions() as session:
         org, asset_id = await _setup(session, [SERVER])

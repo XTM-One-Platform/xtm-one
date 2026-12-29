@@ -19,9 +19,9 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import threat_reads
-from app.services import ctem_cve_software as cve
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_threat_software
+from app.services.ctem.assets import cve_software as cve
+from app.services.ctem.assets import threat_software as ctem_threat_software
+from app.services.ctem.scoping import scope_gate_store as store
 from tests.opencrq_stub import stub_trpc
 
 

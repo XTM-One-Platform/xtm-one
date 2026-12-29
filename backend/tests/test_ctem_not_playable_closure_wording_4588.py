@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_control_measurement as measurement
-from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.validation import control_measurement as measurement
+from app.services.ctem.validation import validation_scenario as scenario_mod
 
 _ASK: dict[str, Any] = {
     "question": "How should the fix be validated?",

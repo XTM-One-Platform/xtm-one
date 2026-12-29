@@ -21,7 +21,7 @@ from app.models.organization import Organization
 from app.models.platform_timer import PlatformTimer
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_case_delete as case_delete
+from app.services.ctem.cases import case_delete
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -42,8 +42,8 @@ def _gate(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
 
     A gate run or a case opened inside the delete itself fails the test (#1950).
     """
-    from app.services import ctem_case_loop
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.cases import case_open
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     decided: list[uuid.UUID] = []
 
@@ -60,7 +60,7 @@ def _gate(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
     monkeypatch.setattr(gate_store, "_decide_again", decide_again)
     monkeypatch.setattr(gate_store, "evaluate_one", refused)
     monkeypatch.setattr(gate_store, "read_scenarios", refused)
-    monkeypatch.setattr(ctem_case_loop, "open_from_signal", refused)
+    monkeypatch.setattr(case_open, "open_from_signal", refused)
     return decided
 
 
@@ -328,7 +328,7 @@ async def test_a_delete_lists_and_cancels_the_detection_desk_items_of_the_case(_
 
 async def test_closing_a_case_leaves_another_case_retest_naming_the_shared_asset_open(_gate):
     """#4802: A's validation ref is the shared OpenAEV asset id; B's re-test item text names it."""
-    from app.services.ctem_cases_store import cancel_on_close
+    from app.services.ctem.cases.close_cancel import cancel_on_close
 
     asset = "5d6c1e2a-0b3f-4c8d-9e7a-1f2b3c4d5e6f"
     async with _database() as sessions, sessions() as session:
@@ -443,7 +443,7 @@ async def test_sixteen_cases_and_a_thousand_signals_go_in_one_quick_delete(_gate
 
 
 async def test_a_gate_failure_after_the_delete_leaves_the_signals_new(monkeypatch):
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def broken(*_: Any, **__: Any) -> None:
         raise RuntimeError("OpenCRQ down")

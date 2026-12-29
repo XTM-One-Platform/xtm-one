@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from app.agents import builtin_agents as ba
-from app.services import ctem_gate_order as order
+from app.services.ctem.decisions import gate_order as order
 from app.services.decision_ask import (
     CUT_MARK,
     MAX_CONTEXT_CHARS,

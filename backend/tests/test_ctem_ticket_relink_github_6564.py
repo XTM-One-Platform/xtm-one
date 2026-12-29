@@ -23,11 +23,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import ctem_cases as api
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as case_loop
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.cases import case_publish
+from app.services.ctem.core import case_tickets
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticket_sync
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 from app.services.organization import profile as oc
 from tests.test_ctem_ticket_ownership_6448 import (  # noqa: F401
     BASE,
@@ -107,7 +109,7 @@ class World:
 
     async def scheduled(self, case: CtemCase, *, minutes: float) -> None:
         db = cast(AsyncSession, _SyncSession([case]))
-        await tk.sync_cases(db, base_url=BASE, now=NOW + timedelta(minutes=minutes))
+        await ticket_sync.sync_cases(db, base_url=BASE, now=NOW + timedelta(minutes=minutes))
 
 
 @pytest.fixture
@@ -188,7 +190,7 @@ async def test_the_linked_ticket_is_followed_at_once_and_a_day_later(world: Worl
     world.github.status[ISSUE] = "in_progress"
     await world.scheduled(case, minutes=52 * 60)
     ticket = _ticket(case, ISSUE)
-    assert ticket["status"] == "in_progress" and not tk.is_retired(ticket)
+    assert ticket["status"] == "in_progress" and not case_tickets.is_retired(ticket)
     assert ticket["sync"]["target"] == "platform" and ticket["sync"]["pinned"] is True
     assert world.github.comments == []
 
@@ -208,7 +210,7 @@ async def test_a_live_jira_ticket_is_followed_status_only(world: World) -> None:
     await world.scheduled(case, minutes=26 * 60)
     case.state = "resolved"
     await world.sync(case, minutes=27 * 60)
-    assert not tk.is_retired(_ticket(case, "ITS-1"))
+    assert not case_tickets.is_retired(_ticket(case, "ITS-1"))
     assert {call for call, _ in world.jira.calls} == {"read"}
     assert len(world.github.comments) == 1
 
@@ -218,7 +220,7 @@ async def test_a_replaced_jira_ticket_is_retired(world: World) -> None:
     case = _case(tickets=[_jira_ticket()])
     answer = await world.sync(case, relink_key=ISSUE, replace=True)
     assert "ITS-1 is retired: it was gone or replaced" in answer["notes"]
-    assert tk.is_retired(_ticket(case, "ITS-1")) and tk.followed_tickets(case) == []
+    assert case_tickets.is_retired(_ticket(case, "ITS-1")) and tk.followed_tickets(case) == []
     assert answer["ticket"]["sync"]["relinked_from"] == "ITS-1"
 
 
@@ -300,7 +302,7 @@ def relink_page(monkeypatch: pytest.MonkeyPatch) -> Callable[[CtemCase, str], An
     monkeypatch.setattr(api, "_require_xtm_one", lambda: None)
     monkeypatch.setattr(api, "require_acts_on", _nothing)
     monkeypatch.setattr(api, "demo_hidden_from", lambda *_a: False)
-    monkeypatch.setattr(case_loop, "publish_pending", _nothing)
+    monkeypatch.setattr(case_publish, "publish_pending", _nothing)
     return _relink
 
 
@@ -312,7 +314,7 @@ async def test_the_case_page_links_the_github_ticket_too(
     shown = await relink_page(case, ISSUE)
     linked = shown["tickets"][-1]
     assert linked["key"] == ISSUE and linked["integration"] == "gh" and linked["sync"]["target"] == "platform"
-    assert world.jira.calls == [] and tk.is_retired(_ticket(case, "ITS-1"))
+    assert world.jira.calls == [] and case_tickets.is_retired(_ticket(case, "ITS-1"))
     with pytest.raises(HTTPException) as refused:
         await relink_page(case, "acme/other#3")
     assert cast(Any, refused.value.detail)["code"] == "not_connected"

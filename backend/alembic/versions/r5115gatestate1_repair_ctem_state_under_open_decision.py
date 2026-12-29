@@ -30,7 +30,7 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     from app.core.migration_ddl import set_lock_timeout
-    from app.services import ctem_gate_state_repair as repair
+    from app.services.ctem.repairs import gate_state_repair as repair
 
     conn = op.get_bind()
     if not repair.has_tables(conn):
@@ -41,7 +41,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     from app.core.migration_ddl import set_lock_timeout
-    from app.services import ctem_gate_state_repair as repair
+    from app.services.ctem.repairs import gate_state_repair as repair
 
     conn = op.get_bind()
     if not repair.has_tables(conn):

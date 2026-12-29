@@ -16,13 +16,13 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.aikido import repo_names as names
-from app.services import ctem_case_versions as versions
-from app.services import ctem_scope_gate as gate
-from app.services.ctem_primary_assets import (
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets.primary_assets import (
     decision_images_not_read,
     decision_unmatched_assets,
     decision_unmatched_assets_more,
 )
+from app.services.ctem.scoping import scope_gate as gate
 from tests.test_ctem_aikido_bare_repo_name_6136 import _delivery, _facts, _profile, _Reader, _repo, _signal
 
 TODAY = date(2026, 12, 26)

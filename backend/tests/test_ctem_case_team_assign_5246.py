@@ -18,10 +18,12 @@ from typing import Any, cast
 import pytest
 
 from app.api.v1 import ctem_cases as api_module
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_owner as owner_of
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import case_owner as owner_of
+from app.services.ctem.cases import case_topics
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.risks import team_members
+from app.services.ctem.scoping import pending_events
 from tests.test_ctem_case_owner import Session
 from tests.test_ctem_cases_api import VISIBLE, _view, api  # noqa: F401 (the shared API fixture)
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _case
@@ -31,8 +33,8 @@ TEAM_ID = uuid.uuid4()
 TEAM = owner_of.Team(TEAM_ID, "CTEM Operators")
 
 
-def _raised(events: loop.PendingEvents) -> list[dict[str, Any]]:
-    return [data for name, data, _id in events.items if name == loop.CASE_OWNER_CHANGED]
+def _raised(events: pending_events.PendingEvents) -> list[dict[str, Any]]:
+    return [data for name, data, _id in events.items if name == case_topics.CASE_OWNER_CHANGED]
 
 
 # --- the shared resolver ---------------------------------------------------------------
@@ -50,7 +52,7 @@ async def test_team_of_needs_an_active_manager_or_member() -> None:
 async def test_team_member_ids_are_the_managers_then_the_members_once() -> None:
     manager, member = uuid.uuid4(), uuid.uuid4()
     rows = ([(TEAM_ID, "T", manager)], [(TEAM_ID, "T", member), (TEAM_ID, "T", manager)])
-    assert await owner_of.team_member_ids(cast("Any", Session(*rows)), TEAM_ID) == [manager, member]
+    assert await team_members.team_member_ids(cast("Any", Session(*rows)), TEAM_ID) == [manager, member]
 
 
 def test_a_person_owner_event_is_the_bare_person_basis() -> None:
@@ -65,7 +67,7 @@ def test_a_person_owner_event_is_the_bare_person_basis() -> None:
 async def test_a_team_given_by_hand_owns_the_case_alone_and_raises_the_change() -> None:
     old = uuid.uuid4()
     case = _case(state="remediating", owner_user_id=old)
-    db, events = _Db(), loop.PendingEvents()
+    db, events = _Db(), pending_events.PendingEvents()
     await store.update_case(
         cast("Any", db), case, actor="someone", actor_kind="user", team=TEAM, set_team=True, events=events, now=NOW
     )
@@ -89,7 +91,7 @@ async def test_a_team_given_again_writes_no_owner_event() -> None:
         actor_kind="user",
         team=TEAM,
         set_team=True,
-        events=loop.PendingEvents(),
+        events=pending_events.PendingEvents(),
         now=NOW,
     )
     assert (case.owner_user_id, case.owner_group_id) == (None, TEAM_ID)
@@ -100,7 +102,7 @@ async def test_a_team_given_again_writes_no_owner_event() -> None:
 async def test_a_person_takes_a_team_case_alone() -> None:
     person = uuid.uuid4()
     case = _case(state="remediating", owner_group_id=TEAM_ID)
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     await store.update_case(
         cast("Any", _Db()), case, actor="someone", actor_kind="user", owner_user_id=person, events=events, now=NOW
     )
@@ -112,7 +114,7 @@ async def test_a_person_takes_a_team_case_alone() -> None:
 @pytest.mark.asyncio
 async def test_a_change_that_keeps_the_owner_keeps_the_team() -> None:
     case = _case(state="remediating", owner_group_id=TEAM_ID)
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     await store.update_case(
         cast("Any", _Db()), case, actor="someone", actor_kind="user", note="looked at it", events=events, now=NOW
     )
@@ -122,9 +124,9 @@ async def test_a_change_that_keeps_the_owner_keeps_the_team() -> None:
 
 def test_a_fleet_change_carries_no_team_keys() -> None:
     case = _case(state="remediating")
-    events = loop.PendingEvents()
-    assert loop.queue_owner_changed(
-        events, case, from_owner="a", to_owner="b", owner_kind=loop.OWNER_KIND_FLEET, at=NOW
+    events = pending_events.PendingEvents()
+    assert case_topics.queue_owner_changed(
+        events, case, from_owner="a", to_owner="b", owner_kind=case_topics.OWNER_KIND_FLEET, at=NOW
     )
     (data,) = _raised(events)
     assert "from_team" not in data and "to_team" not in data
@@ -145,7 +147,7 @@ def teams(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return list(seen["members"].get(group_id, []))
 
     monkeypatch.setattr(owner_of, "team_of", _team_of)
-    monkeypatch.setattr(owner_of, "team_member_ids", _members)
+    monkeypatch.setattr(team_members, "team_member_ids", _members)
     return seen
 
 
@@ -157,7 +159,7 @@ async def test_a_team_assign_owns_the_case_alone(api, teams):  # noqa: F811
     assert response.status_code == 200, response.text
     body = response.json()
     assert (body["owner_user_id"], body["owner_group_id"]) == (None, str(TEAM_ID))
-    assert api.published.count(loop.CASE_OWNER_CHANGED) == 1
+    assert api.published.count(case_topics.CASE_OWNER_CHANGED) == 1
 
 
 async def test_a_team_none_of_whose_members_sees_an_issue_is_refused(api, teams):  # noqa: F811

@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-from app.services import ctem_case_versions as versions
-from app.services import ctem_metrics_collector as collector
-from app.services import ctem_product_identity as identity
+from app.services.ctem.assets import inventory_rows
+from app.services.ctem.assets import product_identity as identity
+from app.services.ctem.reporting import metrics_collector as collector
 from app.services.inventory import software_store as sw
 
 MINIO_SERVER = {"name": "minio", "vendor": "minio", "cpe": "cpe:2.3:a:minio:minio:*:*:*:*:*:*:*:*"}
@@ -129,8 +129,8 @@ def test_an_encoded_and_an_unencoded_scope_are_the_same_package(node_purl: str) 
 def test_an_os_case_reads_no_package_row_and_no_asset_of_another_os() -> None:
     """The windows case: a repository's ``windows`` crate and a macOS laptop never run Windows."""
     purl, platform = OrganizationAssetSoftware.purl, OrganizationAsset.fields["os_family"]["value"].astext
-    assert versions.os_case_rows(purl, platform, None) == []
-    rows = versions.os_case_rows(purl, platform, "Windows")
+    assert inventory_rows.os_case_rows(purl, platform, None) == []
+    rows = inventory_rows.os_case_rows(purl, platform, "Windows")
     sql = " ".join(str(c) for c in rows)
     assert len(rows) == 2
     assert "organization_asset_software.purl" in sql and "organization_assets.fields" in sql and "IS NULL" in sql

@@ -122,9 +122,9 @@ async def test_the_pass_closes_a_member_closed_at_source_and_counts_it(monkeypat
     async def publish(_pending: Any) -> None:
         return None
 
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", publish)
+    monkeypatch.setattr(case_publish, "publish_pending", publish)
     from app.integrations.providers.github import dependabot_close_guard as close_guard
 
     async def patched(_payload: Any) -> close_guard.Verdict:

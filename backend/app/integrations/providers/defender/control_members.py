@@ -4,7 +4,7 @@
 
 A configuration is read by the advanced query, and by the secure configuration export when Defender refuses it. A
 sensor health read also asks for the last activity of each device, from the tables the sensor fills (#6852). The case
-side (which control a key names, the threshold, the cache) is ``services/ctem_control_source_members.py``.
+side (which control a key names, the threshold, the cache) is ``services/ctem/sources/control_source_members.py``.
 """
 
 from __future__ import annotations
@@ -16,8 +16,8 @@ import time
 from typing import Any
 
 from app.integrations.providers.defender.findings import exchange_token
-from app.services import ctem_control_source_members as members
-from app.services.ctem_control_source_members import HEALTH_STATUS, SCID, SOURCE_LABEL, ControlReading, SourceRead
+from app.services.ctem.cases import source_control_reads
+from app.services.ctem.cases.source_control_reads import HEALTH_STATUS, SCID, SOURCE_LABEL, ControlReading, SourceRead
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ def assessment_query(scid: str) -> str:
         " | join kind=leftouter (DeviceTvmSecureConfigurationAssessmentKB"
         " | project ConfigurationId, ConfigurationName) on ConfigurationId"
         " | project DeviceName, ConfigurationName"
-        f" | take {members.MAX_DEVICES}"
+        f" | take {source_control_reads.MAX_DEVICES}"
     )
 
 
@@ -140,7 +140,7 @@ def note_activity(details: dict[str, dict[str, str]], last_events: dict[str, str
 
 def _names(values: list[Any]) -> list[str]:
     out = [" ".join(str(v).split())[:200] for v in values if isinstance(v, str) and v.strip()]
-    return list(dict.fromkeys(out))[: members.MAX_DEVICES]
+    return list(dict.fromkeys(out))[: source_control_reads.MAX_DEVICES]
 
 
 async def read_defender(bearer: str, kind: str, value: str, *, client: Any = None) -> SourceRead:
@@ -159,20 +159,20 @@ async def read_defender(bearer: str, kind: str, value: str, *, client: Any = Non
     headers = {"Authorization": f"Bearer {bearer}", "Accept": "application/json"}
     own = client is None
     started = time.monotonic()
-    http = client or egress_client(timeout=members.READ_TIMEOUT_SECONDS)
+    http = client or egress_client(timeout=source_control_reads.READ_TIMEOUT_SECONDS)
     try:
         if own:
             http = await http.__aenter__()
         if kind == "health":
             odata = quote(f"healthStatus eq '{HEALTH_STATUS[value]}'")
             url = f"{mde.MDE_BASE}/machines?$filter={odata}"
-            machines, _cut, err = await mde._paged(http, url, headers, mde.DEFENDER, members.MAX_DEVICES)
+            machines, _cut, err = await mde._paged(http, url, headers, mde.DEFENDER, source_control_reads.MAX_DEVICES)
             if err:
                 return SourceRead(error=err)
             # #5987: by machine id, so name variants of one machine are one device; its id and lastSeen kept.
             details = machine_details(machines, mde.defender_machine_row)
             devices = _names(_first_names(machines, mde.defender_machine_row))
-            left = members.READ_TIMEOUT_SECONDS - ACTIVITY_MARGIN_SECONDS - (time.monotonic() - started)
+            left = source_control_reads.READ_TIMEOUT_SECONDS - ACTIVITY_MARGIN_SECONDS - (time.monotonic() - started)
             last_events, telemetry_error = await _last_events(
                 http, headers, [str(v.get("device_id") or "").lower() for v in details.values()], timeout=left
             )

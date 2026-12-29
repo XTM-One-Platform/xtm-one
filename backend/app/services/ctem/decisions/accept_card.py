@@ -3,7 +3,7 @@
 """What accepting the risk covers, on every decision card of a case that offers it (#7282).
 
 The platform knows it from what the case holds, so the card says it in one line and the decision keeps it as data
-(``ctem_accepted_risks.OFFER_KEY``). The answer reads the data, never the line. Both are written again each time the
+(``accepted_risks.OFFER_KEY``). The answer reads the data, never the line. Both are written again each time the
 card is, whatever its agent wrote: the line and the entry never differ.
 """
 
@@ -17,20 +17,20 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
+from app.services.ctem.assets.settled_devices import distinct_names
+from app.services.ctem.cases.gate_answers import case_decision_key
 from app.services.ctem.core.card_leads import ACCEPT_COVERS_LEAD
-from app.services.ctem_accepted_risks import (
+from app.services.ctem.decisions.gate_answer import option_accepts
+from app.services.ctem.risks.accepted_risks import (
     EVERYWHERE,
     OFFER_KEY,
-    Held,
     Item,
     fold,
     item_of,
-    offer_of,
     offered_in,
     offers_more,
 )
-from app.services.ctem_gate_answer import case_decision_key, option_accepts
-from app.services.ctem_settled_devices import distinct_names
+from app.services.ctem.scoping.acceptance_cover import Held, offer_of
 from app.services.decision_ask import (
     MAX_CONTEXT_CHARS,
     REVISION_FIELD,

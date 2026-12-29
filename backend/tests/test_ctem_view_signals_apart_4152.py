@@ -18,9 +18,10 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_cases_source as source
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases_source as source
 from app.services.ctem.core import own_session
+from app.services.ctem.reporting import cases_view as ctem_cases_view
 
 ORG = uuid.uuid4()
 NO_DB = cast(Any, SimpleNamespace(name="request session"))
@@ -93,7 +94,7 @@ async def test_the_signals_are_read_while_the_products_answer(monkeypatch: pytes
     events: list[str] = []
     _wire(monkeypatch, events)
 
-    view = await source.read_view(NO_DB, "user-1", "cyber")
+    view = await ctem_cases_view.read_view(NO_DB, "user-1", "cyber")
 
     assert events.index("signals start") < events.index("products end")
     assert events.count("signals start") == 1
@@ -106,7 +107,7 @@ async def test_a_failed_product_read_cancels_the_signal_read(monkeypatch: pytest
     _wire(monkeypatch, events, products_fail=True)
 
     with pytest.raises(RuntimeError, match="product read failed"):
-        await source.read_view(NO_DB, "user-1", "cyber")
+        await ctem_cases_view.read_view(NO_DB, "user-1", "cyber")
 
     assert "signals cancelled" in events
     assert "signals end" not in events
@@ -117,4 +118,4 @@ async def test_a_failed_signal_read_fails_the_view_build_as_before(monkeypatch: 
     _wire(monkeypatch, events, signals_fail=True)
 
     with pytest.raises(RuntimeError, match="signal read failed"):
-        await source.read_view(NO_DB, "user-1", "cyber")
+        await ctem_cases_view.read_view(NO_DB, "user-1", "cyber")

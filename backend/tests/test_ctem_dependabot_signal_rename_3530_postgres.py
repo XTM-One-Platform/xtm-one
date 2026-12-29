@@ -20,8 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
+from app.services.ctem.cases import signal_record
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signals
 from tests.scratch_database import scratch_database, with_referenced_tables
 
 pytestmark = pytest.mark.integration
@@ -50,7 +51,7 @@ async def _org(session: AsyncSession, name: str) -> uuid.UUID:
 
 
 async def _record(session: AsyncSession, org: uuid.UUID, external_id: str, evidence: dict[str, Any]) -> CtemSignal:
-    row, _ = await signals.record_signal(
+    row, _ = await signal_record.record_signal(
         session,
         organization_id=org,
         signal=signals.SignalInput(

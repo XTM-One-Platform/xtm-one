@@ -11,10 +11,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as case_loop
-from app.services import ctem_data_context as dc
-from app.services import ctem_data_context_loop as loop
+from app.services.ctem.cases import data_context_loop as loop
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.scheduling import case_sweep
+from app.services.ctem.scoping import data_context as dc
 
 NOW = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
 
@@ -129,8 +129,8 @@ async def test_a_failing_pass_never_stops_the_case_sweep(monkeypatch: pytest.Mon
         raise RuntimeError("source down")
 
     monkeypatch.setattr(loop, "sweep", broken)
-    assert await case_loop._sweep_data_context(_Db([]), vertical="cyber", now=NOW, deadline=None) == 0  # type: ignore[arg-type]
+    assert await case_sweep._sweep_data_context(_Db([]), vertical="cyber", now=NOW, deadline=None) == 0  # type: ignore[arg-type]
 
 
 def test_the_data_context_is_a_step_of_the_case_sweep() -> None:
-    assert "data context" in case_loop.SWEEP_STEPS
+    assert "data context" in case_sweep.SWEEP_STEPS

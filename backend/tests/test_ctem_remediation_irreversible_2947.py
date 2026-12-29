@@ -1,6 +1,6 @@
 """An irreversible remediation option, or one with owner preconditions, waits for a person (#2947).
 
-``services/ctem_remediation_decision.py``: the expected-loss policy measures the
+``services/ctem/decisions/remediation_decision.py``: the expected-loss policy measures the
 case, never the nature of the action. An option that archives, decommissions or
 deletes (declared ``irreversible`` by the agent; a label saying so without the
 flag is refused with its fix, #3024) or that carries
@@ -15,8 +15,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_remediation_decision as rd
-from app.services import ctem_ticketing as tk
+from app.services.ctem.cases import decision_notes
+from app.services.ctem.decisions import remediation_decision as rd
+from app.services.ctem.ticketing import ticketing as tk
 
 ARCHIVE = {
     "key": "A",
@@ -78,7 +79,7 @@ def test_full_autonomous_decides_by_policy_and_still_writes_the_precondition() -
     assert not decision.waits and decision.chosen == "A"
     note = rd.outcome_note(decision, rd.parse_options(options))
     assert "**Before applying:** check no secrets are left" in note
-    assert rd.preconditions_of_note(note) == ["check no secrets are left"]
+    assert decision_notes.preconditions_of_note(note) == ["check no secrets are left"]
 
 
 def test_an_unknown_level_fails_closed() -> None:
@@ -88,7 +89,7 @@ def test_an_unknown_level_fails_closed() -> None:
 def test_a_reversible_option_keeps_the_policy() -> None:
     decision = _decide([TICKET, ARCHIVE], threshold=None)
     assert not decision.waits and decision.chosen == "B"
-    assert rd.preconditions_of_note(rd.outcome_note(decision, rd.parse_options([TICKET, ARCHIVE]))) == []
+    assert decision_notes.preconditions_of_note(rd.outcome_note(decision, rd.parse_options([TICKET, ARCHIVE]))) == []
 
 
 def test_a_waiting_gate_still_wins() -> None:

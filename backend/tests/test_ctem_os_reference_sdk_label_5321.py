@@ -11,7 +11,7 @@ names a software row built for that OS (an SDK, a runtime, a redistributable).
 
 from __future__ import annotations
 
-from app.services import ctem_primary_assets as pa
+from app.services.ctem.assets import primary_assets as pa
 
 SDK = "Windows Software Development Kit - Windows 10.0.19041.5609"
 WINDOWS_10_CPE = "cpe:2.3:o:microsoft:windows_10:*:*:*:*:*:*:*:*"

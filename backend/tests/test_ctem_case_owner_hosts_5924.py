@@ -16,11 +16,10 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_owner as owner_of
-from app.services import ctem_patch_case_title as titles
-from app.services.ctem.assets import identifier_index, signal_assets
+from app.services.ctem.assets import case_assets, identifier_index, signal_assets
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_owner as owner_of
+from app.services.ctem.cases import patch_case_title as titles
 from app.services.inventory import asset_owners
 from tests.test_ctem_case_owner import IT, IT_REF, Session, _eff, _no_decider
 

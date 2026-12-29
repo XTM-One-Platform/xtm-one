@@ -12,8 +12,9 @@ import httpx
 import pytest
 
 from app.integrations.providers.prisma_cloud import signals as prisma
-from app.services import ctem_signal_sources as sources
-from app.services import ctem_signals
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.signals import source_paths
 from app.services.ctem.sources import schedule
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000dd")
@@ -151,7 +152,7 @@ def test_the_prisma_sources_are_off_by_default_and_bound_when_connected() -> Non
     excluded = sources.parse_excluded(None)
     assert prisma.PATHS == ("new_exposure", "code_flaw", "new_vulnerability", "credential_leak")
     for path in prisma.PATHS:
-        (source,) = [s for s in sources.PATH_SOURCES[path] if s.provider == "prisma_cloud"]
+        (source,) = [s for s in source_paths.PATH_SOURCES[path] if s.provider == "prisma_cloud"]
         assert source.kind == "sync" and source.default_on is False
         assert sources.is_excluded(excluded, path, "prisma_cloud", "sync")
     assert ("prisma_cloud", "sync") in sources.sync_pairs({"prisma_cloud": {"i-1"}})
@@ -283,7 +284,8 @@ class _SyncDb:
 
 
 def _connected(monkeypatch: pytest.MonkeyPatch, taken_off: dict[str, set[str]]) -> list[dict[str, Any]]:
-    from app.services import ctem_code_findings, integration_tools
+    from app.services import integration_tools
+    from app.services.ctem.sources import code_findings as ctem_code_findings
 
     calls: list[dict[str, Any]] = []
     first, second = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
@@ -332,7 +334,7 @@ async def test_the_sync_records_each_path_read_and_skips_an_integration_taken_of
 
 
 async def test_each_integration_reads_its_secrets_in_its_own_group(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.ctem_code_findings import gone_ids
+    from app.services.ctem.sources.code_findings import gone_ids
 
     calls = _connected(monkeypatch, {})
 

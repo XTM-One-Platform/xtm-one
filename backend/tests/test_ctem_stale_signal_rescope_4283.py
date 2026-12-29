@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rules
-from app.services import ctem_stale_signal_rescope as caseless
+from app.services.ctem.cases import case_rescope as rules
+from app.services.ctem.cases import stale_signal_rescope as caseless
 
 NOW = datetime(2026, 12, 8, 8, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -209,7 +209,7 @@ async def test_the_rekey_lets_a_lower_threshold_record_a_new_signal(world: Simpl
     signal = _add(world, 20)
     await _run(world, _Db(), dry_run=False)
     # The inventory pass at 14 days finds the record again and records on the key it always writes.
-    from app.services.ctem_inventory_staleness import KIND, PATH, PROVIDER, findings
+    from app.services.ctem.cases.inventory_staleness import KIND, PATH, PROVIDER, findings
 
     record = world.records[signal.evidence["record_id"]]
     found, _counts = findings([record], [], now=NOW, stale_days=14)

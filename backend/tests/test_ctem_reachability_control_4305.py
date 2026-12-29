@@ -17,9 +17,9 @@ from types import SimpleNamespace
 import pytest
 
 from app.agents import builtin_agents as ba
-from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
-from app.services import ctem_reachability_control as reach
+from app.models.ctem_case import INCONCLUSIVE_RESULT, CtemCase
+from app.services.ctem.cases import validation_record
+from app.services.ctem.validation import reachability_control as reach
 from app.services.organization import categories as cats
 from app.services.organization import profile as oc
 
@@ -114,7 +114,7 @@ def test_the_control_is_one_list_item_after_the_outcome_line_4805():
 async def test_control_answered_and_all_filtered_resolves_not_exposed():
     case = _case()
     control = {"target": "www.example.com:443", "answered": True}
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),
         case,
         provider="openaev",
@@ -134,7 +134,7 @@ async def test_control_answered_and_all_filtered_resolves_not_exposed():
 @pytest.mark.asyncio
 async def test_without_a_control_an_all_filtered_scan_stays_inconclusive():
     case = _case()
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),
         case,
         provider="openaev",
@@ -144,7 +144,7 @@ async def test_without_a_control_an_all_filtered_scan_stays_inconclusive():
         conclusive=False,
         now=NOW,
     )
-    assert case.validations[-1]["result"] == loop.INCONCLUSIVE_RESULT
+    assert case.validations[-1]["result"] == INCONCLUSIVE_RESULT
     assert case.state == "remediating"
 
 
@@ -204,7 +204,7 @@ def test_the_tool_offers_the_control_and_never_writes_a_dead_one():
     assert '"control": {"type": "object", "description": "Port check {target, answered, source}"}' in source
     # The egress fault returns before record_validation is reached: the case is never written.
     fault = source.index("reach.alert_scanner_egress")
-    assert fault < source.index("await case_loop.record_validation(", fault - 2000)
+    assert fault < source.index("await validation_record.record_validation(", fault - 2000)
 
 
 # --- Acceptances 3 and 4: the Loop's recommendation rules ----------------------------------------

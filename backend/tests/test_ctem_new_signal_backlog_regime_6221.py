@@ -19,9 +19,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_background_passes as passes
-from app.services import ctem_pass_runs
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scheduling import background_passes as passes
+from app.services.ctem.scheduling import pass_budget
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+from app.services.ctem.scoping import scope_gate_store as store
 
 
 @pytest.fixture(autouse=True)
@@ -37,7 +38,7 @@ def test_600_rows_with_fewer_decided_take_the_backlog_budget_and_cadence() -> No
     assert store.settle_backlog_regime(600, 50) == ("backlog", "left_more_than_decided")
     assert store.new_backlog_high()
     assert store.new_recheck_cadence() == store.RECHECK_NEW_BACKLOG_SECONDS
-    assert store.new_recheck_budget(passes.PASS_BUDGET_SECONDS) == store.RECHECK_NEW_BACKLOG_BUDGET_SECONDS
+    assert store.new_recheck_budget(pass_budget.PASS_BUDGET_SECONDS) == store.RECHECK_NEW_BACKLOG_BUDGET_SECONDS
     assert passes.pass_budget("new-signal recheck") == store.RECHECK_NEW_BACKLOG_BUDGET_SECONDS
 
 
@@ -58,7 +59,7 @@ def test_the_backlog_settings_stay_until_the_backlog_is_drained() -> None:
     assert store.settle_backlog_regime(40, 20) == ("small", "drained")
     assert not store.new_backlog_high()
     assert store.new_recheck_cadence() == store.RECHECK_NEW_SECONDS
-    assert store.new_recheck_budget(passes.PASS_BUDGET_SECONDS) == passes.PASS_BUDGET_SECONDS
+    assert store.new_recheck_budget(pass_budget.PASS_BUDGET_SECONDS) == pass_budget.PASS_BUDGET_SECONDS
 
 
 def test_a_count_at_its_cap_is_never_read_drained() -> None:

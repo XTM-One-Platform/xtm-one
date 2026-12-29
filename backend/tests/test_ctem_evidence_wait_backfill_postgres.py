@@ -22,8 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 import app.models  # noqa: F401 - registers every table
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
-from app.services import ctem_case_status as status
-from app.services import ctem_evidence_wait_backfill as backfill
+from app.services.ctem.cases import case_status as status
+from app.services.ctem.repairs import evidence_wait_backfill as backfill
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

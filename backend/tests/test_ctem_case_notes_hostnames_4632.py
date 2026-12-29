@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
-from app.services import ctem_case_audit as audit
+from app.services.ctem.cases import case_audit as audit
 
 
 @pytest.mark.parametrize(

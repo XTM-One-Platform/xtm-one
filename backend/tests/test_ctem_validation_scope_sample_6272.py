@@ -19,8 +19,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_validation_scope_card as card
-from app.services import ctem_validation_scopes as scopes
+from app.services.ctem.validation import validation_scope_card as card
+from app.services.ctem.validation import validation_scopes as scopes
 
 _WIN = {"platform": "Windows", "asset_group_id": "g-win", "name": "Windows sample"}
 _LIN = {"platform": "Linux", "asset_group_id": "g-lin", "name": "Linux sample"}

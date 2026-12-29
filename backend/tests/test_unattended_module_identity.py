@@ -40,9 +40,10 @@ from app.integrations.providers.opencti.capabilities import (
     query_requirement,
     root_fields,
 )
-from app.services import ctem_metrics_collector as collector
 from app.services import module_identity
+from app.services.ctem.cases import stack_matcher
 from app.services.ctem.core import product_credentials
+from app.services.ctem.reporting import metrics_collector as collector
 
 BACKEND = Path(__file__).resolve().parents[1]
 CURRENT = "7.260917.0"
@@ -215,7 +216,7 @@ async def test_the_cyber_posture_of_a_plain_analyst_sends_no_gated_query(monkeyp
         return []
 
     monkeypatch.setattr(product_credentials, "user_creds", creds)
-    monkeypatch.setattr(collector, "_organization_software", no_stack)
+    monkeypatch.setattr(stack_matcher, "organization_software", no_stack)
     stage_facts, present = await collector.build_posture_for_user(None, str(uuid.uuid4()), "cyber")
     assert "opencti" in present
     gated = {"CtemPirs", "CtemPirIds", "CtemPlaybooks", "CtemPirRel"}
@@ -236,7 +237,7 @@ async def test_the_posture_of_a_user_with_the_capabilities_reads_them(monkeypatc
         return []
 
     monkeypatch.setattr(product_credentials, "user_creds", creds)
-    monkeypatch.setattr(collector, "_organization_software", no_stack)
+    monkeypatch.setattr(stack_matcher, "organization_software", no_stack)
     await collector.build_posture_for_user(None, str(uuid.uuid4()), "cyber")
     assert {"CtemPirs", "CtemPirIds", "CtemPlaybooks"} <= set(operations)
 
@@ -249,7 +250,7 @@ def test_every_collector_query_is_checked_against_the_table():
     source = "\n".join(
         path.read_text(encoding="utf-8")
         for path in (
-            BACKEND / "app" / "services" / "ctem_metrics_collector.py",
+            BACKEND / "app" / "services" / "ctem" / "reporting" / "metrics_collector.py",
             package / "posture_reads.py",
             package / "stack_reads.py",
         )

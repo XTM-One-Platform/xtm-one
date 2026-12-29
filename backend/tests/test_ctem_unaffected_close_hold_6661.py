@@ -10,10 +10,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_gate_products as gate_products
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
-from app.services import ctem_not_relevant_close as not_relevant
+from app.services.ctem.assets import case_gate_products as gate_products
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import member_states
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.cases import not_relevant_hold
 
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
 VERDICT_AT = NOW - timedelta(days=3)
@@ -68,13 +69,13 @@ def test_only_version_verified_hops_name_a_product() -> None:
     ],
 )
 def test_a_distribution_build_is_not_comparable(vendor: str, version: str) -> None:
-    state = gate_products.member_states("kernel", FIXES, [_row("srv-1", vendor, version)])["srv-1"]["seen"]
+    state = member_states.member_states("kernel", FIXES, [_row("srv-1", vendor, version)])["srv-1"]["seen"]
     assert (state["status"], state["status_reason"]) == ("not_comparable", gate_products.DISTRIBUTION_BUILD)
 
 
 def test_an_upstream_build_is_compared_with_the_fix_of_its_line() -> None:
     rows = [_row("srv-1", "linux", "6.6.100"), _row("srv-2", "linux", "6.6.124"), _row("srv-3", "linux", "6.7.1")]
-    states = gate_products.member_states("kernel", FIXES, rows)
+    states = member_states.member_states("kernel", FIXES, rows)
     assert {n: s["seen"]["status"] for n, s in states.items()} == {
         "srv-1": "below_fixed",
         "srv-2": "fixed",
@@ -88,7 +89,7 @@ def test_a_product_with_no_fix_known_to_apply_is_not_comparable() -> None:
     assert gate_products.fix_of("kernel", False, products[:1]) is None
     assert gate_products.fix_of("kernel", True, products) is None
     assert gate_products.fix_of("Google Chrome", False, products) == "157.0"
-    seen = gate_products.member_states("kernel", None, [_row("srv-1", "linux", "6.6.124")])["srv-1"]["seen"]
+    seen = member_states.member_states("kernel", None, [_row("srv-1", "linux", "6.6.124")])["srv-1"]["seen"]
     assert (seen["status"], seen["status_reason"]) == ("not_comparable", gate_products.FIX_NOT_KNOWN_FOR_PRODUCT)
 
 
@@ -176,5 +177,5 @@ def test_a_check_that_failed_again_is_dated_by_its_last_proof() -> None:
         "observed_at": (NOW - timedelta(hours=1)).isoformat(),
     }
     first = _event("validation", VERDICT_AT, to_value="failed", evidence="scan:r1")
-    (hold,) = not_relevant.holds_of(SimpleNamespace(validations=[check]), [first], now=NOW)
-    assert (hold.fact, hold.since, hold.proven_at) == (not_relevant.CHECK_FACT, VERDICT_AT, NOW)
+    (hold,) = not_relevant_hold.holds_of(SimpleNamespace(validations=[check]), [first], now=NOW)
+    assert (hold.fact, hold.since, hold.proven_at) == (not_relevant_hold.CHECK_FACT, VERDICT_AT, NOW)

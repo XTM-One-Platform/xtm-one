@@ -7,9 +7,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_platform_sources as sources
-from app.services import ctem_signal_sources as catalog
+from app.services.ctem.signals import signal_sources as catalog
 from app.services.ctem.signals import source_status
+from app.services.ctem.sources import platform_sources as sources
 from app.services.organization.profile import SignalSourcesSettings
 
 from .test_ctem_platform_sources import INTEGRATION, NOW, RUN_AS, FakeDb, openaev  # noqa: F401

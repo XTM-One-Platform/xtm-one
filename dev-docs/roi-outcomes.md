@@ -151,7 +151,7 @@ The count is read from the case row, never from result text: the case state is
 `accepted_risk`; a merged-away case (row gone) counts 0; a case whose decision
 another item already recorded counts 0, so a case decided, reopened and
 decided again counts once. A case closed by a person or by a retired-asset
-resolve cancels its loop item (`ctem_case_delete.cancel_case_work`, #2494):
+resolve cancels its loop item (`case_delete.cancel_case_work`, #2494):
 that close is the decision, so the cancelled `<key>:case:<id>` item writes
 its record then (`count_decision`, `record_work_item_units(cancelled_by_close=True)`),
 and the backfill reads those cancelled items too; a delete never counts, and

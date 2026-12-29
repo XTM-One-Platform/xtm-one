@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#4671: the CTEM one-off upgrade repairs run in the worker, one after the other.
+"""#4671: the CTEM upgrade steps run in the worker, one after the other.
 
-* the worker runs every repair once, in order, the vulnerability backfill last;
-* one repair that raises never stops the next;
+* the worker runs every step once, in order;
+* one step that raises never stops the next;
 * a web process runs them only when no worker holds the background work after its grace;
-* the web lifespan starts one task for them, never one task per repair.
+* the web lifespan starts one task for them, never one task per step.
 """
 
 from __future__ import annotations
@@ -16,12 +16,13 @@ from typing import Any
 import pytest
 
 from app.services import background_role
-from app.services import ctem_upgrade_repairs as repairs
+from app.services.ctem.repairs import signal_routes_upgrade
+from app.services.ctem.repairs import upgrade_repairs as repairs
+
+STEPS = ["first", "second", "third"]
 
 
 def _fake_repairs(monkeypatch: Any, calls: list[str], *, failing: str | None = None) -> None:
-    names = [name for name, _ in repairs._repairs()]
-
     def make(name: str) -> Any:
         async def run() -> dict[str, int]:
             calls.append(name)
@@ -31,34 +32,29 @@ def _fake_repairs(monkeypatch: Any, calls: list[str], *, failing: str | None = N
 
         return run
 
-    monkeypatch.setattr(repairs, "_repairs", lambda: [(name, make(name)) for name in names])
+    monkeypatch.setattr(repairs, "_repairs", lambda: [(name, make(name)) for name in STEPS])
 
 
-def test_every_repair_is_listed_once_with_the_backfill_last() -> None:
-    names = [name for name, _ in repairs._repairs()]
-    assert len(names) == len(set(names)) == 40
-    assert names.index("ctem-device-case-fold-repair") < names.index("ctem-case-decision-fold")
-    assert names.index("ctem-pir-desk-case-fold") < names.index("ctem-case-decision-fold")
-    assert "ctem-cross-case-cancel-repair" in names
-    assert names[-3:] == ["ctem-side-finding-backfill", "ctem-threat-reach-backfill", "ctem-vulnerability-backfill"]
-    assert all(callable(run) for _, run in repairs._repairs())
+def test_the_first_sources_and_routes_are_still_written() -> None:
+    """#7232: the repairs release 1.261228.1 runs are gone; this step also serves a new organization."""
+    assert repairs._repairs() == [("ctem-signal-routes-upgrade", signal_routes_upgrade.run_upgrade_repair)]
 
 
 async def test_the_worker_runs_every_repair_in_order(monkeypatch: Any) -> None:
     calls: list[str] = []
     _fake_repairs(monkeypatch, calls)
-    assert await repairs.run_in_worker() == 40
-    assert calls == [name for name, _ in repairs._repairs()]
+    assert await repairs.run_in_worker() == 3
+    assert calls == STEPS
 
 
 async def test_a_failing_repair_never_stops_the_next(monkeypatch: Any) -> None:
     calls: list[str] = []
-    _fake_repairs(monkeypatch, calls, failing="ctem-past-due-repair")
-    assert await repairs.run_in_worker() == 39
-    assert len(calls) == 40
+    _fake_repairs(monkeypatch, calls, failing="second")
+    assert await repairs.run_in_worker() == 2
+    assert calls == STEPS
 
 
-@pytest.mark.parametrize(("worker_alive", "expected"), [(True, 0), (False, 40)])
+@pytest.mark.parametrize(("worker_alive", "expected"), [(True, 0), (False, 3)])
 async def test_a_web_process_runs_them_only_without_a_worker(
     monkeypatch: Any, worker_alive: bool, expected: int
 ) -> None:
@@ -82,8 +78,7 @@ def test_the_web_lifespan_starts_one_task_for_the_repairs() -> None:
 
     source = inspect.getsource(main._do_all_startup_work)
     assert "run_in_web as run_ctem_upgrade_repairs" in source
-    for name in ("run_vulnerability_backfill", "run_family_key", "ctem-vulnerability-backfill"):
-        assert name not in source, name
+    assert "signal_routes_upgrade" not in source
 
 
 def test_the_worker_loops_run_the_repairs() -> None:

@@ -14,8 +14,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_view as view_of
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import view_generation
+from app.services.ctem.reporting import cases_view as view_of
 
 
 class FakeRedis:
@@ -50,7 +51,7 @@ def redis(monkeypatch):
     async def _redis():
         return client
 
-    monkeypatch.setattr(view_of, "_redis", _redis)
+    monkeypatch.setattr(view_generation, "redis", _redis)
     return client
 
 
@@ -65,7 +66,7 @@ def reads(monkeypatch):
     async def signal_members(db: Any, user_id: Any, **_kw: Any) -> set[str]:
         return set()
 
-    monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_view", read_view)
     # The signal members are read live from the database on every call, cached or not:
     # out of this test's scope, which is the cached view.
     monkeypatch.setattr(view_of, "signal_members", signal_members)
@@ -84,7 +85,7 @@ async def test_forget_all_views_makes_every_viewer_read_again(redis, reads):
     await view_of.viewer_view(None, "u-1", "cyber")
     await view_of.viewer_view(None, "u-2", "cyber")
     await view_of.viewer_view(None, "u-3", "exposure")
-    await view_of.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
     await view_of.viewer_view(None, "u-1", "cyber")
     await view_of.viewer_view(None, "u-2", "cyber")
     await view_of.viewer_view(None, "u-3", "exposure")  # another vertical keeps its view
@@ -93,9 +94,9 @@ async def test_forget_all_views_makes_every_viewer_read_again(redis, reads):
 
 @pytest.mark.asyncio
 async def test_forget_view_still_drops_the_callers_view_after_a_bump(redis, reads):
-    await view_of.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
     await view_of.viewer_view(None, "u-1", "cyber")
-    await view_of.forget_view("u-1", "cyber")
+    await view_generation.forget_view("u-1", "cyber")
     await view_of.viewer_view(None, "u-1", "cyber")
     assert reads == ["u-1", "u-1"]
 
@@ -131,9 +132,9 @@ def judged(monkeypatch):
         issues = {m: SourceIssue(source="opencti", external_id=m.split(":", 1)[1], name=m) for m in members}
         return view_of.ViewerView(issues={m: i for m, i in issues.items() if m.startswith("opencti:")})
 
-    monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
-    monkeypatch.setattr("app.services.ctem_cases_source.read_case_view", read_case_view)
-    monkeypatch.setattr("app.services.ctem_cases_source.signal_member_issues", signal_member_issues)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_view", read_view)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_case_view", read_case_view)
+    monkeypatch.setattr("app.services.ctem.cases.cases_source.signal_member_issues", signal_member_issues)
     monkeypatch.setattr(view_of, "signal_members", signal_members)
     monkeypatch.setattr(view_of, "source_signal_members", source_signal_members)
     return calls
@@ -144,7 +145,7 @@ async def test_a_case_read_after_a_bump_answers_from_the_older_view_and_rebuilds
     redis, judged, revalidations
 ):
     await view_of.viewer_view(None, "u-1", "cyber")
-    await view_of.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
     phases = view_of.start_timing()
     view = await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a", "openaev:b", "signal:s"])
     assert judged == ["u-1"]  # no cold source read on the request
@@ -158,7 +159,7 @@ async def test_a_member_the_older_view_never_judged_is_read_for_this_case_only(
     redis: Any, judged: list[str], revalidations: list[Any]
 ) -> None:
     await view_of.viewer_view(None, "u-1", "cyber")
-    await view_of.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
     phases = view_of.start_timing()
     view = await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a", "opencti:new"])
     # The case's own members are read with the viewer's credentials; the whole view builds in the background.
@@ -169,7 +170,7 @@ async def test_a_member_the_older_view_never_judged_is_read_for_this_case_only(
 @pytest.mark.asyncio
 async def test_a_read_without_members_never_takes_the_older_view(redis, judged, revalidations):
     await view_of.viewer_view(None, "u-1", "cyber")
-    await view_of.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
     await view_of.viewer_view(None, "u-1", "cyber")  # a change, the list: the current generation
     assert judged == ["u-1", "u-1"] and revalidations == []
 
@@ -177,7 +178,7 @@ async def test_a_read_without_members_never_takes_the_older_view(redis, judged, 
 @pytest.mark.asyncio
 async def test_another_viewers_older_view_is_never_served(redis, judged, revalidations):
     await view_of.viewer_view(None, "u-1", "cyber")
-    await view_of.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
     await view_of.viewer_view(None, "u-2", "cyber", members=["opencti:a"])
     # u-2 has no view of its own: its own read of the case, never u-1's view.
     assert judged == ["u-1", "case:u-2"] and revalidations == [("u-2", "cyber", "1")]
@@ -204,7 +205,7 @@ async def test_a_scoped_read_keeps_the_seen_ids_of_a_product_that_does_not_answe
     async def none(db: Any, *a: Any, **_kw: Any) -> set[str]:
         return set()
 
-    monkeypatch.setattr("app.services.ctem_cases_source.read_case_view", read_case_view)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_case_view", read_case_view)
     monkeypatch.setattr(view_of, "signal_members", none)
     monkeypatch.setattr(view_of, "source_signal_members", none)
     redis.data[view_of._seen_key("u-1", "cyber")] = '["openaev:b", "openaev:other-case"]'
@@ -216,7 +217,7 @@ async def test_a_scoped_read_keeps_the_seen_ids_of_a_product_that_does_not_answe
 async def test_a_case_read_waits_for_a_build_in_flight_instead_of_a_scoped_read(
     redis: Any, judged: list[str], revalidations: list[Any]
 ) -> None:
-    key = view_of._view_key("u-1", "cyber", "0")
+    key = view_generation.view_key("u-1", "cyber", "0")
     async with view_of._singleflight(key):
         task = asyncio.create_task(view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a"]))
         await asyncio.sleep(0)
@@ -229,7 +230,7 @@ async def test_a_case_read_waits_for_a_build_in_flight_instead_of_a_scoped_read(
 async def test_a_case_read_never_waits_for_a_background_build(
     redis: Any, judged: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    key = view_of._view_key("u-1", "cyber", "0")
+    key = view_generation.view_key("u-1", "cyber", "0")
     monkeypatch.setitem(view_of._revalidations, key, None)
     async with view_of._singleflight(key):
         view = await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a"])
@@ -255,12 +256,12 @@ async def test_a_restricted_member_the_older_view_judged_answers_from_it(
     async def none(db: Any, *a: Any, **_kw: Any) -> set[str]:
         return set()
 
-    monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
-    monkeypatch.setattr("app.services.ctem_cases_source.read_case_view", read_case_view)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_view", read_view)
+    monkeypatch.setattr("app.services.ctem.reporting.cases_view.read_case_view", read_case_view)
     monkeypatch.setattr(view_of, "signal_members", none)
     monkeypatch.setattr(view_of, "source_signal_members", none)
     await view_of.viewer_view(None, "u-1", "cyber")
-    await view_of.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
     phases = view_of.start_timing()
     view = await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a", "opencti:hidden"])
     assert calls == ["u-1"] and "cache-stale" in phases
@@ -285,7 +286,7 @@ async def test_a_scoped_case_view_is_kept_for_the_next_read_of_the_same_case(
     # Another case, another viewer or another generation never takes it.
     await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a"])
     await view_of.viewer_view(None, "u-2", "cyber", members=members)
-    await view_of.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
     await view_of.viewer_view(None, "u-1", "cyber", members=members)
     assert judged == ["case:u-1", "case:u-1", "case:u-2", "case:u-1"]
 
@@ -296,7 +297,7 @@ async def test_a_list_read_after_a_bump_answers_the_older_view_and_rebuilds_in_b
 ) -> None:
     """#2092: a list read never builds the whole view on the request after a drain bumped the generation."""
     await view_of.viewer_view(None, "u-1", "cyber")
-    await view_of.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
     phases = view_of.start_timing()
     view = await view_of.viewer_view(None, "u-1", "cyber", stale_ok=True)
     assert judged == ["u-1"] and view.sees("opencti:a")
@@ -371,7 +372,7 @@ async def test_a_list_read_answers_the_view_another_pod_writes_during_the_wait(
 
     async def other_pod() -> None:
         await asyncio.sleep(0.03)
-        redis.data[view_of._view_key("u-1", "cyber", "0")] = built.to_json()
+        redis.data[view_generation.view_key("u-1", "cyber", "0")] = built.to_json()
 
     monkeypatch.setattr(view_of, "_revalidate", revalidate)
     monkeypatch.setattr(view_of, "LIST_POLL_SECONDS", 0.01)
@@ -470,8 +471,8 @@ async def test_a_list_read_answers_the_previous_view_after_its_generation_key_ex
 ) -> None:
     """#2232: a build longer than VIEW_TTL_SECONDS still leaves the list the previous view, never a 503."""
     await view_of.viewer_view(None, "u-1", "cyber")
-    redis.data.pop(view_of._view_key("u-1", "cyber", "0"))  # the generation's own copy expired
-    await view_of.forget_all_views("cyber")
+    redis.data.pop(view_generation.view_key("u-1", "cyber", "0"))  # the generation's own copy expired
+    await view_generation.forget_all_views("cyber")
     phases = view_of.start_timing()
     view = await view_of.viewer_view(None, "u-1", "cyber", stale_ok=True)
     assert judged == ["u-1"] and view.sees("opencti:a") and view.stale
@@ -484,7 +485,7 @@ async def test_a_list_read_answers_the_kept_view_of_the_same_generation_after_it
 ) -> None:
     """ctem.one, 25 Nov 2026: no case change, the view's own copy expired, and every list read 503'd."""
     await view_of.viewer_view(None, "u-1", "cyber")
-    redis.data.pop(view_of._view_key("u-1", "cyber", "0"))  # VIEW_TTL_SECONDS passed, no generation bump
+    redis.data.pop(view_generation.view_key("u-1", "cyber", "0"))  # VIEW_TTL_SECONDS passed, no generation bump
     phases = view_of.start_timing()
     view = await view_of.viewer_view(None, "u-1", "cyber", stale_ok=True)
     assert judged == ["u-1"] and view.sees("opencti:a") and view.stale
@@ -501,7 +502,7 @@ async def test_a_case_read_never_takes_a_previous_view_older_than_the_view_ttl(
     old = view_of.ViewerView.from_json(redis.data[key])
     old.built_at = datetime.now(UTC) - timedelta(seconds=view_of.VIEW_TTL_SECONDS + 60)
     redis.data[key] = old.to_json()
-    await view_of.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
     phases = view_of.start_timing()
     await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a"])
     # The case is read for its own members, never answered from a view past its TTL.
@@ -555,8 +556,8 @@ async def test_no_redis_reads_the_source_every_time(monkeypatch, reads):
     async def _none():
         return None
 
-    monkeypatch.setattr(view_of, "_redis", _none)
-    await view_of.forget_all_views("cyber")  # nothing to drop, no error
+    monkeypatch.setattr(view_generation, "redis", _none)
+    await view_generation.forget_all_views("cyber")  # nothing to drop, no error
     await view_of.viewer_view(None, "u-1", "cyber")
     await view_of.viewer_view(None, "u-1", "cyber")
     assert reads == ["u-1", "u-1"]

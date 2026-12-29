@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_rescope as rescope
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, world
 from tests.test_ctem_case_rescope_blind_spot_4216 import _gap_case, _run, no_case_data
 
@@ -134,7 +134,8 @@ async def test_recording_a_real_gap_or_an_unknown_host_refuses_nothing(monkeypat
 
 
 async def test_record_signal_raises_for_a_host_named_gap(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_signals
+    from app.services.ctem.cases import signal_record
+    from app.services.ctem.signals import signals as ctem_signals
 
     async def _coverage(_db: Any, _org: Any, _signals: Any) -> Any:
         return _ctx(22, 22)
@@ -158,7 +159,7 @@ async def test_record_signal_raises_for_a_host_named_gap(monkeypatch: pytest.Mon
 
         db.begin_nested = lambda: _Nested()  # type: ignore[attr-defined]
     with pytest.raises(ctem_signals.SignalError, match="silent_everywhere"):
-        await ctem_signals.record_signal(
+        await signal_record.record_signal(
             db,  # type: ignore[arg-type]
             organization_id=ORG,
             signal=ctem_signals.SignalInput(
@@ -182,7 +183,7 @@ async def test_record_signal_raises_for_a_host_named_gap(monkeypatch: pytest.Mon
 async def test_the_daily_pass_closes_an_open_case_not_relevant(
     world: SimpleNamespace, no_case_data: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_cases_store
+    from app.services.ctem.cases import close_cancel
 
     async def _coverage(_db: Any, _org: Any, _signals: Any) -> Any:
         return _ctx(22, 22)
@@ -197,7 +198,7 @@ async def test_the_daily_pass_closes_an_open_case_not_relevant(
 
     monkeypatch.setattr(org_context, "current_profile", _profile)
     monkeypatch.setattr(rescope, "_coverage_context", _coverage)
-    monkeypatch.setattr(ctem_cases_store, "answer_open_evidence_requests", _answer)
+    monkeypatch.setattr(close_cancel, "answer_open_evidence_requests", _answer)
     case = _gap_case(world, [_signal()])
     out = await _run(world, _Db(), trigger_paths=["blind_spot"], dry_run=False)
     assert out["closed"] == 1 and out["by_reason"] == {rescope.SILENT_EVERYWHERE: 1}

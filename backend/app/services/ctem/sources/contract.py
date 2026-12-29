@@ -12,10 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.services.ctem_code_findings import FindingSpec
-
-#: The kind of every source read on the schedule, as the signal sources dialog lists it (``<provider>:sync``).
-SOURCE_KIND = "sync"
+from app.services.ctem.sources.code_findings import FindingSpec
 
 
 class CutReadError(Exception):

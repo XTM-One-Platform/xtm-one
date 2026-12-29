@@ -14,7 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import database
 from app.core.db_stats import db_stats_scope
-from app.services import ctem_background_passes, ctem_scope_gate, ctem_scope_gate_store
+from app.services.ctem.scheduling import background_passes as ctem_background_passes
+from app.services.ctem.scoping import scope_gate as ctem_scope_gate
+from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
 
 class _Session:

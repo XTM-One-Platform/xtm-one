@@ -30,8 +30,8 @@ from app.models.organization_asset_record import (
     OrganizationAssetRecord,
 )
 from app.models.user import User
-from app.services import ctem_case_owner as owner_of
 from app.services.ctem.assets import identifier_index
+from app.services.ctem.cases import case_owner as owner_of
 from app.services.inventory.asset_owners import OwnerReads
 from tests.scratch_database import ALL_TABLES, scratch_database
 

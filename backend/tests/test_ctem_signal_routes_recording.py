@@ -22,13 +22,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.integration import Integration
 from app.models.organization import Organization
-from app.services import ctem_added_sources as added
-from app.services import ctem_signal_route_store as store
-from app.services import ctem_signal_routes_upgrade as upgrade
-from app.services import ctem_signal_sources as sources
-from app.services.ctem.signals import route_maps
+from app.services.ctem.repairs import signal_routes_upgrade as upgrade
+from app.services.ctem.signals import routed_maps, source_paths
+from app.services.ctem.signals import signal_sources as sources
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.stored_routes import Route, SourceRef
+from app.services.ctem.sources import added_sources as added
+from app.services.ctem.sources import signal_route_store as store
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -37,7 +37,7 @@ _B = "22222222-2222-4222-8222-222222222222"
 
 
 def _provider_path_key() -> tuple[str, str, str]:
-    for path, row in sources.PATH_SOURCES.items():
+    for path, row in source_paths.PATH_SOURCES.items():
         for s in row:
             if s.default_on and s.provider not in NO_INTEGRATION_PROVIDERS:
                 return s.provider, path, s.key
@@ -45,7 +45,7 @@ def _provider_path_key() -> tuple[str, str, str]:
 
 
 def _connected() -> dict[str, set[str]]:
-    providers = {s.provider for row in sources.PATH_SOURCES.values() for s in row}
+    providers = {s.provider for row in source_paths.PATH_SOURCES.values() for s in row}
     return {p: {_A, _B} for p in providers if p not in NO_INTEGRATION_PROVIDERS}
 
 
@@ -55,10 +55,10 @@ def _flags(plan: upgrade.UpgradePlan) -> dict[tuple[str, str], bool]:
 
 def _parity(profile: object, connected: dict[str, set[str]]) -> None:
     plan = upgrade.plan(profile, connected)
-    excluded, taken_off = route_maps.maps_from_routes(plan.routes, _flags(plan), connected)
+    excluded, taken_off = routed_maps.maps_from_routes(plan.routes, _flags(plan), connected)
     want_excluded = sources.parse_excluded(profile)
     want_off = sources.parse_excluded_integrations(profile)
-    for path, row in sources.PATH_SOURCES.items():
+    for path, row in source_paths.PATH_SOURCES.items():
         for s in row:
             if s.provider not in NO_INTEGRATION_PROVIDERS and not connected.get(s.provider):
                 continue  # no integration: nothing records today, whatever the maps say
@@ -81,7 +81,7 @@ def test_parity_with_the_default_profile() -> None:
 
 def test_parity_with_exclusions_inclusions_and_integrations_taken_off() -> None:
     _, path, key = _provider_path_key()
-    off_by_default = next((p, s.key) for p, row in sources.PATH_SOURCES.items() for s in row if not s.default_on)
+    off_by_default = next((p, s.key) for p, row in source_paths.PATH_SOURCES.items() for s in row if not s.default_on)
     profile = oc.parse_profile(
         {
             "signal_sources": {
@@ -98,12 +98,12 @@ def test_a_paused_or_unrouted_integration_feeds_nothing() -> None:
     provider, path, key = _provider_path_key()
     connected = {provider: {_A, _B}}
     one = [Route(path, key, _A)]
-    _, taken_off = route_maps.maps_from_routes(one, {(provider, _A): False, (provider, _B): False}, connected)
+    _, taken_off = routed_maps.maps_from_routes(one, {(provider, _A): False, (provider, _B): False}, connected)
     assert taken_off[key] == {_B}
     every = [Route(path, key)]
-    _, taken_off = route_maps.maps_from_routes(every, {(provider, _A): True, (provider, _B): False}, connected)
+    _, taken_off = routed_maps.maps_from_routes(every, {(provider, _A): True, (provider, _B): False}, connected)
     assert taken_off[key] == {_A}
-    excluded, _ = route_maps.maps_from_routes([], {(provider, _A): False}, connected)
+    excluded, _ = routed_maps.maps_from_routes([], {(provider, _A): False}, connected)
     kind = key.split(":")[1]
     assert sources.is_excluded(excluded, path, provider, kind, key.split(":", 2)[2] if key.count(":") > 1 else "")
 

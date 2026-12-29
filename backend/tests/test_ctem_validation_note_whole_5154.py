@@ -17,8 +17,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.cases import case_publish, text_cut, validation_record
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.validation import validation_scenario as scenario_mod
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 UNTESTED = ["T1078.002", "T1021.002", "T1059.001", "T1003.001", "T1547.001", "T1070.004", "T1110.003"]
@@ -29,7 +30,7 @@ CALLER = (
 ).strip()[:400]
 
 
-async def _no_publish(_pending: loop.PendingEvents) -> None:
+async def _no_publish(_pending: pending_events.PendingEvents) -> None:
     return None
 
 
@@ -46,7 +47,7 @@ def _partial(monkeypatch: pytest.MonkeyPatch) -> None:
         }
 
     monkeypatch.setattr(scenario_mod, "partial_validation", _fake)
-    monkeypatch.setattr(loop, "publish_pending", _no_publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _no_publish)
 
 
 @pytest.mark.asyncio
@@ -73,7 +74,7 @@ async def test_the_caller_note_stays_whole_on_a_partial_scenario(
     assert entry["not_tested"] == NO_TEMPLATE
     assert entry["partial_scenario"]["played"] == 9 and entry["partial_scenario"]["total"] == 16
     assert entry["partial_scenario"]["not_tested"] == UNTESTED
-    assert len(entry["note"]) <= loop.VALIDATION_NOTE_MAX
+    assert len(entry["note"]) <= validation_record.VALIDATION_NOTE_MAX
     assert "note_truncated" not in body
     assert body["partial_scenario"]["not_tested"] == UNTESTED
 
@@ -83,7 +84,7 @@ async def test_a_650_character_note_is_stored_whole(
     env: SimpleNamespace,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(loop, "publish_pending", _no_publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _no_publish)
     note = ("**Inconclusive.** " + "expired, not detected on the sample; " * 17).strip()
     note = note + " - Source: the collector read by the remediation agent."
     assert len(note) >= 650
@@ -106,7 +107,7 @@ async def test_a_caller_note_over_the_cap_is_refused_with_the_cap_named(
     env: SimpleNamespace,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(loop, "publish_pending", _no_publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _no_publish)
     before = list(env.case.validations or [])
     long_note = "verdict " + "detected-by-edr " * 200
     answer = await env.call(
@@ -118,19 +119,19 @@ async def test_a_caller_note_over_the_cap_is_refused_with_the_cap_named(
         note=long_note,
     )
     assert answer.startswith("Refused:")
-    assert str(loop.VALIDATION_NOTE_MAX) in answer and str(len(long_note.strip())) in answer
+    assert str(validation_record.VALIDATION_NOTE_MAX) in answer and str(len(long_note.strip())) in answer
     assert list(env.case.validations or []) == before
 
 
 def test_the_schema_states_the_note_cap(env: SimpleNamespace) -> None:  # noqa: F811
     tool = next(d for d in env.defs if d.name == "record_ctem_case_validation")
     note = tool.input_schema["properties"]["note"]
-    assert note["maxLength"] == loop.VALIDATION_NOTE_MAX
+    assert note["maxLength"] == validation_record.VALIDATION_NOTE_MAX
 
 
 def test_a_generated_list_too_long_ends_in_and_n_more() -> None:
     ids = [f"T{1000 + i}.{i:03d}" for i in range(80)]
-    composed = loop.compose_validation_note("x" * 300, [("not tested (no template)", ids)], limit=500)
+    composed = validation_record.compose_validation_note("x" * 300, [("not tested (no template)", ids)], limit=500)
     note = composed["note"]
     assert note.startswith("x" * 300) and len(note) <= 500
     last = note.splitlines()[-1]
@@ -140,14 +141,14 @@ def test_a_generated_list_too_long_ends_in_and_n_more() -> None:
 
 def test_no_cut_ever_lands_inside_a_token() -> None:
     text = " ".join(f"T1{i:03d}.{i:03d}" for i in range(200))
-    cut = loop.cut_whole(text, loop.VALIDATION_DETAIL_MAX)
-    assert len(cut) <= loop.VALIDATION_DETAIL_MAX
+    cut = text_cut.cut_whole(text, validation_record.VALIDATION_DETAIL_MAX)
+    assert len(cut) <= validation_record.VALIDATION_DETAIL_MAX
     assert text.startswith(cut) and text[len(cut)] == " "
     assert cut.split()[-1] in text.split()
 
 
 def test_the_caller_note_comes_before_every_generated_part() -> None:
-    composed = loop.compose_validation_note(
+    composed = validation_record.compose_validation_note(
         "**Blocked.**", [("protocol mismatch: 161/udp read over 161/tcp", []), ("not tested (no template)", ["T1"])]
     )
     lines = composed["note"].splitlines()

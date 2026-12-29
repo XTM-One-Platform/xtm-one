@@ -36,7 +36,9 @@ from sqlalchemy import Table, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.ctem_signal_inbox import CtemSignalInbox
-from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.cases import inbox_drain
+from app.services.ctem.scoping import gate_reads
+from app.services.ctem.signals import signal_inbox as inbox
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
@@ -108,10 +110,10 @@ def _stubbed(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def no_stamp(*_a: Any, **_k: Any) -> bool:
         return False
 
-    from app.services import ctem_signal_sources
+    from app.services.ctem.signals import signal_sources as ctem_signal_sources
 
-    monkeypatch.setattr(inbox, "record", record)
-    monkeypatch.setattr(inbox, "_gate_reads_ready", ready)
+    monkeypatch.setattr(inbox_drain, "record", record)
+    monkeypatch.setattr(gate_reads, "cached_reads_ready", ready)
     monkeypatch.setattr(inbox, "settles_as_noop", noop)
     monkeypatch.setattr(ctem_signal_sources, "note_delivery", no_stamp)
     monkeypatch.setattr(inbox, "_record_seconds", inbox.INITIAL_RECORD_SECONDS)
@@ -150,7 +152,7 @@ async def test_a_1m_backlog_drains_at_a_measured_rate_and_its_depth_only_falls(_
             passes: list[tuple[float, dict[str, int]]] = []
             for index in range(3):
                 at = time.perf_counter()
-                totals = await inbox.drain_within(budget_seconds=PASS_SECONDS)
+                totals = await inbox_drain.drain_within(budget_seconds=PASS_SECONDS)
                 passes.append((time.perf_counter() - at, totals))
                 depths.append(await _depth(sessions))
                 if index == 0:
@@ -243,7 +245,7 @@ async def test_openaev_deliveries_behind_a_bulk_of_opencti_creates_are_claimed_i
             assert providers.count("openaev") == 3
         claim_p95 = sorted(claims)[int(len(claims) * 0.95) - 1]
 
-        totals = await inbox.drain_within(budget_seconds=PASS_SECONDS)
+        totals = await inbox_drain.drain_within(budget_seconds=PASS_SECONDS)
         print(  # noqa: T201 - the measured figures are pasted in the PR
             f"\n#4973 other lane: {bulk:,} OpenCTI creates; claim p95 {claim_p95 * 1000:.1f} ms; first pass {totals}"
         )
@@ -291,7 +293,7 @@ async def test_a_delivery_past_the_cap_is_dead_lettered_and_replayable(monkeypat
     async def failing(*_a: Any, **_k: Any) -> bool:
         raise RuntimeError("recorder down")
 
-    monkeypatch.setattr(inbox, "record", failing)
+    monkeypatch.setattr(inbox_drain, "record", failing)
     async with _database() as sessions:
         row_id = uuid.uuid4()
         async with sessions() as db:
@@ -307,7 +309,7 @@ async def test_a_delivery_past_the_cap_is_dead_lettered_and_replayable(monkeypat
                 )
             )
             await db.commit()
-        counts = await inbox.drain(10)
+        counts = await inbox_drain.drain(10)
         assert counts["dead_lettered"] == 1
         async with sessions() as db:
             assert await inbox.claim(db, 10) == []

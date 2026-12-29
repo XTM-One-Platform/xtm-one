@@ -19,8 +19,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_version_history as history
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_flaw, inventory_rows
+from app.services.ctem.assets import case_version_history as history
+from app.services.ctem.assets import case_versions as versions
 
 T0 = datetime(2026, 12, 5, 19, 0, tzinfo=UTC)
 
@@ -134,8 +135,8 @@ async def test_a_scoped_read_with_devices_carries_every_out_of_scope_id(monkeypa
     async def scope(*_a: Any) -> set[str]:
         return {"id-00"}
 
-    monkeypatch.setattr(versions, "_read_rows", rows)
-    monkeypatch.setattr(versions, "_read_platforms", platforms)
+    monkeypatch.setattr(inventory_rows, "read_rows", rows)
+    monkeypatch.setattr(inventory_rows, "read_platforms", platforms)
     monkeypatch.setattr(versions, "_read_scope_ids", scope)
     kwargs: dict[str, Any] = {"product_label": "tar", "fixed_version": "8.0.2", "scope_names": ["acme/repo-a"]}
     org = uuid.uuid4()
@@ -144,6 +145,6 @@ async def test_a_scoped_read_with_devices_carries_every_out_of_scope_id(monkeypa
     assert list(running["devices"]) == ["id-00"]
     assert running["devices_elsewhere"] == ids[1:]  # uncapped, for the history
     assert running["same_product_elsewhere"]["asset_count"] == 29
-    assert len(running["same_product_elsewhere"]["asset_ids"]) == versions.MAX_ROW_ASSET_IDS
+    assert len(running["same_product_elsewhere"]["asset_ids"]) == case_flaw.MAX_ROW_ASSET_IDS
     served = await versions.read_running_versions(_ScopedDb(), org, **kwargs)  # type: ignore[arg-type]
     assert served is not None and "devices_elsewhere" not in served

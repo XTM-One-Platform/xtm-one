@@ -19,8 +19,8 @@ from typing import Any
 
 from app.integrations.providers.openaev import _common as openaev_common
 from app.integrations.providers.openaev import posture_reads as aev_posture
-from app.services import ctem_metrics_collector as collector
 from app.services.ctem.core import product_credentials
+from app.services.ctem.reporting import metrics_collector as collector
 
 #: Every request is replaced: no client is opened.
 NO_CLIENT: Any = None

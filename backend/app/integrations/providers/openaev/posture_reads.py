@@ -3,7 +3,7 @@
 """The OpenAEV totals and coverage a CTEM posture is built from, one helper per endpoint.
 
 Each answers ``None`` when OpenAEV cannot. What a posture asks and how it scores the answers is
-:mod:`app.services.ctem_metrics_collector`.
+:mod:`app.services.ctem.reporting.metrics_collector`.
 """
 
 from __future__ import annotations

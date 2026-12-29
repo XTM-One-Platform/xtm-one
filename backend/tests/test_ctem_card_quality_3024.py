@@ -1,6 +1,6 @@
 """CTEM decision cards: quality barriers restored and hardened, every option kind allowed (#3024).
 
-``services/ctem_card_quality.py`` refuses a CTEM gate card a person cannot
+``services/ctem/decisions/card_quality.py`` refuses a CTEM gate card a person cannot
 understand or that carries useless lines, each refusal naming the field and
 the fix. It never refuses an option for what it does (#3015): reject and clean
 up, skip the validation, a ticket instead and do not run stay legitimate.
@@ -12,9 +12,10 @@ import uuid
 
 import pytest
 
-from app.services import ctem_gate_options, ctem_gate_order
-from app.services import ctem_remediation_decision as rd
-from app.services.ctem_card_quality import id_label_problem, refuse_low_quality, wording_advice
+from app.services.ctem.decisions import gate_order as ctem_gate_order
+from app.services.ctem.decisions import remediation_decision as rd
+from app.services.ctem.decisions.card_quality import id_label_problem, refuse_low_quality, wording_advice
+from app.services.ctem.validation import gate_options as ctem_gate_options
 
 KEY = f"ctem:validation:{uuid.uuid4()}"
 

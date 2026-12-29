@@ -4,7 +4,7 @@
  * The case History as an audit trail grouped by CTEM phase (#1490, slice 3).
  * `GET /ctem-cases/{id}` serves each event with its phase, autonomy class,
  * actor type and name, headline and refs, and the phases with their times
- * (backend `ctem_case_audit`, slice 1); this module merges the fleet runs
+ * (backend `case_audit`, slice 1); this module merges the fleet runs
  * into it, places each run in the phase the case was in when it started,
  * groups by phase and filters. Pure: nothing here reads the network.
  */
@@ -13,7 +13,7 @@ import type { HotTone } from "@/components/ui/tone-badge";
 import type { CtemCaseEvent, CtemCasePhase, CtemCaseRun } from "@/hooks/api/useCtemCasesApi";
 import { caseActivity } from "@/lib/ctem-case-activity";
 
-/** The CTEM phases in order (backend `ctem_case_audit.PHASES`). */
+/** The CTEM phases in order (backend `case_audit.PHASES`). */
 const AUDIT_PHASES = ["scoping", "discovery", "prioritization", "validation", "remediation"] as const;
 export type AuditPhase = (typeof AUDIT_PHASES)[number];
 
@@ -118,7 +118,7 @@ function fallbackActorType(e: CtemCaseEvent): ActorType {
 
 /**
  * The phase the case was in when a run started: the phase of the latest event
- * at or before it (backend `ctem_case_audit.run_phase`), Discovery before any.
+ * at or before it (backend `case_audit.run_phase`), Discovery before any.
  */
 export function runPhase(createdAt: string, history: readonly CtemCaseEvent[]): AuditPhase {
   const at = time(createdAt);
@@ -218,7 +218,7 @@ export interface ChangeWords {
   date: (iso: string) => string;
 }
 
-/** An owner value that names a team (backend `ctem_case_owner.owner_value`): `group:<id>`; a person is their user id. */
+/** An owner value that names a team (backend `case_owner.owner_value`): `group:<id>`; a person is their user id. */
 const OWNER_TEAM_PREFIX = "group:";
 
 /** An owner event that changed nothing (the same owner before and after, a re-explained routing): no History row. */
@@ -265,7 +265,7 @@ export function auditChange(
   return from !== null && to !== null ? { from, to } : null;
 }
 
-/** The stored reasons of non-note events the History says, in words (`ctem_case_audit.ANNOUNCED_HEADLINE`). @i18n-keys */
+/** The stored reasons of non-note events the History says, in words (`case_audit.ANNOUNCED_HEADLINE`). @i18n-keys */
 const REASON_LABELS = {
   "announced:catch-up": "Announced to the loop by the catch-up pass",
   "announced:backfill": "Announced to the loop by the backfill",

@@ -17,7 +17,7 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_asset_table as table
+from app.services.ctem.cases import case_asset_table as table
 from tests.test_ctem_case_asset_table_6307 import LAPTOPS, OPEN, _affected, _case, _Db, _defender_findings
 from tests.test_source_findings_5213 import _Result
 
@@ -75,8 +75,10 @@ def test_the_agent_table_is_capped_with_the_rest_counted() -> None:
 
 @pytest.mark.asyncio
 async def test_get_ctem_case_extra_carries_the_asset_table_and_provenance(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_routing, ctem_gate_order, ctem_validation_scopes
     from app.services.builtin_tools import ctem_cases
+    from app.services.ctem.cases import case_routing as ctem_case_routing
+    from app.services.ctem.decisions import gate_order as ctem_gate_order
+    from app.services.ctem.validation import validation_scopes as ctem_validation_scopes
 
     async def _places(_db: Any, _ids: Any) -> dict[str, Any]:
         return {}

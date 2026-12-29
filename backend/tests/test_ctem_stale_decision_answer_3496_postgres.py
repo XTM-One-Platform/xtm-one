@@ -13,8 +13,9 @@ import uuid
 import pytest
 
 import app.services.work_item as wi_service
-from app.services import ctem_decision_retarget as retarget
 from app.services.company_managed_writes import person_writer
+from app.services.ctem.cases import decision_notes, decision_recheck
+from app.services.ctem.decisions import decision_retarget as retarget
 from tests.test_work_item_waiting_for_person_postgres import _row
 from tests.test_work_item_workspace_scope_postgres import (
     _make_agent,
@@ -59,7 +60,11 @@ async def test_a_stale_decision_answer_is_recorded_and_not_applied(
                 ask=_ASK,
                 description="brief",
                 correlation_key=f"ctem:evidence:{case_id}",
-                payload={retarget.FILED_FOR_KEY: old, retarget.STALE_KEY: True, retarget.RETARGETED_TO_KEY: new},
+                payload={
+                    decision_notes.FILED_FOR_KEY: old,
+                    decision_recheck.STALE_KEY: True,
+                    decision_notes.RETARGETED_TO_KEY: new,
+                },
             )
             fresh = _row(
                 person,
@@ -71,7 +76,7 @@ async def test_a_stale_decision_answer_is_recorded_and_not_applied(
                 ask=_ASK,
                 description="brief",
                 correlation_key=f"ctem:remediation:{case_id}",
-                payload={retarget.FILED_FOR_KEY: new},
+                payload={decision_notes.FILED_FOR_KEY: new},
             )
             session.add_all([stale, fresh])
             await session.commit()
@@ -88,8 +93,8 @@ async def test_a_stale_decision_answer_is_recorded_and_not_applied(
     assert refused["needs_human"] is True
     assert refused["ask"] is not None
     answer = refused["payload"]["answer"]
-    assert answer["option"] == "approve" and answer[retarget.NOT_APPLIED_KEY] == retarget.NOT_APPLIED_STALE
-    assert refused["payload"][retarget.STALE_KEY] is True
+    assert answer["option"] == "approve" and answer[decision_recheck.NOT_APPLIED_KEY] == retarget.NOT_APPLIED_STALE
+    assert refused["payload"][decision_recheck.STALE_KEY] is True
     first_line = refused["description"].splitlines()[0]
     assert "not applied" in first_line and f"retargeted from {old} to {new}" in first_line
     assert stale_id not in published

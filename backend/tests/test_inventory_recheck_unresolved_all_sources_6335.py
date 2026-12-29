@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.inventory import sync as osync
 
 SINCE = datetime(2026, 12, 20, tzinfo=UTC)
@@ -199,7 +199,7 @@ class _SyncDb:
 
 @pytest.mark.asyncio
 async def test_the_sync_passes_its_written_products_and_own_source(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_pass_runs
+    from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 
     seen: dict[str, Any] = {}
 

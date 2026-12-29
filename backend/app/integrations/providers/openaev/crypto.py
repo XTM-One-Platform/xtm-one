@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.services.ctem_crypto_inventory import (
+from app.services.ctem.surface.crypto_inventory import (
     ALGORITHM,
     CERTIFICATE,
     PROTOCOL,
@@ -22,7 +22,7 @@ from app.services.ctem_crypto_inventory import (
     quantum_vulnerability,
     unique,
 )
-from app.services.ctem_crypto_sync import CryptoRead
+from app.services.ctem.surface.crypto_sync import CryptoRead
 
 logger = logging.getLogger(__name__)
 

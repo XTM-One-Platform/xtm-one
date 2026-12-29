@@ -19,7 +19,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.v1 import ctem_metrics
-from app.services.ctem_verticals import CTEM_VERTICALS
+from app.services.ctem.core.verticals import CTEM_VERTICALS
 
 # ── Pure helpers: reading an override id from a stage / briefing map ──────────
 

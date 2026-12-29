@@ -18,8 +18,9 @@ from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
 from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.providers.opencti import signal_resync as opencti_resync
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signal_resync as resync
+from app.services.ctem.scheduling import signal_resync as resync
+from app.services.ctem.scoping import read_cache
+from app.services.ctem.scoping import scope_gate_store as store
 
 
 def _session() -> Any:
@@ -70,7 +71,7 @@ async def test_a_stale_shared_read_is_read_again(monkeypatch: pytest.MonkeyPatch
     load = _Loads()
     with store.shared_reads():
         await store._session_cached(_session(), ("profile", "org-1"), load)
-        monkeypatch.setattr(store, "READ_CACHE_SECONDS", -1.0)
+        monkeypatch.setattr(read_cache, "READ_CACHE_SECONDS", -1.0)
         await store._session_cached(_session(), ("profile", "org-1"), load)
     assert load.count == 2
 
@@ -78,7 +79,7 @@ async def test_a_stale_shared_read_is_read_again(monkeypatch: pytest.MonkeyPatch
 @pytest.mark.asyncio
 async def test_a_failed_link_index_is_never_shared() -> None:
     """#3139 review: an unreadable index (empty, loaded false) stays in its session; a loaded one is shared."""
-    from app.services import ctem_primary_assets
+    from app.services.ctem.assets import primary_assets as ctem_primary_assets
 
     answers = [ctem_primary_assets.PrimaryAssetIndex(), ctem_primary_assets.PrimaryAssetIndex(loaded=True)]
     calls: list[int] = []
@@ -98,7 +99,7 @@ async def test_a_failed_link_index_is_never_shared() -> None:
 @pytest.mark.asyncio
 async def test_a_failed_opencrq_read_is_never_shared() -> None:
     """#3139 review: an OpenCRQ read that did not answer (connected false) is read again by the next session."""
-    from app.services import ctem_scope_gate as gate
+    from app.services.ctem.scoping import scope_gate as gate
 
     answers = [
         gate.ScenarioIndex(note="OpenCRQ not read: the read failed"),

@@ -19,8 +19,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.servicenow import ticketing as sn_tk
-from app.services import ctem_ticket_contract as contract
-from app.services import ctem_ticketing as tk
+from app.services.ctem.ticketing import ticket_contract as contract
+from app.services.ctem.ticketing import ticketing as tk
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
 
 STEPS = ["Upgrade 7-Zip to 24.09 on host-1", "Reboot host-1", "Run the re-test scenario"]
@@ -45,7 +45,7 @@ class _DraftAdapter(FakeAdapter):
 
 @pytest.fixture(autouse=True)
 def _no_assets(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     async def _assets(_db: Any, _case: Any) -> None:
         return None

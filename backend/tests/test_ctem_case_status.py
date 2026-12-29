@@ -19,9 +19,9 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CASE_STATES, CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_status as status
-from app.services import ctem_cases as rules
+from app.services.ctem.cases import case_status as status
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import exposure_paths, threat_package, ticket_record
 
 AGENT = str(uuid.uuid4())
 T0 = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
@@ -81,7 +81,7 @@ def test_status_sets_are_the_lifecycle() -> None:
 def test_triage_starts_the_analysis_once() -> None:
     db = _Recorder()
     case = _case()
-    loop.record_exploitation(
+    exposure_paths.record_exploitation(
         _db(db),
         case,
         [{"asset": "edge-01", "techniques": ["T1190"], "exposure": "internet_facing"}],
@@ -90,7 +90,7 @@ def test_triage_starts_the_analysis_once() -> None:
     )
     assert case.state == "analyzing"
     assert db.states() == [("new", "analyzing", AGENT)]
-    loop.record_exploitation(
+    exposure_paths.record_exploitation(
         _db(db), case, [{"asset": "edge-02", "techniques": ["T1190"], "exposure": "internal"}], actor=AGENT, now=T0
     )
     assert len(db.states()) == 1
@@ -100,12 +100,12 @@ def test_gate_waits_then_the_answer_leaves_the_state_to_the_agent() -> None:
     """#1675: the answer is recorded, the Gate answered run sets the next state itself."""
     db = _Recorder()
     case = _case("analyzing")
-    loop.record_gate(
+    threat_package.record_gate(
         _db(db), case, key="ctem.remediation.decision", outcome="waited", by="the CISO", actor=AGENT, now=T0
     )
     assert case.state == "waiting_decision"
     later = T0 + timedelta(hours=2)
-    loop.record_gate(
+    threat_package.record_gate(
         _db(db), case, key="ctem.remediation.decision", outcome="answered", by="the CISO", actor=AGENT, now=later
     )
     assert case.state == "waiting_decision"
@@ -117,7 +117,7 @@ def test_gate_waits_then_the_answer_leaves_the_state_to_the_agent() -> None:
 def test_an_automatic_pass_only_moves_forward() -> None:
     db = _Recorder()
     case = _case("validating")
-    loop.record_gate(
+    threat_package.record_gate(
         _db(db), case, key="ctem.mobilize", outcome="passed_automatically", by="autonomy", actor=AGENT, now=T0
     )
     assert case.state == "validating"
@@ -127,16 +127,18 @@ def test_an_automatic_pass_only_moves_forward() -> None:
 def test_a_gate_never_moves_a_closed_case() -> None:
     db = _Recorder()
     case = _case("resolved")
-    loop.record_gate(_db(db), case, key="ctem.remediation.decision", outcome="waited", by="x", actor=AGENT, now=T0)
+    threat_package.record_gate(
+        _db(db), case, key="ctem.remediation.decision", outcome="waited", by="x", actor=AGENT, now=T0
+    )
     assert case.state == "resolved"
 
 
 def test_ticket_in_flight_then_done_hands_to_validation() -> None:
     db = _Recorder()
     case = _case("analyzing")
-    loop.record_ticket(_db(db), case, integration="jira", key="SEC-1", status="open", actor=AGENT, now=T0)
+    ticket_record.record_ticket(_db(db), case, integration="jira", key="SEC-1", status="open", actor=AGENT, now=T0)
     assert case.state == "remediating"
-    loop.record_ticket(
+    ticket_record.record_ticket(
         _db(db), case, integration="jira", key="SEC-1", status="done", actor=AGENT, now=T0 + timedelta(days=1)
     )
     assert case.state == "validating"
@@ -145,15 +147,19 @@ def test_ticket_in_flight_then_done_hands_to_validation() -> None:
 def test_one_case_walks_the_whole_loop_with_no_hand_edit() -> None:
     db = _Recorder()
     case = _case()
-    loop.record_exploitation(_db(db), case, [{"asset": "edge-01", "techniques": ["T1190"]}], actor=AGENT, now=T0)
-    loop.record_gate(
+    exposure_paths.record_exploitation(
+        _db(db), case, [{"asset": "edge-01", "techniques": ["T1190"]}], actor=AGENT, now=T0
+    )
+    threat_package.record_gate(
         _db(db), case, key="ctem.remediation.decision", outcome="waited", by="the CISO", actor=AGENT, now=T0
     )
-    loop.record_gate(
+    threat_package.record_gate(
         _db(db), case, key="ctem.remediation.decision", outcome="answered", by="the CISO", actor=AGENT, now=T0
     )
-    loop.record_ticket(_db(db), case, integration="jira", key="SEC-1", status="in_progress", actor=AGENT, now=T0)
-    loop.record_ticket(_db(db), case, integration="jira", key="SEC-1", status="done", actor=AGENT, now=T0)
+    ticket_record.record_ticket(
+        _db(db), case, integration="jira", key="SEC-1", status="in_progress", actor=AGENT, now=T0
+    )
+    ticket_record.record_ticket(_db(db), case, integration="jira", key="SEC-1", status="done", actor=AGENT, now=T0)
     assert [m[1] for m in db.states()] == ["analyzing", "waiting_decision", "remediating", "validating"]
     assert all(m[2] == AGENT for m in db.states())
 

@@ -8,9 +8,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.integrations.providers import picus
-from app.services.ctem.sources import simulations
-from app.services.ctem.sources.contract import CutReadError, text_of
-from app.services.ctem.validation.contract import (
+from app.services.ctem.core.validation_contract import (
     INCONCLUSIVE,
     RetestError,
     RetestLaunch,
@@ -18,6 +16,8 @@ from app.services.ctem.validation.contract import (
     RetestScope,
     failed_launch,
 )
+from app.services.ctem.sources import simulations
+from app.services.ctem.sources.contract import CutReadError, text_of
 
 from . import endpoints
 from . import signals as findings

@@ -19,10 +19,10 @@ from app.api.v1 import integration_github_webhooks as webhooks
 from app.integrations.providers.github import GITHUB_API
 from app.integrations.providers.github.code_findings import GITHUB_SECRETS, alert_scope, github_signal_fields
 from app.integrations.providers.github.code_host import GITHUB_ALERT_LISTS, SECRET_SCANNING_PERMISSION
-from app.services import ctem_code_findings as ccf
-from app.services import ctem_code_findings_sync as sync
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.sources import code_findings as ccf
+from app.services.ctem.sources import code_findings_sync as sync
 from app.services.inventory.connectors import code
 
 SECRET_VALUE = "leaked-value-never-kept"

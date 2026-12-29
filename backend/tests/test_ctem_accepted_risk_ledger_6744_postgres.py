@@ -17,12 +17,14 @@ from app.models.ctem_signal import CtemSignal
 from app.models.domain_settings import ExposurePolicySettings
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_accepted_risk_edit as edits
-from app.services import ctem_accepted_risk_fill as fill
-from app.services import ctem_accepted_risk_view as views
-from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_cases_store as store
-from app.services import ctem_gate_answer as answers
+from app.services.ctem.cases import acceptance_edit
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.decisions import gate_answer as answers
+from app.services.ctem.risks import accepted_risk_edit as edits
+from app.services.ctem.risks import accepted_risk_fill as fill
+from app.services.ctem.risks import accepted_risk_view as views
+from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.scoping import accept_answers, acceptance_cover, acceptance_fill, acceptance_reach
 from tests import test_ctem_decision_devices_6703_postgres as devices
 from tests import test_ctem_settled_devices_6685_postgres as base
 
@@ -99,7 +101,7 @@ async def test_an_ended_entry_holds_nothing_and_its_signals_are_judged_again(
         row = await session.get(CtemAcceptedRisk, entry)
         ledger.end(session, row, actor="agent", at=NOW + timedelta(minutes=1), reason="fixed")
         await session.commit()
-    from app.services import ctem_settled_recheck as recheck
+    from app.services.ctem.cases import settled_recheck as recheck
 
     async with world.sessions() as session:
         due = await recheck.accepted_due(session, NOW + timedelta(minutes=2), 10)
@@ -154,7 +156,9 @@ async def test_an_asset_group_is_read_from_what_the_gate_resolved(world: Any) ->
     async with world.sessions() as session:
         inside, across = (frozenset({"lap-b", "laptops"}),), (frozenset({"lap-b", "laptops"}), frozenset({"srv-a"}))
         for reach, held in ((inside, 1), (across, 0)):
-            reading = await ledger.covering(session, world.signal("lap-b"), vertical="cyber", now=NOW, reach=reach)
+            reading = await acceptance_cover.covering(
+                session, world.signal("lap-b"), vertical="cyber", now=NOW, reach=reach
+            )
             assert len(reading.held) == held
 
 
@@ -258,7 +262,7 @@ async def _unfilled(world: Any, *hosts: str, **over: Any) -> uuid.UUID:
 
 async def _fill(world: Any) -> dict[str, int]:
     async with world.sessions() as session:
-        counts = await fill.fill_cases(session, now=NOW)
+        counts = await acceptance_fill.fill_cases(session, now=NOW)
         await session.commit()
         return counts
 
@@ -313,7 +317,7 @@ async def test_the_fill_says_who_accepted_and_whose_words_the_reason_is(world: A
                 )
             )
         case = await session.get(CtemCase, by_card)
-        case.accepted_reason = answers.ANSWERED_ACCEPT_REASON.format(gate="ctem.accept_risk")
+        case.accepted_reason = accept_answers.ANSWERED_ACCEPT_REASON.format(gate="ctem.accept_risk")
         await session.commit()
     counts = await _fill(world)
     assert (counts["written"], counts["no_person"], counts["no_reason_source"]) == (3, 1, 1)
@@ -362,7 +366,7 @@ async def test_an_answer_that_is_no_accept_is_nobody_s_acceptance(world: Any, st
     ],
 )
 def test_the_fill_reads_an_accept_only_where_the_option_says_it(option: str, label: str, accepts: bool) -> None:
-    assert fill.option_accepts(option, label) is accepts
+    assert acceptance_fill.option_accepts(option, label) is accepts
 
 
 async def test_a_case_whose_history_cannot_be_read_gets_an_entry_all_the_same(
@@ -373,7 +377,7 @@ async def test_a_case_whose_history_cannot_be_read_gets_an_entry_all_the_same(
     async def broken(*_a: Any, **_k: Any) -> Any:
         raise ValueError("unreadable")
 
-    monkeypatch.setattr(fill, "fill_case", broken)
+    monkeypatch.setattr(acceptance_fill, "fill_case", broken)
     assert (await _fill(world))["written"] == 1
     [entry] = await _entries(world)
     assert entry.case_id == case_id and entry.to_confirm == [{"code": fill.UNREAD}]
@@ -408,8 +412,8 @@ async def _change(world: Any, entry: uuid.UUID, **change: Any) -> edits.Impact:
         row = await session.get(CtemAcceptedRisk, entry)
         wanted = edits.Change(**change)
         edits.check(row, wanted, revision=None, now=NOW)
-        read = await edits.impact(session, row, wanted, now=NOW)
-        await edits.apply(
+        read = await acceptance_reach.impact(session, row, wanted, now=NOW)
+        await acceptance_edit.apply(
             session, row, wanted, actor="agent", actor_kind="agent", accepted=ledger.Acceptance(), why="why", now=NOW
         )
         await session.commit()
@@ -418,7 +422,7 @@ async def _change(world: Any, entry: uuid.UUID, **change: Any) -> edits.Impact:
 
 async def _sent_back(world: Any, monkeypatch: pytest.MonkeyPatch) -> int:
     """How many held signals the recheck pass sends back to the gate."""
-    from app.services import ctem_scope_gate_store as gate
+    from app.services.ctem.scoping import scope_gate_store as gate
 
     sent: list[Any] = []
 
@@ -478,7 +482,7 @@ async def test_narrowing_and_moving_the_date_at_once_judges_again_what_is_remove
 
 
 async def test_an_entry_read_again_is_due_next_on_its_end_date(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_settled_recheck as recheck
+    from app.services.ctem.cases import settled_recheck as recheck
 
     entry = await _direct(world, ledger.named_item(A, ["srv-a", "lap-b"]))
     await _two_held(world)

@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
-from app.services import ctem_case_assets as case_assets
+from app.services.ctem.assets import case_assets
 from app.services.inventory import asset_store as store
 
 DEVICE = "6f1c2a9e-1b2d-4c3e-9f80-aa11bb22cc33"

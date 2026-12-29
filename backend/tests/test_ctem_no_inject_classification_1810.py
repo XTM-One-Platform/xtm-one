@@ -22,8 +22,8 @@ import pytest
 
 from app.agents import builtin_agents
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
 from app.services.builtin_tools import ctem_cases as ctem_tools
+from app.services.ctem.cases import validation_record
 
 PERSONAS = Path(builtin_agents.__file__).parent / "seed_data" / "agent_persona"
 #: OpenAEV's attack-chaining workflow safe mode is its own setting, not ours (#1810 leaves it).
@@ -58,7 +58,7 @@ def test_no_seeded_assignment_prompt_mentions_the_classifier_or_safe_mode() -> N
 def test_the_classifier_tool_and_module_are_gone() -> None:
     assert importlib.util.find_spec("app.services.ctem_inject_effects") is None
     assert "assess_ctem_validation_inject" not in inspect.getsource(ctem_tools)
-    params = inspect.signature(loop.record_validation).parameters
+    params = inspect.signature(validation_record.record_validation).parameters
     assert "safe_mode" not in params and "inject_class" not in params
 
 
@@ -93,7 +93,7 @@ class _Session:
 @pytest.mark.parametrize("conclusive", [True, False])
 async def test_the_agents_conclusive_is_stored_as_given(conclusive: bool) -> None:
     case = _case()
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),  # type: ignore[arg-type]
         case,
         provider="openaev",

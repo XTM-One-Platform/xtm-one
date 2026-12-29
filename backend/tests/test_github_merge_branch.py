@@ -7,6 +7,7 @@ the conflict answer naming the paths changed on both sides.
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -20,6 +21,7 @@ _SAFE_REQUEST = "app.integrations.providers.github._common.safe_request"
 API = "https://api.github.com/repos/acme/app"
 MERGE = "5" * 40
 BASE = "b" * 40
+_DEFAULT = "chore(github): merge main into feat/x"
 
 
 class FakeGitHub:
@@ -80,7 +82,7 @@ async def test_a_clean_merge_is_one_merges_request_from_the_default_branch():
         == f"Merged 'main' into branch 'feat/x' of acme/app: merge commit {MERGE}. GitHub reports it as verified."
     )
     assert fake.urls("post") == [f"{API}/merges"]
-    assert fake.calls[-1][2]["json"] == {"base": "feat/x", "head": "main", "commit_message": "Merge main into feat/x"}
+    assert fake.calls[-1][2]["json"] == {"base": "feat/x", "head": "main", "commit_message": _DEFAULT}
     assert fake.calls[-1][2]["expected_statuses"] == {404, 409}
 
 
@@ -169,9 +171,6 @@ async def test_update_branch_on_a_conflict_answers_the_paths_to_resolve():
     real = fake.__call__
 
     async def github(client, method, url, provider, action, **kwargs):
-        if method == "put" and url == f"{API}/pulls/7/update-branch":
-            assert kwargs["expected_statuses"] == {422}
-            return httpx.Response(422, json={"message": "merge conflict between base and head"}), "Error: 422"
         if method == "get" and url == f"{API}/pulls/7":
             head = {"ref": "feat/x", "repo": {"full_name": "acme/app"}}
             return httpx.Response(200, json={"head": head, "base": {"ref": "main"}}), None
@@ -182,54 +181,126 @@ async def test_update_branch_on_a_conflict_answers_the_paths_to_resolve():
 
     assert result.startswith("Error: the branch of PR #7 in acme/app cannot take 'main'")
     assert "merge_github_branch (branch 'feat/x', from_ref 'main')" in result and "- src/a.py" in result
-    assert fake.urls("post") == []
+    # The one write asked for is the refused merge itself.
+    assert fake.urls("post") == [f"{API}/merges"]
 
 
-@pytest.mark.asyncio
-async def test_update_branch_refused_for_another_reason_is_passed_through():
-    executor = MagicMock()
-    executor.register = MagicMock()
-    build_tools("fake-token", executor)
-    manage = next(call[0][1] for call in executor.register.call_args_list if call[0][0] == "manage_github_pr")
-
-    async def github(client, method, url, provider, action, **kwargs):
-        return httpx.Response(422, json={"message": "expected head sha didn't match"}), "Error: GitHub API error (422)"
-
-    with patch(_SAFE_REQUEST, new=github):
-        result = await manage(repo="acme/app", number=7, action="update_branch")
-
-    assert result == "Error: GitHub API error (422)"
+_HEAD = "c" * 40
 
 
-@pytest.mark.asyncio
-async def test_update_branch_on_an_up_to_date_branch_is_a_no_op_naming_the_head():
-    executor = MagicMock()
-    executor.register = MagicMock()
-    build_tools("fake-token", executor)
-    manage = next(call[0][1] for call in executor.register.call_args_list if call[0][0] == "manage_github_pr")
-    head_sha = "c" * 40
+class UpdateGitHub:
+    """PR #7 and the two ways its branch takes its base: the Merges API, or update-branch (a fork, a closed PR)."""
 
-    async def github(client, method, url, provider, action, **kwargs):
-        if method == "put" and url == f"{API}/pulls/7/update-branch":
-            body = {"message": "There are no new commits on the base branch."}
-            return httpx.Response(422, json=body), "Error: GitHub API error (422)"
+    def __init__(
+        self,
+        answer: tuple[int, dict[str, Any] | None],
+        *,
+        head_repo: str = "acme/app",
+        branch: str = "feat/x",
+        **pr: Any,
+    ):
+        self.answer = answer
+        self.pr = {
+            "state": "open",
+            "head": {"ref": branch, "sha": _HEAD, "repo": {"full_name": head_repo}},
+            "base": {"ref": "main", "sha": BASE},
+            **pr,
+        }
+        self.calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    def writes(self) -> list[tuple[str, dict[str, Any]]]:
+        return [(url.removeprefix(API), kwargs["json"]) for verb, url, kwargs in self.calls if verb in ("post", "put")]
+
+    async def __call__(self, client: Any, method: str, url: str, provider: str, action: str, **kwargs: Any) -> Any:
+        self.calls.append((method, url, kwargs))
         if method == "get" and url == f"{API}/pulls/7":
-            payload = {"head": {"ref": "feat/x", "sha": head_sha}, "base": {"ref": "main", "sha": BASE}}
-            return httpx.Response(200, json=payload), None
+            return httpx.Response(200, json=self.pr), None
+        if method == "get" and url.startswith(f"{API}/commits/"):
+            tip = {"sha": _HEAD, "parents": [{"sha": BASE}], "commit": {"message": "feat: x"}}
+            return httpx.Response(200, json=tip), None
+        if (method, url) in (("post", f"{API}/merges"), ("put", f"{API}/pulls/7/update-branch")):
+            status, body = self.answer
+            resp = httpx.Response(status) if body is None else httpx.Response(status, json=body)
+            return resp, None if status < 400 else f"Error: GitHub API error ({status})"
         raise AssertionError(f"unexpected {method.upper()} {url}")
 
-    with patch(_SAFE_REQUEST, new=github):
-        result = await manage(repo="acme/app", number=7, action="update_branch")
+
+async def _update(fake: UpdateGitHub) -> Any:
+    with patch(_SAFE_REQUEST, new=fake):
+        return await _manage_tool()(repo="acme/app", number=7, action="update_branch")
+
+
+_MERGED = (201, {"sha": MERGE, "commit": {"verification": {"verified": True, "reason": "valid", "signature": "s"}}})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("branch", ["feat/x", "main-sync"])
+async def test_update_branch_merges_the_base_under_a_conventional_message_and_names_the_commit(branch: str) -> None:
+    fake = UpdateGitHub(_MERGED, branch=branch)
+    result = await _update(fake)
+
+    assert result == (
+        f"PR #7 branch updated: merged 'main' into '{branch}', merge commit {MERGE}. GitHub reports it as verified."
+    )
+    message = f"chore(github): merge main into {branch}"
+    assert fake.writes() == [("/merges", {"base": branch, "head": "main", "commit_message": message})]
+    # The pull request is read once, and the default branch never: a PR from it into another base is updated too.
+    assert [url for verb, url, _ in fake.calls if verb == "get"].count(f"{API}/pulls/7") == 1
+    assert API not in [url for _, url, _ in fake.calls]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "pr", [{"head_repo": "someone/app"}, {"state": "closed"}, {"head": {"ref": "feat/x", "repo": None}}]
+)
+async def test_update_branch_of_a_fork_or_a_closed_pull_request_stays_with_github(pr: dict[str, Any]) -> None:
+    fake = UpdateGitHub((202, {"message": "Updating pull request branch."}), **pr)
+    result = await _update(fake)
+
+    assert result == "PR #7 branch update queued: Updating pull request branch."
+    assert fake.writes() == [("/pulls/7/update-branch", {})]
+
+
+@pytest.mark.asyncio
+async def test_update_branch_on_a_conflicting_fork_says_it_is_resolved_there() -> None:
+    result = await _update(UpdateGitHub((422, {"message": "merge conflict"}), head_repo="someone/app"))
+    assert result.startswith("Error: the branch of PR #7 in acme/app cannot take 'main'") and "(a fork)" in result
+
+
+@pytest.mark.asyncio
+async def test_update_branch_refused_for_another_reason_is_passed_through() -> None:
+    assert await _update(UpdateGitHub((403, {"message": "Forbidden"}))) == "Error: GitHub API error (403)"
+    missing = await _update(UpdateGitHub((404, {"message": "Not Found"})))
+    assert missing.startswith("Error: branch 'feat/x' of PR #7") and "Nothing was merged" in missing
+
+
+@pytest.mark.asyncio
+async def test_update_branch_whose_merge_answer_was_lost_reads_the_outcome_from_the_branch() -> None:
+    result = await _update(UpdateGitHub((502, {})))
+    assert result == f"Error: GitHub API error (502)\nOutcome: landed false: 'feat/x' head is still {_HEAD}."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fake",
+    [
+        UpdateGitHub((204, None)),
+        UpdateGitHub((422, {"message": "There are no new commits on the base branch."}), head_repo="someone/app"),
+    ],
+    ids=["same-repository", "fork"],
+)
+async def test_update_branch_on_an_up_to_date_branch_is_a_no_op_naming_the_head(fake: UpdateGitHub) -> None:
+    result = await _update(fake)
 
     assert isinstance(result, ToolResult) and result.no_op and not result.is_error
     assert not result.content.startswith("Error")
-    assert f"already up to date with 'main' at {BASE[:8]}; head {head_sha}" in result.content
+    assert f"already up to date with 'main' at {BASE[:8]}; head {_HEAD}" in result.content
 
 
 _PULLS = "app.integrations.providers.github.pulls"
 
 
-def _manage_tool():
+def _manage_tool() -> Any:
     executor = MagicMock()
     executor.register = MagicMock()
     build_tools("fake-token", executor)
@@ -237,8 +308,8 @@ def _manage_tool():
 
 
 async def _conflict_pr(client, method, url, provider, action, **kwargs):
-    if method == "put" and url == f"{API}/pulls/7/update-branch":
-        return httpx.Response(422, json={"message": "merge conflict between base and head"}), "Error: 422"
+    if method == "post" and url == f"{API}/merges":
+        return httpx.Response(409, json={"message": "Merge conflict"}), "Error: 409"
     if method == "get" and url == f"{API}/pulls/7":
         head = {"ref": "feat/x", "repo": {"full_name": "acme/app"}}
         return httpx.Response(200, json={"head": head, "base": {"ref": "main"}}), None

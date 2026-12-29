@@ -22,7 +22,7 @@ import pytest
 
 from app.api.v1 import webhooks
 from app.core.config import settings
-from app.services import ctem_signal_source_admission as admission
+from app.services.ctem.sources import signal_source_admission as admission
 
 
 @pytest.fixture(autouse=True)
@@ -98,7 +98,7 @@ async def _burst(monkeypatch: pytest.MonkeyPatch, deliveries: int) -> tuple[_Poo
 
     monkeypatch.setattr(webhooks, "async_session", pool.session)
     monkeypatch.setattr(webhooks.ctem_signal_inbox, "accept", accept)
-    monkeypatch.setattr("app.services.ctem_signal_inbox_metrics.note_accepted", noop)
+    monkeypatch.setattr("app.services.ctem.reporting.signal_inbox_metrics.note_accepted", noop)
     monkeypatch.setattr(webhooks, "_signed_with_webhook_secret", lambda _enc: True)
     monkeypatch.setattr(webhooks, "_try_verify_webhook_signature", lambda *_a, **_kw: None)
     monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", claim)

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import quote
 
 import httpx
@@ -48,7 +48,8 @@ from ._common import (
 from .checks import _CI_MAX_PAGES, _CI_PAGE_SIZE, ci_verdict, classify_ci, is_conflict, running_note, running_workflows
 from .contents import _json_object
 from .landed import pull_key, pull_probe
-from .merge import conflict_answer, outcome_line
+from .merge import conflict_answer, merge_commit_line, outcome_line, post_merge
+from .merge_messages import merge_text
 from .merge_resolution import _already_merged, _branch_tip, drop_stopped_alignment, ref_moved_and_undone
 from .write_redaction import redact_fields, with_note
 
@@ -58,6 +59,34 @@ _MERGE_METHODS = {"MERGE", "SQUASH", "REBASE"}
 #: GitHub's 422 on update-branch when the PR branch already holds its base
 #: ("There are no new commits on the base branch."): a no-op, never an error.
 _UP_TO_DATE_RE = re.compile(r"no new commits on the base branch|already up[ -]to[ -]date", re.IGNORECASE)
+
+
+class _UpdateTarget(NamedTuple):
+    """What update_branch needs of a pull request: its branch and base, ``""`` when GitHub did not name them."""
+
+    branch: str
+    head_sha: str
+    base: str
+    base_sha: str
+    fork: bool
+    is_open: bool
+
+
+def _update_target(pr: dict[str, Any], repo: str) -> _UpdateTarget:
+    raw_head, raw_base = pr.get("head"), pr.get("base")
+    head: dict[str, Any] = raw_head if isinstance(raw_head, dict) else {}
+    base: dict[str, Any] = raw_base if isinstance(raw_base, dict) else {}
+    head_repo = head.get("repo")
+    full_name = _coerce_str(head_repo.get("full_name")) if isinstance(head_repo, dict) else ""
+    return _UpdateTarget(
+        branch=_coerce_str(head.get("ref")),
+        head_sha=_coerce_str(head.get("sha")),
+        base=_coerce_str(base.get("ref")),
+        base_sha=_coerce_str(base.get("sha")),
+        fork=full_name.lower() != repo.lower(),
+        is_open=_coerce_str(pr.get("state")) in ("", "open"),
+    )
+
 
 #: GitHub's 422 on create PR when an open pull request already joins the head
 #: and base ("A pull request already exists for owner:branch.").
@@ -1840,36 +1869,28 @@ def register(
                 )
             return f"Reviewers requested on PR #{number}: {', '.join(resolved)}"
 
-    async def _update_branch_up_to_date(client: Any, owner: str, name: str, number: int) -> ToolResult:
-        """GitHub's 422 'no new commits on the base branch': the branch already holds its base, a no-op."""
-        repo = f"{owner}/{name}"
-        pr_url = f"{_BASE_URL}/repos/{owner}/{name}/pulls/{number}"
-        pr_resp, pr_err = await _common.safe_request(
-            client, "get", pr_url, _PROVIDER, f"read PR #{number} in {repo}", headers=headers
-        )
-        pr = _json_object(pr_resp) if not pr_err else {}
-        head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
-        base = pr.get("base") if isinstance(pr.get("base"), dict) else {}
-        head_sha = _coerce_str(head.get("sha")) or "unread"
-        base_ref = _coerce_str(base.get("ref")) or "its base"
-        base_sha = _coerce_str(base.get("sha"))
-        at = f" at {base_sha[:8]}" if base_sha else ""
+    def _update_branch_up_to_date(repo: str, number: int, target: _UpdateTarget) -> ToolResult:
+        """The branch already holds its base: a no-op."""
+        at = f" at {target.base_sha[:8]}" if target.base_sha else ""
         return ToolResult(
             tool_call_id="",
             content=(
                 f"No change: the branch of PR #{number} in {repo} is already up to date with "
-                f"'{base_ref}'{at}; head {head_sha}. Nothing was merged."
+                f"'{target.base or 'its base'}'{at}; head {target.head_sha or 'unread'}. Nothing was merged."
             ),
             no_op=True,
         )
 
-    async def _drop_stopped_alignment(client: Any, owner: str, name: str, number: int) -> tuple[str, str | None]:
-        """Move the PR branch off the take-the-ref commits a stopped line merge left: ``(note, refusal)``.
+    async def _update_branch(client: Any, owner: str, name: str, number: int) -> str | ToolResult:
+        """Merge the base of PR #*number* into its branch, the PR read once.
 
-        A call stopped between the alignment commits and the merge (a rollout) leaves the conflicting paths
-        holding the base's version. GitHub's update-branch then merges cleanly over them and the PR's own side
-        of those paths is lost without a word (xtm-one #1254: 24 i18n keys). merge_github_branch drops them
-        first; update_branch does the same before asking GitHub, so a repeat resolves both sides again.
+        The Merges API builds the merge commit, because GitHub's update-branch takes no message and its default
+        one breaks a commit message rule of the base. A fork's branch, which that API cannot write, and a PR that
+        is not open keep GitHub's update-branch.
+
+        The branch is first moved off the take-the-ref commits a stopped line merge left (a rollout): the
+        conflicting paths hold the base's version there, so the base would merge cleanly over them and the PR's
+        own side of those paths be lost without a word (xtm-one #1254: 24 i18n keys).
         """
         repo = f"{owner}/{name}"
         repo_url = f"{_BASE_URL}/repos/{owner}/{name}"
@@ -1877,23 +1898,58 @@ def register(
             client, "get", f"{repo_url}/pulls/{number}", _PROVIDER, f"read PR #{number} in {repo}", headers=headers
         )
         if pr_err:
-            return "", None
-        pr = _json_object(pr_resp)
-        head = pr.get("head") if isinstance(pr, dict) else None
-        head_repo = head.get("repo") if isinstance(head, dict) else None
-        branch = _coerce_str(head.get("ref")) if isinstance(head, dict) else ""
-        owner_repo = _coerce_str(head_repo.get("full_name")) if isinstance(head_repo, dict) else ""
-        if not branch or owner_repo != repo:
-            return "", None
-        return await drop_stopped_alignment(client, headers, repo, repo_url, branch)
+            return pr_err
+        target = _update_target(_json_object(pr_resp), repo)
+        dropped = ""
+        if target.branch and not target.fork:
+            dropped, refusal = await drop_stopped_alignment(client, headers, repo, repo_url, target.branch)
+            if refusal:
+                return refusal
+            if dropped:
+                target = target._replace(head_sha=await _branch_tip(client, headers, repo, repo_url, target.branch))
+        if target.fork or not target.is_open or not target.branch or not target.base:
+            answer = await _update_branch_by_github(client, repo, repo_url, number, target)
+        else:
+            answer = await _update_branch_by_merge(client, repo, repo_url, number, target)
+        if not dropped:
+            return answer
+        if isinstance(answer, ToolResult):
+            answer.content = f"{answer.content}\n{dropped}"
+            return answer
+        return f"{answer}\n{dropped}"
 
-    async def _update_branch(client: Any, owner: str, name: str, number: int) -> str | ToolResult:
-        """GitHub's update-branch on PR #*number*, or the line merge of :func:`_update_branch_conflict` on a 422."""
-        repo = f"{owner}/{name}"
+    async def _update_branch_by_merge(
+        client: Any, repo: str, repo_url: str, number: int, target: _UpdateTarget
+    ) -> str | ToolResult:
+        """The base merged through the Merges API, or the line merge of :func:`_update_branch_conflict` on a 409."""
+        text = merge_text("", target.base, target.branch)
+        resp, err = await post_merge(client, headers, repo, repo_url, target.branch, target.base, text)
+        status = resp.status_code if resp is not None else None
+        if status == 409:
+            return await _update_branch_conflict(client, repo, repo_url, number, target)
+        if status == 404:
+            return (
+                f"Error: branch '{target.branch}' of PR #{number} or its base '{target.base}' does not exist in {repo} "
+                "(GitHub answered 404). Nothing was merged."
+            )
+        if err and (status is None or status >= 500):
+            # A lost answer: the merge may have landed, so the branch decides.
+            return await _update_branch_outcome(client, repo, repo_url, number, target, target.head_sha, "", err)
+        if err:
+            return err
+        if status == 204:
+            return _update_branch_up_to_date(repo, number, target)
+        await mark_self_action(repo, number)
+        return f"PR #{number} branch updated: merged '{target.base}' into '{target.branch}', {merge_commit_line(resp)}"
+
+    async def _update_branch_by_github(
+        client: Any, repo: str, repo_url: str, number: int, target: _UpdateTarget
+    ) -> str | ToolResult:
+        """GitHub's own update-branch, which words the merge commit itself."""
         resp, err = await _common.safe_request(
             client,
             "put",
-            f"{_BASE_URL}/repos/{owner}/{name}/pulls/{number}/update-branch",
+            f"{repo_url}/pulls/{number}/update-branch",
             _PROVIDER,
             f"update branch for PR #{number}",
             headers=_json_headers(headers),
@@ -1901,42 +1957,32 @@ def register(
             expected_statuses={422},
         )
         if resp is not None and resp.status_code == 422:
-            return await _update_branch_conflict(client, owner, name, number, resp, err or "")
+            message = _coerce_str(_json_object(resp).get("message"))
+            if _UP_TO_DATE_RE.search(message):
+                return _update_branch_up_to_date(repo, number, target)
+            if "conflict" in message.lower():
+                return await _update_branch_conflict(client, repo, repo_url, number, target)
+            return err or f"Error: GitHub refused to update the branch of PR #{number} in {repo}: {message}"
         if err:
             return err
         await mark_self_action(repo, number)
-        return f"PR #{number} branch update queued: {(resp.json() or {}).get('message', 'Success')}"
+        return f"PR #{number} branch update queued: {_json_object(resp).get('message', 'Success')}"
 
     async def _update_branch_conflict(
-        client: Any, owner: str, name: str, number: int, resp: httpx.Response, err: str
+        client: Any, repo: str, repo_url: str, number: int, target: _UpdateTarget
     ) -> str | ToolResult:
-        """A refused update_branch: on a conflict, the line merge landed, or its hunks and the merge_github_branch call."""
-        repo = f"{owner}/{name}"
-        message = _coerce_str(_json_object(resp).get("message"))
-        if _UP_TO_DATE_RE.search(message):
-            return await _update_branch_up_to_date(client, owner, name, number)
-        if "conflict" not in message.lower():
-            return err or f"Error: GitHub refused to update the branch of PR #{number} in {repo}: {message}"
-        repo_url = f"{_BASE_URL}/repos/{owner}/{name}"
-        pr_resp, pr_err = await _common.safe_request(
-            client, "get", f"{repo_url}/pulls/{number}", _PROVIDER, f"read PR #{number} in {repo}", headers=headers
-        )
-        pr = _json_object(pr_resp) if not pr_err else {}
-        head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
-        base = pr.get("base") if isinstance(pr.get("base"), dict) else {}
-        head_repo = head.get("repo") if isinstance(head.get("repo"), dict) else {}
-        branch = _coerce_str(head.get("ref"))
-        base_ref = _coerce_str(base.get("ref"))
+        """A conflicting update_branch: the line merge landed, or its hunks and the merge_github_branch call."""
+        branch, base_ref = target.branch, target.base
         lead = (
             f"Error: the branch of PR #{number} in {repo} cannot take '{base_ref or 'its base'}': "
             "GitHub reports a merge conflict."
         )
-        if not branch or not base_ref or _coerce_str(head_repo.get("full_name")) != repo:
+        if not branch or not base_ref or target.fork:
             return (
                 f"{lead} The PR's branch is not in {repo} (a fork) or could not be read, "
                 "so the conflict is resolved there."
             )
-        text = f"Merge {base_ref} into {branch}"
+        text = merge_text("", base_ref, branch)
         before = await _branch_tip(client, headers, repo, repo_url, branch)
         answer = await conflict_answer(client, headers, repo, repo_url, branch, base_ref, text, {})
         if ref_moved_and_undone(answer):
@@ -1954,7 +2000,13 @@ def register(
                 content=f"The branch of PR #{number} in {repo} already holds '{base_ref}'. {answer}",
                 no_op=True,
             )
-        # Read from the branch itself: an error above can follow commits that landed.
+        return await _update_branch_outcome(client, repo, repo_url, number, target, before, f"{lead}\n", answer)
+
+    async def _update_branch_outcome(
+        client: Any, repo: str, repo_url: str, number: int, target: _UpdateTarget, before: str, lead: str, answer: str
+    ) -> str:
+        """The error *answer* with the outcome read from the branch itself: an error can follow commits that landed."""
+        branch, base_ref = target.branch, target.base
         outcome = await outcome_line(client, headers, repo, repo_url, branch, before, answer)
         if "landed true" in outcome:
             await mark_self_action(repo, number)
@@ -1966,7 +2018,7 @@ def register(
                     f"Merged (landed): the branch of PR #{number} in {repo} now holds '{base_ref}' "
                     f"({base_tip[:12]}) although the merge call answered an error.\n{outcome}\n{answer}"
                 )
-        return f"{lead}\n{answer}\n{outcome}"
+        return f"{lead}{answer}\n{outcome}"
 
     async def _toggle_draft(
         client: httpx.AsyncClient, owner: str, name: str, number: int, node_id: str | None, action: str
@@ -2028,18 +2080,10 @@ def register(
         if rerr:
             return rerr
         action = (action or "").strip().lower()
-        async with egress_client(timeout=30) as client:
+        # update_branch waits for GitHub to build the merge, as merge_github_branch does.
+        async with egress_client(timeout=60 if action == "update_branch" else 30) as client:
             if action == "update_branch":
-                dropped, refusal = await _drop_stopped_alignment(client, owner, name, number)
-                if refusal:
-                    return refusal
-                answer = await _update_branch(client, owner, name, number)
-                if not dropped:
-                    return answer
-                if isinstance(answer, ToolResult):
-                    answer.content = f"{answer.content}\n{dropped}"
-                    return answer
-                return f"{answer}\n{dropped}"
+                return await _update_branch(client, owner, name, number)
             if action in ("ready_for_review", "enable_automerge"):
                 verb = "marked ready" if action == "ready_for_review" else "set to auto-merge"
                 refusal = await review_loop.review_loop_refusal(client, owner, name, number, headers, verb)

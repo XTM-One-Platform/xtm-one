@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_delete
+from app.services.ctem.cases import case_delete as ctem_case_delete
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
 

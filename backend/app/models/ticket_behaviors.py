@@ -15,7 +15,7 @@ One row per organization is the Default (``is_default``, no owning team): seeded
 install, never deleted, empty until an integration is set (an empty Default opens no
 ticket). Every other row belongs to one team (``owner_group_id``), one row per team.
 A case's ticket follows the behaviour of its owning team, else the Default
-(``services/ctem_ticket_behaviors.py``).
+(``services/ctem/ticketing/ticket_behaviors.py``).
 """
 
 import uuid

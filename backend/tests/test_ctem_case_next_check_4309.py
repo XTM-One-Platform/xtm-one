@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.services import ctem_case_stall as stall
+from app.services.ctem.cases import case_stall as stall
 
 NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
 
