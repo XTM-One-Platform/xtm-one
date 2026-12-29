@@ -46,7 +46,6 @@ core = [
     "ctem_verticals",
 ]
 assets = [
-    "ctem_case_asset_table",
     "ctem_case_assets",
     "ctem_case_check_evidence",
     "ctem_case_devices",
@@ -109,6 +108,7 @@ scoping = [
 cases = [
     "ctem_case_artifacts",
     "ctem_case_asset_retire",
+    "ctem_case_asset_table",
     "ctem_case_audit",
     "ctem_case_delete",
     "ctem_case_demo",

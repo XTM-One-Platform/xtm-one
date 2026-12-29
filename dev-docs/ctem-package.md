@@ -23,6 +23,16 @@ With the layers below, 822 of 9,053 definitions sit in the wrong layer: 10,206 l
 
 This read follows names. It does not see a module loaded from a string, or a function passed as a value.
 
+## Where it stands
+
+| Figure | Start | After the `assets` cut |
+|---|---|---|
+| Definitions in the wrong layer | 822 (10,206 lines) | 709 (9,123 lines) |
+| Pairs of modules where a lower layer imports a higher one | 195 | 156 |
+| Modules in an import cycle | 144 | 140 |
+
+That cut moved 94 definitions, not the 140 simulated. `ctem_case_asset_table.py` reads cases, so it belongs to `cases` whole: only its 16 definitions about products and findings came down, and the case code it reads stays where it is.
+
 ## Layers, lowest first
 
 A module imports its own layer and the ones above it in this table.
@@ -56,7 +66,7 @@ Each row is one pull request, or a few when it is too large to review. New files
 
 | Definitions moved into | Definitions | Lines | Code in a cycle after | Modules in a cycle after | Upward pairs after |
 |---|---|---|---|---|---|
-| `assets` | 140 | 1,316 | 85% | 139 | 154 |
+| `assets` (done) | 140 | 1,316 | 85% | 139 | 154 |
 | `signals` | 69 | 602 | 83% | 136 | 140 |
 | `scheduling` | 5 | 469 | 83% | 140 | 136 |
 | `cases` | 319 | 4,369 | 69% | 111 | 70 |
