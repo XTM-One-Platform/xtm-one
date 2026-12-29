@@ -34,6 +34,8 @@ import time
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from app.services.ctem.cases import case_routing
+
 logger = logging.getLogger(__name__)
 
 #: How soon a dropped case opening is asked again, and the debounce window of one owner.
@@ -117,8 +119,6 @@ async def run_due(*, now: float | None = None) -> dict[str, int]:
 
     Answers the cases raised per owner. Never raises.
     """
-    from app.services.ctem.cases.case_routing import CATCH_UP_BATCH, catch_up
-
     try:
         owners = await due_owners(now=now)
     except Exception as exc:
@@ -127,10 +127,10 @@ async def run_due(*, now: float | None = None) -> dict[str, int]:
     raised: dict[str, int] = {}
     for owner in owners:
         outcome: dict[str, int] = {}
-        raised[owner] = await catch_up(only={owner}, outcome=outcome)
+        raised[owner] = await case_routing.catch_up(only={owner}, outcome=outcome)
         planned, left = outcome.get("planned", 0), outcome.get("left", 0)
         # Cases left for headroom, or a full batch that may hide more: another short pass.
-        waiting = left + (1 if planned >= CATCH_UP_BATCH else 0)
+        waiting = left + (1 if planned >= case_routing.CATCH_UP_BATCH else 0)
         try:
             client = await _redis()
             await client.set(f"{WAITING_KEY_PREFIX}{owner}", str(left), ex=BURST_SECONDS)

@@ -41,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import change_record
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.scoping import data_context as dc
 
@@ -395,8 +396,6 @@ async def confirm(
     currency = await _currency(db, case.organization_id) if loss is not None else ""
     priced = None
     if loss is not None and len(currency) == 3:
-        from app.services.ctem.cases import change_record
-
         change_record.record_risk(
             db,
             case,

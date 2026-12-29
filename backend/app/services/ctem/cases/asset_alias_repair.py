@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets import asset_keys
 from app.services.ctem.assets import case_assets as ctem_case_assets
+from app.services.ctem.cases import view_generation
 
 
 async def repair_case_asset_aliases(
@@ -30,7 +31,9 @@ async def repair_case_asset_aliases(
     not counted here; they fold the same way at the next view build.
     """
     names_by_case, verticals = await ctem_case_assets._signal_names_by_case(db, organization_id)
-    resolved = await ctem_case_assets.inventory_names(db, organization_id, {n for names in names_by_case.values() for n in names})
+    resolved = await ctem_case_assets.inventory_names(
+        db, organization_id, {n for names in names_by_case.values() for n in names}
+    )
     folded_cases: list[str] = []
     merged = 0
     for case_id, names in names_by_case.items():
@@ -44,17 +47,15 @@ async def repair_case_asset_aliases(
         "open_cases_read": len(names_by_case),
         "cases_folded_at_read": len(folded_cases),
         "assets_merged": merged,
-        "case_ids": sorted(folded_cases)[:ctem_case_assets._REPAIR_IDS],
+        "case_ids": sorted(folded_cases)[: ctem_case_assets._REPAIR_IDS],
         "stored_changes": 0,
         "note": ctem_case_assets.REPAIR_ALIASES_NOTE,
         "members": "signal members only; product members fold at the next view build",
     }
     if not dry_run and folded_cases:
-        from app.services.ctem.cases.view_generation import forget_all_views
-
         refreshed = sorted({verticals[c] for c in folded_cases})
         for vertical in refreshed:
-            await forget_all_views(vertical)
+            await view_generation.forget_all_views(vertical)
         answer["view_cache_refreshed"] = refreshed
         answer["view_cache_note"] = ctem_case_assets.VIEW_REFRESH_NOTE
     if not dry_run:

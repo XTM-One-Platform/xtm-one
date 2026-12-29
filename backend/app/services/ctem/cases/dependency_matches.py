@@ -32,7 +32,11 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.providers.opencti import vulnerability_reads
-from app.services.ctem.core import package_urls
+from app.services.ctem.assets import fixed_version as fixed_versions
+from app.services.ctem.cases import code_finding_events, signal_admission, signal_record
+from app.services.ctem.core import package_urls, product_credentials
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import signals as ctem_signals
 
 logger = logging.getLogger(__name__)
 
@@ -167,8 +171,6 @@ def fixed_version_for(comp: Component, fixes: Iterable[tuple[str, str]]) -> str 
     Same package: the same PURL base, or, for a Software OpenCTI holds without a PURL,
     the same name as the component's package.
     """
-    from app.services.ctem.assets import fixed_version as fixed_versions
-
     base, _ = package_urls.purl_parts(comp.purl)
     names = {f"name:{base.rsplit('/', 1)[-1]}", f"name:{comp.product.strip().lower()}"}
     versions = [v for key, v in fixes if key == base or key in names]
@@ -252,13 +254,7 @@ async def record_matches(
     try:
         import httpx
 
-        from app.services.ctem.cases import signal_admission, signal_record
-        from app.services.ctem.cases.code_finding_events import publish_after_commit
-        from app.services.ctem.core.product_credentials import user_creds
-        from app.services.ctem.scoping import pending_events
-        from app.services.ctem.signals import signals as ctem_signals
-
-        creds = await user_creds(db, user_id, "opencti")
+        creds = await product_credentials.user_creds(db, user_id, "opencti")
         if creds is None:
             return counts
         base_url, headers = creds
@@ -294,7 +290,7 @@ async def record_matches(
             pending.verticals |= found.verticals
             pending.frames.extend(found.frames)
             counts["recorded"] += int(created)
-        publish_after_commit(db, pending)
+        code_finding_events.publish_after_commit(db, pending)
     except Exception:
         logger.warning("CTEM dependency matching not recorded", exc_info=True)
     return counts

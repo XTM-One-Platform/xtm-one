@@ -43,7 +43,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets import live_devices as ctem_live_devices
 from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS, LiveRecord
-from app.services.ctem.cases import device_lifecycle
+from app.services.ctem.cases import (
+    case_publish,
+    case_rescope_run,
+    coverage_cases,
+    device_lifecycle,
+    sensor_pass,
+    signal_admission,
+    signal_record,
+)
+from app.services.ctem.cases import sensor_coverage as ctem_sensor_coverage
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import signal_sources
+from app.services.ctem.signals import signals as ctem_signals
 
 logger = logging.getLogger(__name__)
 
@@ -74,10 +86,6 @@ def _failed(sync: Any) -> bool:
     """A sync whose last run failed or that stopped by itself."""
     result = sync.last_result if isinstance(sync.last_result, dict) else {}
     return bool(sync.paused_reason or result.get("error"))
-
-
-
-
 
 
 def findings(
@@ -147,8 +155,6 @@ def _unseen(records: list[Any], limit: datetime) -> list[Any]:
     return out
 
 
-
-
 async def _read_syncs(db: AsyncSession) -> list[Any]:
     from app.models.organization_profile import OrganizationContextSync
 
@@ -176,10 +182,6 @@ async def _count(db: AsyncSession, organization_id: uuid.UUID) -> int:
         )
     ).scalar_one()
     return int(total or 0)
-
-
-
-
 
 
 def _final_part(value: Any) -> dict[str, Any] | None:
@@ -259,17 +261,14 @@ async def evaluate(
     #6834: the final part (:func:`_coverage_passes`) honours the same deadline and keeps its position in the
     same cursor, under ``final``.
     """
-    from app.services.ctem.cases import case_publish, signal_admission, signal_record
-    from app.services.ctem.scoping import pending_events
-    from app.services.ctem.signals import signals as ctem_signals
-    from app.services.ctem.signals.signal_sources import excluded_for, is_excluded
-
     surface = getattr(profile, "attack_surface", None)
     stale_days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
     started = _resumed_from(resume, organization_id)
     # #3927 slice 4b: path 12's device coverage has its own switch; path 6 off does not stop it, nor the #4216
     # re-scope of the blind_spot cases that coverage raises: only the inventory read is left out.
-    excluded = is_excluded(await excluded_for(db, organization_id, profile), PATH, PROVIDER, KIND)
+    excluded = signal_sources.is_excluded(
+        await signal_sources.excluded_for(db, organization_id, profile), PATH, PROVIDER, KIND
+    )
     final: dict[str, Any] | None = started["final"] if started else None
     syncs: list[Any] = []
     if started and final is not None:
@@ -424,8 +423,6 @@ async def _coverage_passes(
     *deadline*; one that stops at it answers ``complete`` False and so does this. *keep* is given ``results`` (the
     ended steps) and ``position`` (where the current one is) after each commit; *resume* is what it was last given.
     """
-    from app.services.ctem.cases import case_rescope_run, sensor_pass
-
     results: dict[str, Any] = dict(resume["results"]) if resume else {}
     position: dict[str, Any] | None = resume["position"] if resume else None
 
@@ -464,10 +461,6 @@ async def _settle_coverage_cases(
     Only a joining or closing signal retitled them, so a case that counted signals kept its number. A failure is
     logged and answered, never raised into the evaluation: the next one settles them.
     """
-    from app.services.ctem.cases import case_publish, coverage_cases
-    from app.services.ctem.cases import sensor_coverage as ctem_sensor_coverage
-    from app.services.ctem.scoping import pending_events
-
     replaced = int(resume["counts"]["replaced"]) if resume else 0
     try:
         waiting = await coverage_cases.coverage_case_ids(
@@ -608,7 +601,6 @@ async def close_observed_code_repositories(
     re-scope. Answers the cases closed; a failure is logged, never raised into the pass.
     """
 
-    from app.services.ctem.cases import case_publish, case_rescope_run
     from app.services.inventory.connectors import code
 
     closed = 0

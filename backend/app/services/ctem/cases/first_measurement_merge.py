@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.cases import case_locks, first_measurement, text_cut
+from app.services.ctem.cases import case_locks, case_merge, first_measurement, text_cut
 from app.services.ctem.core import clock
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
@@ -55,8 +55,6 @@ async def merge_first_measurement_cases(
     ``expired`` or ``attested_only`` signal of one asset opens its own case. Idempotent:
     a second sweep finds no per-asset first-measurement case. The caller commits.
     """
-    from app.services.ctem.cases import case_merge
-
     now = now or datetime.now(UTC)
     rows = list(
         (
@@ -143,7 +141,9 @@ async def merge_first_measurement_cases(
                 keys = [
                     k
                     for k in survivor.keys or []
-                    if not str(k).startswith((control_signals.PER_ASSET_CONTROL_PREFIX, control_signals.FIRST_MEASUREMENT_PREFIX))
+                    if not str(k).startswith(
+                        (control_signals.PER_ASSET_CONTROL_PREFIX, control_signals.FIRST_MEASUREMENT_PREFIX)
+                    )
                 ]
                 survivor.keys = [key, *keys]
                 await first_measurement.retitle_first_measurement(db, survivor, group)

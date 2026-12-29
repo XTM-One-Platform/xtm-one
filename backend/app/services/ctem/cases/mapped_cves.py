@@ -11,6 +11,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import fixed_version, product_fixes, version_verdict
 from app.services.ctem.cases import case_cves
 from app.services.ctem.cases import case_fixes as ctem_case_fixes
 from app.services.ctem.core.folded_text import fold
@@ -83,11 +84,7 @@ def refused_fixes(case: Any, mappings: list[dict[str, str]]) -> list[dict[str, s
 
     ``[{product, fixed_version, reason}]``: never a fix dropped without a word. A fix the case holds is not listed.
     """
-    from app.services.ctem.assets.fixed_version import same_version
-    from app.services.ctem.assets.product_fixes import product_fixes
-    from app.services.ctem.assets.version_verdict import fix_for_line
-
-    held = product_fixes(getattr(case, "fixed_versions", None))
+    held = product_fixes.product_fixes(getattr(case, "fixed_versions", None))
     out: list[dict[str, str]] = []
     for mapping in mappings:
         product, fixed = mapping.get("product"), mapping.get("fixed_version")
@@ -95,13 +92,13 @@ def refused_fixes(case: Any, mappings: list[dict[str, str]]) -> list[dict[str, s
             continue
         named = " ".join(product.split())[:80]
         own = [f for p, fixes in held.items() if _one_product(p, named) for f in fixes]
-        if any(f == fixed or same_version(f, fixed) for f in own):
+        if any(f == fixed or fixed_version.same_version(f, fixed) for f in own):
             continue
         if getattr(case, "remediation_kind", None) != "patch":
             reason = f"a {getattr(case, 'remediation_kind', None) or 'manual'} case holds no fix per product"
         elif not own:
             reason = f"the case already holds the fixes of {len(held)} products, its limit"
-        elif higher := fix_for_line(fixed, own):
+        elif higher := version_verdict.fix_for_line(fixed, own):
             reason = f"a higher fix of this release line is recorded: {higher}"
         else:
             reason = f"the case already holds {len(own)} release lines of this product, its limit"

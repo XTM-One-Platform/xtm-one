@@ -10,14 +10,14 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.cases import case_publish
+
 logger = logging.getLogger(__name__)
 
 
 def publish_after_commit(db: AsyncSession, pending: Any) -> None:
     """Raise the case events and live frames once the caller's commit lands."""
     from sqlalchemy import event
-
-    from app.services.ctem.cases import case_publish
 
     def _after_commit(_session: Any) -> None:
         try:

@@ -12,7 +12,10 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.cases import case_publish, signal_admission, signal_record
 from app.services.ctem.cases import case_side_findings as ctem_case_side_findings
+from app.services.ctem.core import system_actor
+from app.services.ctem.signals import signals
 
 logger = logging.getLogger(__name__)
 
@@ -48,10 +51,6 @@ async def record(
     history event and *agent_id* goes to ``recorded_by_agent_id``. Without it the signal is recorded for
     *actor*, as before.
     """
-    from app.services.ctem.cases import signal_admission, signal_record
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.signals import signals
-
     why: str | None = None
     ref: str | None = None
     opened: Any = None
@@ -67,7 +66,7 @@ async def record(
                 organization_id=case.organization_id,
                 signal=ctem_case_side_findings.signal_input(finding, case_id=case.id),
                 recorded_via=recorded_via,
-                recorded_by=recorded_by or actor or SYSTEM_ACTOR,
+                recorded_by=recorded_by or actor or system_actor.SYSTEM_ACTOR,
                 now=now,
                 recorded_by_agent_id=agent_id,
                 # #6375: a side finding is a claim an agent or a person wrote: the #4803 premise check
@@ -100,7 +99,9 @@ async def record(
         db.add(event)
     if report is not None:
         report.append(
-            ctem_case_side_findings.outcome_of(finding, ref=ref, case_id=opened, why=why, refused=refused, joined=joined, decided=decided)
+            ctem_case_side_findings.outcome_of(
+                finding, ref=ref, case_id=opened, why=why, refused=refused, joined=joined, decided=decided
+            )
         )
     return event, why
 
@@ -176,7 +177,10 @@ async def backfill(
         read = (
             await db.execute(
                 select(CtemCaseEvent)
-                .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind.in_(("note", ctem_case_side_findings.EVENT_KIND)))
+                .where(
+                    CtemCaseEvent.case_id == case.id,
+                    CtemCaseEvent.kind.in_(("note", ctem_case_side_findings.EVENT_KIND)),
+                )
                 .order_by(CtemCaseEvent.at.asc())
             )
         ).scalars()
@@ -201,7 +205,6 @@ async def backfill(
 async def run_upgrade_repair() -> dict[str, int]:
     """#4994: the backfill once per repair version, a dry run logged first, one replica at a time. Never raises."""
     from app.core.database import async_session
-    from app.services.ctem.cases import case_publish
 
     totals: dict[str, int] = {}
     pending: list[Any] = []
@@ -229,7 +232,10 @@ async def run_upgrade_repair() -> dict[str, int]:
                     totals = planned
                 await ctem_case_side_findings._marker(write=True)
             finally:
-                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": ctem_case_side_findings._UPGRADE_LOCK_KEY})
+                await lock_db.execute(
+                    text("SELECT pg_advisory_unlock(hashtext(:key))"),
+                    {"key": ctem_case_side_findings._UPGRADE_LOCK_KEY},
+                )
         logger.info("CTEM #4994 side-finding backfill at upgrade: %s", totals)
     except Exception as exc:
         logger.error("CTEM side-finding backfill at upgrade not run: %s", format_exception_message(exc))

@@ -12,8 +12,9 @@ from typing import Any
 from app.models.ctem_case import CtemCaseEvent
 from app.services.ctem.assets import source_issue
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem.cases import review_gate
+from app.services.ctem.cases import exposure_read_record, review_gate, scoping_verdicts
 from app.services.ctem.cases.case_scoping_origin import current_scoping
+from app.services.ctem.core import case_header_text
 
 
 def issue_json(issue: SourceIssue) -> dict[str, Any]:
@@ -113,15 +114,15 @@ def exposure_read_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     reads them from the note.
     ``None`` before any scoping verdict. A read path: nothing is written.
     """
-    from app.services.ctem.cases import exposure_read_record, scoping_verdicts
-
     current = current_scoping(row for row in events if row.at is not None)
     if current is None:
         return None
     newest, written = current
     at = review_gate.aware(newest.at)
     records = [
-        row for row in written if row.kind == scoping_verdicts.EXPOSURE_READ_KIND and row.at is not None and review_gate.aware(row.at) == at
+        row
+        for row in written
+        if row.kind == scoping_verdicts.EXPOSURE_READ_KIND and row.at is not None and review_gate.aware(row.at) == at
     ]
     record = exposure_read_record.exposure_read_of(records[-1].evidence) if records else None
     if record is None:
@@ -135,12 +136,11 @@ def threat_package_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     newest = max(packages, key=lambda row: row.at) if packages else None
     if newest is None or not newest.to_value:
         return None
-    from app.services.ctem.core.case_header_text import clean_header_text
 
     return {
         "grouping_id": newest.to_value,
         # The threat by its name (#5284): never "CTEM threat package - ... (case <id>)".
-        "name": clean_header_text(newest.reason) or None,
+        "name": case_header_text.clean_header_text(newest.reason) or None,
         "url": newest.evidence,
         "coverage_id": newest.from_value,
         "at": newest.at.isoformat() if newest.at else None,

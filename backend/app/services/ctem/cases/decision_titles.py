@@ -31,6 +31,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.cases import decision_group_cards
+
 logger = logging.getLogger(__name__)
 
 
@@ -79,10 +81,8 @@ def is_case_decision_key(correlation_key: object, case_id: str) -> bool:
 
     A group card (``ctem:group:...``) names no case and is rewritten from its members.
     """
-    from app.services.ctem.cases.decision_group_cards import is_group_key
-
     key = str(correlation_key or "")
-    return key.startswith("ctem:") and key.endswith(f":{case_id}") and not is_group_key(key)
+    return key.startswith("ctem:") and key.endswith(f":{case_id}") and not decision_group_cards.is_group_key(key)
 
 
 async def refresh_open_decisions(
@@ -144,7 +144,6 @@ async def _refresh(db: AsyncSession, case_id: str, old: str, new: str, now: date
 async def _refresh_group_line(db: AsyncSession, item: Any, now: datetime) -> None:
     """Rewrite the line of a grouped *item* on its group card from its new title."""
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases import decision_group_cards
 
     group_id = decision_group_cards.group_id_of(item)
     if group_id is None:

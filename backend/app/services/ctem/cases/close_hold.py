@@ -9,6 +9,8 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
+from app.services.ctem.assets import case_versions
+from app.services.ctem.cases import open_gates
 from app.services.ctem.core.check_results import VERSION_REMEDIATIONS
 
 logger = logging.getLogger(__name__)
@@ -37,8 +39,6 @@ async def source_close_hold(db: AsyncSession, case: CtemCase, *, strict: bool = 
     A read that fails holds nothing: the close keeps its earlier behaviour. *strict* (an accepted risk, #6841): it
     holds the close.
     """
-    from app.services.ctem.cases import open_gates
-
     case_id = str(case.id)
     try:
         # A savepoint, so a failed read never aborts the close's transaction.
@@ -53,7 +53,6 @@ async def source_close_hold(db: AsyncSession, case: CtemCase, *, strict: bool = 
         return CLOSE_PROPOSED
     if (case.remediation_kind or "") not in VERSION_REMEDIATIONS:
         return None
-    from app.services.ctem.assets import case_versions
 
     try:
         async with db.begin_nested():

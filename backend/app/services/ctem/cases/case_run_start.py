@@ -36,6 +36,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
+from app.services.ctem.cases import case_stall
+from app.services.ctem.cases import cases_store as store
 
 #: The case events whose run is checked at start.
 CHECKED_EVENTS: frozenset[str] = frozenset({"ctem_case.opened"})
@@ -93,8 +95,6 @@ async def case_start(db: AsyncSession, case_id: uuid.UUID) -> CaseStart:
     A skip's ``summary`` is the sentence a person reads on the run (#5708): plain words, the case
     named by its title; ``error`` keeps the machine reason code for support.
     """
-    from app.services.ctem.cases import cases_store as store
-
     found = (
         await db.execute(
             select(CtemCase.state, CtemCase.demo, CtemCase.demo_live, CtemCase.title).where(CtemCase.id == case_id)
@@ -140,9 +140,7 @@ async def stall_start(db: AsyncSession, case_id: uuid.UUID, *, run_id: uuid.UUID
     a reminder, a re-test item, another loop run or a newer case event may answer it. Any other case
     (and a case gone: the other start checks decide) goes ahead.
     """
-    from app.services.ctem.cases.case_stall import stale_stall
-
-    why = await stale_stall(db, case_id, exclude_run=run_id)
+    why = await case_stall.stale_stall(db, case_id, exclude_run=run_id)
     if why is None:
         return CaseStart(proceed=True, context={})
     return CaseStart(
@@ -204,8 +202,6 @@ async def events_start(db: AsyncSession, events: list[dict[str, Any]]) -> Events
     dropped. ``changed`` is ``False`` when every event was kept unchanged; an
     empty ``events`` means the run has nothing left to work.
     """
-    from app.services.ctem.cases import cases_store as store
-
     case_ids = {case_id for event in events if (case_id := event_case(event)) is not None}
     if not case_ids:
         return EventsStart(events=list(events), notes=[], changed=False)

@@ -16,6 +16,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.signals import signal_sources
+
 logger = logging.getLogger(__name__)
 
 
@@ -110,9 +112,7 @@ class ControlReading:
 
 def _reading() -> ControlReading:
     """How :data:`PROVIDER` is read, from the module it declares (``control_members``)."""
-    from app.services.ctem.signals.signal_sources import CONTROL_READERS
-
-    reading = importlib.import_module(CONTROL_READERS[PROVIDER]).CONTROL
+    reading = importlib.import_module(signal_sources.CONTROL_READERS[PROVIDER]).CONTROL
     if not isinstance(reading, ControlReading):
         raise TypeError(f"{PROVIDER}: CONTROL is no ControlReading")
     return reading
@@ -213,12 +213,11 @@ async def _bearers(db: AsyncSession) -> list[str]:
 
     from app.models.integration import Integration
     from app.services import exposure_findings
-    from app.services.ctem.signals.signal_sources import platform_connected_ids
     from app.services.integration_tools import _get_token
 
     exchange = _reading().exchange
     out: list[str] = []
-    connected = await platform_connected_ids(db, (PROVIDER,))
+    connected = await signal_sources.platform_connected_ids(db, (PROVIDER,))
     # #4642: an integration whose intake is off is never read.
     intake = await exposure_findings.intake_states(db)
     for integration_id in sorted(connected.get(PROVIDER) or set()):

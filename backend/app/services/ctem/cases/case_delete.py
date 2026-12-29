@@ -56,6 +56,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.providers.opencti import package_reads
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.services.ctem.cases import case_facts, decision_group_cards
+from app.services.ctem.cases import threat_package as ctem_threat_package
+from app.services.ctem.core import product_credentials
+from app.services.ctem.scoping import scope_gate_store as gate_store
+from app.services.ctem.scoping import stale_decisions
+from app.services.ctem.signals import case_link
 
 logger = logging.getLogger(__name__)
 
@@ -94,14 +100,12 @@ def origin(events: Iterable[Any]) -> str:
     case a signal opened or joined names it (one it only held did neither, #6729);
     a case with neither was built by a source read before the readers recorded signals.
     """
-    from app.services.ctem.signals.case_link import signal_joined
-
     rows = list(events)
     if any(getattr(e, "kind", None) == "created" and getattr(e, "to_value", None) == "manual" for e in rows):
         return "split"
     for e in rows:
         opened = getattr(e, "kind", None) == "created" and (getattr(e, "reason", None) or "").startswith("signal ")
-        if opened or signal_joined(e):
+        if opened or case_link.signal_joined(e):
             return "signal"
     return OPENED_BY_LEGACY
 
@@ -713,8 +717,6 @@ async def cancel_case_work(
     the survivor and kept open instead of cancelled; the case's own decisions end as before.
     """
     from app.models.platform_timer import TIMER_CANCELLED
-    from app.services.ctem.cases.decision_group_cards import prune_groups
-    from app.services.ctem.scoping.stale_decisions import GROUPED_REASON_LEAD
 
     # The cleanup of an earlier close (bounded) reads the rows locked and fresh: a requeue it races is seen.
     open_items = await (_open_items(db, case, lock=True) if filed_before is not None else _open_items(db, case))
@@ -748,7 +750,7 @@ async def cancel_case_work(
     groups = [
         str(g)
         for i in items
-        if str(getattr(i, "blocked_reason", None) or "").startswith(GROUPED_REASON_LEAD)
+        if str(getattr(i, "blocked_reason", None) or "").startswith(stale_decisions.GROUPED_REASON_LEAD)
         for g in (getattr(i, "blocked_on", None) or [])
     ]
     for item in items:
@@ -762,7 +764,7 @@ async def cancel_case_work(
     if count_decision:
         await _record_decisions(db, items)
     if groups:
-        await prune_groups(db, groups, now=now)
+        await decision_group_cards.prune_groups(db, groups, now=now)
     timers = [t for t in await _armed_timers(db, case) if _filed_by(t, filed_before)]
     for timer in timers:
         timer.state = TIMER_CANCELLED
@@ -779,8 +781,6 @@ async def _signals(db: AsyncSession, case_id: uuid.UUID) -> list[Any]:
 
 async def plan(db: AsyncSession, case: CtemCase, history: list[CtemCaseEvent]) -> CaseDeletion:
     """What deleting *case* removes, read without writing."""
-    from app.services.ctem.cases.case_facts import threat_package_of
-
     members = (await db.execute(select(CtemCaseIssue.id).where(CtemCaseIssue.case_id == case.id))).all()
     created = getattr(case, "created_at", None)
     return CaseDeletion(
@@ -796,7 +796,7 @@ async def plan(db: AsyncSession, case: CtemCase, history: list[CtemCaseEvent]) -
         work_items=[i.correlation_key for i in await _open_items(db, case)],
         timers=[t.correlation_key for t in await _armed_timers(db, case)],
         signals=[] if getattr(case, "demo", False) else [str(s.id) for s in await _signals(db, case.id)],
-        threat_package=threat_package_of(history),
+        threat_package=case_facts.threat_package_of(history),
     )
 
 
@@ -932,7 +932,6 @@ async def decide_released(signal_ids: list[uuid.UUID], *, sessions: Any = None) 
     the next case sweep past its grace. Answers how many were decided.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     if sessions is None:
         from app.core.database import async_session as sessions
@@ -982,10 +981,8 @@ def hand_off_released(result: dict[str, Any]) -> dict[str, Any]:
 
 def _package_draft(url: Any) -> str:
     """The draft id of a package recorded with its OpenCTI draft page, ``""`` otherwise (#2397)."""
-    from app.services.ctem.cases.threat_package import DRAFT_URL
-
     page = str(url or "").strip()
-    if not page or DRAFT_URL.match(page) is None:
+    if not page or ctem_threat_package.DRAFT_URL.match(page) is None:
         return ""
     return page.rstrip("/").split("/data/import/draft/", 1)[1].split("/", 1)[0].lower()
 
@@ -1042,10 +1039,9 @@ async def _retire_coverages(
     if dry_run or not any((p or {}).get("coverage_id") for p in packages):
         return [await retire_coverage(None, p, dry_run=dry_run) for p in packages]
     from app.core.utils import format_exception_message
-    from app.services.ctem.core.product_credentials import user_creds
 
     try:
-        cred = await user_creds(db, str(getattr(actor, "id", "") or ""), "opencti")
+        cred = await product_credentials.user_creds(db, str(getattr(actor, "id", "") or ""), "opencti")
     except Exception as exc:
         logger.info("CTEM case delete: OpenCTI access unreadable: %s", format_exception_message(exc))
         cred = None

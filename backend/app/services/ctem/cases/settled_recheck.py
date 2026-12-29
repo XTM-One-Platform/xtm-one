@@ -36,7 +36,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CASE_HOLD_WHERE, HOLD_RULE_KEY, CtemSignal
 from app.services.ctem.cases import device_settle
+from app.services.ctem.risks import accepted_device as accepted
+from app.services.ctem.risks import accepted_risk_fixed, case_keys
 from app.services.ctem.risks.new_facts import HOLD_RULE
+from app.services.ctem.scoping import acceptance_cover, admission, fix_resolution
+from app.services.ctem.scoping import decided_hold as decided
 from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.scoping.settled_relevance import read_hold, write_hold
 from app.services.ctem.signals import gate_clock
@@ -75,11 +79,6 @@ def settled_holds_select(at: datetime, size: int) -> Any:
 
 async def _read_again(db: AsyncSession, row: CtemSignal, at: datetime) -> str:
     """Read the hold of *row* again, its reason written when it stands: ``held``, ``new device`` or ``unread``."""
-    from app.services.ctem.risks import accepted_device as accepted
-    from app.services.ctem.risks import case_keys
-    from app.services.ctem.scoping import acceptance_cover, admission, fix_resolution
-    from app.services.ctem.scoping import decided_hold as decided
-
     fix = fix_resolution.fix_of(row)
     keys = (fix.key, case_keys.canonical_key(fix.key), *fix.aliases)
     if (row.decision or {}).get("reason_code") == admission.SETTLED_NOT_RELEVANT_CODE:
@@ -100,9 +99,7 @@ async def _read_again(db: AsyncSession, row: CtemSignal, at: datetime) -> str:
         decided.write_decided(row, decision, at)
         return "held"
     if (row.decision or {}).get("reason_code") in _ACCEPTED_CODES:
-        from app.services.ctem.risks.accepted_risk_fixed import still_fixed
-
-        if await still_fixed(db, row):
+        if await accepted_risk_fixed.still_fixed(db, row):
             return "held"  # #6841: fixed at its source; it is read again when the source lists it again.
         return "new device"  # Nothing holds it any more: its accepted risk ended, or covers less.
     return "new device" if acceptance.new_device or decision.new_device else "held"

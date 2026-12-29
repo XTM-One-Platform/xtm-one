@@ -44,8 +44,8 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
-from app.services.ctem.cases import opening_budget
-from app.services.ctem.scoping import opening_pause
+from app.services.ctem.cases import case_open, case_publish, opening_budget
+from app.services.ctem.scoping import opening_pause, pending_events
 
 logger = logging.getLogger(__name__)
 
@@ -70,18 +70,6 @@ _DRAINS: set[asyncio.Task[Any]] = set()
 
 #: The Redis slot of the paced opening pass the autonomous tick runs once a minute (#2570).
 _PACE_KEY = "ctem:cases:open-pace"
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def paced_pass_due() -> bool:
@@ -110,18 +98,6 @@ async def paced_pass(vertical: str = "cyber", *, session_factory: Any = None) ->
         if not await waiting_count(db):
             return {"opened": 0, "joined": 0, "skipped": 0}
         return await drain_pass(db, vertical)
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def may_open_waiting(db: AsyncSession, vertical: str) -> bool:
@@ -209,9 +185,6 @@ async def drain_pass(db: AsyncSession, vertical: str) -> dict[str, int] | None:
     pass commits and then finds those signals linked, so a fix never opens two cases. None when
     the lock is busy (#2555): nothing was read or written, the caller tries again later.
     """
-    from app.services.ctem.cases import case_open, case_publish
-    from app.services.ctem.scoping import pending_events
-
     counts = {"opened": 0, "joined": 0, "skipped": 0}
     if not await try_vertical_lock(db, vertical):
         await db.rollback()

@@ -29,6 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
+from app.services.ctem.cases import case_stall, evidence_requests
 from app.services.ctem.cases.case_stall import NEXT_CHECK_ACTION_FIELDS, WAITING_FOR_FIELD
 from app.services.ctem.core.case_header_text import HEADER_FIELDS, needs_rewrite, rewrite_refusal
 
@@ -45,9 +46,9 @@ def _newest(events: list[Any], kind: str) -> Any:
 
 def _open_agent_read(events: list[Any]) -> Any:
     """The newest open ``evidence_request`` event of an agent read still open, else ``None``."""
-    from app.services.ctem.cases.evidence_requests import AGENT_READER, open_evidence_reads
-
-    reads = [r for r in open_evidence_reads(events) if r.get("reader") == AGENT_READER]
+    reads = [
+        r for r in evidence_requests.open_evidence_reads(events) if r.get("reader") == evidence_requests.AGENT_READER
+    ]
     if not reads:
         return None
     wanted = " ".join(str(reads[0].get("what") or "").lower().split())
@@ -85,12 +86,14 @@ def header_texts(case: CtemCase, events: list[Any], reminder_payload: dict[str, 
 async def armed_reminder(db: AsyncSession, case_id: uuid.UUID) -> Any:
     """The soonest armed loop reminder timer row of the case, else ``None``."""
     from app.models.platform_timer import TIMER_ARMED, PlatformTimer
-    from app.services.ctem.cases.case_stall import reminder_keys
 
     rows = (
         await db.execute(
             select(PlatformTimer)
-            .where(PlatformTimer.state == TIMER_ARMED, PlatformTimer.correlation_key.in_(reminder_keys(str(case_id))))
+            .where(
+                PlatformTimer.state == TIMER_ARMED,
+                PlatformTimer.correlation_key.in_(case_stall.reminder_keys(str(case_id))),
+            )
             .order_by(PlatformTimer.due_at.asc())
         )
     ).scalars()

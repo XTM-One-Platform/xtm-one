@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.cases import case_cves
+from app.services.ctem.cases import case_cves, case_scoping_origin
 from app.services.ctem.core import clock
 from app.services.ctem.risks import case_keys
 from app.services.ctem.scoping import case_fix, case_relevance, fix_resolution, same_upgrade
@@ -190,7 +190,9 @@ def is_single_cve_case(case: Any) -> str | None:
         return None
     keys = [k for k in case.keys or [] if isinstance(k, str) and not k.startswith(case_keys.DEVICE_KEY_PREFIX)]
     cves = {c for k in keys if (c := case_keys.cve_of_key(k))}
-    if len(cves) != 1 or any(case_keys.cve_of_key(k) is None and not k.startswith(fix_resolution.FIX_KEY_PREFIX) for k in keys):
+    if len(cves) != 1 or any(
+        case_keys.cve_of_key(k) is None and not k.startswith(fix_resolution.FIX_KEY_PREFIX) for k in keys
+    ):
         return None
     return next(iter(cves))
 
@@ -303,11 +305,10 @@ async def below_bar_cves(db: AsyncSession, organization_id: uuid.UUID, vertical:
         .scalars()
         .all()
     )
-    from app.services.ctem.cases.case_scoping_origin import merged_from
 
     newest: dict[Any, dict[str, Any]] = {}
     # #6450: a case's own records come after those of the cases folded into it, so its own newest holds.
-    for row in sorted(records, key=lambda r: merged_from(r) is None):
+    for row in sorted(records, key=lambda r: case_scoping_origin.merged_from(r) is None):
         if getattr(row, "kind", None) != case_relevance.RELEVANCE_KIND:
             continue
         record = case_relevance.relevance_of(getattr(row, "evidence", None))
@@ -341,7 +342,6 @@ async def device_related_reads(
     if not cases:
         return {}, {}, frozenset()
     from types import SimpleNamespace
-
 
     ids = {c.id for c in cases}
     device_of: dict[str, set[uuid.UUID]] = {}

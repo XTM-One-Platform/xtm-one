@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.cases import decision_notes
 from app.services.ctem.scoping import stale_decisions
 
 #: The key prefix of a grouped decision item.
@@ -352,7 +353,6 @@ async def release_stale_members(db: AsyncSession, items: Sequence[Any], *, now: 
 async def _release_from_groups(db: AsyncSession, by_group: dict[uuid.UUID, list[Any]], *, now: datetime) -> int:
     """The writes of :func:`release_stale_members`, inside its savepoint."""
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases.decision_notes import FILED_FOR_KEY, RETARGETED_TO_KEY
 
     released = 0
     for group_id in sorted(by_group, key=str):
@@ -376,8 +376,10 @@ async def _release_from_groups(db: AsyncSession, by_group: dict[uuid.UUID, list[
         kept = [m for m in members if str(m.get("item_id")) not in gone]
         for item in leaving:
             payload = dict(getattr(item, "payload", None) or {})
-            filed = str(payload.get(FILED_FOR_KEY) or "an earlier version")
-            back_to_own_card(item, group, now, why=stale_reason(filed, str(payload.get(RETARGETED_TO_KEY))))
+            filed = str(payload.get(decision_notes.FILED_FOR_KEY) or "an earlier version")
+            back_to_own_card(
+                item, group, now, why=stale_reason(filed, str(payload.get(decision_notes.RETARGETED_TO_KEY)))
+            )
             released += 1
         if not kept:
             group.status = "cancelled"

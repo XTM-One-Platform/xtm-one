@@ -13,10 +13,10 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CLOSED_STATES, INCONCLUSIVE_RESULT, OPEN_STATES, VALIDATION_RESULTS, CtemCase
-from app.services.ctem.assets import signal_facts
-from app.services.ctem.cases import case_status, case_topics, exposure_paths, text_cut
+from app.services.ctem.assets import case_assets, signal_facts
+from app.services.ctem.cases import case_status, case_topics, close_cancel, drift_titles, exposure_paths, text_cut
 from app.services.ctem.cases import cases as rules
-from app.services.ctem.core import clock
+from app.services.ctem.core import clock, validation_contract
 from app.services.ctem.core.check_results import (
     ACTIVE_SOURCE,
     PASSING_RESULTS,
@@ -26,8 +26,8 @@ from app.services.ctem.core.check_results import (
     VERSION_REMEDIATIONS,
 )
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-from app.services.ctem.risks import case_events
-from app.services.ctem.scoping import case_history, pending_events
+from app.services.ctem.risks import accepted_risk_fixed, case_events
+from app.services.ctem.scoping import acceptance_restore, case_history, pending_events
 
 logger = logging.getLogger(__name__)
 
@@ -387,9 +387,8 @@ async def record_validation(
         raise rules.CaseRuleError(f"unknown validation result {result!r}")
     if not (provider or "").strip() or not (ref or "").strip():
         raise rules.CaseRuleError("a validation reference needs its provider and its id")
-    from app.services.ctem.core.validation_contract import platform_of
 
-    platform = platform_of(provider)
+    platform = validation_contract.platform_of(provider)
     if platform is not None and not platform.native:
         evidence_type = VALIDATION_EVIDENCE if evidence_type != EXPOSURE_EVIDENCE else evidence_type
         kind = "retest" if (kind or "").strip() == RESCAN_KIND else kind
@@ -421,7 +420,9 @@ async def record_validation(
             "total": partial_scenario.get("total"),
             # #5574: the scenario's untested part holds technique ids only, never a raw inject id.
             "not_tested": [
-                t for t in _untested_ids(partial_scenario.get("not_tested")) if exposure_paths.TECHNIQUE_ID.match(t.upper())
+                t
+                for t in _untested_ids(partial_scenario.get("not_tested"))
+                if exposure_paths.TECHNIQUE_ID.match(t.upper())
             ],
             "summary": text_cut.cut_whole(str(partial_scenario.get("summary") or ""), VALIDATION_DETAIL_MAX) or None,
         }
@@ -510,7 +511,6 @@ async def record_validation(
     order = [str(name).strip()[:120] for name in (run_order or []) if str(name).strip()][:RUN_ORDER_MAX]
     if order:
         entry["run_order"] = order
-        from app.services.ctem.assets import case_assets
 
         # The hosts the validation ran on become case assets with their provenance (#2395).
         resolved = await case_assets.resolve_names(db, getattr(case, "organization_id", None), order)
@@ -569,23 +569,29 @@ async def record_validation(
             db.add(case_history.transition(case, "resolved", now, evidence=evidence, actor=actor))
             case.resolution_kind = "not_exposed" if result == "not_exposed" else "fixed"
             if accepted_fixed:
-                from app.services.ctem.risks.accepted_risk_fixed import end_entry
-
-                await end_entry(db, case, actor=actor, at=now, evidence=evidence)
+                await accepted_risk_fixed.end_entry(db, case, actor=actor, at=now, evidence=evidence)
             if events is not None:
-                events.add(case_topics.CASE_RESOLVED, pending_events.case_data(case), pending_events.event_id_of(case_topics.CASE_RESOLVED, case, at))
+                events.add(
+                    case_topics.CASE_RESOLVED,
+                    pending_events.case_data(case),
+                    pending_events.event_id_of(case_topics.CASE_RESOLVED, case, at),
+                )
         if (state_before in OPEN_STATES or accepted_fixed) and case.state in CLOSED_STATES:
             # The loop's own close waits on nobody, as a person's close (#3337).
-            from app.services.ctem.cases.close_cancel import cancel_on_close
-
-            await cancel_on_close(db, case, state=case.state, actor=actor, actor_kind=actor_kind, now=now)
+            await close_cancel.cancel_on_close(db, case, state=case.state, actor=actor, actor_kind=actor_kind, now=now)
     elif result == "failed" and case.state in ("resolved", "mitigated_watching"):
         db.add(
-            case_history.transition(case, case_status.reopen_target(case), now, reason=f"re-test failed: {evidence}", actor=actor)
+            case_history.transition(
+                case, case_status.reopen_target(case), now, reason=f"re-test failed: {evidence}", actor=actor
+            )
         )
         case.resolution_kind = None
         if events is not None:
-            events.add(case_topics.CASE_REOPENED, pending_events.case_data(case), pending_events.event_id_of(case_topics.CASE_REOPENED, case, at))
+            events.add(
+                case_topics.CASE_REOPENED,
+                pending_events.case_data(case),
+                pending_events.event_id_of(case_topics.CASE_REOPENED, case, at),
+            )
     else:
         # A pending re-test puts the case in validation; a failed one on an open case back to remediation (#1503).
         moved = case_status.after_validation(case, now, result=result, actor=actor, evidence=evidence)
@@ -593,9 +599,7 @@ async def record_validation(
             db.add(moved)
     if result == "failed":
         # #6700: a case titled "no open port seen yet" says what the check read.
-        from app.services.ctem.cases.drift_titles import retitle_drift_case
-
-        await retitle_drift_case(db, case, now=now)
+        await drift_titles.retitle_drift_case(db, case, now=now)
     if events is not None:
         events.frame(case, "validation", now)
     return case
@@ -603,13 +607,11 @@ async def record_validation(
 
 async def _accepted_risk_fixed(db: AsyncSession, case: CtemCase, *, observed: datetime | None, now: datetime) -> bool:
     """Whether a conclusive check, observed at *observed*, leaves nothing open of what *case* was accepted for (#6841)."""
-    from app.services.ctem.scoping.acceptance_restore import left_open
-
     accepted_at = clock.as_utc(case.state_since)
     if observed is not None and accepted_at is not None and observed < accepted_at:
         why: str | None = "the check is older than the acceptance"
     else:
-        why = await left_open(db, case, now=now, checked=True)
+        why = await acceptance_restore.left_open(db, case, now=now, checked=True)
     if why:
         logger.info("CTEM #6841: a passing check leaves case %s accepted: %s", case.id, why)
     return why is None

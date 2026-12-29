@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets import case_versions, product_keys, signal_facts
 from app.services.ctem.cases import case_cves
 from app.services.ctem.core.folded_text import fold
 from app.services.ctem.scoping import fix_resolution
@@ -59,10 +59,8 @@ PRODUCTS_LABEL_SEPARATOR = ", "
 
 def _label_names(fixes: Mapping[str, Any]) -> dict[str, str]:
     """Per product of a fix map, the name a label says: a system once for several releases of it (#6721, pure)."""
-    from app.services.ctem.assets.product_keys import os_family_of
-
     products = [str(p) for p in fixes if str(p).strip()]
-    families = {p: family for p in products if (family := os_family_of(p))}
+    families = {p: family for p in products if (family := product_keys.os_family_of(p))}
     said = list(families.values())
     return {p: families[p] if said.count(families.get(p, "")) > 1 else p for p in products}
 
@@ -105,8 +103,6 @@ async def backfill_product_labels(db: AsyncSession, *, batch: int = LABEL_BACKFI
     ``affected_package`` is read (capped at *batch*); the label is that package, scope kept.
     Answers how many cases were labelled. The caller commits.
     """
-    from app.services.ctem.assets.case_versions import product_label_of
-
     package = CtemSignal.evidence["affected_package"]
     # Only a JSON string with content names a package: a malformed value never holds a batch slot.
     names_package = (
@@ -146,7 +142,7 @@ async def backfill_product_labels(db: AsyncSession, *, batch: int = LABEL_BACKFI
             evidences.setdefault(case_id, []).append(evidence)
     labelled = 0
     for case in cases:
-        if label := product_label_of(evidences.get(case.id, [])):
+        if label := case_versions.product_label_of(evidences.get(case.id, [])):
             case.product_label = label
             labelled += 1
     return labelled

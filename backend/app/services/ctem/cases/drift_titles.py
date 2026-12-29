@@ -14,6 +14,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
+from app.services.ctem.cases import patch_case_title, title_author
+from app.services.ctem.core import system_actor
 from app.services.ctem.scoping import exposure_title as ctem_exposure_title
 
 if TYPE_CHECKING:
@@ -25,9 +27,6 @@ logger = logging.getLogger(__name__)
 
 async def _replaceable(db: AsyncSession, case: CtemCase, recognised: bool) -> bool:
     """Whether the title *case* carries is the platform's: built from the signal, or written by this module."""
-    from app.services.ctem.cases import title_author
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-
     if recognised:
         return not await title_author.title_set_by_someone(db, case)
     event = CtemCaseEvent
@@ -38,15 +37,15 @@ async def _replaceable(db: AsyncSession, case: CtemCase, recognised: bool) -> bo
         .limit(1)
     )
     last = (await db.execute(query)).first()
-    return last is not None and tuple(last) == (SYSTEM_ACTOR, case.title, ctem_exposure_title.RETITLED)
+    return last is not None and tuple(last) == (system_actor.SYSTEM_ACTOR, case.title, ctem_exposure_title.RETITLED)
 
 
 async def retitle_drift_case(db: AsyncSession, case: CtemCase, *, now: datetime | None = None) -> bool:
     """Bring the title of *case* to what its checks read; whether it changed. Never raises. The caller commits."""
-    from app.services.ctem.cases.patch_case_title import set_case_title
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-
-    if case.remediation_kind != ctem_exposure_title.CLOSE_EXPOSURE or getattr(case, "trigger_path", None) != ctem_exposure_title.DRIFT_PATH:
+    if (
+        case.remediation_kind != ctem_exposure_title.CLOSE_EXPOSURE
+        or getattr(case, "trigger_path", None) != ctem_exposure_title.DRIFT_PATH
+    ):
         return False
     if case.state not in OPEN_STATES:
         return False
@@ -57,8 +56,13 @@ async def retitle_drift_case(db: AsyncSession, case: CtemCase, *, now: datetime 
             wanted = ctem_exposure_title._wanted(case, signals, await ctem_exposure_title._found_ports(db, signals))
             if wanted is None or not await _replaceable(db, case, wanted[1]):
                 return False
-            return await set_case_title(
-                db, case, wanted[0], actor=SYSTEM_ACTOR, reason=ctem_exposure_title.RETITLED, now=now or datetime.now(UTC)
+            return await patch_case_title.set_case_title(
+                db,
+                case,
+                wanted[0],
+                actor=system_actor.SYSTEM_ACTOR,
+                reason=ctem_exposure_title.RETITLED,
+                now=now or datetime.now(UTC),
             )
     except Exception:
         logger.warning("CTEM case %s: its title was not brought to what was read", case.id, exc_info=True)
@@ -96,7 +100,11 @@ async def retitle_open_drift_cases(
         return 0
     signals = await ctem_exposure_title._signals_of(db, [c.id for c in cases])
     ports = await ctem_exposure_title._found_ports(db, [s for own in signals.values() for s in own])
-    wanted = {c.id: found for c in cases if (found := ctem_exposure_title._wanted(c, signals.get(c.id, []), ports)) is not None}
+    wanted = {
+        c.id: found
+        for c in cases
+        if (found := ctem_exposure_title._wanted(c, signals.get(c.id, []), ports)) is not None
+    }
     # A title not built from the signal is ours only when this module's own event wrote it: read once for all.
     unsure = {c.id: c.title for c in cases if c.id in wanted and not wanted[c.id][1]}
     ours: set[uuid.UUID] = set()

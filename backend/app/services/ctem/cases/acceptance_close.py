@@ -12,10 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
 from app.services.ctem.cases import acceptance_settle
+from app.services.ctem.core import deadline as ctem_deadline
+from app.services.ctem.core import sweep_round
 from app.services.ctem.risks import accepted_risk_fixed as ctem_accepted_risk_fixed
+from app.services.ctem.scoping import open_cases
 
 if TYPE_CHECKING:
-    from app.services.ctem.core.sweep_round import PassRun
+    pass
 
 logger = logging.getLogger(__name__)
 
@@ -26,27 +29,23 @@ async def close_fixed_acceptances(
     events: Any = None,
     now: datetime | None = None,
     deadline: float | None = None,
-    run: PassRun | None = None,
+    run: sweep_round.PassRun | None = None,
 ) -> int:
     """Resolve the accepted cases with nothing left open; how many. The caller commits and publishes *events*.
 
     With *deadline* (a ``time.monotonic()`` value) the pass stops before the next case past it. *run* (#6914) says
     after which case to start and is told where the pass stopped.
     """
-    from app.services.ctem.core.deadline import past_deadline
-    from app.services.ctem.core.sweep_round import PassRun, cases_left
-    from app.services.ctem.scoping import open_cases
-
     now = now or datetime.now(UTC)
-    run = run or PassRun()
+    run = run or sweep_round.PassRun()
     resolved = 0
     while ids := await ctem_accepted_risk_fixed._batch(db, run.after):
         for case_id in ids:
-            if past_deadline(deadline):
+            if ctem_deadline.past_deadline(deadline):
                 run.cut = True
                 logger.info(
                     "CTEM #6841: the sweep reached its deadline; %d accepted case(s) left wait for the next one",
-                    await cases_left(db, ctem_accepted_risk_fixed._nothing_open(run.after), CtemCase.id),
+                    await sweep_round.cases_left(db, ctem_accepted_risk_fixed._nothing_open(run.after), CtemCase.id),
                 )
                 return resolved
             run.after = case_id

@@ -49,7 +49,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import case_signal_devices
 from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
+from app.services.ctem.cases import signal_joins
 from app.services.ctem.risks import close_reasons
 from app.services.ctem.scoping import advisory_members
 
@@ -68,26 +70,6 @@ UPGRADE_ATTEMPT_KEY = f"ctem:case-issue-fold:{UPGRADE_REPAIR_VERSION}:attempt"
 UPGRADE_RETRY_SECONDS = 6 * 3600
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def mark_source_state(signal: CtemSignal, *, closed_at: datetime | None, state: str = "fixed") -> None:
     """Record on *signal* that its source closed it, or (``None``) reopened it (#6580).
 
@@ -100,8 +82,6 @@ def mark_source_state(signal: CtemSignal, *, closed_at: datetime | None, state: 
     if closed_at is not None and state != "fixed":
         decision[close_reasons.ENDED_AS] = state
     signal.decision = decision
-
-
 
 
 async def case_ended_unfixed(db: AsyncSession, case_id: uuid.UUID) -> str:
@@ -135,7 +115,11 @@ async def member_of(db: AsyncSession, signal: CtemSignal) -> CtemCaseIssue | Non
     row = await _row_of(db, case_id, str(signal.id))
     if row is not None:
         return row
-    ref = str((signal.decision or {}).get(advisory_members.FOLDED_INTO) or "") if isinstance(signal.decision, dict) else ""
+    ref = (
+        str((signal.decision or {}).get(advisory_members.FOLDED_INTO) or "")
+        if isinstance(signal.decision, dict)
+        else ""
+    )
     if ref.startswith(f"{close_reasons.SIGNAL_SOURCE}:"):
         row = await _row_of(db, case_id, ref.partition(":")[2])
         if row is not None:
@@ -150,10 +134,16 @@ async def member_of(db: AsyncSession, signal: CtemSignal) -> CtemCaseIssue | Non
         .order_by(CtemSignal.first_seen_at, CtemSignal.id)
         .limit(advisory_members.MEMBER_SCAN_LIMIT)
     )
-    rows = [(issue, other) for issue, other in found.all() if advisory_members.identities_match(advisory_members.member_identity(other), identity)]
+    rows = [
+        (issue, other)
+        for issue, other in found.all()
+        if advisory_members.identities_match(advisory_members.member_identity(other), identity)
+    ]
     if not rows:
         return None
-    devices = await advisory_members.devices_of(db, signal.organization_id, [signal, *(other for _issue, other in rows)])
+    devices = await advisory_members.devices_of(
+        db, signal.organization_id, [signal, *(other for _issue, other in rows)]
+    )
     own = advisory_members.member_identity(signal, devices)
     return next((issue for issue, other in rows if advisory_members.member_identity(other, devices) == own), None)
 
@@ -186,7 +176,9 @@ async def open_at_source(db: AsyncSession, member: CtemCaseIssue) -> int:
     for row in rows:
         decision = row.decision if isinstance(row.decision, dict) else {}
         same = (
-            row is own or decision.get(advisory_members.FOLDED_INTO) == ref or (identity and advisory_members.member_identity(row, devices) == identity)
+            row is own
+            or decision.get(advisory_members.FOLDED_INTO) == ref
+            or (identity and advisory_members.member_identity(row, devices) == identity)
         )
         if not same or decision.get(CLOSED_AT_SOURCE):
             continue
@@ -220,8 +212,6 @@ async def _ended_findings(db: AsyncSession, signals: list[CtemSignal]) -> int:
     return sum(pair in states and "open" not in states[pair] for pair in pairs)
 
 
-
-
 async def _counts(db: AsyncSession, organization_id: uuid.UUID) -> tuple[int, int]:
     """``(signal members, signal history rows)`` over the organization's cases."""
     members = await db.scalar(
@@ -246,8 +236,6 @@ async def repair_duplicate_members(
     ``members_before`` / ``members_after`` and ``signal_events_before`` / ``signal_events_after`` counts.
     The caller commits.
     """
-    from app.services.ctem.cases.signal_joins import signal_joined_clause
-
     members_before, events_before = await _counts(db, organization_id)
     out: dict[str, Any] = {
         "dry_run": dry_run,
@@ -326,7 +314,11 @@ async def repair_duplicate_members(
             event = (
                 await db.execute(
                     select(CtemCaseEvent)
-                    .where(CtemCaseEvent.case_id == case_id, signal_joined_clause(), CtemCaseEvent.issue == member)
+                    .where(
+                        CtemCaseEvent.case_id == case_id,
+                        signal_joins.signal_joined_clause(),
+                        CtemCaseEvent.issue == member,
+                    )
                     .order_by(CtemCaseEvent.at)
                     .limit(1)
                 )
@@ -337,7 +329,8 @@ async def repair_duplicate_members(
         pinned = list(case.pinned_issues or []) if case is not None else []
         if case is not None and set(pinned) & set(gone):
             renamed = {
-                f"{close_reasons.SIGNAL_SOURCE}:{issue.external_id}": f"{close_reasons.SIGNAL_SOURCE}:{kept.id}" for issue, kept, _ in removed
+                f"{close_reasons.SIGNAL_SOURCE}:{issue.external_id}": f"{close_reasons.SIGNAL_SOURCE}:{kept.id}"
+                for issue, kept, _ in removed
             }
             case.pinned_issues = list(dict.fromkeys(renamed.get(p, p) for p in pinned))
         await db.flush()
@@ -394,8 +387,6 @@ async def _split_case(
     db: AsyncSession, organization_id: uuid.UUID, case_id: uuid.UUID, *, dry_run: bool
 ) -> tuple[int, int]:
     """:func:`split_devices` on one case: ``(issues added, signals moved to an issue)``."""
-    from app.services.ctem.assets.case_signal_devices import device_of
-
     signals = list(
         (
             await db.execute(
@@ -409,7 +400,9 @@ async def _split_case(
         row.external_id: row
         for row in (
             await db.execute(
-                select(CtemCaseIssue).where(CtemCaseIssue.case_id == case_id, CtemCaseIssue.source == close_reasons.SIGNAL_SOURCE)
+                select(CtemCaseIssue).where(
+                    CtemCaseIssue.case_id == case_id, CtemCaseIssue.source == close_reasons.SIGNAL_SOURCE
+                )
             )
         ).scalars()
     }
@@ -427,13 +420,22 @@ async def _split_case(
     now = datetime.now(UTC)
     for signal in signals:
         identity, names = advisory_members.member_identity(signal, devices), advisory_members.member_identity(signal)
-        if str(signal.id) in rows or identity is None or names is None or device_of(signal) not in devices:
+        if (
+            str(signal.id) in rows
+            or identity is None
+            or names is None
+            or case_signal_devices.device_of(signal) not in devices
+        ):
             continue
         decision = signal.decision if isinstance(signal.decision, dict) else {}
         ref = str(decision.get(advisory_members.FOLDED_INTO) or "")
         # A signal the first boot repair folded names no member: the one of the same names is the one it took.
         into = by_id.get(ref.partition(":")[2]) if ref else of_names.get(names)
-        if into is None or device_of(into) not in devices or advisory_members.member_identity(into, devices) == identity:
+        if (
+            into is None
+            or case_signal_devices.device_of(into) not in devices
+            or advisory_members.member_identity(into, devices) == identity
+        ):
             continue
         target = of_device.get(identity)
         added, moved = added + (target is None), moved + 1
@@ -445,8 +447,15 @@ async def _split_case(
             continue
         signal.decision = {k: v for k, v in decision.items() if k != advisory_members.FOLDED_INTO}
         is_open = await _open_on_its_own(db, signal, rows[str(into.id)])
-        db.add(CtemCaseIssue(case_id=case_id, source=close_reasons.SIGNAL_SOURCE, external_id=str(signal.id), open=is_open))
-        event = {"case_id": case_id, "actor": "system", "at": now, "issue": f"{close_reasons.SIGNAL_SOURCE}:{signal.id}"}
+        db.add(
+            CtemCaseIssue(case_id=case_id, source=close_reasons.SIGNAL_SOURCE, external_id=str(signal.id), open=is_open)
+        )
+        event = {
+            "case_id": case_id,
+            "actor": "system",
+            "at": now,
+            "issue": f"{close_reasons.SIGNAL_SOURCE}:{signal.id}",
+        }
         # Never ``signal``: this one joined the case long ago (#6714), only its issue is new.
         db.add(CtemCaseEvent(**event, kind="issue_added", reason=SPLIT_REASON))
     if not dry_run and moved:

@@ -54,6 +54,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.cases import case_facts
 
 logger = logging.getLogger(__name__)
 
@@ -318,9 +319,9 @@ def gap_done_effect(payload: dict[str, Any] | None, remediation: object = "") ->
 
 def _rule_slot(entry: dict[str, Any]) -> str:
     """Which gap of a card a drafted rule belongs to: its technique, else its inject. Pure."""
-    from app.services.ctem.cases.case_facts import normalised_technique
-
-    return normalised_technique(entry.get("technique")) or f"inject-{str(entry.get('inject_id') or '').strip()}"
+    return (
+        case_facts.normalised_technique(entry.get("technique")) or f"inject-{str(entry.get('inject_id') or '').strip()}"
+    )
 
 
 def refresh_drafted_rule(payload: dict[str, Any], detail: dict[str, Any], description: object = None) -> bool:
@@ -367,8 +368,6 @@ def item_identity(
     title or description (they hold the drafted rule and remediation prose): an item without one is
     unreadable and stays apart, as the tool keeps a gap without a technique apart (``inject-<id>``).
     """
-    from app.services.ctem.cases.case_facts import normalised_technique
-
     if not correlation_key.startswith(GAP_PREFIX) or correlation_key.startswith(CONFIGURATION_PREFIX):
         return None
     data = dict(payload or {})
@@ -381,7 +380,7 @@ def item_identity(
     if not root:
         found = next((m for t in texts if (m := _ROOT_CAUSE_LINE.search(t or ""))), None)
         root = found.group(1).lower() if found else ""
-    technique = normalised_technique(technique_text) if technique_text else ""
+    technique = case_facts.normalised_technique(technique_text) if technique_text else ""
     if not asset or not technique or not root:
         return None
     # #5659: an item is one fix: its fingerprint stands for the technique, so the cards of one fix merge.
@@ -457,8 +456,6 @@ def plan_event_rekeys(events: list[Any], merged_into: dict[str, str]) -> list[tu
     ``<asset>:<technique>:<root cause>``; an answer under the same old key follows the newest
     proposal before it. An event naming a merged-away item names the item it was merged into.
     """
-    from app.services.ctem.cases.case_facts import detection_gap_key
-
     out: list[tuple[Any, str, str | None]] = []
     newest: dict[tuple[Any, str], str] = {}
     for row in sorted(events, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC)):
@@ -482,7 +479,7 @@ def plan_event_rekeys(events: list[Any], merged_into: dict[str, str]) -> list[tu
             if new_item:
                 out.append((row, key, new_item))
             continue
-        target = detection_gap_key(legacy[1], technique, to)
+        target = case_facts.detection_gap_key(legacy[1], technique, to)
         newest[(row.case_id, key)] = target
         out.append((row, target, new_item))
     return out

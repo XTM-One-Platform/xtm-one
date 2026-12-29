@@ -53,6 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.services.ctem.cases import case_status, gate_keys, intake_pause
 from app.services.ctem.cases.decision_notes import FILED_FOR_KEY, RETARGETED_TO_KEY
 from app.services.ctem.cases.decision_recheck import STALE_KEY
 
@@ -174,9 +175,7 @@ def next_state(gate: str, source: Any) -> dict[str, Any]:
     The gate's next step (``ctem_case_status.GATE_NEXT``); for a close at
     scoping, the source's own close when it closed there, else analysis.
     """
-    from app.services.ctem.cases.case_status import GATE_NEXT
-
-    target = GATE_NEXT.get(gate)
+    target = case_status.GATE_NEXT.get(gate)
     if target:
         return {"gate": gate, "state": target, "resolution_kind": None}
     if source.state == "resolved" and source.resolution_kind == "not_relevant":
@@ -262,8 +261,6 @@ async def _refuse_during_purge() -> None:
     (``ctem_signal_purge.demo_held_artifact_ids``); a clone committed while it
     runs could miss that read, so none is made then.
     """
-    from app.services.ctem.cases import intake_pause
-
     if await intake_pause.job_running():
         raise CloneBusyError(PURGE_BUSY)
 
@@ -369,7 +366,6 @@ async def _reset(
     actor, reason and evidence, re-pointed at the copy (#3528).
     """
     from app.models.work_item import WorkItem
-    from app.services.ctem.cases.gate_keys import GATE_ITEM_PREFIXES
 
     clone.state = "waiting_decision"
     clone.state_since = at
@@ -393,7 +389,7 @@ async def _reset(
             evidence=repoint(asked.evidence, str(source.id), str(clone.id)) if asked is not None else None,
         )
     )
-    prefixes = GATE_ITEM_PREFIXES.get(gate) or ()
+    prefixes = gate_keys.GATE_ITEM_PREFIXES.get(gate) or ()
     card = (
         (
             await db.execute(
@@ -501,9 +497,7 @@ def go_live(case: CtemCase) -> None:
 
 async def demo_case_of_key(db: AsyncSession, correlation_key: object) -> CtemCase | None:
     """The demo case a CTEM gate item's key names, else ``None`` (a live case, another key)."""
-    from app.services.ctem.cases.gate_keys import is_gate_key
-
-    if not is_gate_key(correlation_key):
+    if not gate_keys.is_gate_key(correlation_key):
         return None
     ids = case_ids_in(correlation_key)
     found = await demo_ids(db, ids)
@@ -618,7 +612,6 @@ def record_demo_answer(
     if not isinstance(replay, dict) or case.state not in ("waiting_decision",):
         return
     from app.models.ctem_case import CASE_STATES
-    from app.services.ctem.cases import case_status
 
     target = str(replay.get("state") or "")
     kind = replay.get("resolution_kind")

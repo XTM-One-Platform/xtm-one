@@ -52,6 +52,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.assets import stated_versions
+from app.services.ctem.core import system_actor
+from app.services.ctem.scoping import control_findings
+from app.services.ctem.signals import signals
 
 logger = logging.getLogger(__name__)
 
@@ -140,8 +144,6 @@ class SideFinding:
 
 def parse(raw: Any) -> list[SideFinding]:
     """The side findings of a write, each checked against the signal rules; :class:`SideFindingError` otherwise."""
-    from app.services.ctem.signals import signals
-
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -295,8 +297,6 @@ def signal_source(finding: SideFinding) -> str:
     reading's evidence says it read (``source_read``), else ``xtm_one``: the case's own reasoning. A case
     label (``ctem-case``, ``ctem-control-reading``), an agent's name or a run id is never a source.
     """
-    from app.services.ctem.signals import signals
-
     return (
         signals.signal_source_key(finding.source)
         or signals.signal_source_key(str(finding.evidence.get("source_read") or ""))
@@ -310,9 +310,6 @@ def signal_input(finding: SideFinding, *, case_id: uuid.UUID | None) -> Any:
     #6238: the signal is stored under :func:`signal_source`; the dedupe key keeps the side finding's own
     ``source`` as before, so a finding recorded again after the change is the same signal, never a second.
     """
-    from app.services.ctem.scoping import control_findings
-    from app.services.ctem.signals import signals
-
     evidence = dict(finding.evidence)
     if case_id is not None:
         evidence.setdefault("found_on_case", str(case_id))
@@ -369,8 +366,6 @@ def _identity(finding: SideFinding) -> tuple[str, str, str]:
     return (finding.trigger_path, finding.source.lower(), finding.subject.lower())
 
 
-
-
 #: #6622: what a write answers when the scope gate has not decided the signal.
 NOT_DECIDED_NOTE = "the scope gate has not decided this signal yet; a scheduled pass decides it"
 #: #6622: what a write answers when a re-sighting was not decided again: the verdict shown is the earlier one.
@@ -388,8 +383,6 @@ def gate_answer(row: Any, earlier: Any = None) -> dict[str, Any]:
     Read once the gate ran. *earlier* is the decision a re-seen signal carried before: the same ``decided_at``
     after means the gate did not decide it again. A signal the gate has not decided is ``new``, never held.
     """
-    from app.services.ctem.assets.stated_versions import has_version_fact
-
     state = getattr(row, "state", None)
     if not state:
         return {}
@@ -402,7 +395,9 @@ def gate_answer(row: Any, earlier: Any = None) -> dict[str, Any]:
     out.update({key: decision[key] for key in ("reason_code", "reason") if decision.get(key)})
     if isinstance(earlier, dict) and earlier.get("decided_at") == decision.get("decided_at"):
         out["gate_note"] = EARLIER_VERDICT_NOTE
-    if decision.get("reason_code") == "version_not_verified" and not has_version_fact(getattr(row, "evidence", None)):
+    if decision.get("reason_code") == "version_not_verified" and not stated_versions.has_version_fact(
+        getattr(row, "evidence", None)
+    ):
         out["next"] = ADD_VERSION_NOTE
     return out
 
@@ -492,11 +487,10 @@ def _event(
     refused: bool = False,
 ) -> Any:
     from app.models.ctem_case import CtemCaseEvent
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     return CtemCaseEvent(
         case_id=case_id,
-        actor=(actor or SYSTEM_ACTOR)[:64],
+        actor=(actor or system_actor.SYSTEM_ACTOR)[:64],
         kind=EVENT_KIND,
         at=now,
         issue=ref[:220] if ref else None,
@@ -537,8 +531,6 @@ def _held(history: list[Any]) -> list[tuple[SideFinding, Any]]:
             first = out.get(_identity(finding))
             out[_identity(finding)] = (first[0] if first else finding, event)
     return list(out.values())
-
-
 
 
 def held_close_message(failed: list[str]) -> str:
@@ -582,8 +574,6 @@ def marked_findings(note: str) -> list[SideFinding]:
     return list(found.values())
 
 
-
-
 async def _marker(write: bool) -> bool | None:
     try:
         from app.core.redis import redis_client
@@ -596,5 +586,3 @@ async def _marker(write: bool) -> bool | None:
     except Exception as exc:
         logger.warning("CTEM side-finding backfill: marker not read or written (%s)", format_exception_message(exc))
         return None
-
-

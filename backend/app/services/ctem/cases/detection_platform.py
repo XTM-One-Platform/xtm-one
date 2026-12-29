@@ -10,6 +10,8 @@ from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any, cast
 
+from app.services.ctem.signals import signal_sources
+
 _WORD_BREAK = re.compile(r"[^a-z0-9]+")
 
 
@@ -56,15 +58,13 @@ def detection_platform(integration: str) -> str:
     ``sentinel``), then the vendor forms a signal source is read by ("ms-defender", "mde"), then a single
     word of the catalog. Two platforms named at the same length are ambiguous: unknown, never a guess.
     """
-    from app.services.ctem.signals.signal_sources import signal_provider_key
-
     words = _words(integration)
     names = _catalog_names()
     for size in range(min(len(words), max(map(len, names))), 1, -1):
         found = _named(words, size, names)
         if found:
             return found.pop() if len(found) == 1 else ""
-    source = signal_provider_key(integration)
+    source = signal_sources.signal_provider_key(integration)
     if source:
         return source
     single = _named(words, 1, names)

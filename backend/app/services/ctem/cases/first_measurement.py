@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.cases import decision_titles
 from app.services.ctem.scoping import control_signals
 
 _FIRST_MEASUREMENT_TITLE = re.compile(
@@ -56,9 +57,8 @@ async def retitle_first_measurement(db: AsyncSession, case: CtemCase, group: str
     if title != case.title:
         old = case.title or ""
         case.title = title
-        from app.services.ctem.cases.decision_titles import refresh_open_decisions
 
-        await refresh_open_decisions(db, case.id, old, title)
+        await decision_titles.refresh_open_decisions(db, case.id, old, title)
 
 
 def first_measured_asset_ids(signal: CtemSignal) -> list[str]:

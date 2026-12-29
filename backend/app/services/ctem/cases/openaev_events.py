@@ -37,7 +37,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.integrations.providers.openaev import paths
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services.ctem.cases.validation_state import caseless_data, finish_data, read_window
-from app.services.ctem.scoping import openaev_injects
+from app.services.ctem.core import loop_stream, system_actor
+from app.services.ctem.scoping import exposure_read, exposure_rescan, openaev_injects, pending_events
+from app.services.ctem.signals import signal_listeners
 
 logger = logging.getLogger(__name__)
 
@@ -126,8 +128,6 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
     from app.core.config import settings
     from app.integrations.providers.openaev._common import parse_finding
     from app.integrations.providers.openaev.deliveries import finding_label, finding_meta
-    from app.services.ctem.scoping.exposure_read import PORT_FINDING_TYPES
-    from app.services.ctem.signals.signal_listeners import FINDING_PROTOCOL
 
     meta = payload.get("_openaev_event") if isinstance(payload, dict) else None
     if not verified or settings.is_copilot_like or event != "finding_created" or not isinstance(meta, dict):
@@ -142,13 +142,13 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
         body = None
     finding = parse_finding(body) if isinstance(body, dict) else None
     protocol = ""
-    if finding is not None and finding.type in PORT_FINDING_TYPES:
+    if finding is not None and finding.type in exposure_read.PORT_FINDING_TYPES:
         finding, protocol = await with_port_scan(integration_id, finding)
     elif finding is not None:
         finding = await with_inject_source(integration_id, finding)
     facts = finding_meta(finding) if finding is not None else {}
     if facts and protocol:
-        facts[FINDING_PROTOCOL] = protocol
+        facts[signal_listeners.FINDING_PROTOCOL] = protocol
     if finding is None or not facts:
         meta["message"] = unread_finding_label(meta.get("message"), finding_id)
         return False
@@ -188,7 +188,6 @@ async def with_port_scan(integration_id: str, finding: Any) -> tuple[Any, str]:
     """
 
     from app.integrations.providers.openaev._common import finding_with_source, inject_source
-    from app.services.ctem.scoping.exposure_rescan import is_exposure_scan, scan_protocols
 
     inject_id = getattr(finding, "inject_id", None)
     if not inject_id:
@@ -200,9 +199,9 @@ async def with_port_scan(integration_id: str, finding: Any) -> tuple[Any, str]:
         return finding, ""
     if not getattr(finding, "source", None):
         finding = finding_with_source(finding, inject_source(body))
-    if not isinstance(body, dict) or not is_exposure_scan(body):
+    if not isinstance(body, dict) or not exposure_rescan.is_exposure_scan(body):
         return finding, ""
-    protocols = scan_protocols(body)
+    protocols = exposure_rescan.scan_protocols(body)
     return finding, next(iter(protocols)) if len(protocols) == 1 else ""
 
 
@@ -435,7 +434,6 @@ async def _read_assertion_flag(integration_id: str, scenario_id: str) -> bool | 
     return value if isinstance(value, bool) else None
 
 
-
 #: #4292: the identity OpenAEV last accepted for an integration's receiver reads, by integration id
 #: (process-local): tried first, so a read pays the refused identities once per process.
 _ACCEPTED_READER: dict[str, str | None] = {}
@@ -659,8 +657,6 @@ async def claim_occurrence(
     return (False, key) if claimed else (True, None)
 
 
-
-
 async def release_occurrence(claim: str | None) -> None:
     """Give back an occurrence *claim* whose delivery started no run. Never raises."""
     if not claim:
@@ -708,8 +704,6 @@ def event_id(case: CtemCase, event: str, facts: Mapping[str, str]) -> str:
 ATOMIC_TEST_PATH = paths.ATOMIC_TEST
 #: #4879: how long a case moved by one run of an atomic test is remembered (a later move of that run is a no-op).
 MOVED_TTL_SECONDS = REPEAT_TTL_SECONDS
-
-
 
 
 async def read_atomic_test(integration_id: str, inject_id: str) -> Any:
@@ -812,9 +806,6 @@ async def route(
     the delivering OpenAEV integration, read for the scenario of a finished simulation so the
     cases planned on that scenario (``scenario:<id>``) move on each of its runs.
     """
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.scoping.pending_events import case_data
-
     if event not in CASE_EVENT_KEYS:
         return []
     facts = delivered(payload)
@@ -841,7 +832,7 @@ async def route(
         db.add(
             CtemCaseEvent(
                 case_id=case.id,
-                actor=SYSTEM_ACTOR,
+                actor=system_actor.SYSTEM_ACTOR,
                 kind=HISTORY_KIND,
                 at=now,
                 to_value=event[:300],
@@ -856,7 +847,7 @@ async def route(
             "scenario_id": scenario_id,
             "platform_url": facts.get("platform_url"),
         }
-        data = {**case_data(case), "openaev": {k: v for k, v in openaev.items() if v}, **closed}
+        data = {**pending_events.case_data(case), "openaev": {k: v for k, v in openaev.items() if v}, **closed}
         out.append((CASE_VALIDATION_FINISHED, data, event_id(case, event, facts)))
     if window and not out:
         # A caseless launch (#3620) declared its window: its close is raised too.
@@ -873,8 +864,6 @@ def case_frames(
 
     A case in ``admins_only`` (a live demo copy, #3528) gets the administrators-only marker.
     """
-    from app.services.ctem.core.loop_stream import ADMINS_ONLY, case_frame
-
     frames: list[dict[str, str]] = []
     seen: set[str] = set()
     for _name, data, _eid in pending:
@@ -882,12 +871,8 @@ def case_frames(
         if not case_id or case_id in seen:
             continue
         seen.add(case_id)
-        frame = case_frame(case_id, str(data.get("state") or ""), HISTORY_KIND, at.isoformat())
+        frame = loop_stream.case_frame(case_id, str(data.get("state") or ""), HISTORY_KIND, at.isoformat())
         if admins_only and case_id in admins_only:
-            frame[ADMINS_ONLY] = "1"
+            frame[loop_stream.ADMINS_ONLY] = "1"
         frames.append(frame)
     return frames
-
-
-
-

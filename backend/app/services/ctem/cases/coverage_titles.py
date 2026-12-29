@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services.ctem.cases import coverage_case, title_author
+from app.services.ctem.assets import case_devices
+from app.services.ctem.cases import coverage_case, patch_case_title, title_author
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.scoping import coverage_causes
 
@@ -72,12 +73,12 @@ async def retitle_coverage_cause(
     keyed = coverage_case.cause_of_key(case.keys or [])
     if keyed is None:
         return
-    if not is_coverage_title(case.title, keyed) and (not rolled_up or await title_author.title_set_by_someone(db, case)):
+    if not is_coverage_title(case.title, keyed) and (
+        not rolled_up or await title_author.title_set_by_someone(db, case)
+    ):
         return
     if devices is None:
-        from app.services.ctem.assets.case_devices import case_devices
-
-        devices = await case_devices(db, case)
+        devices = await case_devices.case_devices(db, case)
     if not devices.countable and not rolled_up:
         return
     count = devices.open_count()
@@ -86,6 +87,5 @@ async def retitle_coverage_cause(
     causes = {coverage_causes.coverage_cause(signal) for _issue, signal in devices.open_signals()}
     shared = next(iter(causes)) if len(causes) == 1 else None
     title = coverage_causes.coverage_cause_title(*shared, count) if shared is not None else mixed_coverage_title(count)
-    from app.services.ctem.cases.patch_case_title import set_case_title
 
-    await set_case_title(db, case, title, actor=SYSTEM_ACTOR, reason=COVERAGE_RETITLED, now=now)
+    await patch_case_title.set_case_title(db, case, title, actor=SYSTEM_ACTOR, reason=COVERAGE_RETITLED, now=now)

@@ -10,7 +10,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.integrations.providers.openaev import paths
+from app.services.ctem.cases import case_routing, exposure_settle, source_events
 from app.services.ctem.cases import openaev_events as ctem_openaev_events
+from app.services.ctem.core import loop_stream
 from app.services.ctem.scoping import openaev_injects
 
 logger = logging.getLogger(__name__)
@@ -23,7 +25,6 @@ async def note_finding_state(event: str, finding_id: str, integration_id: str) -
     """
 
     from app.integrations.providers.openaev._common import parse_finding
-    from app.services.ctem.cases.source_events import end_at_source, reopen_at_source
 
     if not finding_id:
         return
@@ -34,15 +35,17 @@ async def note_finding_state(event: str, finding_id: str, integration_id: str) -
         return
     if body is openaev_injects.GONE:
         if event == "finding_deleted":
-            await end_at_source(ctem_openaev_events.PROVIDER, finding_id, state="deleted", integration_id=integration_id)
+            await source_events.end_at_source(
+                ctem_openaev_events.PROVIDER, finding_id, state="deleted", integration_id=integration_id
+            )
         return
     finding = parse_finding(body) if isinstance(body, dict) else None
     if finding is None or finding.id != finding_id:
         return
     if finding.closed:
-        await end_at_source(ctem_openaev_events.PROVIDER, finding_id, integration_id=integration_id)
+        await source_events.end_at_source(ctem_openaev_events.PROVIDER, finding_id, integration_id=integration_id)
     elif finding.status == "OPEN":
-        await reopen_at_source(ctem_openaev_events.PROVIDER, finding_id, integration_id=integration_id)
+        await source_events.reopen_at_source(ctem_openaev_events.PROVIDER, finding_id, integration_id=integration_id)
 
 
 async def note_event(
@@ -58,8 +61,6 @@ async def note_event(
     if not verified or settings.is_copilot_like or event not in ctem_openaev_events.CASE_EVENT_KEYS:
         return 0
     from app.core.database import async_session
-    from app.services.ctem.cases import exposure_settle
-    from app.services.ctem.core.loop_stream import publish_case_updates
     from app.services.platform_events import publish
 
     if integration_id and event in ("finding_updated", "finding_deleted"):
@@ -70,16 +71,17 @@ async def note_event(
         now = datetime.now(UTC)
         demo_ids: set[str] = set()
         async with async_session() as db:
-            pending = await ctem_openaev_events.route(db, event, payload, now=now, demo_ids=demo_ids, integration_id=integration_id)
+            pending = await ctem_openaev_events.route(
+                db, event, payload, now=now, demo_ids=demo_ids, integration_id=integration_id
+            )
             if not pending:
                 return 0
             await db.commit()
         # The case page, the board and Act now re-read at once (live, no poll).
-        await publish_case_updates(ctem_openaev_events.case_frames(pending, now, demo_ids))
-        from app.services.ctem.cases.case_routing import stamp_owners
+        await loop_stream.publish_case_updates(ctem_openaev_events.case_frames(pending, now, demo_ids))
 
         # Exactly one fleet hears each case event: its owner (#1390).
-        await stamp_owners(data for _name, data, _eid in pending)
+        await case_routing.stamp_owners(data for _name, data, _eid in pending)
         raised = 0
         for name, data, eid in pending:
             if await publish(name, data, event_id=eid):

@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
-from app.services.ctem.cases import case_fold, control_cases, text_cut
+from app.services.ctem.cases import case_fold, control_cases, decision_titles, patch_case_title, text_cut
 from app.services.ctem.cases import device_patch_folds as ctem_device_patch_folds
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.risks import case_events, case_keys
@@ -90,7 +90,9 @@ async def merge_open_duplicates(
             # #6408: read before the fold removes them: a merged case waiting for a decision has its card
             # cancelled by the merge, so the survivor's loop is asked to decide again for the moved members.
             waiting = [c for c in others if getattr(c, "state", None) == "waiting_decision"]
-            if not await case_fold.fold_cases(db, organization_id, vertical, survivor, others, DUPLICATE_MERGE_REASON, now):
+            if not await case_fold.fold_cases(
+                db, organization_id, vertical, survivor, others, DUPLICATE_MERGE_REASON, now
+            ):
                 continue
             gone.update(c.id for c in others)
             merged += len(others)
@@ -131,12 +133,11 @@ async def merge_open_duplicates(
                 key = pending_events.bounded_key(f"patch:vulnerability/{cve.lower()}")
                 rest = drop_below_bar_keys([k for k in survivor.keys or [] if k != key], below_bar)
                 survivor.keys = [key, *rest]
-                survivor.title = f"Patch {cve}"[:case_events.COLUMN_MAX]
+                survivor.title = f"Patch {cve}"[: case_events.COLUMN_MAX]
                 case_fold.note_rekeyed_cves(db, survivor, [cve], kev, now)
                 # #5640: the rekeyed survivor names its devices too, once its title is a rule's again.
-                from app.services.ctem.cases.patch_case_title import retitle_patch_case
 
-                await retitle_patch_case(db, survivor, now=now)
+                await patch_case_title.retitle_patch_case(db, survivor, now=now)
             await case_fold.supersede_after_fold(db, survivor, len(others), events, now, fold_counts)
             merged += len(others)
             logger.info("CTEM case %s took %s per-device patch case(s) of its CVE", survivor.id, len(others))
@@ -148,7 +149,11 @@ async def merge_open_duplicates(
         single = [c for c in left if ctem_device_patch_folds.is_single_cve_case(c) is not None]
         fix_cases = [c for c in left if any(str(k).startswith(fix_resolution.FIX_KEY_PREFIX) for k in c.keys or [])]
         # A fold needs two cases of one fix: one single-CVE case alone with no fix case reads nothing.
-        case_fixes = await ctem_device_patch_folds.cve_case_fix_reads(db, single) if len(single) + len(fix_cases) > 1 and single else {}
+        case_fixes = (
+            await ctem_device_patch_folds.cve_case_fix_reads(db, single)
+            if len(single) + len(fix_cases) > 1 and single
+            else {}
+        )
         for survivor, others, fix in ctem_device_patch_folds.cve_fix_folds(left, case_fixes, below_bar):
             if past_deadline(deadline):
                 text_cut.mark_cut(run)
@@ -163,9 +168,8 @@ async def merge_open_duplicates(
                 survivor.keys = [fix.key, *(k for k in survivor.keys or [] if k != fix.key)]
                 old = survivor.title or ""
                 survivor.title = fix.title
-                from app.services.ctem.cases.decision_titles import refresh_open_decisions
 
-                await refresh_open_decisions(db, survivor.id, old, fix.title)
+                await decision_titles.refresh_open_decisions(db, survivor.id, old, fix.title)
             await case_fold.supersede_after_fold(db, survivor, len(others), events, now, fold_counts)
             merged += len(others)
             logger.info("CTEM case %s took %s single-CVE case(s) of its fix (#5606)", survivor.id, len(others))
@@ -174,12 +178,16 @@ async def merge_open_duplicates(
                 events.frame(survivor, "merge", now)
         # #5558: an open per-device patch case of several CVEs closed by one named fix joins that fix's case.
         left = [c for c in cases if c.id not in gone]
-        for survivor, others, fix in ctem_device_patch_folds.device_fix_folds(left, device_cves, device_fixes, below_bar):
+        for survivor, others, fix in ctem_device_patch_folds.device_fix_folds(
+            left, device_cves, device_fixes, below_bar
+        ):
             if past_deadline(deadline):
                 text_cut.mark_cut(run)
                 return merged
             rekey = ctem_device_patch_folds.fold_candidate(survivor, below_bar)
-            if not await case_fold.fold_keeping_urgency(db, organization_id, vertical, survivor, others, FIX_MERGE_REASON, now):
+            if not await case_fold.fold_keeping_urgency(
+                db, organization_id, vertical, survivor, others, FIX_MERGE_REASON, now
+            ):
                 continue
             if rekey:
                 # No open case of the fix: the oldest per-device case becomes it, its device keys kept as aliases.

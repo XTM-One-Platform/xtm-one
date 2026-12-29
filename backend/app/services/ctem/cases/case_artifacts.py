@@ -33,6 +33,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.integrations.providers.opencti import package_reads
+from app.services.ctem.cases import case_delete, case_facts, decision_notes
 
 logger = logging.getLogger(__name__)
 
@@ -67,10 +68,6 @@ def artifacts_of(case_id: str, events: Iterable[Any], created_at: Any = None) ->
     ``case_created_at`` (*created_at*, else the oldest event) tells an object the case
     created from one it adopted.
     """
-    from app.services.ctem.cases.case_delete import _package_draft
-    from app.services.ctem.cases.case_facts import threat_package_of
-    from app.services.ctem.cases.decision_notes import SCENARIO_KIND
-
     rows = [row for row in events if getattr(row, "at", None) is not None]
     touched = max((row.at for row in rows), default=None)
     born = _at(created_at) or min((row.at for row in rows), default=None)
@@ -80,9 +77,9 @@ def artifacts_of(case_id: str, events: Iterable[Any], created_at: Any = None) ->
         "touched_at": touched.isoformat() if touched else None,
     }
     found: list[dict[str, Any]] = []
-    package = threat_package_of(rows)
+    package = case_facts.threat_package_of(rows)
     if package:
-        draft = _package_draft(package.get("url"))
+        draft = case_delete._package_draft(package.get("url"))
         if draft:
             found.append({**base, "module": "opencti", "type": "draft", "id": draft})
         found.append({**base, "module": "opencti", "type": "grouping", "id": package["grouping_id"], "draft": draft})
@@ -92,7 +89,7 @@ def artifacts_of(case_id: str, events: Iterable[Any], created_at: Any = None) ->
             )
     seen: set[str] = set()
     for row in sorted(rows, key=lambda r: r.at):
-        if row.kind == SCENARIO_KIND and row.to_value and row.to_value not in seen:
+        if row.kind == decision_notes.SCENARIO_KIND and row.to_value and row.to_value not in seen:
             seen.add(row.to_value)
             found.append({**base, "module": "openaev", "type": "scenario", "id": row.to_value})
     return found

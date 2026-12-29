@@ -12,14 +12,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import signal_facts
 from app.services.ctem.cases import (
+    acceptance_settle,
     case_topics,
+    close_cancel,
     close_hold,
     coverage_cases,
     coverage_titles,
     first_measurement,
     validation_record,
 )
+from app.services.ctem.cases import case_issue_fold as issue_fold
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.check_results import RESCAN_KIND
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
@@ -71,12 +75,9 @@ async def close_signal_members(
         .scalars()
         .all()
     )
-    from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
-    from app.services.ctem.cases import case_issue_fold as issue_fold
-
     closed = 0
     # Each signal is marked first: two of one source object may stand behind one member (#6580).
-    fresh = {s.id for s in signals if not (s.decision or {}).get(CLOSED_AT_SOURCE)}
+    fresh = {s.id for s in signals if not (s.decision or {}).get(signal_facts.CLOSED_AT_SOURCE)}
     for signal in signals:
         issue_fold.mark_source_state(signal, closed_at=now, state=state)
     await db.flush()
@@ -124,10 +125,10 @@ async def close_signal_members(
             continue  # #6858: nothing proves the accepted risk is gone
         if case is not None and case.state == "accepted_risk":
             # #6841: what a person accepted as a risk is fixed: the case resolves, the accepted risk ends with it.
-            from app.services.ctem.cases.acceptance_settle import close_if_fixed
-
             written = note or "closed at source"
-            await close_if_fixed(db, case, now=now, note=written, provider=provider, ref=external_id, events=events)
+            await acceptance_settle.close_if_fixed(
+                db, case, now=now, note=written, provider=provider, ref=external_id, events=events
+            )
             continue
         if case is None or case.state not in OPEN_STATES:
             continue
@@ -143,13 +144,16 @@ async def close_signal_members(
             written = (note or "closed at source")[:300]
             if unfixed := await issue_fold.case_ended_unfixed(db, case.id):
                 if hold:
-                    db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, reason=f"{hold}: {written}"[:300]))
+                    db.add(
+                        case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, reason=f"{hold}: {written}"[:300])
+                    )
                     continue
-                from app.services.ctem.cases.acceptance_settle import resolve
 
                 if state == "fixed":
                     written = f"closed at source, another finding of the case {unfixed} there"
-                await resolve(db, case, now=now, evidence=written, kind=rules.CLOSED_AT_SOURCE_KIND, events=events)
+                await acceptance_settle.resolve(
+                    db, case, now=now, evidence=written, kind=rules.CLOSED_AT_SOURCE_KIND, events=events
+                )
                 continue
             passed_before = any(
                 (v.get("provider"), v.get("ref"), v.get("result")) == (provider, external_id, "passed")
@@ -172,9 +176,7 @@ async def close_signal_members(
                 db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, reason=f"{hold}: {written}"[:300]))
             elif passed_before and case.state in OPEN_STATES:
                 # #6858: closed, reopened and closed again: the same reference is a repeat and moves nothing (#1692).
-                from app.services.ctem.cases.acceptance_settle import resolve
-
-                await resolve(db, case, now=now, evidence=written, events=events)
+                await acceptance_settle.resolve(db, case, now=now, evidence=written, events=events)
     return closed
 
 
@@ -357,9 +359,7 @@ async def close_covered(
         await db.flush()
         case = await ctem_open_cases.locked_case(db, case_id)
         if case is not None and case.state == "accepted_risk":
-            from app.services.ctem.cases.acceptance_settle import close_if_fixed
-
-            await close_if_fixed(db, case, now=now, note=reason, events=events)  # #6841
+            await acceptance_settle.close_if_fixed(db, case, now=now, note=reason, events=events)  # #6841
             continue
         if case is None or case.state not in OPEN_STATES:
             continue
@@ -371,11 +371,16 @@ async def close_covered(
         if still_open is None:
             db.add(case_history.transition(case, "resolved", now, reason=reason[:300]))
             case.resolution_kind = "fixed"
-            from app.services.ctem.cases.close_cancel import cancel_on_close
 
-            await cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=now)
+            await close_cancel.cancel_on_close(
+                db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=now
+            )
             if events is not None:
-                events.add(case_topics.CASE_RESOLVED, pending_events.case_data(case), pending_events.event_id_of(case_topics.CASE_RESOLVED, case, "covered"))
+                events.add(
+                    case_topics.CASE_RESOLVED,
+                    pending_events.case_data(case),
+                    pending_events.event_id_of(case_topics.CASE_RESOLVED, case, "covered"),
+                )
                 events.verticals.add(case.vertical)
                 events.frame(case, "state", now)
         else:

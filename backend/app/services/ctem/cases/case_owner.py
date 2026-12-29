@@ -72,8 +72,18 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.assets import signal_assets
+from app.services.ctem.assets import (
+    case_assets,
+    case_signal_devices,
+    case_versions,
+    identifier_index,
+    object_references,
+    signal_assets,
+    signal_names,
+)
 from app.services.ctem.assets.signal_assets import MAX_ASSETS, AffectedHosts
+from app.services.ctem.cases import decision_route, patch_case_title
+from app.services.ctem.core import access
 from app.services.ctem.core.folded_text import fold
 from app.services.ctem.risks import team_members
 from app.services.inventory.asset_owners import FROM_ASSET as ASSET_FROM_ASSET
@@ -484,10 +494,9 @@ async def decider_owner(db: AsyncSession) -> tuple[Any, ...]:
     from app.core.config import settings
     from app.models.group import Group, GroupMember
     from app.models.user import User
-    from app.services.ctem.core.access import decide_groups_query
 
     order = (User.created_at.asc(), User.id.asc())
-    deciding = decide_groups_query().with_only_columns(Group.id).order_by(None)
+    deciding = access.decide_groups_query().with_only_columns(Group.id).order_by(None)
     try:
         async with db.begin_nested():
             deciders = (
@@ -529,9 +538,7 @@ async def case_asset_names(db: AsyncSession, signal: Any, case: Any = None) -> l
     """
     names = signal_assets.case_signal_asset_names(signal) if signal is not None else []
     if case is not None and not names:
-        from app.services.ctem.assets.case_versions import running_asset_names
-
-        names += [fold(n) for n in await running_asset_names(db, case)]
+        names += [fold(n) for n in await case_versions.running_asset_names(db, case)]
     return list(dict.fromkeys(n for n in names if n))[:MAX_ASSETS]
 
 
@@ -614,10 +621,8 @@ async def _default_route(db: AsyncSession, default: str) -> Route:
 
 async def route_for_signal(db: AsyncSession, signal: Any, case: Any = None) -> Route:
     """The :class:`Route` of a case opened from *signal* (#2560, its team #2577, references #5148)."""
-    from app.services.ctem.assets.signal_names import signal_names
-
     org = getattr(signal, "organization_id", None)
-    named = await signal_names(db, org, [signal]) if signal is not None else None
+    named = await signal_names.signal_names(db, org, [signal]) if signal is not None else None
     extra = named.routing() if named is not None else {}
     names = named.every() if named is not None and extra else await case_asset_names(db, signal, case)
     default = await default_owner(db, org)
@@ -629,8 +634,6 @@ def _team_rows(rows: Iterable[tuple[Any, Any, Any]]) -> dict[Any, Team]:
     for group_id, name, _user_id in rows:
         found.setdefault(group_id, Team(group_id, str(name)))
     return found
-
-
 
 
 async def teams_by_id(db: AsyncSession, group_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Team]:
@@ -664,8 +667,6 @@ async def teams_of_person(db: AsyncSession, user_id: uuid.UUID) -> list[str]:
     return list(found)
 
 
-
-
 async def team_owners(db: AsyncSession, names: Sequence[str]) -> dict[str, Team]:
     """Lower-cased group name -> :class:`Team`, for the platform groups *names* name with an active member (#2577).
 
@@ -676,7 +677,8 @@ async def team_owners(db: AsyncSession, names: Sequence[str]) -> dict[str, Team]
     if not names:
         return {}
     return {
-        fold(t.name): t for t in _team_rows(await team_members.team_people(db, func.lower(Group.name).in_(list(names)))).values()
+        fold(t.name): t
+        for t in _team_rows(await team_members.team_people(db, func.lower(Group.name).in_(list(names)))).values()
     }
 
 
@@ -798,11 +800,10 @@ async def host_candidates(
     :func:`~app.services.ctem.assets.case_assets.name_candidates`, the lookup the case page folds its assets with, over
     the identifier index this worker holds (#6303). ``{}`` when the inventory cannot be read.
     """
-    from app.services.ctem.assets.case_assets import name_candidates
-    from app.services.ctem.assets.identifier_index import held_identifier_index
-
     try:
-        found = await name_candidates(db, organization_id, names, index=await held_identifier_index(organization_id))
+        found = await case_assets.name_candidates(
+            db, organization_id, names, index=await identifier_index.held_identifier_index(organization_id)
+        )
     except Exception:  # the inventory never breaks a read
         logger.info("CTEM case hosts unavailable", exc_info=True)
         return {}
@@ -965,9 +966,8 @@ async def routing_overview(db: AsyncSession, organization_id: uuid.UUID | None) 
         .distinct(event.case_id)
     )
     events = (await db.execute(newest)).all()
-    from app.services.ctem.core.access import decide_groups_query
 
-    deciding = decide_groups_query().with_only_columns(Group.id).order_by(None)
+    deciding = access.decide_groups_query().with_only_columns(Group.id).order_by(None)
     groups = (
         await db.execute(select(Group.name).where(Group.id.in_(deciding)).order_by(func.lower(Group.name)))
     ).scalars()
@@ -1115,9 +1115,7 @@ async def route_open_cases(
         mark = marks.get(org)
         if getattr(case, "remediation_kind", None) == "patch":
             # #5924: a rule-made title counted names; the re-route re-states it over distinct hosts.
-            from app.services.ctem.cases.patch_case_title import retitle_patch_case
-
-            await retitle_patch_case(db, case, now=now)
+            await patch_case_title.retitle_patch_case(db, case, now=now)
         if route.empty:  # nobody to route to: the current owner stays (none included).
             case.owner_routed = routed_mark(Route(reason=FROM_KEPT), mark.split(":", 1)[1] if mark else "unread")
             continue
@@ -1131,7 +1129,6 @@ async def route_open_cases(
         case.owner_user_id = route.owner
         case.owner_group_id = route.team_id
         # #5151: the pending decision cards follow the routed owner (damped).
-        from app.services.ctem.cases import decision_route
 
         await decision_route.move_pending_cards(db, case, now=now)
         count += 1
@@ -1144,8 +1141,6 @@ async def _asset_signals(db: AsyncSession, case_id: Any) -> Sequence[Any]:
     Every signal, as the title reads them: a capped read gave the owner ratio another device count.
     """
     from app.models.ctem_signal import CtemSignal as S
-    from app.services.ctem.assets.case_signal_devices import device_columns
-    from app.services.ctem.assets.object_references import reference_evidence
 
     query = select(
         S.id,
@@ -1154,9 +1149,9 @@ async def _asset_signals(db: AsyncSession, case_id: Any) -> Sequence[Any]:
         S.subject_kind,
         S.subject_ref,
         S.decision,
-        reference_evidence(),
+        object_references.reference_evidence(),
         # #6688: what names the device by the id its source gives it.
-        *device_columns(S),
+        *case_signal_devices.device_columns(S),
     ).where(S.case_id == case_id)
     return (await db.execute(query.order_by(S.created_at.asc(), S.id.asc()))).all()
 
@@ -1166,10 +1161,8 @@ async def _routing_names(db: AsyncSession, case: Any, signals: Sequence[Any]) ->
 
     The names are those of the case page: a device its source names by id has a name of its own (#6688).
     """
-    from app.services.ctem.assets.signal_names import signal_names
-
     # #5145: the assets the case page shows, the gate decision's matched hosts included.
-    named = await signal_names(db, getattr(case, "organization_id", None), signals)
+    named = await signal_names.signal_names(db, getattr(case, "organization_id", None), signals)
     names = named.every()
     if not names:  # #5114: the signals' own assets first, the product's installs only without them
         names += await case_asset_names(db, None, case)

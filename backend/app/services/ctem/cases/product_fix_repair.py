@@ -15,13 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets import case_versions, signal_facts
+from app.services.ctem.assets import cve_software as ctem_cve_software
 from app.services.ctem.assets.signal_facts import MAX_FIX_LINES
 from app.services.ctem.cases import case_fixes as ctem_case_fixes
-from app.services.ctem.cases import product_labels, sweep_pace
+from app.services.ctem.cases import product_labels, set_apart, sweep_pace
 from app.services.ctem.core.folded_text import fold
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import scope_gate_store
 
 logger = logging.getLogger(__name__)
 
@@ -30,9 +32,8 @@ async def builds_past_bound(db: AsyncSession, organization_id: Any, offered: int
     """#6721: the system builds the organization's devices run, read only when *offered* fixes may pass the bound."""
     if offered <= min(signal_facts.MAX_FIXED_PLATFORMS, MAX_FIX_LINES):
         return []
-    from app.services.ctem.assets.case_versions import system_builds
 
-    return await system_builds(db, organization_id)
+    return await case_versions.system_builds(db, organization_id)
 
 
 #: #4331: where the per-product fix pass resumes (``<created_at ISO>|<case id>``), or ``done``.
@@ -76,7 +77,7 @@ def repaired_product_fixes(
         case.fixed_version = None
     case.product_label = label
     if before_label and label != before_label and before_label in (case.title or ""):
-        case.title = case.title.replace(before_label, label or "", 1)[:case_events.COLUMN_MAX]
+        case.title = case.title.replace(before_label, label or "", 1)[: case_events.COLUMN_MAX]
 
     return ctem_case_fixes.fixes_change(before_fixes, fixes, labels=(before_label, label))
 
@@ -115,11 +116,8 @@ async def _opencti_product_fixes(db: AsyncSession, cves: list[str]) -> Mapping[s
     if not cves:
         return {}
     try:
-        from app.services.ctem.assets import cve_software as ctem_cve_software
-        from app.services.ctem.scoping.scope_gate_store import default_scenario_reader
-
         async with db.begin_nested():
-            reader = await default_scenario_reader(db)
+            reader = await scope_gate_store.default_scenario_reader(db)
         found: dict[str, Any] = {}
         for start in range(0, len(cves), ctem_cve_software.MAX_CVES):
             chunk, how = await ctem_cve_software.cve_product_fixes(
@@ -175,7 +173,9 @@ async def repair_product_fixes(
         await _write_product_fix_cursor(vertical, "done", PRODUCT_FIX_DONE_SECONDS)
     else:
         last = cases[-1]
-        await _write_product_fix_cursor(vertical, f"{last.created_at.isoformat()}|{last.id}", sweep_pace.SWEEP_STEP_SECONDS)
+        await _write_product_fix_cursor(
+            vertical, f"{last.created_at.isoformat()}|{last.id}", sweep_pace.SWEEP_STEP_SECONDS
+        )
     if not cases:
         return 0
     signals: dict[uuid.UUID, list[CtemSignal]] = {}
@@ -221,7 +221,7 @@ SET_APART_REASON = "set apart #4331: no affected product read on these members"
 
 def set_apart_note(names: list[str], last: str | None) -> str | None:
     """#4331: the ``to_value`` of the set-apart note for *names*, ``None`` when *last* already says it (pure)."""
-    text = (", ".join(sorted(dict.fromkeys(names), key=fold)) or "none")[:case_events.COLUMN_MAX]
+    text = (", ".join(sorted(dict.fromkeys(names), key=fold)) or "none")[: case_events.COLUMN_MAX]
     return None if text == (last or ("none" if not names else None)) else text
 
 
@@ -233,9 +233,6 @@ async def _record_set_apart(db: AsyncSession, case: CtemCase, signals: list[Any]
     is not whole writes nothing: the next pass does.
     Nothing is removed from the signal links. Answers 1 when a note was written. Never raises.
     """
-    from app.services.ctem.assets import case_versions
-    from app.services.ctem.cases import set_apart
-
     if not case_versions.patch_products(case):
         return 0
     try:

@@ -12,11 +12,12 @@ from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services.ctem.cases import case_status
+from app.services.ctem.cases import case_delete, case_status, decision_cancel, decision_notes, evidence_requests
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import stale_decisions
 
 #: The states of an evidence request on a case (#2798): asked, or answered (the fact read or confirmed).
 EVIDENCE_REQUEST_STATES: tuple[str, ...] = ("open", "answered")
@@ -47,8 +48,6 @@ def record_evidence_request(
     (``ctem_case_status.after_evidence_request``): an open request parks a case in scoping on the person
     asked (``waiting_decision``), the last answer sends it back to ``analyzing``. The caller commits.
     """
-    from app.services.ctem.cases.evidence_requests import EVIDENCE_READERS, NO_READER, evidence_reader_value
-
     if not isinstance(request, dict):
         raise rules.CaseRuleError("evidence_request must be an object with what, assets and status")
     what = str(request.get("what") or "").strip()[:2000]
@@ -61,19 +60,21 @@ def record_evidence_request(
     if status == "open" and not assets:
         raise rules.CaseRuleError("an open evidence_request names the assets the fact is confirmed on")
     reader = str(request.get("reader") or "person").strip()
-    if reader not in EVIDENCE_READERS:
-        raise rules.CaseRuleError(f"evidence_request.reader must be one of {', '.join(EVIDENCE_READERS)}")
+    if reader not in evidence_requests.EVIDENCE_READERS:
+        raise rules.CaseRuleError(
+            f"evidence_request.reader must be one of {', '.join(evidence_requests.EVIDENCE_READERS)}"
+        )
     next_try = request.get("next_try_at")
     if next_try and clock.as_utc(_parse_when(next_try)) is None:
         raise rules.CaseRuleError("evidence_request.next_try_at must be an ISO-8601 date and time")
     remediation = str(request.get("remediation") or "").strip()
-    if status == "open" and reader == NO_READER and not remediation:
+    if status == "open" and reader == evidence_requests.NO_READER and not remediation:
         raise rules.CaseRuleError(
             "an evidence_request no connected source reads (reader none) names the remediation proposed and the "
             "readable proof of it; file it as the ctem.mobilize gate, never as a person's question"
         )
     from_value = (
-        evidence_reader_value(
+        evidence_requests.evidence_reader_value(
             reader,
             str(request.get("agent") or "").strip() or None,
             _iso(_parse_when(next_try)) if next_try else None,
@@ -95,12 +96,18 @@ def record_evidence_request(
         evidence=assets or None,
     )
     db.add(row)
-    if status == "open" and reader == NO_READER:
+    if status == "open" and reader == evidence_requests.NO_READER:
         # The case says it in plain words on its history (#4877): not readable, sources checked, remediation.
-        from app.services.ctem.cases.evidence_requests import evidence_reader, unreadable_reason
-
         db.add(
-            case_events.case_event(case.id, actor, "note", at, reason=unreadable_reason({"what": what, **evidence_reader(from_value)}))
+            case_events.case_event(
+                case.id,
+                actor,
+                "note",
+                at,
+                reason=evidence_requests.unreadable_reason(
+                    {"what": what, **evidence_requests.evidence_reader(from_value)}
+                ),
+            )
         )
     if history is not None:
         moved = _evidence_move(case, [*history, row], at, actor=actor)
@@ -134,21 +141,15 @@ def _evidence_move(
     *routed* ``False`` (#6222): no open decision item asks the person, so the case is never parked and
     a case parked on its requests goes back to ``analyzing`` (``ctem_case_status.after_evidence_request``).
     """
-    from app.services.ctem.cases.evidence_requests import (
-        agent_evidence_wait,
-        person_evidence_requests,
-        unreadable_evidence,
-    )
-
     ordered = sorted(events, key=lambda e: clock.as_utc(e.at) or at)
     return case_status.after_evidence_request(
         case,
         at,
-        pending=person_evidence_requests(ordered),
+        pending=evidence_requests.person_evidence_requests(ordered),
         parked=case_status.parked_on_evidence(case, events),
         actor=actor,
-        agent_read=agent_evidence_wait(ordered),
-        unreadable=unreadable_evidence(ordered),
+        agent_read=evidence_requests.agent_evidence_wait(ordered),
+        unreadable=evidence_requests.unreadable_evidence(ordered),
         routed=routed,
     )
 
@@ -192,8 +193,6 @@ async def _cases_with_open_decision(db: AsyncSession, cases: list[CtemCase]) -> 
     """
 
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases.decision_notes import PARKED_REASON_LEAD
-    from app.services.ctem.scoping.stale_decisions import GROUPED_REASON_LEAD
 
     by_id = {str(case.id): case.id for case in cases}
     if not by_id:
@@ -202,8 +201,8 @@ async def _cases_with_open_decision(db: AsyncSession, cases: list[CtemCase]) -> 
         select(WorkItem.correlation_key).where(
             or_(
                 WorkItem.needs_human.is_(True),
-                WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
-                WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
+                WorkItem.blocked_reason.like(f"{stale_decisions.GROUPED_REASON_LEAD}%"),
+                WorkItem.blocked_reason.like(f"{decision_notes.PARKED_REASON_LEAD}%"),
             ),
             WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
             or_(*(WorkItem.correlation_key.like(f"ctem:%{case_id}") for case_id in by_id)),
@@ -235,11 +234,9 @@ async def cancel_unreadable_evidence_question(
     keeps its card. The caller commits.
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases.decision_cancel import cancel_decision_rows
-    from app.services.ctem.cases.evidence_requests import person_evidence_requests, unreadable_evidence
 
     ordered = sorted(events, key=lambda e: clock.as_utc(e.at) or datetime.now(UTC))
-    if person_evidence_requests(ordered) or unreadable_evidence(ordered) is None:
+    if evidence_requests.person_evidence_requests(ordered) or evidence_requests.unreadable_evidence(ordered) is None:
         return 0
     at = now or datetime.now(UTC)
     items = (
@@ -260,7 +257,7 @@ async def cancel_unreadable_evidence_question(
         item.completed_at = at
         item.last_activity_at = at
         item.result = UNREADABLE_QUESTION_RESULT
-        await cancel_decision_rows(db, item.id, "no connected source reads the fact (#4877)")
+        await decision_cancel.cancel_decision_rows(db, item.id, "no connected source reads the fact (#4877)")
     return len(items)
 
 
@@ -341,7 +338,6 @@ async def _withdrawn_evidence_bounds(db: AsyncSession, cases: list[CtemCase]) ->
     with an open ``ctem:evidence:<case>`` item, or with none ever filed, is absent (#4847).
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases.case_delete import filed_at
 
     keys = {f"{EVIDENCE_ITEM_PREFIX}{case.id}": case.id for case in cases}
     if not keys:
@@ -362,7 +358,7 @@ async def _withdrawn_evidence_bounds(db: AsyncSession, cases: list[CtemCase]) ->
         if status not in WORK_ITEM_TERMINAL_STATUSES:
             open_cases.add(case_id)
             continue
-        filed = filed_at(created, payload)
+        filed = case_delete.filed_at(created, payload)
         if filed is not None and (case_id not in ended or filed > ended[case_id]):
             ended[case_id] = filed
     return {case_id: at for case_id, at in ended.items() if case_id not in open_cases}
@@ -377,8 +373,6 @@ def answer_withdrawn_evidence_requests(
     ``evidence_request`` ``answered`` event per request, actor system, evidence
     :data:`WITHDRAWN_EVIDENCE_REQUEST`. The caller commits.
     """
-    from app.services.ctem.cases.evidence_requests import open_evidence_requests_asked_by
-
     ordered = sorted(events, key=lambda e: clock.as_utc(e.at) or now)
     rows = [
         case_events.case_event(
@@ -390,7 +384,7 @@ def answer_withdrawn_evidence_requests(
             reason=what,
             evidence=WITHDRAWN_EVIDENCE_REQUEST,
         )
-        for what in open_evidence_requests_asked_by(ordered, filed)
+        for what in evidence_requests.open_evidence_requests_asked_by(ordered, filed)
     ]
     for row in rows:
         db.add(row)

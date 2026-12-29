@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services.ctem.cases import case_status
+from app.services.ctem.cases import case_status, gate_answers
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
@@ -199,7 +199,6 @@ def record_gate(
     one key, and each pairs its own wait and answer. The caller commits.
     """
     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
-    from app.services.ctem.cases.gate_answers import unpaired_waited
 
     key = (key or "").strip()
     if key not in CTEM_GATE_KEYS:
@@ -207,7 +206,7 @@ def record_gate(
     if outcome not in GATE_OUTCOMES:
         raise rules.CaseRuleError(f"unknown gate outcome {outcome!r}: one of {', '.join(GATE_OUTCOMES)}")
     item_id = str(work_item_id or "").strip()[:36] or None
-    if outcome == "waited" and history is not None and unpaired_waited(history, key) is not None:
+    if outcome == "waited" and history is not None and gate_answers.unpaired_waited(history, key) is not None:
         # Already asked and not answered yet: one ask, one answer.
         return case
     db.add(

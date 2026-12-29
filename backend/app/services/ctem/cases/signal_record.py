@@ -14,7 +14,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import INTAKES, CtemSignal
-from app.services.ctem.scoping import control_findings
+from app.services.ctem.cases import case_rescope, intake_pause
+from app.services.ctem.scoping import control_findings, decision_devices, device_places
+from app.services.ctem.signals import member_devices as ctem_member_devices
+from app.services.ctem.signals import open_devices as ctem_open_devices
+from app.services.ctem.signals import signal_refused as ctem_signal_refused
 from app.services.ctem.signals import signals as ctem_signals
 
 
@@ -60,7 +64,6 @@ async def record_signal(
     """
     if recorded_via not in INTAKES:
         raise ctem_signals.SignalError(f"recorded_via must be one of: {', '.join(INTAKES)}")
-    from app.services.ctem.cases import intake_pause
 
     # #2528: every source records through here, so one check pauses them all while a purge deletes;
     # #2820: the pause ends with the delete step, so live intake runs during the resync.
@@ -69,9 +72,7 @@ async def record_signal(
     if by_claim and clean.trigger_path == "blind_spot":
         # #4803: a coverage gap whose sensor stopped with every other source of the device is a staleness
         # question the stale-asset policy answers, never a coverage case: refused with the reason.
-        from app.services.ctem.cases.case_rescope import refused_premise
-
-        why = await refused_premise(
+        why = await case_rescope.refused_premise(
             db,
             organization_id,
             trigger_path=clean.trigger_path,
@@ -81,7 +82,9 @@ async def record_signal(
             now=now,
         )
         if why:
-            raise ctem_signals.SignalPremiseRefusedError(f"blind_spot refused, its premise does not hold (#4803): {why}")
+            raise ctem_signals.SignalPremiseRefusedError(
+                f"blind_spot refused, its premise does not hold (#4803): {why}"
+            )
     hits_key = ctem_signals.pir_desk_triage_rule_key(clean.dedupe_key) if recorded_via in ("tool", "api") else None
     if hits_key is not None:
         # #6413: a triage verdict never claims rows its rule's hits signal says were not reviewed.
@@ -99,8 +102,6 @@ async def record_signal(
             raise ctem_signals.SignalCoverageRefusedError(why)
     if not intake_pause.RESYNC_BYPASS.get() and await intake_pause.intake_paused():
         # #2821: the refused signal is kept, normalized, and recorded once intake reopens.
-        from app.services.ctem.signals import signal_refused as ctem_signal_refused
-
         kept = await ctem_signal_refused.keep(
             organization_id,
             clean,
@@ -183,10 +184,6 @@ async def record_signal(
             stored[0], clean.evidence, keep_first_summary=claimed, fresh_claim=claim[1] if claim else None
         )
         if stored[3] is not None:
-            from app.services.ctem.scoping import device_places
-            from app.services.ctem.signals import member_devices as ctem_member_devices
-            from app.services.ctem.signals import open_devices as ctem_open_devices
-
             # #6728, #6739: the member of a case keeps its devices; one it does not hold has its own signal.
             placed = await device_places.place(
                 db, stored[2], stored[3], stored[0], clean, at=at, claims=claim is not None
@@ -203,7 +200,11 @@ async def record_signal(
                 merged = ctem_member_devices.keep_devices(stored[0] or {}, merged, clean.evidence, placed.waiting)
         # #6301: read on the merged evidence, so a sighting re-decides the gate only when it adds a product.
         changed = ctem_signals.gate_fields_changed(stored[0], merged)
-        joined = {"source_provider": ctem_signals.joined_source(stored[4], clean.source_provider)} if clean.joins_sources else {}
+        joined = (
+            {"source_provider": ctem_signals.joined_source(stored[4], clean.source_provider)}
+            if clean.joins_sources
+            else {}
+        )
         statement = insert.on_conflict_do_update(
             constraint="uq_ctem_signals_org_recorder_dedupe",
             set_={
@@ -230,13 +231,13 @@ async def record_signal(
     setattr(stored, "joined_case", None)  # noqa: B010
     back_to_gate = False
     if seen != 1 and stored.case_id is not None:
-        from app.services.ctem.scoping.decision_devices import note_covered
-
         # #6703: the closed case keeps the devices its decision covered, not those this sighting names.
-        await note_covered(db, stored, before, at=at, leaves=claim is not None)
+        await decision_devices.note_covered(db, stored, before, at=at, leaves=claim is not None)
     if claim is not None and seen != 1 and stored.case_id is not None:
         earlier, fresh = claim
-        back_to_gate = await ctem_signals._note_changed_evidence(db, stored, earlier=earlier, fresh=fresh, actor=recorder, at=at)
+        back_to_gate = await ctem_signals._note_changed_evidence(
+            db, stored, earlier=earlier, fresh=fresh, actor=recorder, at=at
+        )
     # #4282: transient, read by evaluate_after_record; never a column.
     setattr(stored, "gate_fields_changed", (changed or back_to_gate) and seen != 1)  # noqa: B010
     return stored, seen == 1

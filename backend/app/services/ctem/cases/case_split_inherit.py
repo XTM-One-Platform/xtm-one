@@ -27,6 +27,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
+from app.services.ctem.cases import review_gate
 from app.services.ctem.core import clock
 
 #: The parts a split may inherit, in the order the answer lists them.
@@ -84,8 +85,6 @@ def _dump(value: Any) -> str:
 
 def context_of(case: CtemCase, events: list[CtemCaseEvent]) -> dict[str, _Part]:
     """The parts *case* holds now, each with a signature two cases compare (pure)."""
-    from app.services.ctem.cases import review_gate
-
     out: dict[str, _Part] = {}
     package = _newest(events, "threat_package")
     if package is not None and package.to_value:

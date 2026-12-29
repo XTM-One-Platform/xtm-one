@@ -13,12 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.cases import case_status, case_topics
+from app.services.ctem.cases import case_issue_fold as issue_fold
+from app.services.ctem.cases import case_status, case_topics, source_closed
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.check_results import RESCAN_KIND
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-from app.services.ctem.risks import case_events
-from app.services.ctem.scoping import case_history, pending_events
+from app.services.ctem.risks import case_events, close_reasons
+from app.services.ctem.scoping import acceptance_restore, case_history, pending_events
 from app.services.ctem.scoping import open_cases as ctem_open_cases
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
@@ -37,8 +38,6 @@ async def _closed_by_source(db: AsyncSession, case: CtemCase) -> bool:
     or a check that proved the fix is never undone by a source reopening its object. #6858: a case whose findings the
     source ignored or deleted has no such entry; its state event says it closed at source.
     """
-    from app.services.ctem.risks.close_reasons import SOURCE_CLOSE
-
     if case.state != "resolved":
         return False
     validations = [v for v in (case.validations or []) if isinstance(v, dict)]
@@ -56,7 +55,7 @@ async def _closed_by_source(db: AsyncSession, case: CtemCase) -> bool:
     ).scalar_one_or_none()
     if last is None or last.to_value != "resolved" or last.actor != SYSTEM_ACTOR:
         return False
-    return not unfixed or str(last.evidence or "").startswith(SOURCE_CLOSE)
+    return not unfixed or str(last.evidence or "").startswith(close_reasons.SOURCE_CLOSE)
 
 
 async def reopen_signal_members(
@@ -99,9 +98,6 @@ async def reopen_signal_members(
         .scalars()
         .all()
     )
-    from app.services.ctem.cases import case_issue_fold as issue_fold
-    from app.services.ctem.cases.source_closed import closed_by_source
-
     reopened = 0
     for signal in signals:
         case_id = signal.case_id
@@ -115,7 +111,7 @@ async def reopen_signal_members(
         case = await ctem_open_cases.locked_case(db, case_id)
         if case is None:
             continue
-        if source_closed_only and not await closed_by_source(db, member):
+        if source_closed_only and not await source_closed.closed_by_source(db, member):
             continue
         member.open = True
         reopened += 1
@@ -133,9 +129,8 @@ async def reopen_signal_members(
         if case.state in OPEN_STATES or not await _closed_by_source(db, case):
             await db.flush()
             continue
-        from app.services.ctem.scoping.acceptance_restore import restore
 
-        if await restore(db, case, now=now, events=events):
+        if await acceptance_restore.restore(db, case, now=now, events=events):
             # #6841: accepted until a date a person gave, and nothing new: the same acceptance goes on.
             await db.flush()
             continue
@@ -146,7 +141,9 @@ async def reopen_signal_members(
             events.add(
                 case_topics.CASE_REOPENED,
                 pending_events.case_data(case),
-                pending_events.event_id_of(case_topics.CASE_REOPENED, case, f"source-reopen:{signal.id}:{now.isoformat()}"),
+                pending_events.event_id_of(
+                    case_topics.CASE_REOPENED, case, f"source-reopen:{signal.id}:{now.isoformat()}"
+                ),
             )
             events.verticals.add(case.vertical)
             events.frame(case, "state", now)

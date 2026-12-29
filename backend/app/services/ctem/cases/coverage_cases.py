@@ -14,12 +14,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.cases import case_locks, coverage_case, coverage_titles, first_measurement, text_cut
+from app.services.ctem.assets import case_devices
+from app.services.ctem.cases import (
+    case_locks,
+    case_merge,
+    case_title_count,
+    coverage_case,
+    coverage_titles,
+    first_measurement,
+    text_cut,
+)
 from app.services.ctem.core import clock
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events, case_keys
-from app.services.ctem.scoping import coverage_causes, pending_events
+from app.services.ctem.scoping import coverage_causes, pending_events, scope_gate_store
 from app.services.ctem.scoping import open_cases as ctem_open_cases
 
 if TYPE_CHECKING:
@@ -119,15 +128,13 @@ async def settle_coverage_case(db: AsyncSession, case: CtemCase, *, now: datetim
     """
     if coverage_case.cause_of_key(case.keys or []) is None:
         return 0
-    from app.services.ctem.assets.case_devices import case_devices
 
-    devices = await case_devices(db, case)
+    devices = await case_devices.case_devices(db, case)
     closed = replace_earlier_readings(db, case, devices, now=now)
     await coverage_titles.retitle_coverage_cause(db, case, now=now, devices=devices)
-    from app.services.ctem.cases.case_title_count import recount_title
 
     # #6683: a title someone set that ends with a device count follows the same count.
-    await recount_title(db, case, now=now, devices=devices)
+    await case_title_count.recount_title(db, case, now=now, devices=devices)
     return closed
 
 
@@ -201,8 +208,6 @@ async def settle_waiting_coverage(
     measured assets are all among them. A signal already in a case is the case's to close. The
     caller commits.
     """
-    from app.services.ctem.scoping.scope_gate_store import dismissal_record
-
     now = now or datetime.now(UTC)
     rows = (
         (
@@ -230,7 +235,7 @@ async def settle_waiting_coverage(
             assets = first_measurement.first_measured_asset_ids(signal)
             if not assets or not set(assets) <= asset_ids:
                 continue
-        record = dismissal_record(signal, by=COVERAGE_SETTLED_BY, at=now)
+        record = scope_gate_store.dismissal_record(signal, by=COVERAGE_SETTLED_BY, at=now)
         record["reason"] = f"dismissed by {COVERAGE_SETTLED_BY}: {reason}"[:300]
         signal.decision = record
         signal.state = "discarded"
@@ -276,8 +281,6 @@ async def merge_coverage_cases(
     burst into by hand is kept, re-keyed and retitled). Idempotent: a second sweep finds no case
     without its cause key. The caller commits.
     """
-    from app.services.ctem.cases import case_merge
-
     now = now or datetime.now(UTC)
     rows = list(
         (
@@ -356,7 +359,9 @@ async def merge_coverage_cases(
                 keys = [
                     k
                     for k in survivor.keys or []
-                    if not str(k).startswith((coverage_causes.PER_ASSET_COVERAGE_PREFIX, coverage_causes.COVERAGE_CAUSE_PREFIX))
+                    if not str(k).startswith(
+                        (coverage_causes.PER_ASSET_COVERAGE_PREFIX, coverage_causes.COVERAGE_CAUSE_PREFIX)
+                    )
                 ]
                 survivor.keys = [key, *keys]
                 await coverage_titles.retitle_coverage_cause(db, survivor, now=now, rolled_up=rolled_up)

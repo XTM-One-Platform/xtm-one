@@ -15,9 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import CtemCaseEvent
 from app.services.ctem.assets.case_check_evidence import open_exposure
 from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import close_answers, scoping_verdicts
 from app.services.ctem.cases.case_scoping_origin import current_scoping, event_time, own_events
 from app.services.ctem.core import clock
-from app.services.ctem.scoping import settled_flags
+from app.services.ctem.scoping import case_relevance, settled_flags
 
 _FLOOR = datetime.min.replace(tzinfo=UTC)
 
@@ -42,9 +43,11 @@ class Hold:
 
 def _records(rows: Iterable[Any]) -> list[tuple[datetime, dict[str, Any]]]:
     """The readable relevance records of *rows* with their time, in the order given."""
-    from app.services.ctem.scoping import case_relevance
-
-    read = ((event_time(r), case_relevance.relevance_of(r.evidence)) for r in rows if r.kind == case_relevance.RELEVANCE_KIND)
+    read = (
+        (event_time(r), case_relevance.relevance_of(r.evidence))
+        for r in rows
+        if r.kind == case_relevance.RELEVANCE_KIND
+    )
     return [(at, record) for at, record in read if record]
 
 
@@ -59,8 +62,6 @@ def scoping_of(
     score and bar (the same scoring, restated); a verdict with no record takes the newest stored record's flag,
     except ``proven not affected`` (an exposure proof settles it). A scoring run keeps the first flag recorded for it.
     """
-    from app.services.ctem.cases import scoping_verdicts
-
     verdict = scoping_verdicts.scoping_verdict(note)
     current = current_scoping(rows) if verdict is None else None
     if verdict is None and current is None:
@@ -87,8 +88,6 @@ def scoping_since(
 
     A later note with the same verdict and figures, or with no figures, restates it, the one of this write included.
     """
-    from app.services.ctem.cases import scoping_verdicts
-
     current = current_scoping(rows)
     group = current[1] if current is not None else own_events(rows)
     records = dict(_records(group))
@@ -174,9 +173,6 @@ async def held(
     *note* and *relevance* are those of the same write; *decision_item_id* the person's decision the agent applies.
     The text names what holds the close, the answer read and why it does not lift it, and what to do instead.
     """
-    from app.services.ctem.cases import close_answers
-    from app.services.ctem.scoping import case_relevance
-
     kinds = ("note", case_relevance.RELEVANCE_KIND, "gate", "validation")
     query = select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind.in_(kinds))
     rows = sorted(await db.scalars(query), key=event_time)

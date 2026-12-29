@@ -81,6 +81,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import live_devices
+from app.services.ctem.cases import (
+    agent_decisions,
+    case_drift_declared,
+    device_lifecycle,
+    observed_hosts,
+    openaev_events,
+    sensor_coverage,
+)
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.core import system_actor
+from app.services.ctem.scoping import loop_requests, openaev_injects, same_upgrade
+from app.services.ctem.signals import signal_sources
 
 logger = logging.getLogger(__name__)
 
@@ -456,7 +469,6 @@ def _decide_asset_gap(signal: Any, host: str, coverage: CoverageContext, limit: 
     source. A host the inventory does not know, or a name several devices share, keeps the gap (never a
     refusal or a close on a doubt); a source fresher than the sensor past the tolerance keeps it too.
     """
-    from app.services.ctem.cases.sensor_coverage import edr_sources
     from app.services.inventory.rows import name_key
 
     host_key = name_key(host)
@@ -466,7 +478,7 @@ def _decide_asset_gap(signal: Any, host: str, coverage: CoverageContext, limit: 
     dated = _device_reported(_other_sources(coverage, [host_key, *assets], ()))
     if not dated:
         return Verdict(True, NO_RULE)
-    sensors = edr_sources()
+    sensors = sensor_coverage.edr_sources()
     edr = [(at, name) for name, at in dated.items() if name in sensors]
     seen, source = max(edr) if edr else max((at, name) for name, at in dated.items())
     # Every device-reported source, the sensor's own included: the freshest of them dates the silence.
@@ -518,16 +530,14 @@ def _edr_only_stale(
 ) -> Verdict | None:
     """#6397 (pure): ``handed_to_stale`` for a sensor silent past the threshold (*seen* before *limit*) when no
     source of the device other than its EDR records is dated, else ``None`` (the #4803 rule decided)."""
-    from app.services.ctem.cases.sensor_coverage import edr_sources
-
-    if _other_sources(coverage, [device], edr_sources()):
+    if _other_sources(coverage, [device], sensor_coverage.edr_sources()):
         return None
     days = max(0, (limit + timedelta(days=stale_days) - seen).days)
     tail = f"; signal {signal.id}" if getattr(signal, "id", None) else ""
     return Verdict(
         False,
         HANDED_TO_STALE,
-        f"device {device}: sensor {_sensor_source(coverage, [device], edr_sources(), 'EDR')} last seen "
+        f"device {device}: sensor {_sensor_source(coverage, [device], sensor_coverage.edr_sources(), 'EDR')} last seen "
         f"{seen.isoformat()} ({days} days), past the {stale_days}-day threshold, and no other source dates the "
         f"device: the device is offline, the stale-asset path owns it{tail}",
     )
@@ -557,17 +567,15 @@ def _offline_sensor(
 ) -> Verdict | None:
     """The staleness verdict of a device whose own sensor stopped at *seen*, before *limit*, else ``None``."""
     # #4803: a sensor silent with every other source of the device is a staleness question.
-    from app.services.ctem.cases.sensor_coverage import edr_sources
-
     offline = silent_everywhere(
         seen,
-        _other_sources(coverage, [device], edr_sources()),
+        _other_sources(coverage, [device], sensor_coverage.edr_sources()),
         now=limit + timedelta(days=stale_days),
         alive=coverage.source_alive,
         stale_days=stale_days,
         subject=f"device {device}",
         signal_id=getattr(signal, "id", None),
-        sensor_source=_sensor_source(coverage, [device], edr_sources(), "EDR"),
+        sensor_source=_sensor_source(coverage, [device], sensor_coverage.edr_sources(), "EDR"),
     )
     if offline is None and device in coverage.device_seen:
         # #6397: the EDR record is the device's only dated source and it is past the threshold:
@@ -584,13 +592,11 @@ def _decide_silent_device(
     A possible match holding the active record that replaced the silent one makes it a reconciliation: the
     ``sensor_silent`` gap ends and the ``merge_candidate`` one holds while the two assets stay apart.
     """
-    from app.services.ctem.cases.sensor_coverage import replacing_match
-
     seen = _utc(coverage.sensor_seen[device])
     offline = _offline_sensor(signal, device, seen, coverage, limit, stale_days) if seen is not None else None
     if offline is not None:
         return offline
-    match = replacing_match(coverage.sensor_matches.get(device), limit)
+    match = sensor_coverage.replacing_match(coverage.sensor_matches.get(device), limit)
     if detail == "merge_candidate":
         return Verdict(True, STILL_UNCOVERED) if match is not None else _decide_unmatched_pair(signal, device, coverage)
     if match is not None:
@@ -633,9 +639,7 @@ def _decide_blind_spot(
             return Verdict(False, SENSOR_REPORTING, f"device {device}: an EDR sensor now reports it")
         if detail != "sensor_silent" and device not in coverage.sensor_seen:
             # #6395: not merged is not uncovered: a possible match of the device with an active sensor.
-            from app.services.ctem.cases.sensor_coverage import active_match
-
-            match = active_match(coverage.sensor_matches.get(device), limit)
+            match = sensor_coverage.active_match(coverage.sensor_matches.get(device), limit)
             if detail == "merge_candidate":
                 # The reconciliation holds while the match still reports and the two assets stay apart.
                 if match is not None:
@@ -760,12 +764,11 @@ def _decide_by_executor(
         )
     # #4803: the executor's EDR record silent with every other source of the device: not a coverage gap. The
     # EDR sighting is the host-name one, else the one of the device's canonical asset (a name that differs).
-    from app.services.ctem.cases.sensor_coverage import edr_sources
 
     device_keys = list(keys)
     if record is not None:
         device_keys.extend(_record_keys(record, host))
-    sensors = edr_sources()
+    sensors = sensor_coverage.edr_sources()
     exclude: tuple[str, ...] = sensors
     sensor_source = _sensor_source(coverage, device_keys, sensors, "EDR")
     if seen is None:
@@ -817,9 +820,7 @@ def _declared_verdict(
     max_age_days: int = 14,
 ) -> Verdict:
     """The verdict of a drift whose subject is now declared: it holds while its exposure is current (#4235, #4300)."""
-    from app.services.ctem.cases import case_drift_declared as declared
-
-    seen = declared.current_exposure(
+    seen = case_drift_declared.current_exposure(
         evidence,
         seen_at=getattr(signal, "last_seen_at", None) or getattr(signal, "first_seen_at", None),
         now=now or datetime.now(UTC),
@@ -827,15 +828,15 @@ def _declared_verdict(
         validations=validations,
         max_age_days=max_age_days,
     )
-    if seen.state == declared.EXPOSED:
+    if seen.state == case_drift_declared.EXPOSED:
         return Verdict(
             True,
             DECLARED_BUT_EXPOSED,
             f"{subject} is now declared ({line}) and still answers on {', '.join(seen.exposure[:8])}"[:300],
         )
-    if seen.state == declared.GONE:
+    if seen.state == case_drift_declared.GONE:
         return Verdict(False, EXPOSURE_GONE, f"{subject} is now declared ({line}); {seen.line}"[:300])
-    if seen.state == declared.AGED:
+    if seen.state == case_drift_declared.AGED:
         return Verdict(False, EXPOSURE_NOT_CURRENT, f"{subject} is now declared ({line}); {seen.line}"[:300])
     return Verdict(False, DECLARED, f"{subject} is now declared: {line}")
 
@@ -850,14 +851,11 @@ def _decide_drift_host(
     validations: Any = None,
     now: datetime | None = None,
 ) -> Verdict:
-    from app.services.ctem.cases.case_drift_declared import declared_asset
-    from app.services.ctem.cases.observed_hosts import excluded_by, in_scope
-
     host = key[len(_DRIFT_HOST) : -len(_NEW_HOST)]
     ips = evidence.get("ips") or []
     row = hosts.get(host)
     ip = str(ips[0]) if ips else str(getattr(row, "ip", "") or "")
-    asset, by = declared_asset(drift.declared, host, ip)
+    asset, by = case_drift_declared.declared_asset(drift.declared, host, ip)
     if asset is not None:
         return _declared_verdict(
             f"host {host}",
@@ -869,13 +867,13 @@ def _decide_drift_host(
             now=now,
             max_age_days=drift.max_age_days,
         )
-    pattern = excluded_by(host, drift.excluded)
+    pattern = observed_hosts.excluded_by(host, drift.excluded)
     if pattern:
         return Verdict(False, EXCLUDED, f"host {host} is now excluded by attack_surface.excluded_hosts {pattern!r}")
     seen = _utc(getattr(row, "last_seen_at", None)) if row is not None else None
     if seen is None or drift.latest_pass_at is None:
         return Verdict(True, NOT_READABLE)
-    if seen >= drift.latest_pass_at and not in_scope(host, ip, drift.domains, drift.ranges):
+    if seen >= drift.latest_pass_at and not observed_hosts.in_scope(host, ip, drift.domains, drift.ranges):
         return Verdict(
             False,
             OUT_OF_SCOPE,
@@ -893,8 +891,6 @@ def _decide_drift_asset(
     validations: Any = None,
     now: datetime | None = None,
 ) -> Verdict:
-    from app.services.ctem.cases.case_drift_declared import declared_asset
-
     asset_id = key[len(_DRIFT_ASSET) :]
     if evidence.get(NOT_SURFACE_FLAG) is True:
         # #4307: the asset_created repair read the asset and found no exposure: a new record.
@@ -910,7 +906,7 @@ def _decide_drift_asset(
         return Verdict(True, NOT_READABLE)
     for value, kind in keys:
         # #4371: the drift's own OpenAEV record never declares it, and a shared address declares nothing.
-        asset, by = declared_asset(
+        asset, by = case_drift_declared.declared_asset(
             drift.declared,
             value,
             value if kind == "address" else "",
@@ -961,10 +957,11 @@ def decide_member(
         return Verdict(True, NO_RULE)
     if signal.trigger_path == "blind_spot":
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
-        from app.services.ctem.signals.signal_sources import signal_provider_named_as_inventory_gap
 
         # A member read without its subject (a projection, a stub) holds no provider to name.
-        named = signal_provider_named_as_inventory_gap(signal.trigger_path, getattr(signal, "subject_ref", None))
+        named = signal_sources.signal_provider_named_as_inventory_gap(
+            signal.trigger_path, getattr(signal, "subject_ref", None)
+        )
         if named:
             # #4815: a signal source is no inventory source: the gap never held (the platform's own rule).
             return Verdict(
@@ -1005,9 +1002,7 @@ def decide_member(
             return Verdict(False, SYNC_RESTORED, f"{where}: its sync exists again")
         seen = _utc(record.last_seen_at)
         if seen is not None and seen < limit:
-            from app.services.ctem.assets.live_devices import live_twin
-
-            twin = live_twin(record, live, limit)
+            twin = live_devices.live_twin(record, live, limit)
             if twin is not None:
                 return Verdict(
                     False,
@@ -1140,9 +1135,9 @@ async def _live_devices(
     db: AsyncSession, organization_id: uuid.UUID, records: dict[str, Any], at: datetime, stale_days: int
 ) -> dict[str, Any]:
     """#5625: the live record of each device the members' records name (``live_devices.live_devices``)."""
-    from app.services.ctem.assets.live_devices import live_devices
-
-    return await live_devices(db, organization_id, list(records.values()), since=at - timedelta(days=stale_days))
+    return await live_devices.live_devices(
+        db, organization_id, list(records.values()), since=at - timedelta(days=stale_days)
+    )
 
 
 async def _hosts(db: AsyncSession, organization_id: uuid.UUID, signals: list[CtemSignal]) -> dict[str, Any]:
@@ -1161,16 +1156,12 @@ async def _hosts(db: AsyncSession, organization_id: uuid.UUID, signals: list[Cte
 
 async def _gate_holds(db: AsyncSession, case: Any) -> bool:
     """Whether an automatic close of *case* must go to its person (the sweep's helper, #3802)."""
-    from app.services.ctem.cases import case_asset_retire as retire
-
     return await retire._gate_holds(db, case)
 
 
 async def _propose_close(db: AsyncSession, case: Any, *, reason: str, resolution: str, now: datetime) -> bool:
     """Propose the close to the held gate (the sweep's helper, #3802): the history note once and,
     #4644, the recommended close option on the open decision, answered in one step."""
-    from app.services.ctem.cases import case_asset_retire as retire
-
     return await retire.propose_close(
         db, case, reason=reason[:300], evidence=EVIDENCE_LEAD, resolution=resolution, now=now
     )
@@ -1178,8 +1169,6 @@ async def _propose_close(db: AsyncSession, case: Any, *, reason: str, resolution
 
 def close_resolution(why: str) -> str:
     """The resolution a re-scope close writes (pure): ``fixed`` when the exposure is gone (#4300), else not relevant."""
-    from app.services.ctem.scoping import same_upgrade
-
     return "fixed" if why == EXPOSURE_GONE else same_upgrade.NOT_RELEVANT
 
 
@@ -1194,14 +1183,14 @@ def _surface_host(key: str) -> str:
 
 async def _drift_context(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> DriftContext | None:
     """The ``surface_drift`` rule's reads (#4201), or ``None`` when the inventory is unreadable (every drift holds)."""
-    from app.services.ctem.cases.case_drift_declared import DeclaredIndex
-    from app.services.ctem.cases.observed_hosts import declared_hosts, previous_pass
     from app.services.inventory import asset_store as store
 
     try:
         # #4233: "declared" is the profile index and the merged inventory lookup_assets reads.
-        declared = DeclaredIndex(declared_hosts(profile), await store.identifier_index(db, organization_id))
-        latest = await previous_pass(db, organization_id)
+        declared = case_drift_declared.DeclaredIndex(
+            observed_hosts.declared_hosts(profile), await store.identifier_index(db, organization_id)
+        )
+        latest = await observed_hosts.previous_pass(db, organization_id)
     except Exception:
         logger.warning(
             "CTEM re-scope: the inventory or the latest pass of %s is unreadable", organization_id, exc_info=True
@@ -1261,10 +1250,9 @@ async def _joined_assets(
 async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signals: list[Any]) -> CoverageContext | None:
     """The ``blind_spot`` rule's reads (#4216), or ``None`` when the inventory is unreadable (every gap holds)."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
-    from app.services.ctem.cases.sensor_coverage import edr_sources, latest_activity, sensor_activity
     from app.services.inventory.rows import name_key
 
-    sensors = edr_sources()
+    sensors = sensor_coverage.edr_sources()
     devices: set[str] = set()
     silenceable: set[str] = set()
     #: #6627: the record each asset-keyed gap was raised on, to find the device again when its asset joined another.
@@ -1309,7 +1297,7 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
             for rid, asset_id, source, check_in, fields in rows.all():
                 if str(source or "").lower() in sensors:
                     # #5617: the sensor's activity, never a silent sensor's check-in.
-                    sensor_seen[f"record:{rid}"] = sensor_activity(fields, check_in)[0]
+                    sensor_seen[f"record:{rid}"] = sensor_coverage.sensor_activity(fields, check_in)[0]
                     if asset_id:
                         # #4803: its device's other sources are read through the canonical asset.
                         record_asset[f"record:{rid}"] = asset_id
@@ -1327,7 +1315,7 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
                 )
             )
             # #5617: the latest sensor activity of the asset's EDR records, never a silent sensor's check-in.
-            by_asset, unknown = latest_activity(rows.all())
+            by_asset, unknown = sensor_coverage.latest_activity(rows.all())
             silent_devices = frozenset(f"asset:{asset_id}" for asset_id in unknown)
             for asset_id, seen in by_asset.items():
                 sensor_seen[f"asset:{asset_id}"] = seen
@@ -1387,12 +1375,10 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
     if unsensored or silenced:
         # #6395: the possible matches of the gaps' assets no EDR record of their own reports. Unreadable:
         # none, so every gap is judged on its own asset as before (never a close on a doubt).
-        from app.services.ctem.cases.sensor_coverage import match_sensors, replacing_sensors
-
         try:
             sensor_matches = {
-                **await match_sensors(db, organization_id, unsensored),
-                **await replacing_sensors(db, organization_id, silenced),
+                **await sensor_coverage.match_sensors(db, organization_id, unsensored),
+                **await sensor_coverage.replacing_sensors(db, organization_id, silenced),
             }
         except Exception:
             logger.warning("CTEM re-scope: the possible matches of %s are unreadable", organization_id, exc_info=True)
@@ -1571,7 +1557,6 @@ async def refused_premise(
     """
     if trigger_path != "blind_spot" or not dedupe_key:
         return None
-    from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS
     from app.services.organization import profile as org_context
 
     try:
@@ -1580,7 +1565,9 @@ async def refused_premise(
         async with db.begin_nested():
             _version, profile = await org_context.current_profile(db, organization_id)
             surface = getattr(profile, "attack_surface", None)
-            stale_days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
+            stale_days = int(
+                getattr(surface, "stale_after_days", live_devices.DEFAULT_STALE_DAYS) or live_devices.DEFAULT_STALE_DAYS
+            )
             refused = await refused_premises(
                 db,
                 organization_id,
@@ -1605,8 +1592,6 @@ async def _executor_mode(db: AsyncSession) -> ExecutorMode:
     integration, or no answer, keeps the agent mode (the #4216 rule, unchanged).
     """
     from app.models.integration import Integration
-    from app.services.ctem.cases.openaev_events import _read_object
-    from app.services.ctem.scoping.openaev_injects import GONE
 
     try:
         rows = await db.execute(
@@ -1619,11 +1604,11 @@ async def _executor_mode(db: AsyncSession) -> ExecutorMode:
     limit = datetime.now(UTC) - timedelta(days=EXECUTOR_ACTIVE_DAYS)
     for integration_id in integration_ids:
         try:
-            body = await _read_object(integration_id, "/api/executors")
+            body = await openaev_events._read_object(integration_id, "/api/executors")
         except Exception:
             logger.info("CTEM re-scope: OpenAEV executors of %s unread", integration_id, exc_info=True)
             continue
-        if body is None or body is GONE:
+        if body is None or body is openaev_injects.GONE:
             continue
         return executor_mode(body, limit=limit)
     return ExecutorMode()
@@ -1634,7 +1619,6 @@ async def _edr_by_host(
 ) -> dict[str, datetime | None]:
     """Host name key -> latest ``last_seen_at`` of an EDR record of that host (#4391)."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
-    from app.services.ctem.cases.sensor_coverage import edr_sources
     from app.services.inventory.rows import name_key
 
     keys = set(hosts)
@@ -1650,7 +1634,7 @@ async def _edr_by_host(
         .where(
             Rec.organization_id == organization_id,
             Rec.name_key.in_(sorted(keys)),
-            func.lower(Rec.source).in_(edr_sources()),
+            func.lower(Rec.source).in_(sensor_coverage.edr_sources()),
         )
         .group_by(Rec.name_key)
     )
@@ -1665,11 +1649,7 @@ async def _refile_for_executor(
     One history row per case names the executor (``loop_requested``, the #4353 path), so the owner's
     ruling applies to every sibling case in one pass; a decision already flagged writes nothing.
     """
-    from app.services.ctem.cases.agent_decisions import flag_agent_decisions, refile_reason
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.scoping import loop_requests
-
-    flagged = await flag_agent_decisions(db, case, executors=mode.executors, now=now)
+    flagged = await agent_decisions.flag_agent_decisions(db, case, executors=mode.executors, now=now)
     if not flagged:
         return 0
     names = ", ".join(mode.executors) or "another executor"
@@ -1677,8 +1657,8 @@ async def _refile_for_executor(
         db,
         pending,
         case,
-        actor=actor or SYSTEM_ACTOR,
-        reason=refile_reason(names, len(flagged)),
+        actor=actor or system_actor.SYSTEM_ACTOR,
+        reason=agent_decisions.refile_reason(names, len(flagged)),
         history=[],
         now=now,
     )
@@ -1702,8 +1682,6 @@ def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days:
 
     Since #4210 the label carries no day count and no threshold (they are in the evidence).
     """
-    from app.services.ctem.cases.device_lifecycle import reason as _reason
-
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
     if record is None or evidence.get("detail") != "unseen" or not str(signal.dedupe_key).startswith(_INVENTORY):
         return None
@@ -1711,7 +1689,7 @@ def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days:
     if seen is None:
         return None
     days = max(stale_days, (now - seen).days)
-    label = f"{record.name}: {_reason('unseen', {'days_unseen': days}, stale_days)}"[:300]
+    label = f"{record.name}: {device_lifecycle.reason('unseen', {'days_unseen': days}, stale_days)}"[:300]
     return None if label == signal.subject_label else label
 
 
@@ -1744,12 +1722,8 @@ def refreshed_title(title: str) -> str | None:
     return None if new == title else new
 
 
-
-
 #: Pages the daily pass walks at most (:data:`PAGE` cases each); the rest waits for the next day.
 DAILY_PAGES = 25
-
-
 
 
 def ended_members(why: str, signals: list[CtemSignal], verdicts: list[Verdict]) -> list[tuple[CtemSignal, Verdict]]:
@@ -1760,8 +1734,6 @@ def ended_members(why: str, signals: list[CtemSignal], verdicts: list[Verdict]) 
     if why != OTHER_MEMBER_HOLDS:
         return []
     return [(s, v) for s, v in zip(signals, verdicts, strict=True) if proven_by_source([v])]
-
-
 
 
 async def _release(

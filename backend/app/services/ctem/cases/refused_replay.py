@@ -12,16 +12,15 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.services.ctem.core import redis_connection
+from app.services.ctem.cases import case_publish, intake_pause, signal_admission, signal_record
+from app.services.ctem.core import loop_stream, redis_connection
 from app.services.ctem.signals import signal_refused as ctem_signal_refused
+from app.services.ctem.signals import signals as ctem_signals
 
 logger = logging.getLogger(__name__)
 
 
 async def _record_one(sessions: Any, entry: dict[str, Any]) -> None:
-    from app.services.ctem.cases import case_publish, signal_admission, signal_record
-    from app.services.ctem.core.loop_stream import publish_signal_update
-
     async with sessions() as db:
         row, created = await signal_record.record_signal(
             db,
@@ -35,7 +34,7 @@ async def _record_one(sessions: Any, entry: dict[str, Any]) -> None:
         pending = await signal_admission.evaluate_after_record(db, row, created=created)
         await db.commit()
         await case_publish.publish_pending(pending)
-        await publish_signal_update(db, row)
+        await loop_stream.publish_signal_update(db, row)
 
 
 async def replay(
@@ -54,9 +53,6 @@ async def replay(
     every entry not reached within *budget* seconds, #2959). *progress* is awaited after each
     entry with the entries handled and the total; a failure of it never stops the replay.
     """
-    from app.services.ctem.cases import intake_pause
-    from app.services.ctem.signals import signals as ctem_signals
-
     counts = {"recorded": 0, "dropped": 0, "left": 0}
     if sessions is None:
         from app.core.database import async_session as sessions

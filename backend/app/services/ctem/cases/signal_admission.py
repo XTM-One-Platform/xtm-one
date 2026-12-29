@@ -12,9 +12,11 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.cases import case_open
 from app.services.ctem.core.cpu_lanes import EVALUATE_TIMINGS
+from app.services.ctem.scoping import opening_pause, pending_events
 from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
-from app.services.ctem.signals import signals
+from app.services.ctem.signals import signal_inbox, signals
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +31,6 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
     case events to raise once the caller has committed
     (``case_publish.publish_pending``).
     """
-    from app.services.ctem.scoping import pending_events
-
     pending = pending_events.PendingEvents()
     # A re-sighting of an unmatched signal is decided again (#1505): the inventory may hold it now.
     # A re-sighting of a watchlist signal too (#2581): a rising EPSS, a new KEV flag or an asset
@@ -38,7 +38,9 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
     # #4282: an update that changed a field the gate reads (CVSS, EPSS, KEV, CPE, fix) decides it again too,
     # in any state the gate moves, except a signal a person dismissed.
     gate_changed = bool(getattr(row, "gate_fields_changed", False))
-    gate_changed = gate_changed and row.state in ctem_scope_gate_store.GATED_STATES and not ctem_scope_gate_store.dismissed(row)
+    gate_changed = (
+        gate_changed and row.state in ctem_scope_gate_store.GATED_STATES and not ctem_scope_gate_store.dismissed(row)
+    )
     # #5238: a ``version_not_affected`` discard too: the asset may now report a version below the fix.
     if not created and not ctem_scope_gate_store.re_decided_on_sighting(row) and not gate_changed:
         return pending  # any other re-sighting raises nothing (#1409)
@@ -78,9 +80,7 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
         return await _decide_and_open(db, row, remote=remote, pending=pending, timings=timings, recorded=recorded)
     finally:
         EVALUATE_TIMINGS.reset(token)
-        from app.services.ctem.signals.signal_inbox import add_record_seconds
-
-        add_record_seconds({f"gate {name}": seconds for name, seconds in timings.items()})
+        signal_inbox.add_record_seconds({f"gate {name}": seconds for name, seconds in timings.items()})
 
 
 async def _decide_and_open(
@@ -97,8 +97,6 @@ async def _decide_and_open(
     *timings* gets what :func:`evaluate` timed, ``setup`` (its profile, primary-asset index and
     scenario reads, and a held signal's join, the time it did not name) and ``case open``.
     """
-    from app.services.ctem.cases import case_open
-
     started = time.monotonic()
     # Read now: a savepoint rolled back on a database error expires the row (#6622).
     row_id = getattr(row, "id", "?")
@@ -129,8 +127,6 @@ async def _decide_and_open(
     verdict = signals.verdict_of(row.state)
     try:
         # #1951: nothing opens while an administrator paused case opening; the signal waits confirmed.
-        from app.services.ctem.scoping import opening_pause
-
         opening = time.monotonic()
         if await opening_pause.is_on(db, "cyber"):
             async with db.begin_nested():

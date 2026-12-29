@@ -183,7 +183,9 @@ def open_evidence_requests_asked_by(events: Iterable[Any], bound: datetime | Non
     opened: dict[str, datetime | None] = {}
     for event in evidence_requests(history):
         if getattr(event, "to_value", None) != "answered":
-            opened[" ".join(str(getattr(event, "reason", "") or "").lower().split())] = open_gates.utc(getattr(event, "at", None))
+            opened[" ".join(str(getattr(event, "reason", "") or "").lower().split())] = open_gates.utc(
+                getattr(event, "at", None)
+            )
     return [
         what
         for what in pending

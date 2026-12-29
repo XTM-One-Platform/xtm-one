@@ -10,7 +10,7 @@ from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.services.ctem.cases import decision_notes
+from app.services.ctem.cases import decision_group_cards, decision_notes
 from app.services.ctem.scoping import stale_decisions
 
 logger = logging.getLogger(__name__)
@@ -64,18 +64,21 @@ async def flag_open_decisions(db: Any, case: Any, *, old: str | None, new: str |
         filed = version_text(payload.get(decision_notes.FILED_FOR_KEY)) or version_text(old)
         if filed is None or filed == target or payload.get(decision_notes.RETARGETED_TO_KEY) == target:
             continue
-        item.payload = {**payload, decision_notes.FILED_FOR_KEY: filed, STALE_KEY: True, decision_notes.RETARGETED_TO_KEY: target}
+        item.payload = {
+            **payload,
+            decision_notes.FILED_FOR_KEY: filed,
+            STALE_KEY: True,
+            decision_notes.RETARGETED_TO_KEY: target,
+        }
         note = stamped_note(NOTE.format(old=filed, new=target), now)
         item.description = f"{note}\n\n{item.description}" if item.description else note
         item.last_activity_at = now
         flagged.append(item)
     if flagged:
-        from app.services.ctem.cases.decision_group_cards import release_stale_members
-
         try:
             # A flagged decision waiting on a group card leaves it (#3496): the group's answer never reaches it.
             # It runs under its own savepoint: a database error there never poisons the retarget's transaction.
-            await release_stale_members(db, flagged, now=now)
+            await decision_group_cards.release_stale_members(db, flagged, now=now)
         except SQLAlchemyError:
             # The answer paths still refuse it (stale_retarget); the next retarget or prune retries nothing.
             logger.warning("CTEM case %s: stale grouped decisions not released", case_id, exc_info=True)

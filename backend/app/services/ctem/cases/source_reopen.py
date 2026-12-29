@@ -23,7 +23,10 @@ from sqlalchemy.orm import aliased
 
 from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import signal_facts
+from app.services.ctem.cases import member_reopen
 from app.services.ctem.risks import close_reasons
+from app.services.ctem.scoping import advisory_members
 
 
 async def reopen_listed(
@@ -40,16 +43,11 @@ async def reopen_listed(
     A signal still marked closed at source while its member stayed open (another finding folded into it was open)
     has its mark cleared here too, so the member never closes on a finding the source lists. The caller commits.
     """
-    from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
-    from app.services.ctem.cases import member_reopen
-    from app.services.ctem.risks.close_reasons import SIGNAL_SOURCE
-    from app.services.ctem.scoping.advisory_members import FOLDED_INTO
-
     member, own = aliased(CtemCaseIssue), aliased(CtemCaseIssue)
-    folded = CtemSignal.decision[FOLDED_INTO].astext
+    folded = CtemSignal.decision[advisory_members.FOLDED_INTO].astext
     signal_id = cast(CtemSignal.id, String)
     has_own = select(own.id).where(
-        own.case_id == CtemSignal.case_id, own.source == SIGNAL_SOURCE, own.external_id == signal_id
+        own.case_id == CtemSignal.case_id, own.source == close_reasons.SIGNAL_SOURCE, own.external_id == signal_id
     )
     scope = (
         CtemSignal.organization_id == organization_id,
@@ -62,11 +60,11 @@ async def reopen_listed(
             member,
             and_(
                 member.case_id == CtemSignal.case_id,
-                member.source == SIGNAL_SOURCE,
+                member.source == close_reasons.SIGNAL_SOURCE,
                 member.open.is_(False),
                 or_(
                     member.external_id == signal_id,
-                    literal(f"{SIGNAL_SOURCE}:") + member.external_id == folded,
+                    literal(f"{close_reasons.SIGNAL_SOURCE}:") + member.external_id == folded,
                     # A signal the boot repair folded names no member: any closed member of its case may be its own.
                     and_(folded.is_(None), ~has_own.exists()),
                 ),
@@ -75,10 +73,14 @@ async def reopen_listed(
         .where(*scope)
     )
     marked = await db.execute(
-        select(CtemSignal.source_external_id).where(*scope, CtemSignal.decision[CLOSED_AT_SOURCE].astext.is_not(None))
+        select(CtemSignal.source_external_id).where(
+            *scope, CtemSignal.decision[signal_facts.CLOSED_AT_SOURCE].astext.is_not(None)
+        )
     )
     wanted = set(listed) | set(held)
-    members = [(str(key), (case, f"{SIGNAL_SOURCE}:{ref}")) for key, case, ref in closed.all() if key in wanted]
+    members = [
+        (str(key), (case, f"{close_reasons.SIGNAL_SOURCE}:{ref}")) for key, case, ref in closed.all() if key in wanted
+    ]
     by_source = await close_reasons.source_closed(db, {ref for _key, ref in members}) if members else set()
     keys = {key for key, ref in members if ref in by_source} | _in(marked.scalars().all(), wanted)
     reopened = 0

@@ -17,18 +17,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.integrations.providers.openaev import paths
 from app.models.ctem_case import OPEN_STATES
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.cases import (
+    case_due,
+    case_publish,
+    case_severity,
+    drift_titles,
+    openaev_events,
+    signal_admission,
+)
+from app.services.ctem.core import clock, loop_stream, system_actor
+from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import exposure_hold as ctem_exposure_hold
 from app.services.ctem.scoping import exposure_read as facts
-from app.services.ctem.signals import listed_assets
+from app.services.ctem.scoping import exposure_rescan, open_cases, pending_events, scope_gate
+from app.services.ctem.signals import listed_assets, signal_listeners
 from app.services.ctem.signals.listed_assets import OPEN_PORT_UNNAMED
 
 logger = logging.getLogger(__name__)
 
 
 async def _read(integration_id: str, method: str, path: str, body: Any) -> Any:
-    from app.services.ctem.cases.openaev_events import _read_object
-
-    return await _read_object(integration_id, path, method=method, body=body)
+    return await openaev_events._read_object(integration_id, path, method=method, body=body)
 
 
 async def note_port_finding(
@@ -43,15 +52,12 @@ async def note_port_finding(
 
     A failure never refuses the finding: it is logged and nothing is written.
     """
-    from app.services.ctem.signals.signal_listeners import FINDING_ASSET_IDS
-
     if provider != facts.PROVIDER:
         return []
     found = ctem_exposure_hold.finding_ports(evidence)
-    asset_ids = [str(i) for i in evidence.get(FINDING_ASSET_IDS) or [] if i]
+    asset_ids = [str(i) for i in evidence.get(signal_listeners.FINDING_ASSET_IDS) or [] if i]
     if not found or not asset_ids:
         return []
-    from app.services.ctem.scoping.scope_gate import WEB_PORTS_CAP
 
     woken: ctem_exposure_hold.Woken = []
     try:
@@ -67,7 +73,7 @@ async def note_port_finding(
                         ctem_exposure_hold._settled(),
                         and_(
                             CtemSignal.state == "case_opened",
-                            CtemSignal.decision["severity_capped_by"].astext == WEB_PORTS_CAP,
+                            CtemSignal.decision["severity_capped_by"].astext == scope_gate.WEB_PORTS_CAP,
                         ),
                     ),
                 )
@@ -93,10 +99,8 @@ async def _ports_read(db: AsyncSession, row: CtemSignal, found: list[dict[str, A
 
 
 async def _decide(db: AsyncSession, row: CtemSignal) -> ctem_exposure_hold.Woken:
-    from app.services.ctem.cases.signal_admission import evaluate_after_record
-
     await db.flush()
-    return [(row, await evaluate_after_record(db, row, created=False))]
+    return [(row, await signal_admission.evaluate_after_record(db, row, created=False))]
 
 
 async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[str, Any]]) -> ctem_exposure_hold.Woken:
@@ -104,11 +108,6 @@ async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[st
 
     One scan reports its ports one by one, so the case may open on 443 a moment before 8080 is known.
     """
-    from app.services.ctem.cases import case_due, case_severity
-    from app.services.ctem.core import clock
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import open_cases, pending_events
     from app.services.organization import profile as org_context
 
     decision = dict(row.decision or {})
@@ -125,9 +124,8 @@ async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[st
     decision.pop("severity_capped_by", None)
     row.decision = {**decision, "severity": severity, "sla_hours": hours}
     pending = pending_events.PendingEvents()
-    from app.services.ctem.cases.drift_titles import retitle_drift_case
 
-    if await retitle_drift_case(db, case, now=now):
+    if await drift_titles.retitle_drift_case(db, case, now=now):
         pending.verticals.add(case.vertical)
         pending.frame(case, "title", now)
     if case.severity is None or case_severity.severity_rank(severity) < case_severity.severity_rank(case.severity):
@@ -143,7 +141,7 @@ async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[st
         db.add(
             case_events.case_event(
                 case.id,
-                SYSTEM_ACTOR,
+                system_actor.SYSTEM_ACTOR,
                 "note",
                 now,
                 reason=f"Priority {before} -> {severity}: OpenAEV read more than the web ports open ({ports})",
@@ -156,16 +154,17 @@ async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[st
 
 async def publish(db: AsyncSession, woken: ctem_exposure_hold.Woken) -> None:
     """Raise the events of the signals decided again; call it after the commit."""
-    from app.services.ctem.cases.case_publish import publish_pending
-    from app.services.ctem.core.loop_stream import publish_signal_update
-
     for row, pending in woken:
-        await publish_pending(pending)
-        await publish_signal_update(db, row)
+        await case_publish.publish_pending(pending)
+        await loop_stream.publish_signal_update(db, row)
 
 
 async def note_finished_scan(
-    event: str, payload: Mapping[str, Any], *, integration_id: str | None, reader: ctem_exposure_hold.Reader | None = None
+    event: str,
+    payload: Mapping[str, Any],
+    *,
+    integration_id: str | None,
+    reader: ctem_exposure_hold.Reader | None = None,
 ) -> int:
     """Mark the port scans of a finished simulation or atomic test as due on the held signals. Never raises.
 
@@ -174,10 +173,8 @@ async def note_finished_scan(
     many signals were marked.
     """
     from app.core.database import async_session
-    from app.services.ctem.cases.openaev_events import delivered
-    from app.services.ctem.scoping.exposure_rescan import is_exposure_scan
 
-    resource_id = delivered(payload).get("resource_id", "")
+    resource_id = openaev_events.delivered(payload).get("resource_id", "")
     if event not in ctem_exposure_hold.FINISHED_EVENTS or not resource_id or not integration_id:
         return 0
     reader = reader or _read
@@ -200,9 +197,11 @@ async def note_finished_scan(
             row = await reader(integration_id, "get", paths.inject(resource_id), None)
             injects = [{**row, "inject_id": resource_id}] if isinstance(row, dict) else []
         else:
-            found = await ctem_exposure_hold._pages(reader, integration_id, paths.simulation_injects_search(resource_id))
+            found = await ctem_exposure_hold._pages(
+                reader, integration_id, paths.simulation_injects_search(resource_id)
+            )
             injects = found if isinstance(found, list) else []
-        scans = [str(r["inject_id"]) for r in injects if r.get("inject_id") and is_exposure_scan(r)]
+        scans = [str(r["inject_id"]) for r in injects if r.get("inject_id") and exposure_rescan.is_exposure_scan(r)]
         if not scans:
             return 0
         marked = 0
@@ -225,11 +224,15 @@ async def note_finished_scan(
         return 0
 
 
-async def _apply(db: AsyncSession, signal_id: uuid.UUID, look: ctem_exposure_hold._Look, now: datetime) -> tuple[ctem_exposure_hold.Woken, str]:
+async def _apply(
+    db: AsyncSession, signal_id: uuid.UUID, look: ctem_exposure_hold._Look, now: datetime
+) -> tuple[ctem_exposure_hold.Woken, str]:
     """Write *look* on its signal, still held or settled, and decide it again when it changes the answer."""
     row = (
         await db.execute(
-            select(CtemSignal).where(CtemSignal.id == signal_id, or_(ctem_exposure_hold._held(), ctem_exposure_hold._settled())).with_for_update()
+            select(CtemSignal)
+            .where(CtemSignal.id == signal_id, or_(ctem_exposure_hold._held(), ctem_exposure_hold._settled()))
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if row is None:
@@ -252,7 +255,11 @@ async def _apply(db: AsyncSession, signal_id: uuid.UUID, look: ctem_exposure_hol
 
 
 async def settle_held(
-    *, deadline: float | None = None, now: datetime | None = None, reader: ctem_exposure_hold.Reader | None = None, batch: int = ctem_exposure_hold.BATCH
+    *,
+    deadline: float | None = None,
+    now: datetime | None = None,
+    reader: ctem_exposure_hold.Reader | None = None,
+    batch: int = ctem_exposure_hold.BATCH,
 ) -> dict[str, int]:
     """Read the finished scans of the held signals and decide each one its result answers; the counts.
 
@@ -272,7 +279,11 @@ async def settle_held(
             or_(
                 and_(ctem_exposure_hold._held(), looked < (at - ctem_exposure_hold.HELD_REST).isoformat()),
                 and_(ctem_exposure_hold._settled(), looked < (at - ctem_exposure_hold.SETTLED_REST).isoformat()),
-                and_(or_(ctem_exposure_hold._held(), ctem_exposure_hold._settled()), due, looked < (at - ctem_exposure_hold.DUE_REST).isoformat()),
+                and_(
+                    or_(ctem_exposure_hold._held(), ctem_exposure_hold._settled()),
+                    due,
+                    looked < (at - ctem_exposure_hold.DUE_REST).isoformat(),
+                ),
             ),
         )
         .order_by(looked, CtemSignal.id)

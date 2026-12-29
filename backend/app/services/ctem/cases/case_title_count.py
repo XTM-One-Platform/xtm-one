@@ -27,6 +27,9 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import case_devices
+from app.services.ctem.cases import coverage_case, patch_case_title
+from app.services.ctem.core import system_actor
 from app.services.ctem.scoping import claimed_devices as ctem_claimed_devices
 
 if TYPE_CHECKING:
@@ -62,13 +65,9 @@ def recounted_title(title: str, count: int) -> str | None:
     return _FINAL_COUNT.sub(lambda m: f"{m[1]}{count}{m[3]}{'' if count == 1 else 's'}", text)
 
 
-
-
 def counts_open_devices(case: Any) -> bool:
     """Whether the titles of *case* count its open devices: a coverage case (#6682, pure)."""
-    from app.services.ctem.cases.coverage_case import is_coverage_case
-
-    return is_coverage_case(case)
+    return coverage_case.is_coverage_case(case)
 
 
 def title_devices(case: Any, devices: CaseDevices) -> int | None:
@@ -96,10 +95,9 @@ async def recount_title(db: AsyncSession, case: Any, *, devices: CaseDevices, no
     title = recounted_title(case.title or "", count) if count is not None else None
     if title is None:
         return False
-    from app.services.ctem.cases.patch_case_title import set_case_title
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-
-    return await set_case_title(db, case, title, actor=SYSTEM_ACTOR, reason=RECOUNTED, now=now or datetime.now(UTC))
+    return await patch_case_title.set_case_title(
+        db, case, title, actor=system_actor.SYSTEM_ACTOR, reason=RECOUNTED, now=now or datetime.now(UTC)
+    )
 
 
 async def follow_devices(
@@ -110,21 +108,18 @@ async def follow_devices(
     A patch title a rule wrote is written again from its CVEs and devices (#5640); any other final device count is
     recounted. Never raises: the join, the merge or the split stands. The caller commits.
     """
-    from app.services.ctem.assets.case_devices import case_devices
-    from app.services.ctem.cases.patch_case_title import is_rule_title, retitle_patch_case
-
-    ruled = getattr(case, "remediation_kind", None) == "patch" and is_rule_title(case.title)
+    ruled = getattr(case, "remediation_kind", None) == "patch" and patch_case_title.is_rule_title(case.title)
     if not ruled and counted_devices(case.title) is None:
         return False
     if devices is None:
         try:
             await db.flush()
             async with db.begin_nested():
-                devices = await case_devices(db, case)
+                devices = await case_devices.case_devices(db, case)
         except Exception:
             logger.warning("CTEM case %s: its devices could not be read, its title is kept", case.id, exc_info=True)
             return False
-    if ruled and await retitle_patch_case(db, case, now=now, devices=devices):
+    if ruled and await patch_case_title.retitle_patch_case(db, case, now=now, devices=devices):
         return True
     return await recount_title(db, case, now=now, devices=devices)
 
@@ -147,7 +142,6 @@ async def recount_open_titles(
     and a stop there would never let the sweep complete.
     """
     from app.models.ctem_case import OPEN_STATES, CtemCase
-    from app.services.ctem.assets.case_devices import case_devices, inventory_index
 
     now = now or datetime.now(UTC)
     lowered = func.lower(CtemCase.title)
@@ -176,12 +170,12 @@ async def recount_open_titles(
             continue
         org = case.organization_id
         if org not in indexes:
-            indexes[org] = await inventory_index(db, org)
+            indexes[org] = await case_devices.inventory_index(db, org)
         if indexes[org] is None:
             continue
         try:
             async with db.begin_nested():
-                devices = await case_devices(db, case, index=indexes[org])
+                devices = await case_devices.case_devices(db, case, index=indexes[org])
         except Exception:
             logger.warning("CTEM case %s: its devices could not be read", case_id, exc_info=True)
             continue

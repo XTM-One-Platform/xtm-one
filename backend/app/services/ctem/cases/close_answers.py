@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import decision_notes, decision_recheck, gate_answers, gate_keys, open_gates
 from app.services.ctem.cases.open_gates import SCOPING_GATE
 from app.services.ctem.core import clock
 
@@ -75,17 +76,14 @@ async def read_decision(
 
     *reads* says whether the option is the close asked about.
     """
-    from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
-    from app.services.ctem.cases.gate_answers import NO_ANSWERED_CLOSE, person_answered_decision
-
     try:
-        _person, item, decision, gate, option, label, words = await person_answered_decision(
-            db, case, item_id, template=NO_ANSWERED_CLOSE
+        _person, item, decision, gate, option, label, words = await gate_answers.person_answered_decision(
+            db, case, item_id, template=gate_answers.NO_ANSWERED_CLOSE
         )
     except rules.CaseRuleError:
         return None
     answered = (item.payload or {}).get("answer") or {}
-    if answered.get(NOT_APPLIED_KEY):
+    if answered.get(decision_recheck.NOT_APPLIED_KEY):
         # Held for a joined signal (#5169): recorded, not a decision yet.
         return None
     verdict = WORDS if not option.strip() else CLOSES if reads(gate, option, label) else DECLINES
@@ -103,7 +101,6 @@ async def newest_close_answer(db: AsyncSession, case: Any) -> CloseAnswer | None
     """
     from app.models.ctem_case import CtemCaseEvent
     from app.models.work_item import WorkItem
-    from app.services.ctem.cases.open_gates import waited_item_keys
 
     rows = await db.scalars(
         select(CtemCaseEvent).where(
@@ -141,7 +138,7 @@ async def newest_close_answer(db: AsyncSession, case: Any) -> CloseAnswer | None
             # The option, or the words a run recorded as this option (CTEM_EXPOSURE_PROOF_RULE).
             answers.append(CloseAnswer(CLOSES, at, True, read.said, item_id))
     cards = await db.execute(
-        select(WorkItem.id).where(WorkItem.correlation_key.in_(waited_item_keys(GATE, str(case.id))))
+        select(WorkItem.id).where(WorkItem.correlation_key.in_(open_gates.waited_item_keys(GATE, str(case.id))))
     )
     for card_id in cards.scalars():
         # A card filed with no wait on the history: its answer is the person's word all the same.
@@ -163,9 +160,7 @@ def _newest(answers: Iterable[CloseAnswer]) -> CloseAnswer | None:
 
 def _held_since(said: dict[str, Any]) -> datetime | None:
     """When a person gave the answer *said* the platform applied after a re-check (#6580), else ``None`` (pure)."""
-    from app.services.ctem.cases.decision_notes import APPLIED_AFTER_RECHECK_KEY
-
-    if not said.get(APPLIED_AFTER_RECHECK_KEY):
+    if not said.get(decision_notes.APPLIED_AFTER_RECHECK_KEY):
         return None
     try:
         return clock.as_utc(datetime.fromisoformat(str(said.get("answered_at"))))
@@ -186,7 +181,6 @@ async def not_relevant_answer(
     chosen, a ticket opened) neither closes nor declines; the newest is returned when nothing else was answered.
     """
     from app.models.work_item import WorkItem
-    from app.services.ctem.cases.gate_keys import item_keys
 
     passed = str(decision_item_id or "").strip().lower()
     ids = [passed] if passed else []
@@ -195,7 +189,9 @@ async def not_relevant_answer(
         for row in history
         if getattr(row, "kind", None) == "gate" and getattr(row, "to_value", None) == "answered"
     ]
-    cards = await db.execute(select(WorkItem.id).where(WorkItem.correlation_key.in_(list(item_keys(str(case.id))))))
+    cards = await db.execute(
+        select(WorkItem.id).where(WorkItem.correlation_key.in_(list(gate_keys.item_keys(str(case.id)))))
+    )
     ids += [str(card_id) for card_id in cards.scalars()]
     answers = [
         read

@@ -13,7 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.providers.openaev import asset_reads
 from app.models.ctem_case import OPEN_STATES, CtemCase
+from app.services.ctem.cases import openaev_events
 from app.services.ctem.scoping import exposure_rescan as ctem_exposure_rescan
+from app.services.ctem.scoping import openaev_injects
 
 
 async def _identity_reader(integration_id: str, method: str, path: str, body: Any) -> Any:
@@ -22,11 +24,8 @@ async def _identity_reader(integration_id: str, method: str, path: str, body: An
     #4558: it read with the owner's credential through a helper #4292 removed, so every
     coverage read failed on an import error and no case got its covering scan.
     """
-    from app.services.ctem.cases.openaev_events import _read_object
-    from app.services.ctem.scoping.openaev_injects import GONE
-
-    found = await _read_object(integration_id, path, method=method, body=body)
-    return None if found is GONE else found
+    found = await openaev_events._read_object(integration_id, path, method=method, body=body)
+    return None if found is openaev_injects.GONE else found
 
 
 async def attach_rescan_plans(
@@ -48,7 +47,9 @@ async def attach_rescan_plans(
     """
     now = now or datetime.now(UTC)
     reader = reader or _identity_reader
-    integrations = integration_ids if integration_ids is not None else await ctem_exposure_rescan._openaev_integrations(db)
+    integrations = (
+        integration_ids if integration_ids is not None else await ctem_exposure_rescan._openaev_integrations(db)
+    )
     if not integrations:
         return 0
     ctem_exposure_rescan._forget_aged_checks()

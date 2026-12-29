@@ -59,7 +59,9 @@ def repaired_cve_case(case: Any, signals: list[Any]) -> tuple[str, str] | None:
         for signal in signals:
             evidence = getattr(signal, "evidence", None)
             if isinstance(evidence, dict) and signal_facts.signal_fixes_of(evidence):
-                offered = fix_resolution.with_product_fixes(case_fix.CaseFix(key="", kind="patch", title=""), evidence).fixed_versions
+                offered = fix_resolution.with_product_fixes(
+                    case_fix.CaseFix(key="", kind="patch", title=""), evidence
+                ).fixed_versions
                 fixes = ctem_case_fixes.merged_product_fixes(fixes, offered)
     if fixes != before_fixes:
         case.fixed_versions = fixes
@@ -73,7 +75,7 @@ def repaired_cve_case(case: Any, signals: list[Any]) -> tuple[str, str] | None:
     if case.product_label == before_label and fixes == before_fixes:
         return None
     if before_label and case.product_label != before_label and before_label in (case.title or ""):
-        case.title = case.title.replace(before_label, case.product_label)[:case_events.COLUMN_MAX]
+        case.title = case.title.replace(before_label, case.product_label)[: case_events.COLUMN_MAX]
 
     return ctem_case_fixes.fixes_change(before_fixes, fixes, labels=(before_label, case.product_label))
 
@@ -141,7 +143,9 @@ async def repair_cve_cases(
         await _write_cve_repair_cursor(vertical, "done", CVE_REPAIR_DONE_SECONDS)
     else:
         last = cases[-1]
-        await _write_cve_repair_cursor(vertical, f"{last.created_at.isoformat()}|{last.id}", sweep_pace.SWEEP_STEP_SECONDS)
+        await _write_cve_repair_cursor(
+            vertical, f"{last.created_at.isoformat()}|{last.id}", sweep_pace.SWEEP_STEP_SECONDS
+        )
     if not cases:
         return 0
     signals: dict[uuid.UUID, list[CtemSignal]] = {}
@@ -155,6 +159,10 @@ async def repair_cve_cases(
         if not attached or (change := repaired_cve_case(case, attached)) is None:
             continue
         before, after = change
-        db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, from_value=before, to_value=after, reason=CVE_REPAIR_REASON))
+        db.add(
+            case_events.case_event(
+                case.id, SYSTEM_ACTOR, "note", now, from_value=before, to_value=after, reason=CVE_REPAIR_REASON
+            )
+        )
         repaired += 1
     return repaired

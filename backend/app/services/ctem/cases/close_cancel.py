@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services.ctem.cases import case_event_rows
+from app.services.ctem.cases import case_delete, case_event_rows, evidence_requests, gate_answers
 from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
@@ -45,8 +45,6 @@ async def cancel_on_close(
     (``gate_answers.pair_waits_on_close``, #4677), whoever closed it.
     Answers how many items were cancelled.
     """
-    from app.services.ctem.cases.case_delete import cancel_case_work
-
     if actor_kind == "user":
         who = f"a person ({actor})"
     elif actor_kind == "system":
@@ -54,7 +52,7 @@ async def cancel_on_close(
         who = "the platform"
     else:
         who = f"{actor_kind} {actor}"
-    items, _ = await cancel_case_work(
+    items, _ = await case_delete.cancel_case_work(
         db,
         case,
         item_result=CLOSED_ITEM_RESULT.format(case_id=case.id, state=state, who=who),
@@ -70,10 +68,9 @@ async def cancel_on_close(
     if actor_kind == "system":
         # A case the platform closed asks no more facts (#3560): a reopen files fresh requests.
         await answer_open_evidence_requests(db, case, now=now, asked_before=closed_at)
-    from app.services.ctem.cases.gate_answers import pair_waits_on_close
 
     # A closed case waits on nobody (#4677): every gate still waiting is answered closed_with_case.
-    await pair_waits_on_close(db, case, now=now)
+    await gate_answers.pair_waits_on_close(db, case, now=now)
     return len(items)
 
 
@@ -91,15 +88,13 @@ async def answer_open_evidence_requests(
     :data:`OBSOLETE_EVIDENCE_REQUEST`. With *asked_before*, a request last opened after it
     is new and stays open. The caller commits.
     """
-    from app.services.ctem.cases.evidence_requests import open_evidence_requests
-
     rows = await db.execute(
         select(CtemCaseEvent)
         .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
         .order_by(CtemCaseEvent.at.asc())
     )
     history = list(rows.scalars())
-    pending = open_evidence_requests(history)
+    pending = evidence_requests.open_evidence_requests(history)
     if asked_before is not None:
         bound = clock.as_utc(asked_before)
         opened: dict[str, datetime | None] = {}

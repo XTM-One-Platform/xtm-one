@@ -10,8 +10,11 @@ import time
 from typing import Any
 
 from app.core.utils import format_exception_message
+from app.services.ctem.cases import openaev_deliveries, source_events
+from app.services.ctem.cases import openaev_events as ctem_openaev_events
 from app.services.ctem.core import cpu_lanes
-from app.services.ctem.scoping import gate_reads
+from app.services.ctem.scoping import analyst_mark as ctem_analyst_mark
+from app.services.ctem.scoping import gate_reads, scope_gate_store
 from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
 logger = logging.getLogger(__name__)
@@ -26,9 +29,6 @@ async def record(
     connection budget, so draining an OpenCTI catch-up never takes the web pool the UI waits on.
     """
     from app.core.database import intake_session
-    from app.services.ctem.cases import openaev_deliveries, source_events
-    from app.services.ctem.cases import openaev_events as ctem_openaev_events
-    from app.services.ctem.scoping import analyst_mark as ctem_analyst_mark
 
     lap = time.monotonic()
     if provider == "openaev":
@@ -275,7 +275,10 @@ async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> bool:
 
 
 async def drain_within(
-    budget_seconds: float = ctem_signal_inbox.DRAIN_BUDGET_SECONDS, limit: int = ctem_signal_inbox.DRAIN_BATCH, *, deadline: float | None = None
+    budget_seconds: float = ctem_signal_inbox.DRAIN_BUDGET_SECONDS,
+    limit: int = ctem_signal_inbox.DRAIN_BATCH,
+    *,
+    deadline: float | None = None,
 ) -> dict[str, int]:
     """Drain batch after batch until the inbox is empty or the deadline has passed; the summed counts.
 
@@ -311,15 +314,13 @@ async def _drain_pass(
 
     *cpu_started*: the process CPU and the CPU of this (the event loop's) thread when the pass began.
     """
-    from app.services.ctem.scoping.scope_gate_store import local_record_time_gate, shared_reads
-
     # #4152: each delivery records in its own session, so the scope gate rebuilt the organization's
     # software profile and link index for every one (seconds each on a large inventory: every
     # delivery ran past RECORD_TIMEOUT_SECONDS). One pass shares them, as the purge resync does (#3139).
     # #4172: and the passes keep them from one to the next, built ahead of any recording.
     # #4280: and no delivery waits on an OpenCTI read at record time: a signal that needs one is
     # recorded ``new`` and decided by the scope gate's bulk pass (``drain_new``), reads taken up front.
-    with shared_reads(ctem_signal_inbox._SHARED_GATE_READS), local_record_time_gate():
+    with scope_gate_store.shared_reads(ctem_signal_inbox._SHARED_GATE_READS), scope_gate_store.local_record_time_gate():
         ready = await gate_reads.cached_reads_ready(stop)
         ctem_signal_inbox._lap(phases, "gate", started)
         if not ready:

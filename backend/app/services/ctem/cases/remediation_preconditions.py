@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCaseEvent
+from app.services.ctem.cases import decision_notes
 
 
 async def remediation_preconditions(db: AsyncSession, case_id: Any) -> list[str]:
@@ -18,8 +19,6 @@ async def remediation_preconditions(db: AsyncSession, case_id: Any) -> list[str]
     ticket the Mobilize step opens carries them. Empty when none was chosen or none given.
     """
     from sqlalchemy import or_, select
-
-    from app.services.ctem.cases import decision_notes
 
     notes = (
         await db.execute(

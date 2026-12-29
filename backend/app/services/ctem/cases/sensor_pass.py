@@ -11,7 +11,11 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.cases import case_publish, case_rescope, device_lifecycle, signal_admission, signal_record
 from app.services.ctem.cases import sensor_coverage as ctem_sensor_coverage
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import signal_sources
+from app.services.ctem.signals import signals as ctem_signals
 
 
 async def evaluate(
@@ -31,18 +35,16 @@ async def evaluate(
     is given the position after each committed page (the last record id and the counts so far); *resume* is that
     position, so the next run goes on after the last page committed and judges each device once.
     """
-    from app.services.ctem.cases import case_publish, signal_admission, signal_record
-    from app.services.ctem.cases.device_lifecycle import past
-    from app.services.ctem.scoping import pending_events
-    from app.services.ctem.signals import signals as ctem_signals
-    from app.services.ctem.signals.signal_sources import excluded_for, is_excluded
-
     at = now or datetime.now(UTC)
-    if is_excluded(await excluded_for(db, organization_id, profile), ctem_sensor_coverage.PATH, ctem_sensor_coverage.PROVIDER, ctem_sensor_coverage.KIND):
+    if signal_sources.is_excluded(
+        await signal_sources.excluded_for(db, organization_id, profile),
+        ctem_sensor_coverage.PATH,
+        ctem_sensor_coverage.PROVIDER,
+        ctem_sensor_coverage.KIND,
+    ):
         return {"recorded": 0, "skipped": "excluded"}
     if not await ctem_sensor_coverage._edr_present(db, organization_id):
         return {"recorded": 0, "skipped": "no_edr_source"}
-    from app.services.ctem.cases.case_rescope import refused_premises
 
     counts = {
         "devices": 0,
@@ -66,7 +68,7 @@ async def evaluate(
         if counts["devices"] >= ctem_sensor_coverage.MAX_RECORDS:
             truncated = True
             break
-        if past(deadline):
+        if device_lifecycle.past(deadline):
             return {**counts, "complete": False}
         size = min(ctem_sensor_coverage.PAGE_SIZE, ctem_sensor_coverage.MAX_RECORDS - counts["devices"])
         page = await ctem_sensor_coverage._read_devices(db, organization_id, after, size)
@@ -74,7 +76,9 @@ async def evaluate(
             break
         counts["devices"] += len(page)
         seen = await ctem_sensor_coverage._sensor_seen(db, organization_id, page)
-        matches = await ctem_sensor_coverage.match_sensors(db, organization_id, ctem_sensor_coverage._unsensored(page, seen))
+        matches = await ctem_sensor_coverage.match_sensors(
+            db, organization_id, ctem_sensor_coverage._unsensored(page, seen)
+        )
         if silenced := ctem_sensor_coverage._silenced(page, seen, at - timedelta(days=stale_days)):
             matches = {**matches, **await ctem_sensor_coverage.replacing_sensors(db, organization_id, silenced)}
         found = ctem_sensor_coverage.findings(page, seen, now=at, stale_days=stale_days, done=done, matches=matches)
@@ -82,11 +86,15 @@ async def evaluate(
         settled = await ctem_sensor_coverage._settled(db, organization_id, found)
         # #4803: a silent sensor whose device every other source stopped seeing too is not a coverage gap;
         # #6397: neither is a no_sensor device every device-reported source stopped seeing past the threshold.
-        refused = await refused_premises(
+        refused = await case_rescope.refused_premises(
             db,
             organization_id,
             [
-                (f"{ctem_sensor_coverage.PATH}:{ctem_sensor_coverage.PROVIDER}:{detail}:{ctem_sensor_coverage.device_key(record)}", evidence, at)
+                (
+                    f"{ctem_sensor_coverage.PATH}:{ctem_sensor_coverage.PROVIDER}:{detail}:{ctem_sensor_coverage.device_key(record)}",
+                    evidence,
+                    at,
+                )
                 for record, detail, evidence in found
                 if ctem_sensor_coverage.device_key(record) not in settled
             ],

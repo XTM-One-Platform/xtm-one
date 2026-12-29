@@ -13,11 +13,11 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services.ctem.cases import case_due, case_severity
+from app.services.ctem.cases import case_due, case_merge, case_scoping_origin, case_severity
 from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events, case_keys
-from app.services.ctem.scoping import case_relevance, loop_requests, pending_events
+from app.services.ctem.scoping import case_history, case_relevance, loop_requests, pending_events, stale_decisions
 from app.services.ctem.scoping import open_cases as ctem_open_cases
 
 logger = logging.getLogger(__name__)
@@ -110,14 +110,12 @@ async def supersede_after_fold(
     the survivor names what was folded (*note* replaces it: the boot repair of a fold made before the
     upgrade names why). Answers how many cards were superseded; never raises.
     """
-    from app.services.ctem.scoping import case_history
-    from app.services.ctem.scoping.stale_decisions import open_decisions
     from app.services.work_item_case_decision_fold import platform_cancel
 
     superseded = 0
     try:
         async with db.begin_nested():
-            for item in await open_decisions(db, str(survivor.id)):
+            for item in await stale_decisions.open_decisions(db, str(survivor.id)):
                 key = str(getattr(item, "correlation_key", None) or "")
                 if key != f"{REMEDIATION_DECISION_PREFIX}{survivor.id}":
                     continue
@@ -167,9 +165,7 @@ async def fold_keeping_urgency(
 
     #6450: a folded case scoped ``proven not affected`` gives neither, as in ``merge_cases``.
     """
-    from app.services.ctem.cases.case_scoping_origin import not_affected_cases
-
-    settled = await not_affected_cases(db, [c.id for c in others])
+    settled = await case_scoping_origin.not_affected_cases(db, [c.id for c in others])
     joined = [survivor, *(c for c in others if c.id not in settled)]
     severities = [c.severity for c in joined if c.severity in case_severity.SEVERITY_RANK]
     slas = [due for c in joined if (due := clock.as_utc(c.sla_due_at)) is not None]
@@ -195,8 +191,6 @@ async def fold_cases(
     now: datetime,
 ) -> bool:
     """Merge *others* into *survivor* under every key's lock, in a savepoint; False when it failed (logged)."""
-    from app.services.ctem.cases import case_merge
-
     try:
         async with db.begin_nested():
             for key in sorted({case_keys.canonical_key(k) for c in [survivor, *others] for k in c.keys or []}):

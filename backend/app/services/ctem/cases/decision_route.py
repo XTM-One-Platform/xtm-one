@@ -11,6 +11,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from app.services.ctem.core import access as ctem_access
+from app.services.ctem.risks import team_members
+
 logger = logging.getLogger(__name__)
 
 
@@ -147,8 +150,6 @@ def may_move(last_moved_at: datetime | None, now: datetime, *, damping: timedelt
 
 
 async def _decides(db: Any, user_id: uuid.UUID | None) -> bool:
-    from app.services.ctem.core import access as ctem_access
-
     return user_id is not None and await ctem_access.may_decide(db, user_id)
 
 
@@ -156,17 +157,15 @@ async def _group_deciders(db: Any, group_id: uuid.UUID | None) -> list[uuid.UUID
     """The active managers, then members, of *group_id* who may decide (#5271: who acts for a team owner)."""
     if group_id is None:
         return []
-    from app.services.ctem.risks.team_members import team_member_ids
 
-    return [uid for uid in await team_member_ids(db, group_id) if await _decides(db, uid)]
+    return [uid for uid in await team_members.team_member_ids(db, group_id) if await _decides(db, uid)]
 
 
 async def _grants_decide(db: Any, group_id: uuid.UUID) -> bool:
     """Whether *group_id* carries a role with ``ctem.cases.decide`` (#5157: a role capability, not a group field)."""
     from app.models.group import Group
-    from app.services.ctem.core.access import decide_groups_query
 
-    row = (await db.execute(decide_groups_query().where(Group.id == group_id))).first()
+    row = (await db.execute(ctem_access.decide_groups_query().where(Group.id == group_id))).first()
     return row is not None
 
 
@@ -272,7 +271,6 @@ async def _move_pending_cards(db: Any, case: Any, *, now: datetime) -> int:
 
 async def route_decision(db: Any, case: Any) -> DecisionRoute:
     """The :class:`DecisionRoute` of *case*'s decision cards; an empty route when the reads fail (today's routing)."""
-    from app.services.ctem.core import access as ctem_access
     from app.services.work_item_recipient import group_refs
 
     try:

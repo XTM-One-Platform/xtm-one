@@ -48,8 +48,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.builtin_agents import CTEM_CASE_ASSIGNMENT_NAME, CTEM_LOOP_CASE_FLEET
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
+from app.services.ctem.cases import case_topics, sweep_pace
+from app.services.ctem.scoping import pending_events
 
 logger = logging.getLogger(__name__)
 
@@ -128,12 +129,15 @@ def owner_fleet(trigger_path: str | None, fleets: Iterable[CaseFleet]) -> CaseFl
 
 def owner_of(trigger_path: str | None, fleets: Iterable[CaseFleet]) -> str:
     """The owner token of a case on *trigger_path*; the CTEM loop's when no active fleet holds it."""
+    from app.agents.builtin_agents import CTEM_LOOP_CASE_FLEET
+
     found = owner_fleet(trigger_path, fleets)
     return found.token if found is not None else CTEM_LOOP_CASE_FLEET
 
 
 async def case_fleets(db: AsyncSession) -> list[CaseFleet]:
     """Every live fleet declaring case ownership, ``active`` when a home member's case automation is on."""
+    from app.agents.builtin_agents import CTEM_CASE_ASSIGNMENT_NAME
     from app.models.assignment import Assignment
     from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
 
@@ -242,6 +246,8 @@ async def _answered_case_ids(db: AsyncSession, asks: dict[str, datetime | None])
     counts as that run's case, so a case further down a waiting batch is never
     asked again while the batch waits (#2447).
     """
+    from app.agents.builtin_agents import CTEM_CASE_ASSIGNMENT_NAME
+
     if not asks:
         return set()
     from sqlalchemy import ColumnElement, or_
@@ -494,9 +500,8 @@ async def catch_up_places(
     except Exception:
         logger.warning("CTEM case catch-up backlog unreadable; the case read answers without it", exc_info=True)
         return {}
-    from app.services.ctem.cases.sweep_pace import sweep_seconds
 
-    every = sweep_seconds()
+    every = sweep_pace.sweep_seconds()
     places: dict[str, dict[str, Any]] = {}
     for index, (cid, attempt) in enumerate(backlog):
         if cid in wanted:
@@ -686,6 +691,7 @@ async def queue_headroom(db: AsyncSession) -> dict[str, int]:
     """
     from sqlalchemy import func
 
+    from app.agents.builtin_agents import CTEM_CASE_ASSIGNMENT_NAME
     from app.core.config import settings
     from app.models.assignment import Assignment, AssignmentRun
     from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
@@ -754,8 +760,6 @@ async def catch_up(
     if deadline is not None and time.monotonic() >= deadline:
         return 0
     from app.core.database import async_session
-    from app.services.ctem.cases import case_topics
-    from app.services.ctem.scoping import pending_events
     from app.services.platform_events import publish
 
     now = now or datetime.now(UTC)
@@ -800,7 +804,9 @@ async def catch_up(
                         reason="catch-up" if not attempt else f"catch-up, asked again ({attempt + 1}): no run",
                     )
                 )
-                out.append(({**pending_events.case_data(case), OWNER_KEY: owner}, _catch_up_event_id(case.id, owner, attempt)))
+                out.append(
+                    ({**pending_events.case_data(case), OWNER_KEY: owner}, _catch_up_event_id(case.id, owner, attempt))
+                )
             await db.commit()
         raised = 0
         for data, event_id in out:
@@ -829,10 +835,6 @@ async def owners_before(db: AsyncSession, fleet: Any | None = None) -> list[Case
         return None
 
 
-
-
-
-
 async def point_case_listeners(db: AsyncSession, fleet: Any, agent_ids: Iterable[uuid.UUID]) -> int:
     """Point the "Case opened or reopened" automations of *agent_ids* at *fleet*'s owner token.
 
@@ -840,6 +842,7 @@ async def point_case_listeners(db: AsyncSession, fleet: Any, agent_ids: Iterable
     rewritten here, it hears only the cases routed to the fork. Answers how
     many were rewritten. The caller flushes and commits.
     """
+    from app.agents.builtin_agents import CTEM_CASE_ASSIGNMENT_NAME
     from app.models.assignment import Assignment
 
     ids = list(agent_ids)
@@ -865,6 +868,7 @@ async def point_case_listeners(db: AsyncSession, fleet: Any, agent_ids: Iterable
 
 async def owner_view(db: AsyncSession, case: CtemCase) -> dict[str, Any]:
     """The case page's owner line: ``{slug, name, active, fleet_id}``; ``active`` false when no active fleet owns it."""
+    from app.agents.builtin_agents import CTEM_LOOP_CASE_FLEET
     from app.models.fleet import Fleet
 
     fleets = await case_fleets(db)

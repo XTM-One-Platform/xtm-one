@@ -16,11 +16,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.cases import case_open
+from app.services.ctem.assets import live_devices
+from app.services.ctem.cases import case_open, decision_titles, side_finding_record, source_control_reads
+from app.services.ctem.cases import case_side_findings as side
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import case_fix, control_signals, fix_resolution, pending_events
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 logger = logging.getLogger(__name__)
@@ -115,7 +118,9 @@ async def join_loose_control_signals(
             .all()
         )
         joined = 0
-        matching = [s for s in rows if (named := control_signals.control_fix_of(s)) is not None and named.key == fix.key]
+        matching = [
+            s for s in rows if (named := control_signals.control_fix_of(s)) is not None and named.key == fix.key
+        ]
         if not matching:
             return 0
         async with db.begin_nested():
@@ -165,8 +170,6 @@ async def _members_held_elsewhere(
     and so does one already recorded under this control's key: recording it again would change nothing
     and add one more history event each sweep. No read when *recorded* is empty.
     """
-    from app.services.ctem.signals import signals as ctem_signals
-
     ids = {signal_id for named in recorded.values() for signal_id in named}
     if not ids:
         return set()
@@ -224,9 +227,6 @@ async def record_control_members(
     members were tried, so the fold ends inside
     the sweep's budget and its commit keeps them; the next sweep records the rest.
     """
-    from app.services.ctem.cases import case_side_findings as side
-    from app.services.ctem.cases import side_finding_record
-
     try:
         readings: list[dict[str, Any]] = []
         signals = (
@@ -279,16 +279,12 @@ async def record_control_members(
                 break
         if not listed:
             # #5584 reopen 3: no reading lists its devices (a count alone): they are read from the source.
-            from app.services.ctem.cases import source_control_reads
-
             source_evidence = source_control_reads.member_evidence(fix.key)
             if source_evidence is not None:
                 answer = await source_control_reads.read_source(db, fix.key)
                 if answer is not None and answer.lookback_days:
                     # #6852: the kept answer holds the activity; the threshold is this organization's own.
-                    from app.services.ctem.assets.live_devices import stale_after_days
-
-                    stale_days = await stale_after_days(db, case.organization_id)
+                    stale_days = await live_devices.stale_after_days(db, case.organization_id)
                     answer = source_control_reads.within_threshold(answer, fix.key, stale_days, now=now)
                 if answer is not None and not answer.pending:
                     await _note_source_read(db, case, fix.key, answer, now=now)
@@ -379,8 +375,6 @@ def control_device_facts(evidence: dict[str, Any], info: dict[str, str] | None, 
     health control, the line saying the stale-device policy does not apply. With no activity known,
     ``sensor_activity`` says so and no silence is counted: a check-in is no activity (#6852).
     """
-    from app.services.ctem.cases import source_control_reads
-
     out = dict(evidence)
     info = info or {}
     for key in ("device_id", "last_seen", "sensor_last_event"):
@@ -459,8 +453,6 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
     Each member listed gets the read's facts on its
     evidence. Never raises (logged); the caller commits.
     """
-    from app.services.ctem.cases import source_control_reads
-
     try:
         failing = {str(d).strip().lower() for d in answer.devices}
         details = dict(getattr(answer, "details", None) or {})
@@ -492,7 +484,11 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
         capped = answer.listed >= source_control_reads.MAX_DEVICES
         if capped or (recovered and len(recovered) >= open_count):
             recovered = []
-        control = key[len(control_signals.CONTROL_KEY_PREFIX) :] if key.startswith(control_signals.CONTROL_KEY_PREFIX) else key
+        control = (
+            key[len(control_signals.CONTROL_KEY_PREFIX) :]
+            if key.startswith(control_signals.CONTROL_KEY_PREFIX)
+            else key
+        )
         read_at = getattr(answer, "tried_at", "") or now.isoformat()
         left_out = {d.strip().lower() for d in answer.left_out}
         changed = 0
@@ -591,9 +587,9 @@ SOURCE_READ_NOTE = "control source read"
 
 def source_read_text(key: str, answer: Any) -> str:
     """The plain words a control case shows about its source read (#5584 reopen 4, pure)."""
-    from app.services.ctem.cases import source_control_reads
-
-    control = key[len(control_signals.CONTROL_KEY_PREFIX) :] if key.startswith(control_signals.CONTROL_KEY_PREFIX) else key
+    control = (
+        key[len(control_signals.CONTROL_KEY_PREFIX) :] if key.startswith(control_signals.CONTROL_KEY_PREFIX) else key
+    )
     label = source_control_reads.SOURCE_LABEL
     tried = f" Last tried {answer.tried_at}." if getattr(answer, "tried_at", "") else ""
     if answer.read:
@@ -645,7 +641,9 @@ async def _note_source_read(db: AsyncSession, case: CtemCase, key: str, answer: 
         state = "read" if answer.read else "not read"
         if row is None:
             db.add(
-                case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, from_value=SOURCE_READ_NOTE, to_value=state, reason=text_)
+                case_events.case_event(
+                    case.id, SYSTEM_ACTOR, "note", now, from_value=SOURCE_READ_NOTE, to_value=state, reason=text_
+                )
             )
         elif row.reason != text_ or row.to_value != state:
             row.reason, row.to_value, row.at = text_, state, now
@@ -659,11 +657,13 @@ def control_case_title(key: str, answer: Any) -> str:
     The control's name (the source's configuration name) and its failing device count; the control id
     stands in only when the source names nothing. Never a device alias.
     """
-    control = key[len(control_signals.CONTROL_KEY_PREFIX) :] if key.startswith(control_signals.CONTROL_KEY_PREFIX) else key
+    control = (
+        key[len(control_signals.CONTROL_KEY_PREFIX) :] if key.startswith(control_signals.CONTROL_KEY_PREFIX) else key
+    )
     name = " ".join(str(getattr(answer, "name", "") or "").split()) or control
     count = len(getattr(answer, "devices", None) or [])
     noun = "device" if count == 1 else "devices"
-    return f"Restore the control {name} ({count} {noun} failing)"[:case_events.COLUMN_MAX]
+    return f"Restore the control {name} ({count} {noun} failing)"[: case_events.COLUMN_MAX]
 
 
 async def _retitle_control_case(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> None:
@@ -672,8 +672,6 @@ async def _retitle_control_case(db: AsyncSession, case: CtemCase, key: str, answ
     Only a Defender configuration check (``scid-NNNN``) is retitled: its name and count come from the
     source. The open decision cards are rewritten on the new title (:func:`refresh_open_decisions`).
     """
-    from app.services.ctem.cases import source_control_reads
-
     found = source_control_reads.source_control(key)
     if found is None or found[0] != "scid":
         return
@@ -682,9 +680,7 @@ async def _retitle_control_case(db: AsyncSession, case: CtemCase, key: str, answ
     if title == old:
         return
     try:
-        from app.services.ctem.cases.decision_titles import refresh_open_decisions
-
         case.title = title
-        await refresh_open_decisions(db, case.id, old, title)
+        await decision_titles.refresh_open_decisions(db, case.id, old, title)
     except Exception:
         logger.warning("CTEM case %s: control title not refreshed (#5584)", case.id, exc_info=True)

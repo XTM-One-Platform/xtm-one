@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services.ctem.cases import case_event_rows
+from app.services.ctem.cases import case_event_rows, case_topics
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 if TYPE_CHECKING:
@@ -30,10 +30,17 @@ def announce(
     """
     if events is None:
         return
-    from app.services.ctem.cases import case_topics
 
-    db.add(case_event_rows.stamped_event(case.id, SYSTEM_ACTOR, ANNOUNCED, to_value=case_topics.CASE_OPENED, reason=reason, at=at))
+    db.add(
+        case_event_rows.stamped_event(
+            case.id, SYSTEM_ACTOR, ANNOUNCED, to_value=case_topics.CASE_OPENED, reason=reason, at=at
+        )
+    )
     events.verticals.add(case.vertical)
     events.frame(case, "created", at)
     # The event is dated at the case's creation, whenever it is raised (the backfill runs hourly).
-    events.add(case_topics.CASE_OPENED, case_topics.opened_data(case), case_topics.case_event_id(case_topics.CASE_OPENED, case, "open"))
+    events.add(
+        case_topics.CASE_OPENED,
+        case_topics.opened_data(case),
+        case_topics.case_event_id(case_topics.CASE_OPENED, case, "open"),
+    )

@@ -10,6 +10,8 @@ from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.services.ctem.scoping import case_history, stale_decisions
+
 logger = logging.getLogger(__name__)
 
 
@@ -55,8 +57,6 @@ def newest_refile_request(history: list[Any]) -> datetime | None:
 
 
 async def _refiled_at(db: Any, case: Any) -> datetime | None:
-    from app.services.ctem.scoping import case_history
-
     try:
         history = (await case_history.events_of(db, [case.id])).get(case.id, [])
     except SQLAlchemyError:
@@ -71,12 +71,11 @@ async def flag_agent_decisions(db: Any, case: Any, *, executors: tuple[str, ...]
     A decision created after the case's newest refile request is the card the loop filed again
     with executor options: it is skipped, so a kept case is not flagged and refiled every pass.
     """
-    from app.services.ctem.scoping.stale_decisions import case_id_of_key, open_decisions
     from app.services.work_item import stamped_note
 
     case_id = str(case.id)
     try:
-        found = await open_decisions(db, case_id)
+        found = await stale_decisions.open_decisions(db, case_id)
     except SQLAlchemyError:
         logger.warning("CTEM case %s: open decisions unreadable; none flagged for the executor", case_id, exc_info=True)
         return []
@@ -84,7 +83,7 @@ async def flag_agent_decisions(db: Any, case: Any, *, executors: tuple[str, ...]
     names = ", ".join(executors) or "another executor"
     flagged: list[Any] = []
     for item in found:
-        if str(case_id_of_key(getattr(item, "correlation_key", None)) or "") != case_id:
+        if str(stale_decisions.case_id_of_key(getattr(item, "correlation_key", None)) or "") != case_id:
             continue
         payload = dict(getattr(item, "payload", None) or {})
         if payload.get(FLAG_KEY):

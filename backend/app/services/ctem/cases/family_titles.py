@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
+from app.services.ctem.cases import decision_titles
 from app.services.ctem.scoping import finding_families
 
 #: #4557: the axis of the family key (``<kind>:finding/<family>``, ``migrate_cryptography:tls/<id>``).
@@ -45,6 +46,5 @@ async def retitle_finding_family(db: AsyncSession, case: CtemCase) -> None:
     new = finding_families.finding_family_title(title.rsplit(" on ", 1)[0], count)
     if new != title:
         case.title = new
-        from app.services.ctem.cases.decision_titles import refresh_open_decisions
 
-        await refresh_open_decisions(db, case.id, title, new)
+        await decision_titles.refresh_open_decisions(db, case.id, title, new)

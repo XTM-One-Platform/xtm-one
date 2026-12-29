@@ -11,7 +11,9 @@ from typing import Any
 from sqlalchemy import select
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
+from app.services.ctem.cases import case_publish, case_topics
 from app.services.ctem.cases import case_routing as ctem_case_routing
+from app.services.ctem.scoping import pending_events
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +29,6 @@ async def raise_fleet_switches(before: list[ctem_case_routing.CaseFleet] | None,
     if before is None:
         return 0
     from app.core.database import async_session
-    from app.services.ctem.cases import case_publish, case_topics
-    from app.services.ctem.scoping import pending_events
 
     now = now or datetime.now(UTC)
     try:
@@ -36,7 +36,9 @@ async def raise_fleet_switches(before: list[ctem_case_routing.CaseFleet] | None,
             after = await ctem_case_routing.case_fleets(db)
             # A path no declaration names routes like any unlisted path (None stands for it).
             named = {p for f in (*before, *after) if f.paths for p in f.paths}
-            if all(ctem_case_routing.owner_of(p, before) == ctem_case_routing.owner_of(p, after) for p in (None, *named)):
+            if all(
+                ctem_case_routing.owner_of(p, before) == ctem_case_routing.owner_of(p, after) for p in (None, *named)
+            ):
                 return 0
             cases = (
                 (
@@ -52,7 +54,10 @@ async def raise_fleet_switches(before: list[ctem_case_routing.CaseFleet] | None,
             )
             events = pending_events.PendingEvents()
             for case in cases:
-                old, new = ctem_case_routing.owner_of(case.trigger_path, before), ctem_case_routing.owner_of(case.trigger_path, after)
+                old, new = (
+                    ctem_case_routing.owner_of(case.trigger_path, before),
+                    ctem_case_routing.owner_of(case.trigger_path, after),
+                )
                 case_topics.queue_owner_changed(
                     events,
                     case,

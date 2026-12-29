@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.assets import product_identity
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +43,6 @@ class StackMatcher:
 
     def __call__(self, node: dict[str, Any]) -> str | None:
         """The stack product *node* stands for, or ``None`` (:func:`_stack_matches`)."""
-        from app.services.ctem.assets import product_identity
-
         cpe = (node.get("cpe") or "").strip().lower()
         name = (node.get("name") or "").strip().lower()
         by_cpe = set(self._by_cpe.get(cpe, ())) if cpe else set()

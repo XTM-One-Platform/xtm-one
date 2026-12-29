@@ -46,6 +46,7 @@ from app.services.ctem.assets.fixed_version import (
 )
 from app.services.ctem.assets.source_issue import VERSION_UNKNOWN, SourceIssue
 from app.services.ctem.assets.version_verdict import FIXED, build_line, case_verdict
+from app.services.ctem.cases import case_asset_table
 from app.services.ctem.core import check_results, clock
 from app.services.ctem.risks import close_reasons
 from app.services.ctem.scoping import same_upgrade
@@ -459,14 +460,12 @@ def fixed_below_running(issue: SourceIssue, running: Iterable[str] | None) -> bo
     running version (or one per-platform fix) cannot be compared. Per-platform fixes count too: the
     highest of them must be at or below every running version. An unknown is never read as fixed.
     """
-    from app.services.ctem.cases.case_asset_table import own_lines
-
     running = [str(v).strip() for v in running or ()]
     fixes = [(issue.fixed_version or "").strip(), *(str(v).strip() for _p, v in issue.fixed_versions)]
     fixes = [f for f in fixes if f]
     if not running or not fixes or not (issue.fixed_version or "").strip():
         return False
-    if own_lines(issue.product, fixes):
+    if case_asset_table.own_lines(issue.product, fixes):
         # #6694: an operating system keeps several maintained lines: 27.1 is not fixed by the 26.7.3 of another one.
         return all(case_verdict(version, fixes, own_os=True).status == FIXED for version in running)
     for fixed in fixes:
@@ -484,10 +483,6 @@ def _upgrade_prefix(key: str) -> str | None:
     if not key.startswith("upgrade:") or "@" not in key:
         return None
     return key.rsplit("@", 1)[0] + "@"
-
-
-
-
 
 
 def _alias_owner(key: str, cases: list[CaseSnapshot]) -> CaseSnapshot | None:
@@ -524,7 +519,9 @@ def _holder_of(key: str, members: list[SourceIssue], cases: list[CaseSnapshot]) 
 def _of_fix(key: str, case: CaseSnapshot) -> bool:
     """Whether *case* holds *key*, another target of its upgrade product, or another spelling of it (#6726)."""
     prefix = _upgrade_prefix(key)
-    return any(k == key or (prefix and k.startswith(prefix)) or same_upgrade.same_product_key(key, k) for k in case.keys)
+    return any(
+        k == key or (prefix and k.startswith(prefix)) or same_upgrade.same_product_key(key, k) for k in case.keys
+    )
 
 
 def _running_of_product(key: str, cases: list[CaseSnapshot]) -> tuple[str, ...] | None:
@@ -687,8 +684,6 @@ def plan_recompute(
                 plan.reason = f"reopened: issues changed since the closure decision ({case.decided_closure})"[:500]
         plans.append(plan)
     return plans
-
-
 
 
 def check_owner(state: str, owner_user_id: object | None) -> None:

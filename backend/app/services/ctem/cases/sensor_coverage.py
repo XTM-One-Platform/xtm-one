@@ -44,6 +44,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import source_types
+from app.services.ctem.cases import device_lifecycle
 
 logger = logging.getLogger(__name__)
 
@@ -372,9 +373,7 @@ def settled_reason(
     and no source has seen the device since (*freshest*, its freshest sighting, not after the close). A new
     sighting after the close raises again.
     """
-    from app.services.ctem.cases.device_lifecycle import lifecycle_ended
-
-    if lifecycle_ended(record):
+    if device_lifecycle.lifecycle_ended(record):
         return "retired"
     if detail == "no_sensor" and excluded_edr:
         return "retired"
@@ -674,5 +673,3 @@ def _silenced(records: list[Any], sensor_seen: dict[str, datetime | None], limit
         ):
             out.add(record.asset_id)
     return list(out)
-
-

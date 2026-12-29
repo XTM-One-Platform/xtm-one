@@ -70,8 +70,12 @@ from sqlalchemy.orm import aliased
 
 from app.core.json_sql import when_json_parseable
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
+from app.services.ctem.cases import agent_decisions, decision_notes, decision_recheck, open_gates, risk_facts
 from app.services.ctem.cases import gate_keys as ctem_gate_keys
 from app.services.ctem.cases.case_due import SLA_KIND
+from app.services.ctem.core import case_header_text
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import pending_events, stale_decisions
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -146,10 +150,9 @@ def cut_text(text: str, limit: int = NEXT_CHECK_ACTION_MAX) -> str:
     """*text* in at most *limit* characters, cut at the end of a sentence, else of a word; an ellipsis says so (#6700)."""
     if len(text) <= limit:
         return text
-    from app.services.ctem.core.case_header_text import sentence_ends
 
     room = limit - 2
-    ends = [end for end in sentence_ends(text) if end <= room]
+    ends = [end for end in case_header_text.sentence_ends(text) if end <= room]
     if ends:
         return f"{text[: ends[-1]]} \u2026"
     word = text.rfind(" ", 0, room + 1)
@@ -278,11 +281,10 @@ async def with_next_check(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
         armed = reminders.get(str(row.get("id")))
         if armed is None:
             continue
-        from app.services.ctem.core.case_header_text import header_text
 
         # The header draws the step in plain words (#5284): no id, no internal step of the loop, cleaned
         # on the whole text before the cap so no id is cut in two.
-        check = next_check_of(armed[0], armed[1], row.get("sla_due_at"), header_text)
+        check = next_check_of(armed[0], armed[1], row.get("sla_due_at"), case_header_text.header_text)
         if check is not None:
             row["next_check"] = check
 
@@ -303,11 +305,10 @@ def _pir_hunt_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     PostgreSQL cannot parse reads as no card (``when_json_parseable``).
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases.open_gates import PIR_FILING_SCOPE, PIR_HUNT_SCOPE
 
     payload = WorkItem.payload
     scope = func.lower(func.trim(func.coalesce(payload["draft_scope"].as_string(), "")))
-    legacy = scope.not_in((PIR_HUNT_SCOPE, PIR_FILING_SCOPE))
+    legacy = scope.not_in((open_gates.PIR_HUNT_SCOPE, open_gates.PIR_FILING_SCOPE))
     case_ids = cast(payload["ctem_case_ids"], JSONB)
     threat_ids = cast(payload["threat_ids"], JSONB)
     # The length of a list, 0 when absent or not a list (jsonb_array_length errors on a scalar).
@@ -328,12 +329,12 @@ def _pir_hunt_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     hunt = or_(
         and_(
             WorkItem.correlation_key.like(f"{PIR_DESK_DRAFT_KEY_PREFIX}%"),
-            scope == PIR_HUNT_SCOPE,
+            scope == open_gates.PIR_HUNT_SCOPE,
             or_(one_case, listed_case),
         ),
         and_(
             WorkItem.correlation_key.like(f"{PIR_DESK_FOLLOWUP_KEY_PREFIX}%"),
-            or_(scope == PIR_HUNT_SCOPE, legacy),
+            or_(scope == open_gates.PIR_HUNT_SCOPE, legacy),
             or_(one_case, listed_case),
         ),
         and_(WorkItem.correlation_key.like(f"{PIR_DESK_DRAFT_KEY_PREFIX}%"), legacy, single_case, single_threat),
@@ -367,19 +368,16 @@ def _case_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     on (:func:`open_cards`, #7226), so a case the sweep leaves to a person is never listed as waiting on nothing.
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases.decision_notes import PARKED_REASON_LEAD
-    from app.services.ctem.cases.decision_recheck import STALE_KEY
-    from app.services.ctem.scoping.stale_decisions import GROUPED_REASON_LEAD, STALE_EVIDENCE_KEY
 
-    stale = WorkItem.payload[STALE_KEY].as_string()
-    outdated = WorkItem.payload[STALE_EVIDENCE_KEY].as_string()
+    stale = WorkItem.payload[decision_recheck.STALE_KEY].as_string()
+    outdated = WorkItem.payload[stale_decisions.STALE_EVIDENCE_KEY].as_string()
     return and_(
         # A decision of its own, one grouped with others of the same kind (#2451), or a re-run
         # parked behind the injector fault the person answers first (#4334).
         or_(
             person_is_asked(),
-            WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
-            WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
+            WorkItem.blocked_reason.like(f"{stale_decisions.GROUPED_REASON_LEAD}%"),
+            WorkItem.blocked_reason.like(f"{decision_notes.PARKED_REASON_LEAD}%"),
         ),
         WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
         # A decision flagged stale by a retarget is never applied (#3496): nobody waits on it (#3882).
@@ -646,8 +644,6 @@ def _unworked_since(case_id_text: ColumnElement[str], cutoff: datetime) -> Colum
 def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: a person cancelled the case's remediation decision and no fact changed since (#4312)."""
     from app.models.work_item import WorkItem
-    from app.services.ctem.cases.agent_decisions import FLAG_KEY
-    from app.services.ctem.cases.risk_facts import FACT_EVENT_KINDS, RISK_FACT_KIND
     from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY
 
     # #6037: a risk record is a fact change at a scenario and stage the case had no earlier record for,
@@ -657,7 +653,7 @@ def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
         exists()
         .where(
             earlier.case_id == CtemCaseEvent.case_id,
-            earlier.kind == RISK_FACT_KIND,
+            earlier.kind == risk_facts.RISK_FACT_KIND,
             earlier.from_value == CtemCaseEvent.from_value,
             earlier.to_value == CtemCaseEvent.to_value,
             earlier.at < CtemCaseEvent.at,
@@ -671,8 +667,8 @@ def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
             CtemCaseEvent.case_id == CtemCase.id,
             CtemCaseEvent.at >= WorkItem.completed_at,
             or_(
-                CtemCaseEvent.kind.in_(FACT_EVENT_KINDS),
-                and_(CtemCaseEvent.kind == RISK_FACT_KIND, ~priced_before),
+                CtemCaseEvent.kind.in_(risk_facts.FACT_EVENT_KINDS),
+                and_(CtemCaseEvent.kind == risk_facts.RISK_FACT_KIND, ~priced_before),
                 and_(
                     CtemCaseEvent.kind == "state",
                     CtemCaseEvent.from_value.in_(CLOSED_STATES),
@@ -691,7 +687,7 @@ def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
             # A cancel the platform wrote (#4388) is never a person's.
             WorkItem.payload[PLATFORM_CANCEL_KEY].as_string().is_(None),
             # Nor the cancel of a decision the re-scope asked to refile (#4391, #4435).
-            WorkItem.payload[FLAG_KEY].as_string().is_(None),
+            WorkItem.payload[agent_decisions.FLAG_KEY].as_string().is_(None),
             ~fact_since,
         )
         .correlate(CtemCase)
@@ -706,9 +702,6 @@ async def sweep_stalled(
     The gate and reminder exclusion runs in the candidate query, before the batch limit, so open cases idle
     behind a gate or a reminder never fill the batch and hide a case that waits on nobody.
     """
-    from app.services.ctem.risks.case_events import case_event
-    from app.services.ctem.scoping.pending_events import case_data, event_id_of
-
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(hours=stall_hours())
     # An SLA date that moved is nobody working the case (#6869).
@@ -771,9 +764,13 @@ async def sweep_stalled(
             reason = f"waits on nobody since {since}: no open gate, no armed reminder"
         if case.state == VALIDATING:
             reason += ", no open re-test item"
-        db.add(case_event(case.id, actor, STALLED, now, from_value=marker, to_value=NOBODY, reason=reason))
+        db.add(case_events.case_event(case.id, actor, STALLED, now, from_value=marker, to_value=NOBODY, reason=reason))
         raised += 1
         if events is not None:
-            events.add(CASE_STALLED, case_data(case), event_id_of(CASE_STALLED, case, now.isoformat()))
+            events.add(
+                CASE_STALLED,
+                pending_events.case_data(case),
+                pending_events.event_id_of(CASE_STALLED, case, now.isoformat()),
+            )
             events.frame(case, STALLED, now)
     return raised

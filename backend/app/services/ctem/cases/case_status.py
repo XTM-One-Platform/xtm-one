@@ -46,6 +46,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
+from app.services.ctem.cases import evidence_requests
 
 #: Lifecycle order of the open statuses; a loop move never goes back in it (but see the module doc).
 RANK: dict[str, int] = {state: index for index, state in enumerate(OPEN_STATES)}
@@ -217,12 +218,10 @@ def after_evidence_request(
     if pending and not routed and parked and case.state == "waiting_decision":
         return move(case, "analyzing", at, actor=actor, reason=NO_DECISION_ITEM_REASON)
     if not pending and parked and case.state == "waiting_decision":
-        from app.services.ctem.cases.evidence_requests import unreadable_reason
-
         if agent_read:
             reason = agent_read_reason(agent_read)
         elif unreadable:
-            reason = unreadable_reason(unreadable)
+            reason = evidence_requests.unreadable_reason(unreadable)
         else:
             reason = "every evidence request answered: scoping resumes"
         return move(case, "analyzing", at, actor=actor, reason=reason)

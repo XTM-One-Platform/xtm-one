@@ -13,6 +13,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import decision_group_cards, open_gates
+from app.services.ctem.core import system_actor
 from app.services.ctem.scoping import accept_answers
 
 #: The legacy launch key of a validation (``open_gates._EXTRA_GATE_PREFIXES``) names this gate.
@@ -65,9 +68,7 @@ CLOSED_BY = "the platform"
 
 def gate_key(correlation_key: object) -> tuple[str, str] | None:
     """``(catalog gate key, case id)`` of a CTEM gate decision key, else ``None``. Pure."""
-    from app.services.ctem.cases.open_gates import gate_of
-
-    found = gate_of(correlation_key)
+    found = open_gates.gate_of(correlation_key)
     if found is None:
         return None
     gate, case_id = found
@@ -111,13 +112,10 @@ def starts_work(option: object, label: object = None) -> bool:
     accept (its key, or its *label* when given: "Accept the risk: ...", #5170)
     starts nothing: the "Gate answered" run reads it and decides (#1675).
     """
-    from app.services.ctem.cases import cases as rules
-    from app.services.ctem.cases.decision_group_cards import DECLINE_KEYS
-
     key = str(option or "").strip().casefold()
     if not key:
         return False
-    if key in STARTS_NOTHING or key in {k.casefold() for k in DECLINE_KEYS}:
+    if key in STARTS_NOTHING or key in {k.casefold() for k in decision_group_cards.DECLINE_KEYS}:
         return False
     if accepts_risk(key, label):
         return False
@@ -175,11 +173,10 @@ def closing_answer(case: Any, waited: Any, at: datetime, *, evidence: str = CLOS
     wait may have left the catalog, and an ended wait moves no status anyway.
     """
     from app.models.ctem_case import CtemCaseEvent
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     return CtemCaseEvent(
         case_id=case.id,
-        actor=SYSTEM_ACTOR,
+        actor=system_actor.SYSTEM_ACTOR,
         kind="gate",
         from_value=waited.from_value,
         to_value=WITHDRAWN,
@@ -224,7 +221,6 @@ async def person_answered_decision(
     """
     from app.models.decision import Decision
     from app.models.work_item import WorkItem
-    from app.services.ctem.cases import cases as rules
 
     def refused(why: str) -> rules.CaseRuleError:
         return rules.CaseRuleError(template.format(why=why))

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.cases import case_fold, case_locks, control_members, first_measurement
+from app.services.ctem.cases import case_fold, case_locks, control_members, decision_titles, first_measurement
 from app.services.ctem.core import clock
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
@@ -77,21 +77,22 @@ async def fold_device_controls(
             survivor.keys = [fix.key, *(k for k in survivor.keys or [] if k != fix.key)]
             old = survivor.title or ""
             survivor.title = fix.title
-            from app.services.ctem.cases.decision_titles import refresh_open_decisions
 
-            await refresh_open_decisions(db, survivor.id, old, fix.title)
+            await decision_titles.refresh_open_decisions(db, survivor.id, old, fix.title)
             db.add(
                 case_events.case_event(
                     survivor.id,
                     SYSTEM_ACTOR,
                     "note",
                     now,
-                    to_value=fix.key[:case_events.COLUMN_MAX],
+                    to_value=fix.key[: case_events.COLUMN_MAX],
                     reason=f"{CONTROL_REKEY_REASON}: {old[:200]} -> {fix.title}",
                 )
             )
         seen.add(survivor.id)
-        joined = await control_members.join_loose_control_signals(db, organization_id, survivor, fix, events=events, now=now)
+        joined = await control_members.join_loose_control_signals(
+            db, organization_id, survivor, fix, events=events, now=now
+        )
         joined += await control_members.record_control_members(db, survivor, fix, now=now, deadline=deadline)
         await case_fold.supersede_after_fold(db, survivor, len(others) + joined, events, now, fold_counts)
         done += len(others) or 1
@@ -130,7 +131,9 @@ async def fold_device_controls(
 
 def control_case_key(case: Any) -> str | None:
     """The control or fleet-wide fix key an open control case is keyed on, else ``None`` (#5584 review, pure)."""
-    if getattr(case, "remediation_kind", None) != "restore_control" or first_measurement.is_first_measurement_case(case):
+    if getattr(case, "remediation_kind", None) != "restore_control" or first_measurement.is_first_measurement_case(
+        case
+    ):
         return None
     for key in getattr(case, "keys", None) or []:
         if str(key).startswith((control_signals.CONTROL_KEY_PREFIX, control_signals.CONTROL_FIX_KEY_PREFIX)):
@@ -217,7 +220,9 @@ def control_fix_of_text(*texts: Any) -> case_fix.CaseFix | None:
     return None
 
 
-def device_control_folds(cases: list[Any], controls: dict[Any, case_fix.CaseFix]) -> list[tuple[Any, list[Any], case_fix.CaseFix]]:
+def device_control_folds(
+    cases: list[Any], controls: dict[Any, case_fix.CaseFix]
+) -> list[tuple[Any, list[Any], case_fix.CaseFix]]:
     """``(survivor, [per-device control cases], fix)`` the sweep folds (#5584, pure).
 
     A per-device control case (:func:`is_device_control_case`) whose signals name one control or fix
@@ -232,7 +237,11 @@ def device_control_folds(cases: list[Any], controls: dict[Any, case_fix.CaseFix]
         return created, str(case.id)
 
     ordered = sorted(cases, key=age)
-    prefixes = (control_signals.CONTROL_KEY_PREFIX, control_signals.CONTROL_FIX_KEY_PREFIX, control_signals.CONTROL_SCENARIO_PREFIX)
+    prefixes = (
+        control_signals.CONTROL_KEY_PREFIX,
+        control_signals.CONTROL_FIX_KEY_PREFIX,
+        control_signals.CONTROL_SCENARIO_PREFIX,
+    )
     by_key: dict[str, Any] = {}
     for case in ordered:
         for key in case.keys or []:

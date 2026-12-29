@@ -31,6 +31,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.cases import scoping_verdicts
+from app.services.ctem.core import clock
+from app.services.ctem.scoping import case_relevance
+
 #: ``from_value`` of a scoping event a merge moved in from a folded case.
 MERGED_PREFIX = "merged:"
 #: ``from_value`` of one the folded case held from an earlier merge and did not read as its verdict.
@@ -48,15 +52,14 @@ def merged_from(event: Any) -> str | None:
 
 def event_time(event: Any) -> datetime:
     """When *event* was written, in UTC; the earliest time when unknown."""
-    from app.services.ctem.core import clock
-
     return clock.as_utc(getattr(event, "at", None)) or datetime.min.replace(tzinfo=UTC)
 
 
 def _is_verdict(event: Any) -> bool:
-    from app.services.ctem.cases.scoping_verdicts import scoping_verdict
-
-    return getattr(event, "kind", None) == "note" and scoping_verdict(getattr(event, "reason", None)) is not None
+    return (
+        getattr(event, "kind", None) == "note"
+        and scoping_verdicts.scoping_verdict(getattr(event, "reason", None)) is not None
+    )
 
 
 def own_events(events: Iterable[Any]) -> list[Any]:
@@ -70,8 +73,6 @@ def current_scoping(events: Iterable[Any]) -> tuple[Any, list[Any]] | None:
     The events are oldest first, so the ``relevance`` and ``exposure_read`` records of the verdict are read
     from them alone. ``None`` when the case has no verdict (see the module's rule). Pure.
     """
-    from app.services.ctem.cases.scoping_verdicts import SCOPING_NOT_AFFECTED, scoping_verdict
-
     rows = list(events)
     own = own_events(rows)
     notes = [e for e in own if _is_verdict(e)]
@@ -86,7 +87,7 @@ def current_scoping(events: Iterable[Any]) -> tuple[Any, list[Any]] | None:
     for group in folded.values():
         group.sort(key=event_time)
         newest = next((e for e in reversed(group) if _is_verdict(e)), None)
-        if newest is None or scoping_verdict(newest.reason) == SCOPING_NOT_AFFECTED:
+        if newest is None or scoping_verdicts.scoping_verdict(newest.reason) == scoping_verdicts.SCOPING_NOT_AFFECTED:
             continue
         if best is None or event_time(newest) > event_time(best[0]):
             best = (newest, group)
@@ -96,13 +97,11 @@ def current_scoping(events: Iterable[Any]) -> tuple[Any, list[Any]] | None:
 async def _scoping_events(db: AsyncSession, case_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
     """The verdict notes and their records of each of *case_ids*."""
     from app.models.ctem_case import CtemCaseEvent
-    from app.services.ctem.cases.scoping_verdicts import EXPOSURE_READ_KIND
-    from app.services.ctem.scoping.case_relevance import RELEVANCE_KIND
 
     found: dict[uuid.UUID, list[Any]] = {case_id: [] for case_id in case_ids}
     if not found:
         return found
-    kinds = ("note", RELEVANCE_KIND, EXPOSURE_READ_KIND)
+    kinds = ("note", case_relevance.RELEVANCE_KIND, scoping_verdicts.EXPOSURE_READ_KIND)
     query = select(CtemCaseEvent).where(CtemCaseEvent.case_id.in_(list(found)), CtemCaseEvent.kind.in_(kinds))
     for row in (await db.execute(query)).scalars().all():
         kind = getattr(row, "kind", None)
@@ -114,12 +113,13 @@ async def _scoping_events(db: AsyncSession, case_ids: Collection[uuid.UUID]) -> 
 
 async def not_affected_cases(db: AsyncSession, case_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
     """Those of *case_ids* whose scoping verdict is ``proven not affected``: a merge takes no urgency from them."""
-    from app.services.ctem.cases.scoping_verdicts import SCOPING_NOT_AFFECTED, scoping_verdict
-
     settled: set[uuid.UUID] = set()
     for case_id, events in (await _scoping_events(db, case_ids)).items():
         current = current_scoping(events)
-        if current is not None and scoping_verdict(current[0].reason) == SCOPING_NOT_AFFECTED:
+        if (
+            current is not None
+            and scoping_verdicts.scoping_verdict(current[0].reason) == scoping_verdicts.SCOPING_NOT_AFFECTED
+        ):
             settled.add(case_id)
     return settled
 

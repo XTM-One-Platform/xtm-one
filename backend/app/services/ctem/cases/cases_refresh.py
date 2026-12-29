@@ -45,6 +45,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.cases import case_routing
+from app.services.ctem.cases import cases_source as source
+from app.services.ctem.core import loop_stream
 
 logger = logging.getLogger(__name__)
 
@@ -101,9 +104,8 @@ async def loop_fleet_run_as(db: AsyncSession) -> list[str]:
     """The run-as users of the enabled automations of the members of every fleet running CTEM cases (#1966)."""
     from app.models.assignment import Assignment
     from app.models.fleet import Fleet, FleetMember
-    from app.services.ctem.cases.case_routing import case_fleets
 
-    fleet_ids = [uuid.UUID(f.fleet_id) for f in await case_fleets(db) if f.active]
+    fleet_ids = [uuid.UUID(f.fleet_id) for f in await case_routing.case_fleets(db) if f.active]
     if not fleet_ids:
         return []
     rows = await db.execute(
@@ -158,10 +160,8 @@ def outage_products(answer: dict[str, Any]) -> list[str]:
     credentials for, is that identity's failure, not an outage: the shared
     freshness line every viewer reads never names it.
     """
-    from app.services.ctem.cases.cases_source import IDENTITY_REASONS
-
     reasons = answer.get("reasons") or {}
-    return [p for p in answer.get("missing") or [] if reasons.get(p) not in IDENTITY_REASONS]
+    return [p for p in answer.get("missing") or [] if reasons.get(p) not in source.IDENTITY_REASONS]
 
 
 async def record_freshness(vertical: str, answer: dict[str, Any], at: datetime) -> None:
@@ -259,8 +259,6 @@ async def recompute_as(db: AsyncSession, *, organization_id: uuid.UUID, user_id:
     Answers :func:`busy_answer` without reading anything when another recompute
     of the organization's cases runs (#1953).
     """
-    from app.services.ctem.cases import cases_source as source
-
     now = datetime.now(UTC)
     async with recompute_lock(organization_id, vertical) as held:
         if not held:
@@ -416,7 +414,6 @@ async def viewer_due(user_id: str, vertical: str, minutes: int, now: float | Non
 
 async def _refresh_in_background(organization_id: uuid.UUID, user_id: str, vertical: str) -> None:
     from app.core.database import async_session
-    from app.services.ctem.core.loop_stream import case_frame, publish_case_updates
 
     try:
         async with async_session() as db:
@@ -424,7 +421,7 @@ async def _refresh_in_background(organization_id: uuid.UUID, user_id: str, verti
         if answer.get("applied"):
             # The open list re-reads at once on the frame, in place (no toast, no spinner).
             now = datetime.now(UTC).isoformat()
-            await publish_case_updates([case_frame("", "", "recomputed", now)])
+            await loop_stream.publish_case_updates([loop_stream.case_frame("", "", "recomputed", now)])
     except Exception as exc:
         logger.warning("CTEM cases refresh on open as %s failed: %s", user_id, format_exception_message(exc))
 

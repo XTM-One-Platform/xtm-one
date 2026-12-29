@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services.ctem.cases import case_status
+from app.services.ctem.cases import case_facts, case_status, detection_platform
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
@@ -49,9 +49,6 @@ def record_applied_change(
     """
     import json
 
-    from app.services.ctem.cases.case_facts import techniques_in
-    from app.services.ctem.cases.detection_platform import detection_platform
-
     if not isinstance(change, dict):
         raise rules.CaseRuleError("applied_change must be an object with integration, kind, pushed and rollback")
     integration = str(change.get("integration") or "").strip()[:300]
@@ -73,10 +70,10 @@ def record_applied_change(
     at = now or datetime.now(UTC)
     detail: dict[str, Any] = {"ids": ids, "rollback": rollback}
     # #6381: one key per platform, whatever words the run wrote it in; the text stays the event's ``from``.
-    platform = detection_platform(integration)
+    platform = detection_platform.detection_platform(integration)
     if platform:
         detail["platform"] = platform
-    techniques = techniques_in(change.get("technique")) or techniques_in(pushed)
+    techniques = case_facts.techniques_in(change.get("technique")) or case_facts.techniques_in(pushed)
     if techniques:
         detail["techniques"] = techniques
     asset = str(change.get("asset") or "").strip()[:120]

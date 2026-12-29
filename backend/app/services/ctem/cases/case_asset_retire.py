@@ -70,7 +70,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.risks import close_reasons
+from app.services.ctem.cases import (
+    case_delete,
+    case_status,
+    case_topics,
+    close_cancel,
+    decision_notes,
+    first_measurement,
+    gate_answers,
+    gate_keys,
+    remediation_preconditions,
+)
+from app.services.ctem.cases import case_routing as ctem_case_routing
+from app.services.ctem.core import deadline as ctem_deadline
+from app.services.ctem.core import sweep_round, system_actor
+from app.services.ctem.risks import case_events, close_reasons
+from app.services.ctem.scoping import case_history, open_cases, pending_events, same_upgrade, stale_decisions
+from app.services.ctem.signals import case_link
 
 if TYPE_CHECKING:
     from app.services.ctem.core.sweep_round import PassRun
@@ -369,11 +385,7 @@ async def _cancel_decisions(db: AsyncSession, case: CtemCase, *, evidence: str, 
     every other system close does (#3560), and every gate still waiting gets its closing
     answer, option ``closed_with_case`` (#4677), as ``cancel_on_close`` writes it.
     """
-    from app.services.ctem.cases.case_delete import cancel_case_work
-    from app.services.ctem.cases.close_cancel import answer_open_evidence_requests
-    from app.services.ctem.cases.gate_answers import pair_waits_on_close
-
-    items, _ = await cancel_case_work(
+    items, _ = await case_delete.cancel_case_work(
         db,
         case,
         item_result=CANCELLED_ITEM_RESULT.format(case_id=case.id, evidence=evidence, subject=subject[:200]),
@@ -385,32 +397,31 @@ async def _cancel_decisions(db: AsyncSession, case: CtemCase, *, evidence: str, 
         # never cancelled with the case, as on a person's close (#5660).
         ended="moved to resolved",
     )
-    await answer_open_evidence_requests(db, case, now=now)
+    await close_cancel.answer_open_evidence_requests(db, case, now=now)
     # A closed case waits on nobody (#4677): the retired-asset and drift closes pair too.
-    await pair_waits_on_close(db, case, now=now)
+    await gate_answers.pair_waits_on_close(db, case, now=now)
     return len(items)
 
 
 async def _preconditions_owed(db: AsyncSession, case_id: uuid.UUID) -> bool:
     """Whether the remediation option chosen on the case names owner preconditions (#2947)."""
-    from app.services.ctem.cases.remediation_preconditions import remediation_preconditions
-
-    return bool(await remediation_preconditions(db, case_id))
+    return bool(await remediation_preconditions.remediation_preconditions(db, case_id))
 
 
 async def _open_gate(db: AsyncSession, case_id: uuid.UUID) -> bool:
     """Whether a decision of the case waits for a person: an open ``ctem:`` item, its own or grouped."""
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases.gate_keys import GATE_KEY_PREFIX
-    from app.services.ctem.scoping.stale_decisions import GROUPED_REASON_LEAD
 
     row = (
         await db.execute(
             select(WorkItem.id)
             .where(
-                or_(WorkItem.needs_human.is_(True), WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%")),
+                or_(
+                    WorkItem.needs_human.is_(True),
+                    WorkItem.blocked_reason.like(f"{stale_decisions.GROUPED_REASON_LEAD}%"),
+                ),
                 WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
-                WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
+                WorkItem.correlation_key.like(f"{gate_keys.GATE_KEY_PREFIX}%"),
                 WorkItem.correlation_key.like(f"%{case_id}"),
             )
             .limit(1)
@@ -425,8 +436,6 @@ async def autonomy_waits(db: AsyncSession, case: CtemCase, gate_key: str | None 
     The level is the one of the fleet that owns the case (its trigger path, #3611), as the
     decision tool reads it; no fleet, an unreadable catalog or an undeclared gate: it waits (fail closed).
     """
-    from app.services.ctem.cases import case_routing as ctem_case_routing
-    from app.services.ctem.cases import decision_notes
     from app.services.fleet_autonomy import fleet_autonomy_for_run, gate_waits
 
     try:
@@ -455,7 +464,6 @@ async def _reopened_ungated(db: AsyncSession, case_id: uuid.UUID) -> bool:
     """
     from app.models.ctem_case import CLOSED_STATES
     from app.models.work_item import WorkItem
-    from app.services.ctem.cases.gate_keys import GATE_KEY_PREFIX
 
     reopened = (
         await db.execute(
@@ -473,7 +481,7 @@ async def _reopened_ungated(db: AsyncSession, case_id: uuid.UUID) -> bool:
         await db.execute(
             select(WorkItem.id)
             .where(
-                WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
+                WorkItem.correlation_key.like(f"{gate_keys.GATE_KEY_PREFIX}%"),
                 WorkItem.correlation_key.like(f"%{case_id}"),
                 WorkItem.created_at >= reopened,
             )
@@ -505,15 +513,15 @@ def validation_pending(events: Iterable[Any], validations: Any) -> bool:
     work (``gate_answers.starts_work``), and no validation entry of the case is as new as
     that answer: the approved check is owed, its result decides the case.
     """
-    from app.services.ctem.cases.gate_answers import starts_work
-
     gates = [
         e for e in events if getattr(e, "kind", None) == "gate" and getattr(e, "from_value", None) in VALIDATION_GATES
     ]
     if not gates:
         return False
     newest = max(gates, key=lambda e: _aware_at(getattr(e, "at", None)) or datetime.min.replace(tzinfo=UTC))
-    if getattr(newest, "to_value", None) != "answered" or not starts_work(getattr(newest, "evidence", None)):
+    if getattr(newest, "to_value", None) != "answered" or not gate_answers.starts_work(
+        getattr(newest, "evidence", None)
+    ):
         return False
     answered = _aware_at(getattr(newest, "at", None))
     for entry in validations or []:
@@ -552,9 +560,6 @@ async def _gate_holds(db: AsyncSession, case: CtemCase) -> bool:
 
 async def _propose_close(db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, now: datetime) -> bool:
     """Write the proposed close in the case history once (the same text is never written twice)."""
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
-
     text = f"{PROPOSED_CLOSE}: {reason}"
     known = (
         await db.execute(
@@ -565,23 +570,24 @@ async def _propose_close(db: AsyncSession, case: CtemCase, *, reason: str, evide
     ).first()
     if known is not None:
         return False
-    db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, reason=text, evidence=evidence))
+    db.add(case_events.case_event(case.id, system_actor.SYSTEM_ACTOR, "note", now, reason=text, evidence=evidence))
     return True
 
 
 async def _open_decisions(db: AsyncSession, case_id: uuid.UUID) -> list[Any]:
     """The open ``ctem:<gate>:<case id>`` items of the case that wait for a person on their own card."""
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases.gate_keys import GATE_KEY_PREFIX
-    from app.services.ctem.scoping.stale_decisions import GROUPED_REASON_LEAD
 
     rows = await db.execute(
         select(WorkItem)
         .where(
             WorkItem.needs_human.is_(True),
-            or_(WorkItem.blocked_reason.is_(None), WorkItem.blocked_reason.not_like(f"{GROUPED_REASON_LEAD}%")),
+            or_(
+                WorkItem.blocked_reason.is_(None),
+                WorkItem.blocked_reason.not_like(f"{stale_decisions.GROUPED_REASON_LEAD}%"),
+            ),
             WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
-            WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
+            WorkItem.correlation_key.like(f"{gate_keys.GATE_KEY_PREFIX}%"),
             WorkItem.correlation_key.like(f"%{case_id}"),
         )
         .with_for_update()
@@ -728,13 +734,12 @@ async def repair_close_cards(db: AsyncSession) -> list[str]:
     card is never read as spoiled again. Commits nothing.
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases.gate_keys import GATE_KEY_PREFIX
 
     rows = await db.execute(
         select(WorkItem).where(
             WorkItem.needs_human.is_(True),
             WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
-            WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
+            WorkItem.correlation_key.like(f"{gate_keys.GATE_KEY_PREFIX}%"),
         )
     )
     repaired: list[str] = []
@@ -779,10 +784,6 @@ async def apply_proposed_close(
     answer written on the history and ``ctem_case.resolved`` queued on *events*. *item* ends
     done. A case already closed, or an item without the proposed close, closes nothing.
     """
-    from app.services.ctem.cases import case_topics
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import case_history, open_cases, pending_events, same_upgrade
     from app.services.work_item_ctem_case import case_id_of
 
     proposed = (item.payload or {}).get(PROPOSED_CLOSE_PAYLOAD)
@@ -800,7 +801,7 @@ async def apply_proposed_close(
     db.add(
         case_events.case_event(
             case.id,
-            SYSTEM_ACTOR,
+            system_actor.SYSTEM_ACTOR,
             "note",
             now,
             reason=f"close accepted by {who} on {item.correlation_key}"[:300],
@@ -817,7 +818,7 @@ async def apply_proposed_close(
         db.add(
             case_events.case_event(
                 case.id,
-                SYSTEM_ACTOR,
+                system_actor.SYSTEM_ACTOR,
                 "issue_closed",
                 now,
                 issue=f"{member.source}:{member.external_id}",
@@ -825,7 +826,9 @@ async def apply_proposed_close(
                 reason=reason,
             )
         )
-    db.add(case_history.transition(case, "resolved", now, reason=f"{reason} (accepted by {who})"[:300], evidence=evidence))
+    db.add(
+        case_history.transition(case, "resolved", now, reason=f"{reason} (accepted by {who})"[:300], evidence=evidence)
+    )
     case.resolution_kind = resolution
     # This item is the answer: it ends done, never cancelled with the others.
     item.status = "done"
@@ -873,20 +876,15 @@ async def _close_members(
     A member close is not a resolution: it waits for no gate and the case's open decisions stay
     open. A first-measurement roll-up recounts the assets in its title.
     """
-    from app.services.ctem.cases import first_measurement
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-
     for member, (retirement, member_subject) in zip(members, found, strict=True):
         member.open = False
         db.add(
             case_events.case_event(
                 case.id,
-                SYSTEM_ACTOR,
+                system_actor.SYSTEM_ACTOR,
                 "issue_closed",
                 now,
-                issue=f"{SIGNAL_SOURCE}:{member.external_id}",
+                issue=f"{case_link.SIGNAL_SOURCE}:{member.external_id}",
                 evidence=retirement.evidence,
                 reason=_reason(retirement, member_subject, now),
             )
@@ -906,7 +904,7 @@ async def close_retired_asset_cases(
     events: Any = None,
     now: datetime | None = None,
     deadline: float | None = None,
-    run: PassRun | None = None,
+    run: sweep_round.PassRun | None = None,
 ) -> int:
     """Resolve the open cases whose every open member is a signal on an archived or removed asset.
 
@@ -920,10 +918,8 @@ async def close_retired_asset_cases(
     last case read (#4335), so a pass reaches every member its deadline leaves time for. *run* (#6914)
     says after which case to start and is told where the pass stopped.
     """
-    from app.services.ctem.core.sweep_round import PassRun, cases_left, whole_cases
-
     now = now or datetime.now(UTC)
-    run = run or PassRun()
+    run = run or sweep_round.PassRun()
     if run.after is None:
         await reopen_misretired_cases(db, events=events, now=now)
     resolved = 0
@@ -931,14 +927,14 @@ async def close_retired_asset_cases(
     # first PASS_BATCH are reached in the same pass instead of never.
     more = True
     while more:
-        signals, more = await whole_cases(db, _candidates(run.after), CtemSignal.case_id, PASS_BATCH)
+        signals, more = await sweep_round.whole_cases(db, _candidates(run.after), CtemSignal.case_id, PASS_BATCH)
         if not signals:
             break
         resolved += await _close_batch(db, signals, events=events, now=now, deadline=deadline, run=run)
         if run.cut:
             logger.info(
                 "CTEM retired close: the sweep reached its deadline; %d case(s) left wait for the next sweep",
-                await cases_left(db, _candidates(run.after), CtemSignal.case_id),
+                await sweep_round.cases_left(db, _candidates(run.after), CtemSignal.case_id),
             )
             break
         run.after = signals[-1].case_id
@@ -978,20 +974,13 @@ async def _close_batch(
     Cut while the inventories are read, the cases before the first one not read are settled. Once an inventory is
     read, one case is settled whatever the deadline, so a slow read never holds *run* where it is (#6914).
     """
-    from app.services.ctem.cases import case_topics
-    from app.services.ctem.core.deadline import past_deadline
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import case_history, open_cases, pending_events
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-
     by_org: dict[uuid.UUID, list[CtemSignal]] = {}
     for signal in signals:
         by_org.setdefault(signal.organization_id, []).append(signal)
     retired_signal: dict[str, tuple[Retirement, str]] = {}
     read: set[uuid.UUID] = set()
     for organization_id, rows in by_org.items():
-        if past_deadline(deadline):
+        if ctem_deadline.past_deadline(deadline):
             break
         read.add(organization_id)
         keys = {str(s.id): signal_key(s.subject_kind, s.subject_ref, s.evidence) for s in rows}
@@ -1003,7 +992,7 @@ async def _close_batch(
     found_in = {s.case_id for s in signals if str(s.id) in retired_signal}
     resolved = settled = 0
     for case_id, organization_id in dict.fromkeys((s.case_id, s.organization_id) for s in signals):
-        if organization_id not in read or (settled and case_id in found_in and past_deadline(deadline)):
+        if organization_id not in read or (settled and case_id in found_in and ctem_deadline.past_deadline(deadline)):
             run.cut = True
             break
         run.after = case_id
@@ -1019,7 +1008,9 @@ async def _close_batch(
             .scalars()
             .all()
         )
-        retired_members = [m for m in members if m.source == SIGNAL_SOURCE and m.external_id in retired_signal]
+        retired_members = [
+            m for m in members if m.source == case_link.SIGNAL_SOURCE and m.external_id in retired_signal
+        ]
         if not retired_members:
             continue
         case = await open_cases.locked_case(db, case_id)
@@ -1054,10 +1045,10 @@ async def _close_batch(
             db.add(
                 case_events.case_event(
                     case.id,
-                    SYSTEM_ACTOR,
+                    system_actor.SYSTEM_ACTOR,
                     "issue_closed",
                     now,
-                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{case_link.SIGNAL_SOURCE}:{member.external_id}",
                     evidence=retirement.evidence,
                     reason=_reason(retirement, member_subject),
                 )
@@ -1103,12 +1094,6 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
     anything else, or whose asset is archived indeed, stays closed. The decision items the close
     cancelled are not refiled: the reopen raises ``ctem_case.reopened`` and the owning loop runs.
     """
-    from app.services.ctem.cases import case_status, case_topics
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import case_history, open_cases, pending_events
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-
     now = now or datetime.now(UTC)
     ids = [
         row[0]
@@ -1120,7 +1105,7 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
                     CtemCaseEvent.kind == "state",
                     CtemCaseEvent.to_value == "resolved",
                     CtemCaseEvent.evidence == close_reasons.ARCHIVED,
-                    CtemCaseEvent.actor == SYSTEM_ACTOR,
+                    CtemCaseEvent.actor == system_actor.SYSTEM_ACTOR,
                     CtemCase.state == "resolved",
                     CtemCase.resolution_kind == RESOLUTION,
                     CtemCase.demo.is_(False),
@@ -1176,7 +1161,7 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
                 await db.execute(
                     select(CtemCaseIssue).where(
                         CtemCaseIssue.case_id == case_id,
-                        CtemCaseIssue.source == SIGNAL_SOURCE,
+                        CtemCaseIssue.source == case_link.SIGNAL_SOURCE,
                         CtemCaseIssue.external_id.in_(wanted),
                         CtemCaseIssue.open.is_(False),
                     )
@@ -1190,10 +1175,10 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
             db.add(
                 case_events.case_event(
                     case.id,
-                    SYSTEM_ACTOR,
+                    system_actor.SYSTEM_ACTOR,
                     "issue_reopened",
                     now,
-                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{case_link.SIGNAL_SOURCE}:{member.external_id}",
                     reason=HEAL_REASON[:300],
                 )
             )
@@ -1201,7 +1186,9 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
         logger.info("CTEM case %s reopened: %s", case.id, HEAL_REASON)
         if events is not None:
             events.add(
-                case_topics.CASE_REOPENED, pending_events.case_data(case), pending_events.event_id_of(case_topics.CASE_REOPENED, case, f"heal:{last.id}")
+                case_topics.CASE_REOPENED,
+                pending_events.case_data(case),
+                pending_events.event_id_of(case_topics.CASE_REOPENED, case, f"heal:{last.id}"),
             )
             events.verticals.add(case.vertical)
             events.frame(case, "state", now)

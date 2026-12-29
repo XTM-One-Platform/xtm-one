@@ -15,12 +15,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_surface_pass import CtemSurfacePass
+from app.services.ctem.scoping import scope_gate
 
 
 def host_key(value: object) -> str:
-    from app.services.ctem.scoping.scope_gate import stable_key
-
-    return stable_key(value)
+    return scope_gate.stable_key(value)
 
 
 def in_ranges(ip: str, ranges: Iterable[str]) -> bool:

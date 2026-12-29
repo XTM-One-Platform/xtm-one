@@ -14,18 +14,21 @@ from sqlalchemy import String, cast, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services.ctem.cases import case_due, case_event_rows, case_locks
+from app.services.ctem.assets import settled_devices
+from app.services.ctem.cases import case_delete, case_due, case_event_rows, case_locks, case_severity, case_title_count
+from app.services.ctem.cases import case_owner as ctem_case_owner
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases.case_scoping_origin import mark_merged_scoping, not_affected_cases
 from app.services.ctem.core import clock
 from app.services.ctem.core.case_tickets import split_listed, unlisted_text, with_unanswered
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.risks import accepted_risks
+from app.services.ctem.scoping import acceptance_cover
+from app.services.ctem.scoping import scope_gate_store as gate_store
 
 
 def most_urgent(cases: Iterable[CtemCase]) -> str | None:
     """The most urgent severity (P1 first) among *cases*, ``None`` when none holds one (#5690)."""
-    from app.services.ctem.cases import case_severity
-
     held = [c.severity for c in cases if c.severity in case_severity.DEFAULT_SLA_HOURS]
     return min(held, key=case_severity.severity_rank) if held else None
 
@@ -49,8 +52,6 @@ def _take_priority(target: CtemCase, merged: list[CtemCase], *, born: datetime |
     *born* is the creation of a split case its emptied source folds into: an SLA that ran out before is
     not taken (#6024), the severity it goes with then gives its default SLA hours from *born*.
     """
-    from app.services.ctem.cases import case_severity
-
     undated = target.due_at is None
     severity = most_urgent([target, *merged])
     changed: list[str] = []
@@ -110,8 +111,6 @@ async def members_by_case(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[u
 async def gate(db: AsyncSession, row: Any, now: datetime) -> None:
     """Run the scope gate on a source signal; a failure leaves it ``new`` for the on-demand pass (logged)."""
 
-    from app.services.ctem.scoping import scope_gate_store as gate_store
-
     try:
         async with db.begin_nested():
             # #1953: this pass holds signal row locks: no remote read (#2171).
@@ -156,12 +155,9 @@ async def _send_back(db: AsyncSession, case: CtemCase, left: list[Any], *, now: 
 
     Answers what each is about: its name and its devices.
     """
-    from app.services.ctem.assets.settled_devices import named_devices
-    from app.services.ctem.risks.accepted_risks import source_issue_of
-
     if not left:
         return []
-    refs = {f"signal:{s.id}" for s in left} | {i for s in left if (i := source_issue_of(s))}
+    refs = {f"signal:{s.id}" for s in left} | {i for s in left if (i := accepted_risks.source_issue_of(s))}
     for row in (await members_by_case(db, [case.id]))[case.id]:
         if f"{row.source}:{row.external_id}" in refs:
             await db.delete(row)
@@ -169,7 +165,9 @@ async def _send_back(db: AsyncSession, case: CtemCase, left: list[Any], *, now: 
     devices: dict[str, list[str]] = {}
     for signal in left:
         await db.refresh(signal)
-        found = named_devices(signal.subject_kind, signal.subject_ref, signal.evidence, signal.decision).names
+        found = settled_devices.named_devices(
+            signal.subject_kind, signal.subject_ref, signal.evidence, signal.decision
+        ).names
         devices.setdefault(signal.subject_label or signal.subject_ref, []).extend(found)
         signal.case_id, signal.state, signal.updated_at = None, "new", now
         name = signal.subject_label or signal.subject_ref
@@ -254,8 +252,6 @@ async def merge_cases(
     settled = await not_affected_cases(db, wanted)
     leaving: list[Any] = []
     if target.state == "accepted_risk":
-        from app.services.ctem.scoping import acceptance_cover
-
         brought = await _open_signals(db, wanted)
         leaving = [s for s in brought if not await acceptance_cover.takes(db, target, s, now=now)]
         # #6726: only a case the acceptance covers whole gives it a priority.
@@ -268,7 +264,6 @@ async def merge_cases(
             )
         )
     await mark_merged_scoping(db, wanted)
-    from app.services.ctem.cases import case_owner as ctem_case_owner
 
     # #5460: the survivor's own owner event, read before the merged cases' events join its history.
     kept_owner = await ctem_case_owner.newest_owner_event(db, target_id)
@@ -357,9 +352,8 @@ async def merge_cases(
         db.add(restated)
     # #5640: a patch survivor's title names every CVE and the device count it now holds; open decisions follow.
     # #6683: any other title that ends with a device count follows it.
-    from app.services.ctem.cases.case_title_count import follow_devices
 
-    await follow_devices(db, target, now=now)
+    await case_title_count.follow_devices(db, target, now=now)
     return target
 
 
@@ -370,10 +364,8 @@ def _merged_view(source: Any, target: Any) -> Any:
     """
     from types import SimpleNamespace
 
-    from app.services.ctem.cases.case_delete import case_simulations
-
-    kept = set(case_simulations(target))
-    own = [{"ref": sim} for sim in case_simulations(source) if sim not in kept]
+    kept = set(case_delete.case_simulations(target))
+    own = [{"ref": sim} for sim in case_delete.case_simulations(source) if sim not in kept]
     return SimpleNamespace(id=source.id, demo=getattr(source, "demo", False), validations=own, attack_path=None)
 
 
@@ -386,11 +378,10 @@ async def cancel_merged_work(
     *source* in its payload only (a PIR desk draft card: the draft lives in OpenCTI) is handed to
     *target* instead, kept open, so a merge never strands it.
     """
-    from app.services.ctem.cases.case_delete import cancel_case_work
     from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY, UPGRADE_REPAIR_VERSION
 
     names = {"case_id": source.id, "survivor_id": target.id}
-    items, timers = await cancel_case_work(
+    items, timers = await case_delete.cancel_case_work(
         db,
         _merged_view(source, target),
         item_result=MERGED_ITEM_RESULT.format(**names),

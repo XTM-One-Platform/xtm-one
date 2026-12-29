@@ -15,33 +15,49 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import REMEDIATION_KINDS, CtemCase
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import case_versions, fixed_version, product_keys, signal_assets
 from app.services.ctem.cases import (
     case_cves,
+    case_drift_declared,
     case_due,
     case_severity,
+    case_title_count,
     case_topics,
+    close_cancel,
     coverage_case,
     coverage_cases,
+    crypto_severity,
+    decision_recheck,
     family_titles,
     first_measurement,
+    opening_budget,
     product_labels,
     sweep_pace,
 )
 from app.services.ctem.cases import case_fixes as ctem_case_fixes
+from app.services.ctem.cases import case_owner as ctem_case_owner
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core import clock
 from app.services.ctem.core.folded_text import fold
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events, case_keys
 from app.services.ctem.scoping import (
+    acceptance_cover,
+    accepted_sightings,
     case_fix,
     case_history,
     case_join,
     control_signals,
+    decided_hold,
     finding_families,
     fix_resolution,
+    opening_pause,
     pending_events,
+    resolved_sighting,
     same_upgrade,
+    scope_gate,
+    scoped_join,
+    settled_relevance,
 )
 from app.services.ctem.scoping import join_keys as ctem_join_keys
 from app.services.ctem.scoping import open_cases as ctem_open_cases
@@ -119,7 +135,6 @@ async def _open_case_for_family(
     """
     if not fix.family:
         return None
-    from app.services.ctem.assets.fixed_version import compare_versions, parse_version
 
     # The oldest open case of the family is joined, so duplicates opened before #3197 resolve the same way on every pass.
     candidates = sorted(
@@ -132,10 +147,14 @@ async def _open_case_for_family(
         if fix.key not in (case.keys or []) and not await ctem_open_cases.add_keys(db, case, fix.key):
             return await _open_case_for_family(db, organization_id, vertical, fix, now=now, events=events)
         held, offered = case.fixed_version or "", fix.fixed_version or ""
-        higher = compare_versions(offered, held)
+        higher = fixed_version.compare_versions(offered, held)
         if higher is None:
             # Only a readable version replaces an unreadable one; an unreadable offer never moves the target.
-            higher = 1 if parse_version(offered) is not None and parse_version(held) is None else 0
+            higher = (
+                1
+                if fixed_version.parse_version(offered) is not None and fixed_version.parse_version(held) is None
+                else 0
+            )
         if higher > 0:
             case.fixed_version = offered
             case.title = fix.title
@@ -145,15 +164,14 @@ async def _open_case_for_family(
                     SYSTEM_ACTOR,
                     "retargeted",
                     now,
-                    from_value=held[:case_events.COLUMN_MAX] or None,
-                    to_value=fix.key[:case_events.COLUMN_MAX],
+                    from_value=held[: case_events.COLUMN_MAX] or None,
+                    to_value=fix.key[: case_events.COLUMN_MAX],
                     reason="a higher fixed version of the same package in the same repository (#3197)",
                 )
             )
             # Its open decisions were filed for the old target: each says so and is marked stale (#3484).
-            from app.services.ctem.cases.decision_recheck import flag_open_decisions
 
-            flagged = await flag_open_decisions(db, case, old=held or None, new=offered, now=now)
+            flagged = await decision_recheck.flag_open_decisions(db, case, old=held or None, new=offered, now=now)
             # The flag asks for a refile; the event starts the run that does it (#3882).
             case_topics.queue_retargeted(events, case, old=held or None, new=offered, flagged=flagged)
         return case
@@ -175,9 +193,7 @@ def _case_products(case: Any) -> set[str]:
 
 def _same_product(left: str, right: str) -> bool:
     """Whether two folded product names name one product, one behind its publisher (``chrome``, ``google chrome``)."""
-    from app.services.ctem.assets.product_keys import product_keys
-
-    return left == right or left in product_keys(right) or right in product_keys(left)
+    return left == right or left in product_keys.product_keys(right) or right in product_keys.product_keys(left)
 
 
 async def _exposure_case(db: AsyncSession, signal: CtemSignal, vertical: str) -> CtemCase | None:
@@ -199,17 +215,14 @@ async def _exposure_case(db: AsyncSession, signal: CtemSignal, vertical: str) ->
                 return case
     if not products:
         return None
-    from app.services.ctem.assets.case_versions import running_asset_names
-    from app.services.ctem.assets.signal_assets import asset_names
-
-    wanted = set(assets) | set(asset_names(signal))
+    wanted = set(assets) | set(signal_assets.asset_names(signal))
     for case in rows:
         if case.remediation_kind != "upgrade":
             continue
         held = _case_products(case)
         if not any(_same_product(p, h) for p in products for h in held):
             continue
-        if wanted and not wanted <= {fold(n) for n in await running_asset_names(db, case)}:
+        if wanted and not wanted <= {fold(n) for n in await case_versions.running_asset_names(db, case)}:
             continue
         return case
     return None
@@ -222,13 +235,15 @@ UPGRADE_ASSET_NOT_RUNNING_CODE = "upgrade_asset_not_running_product"
 def park_not_running(signal: Any, case: Any) -> None:
     """Keep *signal* out of the upgrade *case* none of its assets runs, to validate with the reason (#6328)."""
     decision = signal.decision if isinstance(signal.decision, dict) else {}
-    held_key = str((getattr(case, "keys", None) or [""])[0])[:case_events.COLUMN_MAX]
+    held_key = str((getattr(case, "keys", None) or [""])[0])[: case_events.COLUMN_MAX]
     signal.state = "to_validate"
     signal.decision = {
         **decision,
         "outcome": "review",
         "state": "to_validate",
-        "reason": f"none of the signal's assets runs the product of the open upgrade case {held_key}"[:case_events.COLUMN_MAX],
+        "reason": f"none of the signal's assets runs the product of the open upgrade case {held_key}"[
+            : case_events.COLUMN_MAX
+        ],
         "reason_code": UPGRADE_ASSET_NOT_RUNNING_CODE,
         "reason_params": {"case_key": held_key, "case_id": str(getattr(case, "id", "") or "")},
     }
@@ -253,16 +268,12 @@ async def open_from_signal(
     decision = signal.decision or {}
     if signal.state != "confirmed" or decision.get("outcome") != "case" or signal.case_id is not None:
         return None
-    from app.services.ctem.cases import opening_budget
-    from app.services.ctem.scoping import opening_pause
-
     if not await opening_pause.is_on(db, vertical):
         return None
     now = now or datetime.now(UTC)
     # #4026: a drift on a host the inventory declares by now opens no case; the signal is discarded.
-    from app.services.ctem.cases.case_drift_declared import drop_if_declared
 
-    if await drop_if_declared(db, signal, now=now):
+    if await case_drift_declared.drop_if_declared(db, signal, now=now):
         return None
     fix = fix_resolution.fix_of(signal)
     if nothing_to_upgrade(signal, fix):
@@ -274,8 +285,6 @@ async def open_from_signal(
     severity, hours, scenarios = case_severity.severity_of(decision)
     if fix.key.startswith("migrate_cryptography:pqc_readiness/"):
         # #3939: a readiness case is high on a classical-only key exchange or TLS below 1.2, medium on certificate debt.
-        from app.services.ctem.cases import crypto_severity
-
         severity = crypto_severity.case_severity(signal.evidence, severity)
     # #2558: the lookup and the insert under the key's lock, so two openings of one fix meet.
     if fix.family:
@@ -288,9 +297,8 @@ async def open_from_signal(
     # #5935: a device a person accepted as a risk for this CVE or fix joins no case while the acceptance
     # holds: the sighting goes on the accepted case, so no open case counts it and no card names it again. A signal
     # that names a device no acceptance covers goes on (#6703).
-    from app.services.ctem.scoping.accepted_sightings import hold_on_accepted
 
-    if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
+    if await accepted_sightings.hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
         return None
     while True:
         case = await ctem_open_cases.open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
@@ -317,35 +325,29 @@ async def open_from_signal(
             and not await ctem_open_cases.add_keys(db, case, fix.key)
         ):
             case = await _exposure_case(db, signal, vertical)
-    if case is None:
+    if case is None and scoped_join.scoped_path(signal):
         # #6400: a blind spot or control decay keyed on its device alone, whose primary asset or asset group an open
         # restore_control or restore_coverage case already works, joins that case (no case opens, no Loop run). A key
         # match came first; a signal whose key names its cause, control or fix goes to that fix's case (#6828).
-        from app.services.ctem.scoping.scoped_join import scoped_case, scoped_path
-
-        if scoped_path(signal):
-            case = await scoped_case(db, signal, await ctem_open_cases.read_open_cases(db, signal.organization_id, vertical))
+        held = await ctem_open_cases.read_open_cases(db, signal.organization_id, vertical)
+        case = await scoped_join.scoped_case(db, signal, held)
     if case is None:
         # #5618: a passive sighting with no new fact on the key of a resolved case opens nothing: watchlist,
         # the sighting recorded on the resolved case, no gate and no SLA.
-        from app.services.ctem.scoping.resolved_sighting import hold_on_resolved
-
         keys = (fix.key, case_keys.canonical_key(fix.key), *fix.aliases)
-        if await hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
+        if await resolved_sighting.hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
         # #5902: a signal with no new fact on a key scoping settled below the relevance bar (newest resolved
         # case not_relevant with a not-relevant record) opens nothing either, active or passive. A device signal
         # naming several CVEs is held only when each of them is settled (#6438).
-        from app.services.ctem.scoping.settled_relevance import hold_on_settled
 
-        if await hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
+        if await settled_relevance.hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
         # #5961: a signal with no new fact (no KEV, PIR, proof, score rise or new fixed version) on a key whose
         # newest resolved case a person closed by decision opens nothing either, active or passive, while it names
         # only the devices decided (#6703).
-        from app.services.ctem.scoping.decided_hold import hold_on_decided
 
-        if await hold_on_decided(db, signal, vertical=vertical, keys=keys, now=now) is not None:
+        if await decided_hold.hold_on_decided(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
     if case is None and not await opening_budget.take_opening_token(vertical):
         # #2570: the per-minute opening budget of the vertical is spent: the signal stays confirmed
@@ -383,10 +385,13 @@ async def open_from_signal(
         db.add(case)
         await db.flush()
         _remember_open_case(case)
-        db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "created", now, to_value=fix.key, reason=f"signal {signal.id}"))
+        db.add(
+            case_events.case_event(
+                case.id, SYSTEM_ACTOR, "created", now, to_value=fix.key, reason=f"signal {signal.id}"
+            )
+        )
         # #2560: the majority asset group's owner, else a primary asset's, the default, the CTEM decider;
         # never the device user. The reason and the contributors go on the owner event.
-        from app.services.ctem.cases import case_owner as ctem_case_owner
 
         route = await ctem_case_owner.route_for_signal(db, signal, case)
         if not route.empty:
@@ -397,7 +402,10 @@ async def open_from_signal(
     else:
         # A second signal on the same fix: the most urgent severity and the earliest SLA win.
         urgency = case_due.urgency_of(case)
-        if severity and (case.severity is None or case_severity.SEVERITY_RANK[severity] < case_severity.SEVERITY_RANK.get(case.severity, 9)):
+        if severity and (
+            case.severity is None
+            or case_severity.SEVERITY_RANK[severity] < case_severity.SEVERITY_RANK.get(case.severity, 9)
+        ):
             case.severity = severity
         if hours:
             due = now + timedelta(hours=hours)
@@ -438,9 +446,7 @@ async def open_from_signal(
     elif not created and coverage_case.cause_of_key(case.keys or []) is None:
         # #5640: a CVE patch case names its CVEs and the device count the joining signal adds.
         # #6683: any other title that ends with a device count follows it.
-        from app.services.ctem.cases.case_title_count import follow_devices
-
-        await follow_devices(db, case, now=now)
+        await case_title_count.follow_devices(db, case, now=now)
     if not created:
         # #5587, #6497: a cause roll-up counts its devices; a newer reading of one replaces the earlier member.
         # #6682: a signal of another kind that joins it changes the count and the words too.
@@ -448,7 +454,11 @@ async def open_from_signal(
     if created and await _resolved_on_inventory(db, case, events=events, now=now):
         return case
     if created and events is not None:
-        events.add(case_topics.CASE_OPENED, case_topics.opened_data(case), pending_events.event_id_of(case_topics.CASE_OPENED, case, "open"))
+        events.add(
+            case_topics.CASE_OPENED,
+            case_topics.opened_data(case),
+            pending_events.event_id_of(case_topics.CASE_OPENED, case, "open"),
+        )
     return case
 
 
@@ -467,7 +477,6 @@ async def _resolved_on_inventory(
     """
     if case.remediation_kind != "upgrade" or not case.fixed_version or case.validation_plan:
         return False
-    from app.services.ctem.assets import case_versions
 
     running = await case_versions.for_case(db, case)
     if not case_versions.all_on_fixed(running):
@@ -476,12 +485,15 @@ async def _resolved_on_inventory(
     evidence = f"{rules.FIXED_IN_INVENTORY}: {assets} asset(s) on {case.fixed_version} or later"
     db.add(case_history.transition(case, "resolved", now, reason="not affected at opening", evidence=evidence[:500]))
     case.resolution_kind = "fixed"
-    from app.services.ctem.cases.close_cancel import cancel_on_close
 
     # A case closed by the loop waits on nobody (#3337); a case resolved at opening rarely has any work yet.
-    await cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=now)
+    await close_cancel.cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=now)
     if events is not None:
-        events.add(case_topics.CASE_RESOLVED, pending_events.case_data(case), pending_events.event_id_of(case_topics.CASE_RESOLVED, case, "open"))
+        events.add(
+            case_topics.CASE_RESOLVED,
+            pending_events.case_data(case),
+            pending_events.event_id_of(case_topics.CASE_RESOLVED, case, "open"),
+        )
         events.frame(case, "state", now)
     return True
 
@@ -504,17 +516,13 @@ async def join_case(
     decision = signal.decision or {}
     if signal.state != "confirmed" or decision.get("outcome") != "case" or signal.case_id is not None:
         return False
-    from app.services.ctem.scoping import opening_pause
 
     if not await opening_pause.is_on(db, case.vertical):
         return False
     at = now or datetime.now(UTC)
-    if case.state == "accepted_risk":
-        from app.services.ctem.scoping.acceptance_cover import takes
-
-        # #6726: an accepted case takes no flaw its entry does not cover.
-        if not await takes(db, case, signal, now=at):
-            return False
+    # #6726: an accepted case takes no flaw its entry does not cover.
+    if case.state == "accepted_risk" and not await acceptance_cover.takes(db, case, signal, now=at):
+        return False
     if not await case_join.link_signal(db, signal, case, vertical=case.vertical, events=events, now=at, created=False):
         await case_join.flag_decisions_on_join(db, signal, case, events=events, now=at)
     return True
@@ -527,9 +535,7 @@ def hold_unjoined_hits(signal: CtemSignal) -> bool:
     their threat they would open one of their own. Hits alone never open a case: the signal waits
     ``to_validate`` with ``pir_desk_hits_no_case`` and joins once the threat's case is open.
     """
-    from app.services.ctem.scoping.scope_gate import PIR_DESK_HITS_NO_CASE_CODE, pir_desk_hits
-
-    if not pir_desk_hits(
+    if not scope_gate.pir_desk_hits(
         getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")
     ):
         return False
@@ -540,7 +546,7 @@ def hold_unjoined_hits(signal: CtemSignal) -> bool:
         "outcome": "to_validate",
         "state": "to_validate",
         "reason": "PIR desk hits on this threat: no open case of the threat to join; hits alone open no case",
-        "reason_code": PIR_DESK_HITS_NO_CASE_CODE,
+        "reason_code": scope_gate.PIR_DESK_HITS_NO_CASE_CODE,
         "reason_params": {},
     }
     return True
@@ -564,9 +570,6 @@ async def open_waiting(
     again before every signal: an administrator who pauses case opening mid-pass stops the pass at
     the next signal, not after the batch (#2536).
     """
-    from app.services.ctem.cases import opening_budget
-    from app.services.ctem.scoping import opening_pause
-
     waiting = (
         (
             await db.execute(

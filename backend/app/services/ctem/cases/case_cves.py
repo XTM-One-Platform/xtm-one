@@ -7,9 +7,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.services.ctem.assets import primary_assets
 from app.services.ctem.assets.signal_facts import CVE_ID
 from app.services.ctem.core.folded_text import fold
-from app.services.ctem.scoping import fix_resolution
+from app.services.ctem.scoping import fix_resolution, scope_gate
 
 
 def text_cves(evidence: Any) -> list[str]:
@@ -48,9 +49,8 @@ def cve_evidence_product(signal: Any) -> str:
         if isinstance(raw_products, list)
         else []
     )
-    from app.services.ctem.assets.primary_assets import is_family_word
 
-    products = [p for p in dict.fromkeys(products) if not is_family_word(p)]
+    products = [p for p in dict.fromkeys(products) if not primary_assets.is_family_word(p)]
     if not products:
         return ""
     reported = fold(fix_resolution.signal_product(signal))
@@ -61,9 +61,8 @@ def cve_evidence_product(signal: Any) -> str:
     refs = [r for r in raw_refs if isinstance(r, str) and r.strip()] if isinstance(raw_refs, list) else []
     if not refs:
         return products[0]
-    from app.services.ctem.scoping.scope_gate import _product_matches
 
-    weights = [sum(1 for ref in refs if _product_matches(product, ref)) for product in products]
+    weights = [sum(1 for ref in refs if scope_gate._product_matches(product, ref)) for product in products]
     best = max(range(len(products)), key=lambda i: (weights[i], -i))
     return products[best]
 

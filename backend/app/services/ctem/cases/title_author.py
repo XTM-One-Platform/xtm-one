@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
+from app.services.ctem.cases import case_title_count
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 
@@ -16,10 +17,9 @@ async def title_set_by_someone(db: AsyncSession, case: CtemCase) -> bool:
 
     #6683: whatever its device count, which the platform keeps current.
     """
-    from app.services.ctem.cases.case_title_count import recounted_title
 
     def words(title: str | None) -> str:
-        return recounted_title(title or "", 10**9) or title or ""
+        return case_title_count.recounted_title(title or "", 10**9) or title or ""
 
     event = CtemCaseEvent
     query = select(event.to_value).where(event.case_id == case.id, event.kind == "title", event.actor != SYSTEM_ACTOR)

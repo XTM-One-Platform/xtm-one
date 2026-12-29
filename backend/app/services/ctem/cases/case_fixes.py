@@ -8,7 +8,7 @@ import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets import fixed_version, signal_facts
 from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import case_fix, fix_resolution
 
@@ -21,12 +21,10 @@ def merged_product_fixes(held: Any, offered: Any, runs: Iterable[str] = ()) -> d
     them. ``{}`` when neither side holds a fix. What the case holds comes first when the products are bounded, after
     the releases of *runs*, the builds its devices run (#6721).
     """
-    from app.services.ctem.assets.fixed_version import fixes_of_product
-
     entries: list[dict[str, Any]] = []
     for side in (held, offered):
         for product, value in (side or {}).items() if isinstance(side, dict) else ():
-            entries += [{"product": str(product), "fixed_version": v} for v in fixes_of_product(value)]
+            entries += [{"product": str(product), "fixed_version": v} for v in fixed_version.fixes_of_product(value)]
     fixes = signal_facts.signal_fixes_of({"fixes": entries}, runs)
     out: dict[str, list[str]] = {}
     for f in fixes:
@@ -51,22 +49,24 @@ def case_product_fixes(
     for signal in signals:
         evidence = getattr(signal, "evidence", None)
         if isinstance(evidence, dict) and signal_facts.signal_fixes_of(evidence):
-            offered = fix_resolution.with_product_fixes(case_fix.CaseFix(key="", kind="patch", title=""), evidence, runs).fixed_versions
+            offered = fix_resolution.with_product_fixes(
+                case_fix.CaseFix(key="", kind="patch", title=""), evidence, runs
+            ).fixed_versions
             fixes = merged_product_fixes(fixes, offered, runs)
         if (cve := signal_facts.signal_cve(signal)) and cve not in cves:
             cves.append(cve)
     entries = [e for cve in cves for e in (opencti or {}).get(cve) or () if isinstance(e, dict)]
     if entries:
-        offered = fix_resolution.with_product_fixes(case_fix.CaseFix(key="", kind="patch", title=""), {"fixes": entries}, runs).fixed_versions
+        offered = fix_resolution.with_product_fixes(
+            case_fix.CaseFix(key="", kind="patch", title=""), {"fixes": entries}, runs
+        ).fixed_versions
         fixes = merged_product_fixes(fixes, offered, runs)
     return fixes
 
 
 def fix_count(fixes: Any) -> int:
     """How many fixes a ``{product: version | [version, ...]}`` map holds, one per product and release line (pure)."""
-    from app.services.ctem.assets.fixed_version import fixes_of_product
-
-    return sum(len(fixes_of_product(v)) for v in fixes.values()) if isinstance(fixes, Mapping) else 0
+    return sum(len(fixed_version.fixes_of_product(v)) for v in fixes.values()) if isinstance(fixes, Mapping) else 0
 
 
 def fixes_change(before: Any, after: Any, *, labels: tuple[str | None, str | None] | None = None) -> tuple[str, str]:
@@ -75,15 +75,13 @@ def fixes_change(before: Any, after: Any, *, labels: tuple[str | None, str | Non
     Both maps as JSON when they fit the column; #6721: else how many fixes each holds and how many were added,
     never a cut JSON. *labels*: the case's product label before and after, said first.
     """
-    from app.services.ctem.assets.fixed_version import fixes_of_product
-
     heads = [f"{label or '-'}: " for label in labels] if labels else ["", ""]
     values = [head + json.dumps(held, sort_keys=True) for head, held in zip(heads, (before, after), strict=True)]
     if all(len(v) <= case_events.COLUMN_MAX for v in values):
         return values[0], values[1]
 
     def pairs(held: Any) -> set[tuple[str, str]]:
-        return {(str(p), f) for p, v in held.items() for f in fixes_of_product(v)}
+        return {(str(p), f) for p, v in held.items() for f in fixed_version.fixes_of_product(v)}
 
     def said(held: Any) -> str:
         return f"{fix_count(held)} fixes on {len(held)} products"

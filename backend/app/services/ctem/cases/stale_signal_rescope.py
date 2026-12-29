@@ -40,8 +40,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import live_devices
 from app.services.ctem.cases import case_rescope as rules
-from app.services.ctem.cases import case_rescope_run
+from app.services.ctem.cases import case_rescope_run, device_lifecycle
 
 logger = logging.getLogger(__name__)
 
@@ -82,8 +83,6 @@ def decide_signal(
 
     *live* (#5625): the live record of each device the records name; a record superseded by one no longer holds.
     """
-    from app.services.ctem.cases.device_lifecycle import lifecycle_ended
-
     key = str(signal.dedupe_key or "")
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
     if signal.trigger_path == "stale_asset" and key.startswith(rules._INVENTORY):
@@ -93,7 +92,7 @@ def decide_signal(
             if _is_uuid(record_id):
                 return rules.Verdict(False, RECORD_GONE, f"inventory record {record_id} no longer exists")
             return rules.Verdict(True, rules.NOT_READABLE)
-        if lifecycle_ended(record):
+        if device_lifecycle.lifecycle_ended(record):
             return rules.Verdict(
                 False, LIFECYCLE_ENDED, f"record {record.name} (source {record.source}) carries a lifecycle tag"
             )
@@ -168,7 +167,6 @@ async def rescope_signals(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Re-scope the case-less ``stale_asset`` signals; see the module rule. ``ValueError`` on a bad cursor."""
-    from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS
     from app.services.organization import profile as org_context
 
     after = rules._cursor(cursor)
@@ -177,7 +175,9 @@ async def rescope_signals(
     deadline = clock() + (rules.DEADLINE_SECONDS if seconds is None else max(0.0, float(seconds)))
     version, profile = await org_context.current_profile(db, organization_id)
     surface = getattr(profile, "attack_surface", None)
-    stale_days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
+    stale_days = int(
+        getattr(surface, "stale_after_days", live_devices.DEFAULT_STALE_DAYS) or live_devices.DEFAULT_STALE_DAYS
+    )
     version_no = getattr(version, "version", None)
     signals = await _signal_page(db, organization_id=organization_id, after=after, size=size + 1, lock=not dry_run)
     more = len(signals) > size
@@ -305,15 +305,14 @@ async def relabel_withdrawn(db: AsyncSession, *, organization_id: uuid.UUID, dry
 
 def threshold_changed(before: dict[str, Any] | None, after: dict[str, Any]) -> tuple[int, int] | None:
     """``(old, new)`` ``attack_surface.stale_after_days`` when a profile save changed it, else ``None`` (pure)."""
-    from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS
 
     def days(profile: dict[str, Any] | None) -> int:
         surface = (profile or {}).get("attack_surface")
         value = surface.get("stale_after_days") if isinstance(surface, dict) else None
         try:
-            return int(value or DEFAULT_STALE_DAYS)
+            return int(value or live_devices.DEFAULT_STALE_DAYS)
         except (TypeError, ValueError):
-            return DEFAULT_STALE_DAYS
+            return live_devices.DEFAULT_STALE_DAYS
 
     if before is None:
         return None

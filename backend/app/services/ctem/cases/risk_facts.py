@@ -10,6 +10,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
+from app.services.ctem.cases import agent_decisions
 from app.services.ctem.core import clock
 
 #: The case events that change its facts (#4312): a validation result, a new signal or member, a
@@ -73,7 +74,6 @@ async def held_decision(
     """
 
     from app.models.work_item import WorkItem
-    from app.services.ctem.cases.agent_decisions import FLAG_KEY
     from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY
 
     row = (
@@ -86,7 +86,7 @@ async def held_decision(
                 # A cancel the platform wrote (#4388) is never a person's.
                 WorkItem.payload[PLATFORM_CANCEL_KEY].as_string().is_(None),
                 # Nor the cancel of a decision the re-scope asked to refile (#4391, #4435).
-                or_(WorkItem.status == "done", WorkItem.payload[FLAG_KEY].as_string().is_(None)),
+                or_(WorkItem.status == "done", WorkItem.payload[agent_decisions.FLAG_KEY].as_string().is_(None)),
             )
             .order_by(WorkItem.completed_at.desc())
             .limit(1)

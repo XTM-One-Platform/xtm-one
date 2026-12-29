@@ -29,6 +29,13 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import case_devices, product_fixes, version_verdict
+from app.services.ctem.assets import fixed_version as fixed_versions
+from app.services.ctem.cases import decision_titles
+from app.services.ctem.core import system_actor
+from app.services.ctem.risks import case_keys
+from app.services.ctem.scoping import scope_gate
+
 if TYPE_CHECKING:
     from app.services.ctem.assets.case_devices import CaseDevices
 
@@ -104,9 +111,7 @@ def recomputed_title(case: Any, cves: Iterable[str], devices: Iterable[str]) -> 
 
 
 def _case_key_cves(case: Any) -> list[str]:
-    from app.services.ctem.risks.case_keys import cve_of_key
-
-    return [c for k in case.keys or [] if (c := cve_of_key(k))]
+    return [c for k in case.keys or [] if (c := case_keys.cve_of_key(k))]
 
 
 class DevicesUnreadError(Exception):
@@ -122,16 +127,14 @@ async def _case_reads(db: AsyncSession, case: Any, devices: CaseDevices | None =
     as given, and the next sweep corrects its count.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.assets.case_devices import case_devices
-    from app.services.ctem.scoping.scope_gate import case_cve_ids
 
-    devices = devices if devices is not None else await case_devices(db, case)
+    devices = devices if devices is not None else await case_devices.case_devices(db, case)
     if not devices.countable and _COUNTED.search(str(case.title).strip()):
         raise DevicesUnreadError
     signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
     cves = list(_case_key_cves(case))
     for signal in signals:
-        cves.extend(case_cve_ids(signal.subject_ref, signal.subject_label, signal.evidence))
+        cves.extend(scope_gate.case_cve_ids(signal.subject_ref, signal.subject_label, signal.evidence))
     return list(dict.fromkeys(c.upper() for c in cves)), devices.names()
 
 
@@ -158,9 +161,10 @@ async def retitle_patch_case(
     title = recomputed_title(case, cves, names)
     if title is None:
         return False
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
-    return await set_case_title(db, case, title, actor=SYSTEM_ACTOR, reason=RETITLED, now=now or datetime.now(UTC))
+    return await set_case_title(
+        db, case, title, actor=system_actor.SYSTEM_ACTOR, reason=RETITLED, now=now or datetime.now(UTC)
+    )
 
 
 def set_title_error(title: str) -> str | None:
@@ -191,7 +195,6 @@ def _version_after(title: str, product: str, fixes: Iterable[str]) -> str | None
     A system's release name may come before its version (``macOS Tahoe 26.7.1``): one or two capitalised words, read as
     one only when the version is on the release line of one of the *fixes*. ``macOS Server 5.12`` is another product.
     """
-    from app.services.ctem.assets.version_verdict import system_line
     from app.services.inventory import systems
 
     family = systems.bare(product)
@@ -204,7 +207,9 @@ def _version_after(title: str, product: str, fixes: Iterable[str]) -> str | None
     version = _TITLE_VERSION.match(title, found.end())
     if version is None or _NOT_THE_TARGET_AFTER.match(title[version.end() :]):
         return None
-    if found["release"] and system_line(version[1]) not in {system_line(fix) for fix in fixes}:
+    if found["release"] and version_verdict.system_line(version[1]) not in {
+        version_verdict.system_line(fix) for fix in fixes
+    }:
         return None
     return version[1]
 
@@ -217,8 +222,6 @@ def title_version_gap(case: Any) -> dict[str, Any] | None:
     release line, empty when the case holds no fix for the product. In doubt, ``None``: a title with several
     versions, a version that begins a known fix (``26.7`` for ``26.7.3``), one the devices run.
     """
-    from app.services.ctem.assets import fixed_version as fixed_versions
-    from app.services.ctem.assets import product_fixes
     from app.services.inventory import systems
 
     title = " ".join(str(getattr(case, "title", None) or "").split())
@@ -264,7 +267,6 @@ async def set_case_title(db: AsyncSession, case: Any, title: str, *, actor: str,
     Whether it changed; the caller checked :func:`set_title_error` and commits.
     """
     from app.models.ctem_case import CtemCaseEvent
-    from app.services.ctem.cases.decision_titles import refresh_open_decisions
 
     text = " ".join(title.split())
     old = case.title or ""
@@ -282,5 +284,5 @@ async def set_case_title(db: AsyncSession, case: Any, title: str, *, actor: str,
         )
     )
     case.title = text
-    await refresh_open_decisions(db, case.id, old, text, now=now)
+    await decision_titles.refresh_open_decisions(db, case.id, old, text, now=now)
     return True

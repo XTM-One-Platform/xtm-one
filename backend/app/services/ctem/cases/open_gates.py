@@ -8,7 +8,9 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.services.ctem.cases import decision_notes
 from app.services.ctem.cases.gate_keys import GATE_ITEM_PREFIXES
+from app.services.ctem.scoping import stale_decisions
 
 #: The gate keys of builtin_agents.CTEM_*_GATE_PREFIXES the case page does not draw.
 _EXTRA_GATE_PREFIXES: tuple[str, ...] = ("ctem:f1:launch:",)
@@ -71,16 +73,14 @@ def _waits_for_answer() -> Any:
     from sqlalchemy import and_, or_
 
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases.decision_notes import PARKED_REASON_LEAD
-    from app.services.ctem.scoping.stale_decisions import GROUPED_REASON_LEAD
 
     return and_(
         # A grouped decision waits on its group's card (#2451), a re-run parked behind its injector
         # fault waits on that card (#4334): each is filed all the same.
         or_(
             WorkItem.needs_human.is_(True),
-            WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
-            WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
+            WorkItem.blocked_reason.like(f"{stale_decisions.GROUPED_REASON_LEAD}%"),
+            WorkItem.blocked_reason.like(f"{decision_notes.PARKED_REASON_LEAD}%"),
         ),
         WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
     )
