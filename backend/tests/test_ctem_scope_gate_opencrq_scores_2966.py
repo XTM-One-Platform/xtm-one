@@ -16,6 +16,7 @@ from app.services import ctem_cve_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services.organization import profile as oc
+from tests.opencrq_stub import stub_trpc
 
 TODAY = date(2026, 11, 29)
 READER = uuid.UUID("00000000-0000-0000-0000-000000002966")
@@ -192,7 +193,7 @@ async def test_read_opencrq_scores_keeps_the_highest_and_answers_without_a_conne
 
     monkeypatch.setattr(organization_context_opencrq, "_opencrq_connection", connection)
     monkeypatch.setattr(_common, "_resolve_tenant", tenant)
-    monkeypatch.setattr(_common, "_trpc", trpc)
+    stub_trpc(monkeypatch, trpc)
     db: Any = object()
     found, how = await store.read_opencrq_scores(db, user_id=READER, cves=["CVE-1", "CVE-2", "CVE-3"])
     assert found == (7.5, 0.6) and how == gate.LOOKUP_READ

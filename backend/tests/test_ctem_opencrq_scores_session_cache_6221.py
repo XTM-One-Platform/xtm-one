@@ -16,6 +16,7 @@ import pytest
 
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from tests.opencrq_stub import stub_trpc
 
 READER = uuid.UUID("00000000-0000-0000-0000-000000006221")
 OTHER = uuid.UUID("00000000-0000-0000-0000-000000006222")
@@ -58,7 +59,7 @@ def opencrq(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(opencrq_primary_assets, "_opencrq_connection", connection)
     monkeypatch.setattr(_common, "_resolve_tenant", tenant)
-    monkeypatch.setattr(_common, "_trpc", trpc)
+    stub_trpc(monkeypatch, trpc)
     return state
 
 
@@ -124,8 +125,6 @@ async def test_twenty_five_rows_cost_one_connection_and_one_read_per_cve(
     """The performance gate of #6221: a 25-row batch on 5 CVEs with a 20 ms OpenCRQ costs 5 reads, not 25 x 3."""
     import asyncio
 
-    from app.integrations.providers.opencrq import _common
-
     calls: list[str] = []
 
     async def slow(
@@ -135,7 +134,7 @@ async def test_twenty_five_rows_cost_one_connection_and_one_read_per_cve(
         calls.append(input["cveId"])
         return {"cvss": 5.0, "epss": 0.1}, None
 
-    monkeypatch.setattr(_common, "_trpc", slow)
+    stub_trpc(monkeypatch, slow)
     db: Any = _Db()
     started = time.monotonic()
     for index in range(25):

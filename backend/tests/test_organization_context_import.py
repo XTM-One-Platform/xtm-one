@@ -19,6 +19,7 @@ from app.integrations.providers.opencti import systems
 from app.services.inventory import platform_import as imp
 from app.services.inventory.connectors import openaev, opencti, reading
 from app.services.organization import profile as oc
+from tests.opencrq_stub import stub_trpc
 
 
 def _profile(**kwargs) -> oc.OrganizationProfile:
@@ -524,7 +525,6 @@ async def test_options_of_a_source_that_fails_name_the_reason(monkeypatch):
 async def test_primary_asset_options_list_the_opencrq_push_targets(monkeypatch):
     """#5263: a primary-asset sync with OpenCRQ lists the organizations and business value categories of the
     tenant, so the outbound push picks where its rows are filed instead of typing an id."""
-    from app.integrations.providers.opencrq import _common
     from app.services.inventory import opencrq_primary_assets as ocrq
 
     async def connection(*_a, **_k):
@@ -544,7 +544,7 @@ async def test_primary_asset_options_list_the_opencrq_push_targets(monkeypatch):
         return answers[procedure], None
 
     monkeypatch.setattr(ocrq, "_opencrq_connection", connection)
-    monkeypatch.setattr(_common, "_trpc", trpc)
+    stub_trpc(monkeypatch, trpc)
     found = await imp.filter_options(None, user_id=uuid.uuid4(), section="primary_assets", source="opencrq")
     assert [o["value"] for o in found.options["organization_id"]] == ["o-1", "o-2"]
     assert found.unavailable["business_value_category_id"] == "unreadable"

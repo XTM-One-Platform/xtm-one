@@ -26,6 +26,7 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_pass_runs
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from tests.opencrq_stub import stub_trpc
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
 
 FAST, SLOW = uuid.uuid4(), uuid.uuid4()
@@ -141,7 +142,7 @@ async def test_the_scenarios_are_read_a_few_at_a_time_and_a_partial_index_says_s
         return (None, failing[ref]) if ref in failing else ({"items": [{"supportingAssetId": f"a-{ref}"}]}, None)
 
     monkeypatch.setattr(opencrq, "_resolve_tenant", tenant)
-    monkeypatch.setattr(opencrq, "_trpc", trpc)
+    stub_trpc(monkeypatch, trpc)
     whole = await store._scenario_index("https://crq.test", {})
     assert whole.connected and not whole.unanswered and len(whole.by_asset_id) == 12
     assert under_way[1] == store.SCENARIO_CALLS_AT_ONCE

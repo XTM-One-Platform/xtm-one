@@ -6,8 +6,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.integrations.providers.opencrq import _common
 from app.services.organization.profile import PrimaryAsset
+
+from ._common import _trpc
 
 #: OpenCRQ criticality, lowest first; a threshold keeps it and everything above.
 OPENCRQ_LEVELS: tuple[str, ...] = ("low", "medium", "high", "very_high")
@@ -56,22 +57,25 @@ def opencrq_primary_asset(asset: dict[str, Any], min_level: str = "") -> Primary
     )
 
 
-#: The OpenCRQ lists a primary-asset push writes into (#5263): filter key -> (tRPC procedure, action).
-OPENCRQ_PRIMARY_ASSET_TARGETS: dict[str, tuple[str, str]] = {
-    "organization_id": ("organizations.getOrganizations", "list organizations"),
-    "business_value_category_id": (
-        "businessValueCategories.getBusinessValueCategories",
-        "list business value categories",
-    ),
+#: The OpenCRQ lists a primary-asset push writes into (#5263): filter key -> tRPC procedure.
+OPENCRQ_PRIMARY_ASSET_TARGETS: dict[str, str] = {
+    "organization_id": "organizations.getOrganizations",
+    "business_value_category_id": "businessValueCategories.getBusinessValueCategories",
+}
+
+#: What an error of each of those reads says it was doing.
+_TARGET_ACTIONS: dict[str, str] = {
+    "organization_id": "list organizations",
+    "business_value_category_id": "list business value categories",
 }
 
 
 async def read_tenants(base_url: str, headers: Any) -> tuple[Any, str | None]:
     """The tenants this account reads."""
-    return await _common._trpc(base_url, headers, "tenants.getTenants", "list tenants")
+    return await _trpc(base_url, headers, "tenants.getTenants", "list tenants")
 
 
 async def read_targets(base_url: str, headers: Any, tenant_id: str, key: str) -> tuple[Any, str | None]:
     """The list a push writes into, by the filter *key* of :data:`OPENCRQ_PRIMARY_ASSET_TARGETS`."""
-    procedure, action = OPENCRQ_PRIMARY_ASSET_TARGETS[key]
-    return await _common._trpc(base_url, headers, procedure, action, tenant_id=tenant_id)
+    procedure = OPENCRQ_PRIMARY_ASSET_TARGETS[key]
+    return await _trpc(base_url, headers, procedure, _TARGET_ACTIONS[key], tenant_id=tenant_id)

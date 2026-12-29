@@ -28,8 +28,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.integrations.providers.opencrq import _common
 from app.services.organization.profile import ASSET_CATEGORIES, ASSET_CRITICALITIES, ASSET_SUBCATEGORIES
+
+from ._common import _trpc
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +198,7 @@ def detail_order(items: Sequence[Mapping[str, Any]]) -> list[str]:
 
 async def read_detail(base_url: str, headers: Any, tenant: str, asset_id: str) -> tuple[Any, str | None]:
     """One supporting asset with its identity properties, as OpenCRQ answers it."""
-    return await _common._trpc(
+    return await _trpc(
         base_url,
         headers,
         "supportingAssets.getSupportingAsset",
@@ -212,7 +213,7 @@ async def read_assets(base_url: str, headers: Any, tenant: str, filters: Mapping
     read = AssetsRead()
     items: list[dict[str, Any]] = []
     for page in range(1, MAX_PAGES + 1):
-        result, err = await _common._trpc(
+        result, err = await _trpc(
             base_url,
             headers,
             "supportingAssets.listSupportingAssets",
@@ -262,7 +263,7 @@ async def _read_links(
     """``(links, error, complete)``: *complete* is False when the read stopped at :data:`MAX_LINKS`."""
     links: list[dict[str, Any]] = []
     for index, primary_id in enumerate(primary_ids):
-        items, err = await _common._trpc(
+        items, err = await _trpc(
             base_url,
             headers,
             "assetDependencies.getSupportToPrimaryLinksByPrimaryAssetId",

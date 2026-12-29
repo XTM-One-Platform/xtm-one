@@ -22,6 +22,7 @@ from app.integrations.providers.opencti import threat_reads
 from app.services import ctem_cve_software as cve
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_threat_software
+from tests.opencrq_stub import stub_trpc
 
 
 class _Session:
@@ -145,7 +146,7 @@ def _wire_opencrq(monkeypatch: pytest.MonkeyPatch, *, fail: set[str] | None = No
 
     monkeypatch.setattr(opencrq_primary_assets, "_opencrq_connection", _connection)
     monkeypatch.setattr(_common, "_resolve_tenant", _tenant)
-    monkeypatch.setattr(_common, "_trpc", _trpc)
+    stub_trpc(monkeypatch, _trpc)
     return counts
 
 

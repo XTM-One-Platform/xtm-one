@@ -20,6 +20,7 @@ from app.api.v1 import exposure_findings as api
 from app.integrations.providers.opencrq import _common
 from app.services import exposure_finding_opencrq_link as link
 from app.services.inventory import opencrq_primary_assets
+from tests.opencrq_stub import stub_trpc
 from tests.test_source_findings_5213 import ORG, _Db, _Result
 
 
@@ -58,7 +59,7 @@ def _stub_opencrq(monkeypatch: pytest.MonkeyPatch, answer: Any, err: Any = None)
 
     monkeypatch.setattr(opencrq_primary_assets, "_opencrq_connection", connection)
     monkeypatch.setattr(_common, "_resolve_tenant", tenant)
-    monkeypatch.setattr(_common, "_trpc", trpc)
+    stub_trpc(monkeypatch, trpc)
     return calls
 
 

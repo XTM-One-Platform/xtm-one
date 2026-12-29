@@ -10,12 +10,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.integrations.providers.opencrq import _common
+from ._common import TrpcError, _trpc
 
 
 async def overview(base_url: str, headers: Any, tenant_id: str) -> tuple[Any, str | None]:
     """Every risk scenario of the tenant."""
-    return await _common._trpc(
+    return await _trpc(
         base_url,
         headers,
         "riskScenarios.getRiskScenariosOverview",
@@ -29,7 +29,7 @@ async def derived_supporting_assets(
     base_url: str, headers: Any, tenant_id: str, scenario_id: str, *, limit: int
 ) -> tuple[Any, str | None]:
     """The first *limit* supporting assets a scenario reaches, the highest impact first."""
-    return await _common._trpc(
+    return await _trpc(
         base_url,
         headers,
         "riskScenarios.listDerivedSupportingAssets",
@@ -43,7 +43,7 @@ async def evidence_health(
     base_url: str, headers: Any, tenant_id: str, scenario_id: str, *, max_age_days: int, limit: int
 ) -> tuple[Any, str | None]:
     """How complete and recent the evidence of a scenario's assets is."""
-    return await _common._trpc(
+    return await _trpc(
         base_url,
         headers,
         "riskScenarios.getEvidenceHealth",
@@ -63,7 +63,7 @@ async def update_lifetimes(
     decryption_horizon_years: float,
 ) -> tuple[Any, str | None]:
     """Write the two lifetimes of a harvest now, decrypt later scenario."""
-    return await _common._trpc(
+    return await _trpc(
         base_url,
         headers,
         "riskScenarios.updateRiskScenario",
@@ -80,7 +80,7 @@ async def update_lifetimes(
 
 async def enqueue_simulation(base_url: str, headers: Any, tenant_id: str, scenario_id: str) -> tuple[Any, str | None]:
     """Ask for a new pricing of a scenario; the answer names its job."""
-    return await _common._trpc(
+    return await _trpc(
         base_url,
         headers,
         "crqIndicators.enqueueSimulation",
@@ -93,12 +93,12 @@ async def enqueue_simulation(base_url: str, headers: Any, tenant_id: str, scenar
 
 async def job(base_url: str, headers: Any, tenant_id: str, job_id: Any) -> tuple[Any, str | None]:
     """One job, with its status."""
-    return await _common._trpc(base_url, headers, "jobs.getJob", "get job", input={"id": job_id}, tenant_id=tenant_id)
+    return await _trpc(base_url, headers, "jobs.getJob", "get job", input={"id": job_id}, tenant_id=tenant_id)
 
 
 async def latest_run(base_url: str, headers: Any, tenant_id: str, scenario_id: str) -> tuple[Any, str | None]:
     """The latest pricing run of a scenario."""
-    return await _common._trpc(
+    return await _trpc(
         base_url,
         headers,
         "crqIndicators.getLatestRun",
@@ -110,12 +110,12 @@ async def latest_run(base_url: str, headers: Any, tenant_id: str, scenario_id: s
 
 async def cve_info(base_url: str, headers: Any, tenant_id: str, cve: str) -> tuple[Any, str | None]:
     """What OpenCRQ's knowledge base holds on a CVE."""
-    return await _common._trpc(base_url, headers, "cve.getInfo", "get CVE", input={"cveId": cve}, tenant_id=tenant_id)
+    return await _trpc(base_url, headers, "cve.getInfo", "get CVE", input={"cveId": cve}, tenant_id=tenant_id)
 
 
 async def lookup_finding(base_url: str, headers: Any, tenant_id: str, key: str) -> tuple[Any, str | None]:
     """The OpenCRQ objects filed under the finding *key* (OpenCRQ-Platform/opencrq#930)."""
-    return await _common._trpc(
+    return await _trpc(
         base_url,
         headers,
         "xtm.lookup",
@@ -131,6 +131,6 @@ def unanswered(error: str) -> bool:
     No response, an unreadable one, a time-out, a throttle or a server error. A refusal (another 4xx, no tenant or
     several for this account) is an answer: the gate decides without the scenarios, as it does with no connection.
     """
-    if isinstance(error, _common.TrpcError):
+    if isinstance(error, TrpcError):
         return error.status is None or not 400 <= error.status < 500 or error.status in (408, 429)
     return "returned no response" in error or "non-JSON" in error

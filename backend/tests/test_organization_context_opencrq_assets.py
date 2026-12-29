@@ -14,6 +14,7 @@ from app.integrations.providers.opencrq import supporting_assets
 from app.services.inventory import asset_identity as ident
 from app.services.inventory import platform_import as imp
 from app.services.organization.profile import AssetEntry
+from tests.opencrq_stub import stub_trpc
 
 DATA = Path(__file__).parent / "data" / "opencrq"
 
@@ -158,7 +159,7 @@ async def test_read_assets_pages_filters_and_details(monkeypatch: pytest.MonkeyP
             return {"id": "hi", "properties": {"hostname": "crown.corp.example.com"}}, None
         return None, "boom"
 
-    monkeypatch.setattr("app.integrations.providers.opencrq._common._trpc", fake_trpc)
+    stub_trpc(monkeypatch, fake_trpc)
     read = await supporting_assets.read_assets("https://crq", {}, "t", {"min_criticality": "high"})
     assert read.error is None and read.total == supporting_assets.PAGE_SIZE + 1
     assert [r["external_id"] for r in read.rows] == ["hi"]

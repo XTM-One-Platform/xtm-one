@@ -19,6 +19,7 @@ from app.services import exposure_distribution_opencrq as ev
 from app.services.inventory import opencrq_primary_assets
 from app.services.inventory import outbound_opencrq as crq
 from app.services.organization import profile as org_context
+from tests.opencrq_stub import stub_trpc
 
 
 def _stored(count: int) -> dict[str, str]:
@@ -60,7 +61,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, fail_on: int | None = None) -> list[
     monkeypatch.setattr(crq, "_serves", serves)
     monkeypatch.setattr(crq, "_read_supporting_assets", read)
     monkeypatch.setattr(_common, "_resolve_tenant", tenant)
-    monkeypatch.setattr(_common, "_trpc", trpc)
+    stub_trpc(monkeypatch, trpc)
     monkeypatch.setattr(org_context, "current_version", current)
     calls.clear()
     held.extend({"id": f"sa-{i:04d}"} for i in range(400))

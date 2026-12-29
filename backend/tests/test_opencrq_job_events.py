@@ -12,6 +12,7 @@ import pytest
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.poll_adapters import opencrq as opencrq_polls
 from app.services import event_coalescing, event_poller, opencrq_job_events
+from tests.opencrq_stub import stub_trpc
 
 
 class _Redis:
@@ -141,7 +142,7 @@ async def test_list_finished_runs_reads_jobs_list_all_runs(monkeypatch):
         return {"items": [_run("a", "2026-11-06T07:01:00Z"), {"id": "b", "finishedAt": None}], "total": 2}, None
 
     monkeypatch.setattr(_common, "_resolve_tenant", _resolve)
-    monkeypatch.setattr(_common, "_trpc", _trpc)
+    stub_trpc(monkeypatch, _trpc)
     runs, base_url, tenant, err = await opencrq_job_events.list_finished_runs(
         "https://crq/||tok", "finding_score_changed", "2026-11-06T07:00:00Z", limit=51
     )

@@ -20,6 +20,7 @@ from app.services.inventory import asset_store as store
 from app.services.inventory import opencrq_detail_repair as repair
 from app.services.inventory import query as q
 from app.services.organization.profile import AssetEntry
+from tests.opencrq_stub import stub_trpc
 
 CRQ_ITEM = {
     "id": "c-028",
@@ -90,7 +91,7 @@ async def test_read_assets_reads_the_detail_past_the_old_cap(monkeypatch: pytest
             }, None
         return {"id": input["id"], "properties": {"hostname": f"{input['id']}.example.io"}}, None
 
-    monkeypatch.setattr("app.integrations.providers.opencrq._common._trpc", fake_trpc)
+    stub_trpc(monkeypatch, fake_trpc)
     read = await supporting_assets.read_assets("https://crq", {}, "t", {})
     assert read.detailed == 600
     assert all(r.get("fqdn") for r in read.rows)
