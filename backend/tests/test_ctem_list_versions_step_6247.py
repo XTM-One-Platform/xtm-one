@@ -21,9 +21,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_versions as case_versions
-from app.services import ctem_version_match as match
-from app.services import ctem_version_missing as version_missing
+from app.services.ctem.assets import case_versions, version_missing
+from app.services.ctem.assets import version_match as match
 
 INVENTORY = {
     "versions": [{"version": "17.1.2", "asset_count": 1, "sources": ["intune"]}],

@@ -18,10 +18,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_background_passes as passes
-from app.services import ctem_pass_runs
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scheduling import background_passes as passes
 from app.services.ctem.scheduling import pass_budget
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+from app.services.ctem.scoping import scope_gate_store as store
 
 
 class _Nested:

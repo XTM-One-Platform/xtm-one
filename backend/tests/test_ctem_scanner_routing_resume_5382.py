@@ -13,14 +13,12 @@ from typing import Any
 import pytest
 
 from app.core.config import settings
-from app.services import (
-    ctem_code_findings,
-    ctem_scanner_findings,
-    ctem_scope_gate_store,
-    exposure_findings,
-)
+from app.services import exposure_findings
 from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
+from app.services.ctem.sources import code_findings as ctem_code_findings
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 
 ORG = uuid.uuid4()
 START = datetime(2026, 12, 14, 3, 30, 49, tzinfo=UTC)
@@ -94,7 +92,7 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def _excluded(_db: Any, _org: Any) -> dict[str, Any]:
         return {}
 
-    from app.services import ctem_signal_sources
+    from app.services.ctem.signals import signal_sources as ctem_signal_sources
 
     monkeypatch.setattr(signal_record, "record_signal", _record)
     monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)

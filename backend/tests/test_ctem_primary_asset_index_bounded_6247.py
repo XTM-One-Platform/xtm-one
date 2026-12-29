@@ -22,10 +22,10 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_cases_source as source
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_primary_assets as pa
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.cases import cases_source as source
 from app.services.ctem.core import own_session
+from app.services.ctem.reporting import cases_view as view_of
 
 ORG = uuid.uuid4()
 

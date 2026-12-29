@@ -16,8 +16,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_versions as versions
 from app.services.ctem.assets import case_flaw, inventory_rows
+from app.services.ctem.assets import case_versions as versions
 
 
 def _case(**kw: Any) -> SimpleNamespace:

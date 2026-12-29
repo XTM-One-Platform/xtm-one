@@ -23,8 +23,8 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.ctem_surface_pass import CtemSurfacePass
 from app.models.organization import Organization
-from app.services import ctem_attack_surface as surface
 from app.services.ctem.scoping import surface_source
+from app.services.ctem.surface import attack_surface as surface
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

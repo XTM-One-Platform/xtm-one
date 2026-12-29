@@ -16,8 +16,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_openaev_finding_class_repair as repair
 from app.services.ctem.cases import family_titles
+from app.services.ctem.repairs import openaev_finding_class_repair as repair
 from app.services.ctem.scoping import finding_families, fix_resolution
 
 

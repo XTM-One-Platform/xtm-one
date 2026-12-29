@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_remediation_decision as rd
+from app.services.ctem.decisions import remediation_decision as rd
 from app.services.ctem.scoping import case_history
 from tests.test_ctem_case_tools import SUMMARY, _remediation_env, env  # noqa: F401 - fixture
 

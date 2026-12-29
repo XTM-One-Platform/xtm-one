@@ -21,12 +21,12 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_side_findings as side
-from app.services import ctem_cve_software
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_backfill as backfill
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets import cve_software as ctem_cve_software
+from app.services.ctem.cases import case_side_findings as side
 from app.services.ctem.cases import side_finding_record, signal_admission, signal_record
+from app.services.ctem.repairs import scope_gate_backfill as backfill
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 15, 23, 0, tzinfo=UTC)
@@ -116,8 +116,8 @@ async def test_a_tool_side_finding_is_recorded_for_the_person_and_names_the_agen
 def test_the_case_tool_and_the_agent_close_pass_the_person() -> None:
     import inspect
 
-    from app.services import ctem_cases_store
     from app.services.builtin_tools import ctem_cases as tools
+    from app.services.ctem.cases import cases_store as ctem_cases_store
 
     source = inspect.getsource(tools.build_ctem_case_tools)
     assert "recorded_by=str(scope)" in source and "recorded_for=str(scope)" in source

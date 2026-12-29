@@ -15,11 +15,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_openaev_events as events
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import openaev_events as events
 from app.services.ctem.cases import source_events
 from app.services.ctem.scoping import openaev_injects
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 13)

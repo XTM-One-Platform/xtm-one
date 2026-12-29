@@ -1,6 +1,6 @@
 """An irreversible remediation option, or one with owner preconditions, waits for a person (#2947).
 
-``services/ctem_remediation_decision.py``: the expected-loss policy measures the
+``services/ctem/decisions/remediation_decision.py``: the expected-loss policy measures the
 case, never the nature of the action. An option that archives, decommissions or
 deletes (declared ``irreversible`` by the agent; a label saying so without the
 flag is refused with its fix, #3024) or that carries
@@ -15,9 +15,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_remediation_decision as rd
-from app.services import ctem_ticketing as tk
 from app.services.ctem.cases import decision_notes
+from app.services.ctem.decisions import remediation_decision as rd
+from app.services.ctem.ticketing import ticketing as tk
 
 ARCHIVE = {
     "key": "A",

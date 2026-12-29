@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import inventory_rows, product_keys
+from app.services.ctem.cases import case_unaffected_close as close
 from app.services.ctem.risks import close_reasons
 
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
@@ -142,8 +142,7 @@ def _signal(name: str) -> Any:
 async def test_the_close_pass_keeps_open_a_case_with_three_findings_open_at_defender(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_case_assets as case_assets
-    from app.services.ctem.assets import signal_assets
+    from app.services.ctem.assets import case_assets, signal_assets
 
     names = [*OPEN, *FIXED]
     signals = [_signal(n) for n in names]

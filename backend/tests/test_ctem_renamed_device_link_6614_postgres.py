@@ -27,7 +27,7 @@ from app.models.organization_asset_record import (
     OrganizationAssetRecord,
     OrganizationPrimaryAssetLink,
 )
-from app.services import ctem_primary_assets as pa
+from app.services.ctem.assets import primary_assets as pa
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

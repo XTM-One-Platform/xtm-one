@@ -17,8 +17,8 @@ import pytest
 from app.agents.builtin_agents import BUILTIN_SKILLS
 from app.agents.seed import seed_matches_platform
 from app.models.ctem_case import REMEDIATION_KINDS
-from app.services import ctem_cases as rules
 from app.services.ctem.cases import case_open
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.scoping import finding_families, fix_resolution
 from tests.test_ctem_case_loop import NOW, FakeSession, _signal
 

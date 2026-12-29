@@ -12,10 +12,10 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signals
 from app.services.ctem.scoping import parked_recheck
-from app.services.ctem_attack_surface import ROLLBACK_REASON_CODE
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.surface.attack_surface import ROLLBACK_REASON_CODE
 from app.services.inventory import sync as osync
 
 _ORG = uuid.uuid4()

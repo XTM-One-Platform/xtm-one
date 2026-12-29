@@ -17,7 +17,7 @@ import pytest
 
 from app.core import database
 from app.core.config import settings
-from app.services import ctem_access, organizations
+from app.services import organizations
 from app.services.builtin_tools import ctem_settings
 from app.services.builtin_tools.ctem import _names
 from app.services.builtin_tools.ctem_settings import (
@@ -28,6 +28,7 @@ from app.services.builtin_tools.ctem_settings import (
     SIGNALS_SETTINGS_TOOL,
     build_ctem_settings_tools,
 )
+from app.services.ctem.core import access as ctem_access
 from app.services.organization import profile as oc
 from app.services.organization.profile import OrganizationProfile
 
@@ -70,7 +71,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
     monkeypatch.setattr(organization_pirs, "list_rows", _pirs)
 
-    from app.services import ctem_ticket_behaviors as tb
+    from app.services.ctem.ticketing import ticket_behaviors as tb
 
     async def _behaviors(_db: Any, _org: Any) -> list[Any]:
         return []

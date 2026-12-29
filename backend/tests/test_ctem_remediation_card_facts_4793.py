@@ -18,8 +18,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_remediation_decision as rd
 from app.services.ctem.cases import decision_notes
+from app.services.ctem.decisions import remediation_decision as rd
 from tests.test_ctem_case_tools import (
     _REMEDIATION_OPTIONS,
     SUMMARY,

@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_settled_relevance as settled
 from app.services.ctem.risks import case_keys
 from app.services.ctem.scoping import fix_resolution
+from app.services.ctem.scoping import settled_relevance as settled
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession

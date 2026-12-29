@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app.services import ctem_pqc_readiness as readiness
-from app.services import ctem_surface_crypto as crypto
 from app.services.ctem.cases import crypto_severity
-from app.services.ctem_surface_crypto import TlsPosture
+from app.services.ctem.surface import pqc_readiness as readiness
+from app.services.ctem.surface import surface_crypto as crypto
+from app.services.ctem.surface.surface_crypto import TlsPosture
 
 # Group names, as TLS registries spell them (not secrets: kept off key= lines for the secret scan).
 GROUPS = ("x25519", "X25519MLKEM768")
@@ -51,7 +51,7 @@ def test_n_classical_endpoints_in_one_group_make_one_finding() -> None:
 
 
 def test_a_large_group_keeps_its_evidence_under_the_signal_limit() -> None:
-    from app.services import ctem_signals
+    from app.services.ctem.signals import signals as ctem_signals
 
     postures = {
         f"service-{i:04d}.long-subdomain-name.corp.example": {"443/tcp": CLASSICAL, "8443/tcp": UNKNOWN}

@@ -10,8 +10,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.runzero import signals as unknown
-from app.services import ctem_signal_sources as sources
-from app.services import ctem_signals
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals import source_paths
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000aa")
@@ -79,7 +79,7 @@ class _Db:
 @pytest.fixture
 def recorded(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     from app.core.config import settings
-    from app.services import ctem_code_findings
+    from app.services.ctem.sources import code_findings as ctem_code_findings
 
     calls: list[dict[str, Any]] = []
 

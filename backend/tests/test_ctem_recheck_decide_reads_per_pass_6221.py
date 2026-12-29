@@ -19,9 +19,9 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
 from app.services.ctem.scoping import case_join, opening_pause
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 
 NOW = datetime(2026, 12, 19, 6, 0, tzinfo=UTC)
 RELATED_QUERY_SECONDS = 0.2

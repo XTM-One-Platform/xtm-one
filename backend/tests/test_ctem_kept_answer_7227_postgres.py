@@ -27,10 +27,10 @@ from app.models.organization import Organization
 from app.models.platform_timer import TIMER_ARMED, PlatformTimer
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_case_stall as stall
-from app.services import ctem_decision_groups as groups
 from app.services.company_managed_writes import person_writer
+from app.services.ctem.cases import case_stall as stall
 from app.services.ctem.cases import decision_group_cards
+from app.services.ctem.decisions import decision_groups as groups
 from app.services.ctem.scoping import pending_events, stale_decisions
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_workspace_scope_postgres import _pointed_at_db

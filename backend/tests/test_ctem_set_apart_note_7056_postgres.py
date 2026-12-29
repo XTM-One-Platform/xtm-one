@@ -12,11 +12,10 @@ from sqlalchemy import select
 from app.models.ctem_case import CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
-from app.services import ctem_case_asset_table as asset_table
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_gate_products as gate_products
-from app.services import ctem_case_versions as versions
-from app.services.ctem.assets import signal_names
+from app.services.ctem.assets import case_assets, signal_names
+from app.services.ctem.assets import case_gate_products as gate_products
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_asset_table as asset_table
 from app.services.ctem.cases import product_fix_repair
 from tests.test_ctem_unaffected_close_hold_6661_postgres import NOW, READ_SINCE, _asset, _case, _database, _org
 

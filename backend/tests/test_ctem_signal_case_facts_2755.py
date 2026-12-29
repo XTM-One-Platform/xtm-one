@@ -15,13 +15,12 @@ from typing import cast
 
 from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_cases_source as source
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_version_match as version_match
 from app.services.builtin_tools.ctem_cases import _cve_rollups
-from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets import signal_facts, version_match
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases_source as source
 from app.services.ctem.cases import product_labels
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import fix_resolution
 
 NOW = datetime.now(UTC)

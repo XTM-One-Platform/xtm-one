@@ -11,11 +11,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signals as signals
 from app.services import platform_events as pe
 from app.services.ctem.cases import case_open, signal_admission
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signals
 
 
 def _signal(**extra) -> SimpleNamespace:
@@ -51,7 +51,7 @@ class _Db:
 
 
 def _decide_to(monkeypatch, state: str) -> None:
-    from app.services import ctem_scope_gate as gate
+    from app.services.ctem.scoping import scope_gate as gate
 
     async def profile(db, organization_id):
         return None
@@ -226,7 +226,7 @@ async def test_filters_match_on_routing_fields(world):
 @pytest.mark.asyncio
 async def test_user_reads_signal_is_admin_or_a_ctem_right(monkeypatch):
     """#2441: an administrator or a CTEM view or decide right reads a signal; recording it grants nothing."""
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     recorder, admin, viewer = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 

@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import stack_reads
-from app.services import ctem_metrics_collector as collector
 from app.services.ctem.cases import stack_matcher
 from app.services.ctem.core import product_credentials
+from app.services.ctem.reporting import metrics_collector as collector
 
 STACK = [
     {"product": "FortiOS", "vendor": "Fortinet", "cpe": "", "label": "Fortinet FortiOS"},

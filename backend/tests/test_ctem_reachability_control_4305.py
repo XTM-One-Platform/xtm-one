@@ -18,8 +18,8 @@ import pytest
 
 from app.agents import builtin_agents as ba
 from app.models.ctem_case import INCONCLUSIVE_RESULT, CtemCase
-from app.services import ctem_reachability_control as reach
 from app.services.ctem.cases import validation_record
+from app.services.ctem.validation import reachability_control as reach
 from app.services.organization import categories as cats
 from app.services.organization import profile as oc
 
@@ -204,7 +204,7 @@ def test_the_tool_offers_the_control_and_never_writes_a_dead_one():
     assert '"control": {"type": "object", "description": "Port check {target, answered, source}"}' in source
     # The egress fault returns before record_validation is reached: the case is never written.
     fault = source.index("reach.alert_scanner_egress")
-    assert fault < source.index("await case_loop.record_validation(", fault - 2000)
+    assert fault < source.index("await validation_record.record_validation(", fault - 2000)
 
 
 # --- Acceptances 3 and 4: the Loop's recommendation rules ----------------------------------------

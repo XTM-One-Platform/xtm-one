@@ -21,10 +21,10 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_cases_source as source
-from app.services import ctem_cases_view
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_primary_assets as pa
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.cases import cases_source as source
+from app.services.ctem.reporting import cases_view as ctem_cases_view
+from app.services.ctem.reporting import cases_view as view_of
 
 ORG = uuid.uuid4()
 
@@ -166,5 +166,5 @@ def test_the_case_answer_names_an_unread_index() -> None:
     compact = "".join(inspect.getsource(view_of.hydrate).split())
     assert '"primary_assets_unread":view.primary_assets_unread' in compact
     read = "".join(inspect.getsource(ctem_cases_view.read_case_view).split())
-    assert "view.primary_assets_unread=_reach_unread(reach)" in read
+    assert "view.primary_assets_unread=ctem_cases_source._reach_unread(reach)" in read
     assert "_case_primary_asset_reach(db)" in read

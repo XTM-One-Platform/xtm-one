@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_write_guard as guard
 from app.services.ctem.cases import case_publish
+from app.services.ctem.cases import case_write_guard as guard
 from app.services.ctem.scoping import case_history, case_relevance, pending_events
 from app.services.ctem.signals.case_link import SIGNAL_HELD, SIGNAL_HELD_ACCEPTED, SIGNAL_HELD_CLOSED
 from tests.test_ctem_case_tools import NOW, env  # noqa: F401  (fixture)

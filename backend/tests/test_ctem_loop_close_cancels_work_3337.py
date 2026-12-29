@@ -18,11 +18,13 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_delete, ctem_gate_order, roi_records
-from app.services import ctem_case_versions as case_versions
+from app.services import roi_records
 from app.services import work_item as work_item_service
+from app.services.ctem.assets import case_versions
+from app.services.ctem.cases import case_delete as ctem_case_delete
 from app.services.ctem.cases import case_open, first_measurement, member_close, validation_record
 from app.services.ctem.core.check_results import RESCAN_KIND
+from app.services.ctem.decisions import gate_order as ctem_gate_order
 from app.services.ctem.scoping import pending_events
 from tests.test_ctem_case_loop import CloseSession, _signal
 

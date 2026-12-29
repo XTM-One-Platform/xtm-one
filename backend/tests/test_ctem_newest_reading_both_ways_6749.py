@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_consistency as consistency
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.reporting import case_consistency as consistency
 from tests.test_ctem_windows_release_lines_6721 import (
     B25,
     F25,

@@ -20,10 +20,10 @@ import pytest
 
 from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_cases as rules
 from app.services import fleet_autonomy
 from app.services import fleet_capability_slots as slots
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import change_record, threat_package
 
 NOW = datetime(2026, 11, 25, 9, 0, tzinfo=UTC)

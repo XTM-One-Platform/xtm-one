@@ -22,9 +22,9 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
 from app.services.ctem.scoping import case_join, opening_pause
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 
 NOW = datetime(2026, 12, 20, 10, 30, tzinfo=UTC)
 ORG = uuid.uuid4()

@@ -18,9 +18,9 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_owner as owner_of
-from app.services import ctem_ticketing as tk
+from app.services.ctem.cases import case_owner as owner_of
 from app.services.ctem.scoping import loop_requests, pending_events
+from app.services.ctem.ticketing import ticketing as tk
 from tests.test_ctem_case_owner import Session, _signal
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, _case
 from tests.test_ctem_ticketing import FakeSession as _FakeSession
@@ -77,7 +77,7 @@ async def test_a_host_in_the_endpoints_group_keeps_its_owner() -> None:
 async def test_a_signal_naming_its_asset_is_routed_on_it_not_on_every_install(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     async def _installs(_db: Any, _case: Any) -> list[str]:
         return [f"intune-{i}" for i in range(15)]

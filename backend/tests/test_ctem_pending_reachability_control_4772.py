@@ -16,8 +16,8 @@ from types import SimpleNamespace
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_reachability_control as reach
 from app.services.ctem.cases import validation_record
+from app.services.ctem.validation import reachability_control as reach
 
 NOW = datetime(2026, 12, 11, 5, 0, tzinfo=UTC)
 TARGET = "www.example.com:443"

@@ -16,11 +16,12 @@ from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
 from app.models.role import Role
 from app.services import capabilities as caps
-from app.services import ctem_code_findings, ctem_signal_sources
-from app.services import ctem_signals as signals
 from app.services.builtin_tools.ctem_signals import reader_scope
 from app.services.ctem.cases import case_open
 from app.services.ctem.scoping import case_join, opening_pause
+from app.services.ctem.signals import signal_sources as ctem_signal_sources
+from app.services.ctem.signals import signals
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from tests import test_ctem_silent_device_6632_postgres as base
 from tests.test_work_item_workspace_scope_postgres import _make_user
 

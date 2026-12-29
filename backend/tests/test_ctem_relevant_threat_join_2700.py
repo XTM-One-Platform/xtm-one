@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_versions as case_versions
+from app.services.ctem.assets import case_versions
 from app.services.ctem.cases import case_open, opening_budget
 from app.services.ctem.scoping import fix_resolution, open_cases, opening_pause, pending_events
 
@@ -88,6 +88,9 @@ class _Session:
     def add(self, row: object) -> None:
         self.added.append(row)
 
+    async def get(self, _model: object, case_id: object, **_options: object) -> CtemCase | None:
+        return next((c for c in self.cases if c.id == case_id), None)
+
     async def flush(self) -> None:
         return None
 
@@ -118,11 +121,11 @@ def _opening_on(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
         return ["laptop-042", "LAPTOP-077"] if case.remediation_kind == "upgrade" else []
 
     async def route(*_a: object, **_k: object) -> SimpleNamespace:
-        from app.services.ctem_case_owner import Route
+        from app.services.ctem.cases.case_owner import Route
 
         return Route()  # nobody to route to (#5271: a real empty route)
 
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
 
     monkeypatch.setattr(opening_pause, "is_on", is_on)
     monkeypatch.setattr(opening_budget, "take_opening_token", take)

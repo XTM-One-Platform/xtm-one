@@ -21,8 +21,8 @@ import pytest
 
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import package_reads
-from app.services import ctem_cases as rules
-from app.services import ctem_threat_package_live as package_live
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.validation import threat_package_live as package_live
 
 GROUPING_A = "8b4ea2a5-1c2d-4e3f-9a0b-1c2d3e4f5a6b"  # internal id inside the draft
 GROUPING_B = "0b36e2c1-7d8e-4f90-a1b2-c3d4e5f6a7b8"  # internal id once live

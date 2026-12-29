@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_case_assets as assets
-from app.services import ctem_control_measurement as measurement
-from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.assets import case_assets as assets
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import control_measurement as measurement
+from app.services.ctem.validation import validation_scenario as scenario_mod
 from app.services.decision_ask import CUT_MARK, MAX_CONTEXT_CHARS, lead_then_fit
 from app.services.work_item_ask_backfill import card_unreadable
 

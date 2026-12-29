@@ -20,9 +20,9 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_validation_scenario as scenario_mod
 from app.services.ctem.core import card_leads
 from app.services.ctem.validation import scenario_ask
+from app.services.ctem.validation import validation_scenario as scenario_mod
 
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 _URL = f"https://aev.example.com/admin/scenarios/{_SCENARIO_ID}"
@@ -155,9 +155,9 @@ def test_whole_scenario_and_atomic_gates_are_unchanged() -> None:
 
 
 async def test_the_gate_passes_the_approved_count(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_control_measurement as measurement
     from app.services.ctem.cases import case_facts
     from app.services.ctem.scoping import case_history
+    from app.services.ctem.validation import control_measurement as measurement
 
     seen: list[int] = []
     case = SimpleNamespace(id="c1", remediation_kind=None, validations=[])

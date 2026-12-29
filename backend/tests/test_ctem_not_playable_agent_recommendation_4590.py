@@ -12,9 +12,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_control_measurement as measurement
-from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.validation import control_measurement as measurement
 from app.services.ctem.validation import scenario_ask
+from app.services.ctem.validation import validation_scenario as scenario_mod
 from app.services.decision_ask import normalize_ask
 
 _FOUND: dict[str, Any] = {

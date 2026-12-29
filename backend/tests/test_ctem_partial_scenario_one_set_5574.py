@@ -18,9 +18,9 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_validation_scenario as scenario_mod
-from app.services import ctem_validation_window as window_mod
 from app.services.ctem.cases import exposure_paths, validation_record
+from app.services.ctem.validation import validation_scenario as scenario_mod
+from app.services.ctem.validation import validation_window as window_mod
 
 _SCENARIO_ID = "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
 _NOW = datetime(2026, 12, 15, 8, 0, tzinfo=UTC)

@@ -10,9 +10,9 @@ import pytest
 from pydantic import ValidationError
 
 from app.integrations.providers.opencti import deliveries as opencti
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signal_listeners as listeners
 from app.services.ctem.scoping import fix_resolution
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.inventory import rows
 from app.services.organization import categories
 from app.services.organization import profile as oc

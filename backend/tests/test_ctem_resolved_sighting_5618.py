@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_resolved_sighting as sighting
 from app.services.ctem.cases import case_open, opening_budget
 from app.services.ctem.scoping import admission, open_cases, opening_pause, pending_events
+from app.services.ctem.scoping import resolved_sighting as sighting
 from app.services.organization.profile import AttackSurfacePass
 
 if TYPE_CHECKING:
@@ -176,7 +176,7 @@ def opening(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def no_exposure_case(*_a: object, **_k: object) -> None:
         return None
 
-    from app.services import ctem_case_drift_declared as drift
+    from app.services.ctem.cases import case_drift_declared as drift
 
     monkeypatch.setattr(opening_pause, "is_on", is_on)
     monkeypatch.setattr(opening_budget, "take_opening_token", take)
