@@ -8,6 +8,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -42,7 +43,7 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 # Max lifetime of a single /activity/stream SSE response (seconds). SSE
-# clients (EventSource) reconnect automatically, so ending the response is
+# clients (the web app's stream reader) reconnect automatically, so ending the response is
 # invisible to the dashboard. Unbounded streams never complete, which held
 # uvicorn's graceful drain open forever during MAX_REQUESTS worker recycling
 # (probe-failure pod restarts under load) and let a stream
@@ -1133,26 +1134,28 @@ async def platform_traces(
 @router.get("/stream")
 async def activity_stream(
     request: Request,
-    token: str | None = None,
+    token: Annotated[str | None, Query(deprecated=True)] = None,
     db: AsyncSession = Depends(get_db),
 ):
     """SSE stream for real-time activity updates.
 
-    EventSource can't set Authorization headers, so this endpoint
-    accepts the JWT as a ?token= query parameter. It reads a session token
-    only (never an ``fcp-`` key in a URL), under the REST session rules:
+    The activity stream authenticates with the ``Authorization`` header, like
+    every other API request; the web app reads it over ``fetch``. It reads a
+    session token only (never an ``fcp-`` key), under the REST session rules:
     confined tokens, deactivated accounts and tokens issued before the last
     password change are refused exactly as ``deps.get_current_user`` refuses
     them, and so is a session past its absolute lifetime or idle too long -
     checked again while the stream is open, which then ends with a
     ``session_expired`` event.
+
+    *token* is how the web app sent the session token before the header: tabs
+    opened before an upgrade keep their stream until they reload. It follows
+    the same rules, and the header wins when both are sent.
     """
-    # Try query param token first (EventSource), fall back to header
-    jwt_token = token
-    if not jwt_token:
-        auth = request.headers.get("authorization", "")
-        if auth.startswith("Bearer "):
-            jwt_token = auth[7:]
+    # The scheme read as ``HTTPBearer`` reads it for REST: any case.
+    scheme, _, credentials = request.headers.get("authorization", "").partition(" ")
+    # TODO: remove the ``token`` parameter in the release after the one that ships the header.
+    jwt_token = credentials if scheme.lower() == "bearer" and credentials else token
 
     if not jwt_token:
         raise HTTPException(status_code=401, detail="Missing token")
@@ -1175,7 +1178,7 @@ async def activity_stream(
 
         A fresh DB session: the request's own connection is released before
         the loop; one that cannot be read ends the stream too. The stream then just ends; the app's next request reads the
-        423 (lock screen) or the 401 (signed out), which an EventSource cannot.
+        423 (lock screen) or the 401 (signed out), which the stream reader does not report.
         """
         try:
             async with async_session() as lock_db:
@@ -1224,7 +1227,7 @@ async def activity_stream(
                 if await request.is_disconnected():
                     break
                 # Bounded stream lifetime: end the response cleanly after
-                # SSE_MAX_LIFETIME_SECONDS and let EventSource reconnect
+                # SSE_MAX_LIFETIME_SECONDS and let the client reconnect
                 # (the frontend hook reconnects automatically). An unbounded
                 # SSE response never completes, which (a) wedged uvicorn's
                 # graceful drain during MAX_REQUESTS worker recycling — the
@@ -1237,7 +1240,7 @@ async def activity_stream(
                     break
                 # The session's absolute lifetime and idle timeout:
                 # the stream ends with an event the web app signs out on,
-                # since an EventSource reads no status of a refused reconnect.
+                # since the stream reader reports no status of a refused reconnect.
                 if asyncio.get_running_loop().time() - session_checked_at >= SESSION_RECHECK_SECONDS:
                     session_checked_at = asyncio.get_running_loop().time()
                     try:

@@ -33,7 +33,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { API_BASE, api, getToken } from "@/lib/api";
+import { API_BASE, api, getToken, streamFetch } from "@/lib/api";
+import { ActivityStream } from "@/lib/activity-stream";
 import { streamRetry } from "@/lib/activity-stream-retry";
 import { PRESENTATIONS_KEY } from "@/hooks/api/usePresentationApi";
 
@@ -153,26 +154,26 @@ export function useClickerRelay(
     if (!presentationId || !enabled) return;
     let disposed = false;
     let failures = 0;
-    let source: EventSource | null = null;
+    let source: ActivityStream | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const connect = () => {
       const token = getToken();
       if (disposed || !token) return;
       let opened = false;
-      const es = new EventSource(`${API_BASE}/activity/stream?token=${token}`);
-      source = es;
-      es.onopen = () => {
+      const stream = new ActivityStream(`${API_BASE}/activity/stream`, token, streamFetch);
+      source = stream;
+      stream.onopen = () => {
         opened = true;
         failures = 0;
       };
-      es.onmessage = (event) => {
+      stream.onmessage = (event) => {
         const frame = parseClickerCommand(event.data, presentationId);
         if (frame) handler.current(frame);
       };
-      es.onerror = () => {
-        es.close();
-        if (source === es) source = null;
+      stream.onerror = () => {
+        stream.close();
+        if (source === stream) source = null;
         if (disposed) return;
         if (!opened) failures += 1;
         timer = setTimeout(connect, streamRetry(opened ? 0 : failures).delayMs);

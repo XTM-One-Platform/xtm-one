@@ -409,7 +409,7 @@ def test_probes_addressed_directly_on_the_container_keep_working_under_a_prefix(
 
 @pytest.mark.parametrize("request_path", ["/api/v1/activity/stream", "/xtm-one/api/v1/activity/stream"])
 def test_a_server_sent_event_stream_routes_in_both_shapes(prefixed, request_path):
-    """The activity feed is an ``EventSource`` (a plain GET the browser keeps open);
+    """The activity feed is a server-sent event stream (a plain GET the browser keeps open);
     it must land on its route whether or not the wire path carried the prefix."""
     resp = prefixed.get(request_path)
     assert resp.status_code == 200

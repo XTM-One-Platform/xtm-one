@@ -7,7 +7,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { checkSession } from "@/hooks/api/useAuthApi";
 import { invalidateDashboardSource } from "@/hooks/api/useCustomDashboardApi";
 import { clickerKey } from "@/hooks/api/usePresentationClicker";
-import { API_BASE, endSession, getToken } from "@/lib/api";
+import { API_BASE, endSession, getToken, streamFetch } from "@/lib/api";
+import { ActivityStream } from "@/lib/activity-stream";
 import { streamRetry } from "@/lib/activity-stream-retry";
 import { createCaseRefreshCoalescer } from "@/lib/case-refresh-coalescer";
 import { globalToast } from "@/lib/global-toast";
@@ -19,7 +20,7 @@ export function useActivityStream() {
   const { t_i18n } = useFormatter();
   const tRef = useRef(t_i18n);
   tRef.current = t_i18n;
-  const eventSourceRef = useRef<EventSource | null>(null);
+  const streamRef = useRef<ActivityStream | null>(null);
   // Connections in a row that failed before they opened.
   const failuresRef = useRef(0);
   // Bumped after a connection error to re-run the effect and reconnect.
@@ -55,23 +56,23 @@ export function useActivityStream() {
       for (const signalId of signalIds) qc.invalidateQueries({ queryKey: ["ctem-signals", "signal", signalId] });
     });
 
-    const es = new EventSource(`${API_BASE}/activity/stream?token=${token}`);
-    eventSourceRef.current = es;
+    const stream = new ActivityStream(`${API_BASE}/activity/stream`, token, streamFetch);
+    streamRef.current = stream;
 
-    es.onopen = () => {
+    stream.onopen = () => {
       opened = true;
       failuresRef.current = 0;
     };
 
     // The session ended while the stream was open: sign out rather
     // than reconnect a stream the server will refuse.
-    es.addEventListener(SESSION_EXPIRED_CODE, (event) => {
+    stream.addEventListener(SESSION_EXPIRED_CODE, (event) => {
       disposed = true;
-      es.close();
-      endSession(streamSessionEndReason((event as MessageEvent<string>).data), token);
+      stream.close();
+      endSession(streamSessionEndReason(event.data), token);
     });
 
-    es.onmessage = (event) => {
+    stream.onmessage = (event) => {
       let parsed: {
         type?: string;
         flow_id?: string;
@@ -86,7 +87,7 @@ export function useActivityStream() {
         source_id?: string;
       } | null = null;
       try {
-        parsed = JSON.parse(event.data as string);
+        parsed = JSON.parse(event.data);
       } catch {
         // Non-JSON frames carry no routing info — fall through to the
         // blanket invalidations below.
@@ -202,10 +203,10 @@ export function useActivityStream() {
       }
     };
 
-    es.onerror = () => {
-      es.close();
-      if (eventSourceRef.current === es) {
-        eventSourceRef.current = null;
+    stream.onerror = () => {
+      stream.close();
+      if (streamRef.current === stream) {
+        streamRef.current = null;
       }
       if (retrying) return;
       retrying = true;
@@ -234,8 +235,8 @@ export function useActivityStream() {
       if (reconnectTimer !== null) clearTimeout(reconnectTimer);
       caseRefresh.dispose();
       signalRefresh.dispose();
-      es.close();
-      eventSourceRef.current = null;
+      stream.close();
+      streamRef.current = null;
     };
   }, [qc, retryCount]);
 }

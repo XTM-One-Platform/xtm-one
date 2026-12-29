@@ -75,8 +75,8 @@ MR=$(_pi MAX_REQUESTS "${MAX_REQUESTS:-10000}" 10000)
 # together and share the accept load evenly) NOTHING accepts on the port,
 # liveness/readiness probes time out, and the kubelet restarts the pod.
 # 120s lets normal in-flight requests finish while guaranteeing the drain
-# always ends well before a sibling can also wedge; SSE clients
-# (EventSource) reconnect automatically to a live worker.
+# always ends well before a sibling can also wedge; SSE clients (the web
+# app's activity stream reader) reconnect automatically to a live worker.
 GT=$(_pi GRACEFUL_TIMEOUT "${GRACEFUL_TIMEOUT:-120}" 120)
 # The app reads the drain it is given to say how long the turns it is asked
 # to stop with have left (app/core/worker_shutdown.py).

@@ -319,9 +319,10 @@ async def test_the_activity_stream_closes_its_subscription_when_the_browser_leav
     db_result.scalar_one_or_none.return_value = SimpleNamespace(id=user_id, is_active=True, password_changed_at=None)
     db.execute = AsyncMock(return_value=db_result)
     request = MagicMock()
+    request.headers = {"authorization": "Bearer tok"}
     request.is_disconnected = AsyncMock(return_value=False)
 
-    response = await activity_module.activity_stream(request, token="tok", db=db)
+    response = await activity_module.activity_stream(request, db=db)
 
     # The ASGI spec uvicorn declares (2.3): Starlette races the stream against the
     # client's disconnect in a task group, and cancels the stream when it comes.
