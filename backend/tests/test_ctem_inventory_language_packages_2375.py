@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_case_versions as case_versions
-from app.services import ctem_cases as cc
-from app.services import ctem_cases_source as source
+from app.services.ctem.assets import case_versions
+from app.services.ctem.cases import cases as cc
+from app.services.ctem.cases import cases_source as source
 
 LABEL = "minio"
 SDK = "7.2.20"

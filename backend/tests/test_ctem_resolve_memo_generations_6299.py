@@ -18,9 +18,9 @@ import weakref
 from collections import OrderedDict
 from typing import Any
 
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
 from app.services.ctem.scoping import read_cache
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 
 #: Rebuilds of the profile and index the soak runs (about 2.5 hours of ctem.one passes at 5 minutes each).
 GENERATIONS = 30

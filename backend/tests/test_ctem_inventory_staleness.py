@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_inventory_staleness as staleness
-from app.services import ctem_signal_sources as sources
-from app.services import ctem_signals
+from app.services.ctem.cases import inventory_staleness as staleness
 from app.services.ctem.scheduling import inventory_staleness_pass
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals import source_paths
 
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)

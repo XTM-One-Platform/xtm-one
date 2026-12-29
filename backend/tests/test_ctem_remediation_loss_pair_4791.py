@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import ctem_remediation_decision as rd
+from app.services.ctem.decisions import remediation_decision as rd
 
 _LONE = {
     "key": "accept",

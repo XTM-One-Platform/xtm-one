@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from app.services import ctem_settled_devices as devices
-from app.services import ctem_settled_relevance as settled
+from app.services.ctem.assets import settled_devices as devices
 from app.services.ctem.risks import new_facts
+from app.services.ctem.scoping import settled_relevance as settled
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession

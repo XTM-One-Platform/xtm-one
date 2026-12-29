@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_lookup_wait_repair as repair
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.repairs import lookup_wait_repair as repair
+from app.services.ctem.scoping import scope_gate_store as store
 
 NOW = datetime(2026, 12, 19, 5, 0, tzinfo=UTC)
 
@@ -81,6 +81,6 @@ async def test_every_waiting_row_moves_batch_by_batch_and_the_count_is_answered(
 
 
 def test_the_repair_runs_at_upgrade() -> None:
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 
     assert "ctem-lookup-wait-repair" in [name for name, _ in ctem_upgrade_repairs._repairs()]

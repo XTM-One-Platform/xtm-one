@@ -18,7 +18,7 @@ from sqlalchemy import select
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
-from app.services import ctem_decided_hold as decided
+from app.services.ctem.scoping import decided_hold as decided
 from app.services.ctem.signals.case_link import SIGNAL_HELD_ACCEPTED, SIGNAL_HELD_CLOSED
 from tests.scratch_database import ALL_TABLES, scratch_database
 

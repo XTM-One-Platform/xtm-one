@@ -94,7 +94,7 @@ def test_a_person_links_to_the_identity_of_the_same_name_else_stays_text() -> No
 
 
 def test_routing_never_reads_the_asset_owner_or_the_device_user() -> None:
-    import app.services.ctem_case_owner as case_owner
+    import app.services.ctem.cases.case_owner as case_owner
 
     text = Path(case_owner.__file__).read_text(encoding="utf-8")
     assert 'asset_owner"' not in text.replace("organization_asset_owners", "")

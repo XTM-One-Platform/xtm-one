@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import signal_resync as openaev_resync
-from app.services import ctem_openaev_events as events
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import openaev_events as events
+from app.services.ctem.signals import signal_listeners as listeners
 
 _GENERIC = "[finding] Cve created"
 

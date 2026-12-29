@@ -10,11 +10,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_signal_devices as devices
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_assets
+from app.services.ctem.assets import case_signal_devices as devices
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets.case_signal_devices import DeviceAsset
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem_case_signal_devices import DeviceAsset
 
 A, B = "aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002"
 NEW, OLD_A, OLD_B = "host-new", "old-a", "old-b"

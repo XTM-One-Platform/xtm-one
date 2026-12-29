@@ -13,7 +13,7 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_case_side_findings as side
+from app.services.ctem.cases import case_side_findings as side
 from app.services.ctem.risks import case_keys
 from app.services.ctem.scoping import fix_resolution
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import inventory_rows
 
 MANIFEST = {"manifest_path": "yarn.lock", "scope": "runtime"}

@@ -12,8 +12,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import deliveries as openaev
-from app.services import ctem_openaev_link_repair as repair_mod
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.repairs import openaev_link_repair as repair_mod
+from app.services.ctem.signals import signal_listeners as listeners
 
 BASE = "https://aev.example"
 NOW = datetime(2026, 12, 10, 7, 0, tzinfo=UTC)

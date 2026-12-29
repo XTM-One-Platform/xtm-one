@@ -13,7 +13,7 @@ import pytest
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import inventory_rows, product_keys
 from app.services.inventory import software_store
 from tests.scratch_database import ALL_TABLES, scratch_database

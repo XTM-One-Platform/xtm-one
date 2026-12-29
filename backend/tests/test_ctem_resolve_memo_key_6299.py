@@ -19,8 +19,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization import profile as org_context
 
 #: Signals the soak resolves on one profile, each naming the most records one signal reads.

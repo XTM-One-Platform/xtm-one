@@ -16,8 +16,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_background_passes as passes
 from app.services import fleet_health_signals as signals
+from app.services.ctem.scheduling import background_passes as passes
 
 MINUTE = 60.0
 T0 = datetime(2026, 12, 6, 12, 0, tzinfo=UTC).timestamp()

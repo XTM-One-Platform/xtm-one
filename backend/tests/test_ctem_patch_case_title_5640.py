@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_audit as audit
-from app.services import ctem_patch_case_title as titles
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import patch_case_title as titles
 
 CVE_A, CVE_B = "CVE-2026-1001", "CVE-2026-2002"
 

@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_scope_gate_store as store
 from app.services.ctem.scoping import read_cache
+from app.services.ctem.scoping import scope_gate_store as store
 
 
 class _Session:

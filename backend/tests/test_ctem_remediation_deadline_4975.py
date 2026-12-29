@@ -7,9 +7,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_gate_records as gates
-from app.services import ctem_gate_order as order
-from app.services import ctem_remediation_decision as rd
+from app.services.ctem.decisions import case_gate_records as gates
+from app.services.ctem.decisions import gate_order as order
+from app.services.ctem.decisions import remediation_decision as rd
 from app.services.decision_ask import ask_with_due_deadline
 
 NOW = datetime(2026, 12, 11, 11, 29, tzinfo=UTC)

@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_source as source
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases_source as source
 
 NOW = datetime(2026, 12, 9, tzinfo=UTC)
 
@@ -71,7 +71,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _FakeRedis:
         return client
 
     monkeypatch.setattr(source, "_stack_redis", stack_redis)
-    monkeypatch.setattr("app.services.ctem_cases_source.httpx.AsyncClient", _NoHttp)
+    monkeypatch.setattr("app.services.ctem.cases.cases_source.httpx.AsyncClient", _NoHttp)
     return client
 
 

@@ -108,11 +108,11 @@ def test_every_module_named_by_a_string_resolves() -> None:
     ("line", "found"),
     [
         ("from app.services import ctem_gone", "app.services has no ctem_gone"),
-        ("def f():\n    from app.services.ctem_cases import gone", "app.services.ctem_cases has no gone"),
+        ("def f():\n    from app.services.ctem.cases.cases import gone", "app.services.ctem.cases.cases has no gone"),
         ("import app.services.ctem_gone", "app.services.ctem_gone does not load"),
         ("from ..core import gone", "app.services.ctem.core has no gone"),
         ("from ..core import deadline", None),
-        ("from app.services import ctem_cases", None),
+        ("from app.services.ctem.cases import cases", None),
     ],
 )
 def test_a_name_that_is_gone_is_found(line: str, found: str | None) -> None:

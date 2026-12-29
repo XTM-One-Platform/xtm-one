@@ -14,8 +14,8 @@ from app.api import deps
 from app.api.v1 import ctem_cases as api_module
 from app.core.database import get_db
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_loop_measures as measures
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.reporting import loop_measures as measures
 
 T0 = datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -117,7 +117,7 @@ def api(monkeypatch):
     monkeypatch.setattr(api_module, "get_primary", _primary)
     monkeypatch.setattr(api_module.store, "list_cases", _list)
     # The measures read four columns of the history, never whole rows (#3164).
-    monkeypatch.setattr("app.services.ctem_cases_store.measure_events_of", _events)
+    monkeypatch.setattr("app.services.ctem.cases.cases_store.measure_events_of", _events)
     monkeypatch.setattr(api_module.view_of, "viewer_view", _view)
     monkeypatch.setattr(api_module.signal_store, "observed_by_case", _observed)
 

@@ -17,8 +17,8 @@ from typing import Any, cast
 import pytest
 
 from app.agents import builtin_agents
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases import scoping_verdicts
 from app.services.ctem.scoping import case_relevance
 

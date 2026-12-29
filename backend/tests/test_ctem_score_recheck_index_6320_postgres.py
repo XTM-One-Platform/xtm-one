@@ -21,8 +21,8 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.core.database import Base
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_cve_software as cve
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets import cve_software as cve
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.signals import gate_clock
 from app.services.organization.profile import PrioritizationPolicy
 from tests.scratch_database import scratch_database

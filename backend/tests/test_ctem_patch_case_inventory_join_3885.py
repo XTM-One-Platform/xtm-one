@@ -9,8 +9,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services import ctem_case_versions as versions
 from app.services.ctem.assets import case_flaw, inventory_rows
+from app.services.ctem.assets import case_versions as versions
 
 
 def _row(name: str, version: str, source: str, day: int | None, product: str = "Chrome") -> dict[str, Any]:

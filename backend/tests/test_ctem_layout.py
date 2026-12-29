@@ -2,12 +2,11 @@
 
 """Where CTEM code goes (#6849): a subject package under ``services/ctem/``, a vendor in its provider package.
 
-``data/ctem_flat_modules.txt`` lists the ``services/ctem_*.py`` modules written before the package. It only
-shrinks: a new module goes to ``services/ctem/<subject>/``, or to ``integrations/providers/<provider>/`` when it
-knows a vendor, and a module moved out of the root leaves the list.
+A new module goes to ``services/ctem/<layer>/`` (``test_ctem_layers.py``), or to
+``integrations/providers/<provider>/`` when it knows a vendor.
 
-``data/ctem_provider_imports.txt`` lists what modules moved from the root already read in a provider package (#7232).
-It only shrinks too: no other module of the package may name a provider.
+``data/ctem_provider_imports.txt`` lists what modules moved from ``services/`` already read in a provider package (#7232).
+It only shrinks: no other module of the package may name a provider.
 """
 
 from __future__ import annotations
@@ -17,17 +16,8 @@ from pathlib import Path
 
 from tests import app_sources
 
-FLAT = Path(__file__).parent / "data" / "ctem_flat_modules.txt"
 PROVIDER_IMPORTS = Path(__file__).parent / "data" / "ctem_provider_imports.txt"
 PROVIDERS = "app.integrations.providers"
-
-
-def test_the_flat_ctem_modules_only_shrink() -> None:
-    listed = FLAT.read_text(encoding="utf-8").split()
-    present = {p.name for p in (app_sources.APP_DIR / "services").glob("ctem_*.py")}
-    assert not present - set(listed), "Put it in services/ctem/<subject>/, or in its provider package"
-    assert not set(listed) - present, "Moved or removed: take it off data/ctem_flat_modules.txt"
-    assert listed == sorted(set(listed))
 
 
 def _provider_imports(tree: ast.AST) -> list[str]:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.services import ctem_signals as signals
+from app.services.ctem.signals import signals
 
 
 def _device(evidence: dict[str, object], **kw: object) -> signals.SignalInput:

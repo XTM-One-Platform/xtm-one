@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy.dialects import postgresql
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases import close_cancel, evidence_requests
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _case
@@ -105,6 +105,6 @@ def test_only_a_platform_close_selects_the_case() -> None:
 def test_the_case_sweep_runs_the_heal() -> None:
     import inspect
 
-    from app.services import ctem_background_passes
+    from app.services.ctem.scheduling import background_passes as ctem_background_passes
 
     assert "answer_orphaned_evidence_requests(db)" in inspect.getsource(ctem_background_passes._case_sweep)
