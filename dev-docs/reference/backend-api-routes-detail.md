@@ -88,7 +88,6 @@ One row per router `app/main.py` registers (`File` is relative to `backend/app/a
 | `/api/v1/extension`      | `v1/extension.py`      | Browser extension execute-task proxy           | Authenticated        |
 | `/api/v1/api-keys`       | `v1/api_keys.py`       | The caller's personal API keys (`fcp-...`), policy | Authenticated   |
 | `/api/v1/admin/api-keys` | `v1/api_keys.py` (`admin_router`) | Every personal API key of the platform, revoke | **Admin** |
-| `/api/v1/admin/mcp-clients` | `v1/mcp_clients.py` | The registered MCP clients: list, register one by hand, remove | **Admin** |
 | `/api/v1/mcp-client-access` | `v1/mcp_client_access.py` | The MCP clients the caller authorized: list, end one's access | Authenticated |
 | `/api/v1/ai-adoption`    | `v1/ai_adoption.py`    | AI Adoption dashboard (agentic AI only): overview, gaps | **Admin** |
 | `/api/v1/ctem-metrics`   | `v1/ctem_metrics.py`   | CTEM metrics                                   | Authenticated (stage agents: **Admin**) |
@@ -118,6 +117,7 @@ One row per router `app/main.py` registers (`File` is relative to `backend/app/a
 | `/api/auth/oidc/*`       | `auth_sso.py`          | OIDC login, callback                           | Public               |
 | `/api/auth/saml/*`       | `auth_sso.py`          | SAML login, ACS, SP metadata (with group mapping) | Public            |
 | `/api/oauth/callback`    | `oauth_callbacks.py`   | OAuth redirect callback (unified)              | Public (browser redirect) |
+| `/api/oauth/client-metadata.json` | `oauth_callbacks.py` | `GET`: the platform's own OAuth Client ID Metadata Document (name, redirect URI); `404` when `BASE_URL` is not HTTPS | Public (read by remote MCP servers) |
 | `/api/health`            | `app/main.py`          | Health check endpoint                          | Public               |
 
 ## Agent API Detail
