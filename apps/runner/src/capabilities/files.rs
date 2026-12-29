@@ -324,10 +324,9 @@ fn case_sensitive_folder(folder: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        FileCaseSensitiveInfo, GetFileInformationByHandleEx, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_READ_ATTRIBUTES,
+        FileCaseSensitiveInfo, GetFileInformationByHandleEx, FILE_CASE_SENSITIVE_INFO,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
     };
-    use windows_sys::Win32::System::WindowsProgramming::FILE_CASE_SENSITIVE_INFO;
     // FILE_CS_FLAG_CASE_SENSITIVE_DIR (winnt.h).
     const CASE_SENSITIVE_DIR: u32 = 1;
     let Ok(handle) = OpenOptions::new()

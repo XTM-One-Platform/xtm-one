@@ -285,7 +285,7 @@ fn private_dir_all(path: &Path) -> std::io::Result<()> {
 
 fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0u8; N];
-    getrandom::getrandom(&mut bytes).map_err(|e| anyhow!("reading random bytes: {e}"))?;
+    getrandom::fill(&mut bytes).map_err(|e| anyhow!("reading random bytes: {e}"))?;
     Ok(bytes)
 }
 
@@ -658,12 +658,10 @@ async fn handshake(stream: TcpStream, path: &str) -> Result<WebSocketStream<TcpS
             Err(refusal)
         }
     };
-    let config = WebSocketConfig {
-        // A screenshot is one message of several megabytes.
-        max_message_size: None,
-        max_frame_size: None,
-        ..Default::default()
-    };
+    // A screenshot is one message of several megabytes.
+    let config = WebSocketConfig::default()
+        .max_message_size(None)
+        .max_frame_size(None);
     Ok(tokio_tungstenite::accept_hdr_async_with_config(stream, check, Some(config)).await?)
 }
 
@@ -699,12 +697,12 @@ async fn relay(socket: WebSocketStream<TcpStream>, to_browser: BrowserInput, fro
         tokio::select! {
             incoming = stream.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
-                    if to_tx.send(text.into_bytes()).is_err() {
+                    if to_tx.send(text.as_bytes().to_vec()).is_err() {
                         break;
                     }
                 }
                 Some(Ok(Message::Binary(bytes))) => {
-                    if to_tx.send(bytes).is_err() {
+                    if to_tx.send(bytes.to_vec()).is_err() {
                         break;
                     }
                 }
@@ -713,7 +711,7 @@ async fn relay(socket: WebSocketStream<TcpStream>, to_browser: BrowserInput, fro
             },
             outgoing = from_rx.recv() => match outgoing {
                 Some(text) => {
-                    if sink.send(Message::Text(text)).await.is_err() {
+                    if sink.send(Message::Text(text.into())).await.is_err() {
                         break;
                     }
                 }
