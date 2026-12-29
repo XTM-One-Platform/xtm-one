@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
+from app.services.ctem.assets.source_issue import SourceIssue
 
 
 class _FakeRedis:
@@ -45,8 +45,8 @@ class _NoHttp:
 STACK = [{"name": "product-1", "vendor": "vendor-1"}]
 
 
-def _issue(n: int) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _issue(n: int) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id=f"v-{n}",
         name=f"CVE-2026-{n:04d}",

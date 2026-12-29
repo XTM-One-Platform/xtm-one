@@ -24,8 +24,8 @@ import pytest
 from jsonschema import validate
 
 from app.agents import builtin_agents
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 
 
 class FakeRedis:
@@ -78,8 +78,8 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> FakeRedis:
     return client
 
 
-def _issue() -> rules.SourceIssue:
-    return rules.SourceIssue(source="opencti", external_id="a", name="CVE-1")
+def _issue() -> SourceIssue:
+    return SourceIssue(source="opencti", external_id="a", name="CVE-1")
 
 
 def _keep_previous(redis: FakeRedis, user: str, age_seconds: int) -> None:

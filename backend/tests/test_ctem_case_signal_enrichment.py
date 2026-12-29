@@ -14,10 +14,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_version_match as version_match
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_scope_gate import signal_cve_ids
 
 NOW = datetime.now(UTC)
@@ -34,13 +34,13 @@ KEV_VULNS = [
 ]
 
 
-def _signal(external_id: str) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _signal(external_id: str) -> SourceIssue:
+    return SourceIssue(
         source="signal", external_id=external_id, name="minio", assets=("s3-1",), first_seen_at=NOW
     )
 
 
-def _summary(issues: list[rules.SourceIssue]) -> dict[str, Any]:
+def _summary(issues: list[SourceIssue]) -> dict[str, Any]:
     case = CtemCase(
         id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
@@ -147,7 +147,7 @@ def test_signal_without_cve_is_left_as_it_is_and_does_not_mark_the_case() -> Non
 
 
 def test_signal_echoing_an_opencti_issue_is_judged_by_that_issue_and_counted_once() -> None:
-    octi = rules.SourceIssue(
+    octi = SourceIssue(
         source="opencti",
         external_id="v1",
         name="CVE-2023-28432",
@@ -164,8 +164,8 @@ def test_signal_echoing_an_opencti_issue_is_judged_by_that_issue_and_counted_onc
     assert row["version_unverified"] is False
 
 
-def _octi(cve: str, *, kev: bool) -> rules.SourceIssue:
-    return rules.SourceIssue(source="opencti", external_id=cve, name=cve, cve=cve, kev=kev)
+def _octi(cve: str, *, kev: bool) -> SourceIssue:
+    return SourceIssue(source="opencti", external_id=cve, name=cve, cve=cve, kev=kev)
 
 
 def test_multi_cve_signal_keeps_a_kev_status_that_comes_from_its_second_cve() -> None:
@@ -194,7 +194,7 @@ def test_two_signals_naming_the_same_kev_cve_count_it_once() -> None:
 
 
 def test_opencti_issue_path_is_unchanged() -> None:
-    octi = rules.SourceIssue(
+    octi = SourceIssue(
         source="opencti", external_id="v1", name="CVE-2016-1", cve="CVE-2016-1", version_outcomes=(("17.1", "unknown"),)
     )
     assert version_match.unverified_reason([octi]) == f"{version_match.UNVERIFIED_NOT_KNOWN} 17.1"

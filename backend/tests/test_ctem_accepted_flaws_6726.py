@@ -10,13 +10,14 @@ from typing import Any
 import pytest
 
 from app.services import ctem_cases as rules
+from app.services.ctem.assets.source_issue import SourceIssue
 
 KEY = "upgrade:vendor/product@latest"
 A, B = "CVE-2026-1001", "CVE-2026-1002"
 
 
-def _issue(ext: str, cve: str | None, *, fixed: str | None = None) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _issue(ext: str, cve: str | None, *, fixed: str | None = None) -> SourceIssue:
+    return SourceIssue(
         source="opencti", external_id=ext, name=cve or ext, cve=cve, product="Product", vendor="Vendor",
         fixed_version=fixed,
     )  # fmt: skip
@@ -32,7 +33,7 @@ def _open(members: dict[str, bool] | None = None, **over: Any) -> rules.CaseSnap
     return rules.CaseSnapshot(**{"id": "open", "keys": [KEY], "state": "new", "members": members or {}, **over})
 
 
-def _plans(cases: list[rules.CaseSnapshot], *issues: rules.SourceIssue) -> dict[str | None, rules.CasePlan]:
+def _plans(cases: list[rules.CaseSnapshot], *issues: SourceIssue) -> dict[str | None, rules.CasePlan]:
     return {p.case_id: p for p in rules.plan_recompute(cases, issues)}
 
 

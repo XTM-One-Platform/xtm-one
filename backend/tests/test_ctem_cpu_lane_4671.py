@@ -19,6 +19,8 @@ from typing import Any
 
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.core import cpu_lanes
+from app.services.ctem.core.cpu_lanes import CPU_LANE_SIZE
 
 #: One pass of the production-sized burst: the rows whose resolves were gathered at once.
 BURST = 40
@@ -46,15 +48,15 @@ class _Counter:
 
 async def test_a_burst_of_gate_work_holds_at_most_the_lane_size_of_threads() -> None:
     counter = _Counter()
-    answers = await asyncio.gather(*(store.run_in_cpu_lane(counter.work) for _ in range(BURST)))
+    answers = await asyncio.gather(*(cpu_lanes.run_in_cpu_lane(counter.work) for _ in range(BURST)))
     assert answers == ["done"] * BURST
-    assert store.CPU_LANE_SIZE == 2
-    assert counter.most <= store.CPU_LANE_SIZE
+    assert CPU_LANE_SIZE == 2
+    assert counter.most <= CPU_LANE_SIZE
 
 
 async def test_the_loop_answers_while_a_burst_runs() -> None:
     counter = _Counter()
-    burst = asyncio.gather(*(store.run_in_cpu_lane(partial(counter.work, 0.02)) for _ in range(BURST)))
+    burst = asyncio.gather(*(cpu_lanes.run_in_cpu_lane(partial(counter.work, 0.02)) for _ in range(BURST)))
     lags: list[float] = []
     while not burst.done():
         asked = time.perf_counter()
@@ -67,14 +69,14 @@ async def test_the_loop_answers_while_a_burst_runs() -> None:
 
 async def test_the_resolve_and_the_decide_go_through_the_lane(monkeypatch: Any) -> None:
     used: list[str] = []
-    real = store.run_in_cpu_lane
+    real = cpu_lanes.run_in_cpu_lane
 
     async def lane(work: Any) -> Any:
         target = getattr(work, "func", work)
         used.append(getattr(target, "__name__", "?"))
         return await real(work)
 
-    monkeypatch.setattr(store, "run_in_cpu_lane", lane)
+    monkeypatch.setattr(cpu_lanes, "run_in_cpu_lane", lane)
     monkeypatch.setattr(gate, "resolve", lambda *_a, **_k: "resolved")
     store._RESOLVE_MEMO.clear()
     facts = gate.SignalFacts(trigger_path="cve", lens="exposure", subject_kind="software", subject_ref="x")
@@ -87,6 +89,6 @@ def test_no_gate_step_starts_a_thread_outside_the_lane() -> None:
     import inspect
 
     source = inspect.getsource(store)
-    lane = inspect.getsource(store.run_in_cpu_lane)
+    lane = inspect.getsource(cpu_lanes.run_in_cpu_lane)
     # The one to_thread of the module is the lane's own.
     assert source.count("asyncio.to_thread(") == lane.count("asyncio.to_thread(") == 1

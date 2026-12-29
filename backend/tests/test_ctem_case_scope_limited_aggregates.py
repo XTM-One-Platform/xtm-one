@@ -14,8 +14,8 @@ from datetime import UTC, datetime
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_case_version_history as version_history
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime.now(UTC)
 
@@ -35,8 +35,8 @@ def _case(state: str = "new") -> CtemCase:
     )
 
 
-def _issue(external_id: str, *, assets: tuple[str, ...], pa_rows: tuple[str, ...]) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _issue(external_id: str, *, assets: tuple[str, ...], pa_rows: tuple[str, ...]) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id=external_id,
         name=f"CVE-2026-{external_id}",

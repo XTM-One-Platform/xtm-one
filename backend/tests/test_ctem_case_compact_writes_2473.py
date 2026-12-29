@@ -16,9 +16,9 @@ import pytest
 
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_case_loop
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 from tests.test_ctem_case_tools import env  # noqa: F401  (the shared fixture)
 
 ISSUES = 300
@@ -28,7 +28,7 @@ ISSUES = 300
 def large(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:  # noqa: F811
     """The env case with 300 issues the acting user sees, and its written history readable."""
     issues = [
-        rules.SourceIssue(source="opencti", external_id=f"vuln--{n}", name=f"CVE-2026-{n:04d} " + "x" * 200, cvss=7.5)
+        SourceIssue(source="opencti", external_id=f"vuln--{n}", name=f"CVE-2026-{n:04d} " + "x" * 200, cvss=7.5)
         for n in range(ISSUES)
     ]
     rows = [CtemCaseIssue(case_id=env.case.id, source=i.source, external_id=i.external_id, open=True) for i in issues]

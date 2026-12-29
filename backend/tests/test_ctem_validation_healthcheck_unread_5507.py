@@ -141,7 +141,7 @@ async def test_every_unread_path_is_none_and_logs_a_warning(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, creds: str, api: Any, why: str
 ) -> None:
     from app.integrations.providers.openaev import _common
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     async def _creds(*_a: Any, **_k: Any) -> Any:
         if creds == "boom":
@@ -152,7 +152,7 @@ async def test_every_unread_path_is_none_and_logs_a_warning(
         body, err = api
         return (_resp(b"") if body == "empty" else None), err
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(_common, "_api", _api)
     with caplog.at_level(logging.WARNING, logger=healthcheck.__name__):
         assert await healthcheck.scenario_errors(None, "u-1", _SCENARIO_ID) is None  # type: ignore[arg-type]

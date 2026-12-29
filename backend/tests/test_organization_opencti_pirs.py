@@ -33,18 +33,18 @@ def test_the_pir_picker_lists_each_pir_once_by_name():
 
 
 async def test_the_pir_list_says_why_when_opencti_is_not_connected(monkeypatch):
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     async def no_creds(db, user_id, provider):
         return None
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", no_creds)
+    monkeypatch.setattr(product_credentials, "user_creds", no_creds)
     assert await d.list_pirs(SimpleNamespace(), user_id=uuid.uuid4()) == ([], "not_connected", "")
 
 
 async def test_the_pir_list_gives_the_opencti_url_even_when_unreadable(monkeypatch):
     from app.integrations.providers.opencti import _common
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     async def creds(db, user_id, provider):
         return "https://opencti.example/", {"Authorization": "Bearer x"}
@@ -52,7 +52,7 @@ async def test_the_pir_list_gives_the_opencti_url_even_when_unreadable(monkeypat
     async def no_pirs(client, base_url, headers, query, variables=None):
         return {}, "PIRs are Enterprise Edition"
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", creds)
+    monkeypatch.setattr(product_credentials, "user_creds", creds)
     monkeypatch.setattr(_common, "_graphql", no_pirs)
     assert await d.list_pirs(SimpleNamespace(), user_id=uuid.uuid4()) == ([], "unreadable", "https://opencti.example")
 

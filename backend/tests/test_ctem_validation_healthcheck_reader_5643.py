@@ -86,10 +86,10 @@ async def _gate(monkeypatch: pytest.MonkeyPatch, user_id: object, read: Any) -> 
         return _Resp(), None
 
     from app.integrations.providers.openaev import _common
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     monkeypatch.setattr(store, "events_of", _events_of)
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(healthcheck, "_scope_like_the_tools", _scope)
     monkeypatch.setattr(_common, "_api", _api)
     out = await scenario_mod.complete_gate_ask(

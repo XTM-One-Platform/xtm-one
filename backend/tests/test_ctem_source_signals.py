@@ -11,11 +11,12 @@ import pytest
 
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_source_signals import signal_of
 
 
-def _issue(source: str = "opencti", ext: str = "v1") -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _issue(source: str = "opencti", ext: str = "v1") -> SourceIssue:
+    return SourceIssue(
         source=source,
         external_id=ext,
         name="CVE-2026-1",

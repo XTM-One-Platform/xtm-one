@@ -48,7 +48,7 @@ def _fake_opencti(monkeypatch: pytest.MonkeyPatch, *, live: set[str], drafts: di
         found = (gid in drafts.get(draft, set())) if draft else (gid in live)
         return {"grouping": {"id": gid} if found else None}, None
 
-    monkeypatch.setattr(package_live, "_user_creds", creds)
+    monkeypatch.setattr(package_live, "user_creds", creds)
     monkeypatch.setattr(opencti_common, "_graphql", graphql)
     monkeypatch.setattr(package_reads, "attach_probe", lambda headers, base_url: headers)
     return sent

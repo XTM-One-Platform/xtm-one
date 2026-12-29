@@ -19,6 +19,7 @@ import pytest
 
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_owner as owner_of
+from app.services.ctem.assets import signal_assets
 from tests.test_ctem_case_owner import Session, _no_decider, _signal
 
 SAM = uuid.uuid4()
@@ -44,13 +45,13 @@ def test_the_routing_version_moved_so_open_cases_route_on_their_own_assets() -> 
 
 def test_a_defender_signal_gives_its_case_the_host_its_decision_matched() -> None:
     signal = _defender()
-    assert owner_of.asset_names(signal) == []
-    assert owner_of.case_signal_asset_names(signal) == ["desktop-qn6l1c3"]
+    assert signal_assets.asset_names(signal) == []
+    assert signal_assets.case_signal_asset_names(signal) == ["desktop-qn6l1c3"]
 
 
 def test_an_openaev_finding_id_is_never_an_asset_of_the_case() -> None:
     signal = _defender(decision={"reconcile": {"assets": ["openaev finding 1234", "web-01"]}})
-    assert owner_of.case_signal_asset_names(signal) == ["web-01"]
+    assert signal_assets.case_signal_asset_names(signal) == ["web-01"]
 
 
 def test_the_subject_and_scope_come_first_then_the_matched_hosts_once() -> None:
@@ -59,7 +60,7 @@ def test_the_subject_and_scope_come_first_then_the_matched_hosts_once() -> None:
         "reconcile": {"assets": ["DB-02", "app-03"]},
     }
     signal = _signal(decision=decision)
-    assert owner_of.case_signal_asset_names(signal) == ["web-01", "db-02", "app-03"]
+    assert signal_assets.case_signal_asset_names(signal) == ["web-01", "db-02", "app-03"]
 
 
 @pytest.mark.asyncio

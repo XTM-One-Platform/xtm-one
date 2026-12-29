@@ -16,10 +16,10 @@ import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_version_match as version_match
 from app.services.builtin_tools import ctem_cases as case_tools
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime(2026, 11, 29, 7, 0, tzinfo=UTC)
 CHROME = [{"asset": "host-a", "product": "Chrome", "version": "156.0.8078.79"}]
@@ -52,8 +52,8 @@ def _case(state: str = "validating") -> CtemCase:
     )
 
 
-def _blind_issue(outcomes: tuple[tuple[str, str], ...] = ()) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _blind_issue(outcomes: tuple[tuple[str, str], ...] = ()) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id="v1",
         name="CVE-2026-0001",
@@ -68,7 +68,7 @@ def _blind_issue(outcomes: tuple[tuple[str, str], ...] = ()) -> rules.SourceIssu
     )
 
 
-def _row(case: CtemCase, issue: rules.SourceIssue) -> dict:
+def _row(case: CtemCase, issue: SourceIssue) -> dict:
     rows = [CtemCaseIssue(case_id=case.id, source="opencti", external_id=issue.external_id, open=True)]
     view = view_of.ViewerView(issues={issue.member_id: issue}, open_ids={issue.member_id})
     row = view_of.summary(case, rows, view)

@@ -18,8 +18,9 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
+from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.core import own_session
 
 ORG = uuid.uuid4()
 NO_DB = cast(Any, SimpleNamespace(name="request session"))
@@ -45,7 +46,7 @@ def _wire(
         if products_fail:
             raise RuntimeError("product read failed")
         out = source.SourceRead()
-        out.issues.append(rules.SourceIssue(source="opencti", external_id="a", name="CVE-2026-1"))
+        out.issues.append(SourceIssue(source="opencti", external_id="a", name="CVE-2026-1"))
         return out
 
     async def signal_members(db: Any, *, organization_id: Any, user_id: str, ids: Any = None) -> list[Any]:
@@ -61,7 +62,7 @@ def _wire(
         if signals_fail:
             raise RuntimeError("signal read failed")
         events.append("signals end")
-        return [rules.SourceIssue(source="signal", external_id="s1", name="CVE-2026-2")]
+        return [SourceIssue(source="signal", external_id="s1", name="CVE-2026-2")]
 
     @asynccontextmanager
     async def open_session() -> Any:
@@ -81,7 +82,7 @@ def _wire(
     monkeypatch.setattr(source, "read_open_issues", read_open_issues)
     monkeypatch.setattr(source, "_signal_members", signal_members)
     monkeypatch.setattr(source, "_primary_asset_reach", no_reach)
-    monkeypatch.setattr(source, "_open_session", open_session)
+    monkeypatch.setattr(own_session, "open_session", open_session)
     monkeypatch.setattr(source, "_reads_opencrq", no)
     monkeypatch.setattr(source, "_reads_opencti", no)
     monkeypatch.setattr(source, "_reads_openaev", no)

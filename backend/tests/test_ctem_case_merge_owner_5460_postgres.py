@@ -23,8 +23,8 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
 from app.services import ctem_case_owner
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
+from app.services.ctem.assets.source_issue import SourceIssue
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -52,8 +52,8 @@ def _gate_opens_a_case(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gate_store, "evaluate", evaluate)
 
 
-def _issue(ext: str, cve: str, product: str, vendor: str) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _issue(ext: str, cve: str, product: str, vendor: str) -> SourceIssue:
+    return SourceIssue(
         source="opencti", external_id=ext, name=cve, cve=cve, product=product, vendor=vendor, fixed_version="9.9.9"
     )
 

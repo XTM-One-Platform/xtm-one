@@ -167,7 +167,7 @@ def test_recorded_healthcheck_shapes() -> None:
 async def test_scenario_errors_reads_on_the_tools_tenant(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations.http import RefreshableHeaders
     from app.integrations.providers.openaev import _common
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     headers = RefreshableHeaders({"Authorization": "Bearer t"})
     paths: list[str] = []
@@ -189,7 +189,7 @@ async def test_scenario_errors_reads_on_the_tools_tenant(monkeypatch: pytest.Mon
         paths.append(scoped)
         return _Resp(), None
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(healthcheck, "_configured_tenant", _tenant)
     monkeypatch.setattr(_common, "_api", _send)
     assert await healthcheck.scenario_errors(None, "u-1", _SCENARIO_ID) == ["security_system_collector"]  # type: ignore[arg-type]
@@ -198,12 +198,12 @@ async def test_scenario_errors_reads_on_the_tools_tenant(monkeypatch: pytest.Mon
 
 
 async def test_an_unread_reason_is_kept_for_the_card(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     async def _none(*_a: Any, **_k: Any) -> Any:
         return None
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _none)
+    monkeypatch.setattr(product_credentials, "user_creds", _none)
     assert await healthcheck.scenario_errors(None, "u-1", _SCENARIO_ID) is None  # type: ignore[arg-type]
     assert healthcheck.last_unread_reason() == "no OpenAEV credentials for the item's user"
 

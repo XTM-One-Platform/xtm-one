@@ -13,7 +13,7 @@ import pytest
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_signal_devices as devices
 from app.services import ctem_case_versions as versions
-from app.services import ctem_cases as rules
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_case_signal_devices import DeviceAsset
 
 A, B = "aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002"
@@ -33,7 +33,7 @@ def _rows(
 ) -> set[Row]:
     """The asset rows of a case with one issue per entry of *named*, the same for its page and its asset table."""
     issues = {
-        f"s{i}": rules.SourceIssue(
+        f"s{i}": SourceIssue(
             source="signal", external_id=f"s{i}", name="x", assets=tuple(names), device_id=(device or {}).get(i, "")
         )
         for i, names in enumerate(named)
@@ -92,7 +92,7 @@ def test_a_device_the_inventory_does_not_hold_is_not_the_renamed_one() -> None:
 def test_an_asset_has_one_name_over_the_cases_a_signal_links() -> None:
     """``both`` is on two cases; in the first one another device shares the name, in the second none does."""
     issues = {
-        key: rules.SourceIssue(source="signal", external_id=key, name="x", assets=(name,))
+        key: SourceIssue(source="signal", external_id=key, name="x", assets=(name,))
         for key, name in (("both", OLD_A), ("first", OLD_B), ("second", "old-a.example"))
     }
     found = {**FOUND, "old-a.example": [(A, NEW)]}
@@ -108,9 +108,9 @@ def test_names_of_one_length_settle_over_linked_cases() -> None:
     """Three cases call one computer by three names as long, two signals link them: the fold ends, on one name."""
     names = {"m1": "host-x", "m2": "host-y", "m3": "host-z"}
     issues = {
-        key: rules.SourceIssue(source="signal", external_id=key, name="x", assets=(name,), device_id="d-a")
+        key: SourceIssue(source="signal", external_id=key, name="x", assets=(name,), device_id="d-a")
         for key, name in names.items()
-    } | {key: rules.SourceIssue(source="signal", external_id=key, name="x", assets=("other",)) for key in ("l1", "l2")}
+    } | {key: SourceIssue(source="signal", external_id=key, name="x", assets=("other",)) for key in ("l1", "l2")}
     cases = {"m1": ("c1",), "m2": ("c2",), "m3": ("c3",), "l1": ("c1", "c2"), "l2": ("c3", "c2")}
     case_assets.fold_found(issues, {}, cases, {"d-a": (A, "renamed-since")})
     assert {issues[key].assets for key in names} == {("host-z",)}

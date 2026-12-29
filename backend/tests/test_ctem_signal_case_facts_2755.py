@@ -16,11 +16,12 @@ from typing import cast
 from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_version_match as version_match
 from app.services.builtin_tools.ctem_cases import _cve_rollups
+from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime.now(UTC)
 CVE = "CVE-2024-9680"
@@ -48,17 +49,17 @@ def _signal(**kw: object) -> CtemSignal:
     return cast("CtemSignal", SimpleNamespace(**base))
 
 
-def _member(**kw: object) -> rules.SourceIssue:
+def _member(**kw: object) -> SourceIssue:
     base: dict[str, object] = {
         "source": "signal",
         "external_id": "s1",
         "name": REF,
         "assets": ("host-1",),
         "first_seen_at": NOW,
-        "installed_version": source.signal_running_version(EVIDENCE),
+        "installed_version": signal_facts.signal_running_version(EVIDENCE),
     }
     base.update(kw)
-    return rules.SourceIssue(**base)  # type: ignore[arg-type]
+    return SourceIssue(**base)  # type: ignore[arg-type]
 
 
 def test_cve_rollups_of_a_signal_only_case_name_its_kev_cve() -> None:
@@ -126,10 +127,10 @@ def test_fix_of_a_plain_software_subject_is_unchanged() -> None:
 
 
 def test_signal_running_version_reads_the_evidence() -> None:
-    assert source.signal_running_version(EVIDENCE) == "115.10.1"
-    assert source.signal_running_version({"running_version": ["1.2", "1.3", "1.2"]}) == "1.2, 1.3"
-    assert source.signal_running_version({}) is None
-    assert source.signal_running_version(None) is None
+    assert signal_facts.signal_running_version(EVIDENCE) == "115.10.1"
+    assert signal_facts.signal_running_version({"running_version": ["1.2", "1.3", "1.2"]}) == "1.2, 1.3"
+    assert signal_facts.signal_running_version({}) is None
+    assert signal_facts.signal_running_version(None) is None
 
 
 def test_unverified_reason_judges_a_signal_on_its_reported_running_version() -> None:

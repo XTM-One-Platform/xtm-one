@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime.now(UTC)
 
@@ -37,8 +37,8 @@ def _case(state: str = "new") -> CtemCase:
     )
 
 
-def _issue(source: str, external_id: str) -> rules.SourceIssue:
-    return rules.SourceIssue(source=source, external_id=external_id, name=f"CVE-2026-{external_id}", cvss=7.5)
+def _issue(source: str, external_id: str) -> SourceIssue:
+    return SourceIssue(source=source, external_id=external_id, name=f"CVE-2026-{external_id}", cvss=7.5)
 
 
 def _with(source: str, external_id: str, state: str = "new") -> tuple[CtemCase, list[CtemCaseIssue]]:

@@ -20,8 +20,8 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_primary_assets import decision_assets, proven_hop
 
 NOW = datetime.now(UTC)
@@ -85,7 +85,7 @@ def _windows_case() -> CtemCase:
     )
 
 
-def _read(*issues: rules.SourceIssue) -> dict[str, Any]:
+def _read(*issues: SourceIssue) -> dict[str, Any]:
     case = _windows_case()
     rows = [CtemCaseIssue(case_id=case.id, source=i.source, external_id=i.external_id, open=True) for i in issues]
     view = view_of.ViewerView(
@@ -98,8 +98,8 @@ def _read(*issues: rules.SourceIssue) -> dict[str, Any]:
     return rendered
 
 
-def _signal(external_id: str, decision: dict[str, Any]) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _signal(external_id: str, decision: dict[str, Any]) -> SourceIssue:
+    return SourceIssue(
         source="signal", external_id=external_id, name="CVE-2026-0001", assets=tuple(decision_assets(decision))
     )
 

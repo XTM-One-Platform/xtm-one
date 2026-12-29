@@ -123,7 +123,7 @@ async def test_a_side_finding_held_score_missing_joins_its_cve_case() -> None:
     assert decision["reason_params"]["held_on"] == "score_missing"
     # The case keeps its CVE key; two signals now name two assets.
     assert case.keys == [f"patch:vulnerability/{CVE.lower()}"]
-    from app.services.ctem_case_owner import asset_names
+    from app.services.ctem.assets.signal_assets import asset_names
 
     assert {n for s in (first, side) for n in asset_names(s)} == {"laptop-1", "laptop-2"}
 

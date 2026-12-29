@@ -16,10 +16,10 @@ from typing import cast
 
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_source as source
 from app.services import ctem_version_match as version_match
 from app.services.builtin_tools import ctem_signals as tools
+from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime.now(UTC)
 CVE = "CVE-2026-125350"
@@ -46,14 +46,14 @@ def _signal(evidence: dict[str, object], **kw: object) -> CtemSignal:
     return cast("CtemSignal", SimpleNamespace(**base))
 
 
-def _member(evidence: Mapping[str, object]) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _member(evidence: Mapping[str, object]) -> SourceIssue:
+    return SourceIssue(
         source="signal",
         external_id="s1",
         name=CVE,
         cve=CVE,
         first_seen_at=NOW,
-        installed_version=source.signal_running_version(evidence),
+        installed_version=signal_facts.signal_running_version(evidence),
     )
 
 
@@ -78,38 +78,38 @@ def test_the_highest_fixed_version_of_one_product_wins() -> None:
         {"product": "No fix"},
         "text",
     ]
-    (kept,) = loop.signal_fixes_of({"fixes": fixes})
+    (kept,) = signal_facts.signal_fixes_of({"fixes": fixes})
     assert kept == {"product": "Google Chrome", "fixed_version": "140.0.10", "running_versions": ["139.0", "138.0"]}
 
 
 def test_without_fixes_the_cve_case_is_unchanged() -> None:
     fix = loop.fix_of(_signal({"cve": CVE, "notes": "fixed in 140.0.7339.80, running 139"}))
     assert fix.fixed_versions == {} and fix.fixed_version is None
-    assert loop.signal_fixes_of({"fixes": "fixed in 140"}) == []
-    assert loop.signal_fixes_of(None) == []
+    assert signal_facts.signal_fixes_of({"fixes": "fixed in 140"}) == []
+    assert signal_facts.signal_fixes_of(None) == []
 
 
 def test_every_running_version_given_clears_the_unverified_marker() -> None:
     evidence = {"cve": CVE, "fixes": FIXES}
-    assert source.signal_running_version(evidence) == "139.0.7258.66, 139.0.3405.86, 139.0.3405.111"
+    assert signal_facts.signal_running_version(evidence) == "139.0.7258.66, 139.0.3405.86, 139.0.3405.111"
     assert version_match.unverified_reason([_member(evidence)]) is None
 
 
 def test_a_product_without_its_running_version_stays_to_validate() -> None:
     fixes = [FIXES[0], {"product": "Microsoft Edge", "fixed_version": "140.0.3485.54"}]
     evidence = {"cve": CVE, "fixes": fixes}
-    assert source.signal_running_version(evidence) is None
+    assert signal_facts.signal_running_version(evidence) is None
     assert version_match.unverified_reason([_member(evidence)]) == version_match.UNVERIFIED_NOT_REPORTED
 
 
 def test_installed_version_is_read_as_the_running_version() -> None:
-    assert source.signal_running_version({"installed_version": "1.2"}) == "1.2"
-    assert source.signal_running_version({"running_version": "1.1", "installed_version": ["1.2"]}) == "1.1, 1.2"
+    assert signal_facts.signal_running_version({"installed_version": "1.2"}) == "1.2"
+    assert signal_facts.signal_running_version({"running_version": "1.1", "installed_version": ["1.2"]}) == "1.1, 1.2"
 
 
 def test_versions_in_text_are_never_parsed() -> None:
     evidence = {"cve": CVE, "summary": "running 139.0.7258.66, fixed in 140.0.7339.80"}
-    assert source.signal_running_version(evidence) is None
+    assert signal_facts.signal_running_version(evidence) is None
     assert version_match.unverified_reason([_member(evidence)]) == version_match.UNVERIFIED_NOT_REPORTED
 
 

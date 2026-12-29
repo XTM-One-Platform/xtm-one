@@ -21,9 +21,9 @@ import pytest
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_versions as versions
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_validation_scopes as scopes
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime.now(UTC)
 HOST = "3b328d59-d131-4de2-8ad8-e04f2a0402ee"
@@ -47,13 +47,13 @@ def _case() -> CtemCase:
     )
 
 
-def _signal(external_id: str, *assets: str, unmatched: tuple[str, ...] = ()) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _signal(external_id: str, *assets: str, unmatched: tuple[str, ...] = ()) -> SourceIssue:
+    return SourceIssue(
         source="signal", external_id=external_id, name=FQDN, assets=assets, assets_not_in_inventory=unmatched
     )
 
 
-def _read(*issues: rules.SourceIssue) -> dict[str, Any]:
+def _read(*issues: SourceIssue) -> dict[str, Any]:
     case = _case()
     rows = [CtemCaseIssue(case_id=case.id, source=i.source, external_id=i.external_id, open=True) for i in issues]
     view = view_of.ViewerView(issues={i.member_id: i for i in issues}, open_ids={i.member_id for i in issues})

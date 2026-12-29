@@ -103,7 +103,7 @@ async def test_the_stored_list_is_rewritten_with_counts(monkeypatch: pytest.Monk
 
 
 async def test_a_case_closed_over_an_open_question_is_noted_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("app.services.ctem_cases.SYSTEM_ACTOR", "system", raising=False)
+    monkeypatch.setattr("app.services.ctem.core.system_actor.SYSTEM_ACTOR", "system", raising=False)
     case = SimpleNamespace(id=uuid.uuid4())
     resolved_at = NOW - timedelta(hours=1)
     state = SimpleNamespace(

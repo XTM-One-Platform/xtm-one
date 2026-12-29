@@ -45,9 +45,9 @@ def _count_creds(
         released.append(db)
 
     from app.core import database
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(database, "release_db_connection_before_loop", _release)
     return calls
 
@@ -96,9 +96,9 @@ async def test_a_failed_resolution_is_not_kept(monkeypatch: pytest.MonkeyPatch) 
         attempts[0] += 1
         raise RuntimeError("token mint failed")
 
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     reader = uuid.uuid4()
     for _ in range(2):
         with pytest.raises(RuntimeError):

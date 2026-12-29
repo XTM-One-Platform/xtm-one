@@ -24,6 +24,7 @@ from app.integrations.signal_sources import register_signal_sources
 from app.services import ctem_data_context_loop as loop
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.core.declared_signals import ONE_DEVICE_EVENTS, SUBJECT_READERS
 from app.services.ctem_cases_view import surface_change
 from app.services.ctem_exposure_title import opening_title
 from app.services.ctem_finding_subject import FindingSubject, split_unmatched, subject_of
@@ -80,8 +81,8 @@ def _profile(*assets: dict[str, str]) -> oc.OrganizationProfile:
 
 
 def test_the_shipped_declarations_are_the_ones_the_modules_held() -> None:
-    assert dict(sources.ONE_DEVICE_EVENTS) == {"defender_device_vulnerability": "defender"}
-    assert list(sources.SUBJECT_READERS) == ["aikido"]
+    assert dict(ONE_DEVICE_EVENTS) == {"defender_device_vulnerability": "defender"}
+    assert list(SUBJECT_READERS) == ["aikido"]
     assert list(contexts.data_context_openers()) == ["purview"]
     assert code.LEFT_OUT_DISCARDS_SIGNALS == code.ADVISORY_FORK_HOSTS == {"github"}
 

@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime(2026, 12, 9, tzinfo=UTC)
 
@@ -45,8 +45,8 @@ class _NoHttp:
         return None
 
 
-def _finding(n: int) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _finding(n: int) -> SourceIssue:
+    return SourceIssue(
         source="openaev",
         external_id=f"f-{n}",
         name=f"CVE-2026-{n:04d}",
@@ -55,7 +55,7 @@ def _finding(n: int) -> rules.SourceIssue:
     )
 
 
-def _live(answers: list[list[rules.SourceIssue] | None], calls: list[str]) -> Any:
+def _live(answers: list[list[SourceIssue] | None], calls: list[str]) -> Any:
     async def live(client: Any, base_url: str, headers: dict[str, str], now: datetime) -> Any:
         calls.append(headers.get("Authorization", ""))
         return answers.pop(0) if answers else None

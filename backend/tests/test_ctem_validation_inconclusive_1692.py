@@ -17,7 +17,7 @@ import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
+from app.services.ctem.core import check_results
 
 NOW = datetime(2026, 11, 24, 6, 0, tzinfo=UTC)
 
@@ -71,7 +71,7 @@ async def test_an_inconclusive_pass_is_stored_and_logged_as_inconclusive() -> No
     await _record(db, case, "passed", conclusive=False)
     entry = case.validations[-1]
     assert entry["result"] == "inconclusive" and entry["reported_result"] == "passed"
-    assert entry["conclusive"] is False and rules.passing(entry) is False
+    assert entry["conclusive"] is False and check_results.passing(entry) is False
     assert [e.to_value for e in db.validation_events()] == ["inconclusive"]
     assert case.state == "remediating" and case.resolution_kind is None
 

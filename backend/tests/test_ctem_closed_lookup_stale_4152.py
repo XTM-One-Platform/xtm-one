@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
+from app.services.ctem.assets.source_issue import SourceIssue
 
 
 class _FakeRedis:
@@ -31,8 +31,8 @@ class _FakeRedis:
         self.data.pop(key, None)
 
 
-def _issue(n: int) -> rules.SourceIssue:
-    return rules.SourceIssue(source="opencti", external_id=f"v-{n}", name=f"CVE-2026-{n:04d}", cve=f"CVE-2026-{n:04d}")
+def _issue(n: int) -> SourceIssue:
+    return SourceIssue(source="opencti", external_id=f"v-{n}", name=f"CVE-2026-{n:04d}", cve=f"CVE-2026-{n:04d}")
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _FakeRedis:
     return client
 
 
-def _lookups(answers: list[list[rules.SourceIssue] | None], calls: list[tuple[str, str, list[str]]]) -> Any:
+def _lookups(answers: list[list[SourceIssue] | None], calls: list[tuple[str, str, list[str]]]) -> Any:
     async def lookup(src: str, cred: tuple[str, dict[str, str]], ids: list[str]) -> Any:
         calls.append((src, cred[1].get("Authorization", ""), sorted(ids)))
         if src == "openaev":

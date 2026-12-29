@@ -17,6 +17,7 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_scope_gate as gate
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_primary_assets import decision_primary_assets, link_basis
 
 NOW = datetime.now(UTC)
@@ -45,9 +46,9 @@ def _decision(*entries: dict[str, Any]) -> dict[str, Any]:
     return {"scope": {"sources": [{"from": "asset", "name": "srv-a", "criticality": "high"}, *entries]}}
 
 
-def _signal(external_id: str, decision: dict[str, Any]) -> rules.SourceIssue:
+def _signal(external_id: str, decision: dict[str, Any]) -> SourceIssue:
     reached = decision_primary_assets(decision)
-    return rules.SourceIssue(
+    return SourceIssue(
         source="signal",
         external_id=external_id,
         name="CVE-2026-1",
@@ -56,7 +57,7 @@ def _signal(external_id: str, decision: dict[str, Any]) -> rules.SourceIssue:
     )
 
 
-def _read(*issues: rules.SourceIssue) -> dict[str, Any]:
+def _read(*issues: SourceIssue) -> dict[str, Any]:
     case = _case()
     rows = [CtemCaseIssue(case_id=case.id, source=i.source, external_id=i.external_id, open=True) for i in issues]
     view = view_of.ViewerView(
@@ -156,7 +157,7 @@ def test_the_rows_explain_the_case_counts() -> None:
                 {"from": "primary_asset", "name": "HR records", "criticality": "high", "chain": [_hop("opencrq")]},
             ),
         ),
-        rules.SourceIssue(source="opencti", external_id="1", name="CVE-2026-2", primary_assets=("Billing",)),
+        SourceIssue(source="opencti", external_id="1", name="CVE-2026-2", primary_assets=("Billing",)),
     ]
     rendered = _read(*members)
     links = _row_links(rendered)
@@ -168,7 +169,7 @@ def test_the_rows_explain_the_case_counts() -> None:
 def test_a_view_cached_before_2396_reads_every_primary_asset_as_proven() -> None:
     """A stored issue without ``inferred_primary_assets`` keeps its former count."""
     stored = view_of._issue_json(
-        rules.SourceIssue(source="opencti", external_id="1", name="CVE-2026-2", primary_assets=("Billing",))
+        SourceIssue(source="opencti", external_id="1", name="CVE-2026-2", primary_assets=("Billing",))
     )
     stored.pop("inferred_primary_assets")
     issue = view_of._issue_from_json(stored)

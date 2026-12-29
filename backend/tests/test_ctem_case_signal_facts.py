@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime.now(UTC)
 SEEN = datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
@@ -47,9 +47,9 @@ class FakeRedis:
         return key in self.data
 
 
-def _late_signal() -> rules.SourceIssue:
+def _late_signal() -> SourceIssue:
     """The signal member ``_signal_members`` reads once the signal is on the case."""
-    return rules.SourceIssue(
+    return SourceIssue(
         source="signal",
         external_id="s-late",
         name="CVE-2026-1234",
@@ -72,10 +72,10 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     async def read_view(db: Any, user_id: str, vertical: str) -> view_of.ViewerView:
         state["builds"] += 1
-        issue = rules.SourceIssue(source="opencti", external_id="a", name="CVE-1")
+        issue = SourceIssue(source="opencti", external_id="a", name="CVE-1")
         return view_of.ViewerView(issues={"opencti:a": issue}, open_ids={"opencti:a"})
 
-    async def signal_member_issues(db: Any, user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
+    async def signal_member_issues(db: Any, user_id: str, ids: list[str]) -> list[SourceIssue]:
         state["signal_reads"].append(list(ids))
         return [_late_signal()] if "s-late" in ids else []
 

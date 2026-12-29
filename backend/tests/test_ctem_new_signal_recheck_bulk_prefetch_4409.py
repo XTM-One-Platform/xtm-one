@@ -66,9 +66,9 @@ async def test_bulk_reads_finish_well_under_one_read_per_row(monkeypatch: pytest
         await asyncio.sleep(per_read)
         return {c.upper(): ([f"soft-{c}"], [{"x_opencti_cvss_base_score": 9.8}]) for c in cves}
 
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(cve_reads, "read_cves_bulk", _bulk)
     monkeypatch.setattr("app.integrations.providers.opencti.capabilities.attach_probe", lambda h, _u: h)
     rows = [SimpleNamespace(id=f"row-{n}", organization_id="org", state="new", n=n) for n in range(rows_n)]

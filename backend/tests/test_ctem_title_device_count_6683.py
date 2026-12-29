@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services import ctem_case_title_count as title_count
-from app.services import ctem_cases as rules
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_case_devices import CaseDevices
 
 
@@ -63,7 +63,7 @@ def test_a_number_is_a_device_count_only_right_before_a_device_noun(title: str, 
 def _devices(
     *names: str, missing: tuple[str, ...] = (), read: bool = True, members_read: bool = True, **candidates: int
 ) -> CaseDevices:
-    issue = rules.SourceIssue(source="signal", external_id="s", name="s", assets=names, assets_not_in_inventory=missing)
+    issue = SourceIssue(source="signal", external_id="s", name="s", assets=names, assets_not_in_inventory=missing)
     member = SimpleNamespace(source="signal", external_id="s", open=True)
     found = {name: [(f"{name}-{n}", name) for n in range(size)] for name, size in candidates.items()}
     return CaseDevices((member,), {}, {"s": issue}, read=read, members_read=members_read, candidates=found)

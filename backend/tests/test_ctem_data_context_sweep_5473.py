@@ -12,9 +12,9 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_loop as case_loop
-from app.services import ctem_cases as rules
 from app.services import ctem_data_context as dc
 from app.services import ctem_data_context_loop as loop
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 NOW = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
 
@@ -93,7 +93,7 @@ async def test_the_sweep_suggests_as_the_owner_and_reads_each_source_once(world:
     assert await loop.sweep(db, now=NOW) == 2  # type: ignore[arg-type]
     # One list of sources per owner, one read of each source for all their cases.
     assert world["asked"] == [str(owner)] and provider.reads == 1
-    assert [(e.kind, e.to_value, e.actor) for e in db.added] == [("data_context", "suggested", rules.SYSTEM_ACTOR)] * 2
+    assert [(e.kind, e.to_value, e.actor) for e in db.added] == [("data_context", "suggested", SYSTEM_ACTOR)] * 2
 
 
 async def test_an_owner_with_no_source_records_nothing(world: dict[str, Any]) -> None:

@@ -113,12 +113,12 @@ def test_only_a_validation_error_on_the_probe_names_means_an_older_opencti():
 
 
 def _creds(monkeypatch):
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     async def creds(db, user_id, provider):
         return BASE, dict(HEADERS)
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", creds)
+    monkeypatch.setattr(product_credentials, "user_creds", creds)
 
 
 def _systems_answer(query: str) -> dict:

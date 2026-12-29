@@ -2,7 +2,7 @@
 (#11213, slice 2): the Act now KEV row counts only the KEV vulnerabilities that
 affect software the organization runs, and names the products it matched.
 
-No DB / network: the profile read, ``_user_creds``, the collectors and
+No DB / network: the profile read, ``user_creds``, the collectors and
 ``_graphql`` are monkeypatched.
 """
 
@@ -11,6 +11,7 @@ from __future__ import annotations
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import stack_reads
 from app.services import ctem_metrics_collector as collector
+from app.services.ctem.core import product_credentials
 
 STACK = [
     {"product": "FortiOS", "vendor": "Fortinet", "cpe": "", "label": "Fortinet FortiOS"},
@@ -118,7 +119,7 @@ def _wire(monkeypatch, stack):
         return {"prioritization": {"kev_count": 1300}}
 
     monkeypatch.setattr(collector, "_organization_software", fake_stack)
-    monkeypatch.setattr(collector, "_user_creds", fake_creds)
+    monkeypatch.setattr(product_credentials, "user_creds", fake_creds)
     monkeypatch.setattr(collector, "_VERTICAL_COLLECTORS", {"cyber": [("opencti", fake_octi)]})
 
 

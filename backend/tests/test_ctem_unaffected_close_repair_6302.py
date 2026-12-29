@@ -83,7 +83,7 @@ def _setup(monkeypatch: pytest.MonkeyPatch, verdicts: list[close.Verdict]) -> tu
     monkeypatch.setattr(loop, "locked_case", locked)
     monkeypatch.setattr(close, "decide_case", decide)
     monkeypatch.setattr(close, "_stale_days", stale)
-    monkeypatch.setattr("app.services.ctem_cases.SYSTEM_ACTOR", "system", raising=False)
+    monkeypatch.setattr("app.services.ctem.core.system_actor.SYSTEM_ACTOR", "system", raising=False)
     db = _db(case, last, [f"signal:{signal.id}"], [signal], [member])
     return db, (case, member)
 

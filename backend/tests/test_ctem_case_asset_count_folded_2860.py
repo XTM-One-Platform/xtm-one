@@ -14,6 +14,7 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_case_assets import asset_key, merged_assets
 
 NOW = datetime.now(UTC)
@@ -42,8 +43,8 @@ def _issue(
     assets: tuple[str, ...],
     primary: tuple[str, ...] = (),
     inferred: tuple[str, ...] = (),
-) -> rules.SourceIssue:
-    return rules.SourceIssue(
+) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id=external_id,
         name=f"CVE-2026-{external_id}",

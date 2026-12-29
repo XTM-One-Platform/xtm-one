@@ -42,7 +42,7 @@ def patched(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
         return CRED
 
     monkeypatch.setattr(package_reads, "disable_coverage_enrichment", patch)
-    monkeypatch.setattr("app.services.ctem_metrics_collector._user_creds", creds)
+    monkeypatch.setattr("app.services.ctem.core.product_credentials.user_creds", creds)
     return calls
 
 
@@ -110,7 +110,7 @@ async def test_no_opencti_access_is_named(monkeypatch: pytest.MonkeyPatch, patch
     async def none(*_: Any) -> None:
         return None
 
-    monkeypatch.setattr("app.services.ctem_metrics_collector._user_creds", none)
+    monkeypatch.setattr("app.services.ctem.core.product_credentials.user_creds", none)
     [coverage] = await _retire([_package(DRAFT_PAGE)], dry_run=False)
     assert patched == [] and coverage["action"] == case_delete.COVERAGE_NO_ACCESS
 

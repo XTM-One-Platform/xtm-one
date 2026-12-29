@@ -22,6 +22,7 @@ from app.services import ctem_case_delete, ctem_gate_order, roi_records
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as case_versions
 from app.services import work_item as work_item_service
+from app.services.ctem.core.check_results import RESCAN_KIND
 from tests.test_ctem_case_loop import CloseSession, _signal
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -113,7 +114,7 @@ async def test_a_rescan_pass_resolves_the_case_and_cancels_its_work(work: dict[s
         _Session(),  # type: ignore[arg-type]
         case,
         provider="github",
-        kind=loop.RESCAN_KIND,
+        kind=RESCAN_KIND,
         ref="dependabot-42",
         result="passed",
         note="closed at source",

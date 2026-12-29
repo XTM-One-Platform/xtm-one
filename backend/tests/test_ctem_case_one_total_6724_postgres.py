@@ -21,8 +21,9 @@ from app.api.v1 import ctem_cases as api
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
 from app.models.user import User
 from app.services import ctem_case_versions as versions
-from app.services import ctem_cases_source, ctem_cases_view, ctem_version_match
+from app.services import ctem_cases_view, ctem_version_match
 from app.services.builtin_tools.ctem_cases import build_ctem_case_tools
+from app.services.ctem.assets import identifier_index
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 from tests.test_ctem_cases_view_cache import FakeRedis
@@ -49,9 +50,9 @@ def _alone(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(ctem_version_match, "_read_memo", {})
     monkeypatch.setattr(ctem_version_match, "_reads_in_flight", {})
     monkeypatch.setattr(ctem_version_match, "_read_slots", None)
-    ctem_cases_source._identifier_memo.clear()
+    identifier_index._identifier_memo.clear()
     yield
-    ctem_cases_source._identifier_memo.clear()
+    identifier_index._identifier_memo.clear()
 
 
 @pytest.fixture
