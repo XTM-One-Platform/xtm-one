@@ -374,10 +374,10 @@ push, and of the health check `xtm_one.distribution_destination` for the finding
 while its deletion waits is sent again, after that deletion.
 
 Only what XTM One alone wrote is deleted (`outbound_opencti_deletions.py`, `ours_alone`): OpenCTI merges two
-writers of one relationship, so a second creator, another author, an external reference of another source or an
-inferred relationship keeps it, and a System that carries such a relationship is kept too. An object someone else
-wrote before the first push is marked `shared:<key>` for as long as it exists. A kept object loses its key and is
-counted (`kept_shared`).
+writers of one relationship, so a creator other than the integration's current user, another author, an external
+reference of another source or an inferred relationship keeps it, and a System that carries such a relationship is
+kept too. An object someone else wrote before the first push is marked `shared:<key>` for as long as it exists. A
+kept object loses its key and is counted (`kept_shared`).
 
 The findings closed before #7292 left objects without a key. After a whole read, the findings push rebuilds
 their ids from the closed findings the store holds (`exposure_findings_opencti_orphans.py`), 120 s a run, from the

@@ -332,6 +332,18 @@ async def test_a_has_a_connector_writes_too_is_kept_and_no_longer_tracked(pushed
     assert WEB_HAS not in pushed.ids
 
 
+async def test_a_has_whose_only_creator_is_someone_else_is_kept_under_our_mark(pushed: Push) -> None:
+    """OpenCTI leaves a user of a ``no_creators`` group out of ``creators``: XTM One's mark, a connector's object."""
+    pushed.findings = [_finding()]
+    await pushed.run()
+    pushed.octi.work()
+    pushed.octi.objects[pushed.octi.has()]["creators"] = ["connector"]
+    pushed.findings[0]["state"] = "fixed"
+    stats = await pushed.run()
+    pushed.octi.work()
+    assert pushed.octi.has() in pushed.octi.objects and dict(stats.deletions) == {"kept_shared": 1}
+
+
 async def test_a_has_that_was_there_before_the_first_push_is_kept_even_from_the_same_user(pushed: Push) -> None:
     system, cve = cti.system_stix_id("web-01"), cti.vulnerability_stix_id(CVE)
     pushed.octi.write(
@@ -558,7 +570,7 @@ def test_a_relationship_read_without_its_named_ends_is_sent_with_their_internal_
     ("change", "ours"),
     [
         ({}, True),
-        ({"creators": [{"id": "former-owner"}]}, True),
+        ({"creators": [{"id": "former-owner"}]}, False),
         ({"creators": [{"id": "me"}, {"id": "connector"}]}, False),
         ({"createdBy": {"name": "Tenable"}}, False),
         ({"externalReferences": {"edges": [{"node": {"source_name": "tenable"}}]}}, False),

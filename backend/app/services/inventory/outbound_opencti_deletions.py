@@ -134,13 +134,15 @@ def marked_ours(node: Mapping[str, Any]) -> bool:
 def ours_alone(node: Mapping[str, Any], me: str = "") -> bool:
     """Whether XTM One alone wrote *node*: no trace of another writer, and one of its own (pure).
 
-    *me* is the user this sync writes as. A second creator, another author, an external reference of another source
-    or a relationship OpenCTI inferred is someone else's trace. XTM One's own is its mark (:func:`marked_ours`) or,
-    for what it writes unmarked, *me* as the only creator.
+    *me* is the user this sync writes as. Another creator, another author, an external reference of another source
+    or a relationship OpenCTI inferred is someone else's trace. A sole creator who is not *me* is one too, even under
+    XTM One's mark: OpenCTI leaves a user of a ``no_creators`` group out of ``creators``, so the mark may have been
+    merged onto someone else's object (an integration whose user changed since reads the same way, and is kept).
+    XTM One's own is its mark (:func:`marked_ours`) or, for what it writes unmarked, *me* as the only creator.
     """
     creators = {str(c.get("id") or "") for c in node.get("creators") or [] if isinstance(c, Mapping)}
     author = fold((node.get("createdBy") or {}).get("name"))
-    if node.get("is_inferred") or len(creators) > 1 or author not in ("", XTM_ONE_AUTHOR_NAME):
+    if node.get("is_inferred") or creators - {me} or author not in ("", XTM_ONE_AUTHOR_NAME):
         return False
     if any(source != XTM_ONE_SOURCE for source in _sources(node)):
         return False
