@@ -8,7 +8,7 @@ loop run that ends on a next step written as prose (no gate item, no timer)
 leaves the case with nothing that will ever wake it.
 
 Rules here, no model call, run by the scheduled case sweep
-(``ctem_case_loop.sweep``):
+(``case_sweep.sweep``):
 
 - A case waits on a person when a needs_human work item keyed ``ctem:...``
   followed by the case id is open (a gate of the case, any prefix). A decision

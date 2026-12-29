@@ -17,6 +17,7 @@ import pytest
 
 from app.services import ctem_evidence_health as health
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.scheduling import evidence_health_pass
 from app.services.ctem.signals import evidence_pass
 from app.services.organization import profile as oc
 
@@ -211,11 +212,11 @@ async def test_the_tick_runs_on_the_single_connected_integration_when_unset(monk
     monkeypatch.setattr(health, "reader_for", _reader)
     monkeypatch.setattr(health, "run_pass", _ok)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
-    assert await health.scheduled_pass(_TickDb()) == {"new": 0}  # type: ignore[arg-type]
+    assert await evidence_health_pass.scheduled_pass(_TickDb()) == {"new": 0}  # type: ignore[arg-type]
     assert seen["integration"] == ONE
 
 
 @pytest.mark.asyncio
 async def test_the_tick_stays_off_with_several_integrations_and_none_declared(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch(monkeypatch, {}, [ONE, TWO])
-    assert await health.scheduled_pass(object()) is None  # type: ignore[arg-type]
+    assert await evidence_health_pass.scheduled_pass(object()) is None  # type: ignore[arg-type]

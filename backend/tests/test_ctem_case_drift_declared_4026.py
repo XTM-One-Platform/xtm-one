@@ -21,6 +21,7 @@ from app.services import ctem_attack_surface as surface
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import observed_hosts
 
 NOW = datetime(2026, 12, 6, 6, 0, tzinfo=UTC)
 #: A session double for the pure paths: the inventory read is stubbed, nothing touches the database.
@@ -36,7 +37,7 @@ def _asset(name: str, *, owner: str = "", source: str = "openaev", ip: list[str]
 
 
 def _index(*assets: Any) -> Any:
-    return surface._declared(SimpleNamespace(owned_domains=["corp.example"], assets_exposure=list(assets)))
+    return observed_hosts.declared_hosts(SimpleNamespace(owned_domains=["corp.example"], assets_exposure=list(assets)))
 
 
 def _signal(**kw: Any) -> Any:

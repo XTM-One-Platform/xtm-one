@@ -27,6 +27,7 @@ from app.services import ctem_pass_runs
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services.ctem.core import pass_records
+from app.services.ctem.scheduling import case_sweep
 from tests.opencrq_stub import stub_trpc
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
 
@@ -220,7 +221,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
 
 
 async def _cancelled(progress: dict[str, Any], seconds: float = 0.2) -> dict[str, Any]:
-    run = loop.sweep(
+    run = case_sweep.sweep(
         _Db(),  # type: ignore[arg-type]
         events=loop.PendingEvents(),
         deadline=time.monotonic() + 60,
@@ -243,7 +244,7 @@ async def test_a_cancelled_sweep_names_its_step_and_the_steps_done(
     _steps(monkeypatch, [])
     monkeypatch.setattr(drift, "close_declared_drift_cases", stuck)
     progress = await _cancelled({"step": "catch-up", "steps_done": 0})
-    assert progress == {"step": "declared", "steps_done": loop.SWEEP_STEPS.index("declared")}
+    assert progress == {"step": "declared", "steps_done": case_sweep.SWEEP_STEPS.index("declared")}
 
 
 async def test_an_owners_step_that_never_ends_still_lets_every_other_step_run(
@@ -258,9 +259,9 @@ async def test_an_owners_step_that_never_ends_still_lets_every_other_step_run(
     _steps(monkeypatch, [])
     monkeypatch.setattr(ctem_case_owner, "backfill_owners", stuck)
     first = await _cancelled({})
-    assert first == {"step": "owners", "steps_done": loop.SWEEP_STEPS.index("owners")}
+    assert first == {"step": "owners", "steps_done": case_sweep.SWEEP_STEPS.index("owners")}
     # Cut inside it, the step runs last at the next sweep: the eleven others are done before it.
-    assert await _cancelled({}) == {"step": "owners", "steps_done": len(loop.SWEEP_STEPS) - 1}
+    assert await _cancelled({}) == {"step": "owners", "steps_done": len(case_sweep.SWEEP_STEPS) - 1}
 
 
 async def test_a_sweep_cancelled_in_the_control_fold_counts_no_step(

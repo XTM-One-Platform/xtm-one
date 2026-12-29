@@ -31,7 +31,6 @@ ctem_accepted_risks ctem_cases
 ctem_accepted_risks ctem_decided_hold
 ctem_accepted_risks ctem_decision_devices
 ctem_accepted_risks ctem_settled_relevance
-ctem_attack_surface ctem_pass_runs
 ctem_card_quality ctem_control_measurement
 ctem_card_quality ctem_validation_scenario
 ctem_case_artifacts ctem_cases_view
@@ -47,7 +46,6 @@ ctem_case_demo ctem_case_gate_records
 ctem_case_demo ctem_decision_retarget
 ctem_case_demo ctem_gate_options
 ctem_case_demo ctem_signal_purge
-ctem_case_drift_declared ctem_attack_surface
 ctem_case_gate_records ctem_copy_simulation
 ctem_case_header_rewrite ctem_gate_order
 ctem_case_loop ctem_cases_view
@@ -61,10 +59,8 @@ ctem_case_loop ctem_execution_failure_link
 ctem_case_loop ctem_gate_answer
 ctem_case_loop ctem_gate_order
 ctem_case_loop ctem_mobilize_premise
-ctem_case_loop ctem_pqc_compliance
 ctem_case_loop ctem_pqc_readiness
 ctem_case_owner ctem_decision_routing
-ctem_case_rescope ctem_attack_surface
 ctem_case_rescope ctem_decision_executor
 ctem_case_split_inherit ctem_cases_view
 ctem_case_stall ctem_decision_executor
@@ -95,7 +91,6 @@ ctem_decision_devices ctem_cases
 ctem_decision_retarget ctem_cases_view
 ctem_dependency_matches ctem_code_findings
 ctem_detection_gap_merge ctem_cases_view
-ctem_evidence_health ctem_pass_runs
 ctem_exposure_hold ctem_case_due
 ctem_exposure_hold ctem_case_loop
 ctem_exposure_hold ctem_cases
@@ -104,7 +99,6 @@ ctem_exposure_rescan ctem_openaev_events
 ctem_exposure_title ctem_case_loop
 ctem_exposure_title ctem_patch_case_title
 ctem_gate_order ctem_execution_failure_link
-ctem_inventory_staleness ctem_pass_runs
 ctem_member_devices ctem_accepted_device
 ctem_member_devices ctem_case_loop
 ctem_member_devices ctem_cases
@@ -112,7 +106,6 @@ ctem_member_devices ctem_decision_devices
 ctem_member_devices ctem_scope_gate_store
 ctem_openaev_events ctem_validation_window
 ctem_patch_case_title ctem_decision_retitle
-ctem_resolved_sighting ctem_attack_surface
 ctem_resolved_sighting ctem_case_drift_declared
 ctem_resolved_sighting ctem_case_loop
 ctem_scope_gate_store ctem_case_loop

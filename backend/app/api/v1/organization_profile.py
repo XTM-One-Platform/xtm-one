@@ -240,7 +240,7 @@ async def list_attack_surface_providers(
     _user: User = Depends(get_current_user),
 ) -> AttackSurfaceProviders:
     """The providers the outside lens can read, so the Settings picker grows with each new reader."""
-    from app.services.ctem_attack_surface import SUPPORTED_PROVIDERS
+    from app.services.ctem.scoping.surface_source import SUPPORTED_PROVIDERS
 
     return AttackSurfaceProviders(providers=list(SUPPORTED_PROVIDERS))
 

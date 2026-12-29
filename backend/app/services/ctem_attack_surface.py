@@ -37,11 +37,10 @@ The model writes nothing here: the spine (scope gate, cases) decides what each s
 
 from __future__ import annotations
 
-import ipaddress
 import logging
 import uuid
 from collections import Counter
-from collections.abc import Collection, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from importlib import import_module
@@ -53,13 +52,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_surface_observation import CtemSurfaceObservation
 from app.models.ctem_surface_pass import CtemSurfacePass
 from app.services import ctem_surface_crypto as crypto
+from app.services.ctem.cases import observed_hosts
+from app.services.ctem.scoping import surface_source
 from app.services.ctem_signal_sources import SURFACE_READERS
 from app.services.ctem_surface_crypto import TlsPosture
 
 logger = logging.getLogger(__name__)
 
-#: The providers the pass can read today, by integration provider name: those declaring a ``surface_read``.
-SUPPORTED_PROVIDERS: Collection[str] = SURFACE_READERS
 #: Providers XTM One connects that cannot fill an observation, with the reason (``dev-docs/ctem-attack-surface.md``).
 NOT_SUPPORTED: dict[str, str] = {
     "securityscorecard": "the API answers scores and findings per issue type, not a host inventory with its open ports",
@@ -67,8 +66,6 @@ NOT_SUPPORTED: dict[str, str] = {
     "domaintools": "DNS and WHOIS history only: no open ports, and its view is the registrar's, not the reachable surface",
     "rapid7": "InsightVM assets are the inside scan of managed assets, not the outside view",
 }
-#: The source label of a pass signal.
-SOURCE = "attack_surface"
 
 
 @dataclass(frozen=True)
@@ -167,14 +164,6 @@ class ReadCoverage:
         return out
 
 
-@dataclass(frozen=True)
-class PreviousPass:
-    """The pass the diff compares with: when it ran and the status of each of its reads."""
-
-    at: datetime
-    statuses: dict[str, str]
-
-
 #: The mark the purge of every signal (#2578) leaves on a host whose new-host signal it
 #: deleted: the next pass that sees the host raises it again once, without the provider-date
 #: check (the provider saw it before the previous pass by definition), then drops the mark.
@@ -216,7 +205,7 @@ class Finding:
 
     @property
     def dedupe_key(self) -> str:
-        return f"{self.trigger_path}:{SOURCE}:{self.host}:{self.detail}"[:200]
+        return f"{self.trigger_path}:{surface_source.SOURCE}:{self.host}:{self.detail}"[:200]
 
 
 class SurfaceReader(Protocol):
@@ -284,7 +273,7 @@ def _earliest(current: datetime | None, value: object) -> datetime | None:
     return when if current is None or when < current else current
 
 
-def new_host_withheld(obs: Observation, previous: PreviousPass | None, statuses: dict[str, str]) -> str:
+def new_host_withheld(obs: Observation, previous: observed_hosts.PreviousPass | None, statuses: dict[str, str]) -> str:
     """Why a host absent from the baseline is not a new host (path 7), or ``""`` when it is one.
 
     A host is new only when every read that saw it is complete in this pass and
@@ -307,7 +296,7 @@ def new_host_withheld(obs: Observation, previous: PreviousPass | None, statuses:
     return ""
 
 
-def new_port_withheld(obs: Observation, port_key: str, previous: PreviousPass | None) -> str:
+def new_port_withheld(obs: Observation, port_key: str, previous: observed_hosts.PreviousPass | None) -> str:
     """Why a port absent from a known host's baseline is not a new port (#3950), or ``""``.
 
     A port is new only when at least one read that reports it was complete in the previous
@@ -330,7 +319,7 @@ def new_port_withheld(obs: Observation, port_key: str, previous: PreviousPass | 
 def new_ports(
     obs: Observation,
     before: Baseline,
-    previous: PreviousPass | None,
+    previous: observed_hosts.PreviousPass | None,
     withheld: dict[str, str] | None,
 ) -> list[Port]:
     """The ports of *obs* not in *before* that count as new (#3950); the others land in
@@ -342,135 +331,13 @@ def new_ports(
         why = new_port_withheld(obs, port.key, previous)
         if why:
             if withheld is not None:
-                withheld[f"{host_key(obs.host)} {port.key}"] = why
+                withheld[f"{observed_hosts.host_key(obs.host)} {port.key}"] = why
             continue
         out.append(port)
     return out
 
 
 # ── the diff, pure ──────────────────────────────────────────────────────
-
-
-def host_key(value: object) -> str:
-    from app.services.ctem_scope_gate import stable_key
-
-    return stable_key(value)
-
-
-def _in_ranges(ip: str, ranges: Iterable[str]) -> bool:
-    try:
-        address = ipaddress.ip_address(ip)
-    except ValueError:
-        return False
-    for block in ranges:
-        try:
-            if address in ipaddress.ip_network(block, strict=False):
-                return True
-        except ValueError:
-            continue
-    return False
-
-
-def _owned_domain(host: str, domains: Iterable[str]) -> str:
-    for owned in domains:
-        if host == owned or host.endswith(f".{owned}"):
-            return owned
-    return ""
-
-
-def in_scope(host: str, ip: str, domains: Iterable[str], ranges: Iterable[str]) -> bool:
-    """Whether a host a provider returned is the organization's own: a name under an owned
-    domain, or an address (the host itself or its IP) inside an owned range.
-
-    A provider answers other names too (the reverse DNS of a shared hosting IP, another
-    tenant's name on the same address): those are context, never a host of the surface.
-    """
-    ranges = list(ranges)
-    return bool(_owned_domain(host, domains) or (ip and _in_ranges(ip, ranges)) or _in_ranges(host, ranges))
-
-
-class _Declared(dict[str, Any]):
-    """The profile's assets by every exact key a host can match, plus the bare hostnames (#2840).
-
-    ``by`` names the identity field each exact key came from; ``hostnames`` holds the bare
-    ``hostname`` of each asset, matched by :func:`declared_match` only against an observed name
-    under one of ``domains`` (the owned domains), never across domains on a first label alone.
-    ``ip_holders`` counts the assets holding each address key: the first one keeps the key, the
-    count tells a caller an address shared by several assets names none of them (#4371).
-    """
-
-    def __init__(self, domains: Iterable[str] = ()) -> None:
-        super().__init__()
-        self.by: dict[str, str] = {}
-        self.hostnames: dict[str, Any] = {}
-        self.domains: list[str] = list(domains)
-        self.ip_holders: dict[str, int] = {}
-
-    def add(self, key: str, asset: Any, by: str) -> None:
-        if key and key not in self:
-            self[key] = asset
-            self.by[key] = by
-
-
-def _ip_keys(value: object) -> list[str]:
-    from app.services.inventory.asset_identity import normalize_identifier
-
-    keys = [host_key(value), normalize_identifier("ip", value)]
-    return [k for i, k in enumerate(keys) if k and k not in keys[:i]]
-
-
-def _declared(profile: Any) -> _Declared:
-    """The profile's assets by every key a host can match: name, external id, FQDN, IP (#2840).
-
-    The first asset holding a key keeps it. A bare ``hostname`` is kept apart (see :class:`_Declared`).
-    """
-    from app.services.inventory.asset_identity import normalize_identifier
-
-    out = _Declared(getattr(profile, "owned_domains", []) or [])
-    for asset in getattr(profile, "assets_exposure", []) or []:
-        out.add(host_key(asset.name), asset, "name")
-        out.add(host_key(asset.external_id), asset, "external_id")
-        out.add(normalize_identifier("fqdn", getattr(asset, "fqdn", "")), asset, "fqdn")
-        held: set[str] = set()
-        for ip in getattr(asset, "ip", None) or []:
-            for key in _ip_keys(ip):
-                out.add(key, asset, "ip")
-                held.add(key)
-        for key in held:
-            out.ip_holders[key] = out.ip_holders.get(key, 0) + 1
-        raw = getattr(asset, "hostname", "") or ""
-        # #2837: a hostname key only from a bare name, never the first label of an FQDN.
-        if raw and not normalize_identifier("fqdn", raw):
-            bare = normalize_identifier("hostname", raw)
-            if bare:
-                out.hostnames.setdefault(bare, asset)
-    return out
-
-
-def declared_match(declared: dict[str, Any], host: str, ip: str = "") -> tuple[Any, str]:
-    """The declared asset an observed *host* (and its *ip*) is, with the key kind that matched.
-
-    ``(None, "")`` when none. An IP key matches only an observed name under an owned domain of
-    the index, or the address itself: another name a provider reports on a declared address
-    (reverse DNS of a shared hosting IP, another tenant's name) stays foreign. A bare hostname
-    matches only a name whose first label equals it and that lies under an owned domain.
-    """
-    by = getattr(declared, "by", {})
-    domains = getattr(declared, "domains", [])
-    key = host_key(host)
-    if key and key in declared:
-        return declared[key], by.get(key, "name")
-    # The address itself, or a name under an owned domain; any other name on the address stays foreign.
-    if ip and key and (key in _ip_keys(ip) or _owned_domain(key, domains)):
-        for ip_key in _ip_keys(ip):
-            if ip_key in declared:
-                return declared[ip_key], by.get(ip_key, "ip")
-    hostnames = getattr(declared, "hostnames", {})
-    if key and "." in key and hostnames and _owned_domain(key, domains):
-        asset = hostnames.get(key.split(".", 1)[0])
-        if asset is not None:
-            return asset, "hostname"
-    return None, ""
 
 
 def diff(
@@ -480,7 +347,7 @@ def diff(
     *,
     now: datetime,
     provider: str,
-    previous: PreviousPass | None = None,
+    previous: observed_hosts.PreviousPass | None = None,
     statuses: dict[str, str] | None = None,
     withheld: dict[str, str] | None = None,
     out_of_scope: dict[str, str] | None = None,
@@ -494,7 +361,7 @@ def diff(
     new (:func:`new_host_withheld`); a host that is not lands in *withheld*
     with the reason and joins the baseline silently.
 
-    A host that is neither declared nor :func:`in_scope` raises nothing on any path: it
+    A host that is neither declared nor ``observed_hosts.in_scope`` raises nothing on any path: it
     lands in *out_of_scope* (host to IP) and is named as ``shared_ip_names`` in the
     evidence of the owned hosts on the same IP.
 
@@ -513,16 +380,16 @@ def diff(
     stale_days = int(getattr(surface, "stale_after_days", 14) or 14)
     domains = list(getattr(profile, "owned_domains", []) or [])
     ranges = list(getattr(profile, "address_ranges", []) or [])
-    declared = _declared(profile)
+    declared = observed_hosts.declared_hosts(profile)
     first_pass = not baseline
     found: list[Finding] = []
     seen: set[str] = set()
     foreign: dict[str, str] = {}
     for obs in observations:
-        name = host_key(obs.host)
-        if not name or declared_match(declared, name, obs.ip)[0] is not None:
+        name = observed_hosts.host_key(obs.host)
+        if not name or observed_hosts.declared_match(declared, name, obs.ip)[0] is not None:
             continue
-        if not in_scope(name, obs.ip, domains, ranges):
+        if not observed_hosts.in_scope(name, obs.ip, domains, ranges):
             foreign.setdefault(name, obs.ip)
     if out_of_scope is not None:
         out_of_scope.update(foreign)
@@ -535,7 +402,7 @@ def diff(
 
     def _evidence(obs: Observation, **extra: Any) -> dict[str, Any]:
         data: dict[str, Any] = {
-            "source": SOURCE,
+            "source": surface_source.SOURCE,
             "provider": provider,
             "hostnames": [obs.host],
             "ports": [p.key for p in obs.ports],
@@ -554,15 +421,15 @@ def diff(
         return data
 
     for obs in observations:
-        host = host_key(obs.host)
+        host = observed_hosts.host_key(obs.host)
         if not host or host in seen:
             continue
         seen.add(host)
         if host in foreign:
             continue
-        asset, declared_by = declared_match(declared, host, obs.ip)
+        asset, declared_by = observed_hosts.declared_match(declared, host, obs.ip)
         before = baseline.get(host)
-        owned = _owned_domain(host, domains)
+        owned = observed_hosts.owned_domain(host, domains)
         # path 6: a name that resolves to nothing, or an owned name pointing outside the owned ranges.
         if not obs.resolves or (not obs.ip and not obs.dns_target and not obs.ports):
             found.append(
@@ -575,7 +442,7 @@ def diff(
                 )
             )
             continue
-        if owned and ranges and obs.ip and not _in_ranges(obs.ip, ranges):
+        if owned and ranges and obs.ip and not observed_hosts.in_ranges(obs.ip, ranges):
             found.append(
                 Finding(
                     "stale_asset",
@@ -683,11 +550,14 @@ def diff(
             continue
         if down and (not before.providers or down & set(before.providers)):
             continue  # a provider that may see it was not read by this pass: unseen proves nothing
-        if _owned_domain(host, unread_domains) or (
-            unread_ranges and (_in_ranges(before.ip, unread_ranges) or _in_ranges(host, unread_ranges))
+        if observed_hosts.owned_domain(host, unread_domains) or (
+            unread_ranges
+            and (observed_hosts.in_ranges(before.ip, unread_ranges) or observed_hosts.in_ranges(host, unread_ranges))
         ):
             continue  # its scope was not read by this pass: unseen proves nothing
-        if declared_match(declared, host, before.ip)[0] is None and not in_scope(host, before.ip, domains, ranges):
+        if observed_hosts.declared_match(declared, host, before.ip)[0] is None and not observed_hosts.in_scope(
+            host, before.ip, domains, ranges
+        ):
             continue
         days = max(stale_days, (now - before.last_seen_at).days)
         found.append(
@@ -697,7 +567,7 @@ def diff(
                 f"unseen for {days} days",
                 "unseen",
                 {
-                    "source": SOURCE,
+                    "source": surface_source.SOURCE,
                     "provider": provider,
                     "hostnames": [host],
                     "last_seen_at": before.last_seen_at.isoformat(),
@@ -715,7 +585,7 @@ def endpoint_owners(observations: Iterable[Observation], skip: Iterable[str] = (
     out: dict[str, set[str]] = {}
     skipped = set(skip)
     for obs in observations:
-        host = host_key(obs.host)
+        host = observed_hosts.host_key(obs.host)
         if not host or host in skipped:
             continue
         for port in obs.ports:
@@ -735,7 +605,7 @@ def _crypto_changes(
     the address without SNI (#3956) is raised only by the first name of *owners* behind it.
     """
     out: list[tuple[Port, crypto.CryptoChange]] = []
-    host = host_key(obs.host)
+    host = observed_hosts.host_key(obs.host)
     for port in obs.ports:
         if port.tls is None:
             continue
@@ -769,14 +639,18 @@ def _crypto_finding(
     A posture read on the address without SNI names its endpoint and the names behind it (#3956)."""
     tls = port.tls.as_dict() if port.tls is not None else {}
     if port.tls is not None and crypto.ip_level(port.tls):
-        key = crypto.endpoint_key(host_key(obs.host), port.key, port.tls)
-        names = (owners or {}).get(key) or [host_key(obs.host)]
+        key = crypto.endpoint_key(observed_hosts.host_key(obs.host), port.key, port.tls)
+        names = (owners or {}).get(key) or [observed_hosts.host_key(obs.host)]
         extra = {**extra, "endpoint": key, "endpoint_names": names[:20], "endpoint_names_total": len(names)}
     data = evidence(obs, port=port.key, tls=tls, crypto_change=change.change, passive=True, **extra)
     if change.quantum_vulnerable:
         data["quantum_vulnerable"] = True
     return Finding(
-        path, host_key(obs.host), f"{port.key}: {change.reason}", crypto.detail(port.key, change.change), data
+        path,
+        observed_hosts.host_key(obs.host),
+        f"{port.key}: {change.reason}",
+        crypto.detail(port.key, change.change),
+        data,
     )
 
 
@@ -880,7 +754,7 @@ def _still_holding(signalled: list[str], obs: Observation) -> list[str]:
     again or a host seen again may raise its signal again the next time it happens."""
     open_ports = {f"port:{p.key}" for p in obs.ports}
     postures = _postures(obs.ports)
-    marker = f":{SOURCE}:{host_key(obs.host)}:"
+    marker = f":{surface_source.SOURCE}:{observed_hosts.host_key(obs.host)}:"
     kept: list[str] = []
     for key in signalled:
         if key.startswith(REARM_PREFIX):  # consumed by the pass that saw the host again (#2578, #2634)
@@ -934,22 +808,6 @@ def _as_baseline(row: CtemSurfaceObservation) -> Baseline:
     )
 
 
-async def _previous_pass(db: AsyncSession, organization_id: uuid.UUID) -> PreviousPass | None:
-    """The latest committed pass of the organization, or ``None`` before the first recorded one."""
-    row = (
-        await db.execute(
-            select(CtemSurfacePass)
-            .where(CtemSurfacePass.organization_id == organization_id)
-            .order_by(CtemSurfacePass.at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        return None
-    at = row.at if row.at.tzinfo else row.at.replace(tzinfo=UTC)
-    return PreviousPass(at=at, statuses={str(k): str(v) for k, v in (row.statuses or {}).items()})
-
-
 def signal_source(saw: Iterable[str], provider: str) -> tuple[str, dict[str, Any]]:
     """The source of a pass signal and its source-key evidence (#4016). Pure.
 
@@ -997,7 +855,7 @@ async def run_pass(
     statuses = read_statuses(coverage)
     unread = unread_scopes(coverage)
     down = failed_providers(coverage)
-    previous = await _previous_pass(db, organization_id)
+    previous = await observed_hosts.previous_pass(db, organization_id)
     rows = await _baseline(db, organization_id)
     withheld: dict[str, str] = {}
     withheld_ports: dict[str, str] = {}
@@ -1018,7 +876,7 @@ async def run_pass(
     )
 
     for obs in observations:
-        host = host_key(obs.host)
+        host = observed_hosts.host_key(obs.host)
         if not host or host in out_of_scope:
             continue
         row = rows.get(host)
@@ -1041,7 +899,7 @@ async def run_pass(
     from app.services.ctem_signal_sources import excluded_for
 
     excluded = await excluded_for(db, organization_id, profile)
-    seen_by = {host_key(obs.host): list(obs.providers or [reader.provider]) for obs in observations}
+    seen_by = {observed_hosts.host_key(obs.host): list(obs.providers or [reader.provider]) for obs in observations}
     counts: dict[str, Any] = {"observed": len(observations), "recorded": 0}
     # #3950: past the per-pass cap, drift and new-exposure findings are recorded held for review.
     cap = pass_signal_cap()
@@ -1088,7 +946,7 @@ async def run_pass(
     endpoints: dict[str, TlsPosture] = {}
     endpoint_names: dict[str, list[str]] = {}
     for obs in observations:
-        host = host_key(obs.host)
+        host = observed_hosts.host_key(obs.host)
         if not host or host in out_of_scope:
             continue
         by_host[host] = list(_postures(obs.ports).values())
@@ -1309,17 +1167,17 @@ async def _readiness_findings(
     from app.services import ctem_pqc_readiness as readiness
 
     domains = list(getattr(profile, "owned_domains", []) or [])
-    declared = _declared(profile)
+    declared = observed_hosts.declared_hosts(profile)
     postures: dict[str, dict[str, TlsPosture]] = {}
     groups: dict[str, str] = {}
     # #3956: an endpoint read on the address without SNI counts once per group, never per name.
     counted: set[tuple[str, str]] = set()
-    for obs in sorted(observations, key=lambda o: host_key(o.host)):
-        host = host_key(obs.host)
+    for obs in sorted(observations, key=lambda o: observed_hosts.host_key(o.host)):
+        host = observed_hosts.host_key(obs.host)
         found = _postures(obs.ports) if host and host not in out_of_scope else {}
         if not found:
             continue
-        group = readiness.group_of(host, declared_match(declared, host, obs.ip)[0], domains)
+        group = readiness.group_of(host, observed_hosts.declared_match(declared, host, obs.ip)[0], domains)
         kept: dict[str, TlsPosture] = {}
         for port_key, posture in found.items():
             if crypto.ip_level(posture):
@@ -1337,21 +1195,21 @@ async def _readiness_findings(
     for host in components:
         if host in out_of_scope:
             continue
-        groups.setdefault(host, readiness.group_of(host, declared_match(declared, host)[0], domains))
+        groups.setdefault(host, readiness.group_of(host, observed_hosts.declared_match(declared, host)[0], domains))
     components = {h: c for h, c in components.items() if h not in out_of_scope}
     rolled = readiness.rollup(
         postures, groups, await _measured_verdicts(db, organization_id) if postures else {}, components
     )
     candidates: list[Finding] = []
     ready: list[str] = []
-    for name, group in sorted(rolled.items()):
-        if group.severity is None:
+    for name, debt in sorted(rolled.items()):
+        if debt.severity is None:
             # Closed only when every endpoint reads hybrid: an unknown key exchange proves nothing.
-            if group.endpoints and all(not e.issues for e in group.endpoints):
+            if debt.endpoints and all(not e.issues for e in debt.endpoints):
                 ready.append(name)
             continue
-        evidence = {"source": SOURCE, "provider": provider, "passive": True, **group.evidence()}
-        candidates.append(Finding("new_exposure", name, group.title(), readiness.DETAIL, evidence))
+        evidence = {"source": surface_source.SOURCE, "provider": provider, "passive": True, **debt.evidence()}
+        candidates.append(Finding("new_exposure", name, debt.title(), readiness.DETAIL, evidence))
     stored = await _stored_fingerprints(db, organization_id, [f.dedupe_key for f in candidates])
     # The same debt set as the stored signal records nothing: a second pass changes nothing.
     findings = [f for f in candidates if stored.get(f.dedupe_key) != f.evidence["pqc_readiness"]["fingerprint"]]
@@ -1405,7 +1263,7 @@ async def _close_ready_groups(
         await ctem_case_loop.record_validation(
             db,
             case,
-            provider=SOURCE,
+            provider=surface_source.SOURCE,
             kind=RESCAN_KIND,
             ref=f"pqc_readiness:{readiness.case_key(name)}@{now.isoformat()}",
             result="passed",
@@ -1445,9 +1303,9 @@ def held_findings(row: Baseline, declared: dict[str, Any]) -> list[Finding]:
     #2815: each reason is worded exactly as a normal pass words the same finding; where it came
     from is machine evidence only (``origin`` and ``baseline_pass_at``, never drawn on screen).
     """
-    asset, declared_by = declared_match(declared, row.host, row.ip)
+    asset, declared_by = observed_hosts.declared_match(declared, row.host, row.ip)
     base: dict[str, Any] = {
-        "source": SOURCE,
+        "source": surface_source.SOURCE,
         "hostnames": [row.host],
         "ports": list(row.ports),
         "origin": REARM_ORIGIN,
@@ -1456,7 +1314,7 @@ def held_findings(row: Baseline, declared: dict[str, Any]) -> list[Finding]:
     if row.ip:
         base["ips"] = [row.ip]
     out: list[Finding] = []
-    marker = f":{SOURCE}:{row.host}:"
+    marker = f":{surface_source.SOURCE}:{row.host}:"
     for mark in row.signalled:
         if not mark.startswith(REARM_PREFIX):
             continue
@@ -1508,7 +1366,7 @@ async def reraise_held(db: AsyncSession, *, now: datetime | None = None) -> dict
         return None
     at = now or datetime.now(UTC)
     rows = await _baseline(db, primary.id)
-    declared = _declared(profile)
+    declared = observed_hosts.declared_hosts(profile)
     # #2969: every undeclared, in-scope host the latest pass saw comes back too, not only the held keys.
     from_baseline = await baseline_findings(db, primary.id, profile, rows=rows)
     findings: list[Finding] = list(from_baseline)
@@ -1577,10 +1435,13 @@ def baseline_drift(row: Baseline, declared: dict[str, Any], domains: list[str], 
         return None
     if not (row.ip or row.dns_target or row.ports):
         return None
-    if not in_scope(row.host, row.ip, domains, ranges) or declared_match(declared, row.host, row.ip)[0] is not None:
+    if (
+        not observed_hosts.in_scope(row.host, row.ip, domains, ranges)
+        or observed_hosts.declared_match(declared, row.host, row.ip)[0] is not None
+    ):
         return None
     evidence: dict[str, Any] = {
-        "source": SOURCE,
+        "source": surface_source.SOURCE,
         "hostnames": [row.host],
         "ports": list(row.ports),
         "baseline": "absent",
@@ -1616,7 +1477,7 @@ def _unraised_baseline(
     (withheld by an earlier pass, or its signal purged). Hosts raised by this pass (*found*) and
     *skip* are left out. No I/O.
     """
-    declared = _declared(profile)
+    declared = observed_hosts.declared_hosts(profile)
     out: list[Finding] = []
     for host, row in rows.items():
         if host in found or (skip and host in skip):
@@ -1639,11 +1500,11 @@ async def baseline_findings(
 ) -> list[Finding]:
     """The drifts of the baseline hosts the latest committed pass saw (:func:`baseline_drift`).
     Empty before the first committed pass. Pure reads."""
-    latest = await _previous_pass(db, organization_id)
+    latest = await observed_hosts.previous_pass(db, organization_id)
     if latest is None:
         return []
     rows = rows if rows is not None else await _baseline(db, organization_id)
-    declared = _declared(profile)
+    declared = observed_hosts.declared_hosts(profile)
     domains = list(getattr(profile, "owned_domains", []) or [])
     ranges = list(getattr(profile, "address_ranges", []) or [])
     out: list[Finding] = []
@@ -1655,18 +1516,6 @@ async def baseline_findings(
         if found is not None:
             out.append(found)
     return out
-
-
-def excluded_by(host: str, patterns: Iterable[str]) -> str:
-    """The first pattern of *patterns* (shell wildcards, whole lower-case name) *host* matches, or ``""`` (#3097)."""
-    from fnmatch import fnmatchcase
-
-    name = str(host or "").strip().lower().rstrip(".")
-    for pattern in patterns:
-        wanted = str(pattern or "").strip().lower()
-        if wanted and fnmatchcase(name, wanted):
-            return wanted
-    return ""
 
 
 async def _first_pass_at(db: AsyncSession, organization_id: uuid.UUID) -> datetime | None:
@@ -1730,7 +1579,7 @@ async def reraise_baseline(
         first = getattr(row, "first_seen_at", None)
         if first is not None and first.tzinfo is None:
             first = first.replace(tzinfo=UTC)
-        pattern = excluded_by(finding.host, patterns)
+        pattern = observed_hosts.excluded_by(finding.host, patterns)
         if pattern:
             excluded_by_reason[pattern] += 1
             decisions.append({"host": finding.host, "decision": "excluded", "reason": pattern})
@@ -1962,7 +1811,7 @@ async def repair_partial_read_new_hosts(
                     CtemSignal.recorded_by == SYSTEM_ACTOR,
                     CtemSignal.trigger_path == "surface_drift",
                     CtemSignal.state.in_(_REPAIRABLE_STATES),
-                    CtemSignal.dedupe_key.like(f"%:{SOURCE}:%:new_host"),
+                    CtemSignal.dedupe_key.like(f"%:{surface_source.SOURCE}:%:new_host"),
                 )
             )
         )
@@ -2090,7 +1939,7 @@ async def rollback_provider_added_pass(
                     CtemSignal.lens == "outside",
                     CtemSignal.trigger_path.in_(ROLLBACK_PATHS),
                     CtemSignal.first_seen_at == pass_at_utc,
-                    CtemSignal.dedupe_key.like(f"%:{SOURCE}:%"),
+                    CtemSignal.dedupe_key.like(f"%:{surface_source.SOURCE}:%"),
                     CtemSignal.state != "discarded",
                 )
                 .limit(ROLLBACK_BATCH)
@@ -2276,7 +2125,7 @@ def merge_observations(per_reader: list[tuple[str, list[Observation]]]) -> list[
     merged: dict[str, Observation] = {}
     for provider, observations in per_reader:
         for obs in observations:
-            host = host_key(obs.host)
+            host = observed_hosts.host_key(obs.host)
             if not host:
                 continue
             into = merged.get(host)
@@ -2463,32 +2312,8 @@ async def _clear_failures() -> None:
         logger.debug("CTEM attack surface pass failure count not cleared: Redis unavailable")
 
 
-async def scheduled_pass(db: AsyncSession) -> dict[str, Any] | None:
-    """The tick's pass on the primary organization when its profile turned it on; ``None`` when off."""
-    from app.services.organization import profile as org_context
-    from app.services.organizations import get_primary
-
-    primary = await get_primary(db)
-    if primary is None:
-        return None
-    _row, profile = await org_context.current_profile(db, primary.id)  # assets from the records (#1543)
-    surface = profile.attack_surface
-    if not surface.enabled or not (profile.owned_domains or profile.address_ranges):
-        return None
-    if not await pass_due(surface.cadence_hours):
-        return None
-    from app.services import ctem_pass_runs
-
-    # #3059: a start marker, then the end outcome with its timing and these settings.
-    return await ctem_pass_runs.track(
-        "attack_surface",
-        ctem_pass_runs.attack_surface_settings(profile),
-        _run_due_pass(db, primary.id, profile),
-    )
-
-
-async def _run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> dict[str, Any]:
-    """The pass once its slot is taken: read, diff, record, commit (:func:`scheduled_pass`)."""
+async def run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> dict[str, Any]:
+    """The pass once its slot is taken: read, diff, record, commit (``attack_surface_pass.scheduled_pass``)."""
     from app.services import ctem_case_loop
 
     surface = profile.attack_surface

@@ -565,6 +565,7 @@ async def close_fixed_acceptances(
     after which case to start and is told where the pass stopped.
     """
     from app.services import ctem_case_loop as loop
+    from app.services.ctem.core.deadline import past_deadline
     from app.services.ctem_sweep_round import PassRun, cases_left
 
     now = now or datetime.now(UTC)
@@ -572,7 +573,7 @@ async def close_fixed_acceptances(
     resolved = 0
     while ids := await _batch(db, run.after):
         for case_id in ids:
-            if loop._past_deadline(deadline):
+            if past_deadline(deadline):
                 run.cut = True
                 logger.info(
                     "CTEM #6841: the sweep reached its deadline; %d accepted case(s) left wait for the next one",

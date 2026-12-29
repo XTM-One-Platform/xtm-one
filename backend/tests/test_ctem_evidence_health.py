@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_evidence_health as health
+from app.services.ctem.scheduling import evidence_health_pass
 from app.services.ctem.signals import evidence_pass
 from app.services.organization import profile as oc
 
@@ -346,7 +347,7 @@ def _patch_tick(monkeypatch: pytest.MonkeyPatch, *, enabled: bool = True) -> dic
 @pytest.mark.asyncio
 async def test_the_pass_does_nothing_when_off(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_tick(monkeypatch, enabled=False)
-    assert await health.scheduled_pass(_TickDb()) is None
+    assert await evidence_health_pass.scheduled_pass(_TickDb()) is None  # type: ignore[arg-type]
 
 
 @pytest.mark.asyncio
@@ -362,7 +363,7 @@ async def test_a_failed_opencrq_read_records_nothing_and_gives_the_slot_back(mon
     monkeypatch.setattr(health, "reader_for", _reader)
     monkeypatch.setattr(health, "run_pass", _fail)
     db = _TickDb()
-    assert await health.scheduled_pass(db) == {"skipped": "OpenCRQ answered 503"}
+    assert await evidence_health_pass.scheduled_pass(db) == {"skipped": "OpenCRQ answered 503"}  # type: ignore[arg-type]
     assert db.rollbacks == 1 and db.commits == 0 and slot["released"] == 1
 
 
@@ -374,7 +375,7 @@ async def test_a_skipped_pass_gives_the_slot_back(monkeypatch: pytest.MonkeyPatc
         return "no OpenCRQ credential could be resolved for the evidence health integration"
 
     monkeypatch.setattr(health, "reader_for", _no_reader)
-    result = await health.scheduled_pass(_TickDb())
+    result = await evidence_health_pass.scheduled_pass(_TickDb())  # type: ignore[arg-type]
     assert result is not None and str(result["skipped"]).startswith("no OpenCRQ credential")
     assert slot["released"] == 1
 
@@ -398,7 +399,7 @@ async def test_a_committed_pass_keeps_the_slot(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(health, "run_pass", _ok)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
     db = _TickDb()
-    assert await health.scheduled_pass(db) == {"new": 0}
+    assert await evidence_health_pass.scheduled_pass(db) == {"new": 0}  # type: ignore[arg-type]
     assert db.commits == 1 and slot["released"] == 0
 
 

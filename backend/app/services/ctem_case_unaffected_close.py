@@ -7,7 +7,7 @@ The case page sets apart the members of a patch case no affected product runs on
 page and the ticket scope: a case whose every member read "Not affected: product
 not seen", or whose assets no source had seen for weeks, stayed open with a
 remediation card asking a person to patch. This pass, run by the scheduled case
-sweep (:func:`app.services.ctem_case_loop.sweep`), reads each open patch case the
+sweep (:func:`app.services.ctem.scheduling.case_sweep.sweep`), reads each open patch case the
 way its page reads it and decides, rules only:
 
 - a member whose source still reports its finding open (the exposure findings store, #6302) is
@@ -825,7 +825,7 @@ async def close_unaffected_patch_cases(
     close), so the cases a pass leaves open never hide the ones past the first batch. *run* (#6914) says
     after which case to start and is told where the pass stopped.
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.core.deadline import past_deadline
     from app.services.ctem_sweep_round import PassRun, cases_left
 
     now = now or datetime.now(UTC)
@@ -835,7 +835,7 @@ async def close_unaffected_patch_cases(
     while True:
         cases = await _case_batch(db, run.after)
         for case in cases:
-            if loop._past_deadline(deadline):
+            if past_deadline(deadline):
                 run.cut = True
                 logger.info(
                     "CTEM unaffected close: the sweep reached its deadline; %d case(s) left wait for the next sweep",

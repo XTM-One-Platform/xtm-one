@@ -523,7 +523,7 @@ async def release_pass_slot() -> None:
         logger.debug("CTEM inventory evaluation slot not released: Redis unavailable")
 
 
-async def _due() -> bool:
+async def pass_due() -> bool:
     try:
         return bool(await (await _redis()).set(_SLOT_KEY, "1", nx=True, ex=_SLOT_SECONDS))
     except Exception:  # no Redis: the evaluation runs; signals dedupe on their key
@@ -576,34 +576,7 @@ async def last_outcome() -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> dict[str, Any] | None:
-    """The daily evaluation on the primary organization; ``None`` when not due or no organization.
-
-    *deadline* (``time.monotonic()``) is the background pass budget: the evaluation stops there and the
-    next tick resumes it (#3578).
-    """
-    from app.services.organization import profile as org_context
-    from app.services.organizations import get_primary
-
-    primary = await get_primary(db)
-    if primary is None or not await _due():
-        return None
-    from app.services import ctem_pass_runs
-
-    try:
-        _row, profile = await org_context.current_profile(db, primary.id)
-    except Exception:
-        await release_pass_slot()
-        raise
-    # #3059: a start marker, then the end outcome with its timing and these settings.
-    return await ctem_pass_runs.track(
-        "inventory_staleness",
-        ctem_pass_runs.inventory_staleness_settings(profile),
-        _run_due_pass(db, primary.id, profile, deadline=deadline),
-    )
-
-
-async def _run_due_pass(
+async def run_due_pass(
     db: AsyncSession, organization_id: uuid.UUID, profile: Any, *, deadline: float | None = None
 ) -> dict[str, Any]:
     """The evaluation once its slot is taken: evaluate (committed batch by batch), keep the outcome.

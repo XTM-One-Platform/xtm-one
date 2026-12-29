@@ -23,6 +23,8 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_loop as loop
+from app.services.ctem.core import deadline
+from app.services.ctem.scheduling import case_sweep
 
 #: Ends a test that would wait forever; never a measure of speed.
 HANG_SECONDS = 60
@@ -92,7 +94,8 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
 def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     """The clock the sweep reads its deadline on."""
     fake = _Clock()
-    monkeypatch.setattr(loop, "time", fake)
+    for module in (loop, case_sweep, deadline):
+        monkeypatch.setattr(module, "time", fake)
     return fake
 
 
@@ -156,8 +159,8 @@ def _steps(
         return 0
 
     monkeypatch.setattr(ctem_case_demo, "expire_demo_cards", no_demo_cards)
-    monkeypatch.setattr(loop, "_sweep_data_context", step("data context"))
-    monkeypatch.setattr(loop, "_sweep_deadline_risks", step("deadline risks"))
+    monkeypatch.setattr(case_sweep, "_sweep_data_context", step("data context"))
+    monkeypatch.setattr(case_sweep, "_sweep_deadline_risks", step("deadline risks"))
     monkeypatch.setattr(ctem_case_title_count, "recount_open_titles", step("titles"))
     monkeypatch.setattr("app.services.ctem_exposure_title.retitle_open_drift_cases", no_demo_cards)
     monkeypatch.setattr(loop, "publish_pending", published)
@@ -169,31 +172,31 @@ async def test_a_sweep_stops_at_its_deadline_commits_each_step_and_resumes_there
     ran: list[str] = []
     _steps(monkeypatch, ran, clock, slow={"retired": 20})
     db = _Db()
-    counts = await loop.sweep(db, events=loop.PendingEvents(), deadline=clock.now + 10)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(db, events=loop.PendingEvents(), deadline=clock.now + 10)  # type: ignore[arg-type]
     # The slow step ran past the deadline; the sweep stopped before the next one.
     assert ran == ["opening", "owners", "retired"]
     assert db.commits == 3
-    stopped = loop.SWEEP_STEPS.index("declared")
+    stopped = case_sweep.SWEEP_STEPS.index("declared")
     assert counts["stopped_at_step"] == stopped and counts["steps_done"] == 3
-    assert redis.kv[loop.SWEEP_STEP_KEY.format(vertical="cyber")] == f"{stopped}:next"
+    assert redis.kv[case_sweep.SWEEP_STEP_KEY.format(vertical="cyber")] == f"{stopped}:next"
 
     ran.clear()
     _steps(monkeypatch, ran)
-    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=clock.now + 60)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(_Db(), events=loop.PendingEvents(), deadline=clock.now + 60)  # type: ignore[arg-type]
     assert "stopped_at_step" not in counts
     # Resumed from the step it stopped at, round to the steps before it.
     assert ran[0] == "declared" and ran[-3:] == ["opening", "owners", "retired"]
-    assert loop.SWEEP_STEP_KEY.format(vertical="cyber") not in redis.kv
+    assert case_sweep.SWEEP_STEP_KEY.format(vertical="cyber") not in redis.kv
 
 
 async def test_a_step_left_running_by_a_cancelled_sweep_runs_last(
     monkeypatch: pytest.MonkeyPatch, redis: _Redis, clock: _Clock
 ) -> None:
-    stuck = loop.SWEEP_STEPS.index("announce")
-    redis.kv[loop.SWEEP_STEP_KEY.format(vertical="cyber")] = f"{stuck}:running"
+    stuck = case_sweep.SWEEP_STEPS.index("announce")
+    redis.kv[case_sweep.SWEEP_STEP_KEY.format(vertical="cyber")] = f"{stuck}:running"
     ran: list[str] = []
     _steps(monkeypatch, ran)
-    await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=clock.now + 60)  # type: ignore[arg-type]
+    await case_sweep.sweep(_Db(), events=loop.PendingEvents(), deadline=clock.now + 60)  # type: ignore[arg-type]
     assert ran[0] == "evidence waits" and ran[-1] == "announce"
 
 
@@ -202,21 +205,21 @@ async def test_an_owners_step_out_of_time_is_gone_on_with_at_the_next_cycle(
     monkeypatch: pytest.MonkeyPatch, redis: _Redis, clock: _Clock, last: bool
 ) -> None:
     """#6596: a sweep whose last step, the owners, stopped at the deadline is not complete."""
-    key, owners = loop.SWEEP_STEP_KEY.format(vertical="cyber"), loop.SWEEP_STEPS.index("owners")
+    key, owners = case_sweep.SWEEP_STEP_KEY.format(vertical="cyber"), case_sweep.SWEEP_STEPS.index("owners")
     # Cancelled inside the owners step, the last sweep left it to run last.
     redis.kv[key] = f"{owners}:running" if last else f"{owners}:next"
     ran: list[str] = []
     _steps(monkeypatch, ran, clock, slow={"owners": 20})
-    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=clock.now + 10)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(_Db(), events=loop.PendingEvents(), deadline=clock.now + 10)  # type: ignore[arg-type]
     assert ran[-1] == "owners"
     # Run first, the sweep stops before the step after it, as for any step.
     resumed = "owners" if last else "retired"
-    assert counts["stopped_at_step"] == loop.SWEEP_STEPS.index(resumed)
-    assert redis.kv[key] == f"{loop.SWEEP_STEPS.index(resumed)}:next"
+    assert counts["stopped_at_step"] == case_sweep.SWEEP_STEPS.index(resumed)
+    assert redis.kv[key] == f"{case_sweep.SWEEP_STEPS.index(resumed)}:next"
 
     ran.clear()
     _steps(monkeypatch, ran)
-    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=clock.now + 60)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(_Db(), events=loop.PendingEvents(), deadline=clock.now + 60)  # type: ignore[arg-type]
     assert ran[0] == resumed and "owners" in ran
     assert "stopped_at_step" not in counts and key not in redis.kv
 
@@ -227,7 +230,7 @@ async def test_a_sweep_without_deadline_runs_every_step_and_leaves_the_commit_to
     ran: list[str] = []
     _steps(monkeypatch, ran)
     db = _Db()
-    counts = await loop.sweep(db, events=loop.PendingEvents())  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(db, events=loop.PendingEvents())  # type: ignore[arg-type]
     assert ran[0] == "opening" and ran[-1] == "titles"
     assert db.commits == 0 and "stopped_at_step" not in counts
 
@@ -265,9 +268,9 @@ async def test_a_sweep_stopped_at_its_deadline_gives_its_slot_back(monkeypatch: 
             return False
 
     monkeypatch.setattr(passes, "_paused", not_paused)
-    monkeypatch.setattr(loop, "sweep_due", due)
-    monkeypatch.setattr(loop, "release_sweep_slot", release)
-    monkeypatch.setattr(loop, "sweep", stopped_sweep)
+    monkeypatch.setattr(case_sweep, "sweep_due", due)
+    monkeypatch.setattr(case_sweep, "release_sweep_slot", release)
+    monkeypatch.setattr(case_sweep, "sweep", stopped_sweep)
     monkeypatch.setattr(ctem_case_routing, "catch_up", no_catch_up)
     monkeypatch.setattr(ctem_scope_gate_store, "recheck_parked", must_not_run)
     monkeypatch.setattr(database, "async_session", lambda: _Session())

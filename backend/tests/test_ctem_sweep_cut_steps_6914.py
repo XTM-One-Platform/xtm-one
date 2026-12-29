@@ -21,13 +21,14 @@ import pytest
 from app.services import ctem_accepted_risk_fixed, ctem_case_asset_retire, ctem_case_unaffected_close
 from app.services import ctem_case_loop as loop
 from app.services import ctem_sweep_round as rounds
+from app.services.ctem.scheduling import case_sweep
 from tests.test_ctem_pass_deadlines_4063 import _Clock, _Db, _Redis, _steps
 from tests.test_ctem_pass_deadlines_4063 import clock as clock
 from tests.test_ctem_pass_deadlines_4063 import redis as redis
 
-CURSOR = loop.SWEEP_STEP_KEY.format(vertical="cyber")
+CURSOR = case_sweep.SWEEP_STEP_KEY.format(vertical="cyber")
 PLACE = rounds.PLACE_KEY.format(vertical="cyber", step="retired")
-RETIRED = loop.SWEEP_STEPS.index("retired")
+RETIRED = case_sweep.SWEEP_STEPS.index("retired")
 SEVEN = uuid.UUID(int=7)
 
 
@@ -52,7 +53,7 @@ async def _sweep(db: Any = None, deadline: float | None = 60) -> dict[str, int]:
     # On the clock the sweep reads: a test that takes the ``clock`` fixture moves it.
     at = None if deadline is None else loop.time.monotonic() + deadline
     session: Any = db or _Db()
-    return await loop.sweep(session, events=loop.PendingEvents(), deadline=at)
+    return await case_sweep.sweep(session, events=loop.PendingEvents(), deadline=at)
 
 
 async def test_a_retired_step_run_last_and_cut_is_gone_on_with_at_the_next_cycle(
@@ -65,7 +66,7 @@ async def test_a_retired_step_run_last_and_cut_is_gone_on_with_at_the_next_cycle
     _passes(monkeypatch, seen, cut="unaffected")
     counts = await _sweep()
     # Thirteen steps ran, yet the sweep is not complete: the pass history keeps it partial.
-    assert counts["stopped_at_step"] == RETIRED and counts["steps_done"] == len(loop.SWEEP_STEPS)
+    assert counts["stopped_at_step"] == RETIRED and counts["steps_done"] == len(case_sweep.SWEEP_STEPS)
     assert redis.kv[CURSOR] == f"{RETIRED}:next" and redis.kv[PLACE] == f"1:{SEVEN}"
     # The accepted cases wait for the pass before them.
     assert seen == [("assets", None), ("unaffected", None)]
@@ -74,7 +75,7 @@ async def test_a_retired_step_run_last_and_cut_is_gone_on_with_at_the_next_cycle
     _passes(monkeypatch, seen)
     counts = await _sweep()
     assert seen == [("unaffected", SEVEN), ("accepted", None)]
-    assert "stopped_at_step" not in counts and counts["steps_done"] == len(loop.SWEEP_STEPS)
+    assert "stopped_at_step" not in counts and counts["steps_done"] == len(case_sweep.SWEEP_STEPS)
     assert CURSOR not in redis.kv and PLACE not in redis.kv
 
     seen.clear()
@@ -89,7 +90,7 @@ async def test_a_step_cut_then_followed_by_the_others_goes_on_in_the_sweep_that_
     seen: list[tuple[str, uuid.UUID | None]] = []
     _steps(monkeypatch, [])
     _passes(monkeypatch, seen, cut="accepted")
-    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() - 1, min_steps=1)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() - 1, min_steps=1)  # type: ignore[arg-type]
     assert counts["stopped_at_step"] == RETIRED + 1 and redis.kv[PLACE] == f"2:{SEVEN}"
     seen.clear()
     _passes(monkeypatch, seen)
@@ -118,15 +119,15 @@ async def test_a_pass_that_ends_its_list_past_the_deadline_is_not_cut(
     [
         ("declared", "app.services.ctem_case_drift_declared.close_declared_drift_cases"),
         ("merge", "app.services.ctem_case_loop.merge_open_duplicates"),
-        ("data context", "app.services.ctem_case_loop._sweep_data_context"),
+        ("data context", "app.services.ctem.scheduling.case_sweep._sweep_data_context"),
         ("titles", "app.services.ctem_case_title_count.recount_open_titles"),
     ],
 )
 async def test_every_bounded_step_cut_keeps_the_sweep_open(
     monkeypatch: pytest.MonkeyPatch, redis: _Redis, step: str, target: str
 ) -> None:
-    index = loop.SWEEP_STEPS.index(step)
-    redis.kv[CURSOR] = f"{(index + 1) % len(loop.SWEEP_STEPS)}:next"
+    index = case_sweep.SWEEP_STEPS.index(step)
+    redis.kv[CURSOR] = f"{(index + 1) % len(case_sweep.SWEEP_STEPS)}:next"
     _steps(monkeypatch, [])
     _passes(monkeypatch, [])
 
@@ -207,7 +208,7 @@ async def test_a_round_that_ended_waits_for_the_sweep_to_complete(
     seen: list[tuple[str, uuid.UUID | None]] = []
     _steps(monkeypatch, [])
     _passes(monkeypatch, seen)
-    counts = await loop.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() - 1, min_steps=1)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(_Db(), events=loop.PendingEvents(), deadline=time.monotonic() - 1, min_steps=1)  # type: ignore[arg-type]
     assert counts["stopped_at_step"] == RETIRED + 1 and seen == [("accepted", SEVEN)]
     # The other steps have the whole of the next sweep, which completes and starts a new round.
     assert "stopped_at_step" not in await _sweep()

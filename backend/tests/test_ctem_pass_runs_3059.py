@@ -15,7 +15,6 @@ import pytest
 from app.core import database
 from app.services import (
     ctem_attack_surface,
-    ctem_evidence_health,
     ctem_inventory_staleness,
     ctem_pass_runs,
     ctem_signal_purge,
@@ -24,6 +23,7 @@ from app.services import (
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, RUN_PASS_TOOL, build_ctem_admin_tools
 from app.services.ctem.core import pass_records
+from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
 from app.services.organization import profile as org_context
 
 ORG = uuid.uuid4()
@@ -126,7 +126,7 @@ async def test_a_pass_run_through_run_ctem_pass_keeps_its_timing_and_settings(
         return None
 
     monkeypatch.setattr(org_context, "current_profile", _current_profile)
-    monkeypatch.setattr(ctem_inventory_staleness, "_due", _due)
+    monkeypatch.setattr(ctem_inventory_staleness, "pass_due", _due)
     monkeypatch.setattr(ctem_inventory_staleness, "evaluate", _evaluate)
     monkeypatch.setattr(ctem_inventory_staleness, "_keep", _keep)
 
@@ -166,7 +166,7 @@ async def test_dry_run_answers_the_profile_settings_and_runs_nothing(
 
     monkeypatch.setattr(org_context, "current_profile", _current_profile)
     monkeypatch.setattr(ctem_inventory_staleness, "release_pass_slot", _never)
-    monkeypatch.setattr(ctem_inventory_staleness, "scheduled_pass", _never)
+    monkeypatch.setattr(inventory_staleness_pass, "scheduled_pass", _never)
     answer = json.loads(await _handler(admin, RUN_PASS_TOOL)(name="inside_state", dry_run=True))
     assert answer == {
         "pass": "inventory_staleness",
@@ -247,9 +247,9 @@ async def test_the_three_scheduled_passes_and_the_background_passes_are_tracked(
     from app.services import ctem_background_passes as passes
 
     for module, name in (
-        (ctem_attack_surface, "attack_surface"),
-        (ctem_evidence_health, "evidence_health"),
-        (ctem_inventory_staleness, "inventory_staleness"),
+        (attack_surface_pass, "attack_surface"),
+        (evidence_health_pass, "evidence_health"),
+        (inventory_staleness_pass, "inventory_staleness"),
     ):
         assert f'ctem_pass_runs.track(\n        "{name}"' in inspect.getsource(module.scheduled_pass), name
     assert '"lookup_retry"' in inspect.getsource(passes._lookup_retry)

@@ -28,6 +28,7 @@ import pytest
 
 from app.services import ctem_case_loop as loop
 from app.services import ctem_control_source_members as source
+from app.services.ctem.scheduling import case_sweep
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
 
 NOW = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
@@ -250,10 +251,10 @@ async def test_a_sweep_stopped_at_its_deadline_still_folds_the_control_cases(
     db = _Db()
     # A sweep whose budget is already spent: no step runs, the control fold still does, on its own floor.
     started = time.monotonic()
-    counts = await loop.sweep(db, events=loop.PendingEvents(), deadline=started - 1)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(db, events=loop.PendingEvents(), deadline=started - 1)  # type: ignore[arg-type]
     assert ran == ["control fold"]
     assert counts["merged"] == 2 and counts["stopped_at_step"] == 0
-    assert seen[0] is not None and seen[0] >= started + loop.CONTROL_FOLD_SECONDS - 0.5
+    assert seen[0] is not None and seen[0] >= started + case_sweep.CONTROL_FOLD_SECONDS - 0.5
     assert db.commits == 1
 
 
@@ -268,5 +269,5 @@ async def test_a_sweep_with_nothing_to_fold_commits_nothing_extra(
 
     monkeypatch.setattr(loop, "merge_device_control_cases", fold)
     db = _Db()
-    counts = await loop.sweep(db, events=loop.PendingEvents(), deadline=time.monotonic() + 60)  # type: ignore[arg-type]
-    assert db.commits == len(loop.SWEEP_STEPS) and counts["steps_done"] == len(loop.SWEEP_STEPS)
+    counts = await case_sweep.sweep(db, events=loop.PendingEvents(), deadline=time.monotonic() + 60)  # type: ignore[arg-type]
+    assert db.commits == len(case_sweep.SWEEP_STEPS) and counts["steps_done"] == len(case_sweep.SWEEP_STEPS)

@@ -505,6 +505,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         from app.core.database import async_session
         from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness, ctem_pass_runs
         from app.services.ctem.core import pass_records
+        from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
         from app.services.ctem_signal_resync import pass_outcome
 
         wanted = PASS_ALIASES.get(str(name or "").strip(), str(name or "").strip())
@@ -512,10 +513,13 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return await _reraise(bool(dry_run), offset)
         if wanted not in PASSES:
             return f"Refused: name is one of {', '.join((*PASSES, RERAISE, *PASS_ALIASES))}. Nothing ran."
-        module = {
-            "attack_surface": ctem_attack_surface,
-            "evidence_health": ctem_evidence_health,
-            "inventory_staleness": ctem_inventory_staleness,
+        release, scheduled_pass = {
+            "attack_surface": (ctem_attack_surface.release_pass_slot, attack_surface_pass.scheduled_pass),
+            "evidence_health": (ctem_evidence_health.release_pass_slot, evidence_health_pass.scheduled_pass),
+            "inventory_staleness": (
+                ctem_inventory_staleness.release_pass_slot,
+                inventory_staleness_pass.scheduled_pass,
+            ),
         }[wanted]
         try:
             async with async_session() as db:
@@ -535,11 +539,11 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             if await purge_running():
                 return PURGE_RUNNING
             # As the purge resync does: the cadence slot is given back so the pass runs now.
-            await module.release_pass_slot()
+            await release()
             async with async_session() as db:
                 try:
                     with ctem_pass_runs.triggered_by("run_ctem_pass"):
-                        outcome = pass_outcome(await module.scheduled_pass(db))
+                        outcome = pass_outcome(await scheduled_pass(db))
                 except Exception as exc:
                     await db.rollback()
                     logger.warning("CTEM pass %s failed", wanted, exc_info=True)

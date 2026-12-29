@@ -6,7 +6,7 @@ A case opened from asset signals (control decay, blind spot, an exposure of a
 host) stayed open, and its validation gate kept asking a person to test the
 asset, after the asset left the inventory (an archived code repository, a
 retired host, a deleted record). This pass, run by the scheduled case sweep
-(:func:`app.services.ctem_case_loop.sweep`), closes them on a deterministic read
+(:func:`app.services.ctem.scheduling.case_sweep.sweep`), closes them on a deterministic read
 of the inventory, rules only:
 
 - a signal member is retired only on a LIFECYCLE fact (#3802): every record of
@@ -978,6 +978,7 @@ async def _close_batch(
     read, one case is settled whatever the deadline, so a slow read never holds *run* where it is (#6914).
     """
     from app.services import ctem_case_loop as loop
+    from app.services.ctem.core.deadline import past_deadline
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
@@ -987,7 +988,7 @@ async def _close_batch(
     retired_signal: dict[str, tuple[Retirement, str]] = {}
     read: set[uuid.UUID] = set()
     for organization_id, rows in by_org.items():
-        if loop._past_deadline(deadline):
+        if past_deadline(deadline):
             break
         read.add(organization_id)
         keys = {str(s.id): signal_key(s.subject_kind, s.subject_ref, s.evidence) for s in rows}
@@ -999,7 +1000,7 @@ async def _close_batch(
     found_in = {s.case_id for s in signals if str(s.id) in retired_signal}
     resolved = settled = 0
     for case_id, organization_id in dict.fromkeys((s.case_id, s.organization_id) for s in signals):
-        if organization_id not in read or (settled and case_id in found_in and loop._past_deadline(deadline)):
+        if organization_id not in read or (settled and case_id in found_in and past_deadline(deadline)):
             run.cut = True
             break
         run.after = case_id

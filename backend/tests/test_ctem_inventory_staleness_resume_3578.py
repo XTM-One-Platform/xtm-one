@@ -24,6 +24,7 @@ import pytest
 from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, organizations
 from app.services import ctem_inventory_staleness as staleness
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.scheduling import inventory_staleness_pass
 from app.services.organization import profile as organization_context
 
 ORG = uuid.uuid4()
@@ -143,10 +144,10 @@ async def test_a_pass_cancelled_past_its_budget_gives_its_slot_back(
 
     monkeypatch.setattr(staleness, "evaluate", _cut)
     with pytest.raises(asyncio.CancelledError):
-        await staleness.scheduled_pass(_Db(), deadline=world.clock.now + 10)  # type: ignore[arg-type]
+        await inventory_staleness_pass.scheduled_pass(_Db(), deadline=world.clock.now + 10)  # type: ignore[arg-type]
     assert staleness._SLOT_KEY not in world.redis.store
     # The next cycle runs it again.
-    assert await staleness._due() is True
+    assert await staleness.pass_due() is True
 
 
 async def test_a_run_past_its_deadline_resumes_from_its_cursor_and_records_each_finding_once(
@@ -154,7 +155,7 @@ async def test_a_run_past_its_deadline_resumes_from_its_cursor_and_records_each_
 ) -> None:
     db = _Db()
     # One cycle covers about half of the inventory (each record costs one tick).
-    first = await staleness.scheduled_pass(db, deadline=world.clock.now + 120)  # type: ignore[arg-type]
+    first = await inventory_staleness_pass.scheduled_pass(db, deadline=world.clock.now + 120)  # type: ignore[arg-type]
     assert first is not None and first["complete"] is False and first["deferred"] is True
     assert 0 < first["evaluated"] < len(world.records)
     assert db.commits >= 2  # committed batch by batch, not once at the end
@@ -163,7 +164,7 @@ async def test_a_run_past_its_deadline_resumes_from_its_cursor_and_records_each_
     assert cursor["counts"]["evaluated"] == first["evaluated"]
     assert staleness._LAST_KEY not in world.redis.store
 
-    second = await staleness.scheduled_pass(db, deadline=world.clock.now + 1000)  # type: ignore[arg-type]
+    second = await inventory_staleness_pass.scheduled_pass(db, deadline=world.clock.now + 1000)  # type: ignore[arg-type]
     assert second is not None and second["complete"] is True and second["resumed"] == 1
     assert second["evaluated"] == len(world.records) == second["unseen"]
     assert second["at"] == first["at"]
@@ -176,10 +177,10 @@ async def test_a_run_past_its_deadline_resumes_from_its_cursor_and_records_each_
 
 async def test_a_completed_run_keeps_its_daily_slot(world: SimpleNamespace) -> None:
     db = _Db()
-    done = await staleness.scheduled_pass(db, deadline=world.clock.now + 10_000)  # type: ignore[arg-type]
+    done = await inventory_staleness_pass.scheduled_pass(db, deadline=world.clock.now + 10_000)  # type: ignore[arg-type]
     assert done is not None and done["complete"] is True and done["evaluated"] == len(world.records)
     assert world.redis.store[staleness._SLOT_KEY] == "1"
-    assert await staleness.scheduled_pass(db, deadline=world.clock.now + 10_000) is None  # type: ignore[arg-type]
+    assert await inventory_staleness_pass.scheduled_pass(db, deadline=world.clock.now + 10_000) is None  # type: ignore[arg-type]
 
 
 async def test_the_purge_resync_evaluates_whole_from_the_first_record(world: SimpleNamespace) -> None:
@@ -194,7 +195,7 @@ async def test_the_purge_resync_evaluates_whole_from_the_first_record(world: Sim
         }
     )
     await staleness.release_pass_slot()
-    out = await staleness.scheduled_pass(_Db())  # type: ignore[arg-type]
+    out = await inventory_staleness_pass.scheduled_pass(_Db())  # type: ignore[arg-type]
     assert out is not None and out["complete"] is True and out["evaluated"] == len(world.records)
     assert len(world.recorded) == len(world.records)
     assert staleness._CURSOR_KEY not in world.redis.store
@@ -204,7 +205,7 @@ async def test_a_cursor_kept_under_another_threshold_restarts_from_the_first_rec
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = _Db()
-    first = await staleness.scheduled_pass(db, deadline=world.clock.now + 120)  # type: ignore[arg-type]
+    first = await inventory_staleness_pass.scheduled_pass(db, deadline=world.clock.now + 120)  # type: ignore[arg-type]
     assert first is not None and first["complete"] is False
     cursor = json.loads(world.redis.store[staleness._CURSOR_KEY])
     assert cursor["inputs"] == {"stale_after_days": 14, "sync_ids": [], "failed_syncs": []}
@@ -213,7 +214,7 @@ async def test_a_cursor_kept_under_another_threshold_restarts_from_the_first_rec
         return None, SimpleNamespace(attack_surface=SimpleNamespace(stale_after_days=7))
 
     monkeypatch.setattr(organization_context, "current_profile", _profile)
-    second = await staleness.scheduled_pass(db, deadline=world.clock.now + 1000)  # type: ignore[arg-type]
+    second = await inventory_staleness_pass.scheduled_pass(db, deadline=world.clock.now + 1000)  # type: ignore[arg-type]
     # The threshold changed since the cut: the run does not mix inputs, it evaluates whole again.
     assert second is not None and second["complete"] is True and second["resumed"] == 0
     assert second["stale_after_days"] == 7
@@ -231,7 +232,7 @@ async def test_a_cursor_kept_before_a_sync_was_deleted_restarts_from_the_first_r
 
     monkeypatch.setattr(staleness, "_read_syncs", _one_sync)
     db = _Db()
-    first = await staleness.scheduled_pass(db, deadline=world.clock.now + 120)  # type: ignore[arg-type]
+    first = await inventory_staleness_pass.scheduled_pass(db, deadline=world.clock.now + 120)  # type: ignore[arg-type]
     assert first is not None and first["complete"] is False
     cursor = json.loads(world.redis.store[staleness._CURSOR_KEY])
     assert cursor["inputs"]["sync_ids"] == [str(healthy.id)] and cursor["inputs"]["failed_syncs"] == []
@@ -241,7 +242,7 @@ async def test_a_cursor_kept_before_a_sync_was_deleted_restarts_from_the_first_r
 
     # The healthy sync was deleted with its rows left: the failed syncs are unchanged, the syncs are not.
     monkeypatch.setattr(staleness, "_read_syncs", _no_sync)
-    second = await staleness.scheduled_pass(db, deadline=world.clock.now + 1000)  # type: ignore[arg-type]
+    second = await inventory_staleness_pass.scheduled_pass(db, deadline=world.clock.now + 1000)  # type: ignore[arg-type]
     assert second is not None and second["complete"] is True and second["resumed"] == 0
     assert second["evaluated"] == len(world.records)
     assert staleness._CURSOR_KEY not in world.redis.store

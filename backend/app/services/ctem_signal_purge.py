@@ -644,7 +644,9 @@ async def clear_raised_state(db: AsyncSession) -> dict[str, int]:
     A raised port of path 5 or 7 also leaves its ``rearm_mark`` (#2634): when the resync's own
     pass does not complete, ``ctem_attack_surface.reraise_held`` raises it again from the mark.
     """
-    from app.services.ctem_attack_surface import REARM_NEW_HOST, REARMED_PATHS, SOURCE, host_key, rearm_mark
+    from app.services.ctem.cases.observed_hosts import host_key
+    from app.services.ctem.scoping.surface_source import SOURCE
+    from app.services.ctem_attack_surface import REARM_NEW_HOST, REARMED_PATHS, rearm_mark
 
     rows = list(
         (

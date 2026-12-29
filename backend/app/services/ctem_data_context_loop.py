@@ -20,7 +20,7 @@ No data-security platform connected: :func:`suggest` answers ``no_provider`` and
 records nothing; the case and its manual inputs stay as they are.
 
 The platform reads step 1 itself (#5473): :func:`sweep`, a step of the case sweep
-(``ctem_case_loop.sweep``), suggests for the open cryptography migration cases a person
+(``case_sweep.sweep``), suggests for the open cryptography migration cases a person
 owns, as that person (the data-security sources visible to them), and reads them again
 once :data:`REFRESH_SECONDS` have passed; a confirmed case is never read again. Step 2
 stays the owner's alone.

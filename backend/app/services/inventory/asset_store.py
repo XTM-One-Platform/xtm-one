@@ -580,7 +580,7 @@ def cbom_asset_ref(name: object, identifiers: Sequence[Mapping[str, Any]]) -> st
     Its records' first FQDN, else host name, address or cloud id, else its name: the
     asset page matches every one of them, a case matches the host it names.
     """
-    from app.services.ctem_attack_surface import host_key
+    from app.services.ctem.cases.observed_hosts import host_key
 
     for kind in _CBOM_REF_KINDS:
         for ids in identifiers:

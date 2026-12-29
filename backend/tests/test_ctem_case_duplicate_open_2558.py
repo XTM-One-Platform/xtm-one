@@ -19,6 +19,7 @@ import pytest
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.scheduling import case_sweep
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -326,7 +327,7 @@ async def _sweep_with_lock(monkeypatch: pytest.MonkeyPatch, taken: bool) -> tupl
             ran.append("sla")
             return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
 
-    counts = await loop.sweep(_db(_Session()), events=loop.PendingEvents(), now=NOW)
+    counts = await case_sweep.sweep(_db(_Session()), events=loop.PendingEvents(), now=NOW)
     return ran, counts
 
 

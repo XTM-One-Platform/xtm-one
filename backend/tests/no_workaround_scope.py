@@ -322,6 +322,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/exposure_*.py",
         # Code moved out of the flat modules above (#7232), named one by one: any other module of the package is checked.
         "services/ctem/assets/stated_versions.py",
+        "services/ctem/scheduling/case_sweep.py",
         "services/ctem/signals/evidence_pass.py",
         "services/ctem/signals/version_card.py",
     ),

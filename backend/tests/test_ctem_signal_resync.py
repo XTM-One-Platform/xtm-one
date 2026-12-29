@@ -320,10 +320,11 @@ def test_a_pass_says_why_it_raised_nothing() -> None:
 @pytest.mark.asyncio
 async def test_each_pass_runs_once_with_its_slot_given_back(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
 
     calls: list[str] = []
 
-    def _patch(module: Any, name: str, answer: Any) -> None:
+    def _patch(module: Any, scheduled: Any, name: str, answer: Any) -> None:
         async def _release() -> None:
             calls.append(f"release {name}")
 
@@ -334,11 +335,11 @@ async def test_each_pass_runs_once_with_its_slot_given_back(monkeypatch: pytest.
             return answer
 
         monkeypatch.setattr(module, "release_pass_slot", _release)
-        monkeypatch.setattr(module, "scheduled_pass", _pass)
+        monkeypatch.setattr(scheduled, "scheduled_pass", _pass)
 
-    _patch(ctem_attack_surface, "surface", {"recorded": 3})
-    _patch(ctem_evidence_health, "evidence", RuntimeError("OpenCRQ down"))
-    _patch(ctem_inventory_staleness, "inventory", {"recorded": 1, "unseen": 1})
+    _patch(ctem_attack_surface, attack_surface_pass, "surface", {"recorded": 3})
+    _patch(ctem_evidence_health, evidence_health_pass, "evidence", RuntimeError("OpenCRQ down"))
+    _patch(ctem_inventory_staleness, inventory_staleness_pass, "inventory", {"recorded": 1, "unseen": 1})
     out = await resync.resync_passes(lambda: _Session())
     assert calls == [
         "release surface",

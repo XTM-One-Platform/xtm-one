@@ -22,6 +22,7 @@ from app.models.platform_settings import PlatformSettings
 from app.models.user import User
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_opening as case_opening
+from app.services.ctem.scheduling import case_sweep
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -130,7 +131,7 @@ async def test_off_the_sweep_opens_no_case_and_keeps_its_other_passes():
             world = await _world(session, signals=3)
         await _pause(sessions, world["admin"])
         async with sessions() as session:
-            counts = await loop.sweep(session, events=loop.PendingEvents(), now=NOW)
+            counts = await case_sweep.sweep(session, events=loop.PendingEvents(), now=NOW)
             await session.commit()
             assert counts["opened"] == counts["joined"] == 0
             assert "sla_breached" in counts and "stalled" in counts

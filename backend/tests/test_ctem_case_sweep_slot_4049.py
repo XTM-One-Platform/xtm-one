@@ -21,6 +21,7 @@ import pytest
 from app.services import ctem_background_passes as passes
 from app.services import ctem_case_loop
 from app.services import fleet_health_signals as signals
+from app.services.ctem.scheduling import case_sweep
 
 
 class FakeRedis:
@@ -143,7 +144,7 @@ def sweep_world(monkeypatch: pytest.MonkeyPatch, redis: FakeRedis) -> dict[str, 
     monkeypatch.setattr(coordination_retention, "effective_coordination_retention", retention)
     monkeypatch.setattr(ctem_case_routing, "catch_up", catch_up)
     monkeypatch.setattr(ctem_scope_gate_store, "recheck_parked", recheck_parked)
-    monkeypatch.setattr(ctem_case_loop, "sweep", sweep)
+    monkeypatch.setattr(case_sweep, "sweep", sweep)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", publish_pending)
     monkeypatch.setattr(ctem_cases_store, "cancel_orphaned_close_work", zero)
     monkeypatch.setattr(ctem_cases_store, "answer_orphaned_evidence_requests", zero)
@@ -164,7 +165,7 @@ async def test_a_cancelled_sweep_has_caught_up_and_gives_its_slot_back(
     # The catch-up ran before the sweep that spent the budget.
     assert sweep_world["calls"] == ["catch_up", "sweep"]
     # The slot is free: the next cycle (within LOOP_SECONDS) runs the sweep again.
-    assert ctem_case_loop.SWEEP_SLOT_KEY not in redis.data
+    assert case_sweep.SWEEP_SLOT_KEY not in redis.data
     sweep_world["sweep_sleep"] = 0.0
     sweep_world["calls"].clear()
     await passes.run_pass("case sweep", passes._case_sweep)
@@ -177,7 +178,7 @@ async def test_a_cancelled_sweep_has_caught_up_and_gives_its_slot_back(
 async def test_a_completed_sweep_holds_the_slot_for_one_cadence(redis: FakeRedis, sweep_world: dict[str, Any]) -> None:
     await passes.run_pass("case sweep", passes._case_sweep)
     assert sweep_world["calls"] == ["catch_up", "sweep"]
-    assert ctem_case_loop.SWEEP_SLOT_KEY in redis.data
+    assert case_sweep.SWEEP_SLOT_KEY in redis.data
     sweep_world["calls"].clear()
     await passes.run_pass("case sweep", passes._case_sweep)
     assert sweep_world["calls"] == []
@@ -189,9 +190,9 @@ async def test_a_failing_sweep_gives_its_slot_back(
     async def broken(_db: Any, **_kw: Any) -> dict[str, int]:
         raise RuntimeError("database gone")
 
-    monkeypatch.setattr(ctem_case_loop, "sweep", broken)
+    monkeypatch.setattr(case_sweep, "sweep", broken)
     await passes.run_pass("case sweep", passes._case_sweep)
-    assert ctem_case_loop.SWEEP_SLOT_KEY not in redis.data
+    assert case_sweep.SWEEP_SLOT_KEY not in redis.data
 
 
 async def test_another_cancelled_pass_says_it_waits_for_its_next_due_run(

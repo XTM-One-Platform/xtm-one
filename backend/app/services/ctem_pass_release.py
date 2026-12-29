@@ -50,10 +50,19 @@ POLL_SECONDS = 30.0
 MAX_WAIT_SECONDS = 30 * 60.0
 #: The modules whose source makes each pass's logic: a build that changes one of them releases the pass (#5102).
 PASS_MODULES: dict[str, tuple[str, ...]] = {
-    "attack_surface": ("app.services.ctem_attack_surface",),
-    "evidence_health": ("app.services.ctem_evidence_health", "app.services.ctem.signals.evidence_pass"),
+    "attack_surface": (
+        "app.services.ctem_attack_surface",
+        "app.services.ctem.scheduling.attack_surface_pass",
+        "app.services.ctem.cases.observed_hosts",
+    ),
+    "evidence_health": (
+        "app.services.ctem_evidence_health",
+        "app.services.ctem.scheduling.evidence_health_pass",
+        "app.services.ctem.signals.evidence_pass",
+    ),
     "inventory_staleness": (
         "app.services.ctem_inventory_staleness",
+        "app.services.ctem.scheduling.inventory_staleness_pass",
         "app.services.ctem.assets.live_devices",
         "app.services.ctem_case_rescope",
     ),

@@ -26,6 +26,7 @@ from app.services import fleet_health_signals as signals
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, build_ctem_admin_tools
 from app.services.ctem.core import pass_records
+from app.services.ctem.scheduling import case_sweep
 
 ORG = uuid.uuid4()
 
@@ -144,7 +145,7 @@ def sweep(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     monkeypatch.setattr(passes, "_paused", not_paused)
     monkeypatch.setattr(database, "async_session", _Session)
     monkeypatch.setattr(ctem_case_routing, "catch_up", catch_up)
-    monkeypatch.setattr(ctem_case_loop, "sweep", do_sweep)
+    monkeypatch.setattr(case_sweep, "sweep", do_sweep)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", publish_pending)
     monkeypatch.setattr(ctem_cases_store, "cancel_orphaned_close_work", zero)
     monkeypatch.setattr(ctem_cases_store, "answer_orphaned_evidence_requests", zero)
@@ -165,7 +166,7 @@ async def test_a_completed_case_sweep_is_kept_with_its_settings_and_counts(
     assert "recheck_budget_share" not in run["settings"]
     assert run["settings"]["min_steps"] == 1 and run["duration_s"] >= 0
     # A completed sweep keeps its slot for one cadence (#4049).
-    assert ctem_case_loop.SWEEP_SLOT_KEY in redis.store
+    assert case_sweep.SWEEP_SLOT_KEY in redis.store
 
 
 async def test_a_sweep_stopped_at_its_deadline_reads_partial_and_gives_its_slot_back(
@@ -176,7 +177,7 @@ async def test_a_sweep_stopped_at_its_deadline_reads_partial_and_gives_its_slot_
     run = await pass_records.read("case_sweep")
     assert run is not None and run["state"] == pass_records.PARTIAL
     assert run["outcome"]["stopped_at_step"] == 1
-    assert ctem_case_loop.SWEEP_SLOT_KEY not in redis.store
+    assert case_sweep.SWEEP_SLOT_KEY not in redis.store
 
 
 async def test_a_sweep_cancelled_past_its_budget_reads_interrupted_and_the_finding_names_its_id(
@@ -194,7 +195,7 @@ async def test_a_sweep_cancelled_past_its_budget_reads_interrupted_and_the_findi
     assert [r["state"] for r in history] == [pass_records.INTERRUPTED]
     # #6628: with the step it was in and the steps done.
     assert run["outcome"] == {"step": "owners", "steps_done": 1}
-    assert ctem_case_loop.SWEEP_SLOT_KEY not in redis.store
+    assert case_sweep.SWEEP_SLOT_KEY not in redis.store
     [finding] = await signals._cancelled_pass_findings()
     assert finding.evidence == ["case_sweep:1"]
 

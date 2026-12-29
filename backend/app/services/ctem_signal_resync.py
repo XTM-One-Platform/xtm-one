@@ -556,23 +556,24 @@ async def resync_passes(sessions: Any, *, skip: Collection[str] = ()) -> dict[st
     A pass named in *skip* (unticked in the purge dialog, #2745) does not run.
     """
     from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
     from app.services.ctem_pass_runs import triggered_by
 
     out: dict[str, Any] = {}
-    for name, module in (
-        ("attack_surface", ctem_attack_surface),
-        ("evidence_health", ctem_evidence_health),
-        ("inventory_staleness", ctem_inventory_staleness),
+    for name, release, scheduled_pass in (
+        ("attack_surface", ctem_attack_surface.release_pass_slot, attack_surface_pass.scheduled_pass),
+        ("evidence_health", ctem_evidence_health.release_pass_slot, evidence_health_pass.scheduled_pass),
+        ("inventory_staleness", ctem_inventory_staleness.release_pass_slot, inventory_staleness_pass.scheduled_pass),
     ):
         if name in skip:
             out[name] = {"recorded": 0, "skipped": NOT_SELECTED}
             continue
-        await module.release_pass_slot()
+        await release()
         async with sessions() as db:
             try:
                 # #3059: the pass's kept run says it was started by the purge resync.
                 with triggered_by("purge_resync"):
-                    outcome = await module.scheduled_pass(db)
+                    outcome = await scheduled_pass(db)
                 out[name] = pass_outcome(outcome)
             except Exception as exc:
                 await db.rollback()

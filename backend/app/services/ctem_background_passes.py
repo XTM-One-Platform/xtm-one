@@ -504,10 +504,11 @@ async def _case_sweep(deadline: float) -> None:
         ctem_decision_groups,
         ctem_retest_launches,
     )
+    from app.services.ctem.scheduling import case_sweep
     from app.services.ctem_case_routing import catch_up
 
     # #2528: no case sweep while a purge of every signal runs.
-    if await _paused() or not await ctem_case_loop.sweep_due():
+    if await _paused() or not await case_sweep.sweep_due():
         return
 
     # #6628: where the sweep is, kept in its run record when it is cancelled.
@@ -522,7 +523,7 @@ async def _case_sweep(deadline: float) -> None:
             # #4063: each step of the sweep commits as it ends and the sweep stops at the deadline,
             # its next step kept in a cursor the next sweep resumes from.
             # #4084: at least one step per call, whatever the steps before it spent.
-            counts = await ctem_case_loop.sweep(db, events=pending, deadline=deadline, min_steps=1, progress=progress)
+            counts = await case_sweep.sweep(db, events=pending, deadline=deadline, min_steps=1, progress=progress)
             await db.commit()
             progress["step"] = "after the steps"
             await ctem_case_loop.publish_pending(pending)
@@ -561,11 +562,11 @@ async def _case_sweep(deadline: float) -> None:
         if outcome.get("stopped"):
             # #4063: a sweep stopped at its deadline kept what it did; the next cycle resumes it
             # from its cursor instead of waiting a cadence.
-            await ctem_case_loop.release_sweep_slot()
+            await case_sweep.release_sweep_slot()
     except BaseException:
         # #4049: only a completed sweep spends the slot; a cancelled or failed one gives it back,
         # so the next cycle (LOOP_SECONDS later) runs it again instead of one cadence later.
-        await ctem_case_loop.release_sweep_slot()
+        await case_sweep.release_sweep_slot()
         raise
 
 
@@ -703,14 +704,14 @@ async def _attack_surface(_deadline: float) -> None:
 async def _run_attack_surface_scan(limit: float | None = None) -> None:
     """One attack surface pass on its own session, cancelled past *limit* seconds (:data:`ATTACK_SURFACE_SCAN_SECONDS`)."""
     from app.core.database import async_session
-    from app.services import ctem_attack_surface
+    from app.services.ctem.scheduling import attack_surface_pass
 
     seconds = ATTACK_SURFACE_SCAN_SECONDS if limit is None else limit
     try:
         # The cycle's hard limit is not this scan's: a cancellation is read against the scan's own limit.
         with ctem_pass_runs.hard_limit(time.monotonic() + seconds):
             async with async_session() as db:
-                counts = await asyncio.wait_for(ctem_attack_surface.scheduled_pass(db), timeout=seconds)
+                counts = await asyncio.wait_for(attack_surface_pass.scheduled_pass(db), timeout=seconds)
         if counts:
             logger.info("CTEM attack surface pass: %s", counts)
     except TimeoutError:
@@ -737,12 +738,12 @@ async def _wiz_findings(deadline: float) -> None:
 async def _evidence_health(deadline: float) -> None:
     """CTEM-28: evidence decay and blind spots from OpenCRQ, opt-in; #4056: stopped at the deadline, resumed next cycle."""
     from app.core.database import async_session
-    from app.services import ctem_evidence_health
+    from app.services.ctem.scheduling import evidence_health_pass
 
     if await _paused():
         return
     async with async_session() as db:
-        counts = await ctem_evidence_health.scheduled_pass(db, deadline=deadline)
+        counts = await evidence_health_pass.scheduled_pass(db, deadline=deadline)
         if counts:
             logger.info("CTEM evidence health pass: %s", counts)
 
@@ -770,12 +771,12 @@ async def _exposure_rescan_plans(deadline: float) -> None:
 async def _inventory_evaluation(deadline: float) -> None:
     """#2642: path 6 on the inventory as it stands, daily; #3578: stopped at the deadline, resumed next cycle."""
     from app.core.database import async_session
-    from app.services import ctem_inventory_staleness
+    from app.services.ctem.scheduling import inventory_staleness_pass
 
     if await _paused():
         return
     async with async_session() as db:
-        counts = await ctem_inventory_staleness.scheduled_pass(db, deadline=deadline)
+        counts = await inventory_staleness_pass.scheduled_pass(db, deadline=deadline)
         if counts:
             logger.info("CTEM inventory evaluation: %s", counts)
 

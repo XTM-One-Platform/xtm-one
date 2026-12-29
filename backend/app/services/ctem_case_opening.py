@@ -6,7 +6,7 @@ A confirmed, in-scope signal opens (or joins) its case on three paths, all
 through ``ctem_case_loop.open_from_signal``: the scope gate's confirmation
 (``ctem_scope_gate_store.evaluate_after_record``), a source read
 (``ctem_cases_store._case_of_signal``) and the scheduled sweep
-(``ctem_case_loop.sweep``). While case opening is paused for a vertical, none
+(``case_sweep.sweep``). While case opening is paused for a vertical, none
 of them opens a case: the signal stays ``confirmed`` with ``case_id`` null and
 waits. The rest of the sweep (SLA breaches, announce, stall) keeps running; a
 manual split still creates a case.

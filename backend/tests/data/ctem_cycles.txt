@@ -1,6 +1,12 @@
 ctem/assets/case_products
 ctem/assets/signal_assets
+ctem/cases/observed_hosts
+ctem/scheduling/attack_surface_pass
+ctem/scheduling/case_sweep
+ctem/scheduling/evidence_health_pass
+ctem/scheduling/inventory_staleness_pass
 ctem/scoping/same_finding
+ctem/scoping/surface_source
 ctem/signals/deliveries
 ctem/signals/route_maps
 ctem/sources/connected

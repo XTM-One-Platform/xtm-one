@@ -23,6 +23,7 @@ import pytest
 
 from app.services import ctem_background_passes as passes
 from app.services import ctem_evidence_health as health
+from app.services.ctem.scheduling import evidence_health_pass
 from app.services.organization import profile as oc
 
 SIZES = (112, 111, 111, 111, 111, 111, 111, 111, 111)  # 9 scenarios, 1,000 gaps
@@ -175,7 +176,7 @@ async def test_a_cut_pass_commits_what_it_reached_and_the_next_one_resumes(world
     recorded: list[str] = world["recorded"]
 
     db = _Db()
-    first = await health.scheduled_pass(db, deadline=300.0)  # type: ignore[arg-type]
+    first = await evidence_health_pass.scheduled_pass(db, deadline=300.0)  # type: ignore[arg-type]
     assert first is not None
     assert first["complete"] is False and first["deferred"] is True and first["resumed"] == 0
     assert first["recorded"] == 300 and first["new"] == 300
@@ -189,7 +190,7 @@ async def test_a_cut_pass_commits_what_it_reached_and_the_next_one_resumes(world
     kept = json.loads(redis.data[health._LAST_KEY])
     assert kept["complete"] is False and kept["recorded"] == 300 and kept["by_state"] == {"never_measured": 300}
 
-    second = await health.scheduled_pass(_Db(), deadline=10_000.0)  # type: ignore[arg-type]
+    second = await evidence_health_pass.scheduled_pass(_Db(), deadline=10_000.0)  # type: ignore[arg-type]
     assert second is not None and "deferred" not in second
     # Resumed at gap 301: nothing recorded twice, every gap recorded once.
     assert recorded[300] == "control_decay:opencrq:asset:s-2-a77:never_measured:never"
@@ -201,36 +202,36 @@ async def test_a_cut_pass_commits_what_it_reached_and_the_next_one_resumes(world
     # The slot is kept for the cadence: a third call within it does nothing.
     assert health._CADENCE_SLOT_KEY in redis.data
     calls = len(world["reader"].calls)
-    assert await health.scheduled_pass(_Db(), deadline=10_000.0) is None  # type: ignore[arg-type]
+    assert await evidence_health_pass.scheduled_pass(_Db(), deadline=10_000.0) is None  # type: ignore[arg-type]
     assert len(world["reader"].calls) == calls and len(recorded) == sum(SIZES)
 
 
 async def test_refreshed_gaps_reach_the_checkpoint(world: dict[str, Any]) -> None:
     """A pass over gaps already recorded (none new) still commits by batch (#4056 fix 2)."""
-    await health.scheduled_pass(_Db(), deadline=None)  # type: ignore[arg-type]
+    await evidence_health_pass.scheduled_pass(_Db(), deadline=None)  # type: ignore[arg-type]
     await health.release_pass_slot()
     db = _Db()
-    again = await health.scheduled_pass(db)  # type: ignore[arg-type]
+    again = await evidence_health_pass.scheduled_pass(db)  # type: ignore[arg-type]
     assert again is not None and again["new"] == 0 and again["recorded"] == sum(SIZES)
     assert db.commits == sum(SIZES) // health.COMMIT_BATCH + 1
 
 
 async def test_without_a_deadline_the_pass_ignores_a_kept_cursor(world: dict[str, Any]) -> None:
     """The purge resync and run_ctem_pass call the pass without a deadline: it reads every scenario."""
-    await health.scheduled_pass(_Db(), deadline=300.0)  # type: ignore[arg-type]
+    await evidence_health_pass.scheduled_pass(_Db(), deadline=300.0)  # type: ignore[arg-type]
     world["recorded"].clear()
-    whole = await health.scheduled_pass(_Db())  # type: ignore[arg-type]
+    whole = await evidence_health_pass.scheduled_pass(_Db())  # type: ignore[arg-type]
     assert whole is not None and whole["recorded"] == sum(SIZES)
     assert health._CURSOR_KEY not in world["redis"].data
 
 
 async def test_a_cursor_for_other_inputs_is_dropped(world: dict[str, Any]) -> None:
-    await health.scheduled_pass(_Db(), deadline=300.0)  # type: ignore[arg-type]
+    await evidence_health_pass.scheduled_pass(_Db(), deadline=300.0)  # type: ignore[arg-type]
     cursor = json.loads(world["redis"].data[health._CURSOR_KEY])
     cursor["max_age_days"] = cursor["max_age_days"] + 1
     world["redis"].data[health._CURSOR_KEY] = json.dumps(cursor)
     world["recorded"].clear()
-    result = await health.scheduled_pass(_Db(), deadline=10_000.0)  # type: ignore[arg-type]
+    result = await evidence_health_pass.scheduled_pass(_Db(), deadline=10_000.0)  # type: ignore[arg-type]
     assert result is not None and result["recorded"] == sum(SIZES) and result.get("resumed", 0) == 0
 
 
@@ -253,7 +254,7 @@ async def test_a_cancelled_pass_keeps_its_last_batch_cursor_and_gives_the_slot_b
     monkeypatch.setattr(ctem_signals, "record_signal", _stuck)
     # Cancelled once the pass is known to be mid-batch, never after a wall-clock delay: a slow runner
     # could spend that delay before the first batch was committed.
-    running = asyncio.ensure_future(health.scheduled_pass(_Db(), deadline=10_000.0))  # type: ignore[arg-type]
+    running = asyncio.ensure_future(evidence_health_pass.scheduled_pass(_Db(), deadline=10_000.0))  # type: ignore[arg-type]
     reached = asyncio.ensure_future(mid_batch.wait())
     await asyncio.wait({running, reached}, return_when=asyncio.FIRST_COMPLETED)
     reached.cancel()

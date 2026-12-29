@@ -20,6 +20,7 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services.ctem.core.check_results import RESCAN_KIND, RUN_ORDER_MAX
+from app.services.ctem.scheduling import case_sweep
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -543,7 +544,7 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
     monkeypatch.setattr(ctem_case_title_count, "recount_open_titles", none_retired)
     monkeypatch.setattr("app.services.ctem_exposure_title.retitle_open_drift_cases", none_retired)
     events = loop.PendingEvents()
-    counts = await loop.sweep(db, events=events, now=NOW)
+    counts = await case_sweep.sweep(db, events=events, now=NOW)  # type: ignore[arg-type]
     assert counts == {
         "opened": 1,
         "joined": 0,

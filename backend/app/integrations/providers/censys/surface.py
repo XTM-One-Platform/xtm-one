@@ -12,6 +12,7 @@ from typing import Any
 
 from app.integrations.providers.censys.crypto import censys_chain_fingerprints, censys_key, from_censys
 from app.services import ctem_surface_crypto as crypto
+from app.services.ctem.cases.observed_hosts import host_key, in_ranges, owned_domain
 from app.services.ctem_attack_surface import (
     Observation,
     Port,
@@ -20,10 +21,7 @@ from app.services.ctem_attack_surface import (
     SurfaceReadError,
     _add_port,
     _earliest,
-    _in_ranges,
     _located,
-    _owned_domain,
-    host_key,
     read_key,
 )
 
@@ -213,9 +211,9 @@ class CensysSurfaceReader:
         services = [s for s in host.get("services") or [] if isinstance(s, dict)]
         cert_names = [str(n) for s in services for n in crypto.obj(s.get("cert")).get("names") or []]
         names = [host_key(n) for n in [*(dns.get("names") or []), *cert_names] if isinstance(n, str)]
-        names = list(dict.fromkeys(n for n in names if n and "*" not in n and _owned_domain(n, domains)))
+        names = list(dict.fromkeys(n for n in names if n and "*" not in n and owned_domain(n, domains)))
         if not names:
-            if not ip or not _in_ranges(ip, ranges):
+            if not ip or not in_ranges(ip, ranges):
                 return
             names = [ip]
         ports = [p for p in (_censys_port(s, chain_keys, ip, names) for s in services) if p is not None]

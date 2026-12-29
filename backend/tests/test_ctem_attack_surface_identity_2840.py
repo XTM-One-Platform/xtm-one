@@ -8,10 +8,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.services import ctem_attack_surface as surface
+from app.services.ctem.cases import observed_hosts
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 11, 28, 18, 0, tzinfo=UTC)
-PREVIOUS = surface.PreviousPass(at=NOW - timedelta(days=1), statuses={"shodan|filigran.io": "complete"})
+PREVIOUS = observed_hosts.PreviousPass(at=NOW - timedelta(days=1), statuses={"shodan|filigran.io": "complete"})
 
 
 def _profile(*assets: dict[str, Any]) -> oc.OrganizationProfile:
@@ -60,10 +61,10 @@ def test_an_asset_is_declared_by_one_of_its_ips_when_names_differ() -> None:
 def test_a_foreign_name_on_a_declared_ip_stays_out_of_scope() -> None:
     """A provider name outside the owned domains on a declared address is context, never the asset."""
     profile = _profile({"name": "eu-west-worker-009", "internet_facing": "no", "ip": ["198.51.100.4"]})
-    declared = surface._declared(profile)
-    assert surface.declared_match(declared, "tenant.other-hosting.net", "198.51.100.4") == (None, "")
-    assert surface.declared_match(declared, "worker-009.filigran.io", "198.51.100.4")[1] == "ip"
-    assert surface.declared_match(declared, "198.51.100.4", "198.51.100.4")[1] == "ip"
+    declared = observed_hosts.declared_hosts(profile)
+    assert observed_hosts.declared_match(declared, "tenant.other-hosting.net", "198.51.100.4") == (None, "")
+    assert observed_hosts.declared_match(declared, "worker-009.filigran.io", "198.51.100.4")[1] == "ip"
+    assert observed_hosts.declared_match(declared, "198.51.100.4", "198.51.100.4")[1] == "ip"
     out_of_scope: dict[str, str] = {}
     found = surface.diff(
         profile,
@@ -82,15 +83,18 @@ def test_a_bare_hostname_declares_only_a_name_under_an_owned_domain() -> None:
     profile = _profile({"name": "Application server", "hostname": "app"})
     owned = _diff(profile, _obs("app.filigran.io", "203.0.113.30", 22, 443), _base("app.filigran.io", 22))
     assert [(f.trigger_path, f.evidence.get("declared_by")) for f in owned] == [("new_exposure", "hostname")]
-    declared = surface._declared(profile)
-    assert surface.declared_match(declared, "app.other-domain.com", "192.0.2.30") == (None, "")
-    assert surface.declared_match(declared, "app", "") == (None, "")
+    declared = observed_hosts.declared_hosts(profile)
+    assert observed_hosts.declared_match(declared, "app.other-domain.com", "192.0.2.30") == (None, "")
+    assert observed_hosts.declared_match(declared, "app", "") == (None, "")
 
 
 def test_an_fqdn_in_the_hostname_field_never_gives_a_first_label_key() -> None:
     """#2837: the hostname key comes only from a bare name."""
     profile = _profile({"name": "api server", "hostname": "api.other-domain.com"})
-    assert surface.declared_match(surface._declared(profile), "api.filigran.io", "203.0.113.31") == (None, "")
+    assert observed_hosts.declared_match(observed_hosts.declared_hosts(profile), "api.filigran.io", "203.0.113.31") == (
+        None,
+        "",
+    )
 
 
 def test_the_first_asset_holding_a_key_keeps_it() -> None:
@@ -98,14 +102,14 @@ def test_the_first_asset_holding_a_key_keeps_it() -> None:
         {"name": "first", "fqdn": "db.filigran.io"},
         {"name": "second", "fqdn": "db.filigran.io", "ip": ["203.0.113.40"]},
     )
-    declared = surface._declared(profile)
-    assert surface.declared_match(declared, "db.filigran.io")[0].name == "first"
-    assert surface.declared_match(declared, "x.filigran.io", "203.0.113.40")[0].name == "second"
+    declared = observed_hosts.declared_hosts(profile)
+    assert observed_hosts.declared_match(declared, "db.filigran.io")[0].name == "first"
+    assert observed_hosts.declared_match(declared, "x.filigran.io", "203.0.113.40")[0].name == "second"
 
 
 def test_held_findings_use_the_same_index() -> None:
     profile = _profile({"name": "eu-west-worker-008", "fqdn": "worker-008.eu-west.filigran.io"})
-    declared = surface._declared(profile)
+    declared = observed_hosts.declared_hosts(profile)
     row = surface.Baseline(
         host="worker-008.eu-west.filigran.io",
         ports=("22/tcp",),

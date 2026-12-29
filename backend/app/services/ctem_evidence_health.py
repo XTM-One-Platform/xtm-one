@@ -757,50 +757,10 @@ async def release_pass_slot() -> None:
         logger.debug("CTEM evidence health pass slot not released: Redis unavailable")
 
 
-async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> dict[str, Any] | None:
-    """The tick's pass on the primary organization; ``None`` when off (``evidence_pass.resolve_pass``).
-
-    #4056: *deadline* (``time.monotonic()``) is the background pass budget: the pass stops there,
-    keeps its cursor and gives the slot back, and the next tick goes on from the cursor.
-
-    A declared integration is read as declared (:func:`reader_for` checks it);
-    with none declared, the connected OpenCRQ integrations decide. The run's start, end,
-    duration, settings and state are kept by ``ctem_pass_runs.track`` (#3059).
-    """
-    from app.services.organization import profile as org_context
-    from app.services.organizations import get_primary
-
-    primary = await get_primary(db)
-    if primary is None:
-        return None
-    row = await org_context.current_version(db, primary.id)
-    profile = await org_context.settings_profile(db, row)
-    settings = profile.evidence_health
-    declared = (settings.integration or "").strip()
-    if settings.enabled is False and declared:
-        return None
-    if not declared:
-        state, picked = evidence_pass.resolve_pass(settings, await evidence_pass.connected_integration_ids(db))
-        if state != evidence_pass.PASS_ON:
-            return None
-        settings = settings.model_copy(update={"integration": picked})
-        profile = profile.model_copy(update={"evidence_health": settings})
-    if not await pass_due(settings.cadence_hours):
-        return None
-    from app.services import ctem_pass_runs
-
-    # #3059: a start marker, then the end outcome with its timing and these settings.
-    return await ctem_pass_runs.track(
-        "evidence_health",
-        ctem_pass_runs.evidence_health_settings(settings),
-        _run_due_pass(db, primary.id, profile, settings, deadline=deadline),
-    )
-
-
-async def _run_due_pass(
+async def run_due_pass(
     db: AsyncSession, organization_id: uuid.UUID, profile: Any, settings: Any, *, deadline: float | None = None
 ) -> dict[str, Any]:
-    """The pass once its slot is taken: read, record, commit, keep the outcome (:func:`scheduled_pass`).
+    """The pass once its slot is taken: read, record, commit, keep the outcome (``evidence_health_pass.scheduled_pass``).
 
     #4056: the cadence slot stays taken only once the pass reached its last scenario. A pass stopped
     at its *deadline*, skipped, failed, or cancelled past its budget (``asyncio.CancelledError`` is a

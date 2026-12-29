@@ -11,6 +11,7 @@ import pytest
 
 from app.integrations.providers.shodan.surface import _SHODAN_SEARCH_PAGES, ShodanSurfaceReader
 from app.services import ctem_attack_surface as surface
+from app.services.ctem.cases import observed_hosts
 
 NOW = datetime(2026, 11, 29, 6, 0, tzinfo=UTC)
 KEY = "surface_drift:attack_surface:old.corp.example:new_host"
@@ -77,10 +78,10 @@ class _Rows:
 
 @pytest.mark.asyncio
 async def test_baseline_findings_keep_only_the_hosts_the_latest_pass_saw(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _previous(db: Any, organization_id: Any) -> surface.PreviousPass:
-        return surface.PreviousPass(at=NOW, statuses={})
+    async def _previous(db: Any, organization_id: Any) -> observed_hosts.PreviousPass:
+        return observed_hosts.PreviousPass(at=NOW, statuses={})
 
-    monkeypatch.setattr(surface, "_previous_pass", _previous)
+    monkeypatch.setattr(observed_hosts, "previous_pass", _previous)
     profile = type("P", (), {"owned_domains": ["corp.example"], "address_ranges": [], "assets_exposure": []})()
     seen = _Rows(NOW)
     aged = _Rows(NOW - timedelta(days=3))
@@ -95,7 +96,7 @@ async def test_no_committed_pass_means_no_baseline_drift(monkeypatch: pytest.Mon
     async def _none(db: Any, organization_id: Any) -> None:
         return None
 
-    monkeypatch.setattr(surface, "_previous_pass", _none)
+    monkeypatch.setattr(observed_hosts, "previous_pass", _none)
     profile = type("P", (), {"owned_domains": ["corp.example"], "address_ranges": [], "assets_exposure": []})()
     rows: Any = {"a": _Rows(NOW)}
     assert await surface.baseline_findings(None, None, profile, rows=rows) == []  # type: ignore[arg-type]

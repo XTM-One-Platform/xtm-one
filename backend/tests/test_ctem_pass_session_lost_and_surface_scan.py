@@ -108,7 +108,7 @@ async def test_the_surface_scan_runs_past_the_cycle_budget(monkeypatch: pytest.M
 
 @pytest.mark.asyncio
 async def test_the_surface_scan_is_bounded_by_its_own_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_attack_surface
+    from app.services.ctem.scheduling import attack_surface_pass
 
     @contextlib.asynccontextmanager
     async def _session() -> Any:
@@ -120,7 +120,7 @@ async def test_the_surface_scan_is_bounded_by_its_own_limit(monkeypatch: pytest.
     import app.core.database as database
 
     monkeypatch.setattr(database, "async_session", _session)
-    monkeypatch.setattr(ctem_attack_surface, "scheduled_pass", _slow)
+    monkeypatch.setattr(attack_surface_pass, "scheduled_pass", _slow)
     # Stopped at its limit and logged, never raised into the loop.
     await asyncio.wait_for(passes._run_attack_surface_scan(limit=0.05), timeout=2.0)
 

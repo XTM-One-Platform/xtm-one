@@ -22,6 +22,7 @@ import pytest
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_stall as stall
+from app.services.ctem.scheduling import case_sweep
 
 if TYPE_CHECKING:
     from sqlalchemy import Select
@@ -109,7 +110,7 @@ def test_proven_affected_lets_the_sla_run_again() -> None:
 def test_the_sla_sweep_reads_only_cases_whose_sla_is_not_provisional() -> None:
     import inspect
 
-    source = inspect.getsource(loop.sweep)
+    source = inspect.getsource(case_sweep.sweep)
     assert "CtemCase.sla_provisional.is_(False)" in source
 
 

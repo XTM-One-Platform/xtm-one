@@ -77,11 +77,11 @@ def drifts(
 
 async def _critical_lookup(db: AsyncSession, organization_id: uuid.UUID) -> Any:
     """A callable: asset ref to whether the declared asset it matches is business-critical."""
-    from app.services.ctem_attack_surface import _declared, declared_match
+    from app.services.ctem.cases.observed_hosts import declared_hosts, declared_match
     from app.services.organization import profile as org_context
 
     _row, profile = await org_context.current_profile(db, organization_id)
-    declared = _declared(profile)
+    declared = declared_hosts(profile)
 
     def critical(ref: str) -> bool:
         return inventory.business_critical(declared_match(declared, ref)[0])
@@ -187,7 +187,7 @@ async def store_inventory(
 async def load_components(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, list[CryptoComponent]]:
     """Every stored component of *organization_id*, by the host key of its asset ref (every source merged)."""
     from app.models.ctem_crypto_inventory import CtemCryptoInventory
-    from app.services.ctem_attack_surface import host_key
+    from app.services.ctem.cases.observed_hosts import host_key
 
     rows = (
         await db.execute(
@@ -214,7 +214,7 @@ ASSET_REF_KINDS: tuple[str, ...] = ("fqdn", "hostname", "ip", "cloud_resource_id
 
 def asset_refs(name: object, records: Iterable[Any]) -> list[str]:
     """The host keys an asset answers to: its name and its records' FQDN, host name, address and cloud id (pure)."""
-    from app.services.ctem_attack_surface import host_key
+    from app.services.ctem.cases.observed_hosts import host_key
 
     values: list[object] = [name]
     for record in records:
@@ -271,7 +271,7 @@ CASE_REF_CAP = 500
 
 def case_refs(names: Iterable[object]) -> list[str]:
     """The host keys of a case's asset names, each once, cut at :data:`CASE_REF_CAP` (pure)."""
-    from app.services.ctem_attack_surface import host_key
+    from app.services.ctem.cases.observed_hosts import host_key
 
     return sorted({key for key in (host_key(n) for n in names if n) if key})[:CASE_REF_CAP]
 

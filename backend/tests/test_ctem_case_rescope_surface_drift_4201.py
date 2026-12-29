@@ -32,11 +32,11 @@ def _asset(name: str, *, ip: tuple[str, ...] = (), external_id: str = "", hostna
 
 
 def _drift(*assets: Any, excluded: tuple[str, ...] = (), latest_hours: int | None = 1) -> rescope.DriftContext:
-    from app.services.ctem_attack_surface import _declared
+    from app.services.ctem.cases.observed_hosts import declared_hosts
 
     profile = SimpleNamespace(owned_domains=list(DOMAINS), assets_exposure=list(assets))
     return rescope.DriftContext(
-        declared=_declared(profile),
+        declared=declared_hosts(profile),
         excluded=excluded,
         domains=DOMAINS,
         ranges=(),

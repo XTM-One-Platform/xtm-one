@@ -19,10 +19,10 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset_record import OrganizationAssetChange, OrganizationAssetRecord
 from app.models.work_item import WorkItem
-from app.services import ctem_attack_surface as surface
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import observed_hosts
 from app.services.decision_ask import MAX_OPTIONS
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
@@ -164,7 +164,7 @@ def _declared(monkeypatch: pytest.MonkeyPatch) -> None:
     asset = SimpleNamespace(name=HOST, external_id="", fqdn="", hostname="", ip=[], owner="web team", source="openaev")
 
     async def index(_db: object, _org: object) -> Any:
-        return surface._declared(SimpleNamespace(owned_domains=["corp.example"], assets_exposure=[asset]))
+        return observed_hosts.declared_hosts(SimpleNamespace(owned_domains=["corp.example"], assets_exposure=[asset]))
 
     monkeypatch.setattr(drift, "declared_index", index)
 

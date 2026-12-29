@@ -166,12 +166,13 @@ async def test_an_unticked_world_route_is_never_queried(monkeypatch: pytest.Monk
 @pytest.mark.asyncio
 async def test_unticked_passes_do_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
 
     ran: list[str] = []
-    for name, module in (
-        ("surface", ctem_attack_surface),
-        ("evidence", ctem_evidence_health),
-        ("inventory", ctem_inventory_staleness),
+    for name, module, scheduled in (
+        ("surface", ctem_attack_surface, attack_surface_pass),
+        ("evidence", ctem_evidence_health, evidence_health_pass),
+        ("inventory", ctem_inventory_staleness, inventory_staleness_pass),
     ):
 
         async def _release(name: str = name) -> None:
@@ -182,7 +183,7 @@ async def test_unticked_passes_do_not_run(monkeypatch: pytest.MonkeyPatch) -> No
             return {"recorded": 1}
 
         monkeypatch.setattr(module, "release_pass_slot", _release)
-        monkeypatch.setattr(module, "scheduled_pass", _pass)
+        monkeypatch.setattr(scheduled, "scheduled_pass", _pass)
 
     out = await resync.resync_passes(lambda: _Session(), skip={"attack_surface", "evidence_health"})
     assert ran == ["release inventory", "pass inventory"]

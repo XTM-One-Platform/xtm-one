@@ -13,6 +13,7 @@ import pytest
 from app.services import ctem_inventory_staleness as staleness
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
+from app.services.ctem.scheduling import inventory_staleness_pass
 
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
 
@@ -109,10 +110,10 @@ async def test_a_failed_daily_pass_gives_its_slot_back(monkeypatch: pytest.Monke
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(organization_context, "current_profile", _profile)
     monkeypatch.setattr(staleness, "evaluate", _boom)
-    monkeypatch.setattr(staleness, "_due", _due)
+    monkeypatch.setattr(staleness, "pass_due", _due)
     monkeypatch.setattr(staleness, "release_pass_slot", _release)
     with pytest.raises(RuntimeError):
-        await staleness.scheduled_pass(SimpleNamespace())  # type: ignore[arg-type]
+        await inventory_staleness_pass.scheduled_pass(SimpleNamespace())  # type: ignore[arg-type]
     assert released == [True]
 
 

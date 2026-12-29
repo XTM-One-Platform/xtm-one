@@ -19,6 +19,7 @@ import pytest
 from app.services import ctem_case_loop, ctem_case_rescope, ctem_sensor_coverage, ctem_signals
 from app.services import ctem_inventory_staleness as staleness
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.scheduling import inventory_staleness_pass
 from app.services.organization import profile as organization_context
 from tests.test_ctem_inventory_staleness_resume_3578 import ORG, _records, world  # noqa: F401 - world is a fixture
 
@@ -141,7 +142,7 @@ def _final(out: dict[str, Any]) -> dict[str, Any]:
 async def _until_complete(estate: SimpleNamespace, budget: float) -> tuple[dict[str, Any], int]:
     """The outcome of the run that ends the evaluation, and how many runs of *budget* ticks it took."""
     for runs in range(1, 60):
-        out = await staleness.scheduled_pass(_Db(), deadline=estate.clock.now + budget)  # type: ignore[arg-type]
+        out = await inventory_staleness_pass.scheduled_pass(_Db(), deadline=estate.clock.now + budget)  # type: ignore[arg-type]
         assert out is not None
         assert (staleness._SLOT_KEY in estate.redis.store) is out["complete"]
         assert (staleness._CURSOR_KEY in estate.redis.store) is not out["complete"]
@@ -170,7 +171,7 @@ async def test_the_counts_over_several_runs_are_those_of_one_run(estate: SimpleN
 
 
 async def test_without_a_deadline_the_final_part_runs_whole(estate: SimpleNamespace) -> None:
-    out = await staleness.scheduled_pass(_Db())  # type: ignore[arg-type]
+    out = await inventory_staleness_pass.scheduled_pass(_Db())  # type: ignore[arg-type]
     assert out is not None and out["complete"] is True and out["resumed"] == 0
     assert _final(out) == WHOLE and set(estate.seconds) == {None}
 
@@ -190,7 +191,7 @@ async def test_a_run_cancelled_in_the_final_part_resumes_from_its_last_page(
 
     monkeypatch.setattr(ctem_signals, "record_signal", _cut)
     with pytest.raises(asyncio.CancelledError):
-        await staleness.scheduled_pass(_Db(), deadline=estate.clock.now + 1000)  # type: ignore[arg-type]
+        await inventory_staleness_pass.scheduled_pass(_Db(), deadline=estate.clock.now + 1000)  # type: ignore[arg-type]
     assert staleness._SLOT_KEY not in estate.redis.store
     before = list(_judged_devices(estate))
     assert len(before) == 8 + 8 + 3
@@ -206,7 +207,7 @@ async def test_a_stop_after_sensor_coverage_does_not_run_it_again(
     estate: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
     reach = 10 + DEVICES + (2 if step == "blind_spot_rescope" else CASES + 1)
-    first = await staleness.scheduled_pass(_Db(), deadline=estate.clock.now + reach)  # type: ignore[arg-type]
+    first = await inventory_staleness_pass.scheduled_pass(_Db(), deadline=estate.clock.now + reach)  # type: ignore[arg-type]
     assert first is not None and first["complete"] is False and first[step]["complete"] is False
 
     async def _never(*_a: Any, **_k: Any) -> Any:
@@ -232,7 +233,7 @@ async def test_the_final_part_keeps_its_position_with_no_record_read(
 
 
 async def _cut_in_the_final_part(estate: SimpleNamespace) -> None:
-    out = await staleness.scheduled_pass(_Db(), deadline=estate.clock.now + 20)  # type: ignore[arg-type]
+    out = await inventory_staleness_pass.scheduled_pass(_Db(), deadline=estate.clock.now + 20)  # type: ignore[arg-type]
     assert out is not None and out["complete"] is False and out["sensor_coverage"]["devices"] == 16
 
 
@@ -271,7 +272,7 @@ async def test_path_6_included_again_reads_the_inventory(
 ) -> None:
     with monkeypatch.context() as excluded:
         excluded.setattr(sources, "is_excluded", lambda _x, path, *_a: path == staleness.PATH)
-        out = await staleness.scheduled_pass(_Db(), deadline=estate.clock.now + 9)  # type: ignore[arg-type]
+        out = await inventory_staleness_pass.scheduled_pass(_Db(), deadline=estate.clock.now + 9)  # type: ignore[arg-type]
         assert out is not None and out["complete"] is False and out["skipped"] == "excluded"
     out, _ = await _until_complete(estate, 1000)
     assert out["resumed"] == 0 and out["evaluated"] == 10 and "skipped" not in out
@@ -285,7 +286,7 @@ async def test_a_cancellation_after_the_evaluation_keeps_its_outcome(
 
     monkeypatch.setattr(staleness, "close_observed_code_repositories", _cut)
     with pytest.raises(asyncio.CancelledError):
-        await staleness.scheduled_pass(_Db(), deadline=estate.clock.now + 1000)  # type: ignore[arg-type]
+        await inventory_staleness_pass.scheduled_pass(_Db(), deadline=estate.clock.now + 1000)  # type: ignore[arg-type]
     kept = await staleness.last_outcome()
     assert kept is not None and _final(kept) == WHOLE
     assert staleness._SLOT_KEY in estate.redis.store and staleness._CURSOR_KEY not in estate.redis.store
@@ -298,7 +299,7 @@ async def test_the_kept_outcome_gains_the_repository_count(
         return 4
 
     monkeypatch.setattr(staleness, "close_observed_code_repositories", _closed)
-    await staleness.scheduled_pass(_Db(), deadline=estate.clock.now + 1000)  # type: ignore[arg-type]
+    await inventory_staleness_pass.scheduled_pass(_Db(), deadline=estate.clock.now + 1000)  # type: ignore[arg-type]
     kept = await staleness.last_outcome()
     assert kept is not None and kept["code_repository_cases_closed"] == 4
 

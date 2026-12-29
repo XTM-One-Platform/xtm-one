@@ -29,7 +29,7 @@ def test_the_tick_runs_no_ctem_pass() -> None:
         "drain_new",
         "drain_within",
         "paced_pass",
-        "ctem_case_loop.sweep",
+        "case_sweep.sweep",
         "ctem_cases_refresh",
         "ctem_attack_surface",
         "ctem_evidence_health",

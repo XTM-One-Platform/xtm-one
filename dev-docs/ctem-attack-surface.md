@@ -233,7 +233,7 @@ next pass (the fingerprint carries the P-256 mark, so that pass records it once)
 view, each group's listed endpoint verdicts, the measured verdicts, and the
 state, validation, gate, owner and due history of every covering case).
 
-A deadline at risk raises a decision. The hourly case sweep (`ctem_case_loop.sweep`,
+A deadline at risk raises a decision. The hourly case sweep (`case_sweep.sweep`,
 in a savepoint) calls `ctem_pqc_compliance.sweep_deadline_risks`: for every open
 readiness case that covers a requirement `at_risk` or `overdue`, it writes one
 `deadline_risk` case event (`to_value` `<requirement>:<status>`, the reason in

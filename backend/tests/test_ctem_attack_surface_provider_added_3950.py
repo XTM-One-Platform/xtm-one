@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.services import ctem_attack_surface as surface
+from app.services.ctem.cases import observed_hosts
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 5, 20, 0, tzinfo=UTC)
@@ -35,14 +36,14 @@ def _obs(host: str, read: str, *ports: int) -> surface.Observation:
     return surface.Observation(host=host, ip="203.0.113.10", ports=[surface.Port(p) for p in ports], reads=[read])
 
 
-def _pass(statuses: dict[str, str]) -> surface.PreviousPass:
-    return surface.PreviousPass(at=NOW - timedelta(days=1), statuses=statuses)
+def _pass(statuses: dict[str, str]) -> observed_hosts.PreviousPass:
+    return observed_hosts.PreviousPass(at=NOW - timedelta(days=1), statuses=statuses)
 
 
 def _run(
     per_reader: list[tuple[str, list[surface.Observation]]],
     baseline: dict[str, surface.Baseline],
-    previous: surface.PreviousPass,
+    previous: observed_hosts.PreviousPass,
     **kw: Any,
 ) -> tuple[list[surface.Finding], dict[str, str]]:
     merged = surface.merge_observations(per_reader)

@@ -238,6 +238,7 @@ class _Db:
 def admin_world(monkeypatch: pytest.MonkeyPatch) -> Any:
     from app.core import database
     from app.services import organizations
+    from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
 
     admin = SimpleNamespace(id=uuid.uuid4(), is_admin=True, email="admin@example.com")
 
@@ -249,7 +250,7 @@ def admin_world(monkeypatch: pytest.MonkeyPatch) -> Any:
 
     monkeypatch.setattr(database, "async_session", lambda: _Db(admin))
     monkeypatch.setattr(organizations, "get_primary", _primary)
-    for module in (ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness):
+    for module in (attack_surface_pass, evidence_health_pass, inventory_staleness_pass):
         monkeypatch.setattr(module, "scheduled_pass", _never)
     return admin
 

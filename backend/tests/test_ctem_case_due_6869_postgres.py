@@ -21,6 +21,7 @@ from app.services import ctem_case_due_repair as due_repair
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
+from app.services.ctem.scheduling import case_sweep
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -153,7 +154,7 @@ async def test_a_fold_moves_the_due_date_and_writes_one_line() -> None:
 async def test_a_sweep_raises_a_bounded_number_of_breaches_the_most_urgent_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(loop, "SLA_BREACHES_PER_SWEEP", 2)
+    monkeypatch.setattr(case_sweep, "SLA_BREACHES_PER_SWEEP", 2)
     async with _database() as sessions, sessions() as session:
         org_id = await _org(session)
         cases = [_case(org_id, f"{s} {d}", s, NOW - timedelta(days=d)) for s, d in (("P3", 9), ("P1", 1), ("P2", 3))]
@@ -162,7 +163,7 @@ async def test_a_sweep_raises_a_bounded_number_of_breaches_the_most_urgent_first
         raised: list[list[tuple[str, str]]] = []
         for _ in range(3):
             events = loop.PendingEvents()
-            await loop.sweep(session, events=events, now=NOW)
+            await case_sweep.sweep(session, events=events, now=NOW)
             await session.commit()
             raised.append(_breaches(events))
         assert [sorted(case_id for case_id, _ in found) for found in raised] == [
@@ -174,7 +175,7 @@ async def test_a_sweep_raises_a_bounded_number_of_breaches_the_most_urgent_first
         case_due.move_sla(cases[0], NOW + timedelta(minutes=30))
         await session.commit()
         events = loop.PendingEvents()
-        await loop.sweep(session, events=events, now=NOW + timedelta(hours=1))
+        await case_sweep.sweep(session, events=events, now=NOW + timedelta(hours=1))
         again = _breaches(events)
         assert [case_id for case_id, _ in again] == [str(cases[0].id)]
         assert again[0][1] != raised[1][0][1]

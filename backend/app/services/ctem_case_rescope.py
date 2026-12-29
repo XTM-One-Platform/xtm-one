@@ -852,7 +852,7 @@ def _decide_drift_host(
     validations: Any = None,
     now: datetime | None = None,
 ) -> Verdict:
-    from app.services.ctem_attack_surface import excluded_by, in_scope
+    from app.services.ctem.cases.observed_hosts import excluded_by, in_scope
     from app.services.ctem_case_drift_declared import declared_asset
 
     host = key[len(_DRIFT_HOST) : -len(_NEW_HOST)]
@@ -1196,14 +1196,14 @@ def _surface_host(key: str) -> str:
 
 async def _drift_context(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> DriftContext | None:
     """The ``surface_drift`` rule's reads (#4201), or ``None`` when the inventory is unreadable (every drift holds)."""
-    from app.services.ctem_attack_surface import _declared, _previous_pass
+    from app.services.ctem.cases.observed_hosts import declared_hosts, previous_pass
     from app.services.ctem_case_drift_declared import DeclaredIndex
     from app.services.inventory import asset_store as store
 
     try:
         # #4233: "declared" is the profile index and the merged inventory lookup_assets reads.
-        declared = DeclaredIndex(_declared(profile), await store.identifier_index(db, organization_id))
-        latest = await _previous_pass(db, organization_id)
+        declared = DeclaredIndex(declared_hosts(profile), await store.identifier_index(db, organization_id))
+        latest = await previous_pass(db, organization_id)
     except Exception:
         logger.warning(
             "CTEM re-scope: the inventory or the latest pass of %s is unreadable", organization_id, exc_info=True

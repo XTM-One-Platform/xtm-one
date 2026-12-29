@@ -12,7 +12,7 @@ survived a later SLA. For each case (:func:`settle`):
 - a case a split created past its SLA was given a later date on purpose (#6024): its SLA moves to that date, so
   it does not turn overdue. An SLA a later merge gave is a real one and stays;
 - a breach mark older than the SLA is cleared. When that SLA has passed too, the sweep raises its breach, at most
-  ``ctem_case_loop.SLA_BREACHES_PER_SWEEP`` a sweep; ``breaches_owed`` counts them.
+  ``case_sweep.SLA_BREACHES_PER_SWEEP`` a sweep; ``breaches_owed`` counts them.
 
 An open case whose date changed gets one history line. ``updated_at`` stays, and no ticket is written. A second
 pass changes nothing. :func:`run_upgrade_repair` runs it once per :data:`UPGRADE_REPAIR_VERSION`.

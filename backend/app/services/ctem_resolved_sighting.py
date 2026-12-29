@@ -50,7 +50,7 @@ _PROVIDER_DATE_KEYS: tuple[str, ...] = ("last_seen", "last_seen_at", "provider_l
 
 def is_passive(signal: Any) -> bool:
     """Whether *signal* is a passive third-party sighting (a lookup, never a probe of ours)."""
-    from app.services.ctem_attack_surface import SOURCE, SUPPORTED_PROVIDERS
+    from app.services.ctem.scoping.surface_source import SOURCE, SUPPORTED_PROVIDERS
 
     evidence = getattr(signal, "evidence", None)
     evidence = evidence if isinstance(evidence, dict) else {}

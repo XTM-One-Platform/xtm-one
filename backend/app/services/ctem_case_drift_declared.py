@@ -7,7 +7,7 @@ the inventory does not declare it. The inventory moves after the pass that raise
 (an OpenAEV or Intune sync writes the record, a person types it, an owner is set), so
 the drift may no longer hold when it is decided or while its case is open. Rules only,
 read on the hydrated profile (the asset records, #1543) with the pass's own matcher
-(:func:`app.services.ctem_attack_surface.declared_match`):
+(:func:`app.services.ctem.cases.observed_hosts.declared_match`):
 
 - :func:`drop_if_declared`, at decision time (the opening of the case,
   :func:`app.services.ctem_case_loop.open_from_signal`): a drift signal whose host is
@@ -115,7 +115,7 @@ VALIDATION_REOPEN_REASON = (
 
 def is_new_host_drift(signal: Any) -> bool:
     """Whether *signal* is an attack-surface ``new_host`` drift (path 7)."""
-    from app.services.ctem_attack_surface import SOURCE
+    from app.services.ctem.scoping.surface_source import SOURCE
 
     key = getattr(signal, "dedupe_key", "") or ""
     return (
@@ -289,7 +289,7 @@ def current_exposure(
 
 def drift_host(signal: Any) -> str:
     """The attack-surface host a ``new_host`` drift names (its baseline row's key), ``""`` for another drift."""
-    from app.services.ctem_attack_surface import SOURCE
+    from app.services.ctem.scoping.surface_source import SOURCE
 
     if not is_new_host_drift(signal):
         return ""
@@ -418,10 +418,10 @@ def _own_record(asset: Any, own: tuple[str, str] | None, before: datetime | None
 
 
 def _ip_holders(profile: Any, value: str) -> int:
-    from app.services.ctem_attack_surface import _ip_keys
+    from app.services.ctem.cases.observed_hosts import ip_keys
 
     holders = getattr(profile, "ip_holders", {}) or {}
-    return max((holders.get(key, 0) for key in _ip_keys(value)), default=0)
+    return max((holders.get(key, 0) for key in ip_keys(value)), default=0)
 
 
 def declared_asset(
@@ -435,7 +435,7 @@ def declared_asset(
 ) -> tuple[Any, str]:
     """The declared asset an observed *value* (and its *ip*) is, with what matched; ``(None, "")`` when none (#4233).
 
-    The profile index first (:func:`app.services.ctem_attack_surface.declared_match`), then the merged
+    The profile index first (:func:`app.services.ctem.cases.observed_hosts.declared_match`), then the merged
     inventory read as ``lookup_assets`` reads it (``organization_asset_store.IdentifierIndex.match``),
     so a host the agents and the case page call declared is declared here too. The #2840 guard holds
     on both: an address matches only the address itself or a name under an owned domain, never another
@@ -446,7 +446,7 @@ def declared_asset(
     (``(source, external_id)``, the record that raised the drift) is never the declared asset, nor an
     asset merging it whose other records were written at *before* or later (#5144).
     """
-    from app.services.ctem_attack_surface import _ip_keys, _owned_domain, declared_match, host_key
+    from app.services.ctem.cases.observed_hosts import declared_match, host_key, ip_keys, owned_domain
 
     profile = getattr(declared, "profile", declared)
     inventory = getattr(declared, "inventory", None)
@@ -469,12 +469,12 @@ def declared_asset(
         return (found[0], f"inventory {kind}") if found else (None, "")
 
     kind, found = inventory.match(value)
-    if kind == "ip" and key not in _ip_keys(value):
+    if kind == "ip" and key not in ip_keys(value):
         kind, found = "", []
     if found:
         return pick(kind, found)
     domains = getattr(profile, "domains", []) or []
-    if ip and (key in _ip_keys(ip) or _owned_domain(key, domains)):
+    if ip and (key in ip_keys(ip) or owned_domain(key, domains)):
         kind, found = inventory.match(ip)
         if found:
             return pick(kind, found)
@@ -542,7 +542,7 @@ async def declared_index(db: AsyncSession, organization_id: uuid.UUID) -> Any:
 
     The profile index and the merged inventory (#4233); an unreadable inventory leaves the profile alone.
     """
-    from app.services.ctem_attack_surface import _declared
+    from app.services.ctem.cases.observed_hosts import declared_hosts
     from app.services.ctem_scope_gate_store import _session_cached
     from app.services.inventory import asset_store as store
     from app.services.organization import profile as org_context
@@ -554,7 +554,7 @@ async def declared_index(db: AsyncSession, organization_id: uuid.UUID) -> Any:
         except Exception:
             logger.warning("CTEM drift: the merged inventory of %s is unreadable", organization_id, exc_info=True)
             inventory = None
-        return DeclaredIndex(_declared(profile), inventory)
+        return DeclaredIndex(declared_hosts(profile), inventory)
 
     return await _session_cached(db, ("drift-declared", organization_id), load)
 

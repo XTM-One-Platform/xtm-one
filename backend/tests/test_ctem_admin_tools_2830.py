@@ -45,6 +45,7 @@ from app.services.builtin_tools.ctem_admin import (
     RUN_PASS_TOOL,
     build_ctem_admin_tools,
 )
+from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
 
 ORG = uuid.uuid4()
 
@@ -141,7 +142,7 @@ async def test_every_tool_is_refused_for_a_non_administrator(
 
     monkeypatch.setattr(ctem_signal_purge, "start", _never)
     monkeypatch.setattr(ctem_signal_purge, "counts", _never)
-    monkeypatch.setattr(ctem_attack_surface, "scheduled_pass", _never)
+    monkeypatch.setattr(attack_surface_pass, "scheduled_pass", _never)
     monkeypatch.setattr(scope_gate, "evaluate_open", _never)
     monkeypatch.setattr(signals, "count_signals", _never)
     assert await _handler(member, name)(**kwargs) == NOT_ADMIN
@@ -242,16 +243,16 @@ async def test_a_bad_resync_window_is_refused_before_anything_is_deleted(
 
 
 @pytest.mark.parametrize(
-    ("name", "module"),
+    ("name", "module", "scheduled"),
     [
-        ("attack_surface", ctem_attack_surface),
-        ("evidence_health", ctem_evidence_health),
-        ("inside_state", ctem_inventory_staleness),
-        ("inventory_staleness", ctem_inventory_staleness),
+        ("attack_surface", ctem_attack_surface, attack_surface_pass),
+        ("evidence_health", ctem_evidence_health, evidence_health_pass),
+        ("inside_state", ctem_inventory_staleness, inventory_staleness_pass),
+        ("inventory_staleness", ctem_inventory_staleness, inventory_staleness_pass),
     ],
 )
 async def test_a_pass_runs_now_with_its_slot_released(
-    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, name: str, module: Any
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, name: str, module: Any, scheduled: Any
 ) -> None:
     admin = _admin()
     world.db = _Db(admin)
@@ -265,7 +266,7 @@ async def test_a_pass_runs_now_with_its_slot_released(
         return {"recorded": 2}
 
     monkeypatch.setattr(module, "release_pass_slot", _release)
-    monkeypatch.setattr(module, "scheduled_pass", _pass)
+    monkeypatch.setattr(scheduled, "scheduled_pass", _pass)
     answer = json.loads(await _handler(admin, RUN_PASS_TOOL)(name=name))
     assert answer["recorded"] == 2 and answer["pass"] in ("attack_surface", "evidence_health", "inventory_staleness")
     assert order == ["release", "pass"]
@@ -282,7 +283,7 @@ async def test_a_pass_that_is_off_says_why(world: SimpleNamespace, monkeypatch: 
         return None
 
     monkeypatch.setattr(ctem_attack_surface, "release_pass_slot", _release)
-    monkeypatch.setattr(ctem_attack_surface, "scheduled_pass", _off)
+    monkeypatch.setattr(attack_surface_pass, "scheduled_pass", _off)
     answer = json.loads(await _handler(admin, RUN_PASS_TOOL)(name="attack_surface"))
     assert answer["recorded"] == 0 and "skipped" in answer
 
@@ -302,7 +303,7 @@ async def test_a_pass_is_refused_while_a_purge_runs(
         raise AssertionError("the pass ran during a purge")
 
     monkeypatch.setattr(ctem_attack_surface, "release_pass_slot", _never)
-    monkeypatch.setattr(ctem_attack_surface, "scheduled_pass", _never)
+    monkeypatch.setattr(attack_surface_pass, "scheduled_pass", _never)
     assert await _handler(admin, RUN_PASS_TOOL)(name="attack_surface") == PURGE_RUNNING
 
 

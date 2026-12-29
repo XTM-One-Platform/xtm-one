@@ -29,10 +29,10 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.work_item import WorkItem
-from app.services import ctem_attack_surface as surface
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_drift_validation_reopen as reopen
+from app.services.ctem.cases import observed_hosts
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
 
@@ -71,7 +71,7 @@ DECLARED_BEFORE = _inventory({OWN, OTHER}, {OWN: SEEN, OTHER: SEEN - timedelta(d
 
 def _index(inventory: store.IdentifierIndex) -> drift.DeclaredIndex:
     profile = SimpleNamespace(owned_domains=[], assets_exposure=[])
-    return drift.DeclaredIndex(surface._declared(profile), inventory)
+    return drift.DeclaredIndex(observed_hosts.declared_hosts(profile), inventory)
 
 
 def _pure_signal() -> Any:

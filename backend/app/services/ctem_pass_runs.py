@@ -429,12 +429,13 @@ def case_sweep_settings() -> dict[str, Any]:
     """#4703: what the case sweep runs with: its budget and grace, the step floor, the cadence."""
     from app.services import ctem_background_passes as passes
     from app.services import ctem_case_loop as loop
+    from app.services.ctem.scheduling import case_sweep
 
     return {
         "budget_seconds": passes.PASS_BUDGET_SECONDS,
         "grace_seconds": passes.PASS_GRACE_SECONDS,
         "min_steps": 1,
-        "steps": len(loop.SWEEP_STEPS),
+        "steps": len(case_sweep.SWEEP_STEPS),
         "cadence_seconds": loop.sweep_seconds(),
     }
 

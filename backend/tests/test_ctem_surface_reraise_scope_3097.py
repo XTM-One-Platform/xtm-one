@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_attack_surface as surface
+from app.services.ctem.cases import observed_hosts
 from app.services.organization import profile as organization_context
 from app.services.organization.profile import DEFAULT_EXCLUDED_HOSTS, AttackSurfacePass
 
@@ -79,10 +80,10 @@ def _Db() -> Any:  # noqa: N802 - reads as the session it stands for
 
 def test_the_default_exclusions_cover_review_hosts_and_not_owned_hosts() -> None:
     patterns = AttackSurfacePass().excluded_hosts
-    assert surface.excluded_by("dev-pr-123.hub.staging.example.io", patterns) == "dev-pr-*"
-    assert surface.excluded_by("elasticsearch.dev-pr-9.example.io", patterns) == "*.dev-pr-*"
-    assert surface.excluded_by("www.example.io", patterns) == ""
-    assert surface.excluded_by("Tenant1.OCTI.example.io.", ["*.octi.example.io"]) == "*.octi.example.io"
+    assert observed_hosts.excluded_by("dev-pr-123.hub.staging.example.io", patterns) == "dev-pr-*"
+    assert observed_hosts.excluded_by("elasticsearch.dev-pr-9.example.io", patterns) == "*.dev-pr-*"
+    assert observed_hosts.excluded_by("www.example.io", patterns) == ""
+    assert observed_hosts.excluded_by("Tenant1.OCTI.example.io.", ["*.octi.example.io"]) == "*.octi.example.io"
 
 
 @pytest.mark.asyncio
