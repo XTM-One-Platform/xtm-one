@@ -15,6 +15,7 @@ from typing import Any
 
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario
+from app.services.ctem.core import card_leads
 from app.services.decision_ask import MAX_EFFECT_CHARS
 
 _COLLECTOR = ["security_system_collector"]
@@ -64,7 +65,7 @@ def test_a_bounded_run_under_a_collector_error_is_annotated_and_stays_recommende
     # Options that run nothing keep their effect.
     assert _effect(out, "B") == "Nothing runs until the collector is repaired."
     assert _effect(out, "C") == "Nothing runs."
-    assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
+    assert card_leads.HEALTHCHECK_LEAD in str(out["context"])
     assert healthcheck.apply_errors(out, _COLLECTOR) == out
 
 
@@ -79,14 +80,14 @@ def test_a_verdict_read_elsewhere_keeps_every_effect() -> None:
     out = healthcheck.apply_errors(_BOUNDED_ASK, _COLLECTOR, payload={"verdict_source": "edr_direct"})
     assert out["recommendation"] == "A"
     assert [o["effect"] for o in out["options"]] == [o["effect"] for o in _BOUNDED_ASK["options"]]
-    assert healthcheck.VERDICT_LEAD in str(out.get("context_full") or out["context"])
+    assert card_leads.VERDICT_LEAD in str(out.get("context_full") or out["context"])
 
 
 def test_a_recovered_healthcheck_removes_the_sentence() -> None:
     errored = healthcheck.apply_errors(_BOUNDED_ASK, _COLLECTOR)
     recovered = healthcheck.apply_errors(errored, [])
     assert [o["effect"] for o in recovered["options"]] == [o["effect"] for o in _BOUNDED_ASK["options"]]
-    assert healthcheck.HEALTHCHECK_LEAD not in str(recovered.get("context_full") or recovered["context"])
+    assert card_leads.HEALTHCHECK_LEAD not in str(recovered.get("context_full") or recovered["context"])
 
 
 def test_the_unscored_lead_keeps_the_closing_sentences_of_a_long_launch_effect() -> None:

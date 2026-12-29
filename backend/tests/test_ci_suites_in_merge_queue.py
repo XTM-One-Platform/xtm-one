@@ -19,6 +19,8 @@ request the e2e one skips with its shards, which reports its check as passed.
 from __future__ import annotations
 
 import fnmatch
+import os
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -116,16 +118,69 @@ def test_main_runs_the_suite_only_to_refresh_its_caches(name):
     assert triggers["schedule"], name
 
 
-def test_a_stalled_git_fetch_fails_and_is_retried_in_every_workflow_of_the_queue():
-    # With no minimum speed git waits on a silent connection until the job's
-    # limit, and the queue ejects the pull request with no failed test (#7210).
-    # The limit stays at 1 byte/s: while git's server prepares a pack it sends
-    # only 5 bytes every 5 seconds, which a higher limit reads as a stall.
-    stall = {"GIT_HTTP_LOW_SPEED_LIMIT": "1", "GIT_HTTP_LOW_SPEED_TIME": "60"}
-    in_the_queue = [path.name for path in sorted(WORKFLOWS.glob("*.y*ml")) if "merge_group" in _triggers(path.name)]
-    assert set(SUITES) < set(in_the_queue)
-    missing = [name for name in in_the_queue if not stall.items() <= (_workflow(name).get("env") or {}).items()]
-    assert not missing, f"merge_group workflows whose top-level env lacks {stall}: {missing}"
+# A one-commit fetch takes 3 to 14 seconds, the full history of editions.yml 43 to 56.
+FETCH_SECONDS = {"editions.yml": "180"}
+LIMIT_STEP = "Limit the time of a git fetch"
+
+
+def _workflows_of_the_queue() -> list[str]:
+    return [path.name for path in sorted(WORKFLOWS.glob("*.y*ml")) if "merge_group" in _triggers(path.name)]
+
+
+def test_every_checkout_of_the_queue_limits_the_time_of_its_git_fetch():
+    # A fetch that hangs holds the job until its limit, and the queue ejects the
+    # pull request with no failed test (#7210). Only a limit on the total time
+    # ends it: git's own minimum speed did not stop a real one.
+    names = _workflows_of_the_queue()
+    assert set(SUITES) < set(names)
+    scripts = set()
+    for name in names:
+        workflow = _workflow(name)
+        assert (workflow.get("env") or {}).get("GIT_FETCH_SECONDS") == FETCH_SECONDS.get(name, "60"), name
+        for job_name, job in workflow["jobs"].items():
+            steps = job.get("steps", [])
+            for i, step in enumerate(steps):
+                if str(step.get("uses", "")).startswith("actions/checkout@"):
+                    before = steps[i - 1] if i else {}
+                    assert before.get("name") == LIMIT_STEP, f"{name}: {job_name}"
+                    # The job's default directory exists only after the checkout.
+                    assert before["working-directory"] == "/", f"{name}: {job_name}"
+                    scripts.add(before["run"])
+                    # The checkout alone runs it: left on the job's PATH, the tests ran it for git.
+                    assert before["id"] == "limited-git", f"{name}: {job_name}"
+                    assert step["env"]["PATH"] == "${{ steps.limited-git.outputs.path }}", f"{name}: {job_name}"
+                    assert "GITHUB_PATH" not in before["run"], f"{name}: {job_name}"
+    assert len(scripts) == 1, "the workflows of the queue limit a fetch with different scripts"
+
+
+def test_a_git_fetch_past_its_limit_is_cut_and_any_other_git_command_is_not(tmp_path):
+    steps = _workflow("editions.yml")["jobs"]["editions"]["steps"]
+    script = next(step["run"] for step in steps if step.get("name") == LIMIT_STEP)
+    real = tmp_path / "real"
+    real.mkdir()
+    # Stands for git: `slow` hangs in a child process, as git's HTTP helper does.
+    (real / "git").write_text('#!/bin/bash\necho "ran:$*"\ncase "$*" in *slow*) sleep 3; echo ended ;; esac\n')
+    (real / "git").chmod(0o755)
+    output = tmp_path / "output"
+    env = {
+        "PATH": f"{real}:{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path / "runner temp"),
+        "GITHUB_OUTPUT": str(output),
+        "GIT_FETCH_SECONDS": "1",
+    }
+    subprocess.run(["bash", "-e", "-c", script], env=env, cwd="/", check=True)  # noqa: S603, S607
+    limited = {"PATH": output.read_text().strip().removeprefix("path=")}
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", *args], env=limited, capture_output=True, text=True, check=False)  # noqa: S603, S607
+
+    cut = git("-c", "protocol.version=2", "fetch", "slow")
+    assert cut.returncode == 124 and "ended" not in cut.stdout
+    assert "git fetch was cut after 1 s" in cut.stderr
+    done = git("fetch", "origin", "a b")
+    assert (done.returncode, done.stdout, done.stderr) == (0, "ran:fetch origin a b\n", "")
+    other = git("log", "slow")
+    assert (other.returncode, other.stdout) == (0, "ran:log slow\nended\n")
 
 
 def test_only_main_saves_the_image_cache():
@@ -256,6 +311,8 @@ def test_the_selection_base_is_the_merge_groups_or_the_merge_base_of_a_manual_ru
     # A private repository refuses an anonymous fetch: the base is fetched with the job's token.
     assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert "http.https://github.com/.extraheader=AUTHORIZATION: basic" in step["run"]
+    # A fetch that hangs is cut and tried again, like the checkout's own (#7210).
+    assert 'timeout --kill-after=10 "${GIT_FETCH_SECONDS:-60}"' in step["run"] and "for attempt in 1 2 3" in step["run"]
 
 
 def test_the_required_checks_report_even_a_cancelled_run():

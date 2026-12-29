@@ -11,7 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_control_measurement, ctem_version_match
+from app.services import ctem_control_measurement
+from app.services.ctem.core import card_leads
 from app.services.ctem.signals import version_card
 from app.services.decision_ask import (
     CUT_MARK,
@@ -68,13 +69,14 @@ def test_the_write_warning_names_where_the_rest_lives() -> None:
 def test_a_platform_line_never_costs_the_agent_its_evidence() -> None:
     stored = _stored(_long_ask())
     out = lead_full_context(stored, "Platform line.", full_context(stored), MAX_CONTEXT_CHARS)
-    assert out["context"].startswith("Platform line.\n") and len(out["context"]) <= MAX_CONTEXT_CHARS
-    assert out[FULL_CONTEXT_FIELD] == f"Platform line.\n{_EVIDENCE}"
+    subject, rest = _EVIDENCE.split(" Host 1 ", 1)
+    assert out["context"].startswith(f"{subject}\nPlatform line.\n") and len(out["context"]) <= MAX_CONTEXT_CHARS
+    assert out[FULL_CONTEXT_FIELD] == f"{subject}\nPlatform line.\nHost 1 {rest}"
 
 
 def test_a_platform_line_on_a_short_context_adds_no_full_context() -> None:
     out = lead_full_context({"question": "Go?"}, "Platform line.", "Short.", MAX_CONTEXT_CHARS)
-    assert out == {"question": "Go?", "context": "Platform line.\nShort."}
+    assert out == {"question": "Go?", "context": "Short.\nPlatform line."}
 
 
 def test_with_full_context_drops_a_stale_copy_when_the_card_shows_it_whole() -> None:
@@ -86,7 +88,7 @@ def test_the_control_measurement_line_keeps_the_agent_context_reachable() -> Non
     out = ctem_control_measurement.complete_ask(stored, 30)
     assert len(out["context"]) <= MAX_CONTEXT_CHARS
     assert ctem_control_measurement.has_line(out)
-    assert out[FULL_CONTEXT_FIELD].endswith(_EVIDENCE)
+    assert all(f"Host {n} runs" in out[FULL_CONTEXT_FIELD] for n in range(30))
 
 
 def test_the_version_match_line_keeps_the_agent_context_reachable() -> None:
@@ -94,5 +96,5 @@ def test_the_version_match_line_keeps_the_agent_context_reachable() -> None:
     match = {"running": "1.24.0", "affected": "< 1.25.3", "fixed": "1.25.3"}
     out = version_card.complete_ask(stored, match)
     assert len(out["context"]) <= MAX_CONTEXT_CHARS
-    assert out[FULL_CONTEXT_FIELD].startswith(ctem_version_match.LINE_LEAD)
-    assert out[FULL_CONTEXT_FIELD].endswith(_EVIDENCE)
+    assert out[FULL_CONTEXT_FIELD].splitlines()[1].startswith(card_leads.VERSION_LEAD)
+    assert all(f"Host {n} runs" in out[FULL_CONTEXT_FIELD] for n in range(30))

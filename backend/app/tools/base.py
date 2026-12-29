@@ -1452,10 +1452,10 @@ class ToolDefinition:
             when that call changes nothing (``sandbox_run_command`` with a
             ``run_id`` and no ``stop`` only waits for a running command).
         awaits_writes: A read-only call of the tool can wait for a job an
-            earlier call started, whose writes land during that wait (a check
-            run saves the files it wrote when it ends): the cached reads are
-            dropped after it as after a write
-            (:func:`call_keeps_cached_reads`).
+            earlier call started, or read its outcome, and that job's writes
+            land meanwhile (a check run saves the files it wrote when it ends,
+            a partner agent finishes its task): the cached reads are dropped
+            after it as after a write (:func:`call_keeps_cached_reads`).
         landed_probe: For a write whose effect a resumed turn cannot see in
             its sandbox workspace (an issue, a commit on a remote branch),
             the coroutine on a call's arguments that tells whether an

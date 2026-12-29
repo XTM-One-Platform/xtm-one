@@ -7369,13 +7369,16 @@ _REFETCHABLE_STUB_CACHED_TEMPLATE = (
 )
 #: The stub of a cleared result whose call may have CHANGED something (#7074):
 #: inviting a re-call there invites a second write. It says the call ran, that
-#: repeating it is not the way back to its result, and that a read is. Never
-#: matched by :data:`_REFETCHABLE_STUB_RE`: the breaker counts a repeat of it.
+#: repeating it is not the way back to its result, and that a read is. A
+#: question put to another agent has no such read: :data:`_ASK_AGAIN_RULE` says
+#: its answer may be asked for again (#7237). Never matched by
+#: :data:`_REFETCHABLE_STUB_RE`: the breaker counts a repeat of it.
+_ASK_AGAIN_RULE = "a question whose answer no read returns may be asked again if still needed"
 _CLEARED_WRITE_STUB_TEMPLATE = (
     "[Earlier {tool} result{target} ({chars} chars{digest}) cleared to keep the "
     "working context focused; its content is no longer shown. The call already "
     "ran and may have changed data: do NOT repeat it to see its result, check "
-    "what it did with a read. " + _REMOVED_RESULT_RULE + "]"
+    "what it did with a read (" + _ASK_AGAIN_RULE + "). " + _REMOVED_RESULT_RULE + "]"
 )
 
 
@@ -8054,8 +8057,10 @@ def _unwritten_turn_results(
     the turn, #4596): they are neither returned nor counted, so they never
     spend the budget the others need. Past *budget_chars*, a result no larger
     than *budget_chars* is still protected while the protected total stays
-    within *gate_chars* (``None``: no such extension); a larger one, or one
-    past the gate, ends the walk as before.
+    within *gate_chars* (``None``: no such extension). A result that does not
+    fit is left out alone and the walk goes on: one oversized read never
+    unprotects the smaller results called before it (#7237), and the
+    protected total keeps the same bounds.
     """
     last_substantive = -1
     for index in range(len(messages) - 1, -1, -1):
@@ -8075,7 +8080,7 @@ def _unwritten_turn_results(
         if budget_chars is not None and used + size > budget_chars:
             within_gate = gate_chars is not None and size <= budget_chars and used + size <= gate_chars
             if not within_gate:
-                break
+                continue
         used += size
         protected.add(id(msg))
     return protected
@@ -9230,7 +9235,7 @@ def _rerun_hint(arguments: object, tool_name: str, *, is_write: bool = False) ->
     if is_write:
         return (
             f"{tool_name}({args}) already ran and may have changed data: do NOT repeat it "
-            "to see its result, check what it did with a read"
+            f"to see its result, check what it did with a read ({_ASK_AGAIN_RULE})"
         )
     return f"re-run {tool_name}({args}) to read the rest"
 

@@ -78,6 +78,7 @@ from app.a2a.protocol import (
     A2AState,
     dialect_for,
     instance_metadata,
+    is_collect,
     method_for,
     normalise_transport,
     outbound_configuration,
@@ -2234,7 +2235,7 @@ async def delegate(
                 continuation_owned = True
         if continuation_owned:
             owned_task_id = continue_task_id
-            if not message:
+            if is_collect(message, continue_task_id):
                 # A collect of a delegation that already ended: the caller's
                 # only way to read its own row (outcome, reason, when). Read
                 # back, never recorded again, nothing sent.
@@ -2298,7 +2299,7 @@ async def delegate(
     # The same argument rather than a second tool, because a tool's description
     # is serialised into the model's schema on every turn of every run bound to
     # this partner.
-    collecting = bool(continue_task_id) and not (message or "").strip()
+    collecting = is_collect(message, continue_task_id)
     # The caller may bound its own attempt below the configured ceiling. A
     # sweep asking "is it terminal yet" of many rows in turn needs an answer,
     # not a full wait: at the ceiling one still-running partner costs the whole
