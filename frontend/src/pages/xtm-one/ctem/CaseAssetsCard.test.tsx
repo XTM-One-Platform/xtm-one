@@ -670,6 +670,27 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(recorded.filter(([, text]) => !text.includes("登録") || text.includes("記録"))).toEqual([]);
   });
 
+  it.each([
+    [1, 0, "No device is proven exposed, but the case waits for an answer on 1 device its evidence requests ask about: a person decides."],
+    [2, 1, "No device is proven exposed, but the case waits for an answer on 2 devices its evidence requests ask about and 1 device has no data: a person decides."],
+  ])("says the case waits for an answer on the %i devices it asks about, %i with no data beside them (#7276)", (asked, unread, said) => {
+    const rows = Array.from({ length: asked + unread }, (_, n) => row(`srv-${n}`, "no_data", { affected: false }));
+    draw(table(rows, { closing: { counts: { no_data: asked + unread }, closable: false, asked, asked_no_data: asked } }));
+    const closing = screen.getByTestId("ctem-case-asset-closing");
+    expect(closing).toHaveAttribute("data-closable", "false");
+    expect(closing.textContent).toContain(said);
+    expect(screen.getByTestId("ctem-case-asset-closing-decision")).toHaveTextContent("Decision needed: Answer the pending evidence requests of the case.");
+  });
+
+  it("says the rows are a sample of the devices matched by software name, and nothing when all are listed (#7276)", () => {
+    const rows = Array.from({ length: 10 }, (_, n) => row(`lapt-${n}`, "no_data"));
+    const drawn = draw(table(rows, { matched_at_least: 88 }));
+    expect(screen.getByTestId("ctem-case-asset-table-sample")).toHaveTextContent("At least 88 devices matched by software name, 10 listed here");
+    drawn.unmount();
+    draw(table(rows, { matched_at_least: null }));
+    expect(screen.queryByTestId("ctem-case-asset-table-sample")).toBeNull();
+  });
+
   it("says when the title names another version than the recorded fix, and nothing without a recorded fix (#6694)", () => {
     const rows = table([row("mac-01", "exposed")]);
     const drawGap = (fixes: string[], locale?: string, named = "26.7.1", product = "macOS") =>
