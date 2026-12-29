@@ -15,8 +15,8 @@ import pytest
 from app.core.security import decrypt_json, encrypt_value
 from app.integrations.providers.jira import _common as jira
 from app.integrations.providers.jira import ticketing as jira_tk
-from app.services import ctem_ticketing as tk
 from app.services.ctem.cases import ticket_record
+from app.services.ctem.ticketing import ticketing as tk
 
 CLOUD = "11111111-2222-3333-4444-555555555555"
 SITE = "https://acme.atlassian.net"

@@ -124,7 +124,7 @@ def test_versions_and_families_never_change_the_number_of_entries():
 
 def test_the_posture_stamp_never_reads_the_os_families():
     """posture_inputs_stamp asks matcher_software for no OS family (#3164): the fingerprint hashes none."""
-    from app.services import ctem_posture_inputs as inputs
+    from app.services.ctem.reporting import posture_inputs as inputs
 
     with_families = [
         {"vendor": "Microsoft", "product": "Edge", "cpe": "", "versions": ["120"], "os_families": ["windows"]}

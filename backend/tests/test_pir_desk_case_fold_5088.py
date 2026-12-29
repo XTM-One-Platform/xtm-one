@@ -155,8 +155,8 @@ async def test_a_followup_card_on_a_report_with_no_threat_is_gone() -> None:
 
 
 async def test_the_case_lists_the_pir_desk_cards_linked_to_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_gate_order as order
     from app.services import work_item as work_item_service
+    from app.services.ctem.decisions import gate_order as order
 
     case_id = str(uuid.uuid4())
 

@@ -17,10 +17,10 @@ import pytest
 
 from app.agents import opencti_pir_desk as desk
 from app.models.ctem_case import OPEN_STATES, CtemCase
-from app.services import ctem_scope_gate as gate
 from app.services.builtin_tools import ctem_signals as ctem_tools
 from app.services.ctem.cases import case_open
 from app.services.ctem.scoping import admission, case_join, fix_resolution, pending_events, threat_keys
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization import profile as oc
 from tests.test_ctem_case_upgrade_family_3197 import NOW, ORG, _db, _opening_on, _Session  # noqa: F401 (fixture)
 

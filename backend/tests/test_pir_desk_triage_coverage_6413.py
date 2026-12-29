@@ -15,8 +15,8 @@ from typing import Any
 import pytest
 
 from app.agents import opencti_pir_desk as desk
-from app.services import ctem_signals as signals
 from app.services.ctem.cases import signal_record
+from app.services.ctem.signals import signals
 
 RULE = "c0ffee00-1111-4222-8333-bbbbbbbbbbbb"
 HITS_KEY = f"pir-desk:hits:{RULE}"

@@ -38,21 +38,21 @@ OWN_PLATFORMS = frozenset({"filigran ai", "openaev", "opencrq", "opencti"})
 
 #: Modules that read one source, or hold one reader per source: they may name the sources, never a product.
 SOURCE_ADAPTERS: dict[str, str] = {
-    "services/ctem_aikido_bare_name_repair.py": "repairs the signals Aikido sent",
-    "services/ctem_attack_surface.py": "why each connected source it cannot read has no pass",
-    "services/ctem_background_passes.py": "the registry of the source passes",
-    "services/ctem_code_findings.py": "the spec of Defender's findings",
+    "services/ctem/repairs/aikido_bare_name_repair.py": "repairs the signals Aikido sent",
+    "services/ctem/surface/attack_surface.py": "why each connected source it cannot read has no pass",
+    "services/ctem/scheduling/background_passes.py": "the registry of the source passes",
+    "services/ctem/sources/code_findings.py": "the spec of Defender's findings",
     "services/ctem/cases/source_control_reads.py": "reads Defender's members",
-    "services/ctem_repository_scope_repair.py": "repairs the signals GitHub sent before #4205",
-    "services/ctem_signal_listeners.py": "one extractor per webhook source",
-    "services/ctem_upgrade_repairs.py": "the registry of the one-time repairs, each named after what it repairs",
+    "services/ctem/repairs/repository_scope_repair.py": "repairs the signals GitHub sent before #4205",
+    "services/ctem/signals/signal_listeners.py": "one extractor per webhook source",
+    "services/ctem/repairs/upgrade_repairs.py": "the registry of the one-time repairs, each named after what it repairs",
 }
 
 #: ``(module, definition)`` holding a standard vocabulary, a format or a display name. None may decide whether a
 #: device is vulnerable.
 VOCABULARIES: dict[tuple[str, str], str] = {
-    ("services/ctem_cases_view.py", "_RULE_EXTENSIONS"): "file extension of each rule language, as agents write it",
-    ("services/ctem_case_versions.py", "_ECOSYSTEM_ALIASES"): "package ecosystem names, mapped to their purl type",
+    ("services/ctem/reporting/cases_view.py", "_RULE_EXTENSIONS"): "file extension of each rule language, as agents write it",
+    ("services/ctem/assets/case_versions.py", "_ECOSYSTEM_ALIASES"): "package ecosystem names, mapped to their purl type",
     ("services/ctem/cases/source_control_reads.py", "SOURCE_LABEL"): "display name of the source",
     (
         "integrations/providers/github/dependabot_close_guard.py",
@@ -70,10 +70,10 @@ VOCABULARIES: dict[tuple[str, str], str] = {
         "integrations/providers/github/dependabot_close_guard.py",
         "is_declaration_manifest",
     ): "manifest file names of each ecosystem",
-    ("services/ctem_pqc_compliance.py", "REQUIREMENTS"): "the published requirements and their text",
-    ("services/ctem_product_identity.py", "DISTRIBUTION_PREFIXES"): "package name prefixes of the distributions",
-    ("services/ctem_product_identity.py", "ECOSYSTEM_TARGETS"): "purl types and the CPE target_sw words of each",
-    ("services/ctem_signals.py", "PROVIDER_NAMES"): "display name of each source",
+    ("services/ctem/surface/pqc_compliance.py", "REQUIREMENTS"): "the published requirements and their text",
+    ("services/ctem/assets/product_identity.py", "DISTRIBUTION_PREFIXES"): "package name prefixes of the distributions",
+    ("services/ctem/assets/product_identity.py", "ECOSYSTEM_TARGETS"): "purl types and the CPE target_sw words of each",
+    ("services/ctem/signals/signals.py", "PROVIDER_NAMES"): "display name of each source",
 }
 
 _TIME = "time windows, not the operating system"
@@ -85,18 +85,18 @@ OTHER_MEANINGS: dict[tuple[str, str], str] = {
     ("integrations/providers/horizon3/retest.py", "portal"): _FIELD,
     ("integrations/providers/horizon3/signals.py", "portal"): _FIELD,
     ("services/builtin_tools/ctem_admin.py", "windows"): _TIME,
-    ("services/ctem_case_delete.py", "flow"): "the platform's own flows",
+    ("services/ctem/cases/case_delete.py", "flow"): "the platform's own flows",
     ("services/ctem/cases/title_author.py", "someone"): "the pronoun, a vendor in a fixture",
-    ("services/ctem_case_stall.py", "someone"): "the pronoun, a vendor in a fixture",
+    ("services/ctem/cases/case_stall.py", "someone"): "the pronoun, a vendor in a fixture",
     ("services/ctem/cases/detection_platform.py", "flow"): "the common word, never a platform by itself",
     ("services/ctem/cases/detection_platform.py", "xdr"): "a class of tool (EDR, XDR, SIEM), not one product",
-    ("services/ctem_pass_runs.py", "slack"): "spare time before a limit",
-    ("services/ctem_primary_assets.py", "installer"): "the common noun",
-    ("services/ctem_signal_inbox_metrics.py", "windows"): _TIME,
-    ("services/ctem_signal_purge.py", "windows"): _TIME,
-    ("services/ctem_signal_resync.py", "windows"): _TIME,
-    ("services/ctem_signal_retention.py", "windows"): _TIME,
-    ("services/ctem_validation_healthcheck.py", "xdr"): "a class of tool (EDR, XDR, SIEM), not one product",
+    ("services/ctem/scheduling/pass_runs.py", "slack"): "spare time before a limit",
+    ("services/ctem/assets/primary_assets.py", "installer"): "the common noun",
+    ("services/ctem/reporting/signal_inbox_metrics.py", "windows"): _TIME,
+    ("services/ctem/scheduling/signal_purge.py", "windows"): _TIME,
+    ("services/ctem/scheduling/signal_resync.py", "windows"): _TIME,
+    ("services/ctem/scheduling/signal_retention.py", "windows"): _TIME,
+    ("services/ctem/validation/validation_healthcheck.py", "xdr"): "a class of tool (EDR, XDR, SIEM), not one product",
 }
 
 #: Rules on a product, a system, a framework or its vendor: occurrences per module and name. The last ones left with
@@ -220,12 +220,12 @@ def test_generic_code_passes(source: str) -> None:
 
 def test_an_adapter_names_its_source_but_no_product() -> None:
     rows = product_rules.findings(ast.parse("def read(x):\n    return x == 'wiz' or x == 'macos'"))
-    assert {r.name for r in rows if not _kept("services/ctem_upgrade_repairs.py", r)} == {"macos"}
+    assert {r.name for r in rows if not _kept("services/ctem/repairs/upgrade_repairs.py", r)} == {"macos"}
     assert {r.name for r in rows if not _kept("services/ctem_new.py", r)} == {"wiz", "macos"}
 
 
 def test_a_source_read_on_the_schedule_reads_its_catalog_name() -> None:
-    from app.services.ctem_signals import provider_name
+    from app.services.ctem.signals.signals import provider_name
 
     names = [provider_name(key) for key in ("horizon3", "picus", "attackiq")]
     assert names == ["Horizon3 NodeZero", "Picus Security", "AttackIQ"]

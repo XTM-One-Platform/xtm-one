@@ -11,8 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_decision_routing as routing
 from app.services.ctem.cases import decision_route
+from app.services.ctem.decisions import decision_routing as routing
 
 OWNER = uuid.UUID("00000000-0000-4000-8000-000000000001")
 OTHER = uuid.UUID("00000000-0000-4000-8000-000000000002")

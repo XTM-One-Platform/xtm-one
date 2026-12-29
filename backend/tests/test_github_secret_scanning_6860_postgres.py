@@ -18,9 +18,9 @@ from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding as F
 from app.models.organization import Organization
 from app.models.organization_profile import OrganizationProfileRecord
-from app.services import ctem_code_findings as ccf
-from app.services import ctem_signal_sources as sources
 from app.services.ctem.cases import source_events
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.sources import code_findings as ccf
 from app.services.inventory.connectors import code
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 

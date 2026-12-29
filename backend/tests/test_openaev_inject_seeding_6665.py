@@ -237,10 +237,10 @@ async def test_an_unreadable_inject_list_adds_nothing_to_the_results() -> None:
 
 async def test_a_gap_reads_which_controls_nothing_can_score(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core import database
-    from app.services import ctem_validation_healthcheck as healthcheck
-    from app.services import ctem_validation_window as window
     from app.services.ctem.cases import validation_state
     from app.services.ctem.core import product_credentials
+    from app.services.ctem.validation import validation_healthcheck as healthcheck
+    from app.services.ctem.validation import validation_window as window
 
     class _Session:
         async def __aenter__(self) -> None:

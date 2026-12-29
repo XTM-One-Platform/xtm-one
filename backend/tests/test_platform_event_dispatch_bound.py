@@ -9,7 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_case_opening, platform_events
+from app.services import platform_events
+from app.services.ctem.cases import case_opening as ctem_case_opening
 
 
 @pytest.mark.parametrize(
@@ -67,7 +68,7 @@ async def test_the_recompute_and_a_drain_pass_take_the_same_vertical_lock():
 def test_the_recompute_write_phase_holds_the_vertical_lock():
     import inspect
 
-    from app.services import ctem_cases_source
+    from app.services.ctem.cases import cases_source as ctem_cases_source
 
     source = inspect.getsource(ctem_cases_source.recompute_for_user)
     assert source.index("hold_vertical_lock(db, vertical)") < source.index("store.apply_recompute(")

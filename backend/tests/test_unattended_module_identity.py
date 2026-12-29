@@ -40,10 +40,10 @@ from app.integrations.providers.opencti.capabilities import (
     query_requirement,
     root_fields,
 )
-from app.services import ctem_metrics_collector as collector
 from app.services import module_identity
 from app.services.ctem.cases import stack_matcher
 from app.services.ctem.core import product_credentials
+from app.services.ctem.reporting import metrics_collector as collector
 
 BACKEND = Path(__file__).resolve().parents[1]
 CURRENT = "7.260917.0"
@@ -250,7 +250,7 @@ def test_every_collector_query_is_checked_against_the_table():
     source = "\n".join(
         path.read_text(encoding="utf-8")
         for path in (
-            BACKEND / "app" / "services" / "ctem_metrics_collector.py",
+            BACKEND / "app" / "services" / "ctem" / "reporting" / "metrics_collector.py",
             package / "posture_reads.py",
             package / "stack_reads.py",
         )

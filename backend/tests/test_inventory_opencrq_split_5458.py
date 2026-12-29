@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencrq import supporting_assets
-from app.services import ctem_upgrade_repairs
+from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 from app.services.inventory import asset_identity as ident
 from app.services.inventory import asset_store as store
 from app.services.inventory import opencrq_detail_repair as repair

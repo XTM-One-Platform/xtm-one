@@ -4,11 +4,11 @@
 
 import pytest
 
-from app.services import ctem_case_gate_products as gate_products
-from app.services import ctem_case_versions as versions
-from app.services import ctem_primary_assets as assets
+from app.services.ctem.assets import case_gate_products as gate_products
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import inventory_rows
-from app.services.ctem_fixed_version import platform_of_software
+from app.services.ctem.assets import primary_assets as assets
+from app.services.ctem.assets.fixed_version import platform_of_software
 from app.services.inventory import systems
 
 

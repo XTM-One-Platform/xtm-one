@@ -16,9 +16,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.providers.opencti import deliveries as opencti
-from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_findings as ef
 from app.services.ctem.signals import listener
+from app.services.ctem.signals import signal_listeners as listeners
 from tests.test_source_findings_5213 import ORG, _Db, _Result
 
 CVE = "CVE-2026-4242"

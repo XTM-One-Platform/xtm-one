@@ -11,10 +11,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_gate_route_repair as repair
-from app.services import ctem_decision_routing as routing
 from app.services import work_item as work_item_service
 from app.services.ctem.cases import decision_route
+from app.services.ctem.decisions import decision_routing as routing
+from app.services.ctem.repairs import case_gate_route_repair as repair
 
 CASE = uuid.UUID("00000000-0000-4000-8000-0000000000c1")
 MEMBER = uuid.UUID("00000000-0000-4000-8000-000000000011")
@@ -259,6 +259,6 @@ async def test_the_boot_repair_leaves_a_person_route(monkeypatch: pytest.MonkeyP
 
 
 def test_the_repair_runs_with_the_upgrade_repairs() -> None:
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 
     assert "ctem-case-gate-route-repair" in [name for name, _ in ctem_upgrade_repairs._repairs()]

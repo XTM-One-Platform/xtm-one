@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_openaev_events as aev
+from app.services.ctem.cases import openaev_events as aev
 from app.services.ctem.scoping import openaev_injects
 
 

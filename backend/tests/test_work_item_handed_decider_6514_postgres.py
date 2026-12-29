@@ -19,9 +19,9 @@ import app.services.work_item as wi_service
 from app.models.fleet import FleetMember
 from app.models.work_item import WorkItem
 from app.models.workspace import Workspace
-from app.services import ctem_decision_routing as routing
 from app.services.company_managed_writes import agent_writer, person_writer
 from app.services.ctem.cases import decision_route
+from app.services.ctem.decisions import decision_routing as routing
 from tests.test_work_item_handed_to_owner_postgres import _fleet, _hand, _private_agent
 from tests.test_work_item_workspace_scope_postgres import _make_user, _pointed_at_db, _temp_database
 

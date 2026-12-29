@@ -181,7 +181,7 @@ async def test_the_upgrade_repair_is_not_started_again_at_a_restart_once_attempt
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.core import redis as redis_mod
-    from app.services import ctem_family_key_repair as repair
+    from app.services.ctem.repairs import family_key_repair as repair
 
     fake = _Redis()
 
@@ -213,7 +213,7 @@ async def test_the_upgrade_repair_is_not_started_again_at_a_restart_once_attempt
 
 
 def test_the_upgrade_repair_runs_outside_the_worker_pool() -> None:
-    from app.services import ctem_family_key_repair as repair
+    from app.services.ctem.repairs import family_key_repair as repair
 
     assert "maintenance_session as async_session" in inspect.getsource(repair.run_upgrade_repair)
 

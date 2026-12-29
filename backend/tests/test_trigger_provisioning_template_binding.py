@@ -263,7 +263,7 @@ async def test_a_skipped_poll_is_shown_with_its_reason_then_cleared(monkeypatch:
 
 @pytest.mark.asyncio
 async def test_the_pir_score_reread_uses_the_provisioned_integration(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_trigger_rules
+    from app.services.ctem.scoping import trigger_rules as ctem_trigger_rules
 
     own = _integration(RUN_AS)
     db = FakeDb([own])

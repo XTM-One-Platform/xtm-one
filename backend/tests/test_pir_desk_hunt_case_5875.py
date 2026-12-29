@@ -23,11 +23,11 @@ from app.models.ctem_case import CtemCase
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_case_stall as stall
-from app.services import ctem_gate_order as order
 from app.services import pir_desk_case_fold as pir
 from app.services import work_item as work_item_service
+from app.services.ctem.cases import case_stall as stall
 from app.services.ctem.cases import open_gates
+from app.services.ctem.decisions import gate_order as order
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner
 

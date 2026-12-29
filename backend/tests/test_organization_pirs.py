@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 
 from app.models.organization_pir import OrganizationPir
-from app.services import ctem_trigger_rules as rules
 from app.services import opencti_trigger_provisioning as prov
+from app.services.ctem.scoping import trigger_rules as rules
 from app.services.organization import opencti_pirs, pirs
 from app.services.organization.profile import OrganizationProfile
 

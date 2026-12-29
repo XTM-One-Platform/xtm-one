@@ -32,7 +32,7 @@ from app.models.organization_asset_record import (
     OrganizationAssetRecord,
     OrganizationPrimaryAssetLink,
 )
-from app.services.ctem_primary_assets import asset_primary_assets, primary_asset_key, primary_asset_supporters
+from app.services.ctem.assets.primary_assets import asset_primary_assets, primary_asset_key, primary_asset_supporters
 from app.services.inventory import query as q
 from app.services.inventory.query import group_source_id  # the real one: conftest stubs q's
 from tests.scratch_database import ALL_TABLES, scratch_database

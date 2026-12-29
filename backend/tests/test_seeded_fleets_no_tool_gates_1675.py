@@ -20,10 +20,10 @@ from typing import Any
 import pytest
 
 from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED, GATE_OFFERED_TOOLS
-from app.services import ctem_gate_order as order
 from app.services import fleet_autonomy
-from app.services.ctem_case_status import after_gate
-from app.services.ctem_cases import CaseRuleError, check_transition
+from app.services.ctem.cases.case_status import after_gate
+from app.services.ctem.cases.cases import CaseRuleError, check_transition
+from app.services.ctem.decisions import gate_order as order
 
 NOW = datetime(2026, 11, 24, 6, 0, tzinfo=UTC)
 

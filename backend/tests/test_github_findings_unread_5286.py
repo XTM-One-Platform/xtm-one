@@ -15,7 +15,7 @@ import pytest
 
 from app.integrations.providers.github import GITHUB_API, code_host
 from app.integrations.providers.github.code_host import DEPENDABOT_PERMISSION
-from app.services import ctem_code_findings_sync as sync
+from app.services.ctem.sources import code_findings_sync as sync
 from app.services.inventory.connectors import code
 
 REPO = {"id": 4242, "name": "api", "full_name": "acme/api", "owner": {"login": "acme"}, "archived": False}

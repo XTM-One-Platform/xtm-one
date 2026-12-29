@@ -15,7 +15,7 @@ from datetime import date
 
 import pytest
 
-from app.services import ctem_scope_gate as gate
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.inventory import platform_import as imp
 from app.services.inventory.connectors import code
 from app.services.organization import profile as oc

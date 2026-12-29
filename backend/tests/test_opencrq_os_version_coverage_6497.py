@@ -16,11 +16,11 @@ from app.integrations.providers.opencrq._common import _fmt_supporting_asset
 from app.integrations.providers.opencrq.procedure_manifest import parse_manifest
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_evidence_health as health
 from app.services import exposure_findings_push as findings_push
 from app.services.ctem.cases import case_open, coverage_cases, member_close
 from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import coverage_causes, pending_events
+from app.services.ctem.sources import evidence_health as health
 from app.services.inventory import asset_store
 from app.services.inventory import outbound_opencrq as crq
 from tests.test_ctem_coverage_rollup_5587 import (  # noqa: F401 - _quiet is a fixture

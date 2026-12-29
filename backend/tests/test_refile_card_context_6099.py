@@ -21,10 +21,10 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_execution_failure_link as link
 from app.services import work_item_case_decision_fold as fold
+from app.services.ctem.cases.detection_gap_merge import UNDRAFTED_DONE_EFFECT, corrected_gap_ask
 from app.services.ctem.core import card_leads
-from app.services.ctem_detection_gap_merge import UNDRAFTED_DONE_EFFECT, corrected_gap_ask
+from app.services.ctem.validation import execution_failure_link as link
 from app.services.decision_ask import FULL_CONTEXT_FIELD
 from app.services.work_item_ask_backfill import card_unreadable
 

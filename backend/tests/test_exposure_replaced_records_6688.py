@@ -9,11 +9,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_unaffected_close as close
 from app.services import exposure_replaced_records as replaced
 from app.services.ctem.assets import case_findings
 from app.services.ctem.assets.case_flaw import CaseFlaw
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.cases import case_unaffected_close as close
 from app.services.ctem.risks import close_reasons
 from app.services.exposure_replaced_records import CurrentRecord, OldFinding, Reading, Ref, judge, read_version
 

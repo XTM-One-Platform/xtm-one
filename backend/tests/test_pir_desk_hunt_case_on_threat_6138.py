@@ -17,9 +17,9 @@ import pytest
 
 from app.agents import opencti_pir_desk as desk
 from app.models.ctem_case import CtemCase
-from app.services import ctem_scope_gate as gate
 from app.services.ctem.cases import case_open
 from app.services.ctem.scoping import admission, case_join, fix_resolution, pending_events, threat_keys
+from app.services.ctem.scoping import scope_gate as gate
 from tests.test_ctem_case_upgrade_family_3197 import NOW, ORG, _db, _opening_on, _Session  # noqa: F401 (fixture)
 
 THREAT = "f1e2d3c4-b5a6-4978-8a6b-5c4d3e2f1a0b"

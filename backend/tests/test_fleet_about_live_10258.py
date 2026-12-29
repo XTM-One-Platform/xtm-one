@@ -277,7 +277,7 @@ async def test_a_broken_binding_is_not_met_and_an_unshared_one_is_unreadable_nev
 
 
 def test_the_ticketing_destination_state_2888():
-    from app.services.ctem_ticketing import TargetCheck
+    from app.services.ctem.ticketing.ticketing import TargetCheck
 
     assert fleet_about.ticketing_state(TargetCheck(ok=True), "ITS") == (MET, "", {})
     missing = TargetCheck(ok=False, problem="404", fix_code="fix_ticketing_project")

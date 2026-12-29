@@ -272,7 +272,7 @@ async def test_used_attempts_are_an_owner_finding_naming_the_item(started: list[
 async def test_a_change_recorded_for_the_decision_starts_no_further_run(started: list[dict[str, Any]]) -> None:
     from app.models.ctem_case import CtemCase
     from app.models.organization import Organization
-    from app.services import ctem_case_status
+    from app.services.ctem.cases import case_status as ctem_case_status
     from app.services.ctem.cases import change_record
 
     async with _database() as db, db.sessions() as session:

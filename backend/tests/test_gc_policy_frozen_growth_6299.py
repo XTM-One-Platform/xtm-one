@@ -308,7 +308,8 @@ def test_a_process_with_an_interval_thaw_ignores_the_end_of_a_job() -> None:
 
 async def test_the_syncs_and_the_scanner_runs_are_long_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core import database
-    from app.services import background_role, ctem_scanner_findings, organizations
+    from app.services import background_role, organizations
+    from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
     from app.services.ctem.sources import schedule
     from app.services.inventory import sync
 

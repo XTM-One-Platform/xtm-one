@@ -28,7 +28,8 @@ from app.models.assignment import Assignment
 from app.models.fleet import Fleet, FleetMember
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import assignment_helpers, autonomous, ctem_scope_gate_store, fleet_autonomy, fleet_runs, work_item
+from app.services import assignment_helpers, autonomous, fleet_autonomy, fleet_runs, work_item
+from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 from app.services.fleet_source_holders import fleet_source_holders_block
 from app.services.organization import injection, profile
 from app.services.workspaces import create_workspace

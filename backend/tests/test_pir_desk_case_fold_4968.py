@@ -25,9 +25,9 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-from app.services import ctem_scope_gate as gate
 from app.services import pir_desk_case_fold as pir
 from app.services import work_item_case_decision_fold as fold
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.ctem.scoping import threat_keys
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database

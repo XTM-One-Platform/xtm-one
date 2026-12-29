@@ -14,9 +14,9 @@ import pytest
 
 from app.integrations.providers.openaev import inventory_reads
 from app.integrations.providers.opencti import systems
-from app.services import ctem_evidence_health as health
-from app.services import ctem_signal_listeners as listeners
 from app.services import xtm_one_authorship as authorship
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.sources import evidence_health as health
 from app.services.inventory.outbound_opencti import SYSTEM_DESCRIPTION
 
 XTM_REF = {"source_name": "xtm-one", "external_id": "finding-1"}

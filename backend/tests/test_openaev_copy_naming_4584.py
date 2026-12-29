@@ -353,7 +353,7 @@ class _Case:
 
 
 async def test_the_boot_repair_names_and_links_a_duplicate_copy_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_openaev_copy_repair as repair_mod
+    from app.services.ctem.repairs import openaev_copy_repair as repair_mod
 
     monkeypatch.setattr(repair_mod, "flag_modified", lambda *_: None)
     scenarios = {"copy-1": {"scenario_id": "copy-1", "scenario_name": "Coverage (duplicate)", "scenario_tags": []}}
@@ -378,7 +378,7 @@ async def test_the_boot_repair_names_and_links_a_duplicate_copy_once(monkeypatch
 
 
 async def test_the_boot_repair_leaves_a_clean_scenario_and_a_scenario_ref_alone() -> None:
-    from app.services import ctem_openaev_copy_repair as repair_mod
+    from app.services.ctem.repairs import openaev_copy_repair as repair_mod
 
     async def read(path: str) -> Any:
         if path.startswith("/api/exercises/"):
@@ -399,7 +399,7 @@ async def test_the_boot_repair_leaves_a_clean_scenario_and_a_scenario_ref_alone(
 
 
 async def test_the_boot_repair_counts_an_unread_or_refused_entry_pending_and_a_gone_one_not() -> None:
-    from app.services import ctem_openaev_copy_repair as repair_mod
+    from app.services.ctem.repairs import openaev_copy_repair as repair_mod
 
     async def read(path: str) -> Any:
         if path == "/api/exercises/sim-unread":
@@ -449,7 +449,7 @@ async def test_the_boot_repair_writes_its_marker_only_when_nothing_is_pending(
     monkeypatch: pytest.MonkeyPatch, pending: int, marked: bool
 ) -> None:
     from app.core import database
-    from app.services import ctem_openaev_copy_repair as repair_mod
+    from app.services.ctem.repairs import openaev_copy_repair as repair_mod
 
     marks: list[bool] = []
 

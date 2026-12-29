@@ -21,11 +21,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.integrations.providers.tenable import findings as tenable_findings
-from app.services import ctem_code_findings, ctem_scanner_findings
-from app.services import ctem_signal_sources as sources
 from app.services import exposure_findings as ef
 from app.services.ctem.cases import signal_record
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.sources import code_findings as ctem_code_findings
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 from app.services.ctem.sources import schedule
 
 ORG = uuid.uuid4()

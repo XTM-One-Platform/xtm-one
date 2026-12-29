@@ -6,8 +6,8 @@ import uuid
 from datetime import date
 from typing import Any
 
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.inventory.connectors import opencrq_links as links
 from app.services.organization import profile as oc
 

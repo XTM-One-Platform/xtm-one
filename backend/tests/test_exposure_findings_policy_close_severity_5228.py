@@ -61,7 +61,7 @@ def test_a_check_id_still_wins_over_the_policy() -> None:
 
 def test_wiz_issue_rule_id_reaches_the_evidence() -> None:
     from app.integrations.providers.wiz import deliveries as wiz
-    from app.services import ctem_signal_listeners as listeners
+    from app.services.ctem.signals import signal_listeners as listeners
 
     row = next(r for r in listeners.LISTENERS if r.provider == "wiz" and r.source == "configuration")
     payload: dict[str, Any] = {

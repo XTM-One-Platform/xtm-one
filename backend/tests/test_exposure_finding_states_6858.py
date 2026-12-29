@@ -12,11 +12,11 @@ import pytest
 from app.integrations.finding_states import FindingStates, HeldFinding, StateRead, compare
 from app.integrations.providers.aikido import finding_states as aikido
 from app.integrations.providers.openaev import finding_states as openaev
-from app.services import ctem_openaev_events as events
-from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_finding_states as states
 from app.services.ctem.cases import openaev_deliveries, source_events
+from app.services.ctem.cases import openaev_events as events
 from app.services.ctem.scoping import openaev_injects
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.exposure_finding_inventory import reader_providers
 
 CVE = "CVE-2026-1000"
@@ -263,7 +263,7 @@ async def test_an_aikido_delivery_ends_or_reopens_its_issue(
     monkeypatch: pytest.MonkeyPatch, wrote: list[Any], event: str, body: dict[str, Any], expected: list[Any]
 ) -> None:
     from app.core.config import settings
-    from app.services import ctem_signal_sources
+    from app.services.ctem.signals import signal_sources as ctem_signal_sources
 
     async def stamp(*_a: Any, **_kw: Any) -> None:
         return None

@@ -28,11 +28,11 @@ from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding as F
 from app.models.organization import Organization
 from app.models.organization_profile import OrganizationProfileRecord
-from app.services import ctem_background_passes
-from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_finding_counts as counts
 from app.services import exposure_findings as ef
 from app.services.ctem.cases import source_events
+from app.services.ctem.scheduling import background_passes as ctem_background_passes
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.inventory import asset_store as store
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 
