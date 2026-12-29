@@ -233,7 +233,7 @@ export default function CtemCases() {
       header: "Fix",
       // The title gives way first at 1080 so the State chip is never cut and the
       // table never scrolls (#865 prod retest D2; UX round 1 on #897, B1).
-      // 22rem at 1280 and up keeps every default column inside the container at 1728 in FR
+      // 20rem at 1280 and up keeps every default column inside the container at 1728 in FR
       // (prod retest of #1182, gap ctem-cases-fr-columns-overflow).
       // A demo copy reads exactly like a live case: no mark on its row (#3528).
       // 13rem below 1280 leaves room for Last change, the default sort column, at 1080 in FR (UX round 1 on #4198, B1).
@@ -251,7 +251,7 @@ export default function CtemCases() {
             </span>
           </span>
         ) : (
-          <TruncatedText text={c.title} className="max-w-[13rem] min-[1280px]:max-w-[22rem] font-medium" />
+          <TruncatedText text={c.title} className="max-w-[13rem] min-[1280px]:max-w-[20rem] font-medium" />
         ),
       sortValue: (c) => c.title.toLowerCase(),
       csv: (c) => c.title,
@@ -301,7 +301,9 @@ export default function CtemCases() {
       sortValue: (c) => c.kev_count,
       csv: (c) => c.kev_count,
       firstSort: "desc",
-      hideBelow: "6xl",
+      // Steps aside at 1728, as Created: every open case says what it waits on (#7226), and the table must not
+      // scroll in FR and ES. The priority already weighs it; the Columns picker brings it back.
+      hideBelow: "9xl",
       hideable: true,
     },
     {
@@ -364,7 +366,7 @@ export default function CtemCases() {
       cell: (c) => <DateTimeCell value={caseOpenedAt(c)} />,
       sortValue: (c) => caseOpenedAt(c) ?? "",
       csv: (c) => caseOpenedAt(c) ?? "",
-      hideBelow: "6xl",
+      hideBelow: "9xl",
       hideable: true,
     },
     {

@@ -61,7 +61,7 @@ export function CaseWaitsOnCell({ c, ownerName }: { c: WaitingCase; ownerName: O
     // Never the raw `by`: a person by name, a role or policy in words, else "a person" (UX r1 B3 on #1515).
     const who = caseWaitWhoLabel(caseWaitWho(wait.by, ownerName), t_i18n);
     return (
-      <span className="block max-w-[14rem]" data-testid="ctem-case-waits-on" data-kind={wait.kind}>
+      <span className="block max-w-[9rem]" data-testid="ctem-case-waits-on" data-kind={wait.kind}>
         <TruncatedText text={day ? t_i18n("{who}, since {date}", { who, date: day }) : who} />
       </span>
     );
@@ -79,7 +79,7 @@ export function CaseWaitsOnCell({ c, ownerName }: { c: WaitingCase; ownerName: O
   const date = wait.at ? intl.formatDate(wait.at, wait.kind === "ticket" ? DAY_MONTH : DATE_TIME) : null;
   return (
     <span
-      className={cn("block max-w-[14rem]", LOST.has(wait.kind) && "text-feedback-warning-primary")}
+      className={cn("block max-w-[9rem]", LOST.has(wait.kind) && "text-feedback-warning-primary")}
       data-testid="ctem-case-waits-on"
       data-kind={wait.kind}
       data-warning={LOST.has(wait.kind) ? "true" : "false"}
