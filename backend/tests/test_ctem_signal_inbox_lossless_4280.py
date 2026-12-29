@@ -281,15 +281,18 @@ def test_only_a_recorded_or_folded_row_is_ever_deleted() -> None:
     assert written < deleted < absorb.index("await db.commit()")
     many = {
         node.name
-        for node in ast.walk(tree)
+        for module in (inbox, inbox_drain)
+        for node in ast.walk(ast.parse(inspect.getsource(module)))
         if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef)
         and any(
-            isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_delete_many" for call in ast.walk(node)
+            isinstance(call, ast.Call)
+            and "_delete_many" in (getattr(call.func, "id", ""), getattr(call.func, "attr", ""))
+            for call in ast.walk(node)
         )
     }
     assert many == {"drain", "_settle_cut_batch"}
     drain = inspect.getsource(inbox_drain.drain)
-    assert "await _delete_many(settled)" in drain
+    assert "await ctem_signal_inbox._delete_many(settled)" in drain
     # Only the folded, the recorded_noop and the recorded rows enter ``settled``.
     assert drain.count("settled.append(") == 3
     # #5235: a row whose settling raised is skipped before ``settled.append``: it stays unsettled, leased back.

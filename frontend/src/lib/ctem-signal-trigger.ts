@@ -28,7 +28,7 @@ export interface CtemSignalDraft {
 /** The lenses and subject kinds a signal carries (`backend/app/models/ctem_signal.py`). */
 export const CTEM_SIGNAL_LENSES = ["inside", "outside", "world"] as const;
 export const CTEM_SIGNAL_SUBJECT_KINDS = ["asset", "software", "identity", "third_party", "vulnerability", "threat", "code"] as const;
-/** The scope gate's verdicts (`services/ctem_signals.VERDICTS`). */
+/** The scope gate's verdicts (`services/ctem/signals/signals.VERDICTS`). */
 export const CTEM_SIGNAL_VERDICTS = ["confirmed", "to_validate", "watchlist", "discarded"] as const;
 
 function emptyFilters(): Record<CtemSignalFilterKey, string[]> {

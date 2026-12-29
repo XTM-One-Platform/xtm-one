@@ -212,7 +212,7 @@ def test_both_list_reads_answer_the_unread_rows() -> None:
     source = inspect.getsource(api.list_ctem_cases)
     assert "versions_unread = await version_match.reconcile_rows_unverified(db, rows)" in source
     assert '"versions_unread": versions_unread' in source
-    tool = Path(inspect.getfile(match)).parent / "builtin_tools" / "ctem_cases.py"
+    tool = Path(inspect.getfile(match)).parents[2] / "builtin_tools" / "ctem_cases.py"
     assert "versions_unread = await version_match.reconcile_rows_unverified(db, rows)" in tool.read_text(
         encoding="utf-8"
     )

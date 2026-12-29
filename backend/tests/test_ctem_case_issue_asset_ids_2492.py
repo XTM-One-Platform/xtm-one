@@ -137,7 +137,7 @@ async def test_a_store_that_cannot_be_read_leaves_the_rows_as_they_are() -> None
 def test_the_case_read_and_the_case_page_resolve_the_issue_named_rows() -> None:
     from pathlib import Path
 
-    root = Path(case_assets.__file__).resolve().parents[1]
+    root = Path(case_assets.__file__).resolve().parents[3]
     tool = (root / "services" / "builtin_tools" / "ctem_cases.py").read_text()
     page = (root / "api" / "v1" / "ctem_cases.py").read_text()
     assert "case_assets.resolve_named_rows(" in tool

@@ -8,7 +8,7 @@ of ``attack_surface.stale_after_days`` never reached it: it kept the old thresho
 text, and its dedupe key silenced the next sighting of the same record or host.
 
 :func:`rescope_signals` walks those case-less signals (oldest id first, a page and a time budget, a
-cursor to continue) and decides each with the case rule (:func:`ctem_case_rescope.decide_member`),
+cursor to continue) and decides each with the case rule (:func:`case_rescope.decide_member`),
 plus two rules a case-less signal takes because no case holds its evidence:
 
 - an inventory record that is gone (deleted since) no longer holds (``record_gone``);
@@ -42,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets import live_devices
 from app.services.ctem.cases import case_rescope as rules
-from app.services.ctem.cases import case_rescope_run, device_lifecycle
+from app.services.ctem.cases import case_rescope_run, device_lifecycle, member_ends
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,7 @@ def decide_signal(
     """
     key = str(signal.dedupe_key or "")
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
-    if signal.trigger_path == "stale_asset" and key.startswith(rules._INVENTORY):
+    if signal.trigger_path == "stale_asset" and key.startswith(member_ends.INVENTORY):
         record_id = str(evidence.get("record_id") or "")
         record = records.get(record_id)
         if record is None:

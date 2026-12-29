@@ -186,5 +186,5 @@ def test_both_list_reads_reconcile_their_page() -> None:
     from app.api.v1 import ctem_cases as api
 
     assert "reconcile_rows_unverified" in inspect.getsource(api.list_ctem_cases)
-    tool = Path(inspect.getfile(match)).parent / "builtin_tools" / "ctem_cases.py"
+    tool = Path(inspect.getfile(match)).parents[2] / "builtin_tools" / "ctem_cases.py"
     assert "version_match.reconcile_rows_unverified(db, rows)" in tool.read_text(encoding="utf-8")

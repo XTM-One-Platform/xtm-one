@@ -250,4 +250,4 @@ def test_a_dead_derived_control_is_still_an_egress_fault() -> None:
     # a pending control (answered None, #4772) is recorded, never an egress fault.
     assert 'if checked is not None and checked["answered"] is False:' in source
     fault = source.index("reach.alert_scanner_egress")
-    assert fault < source.index("await case_loop.record_validation(", fault - 2000)
+    assert fault < source.index("await validation_record.record_validation(", fault - 2000)

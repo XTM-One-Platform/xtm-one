@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Every import that touches a CTEM module names something that exists (#7232).
+"""Every name read from a CTEM module exists in it (#7232).
 
-Most imports between CTEM modules are written inside functions, so a name that was moved or
-removed fails only when that function runs, and a caller that logs its errors hides it (#4558).
-Read here: the imports of a CTEM module anywhere in ``app/``, ``alembic/`` and ``scripts/``, the
-imports of the application written in a CTEM module, and the modules named by a string.
+A name that was moved or removed fails only when the function that reads it runs, and a caller that
+logs its errors hides it (#4558). Read here: the imports of a CTEM module anywhere in ``app/``,
+``alembic/`` and ``scripts/``, the imports of the application written in a CTEM module, the names read
+through an imported CTEM module (``case_merge.merge_cases``), and the modules named by a string.
 """
 
 from __future__ import annotations
@@ -59,6 +59,34 @@ def touches_ctem(module: str, name: str | None) -> bool:
     return bool(CTEM.fullmatch(module) or (name and CTEM.fullmatch(f"{module}.{name}")))
 
 
+def attribute_reads(tree: ast.AST, package: str) -> Iterator[tuple[int, str, str]]:
+    """The line, module and name of each ``module.name`` of *tree* whose module is an imported CTEM one.
+
+    An alias the file also binds to something else (a parameter, a variable) is left out: which one a
+    read means is not known here.
+    """
+    modules: dict[str, set[str]] = {}
+    other: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            for alias, (_line, module, name) in zip(node.names, imports(ast.Module([node], []), package), strict=True):
+                full = f"{module}.{name}" if name else module
+                bound = alias.asname or alias.name
+                if CTEM.fullmatch(full) and missing(full) is None:
+                    modules.setdefault(bound, set()).add(full)
+                else:
+                    other.add(bound)
+        elif isinstance(node, ast.arg):
+            other.add(node.arg)
+        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            other.add(node.id)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id not in other:
+            found = modules.get(node.value.id, set())
+            if len(found) == 1:
+                yield node.lineno, next(iter(found)), node.attr
+
+
 def named_modules(tree: ast.AST) -> Iterator[tuple[int, str]]:
     """The line and text of each string of *tree* that is only a dotted path of the application."""
     for node in ast.walk(tree):
@@ -87,6 +115,18 @@ def test_every_import_that_touches_ctem_resolves() -> None:
                     wrong.append(f"{app_sources.relative(path, app_sources.BACKEND_DIR)}:{line} {why}")
     assert read > 1000, "The scan reads the imports of the CTEM modules"
     assert not wrong, "Imports a name that does not exist:\n" + "\n".join(sorted(wrong))
+
+
+def test_every_name_read_through_a_ctem_module_exists() -> None:
+    wrong: list[str] = []
+    read = 0
+    for path, _own, package in _files():
+        for line, module, name in attribute_reads(app_sources.tree(path), package):
+            read += 1
+            if why := missing(module, name):
+                wrong.append(f"{app_sources.relative(path, app_sources.BACKEND_DIR)}:{line} {why}")
+    assert read > 1000, "The scan reads the names taken from the CTEM modules"
+    assert not wrong, "Reads a name that does not exist:\n" + "\n".join(sorted(wrong))
 
 
 def test_every_module_named_by_a_string_resolves() -> None:
@@ -120,3 +160,10 @@ def test_a_name_that_is_gone_is_found(line: str, found: str | None) -> None:
     assert touches_ctem(module, name)
     why = missing(module, name)
     assert why is None if found is None else why is not None and why.startswith(found)
+
+
+def test_a_name_read_through_a_module_is_found_unless_the_alias_is_bound_again() -> None:
+    read = "from app.services.ctem.cases import cases as rules\nrules.gone\n"
+    assert list(attribute_reads(ast.parse(read), "")) == [(2, "app.services.ctem.cases.cases", "gone")]
+    assert missing("app.services.ctem.cases.cases", "gone")
+    assert not list(attribute_reads(ast.parse(read + "def f(rules):\n    return rules.other\n"), ""))

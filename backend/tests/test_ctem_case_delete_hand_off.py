@@ -34,7 +34,7 @@ def test_the_agent_tool_and_the_route_both_hand_off() -> None:
     """Both callers of ``delete_cases`` go through the hand-off (review of #1955: the agent tool left signals new)."""
     from pathlib import Path
 
-    backend = Path(case_delete.__file__).resolve().parents[2]
+    backend = Path(case_delete.__file__).resolve().parents[4]
     for caller in ("app/api/v1/ctem_cases.py", "app/services/builtin_tools/ctem_cases.py"):
         source = (backend / caller).read_text(encoding="utf-8")
         assert "case_delete.delete_cases(" in source
