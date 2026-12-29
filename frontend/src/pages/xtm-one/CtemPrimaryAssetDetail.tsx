@@ -32,7 +32,6 @@ const BUSINESS_TAB = `${INVENTORY_PATH}/business`;
  * Sam's standards s.3), so Back from an asset lands on the same rows and a deep link reads them cold.
  */
 const SUPPORTERS_URL_KEY = "s_";
-const CASES_URL_KEY = "oc_";
 const NAME_SORT = { key: "name", direction: "asc" } as const;
 
 /**
@@ -269,7 +268,6 @@ export default function CtemPrimaryAssetDetail() {
         emptyLabel={t_i18n("No open case reaches this primary asset.")}
         exportName="ctem-primary-asset-cases"
         rowTestId="ctem-primary-asset-case-row"
-        urlKey={CASES_URL_KEY}
       />
     </div>
   );

@@ -1,9 +1,10 @@
 // #7307: the cases and the findings of an inventory page open on what is left to do, with a State filter the reader
 // sees and can remove. The API is a small server that filters, counts and pages as the real one does.
 
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { CTEM_CASE_STATES } from "@/hooks/api/useCtemCasesApi";
 import { api } from "@/lib/api";
@@ -69,23 +70,44 @@ function serve(path: string) {
   });
 }
 
-const Url = () => <output data-testid="url">{useLocation().search}</output>;
+/** The page's address, a link away from it and the browser's Back. */
+function Browser() {
+  const { search } = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="url">{search}</output>
+      <button type="button" onClick={() => navigate("/record")}>leave</button>
+      <button type="button" onClick={() => navigate(-1)}>back</button>
+    </>
+  );
+}
 
-function renderCases(search = "", urlKey?: string) {
+function renderPage(sections: ReactNode, search = "") {
   return renderWithProviders(
     <MemoryRouter initialEntries={[`/x${search}`]}>
-      <ScopedCasesSection scope={{ assetId: "a-1" }} emptyLabel="No open case on this asset." urlKey={urlKey} />
-      <Url />
+      <Routes>
+        <Route path="/x" element={sections} />
+        <Route path="/record" element={<p>The record</p>} />
+      </Routes>
+      <Browser />
     </MemoryRouter>,
   );
 }
 
-function renderFindings() {
-  return renderWithProviders(
-    <MemoryRouter>
-      <ScopedFindingsSection scope="assets" id="a-1" emptyLabel="No finding on this asset." />
-    </MemoryRouter>,
-  );
+const renderCases = (search = "") =>
+  renderPage(<ScopedCasesSection scope={{ assetId: "a-1" }} emptyLabel="No open case on this asset." />, search);
+const renderFindings = (search = "") =>
+  renderPage(<ScopedFindingsSection scope="assets" id="a-1" emptyLabel="No finding on this asset." />, search);
+
+const url = () => screen.getByTestId("url").textContent;
+
+/** Leaves the page, which unmounts its tables, then returns with Back. */
+async function leaveAndComeBack() {
+  fireEvent.click(screen.getByRole("button", { name: "leave" }));
+  expect(await screen.findByText("The record")).toBeTruthy();
+  expect(screen.queryByRole("table")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "back" }));
 }
 
 const heading = (id: string) => document.getElementById(id)?.textContent;
@@ -146,6 +168,39 @@ describe("the findings of an inventory page", () => {
     expect(exported).toHaveLength(1);
     expect(exported[0]).toContain("CVE-2026-0000");
   });
+
+  it("keep a cleared filter cleared after opening a finding and coming back, and on a shared link", async () => {
+    findingStates = ["open", "fixed", "ignored"];
+    const first = renderFindings();
+    await waitFor(() => expect(rows("ctem-asset-finding-row")).toHaveLength(1));
+    expect(url()).toBe("");
+    clearAll();
+    await waitFor(() => expect(rows("ctem-asset-finding-row")).toHaveLength(3));
+    expect(url()).toBe("?of_f_state=");
+    await leaveAndComeBack();
+    await waitFor(() => expect(rows("ctem-asset-finding-row")).toHaveLength(3));
+    first.unmount();
+    renderFindings("?of_f_state=");
+    await waitFor(() => expect(rows("ctem-asset-finding-row")).toHaveLength(3));
+  });
+
+  it("share the page with the cases, each table with its own filter", async () => {
+    caseStates = [...CTEM_CASE_STATES];
+    findingStates = ["open", "fixed"];
+    renderPage(
+      <>
+        <ScopedCasesSection scope={{ assetGroup: "g-1" }} emptyLabel="No open case on the assets of this group." />
+        <ScopedFindingsSection scope="asset-groups" id="g-1" emptyLabel="No finding on the assets of this group." />
+      </>,
+      "?of_f_state=",
+    );
+    await waitFor(() => expect(rows("ctem-asset-finding-row")).toHaveLength(2));
+    await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(5));
+    clearAll();
+    await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(8));
+    expect(rows("ctem-asset-finding-row")).toHaveLength(2);
+    expect(url()).toBe("?of_f_state=&oc_f_status=");
+  });
 });
 
 describe("the cases of an inventory page", () => {
@@ -176,26 +231,24 @@ describe("the cases of an inventory page", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
 
-  it("keep a cleared filter cleared in the URL, on a reload and on a shared link", async () => {
+  it("keep a cleared filter cleared after opening a case and coming back, and on a shared link", async () => {
     caseStates = [...CTEM_CASE_STATES];
-    const first = renderCases("", "oc_");
+    const first = renderCases();
     await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(5));
-    expect(screen.getByTestId("url").textContent).toBe("");
+    expect(url()).toBe("");
     clearAll();
     await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(8));
-    const url = screen.getByTestId("url").textContent ?? "";
-    expect(url).toBe("?oc_f_status=");
+    expect(url()).toBe("?oc_f_status=");
+    await leaveAndComeBack();
+    await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(8));
     first.unmount();
-    renderCases(url, "oc_");
+    renderCases("?oc_f_status=");
     await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(8));
   });
 
-  it.each([
-    ["an asset or an asset group", undefined],
-    ["a primary asset, whose table lives in the URL", "oc_"],
-  ])("export the rows the filter keeps, on the page of %s", async (_page, urlKey) => {
+  it("export the rows the filter keeps", async () => {
     caseStates = [...CTEM_CASE_STATES];
-    renderCases("", urlKey);
+    renderCases();
     await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(5));
     const exported = await exportedRows();
     expect(exported).toHaveLength(5);

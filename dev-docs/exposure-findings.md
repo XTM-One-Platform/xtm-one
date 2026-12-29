@@ -264,6 +264,8 @@ Both tables open on what is left to do (#7307, `AssetScopeSections.tsx`): the
 findings on `open`, the cases on the five `OPEN_STATES`, as a State filter the
 reader sees and can remove. The heading counts the rows the filter keeps, the
 toolbar says it out of every state ("3 of 6"), and the export holds the same rows.
+Each table keeps its state in the URL on every page that draws it (`oc_` for the
+cases, `of_` for the findings), so a cleared filter stays cleared after Back.
 A section is one line only when it has nothing in any state. `open_only` keeps
 every case not resolved (accepted and mitigated ones included) for the callers of
 the API; these pages do not use it.

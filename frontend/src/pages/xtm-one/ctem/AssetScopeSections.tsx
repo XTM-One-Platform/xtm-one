@@ -5,7 +5,6 @@
  * primary asset: sections of their pages, each a server-paged table (page, filters, sort, search and count read from
  * the API; the CSV export reads the whole filtered set). An empty section is one line, never an empty table.
  */
-import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
@@ -22,7 +21,7 @@ import {
 import { findingPath } from "@/hooks/api/useCtemSignalsApi";
 import { type AssetFinding, readEveryAssetFinding, useAssetFindings } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
-import { type DataTableDefaults, type DataTableState, initialTableState, readTableState, sameFilterValues } from "@/lib/data-table-state";
+import { type DataTableDefaults, type DataTableState, readTableState, sameFilterValues } from "@/lib/data-table-state";
 import { AssetSection } from "./AssetOverview";
 import { CASE_STATE_LABEL, CasePriorityChip, CaseStateChip } from "./cases-shared";
 import { severityLabelKey } from "./ctem-viz";
@@ -55,6 +54,13 @@ const CASES_DEFAULTS = {
 } satisfies DataTableDefaults;
 const FINDINGS_DEFAULTS = { sort: null, pageSize: PAGE_SIZE, filters: { state: ["open"] as string[] } } satisfies DataTableDefaults;
 
+/**
+ * Each table keeps its state in the URL under its own prefix, on every page that draws it: a filter the reader cleared
+ * stays cleared after Back, a reload or on a shared link (#7307).
+ */
+const CASES_URL_KEY = "oc_";
+const FINDINGS_URL_KEY = "of_";
+
 /** The table's columns to the sort keys of the Cases list. */
 const CASE_SORTS: Record<string, string> = { title: "fix", state: "state", priority: "priority", due: "due" };
 
@@ -68,7 +74,7 @@ const opensOn = (state: DataTableState, defaults: DataTableDefaults, key: string
 /**
  * The cases on one asset, on any asset of one group (by id), or reaching one primary asset (by name), each case once.
  * It opens on the open statuses, as the Cases page does; the State filter reaches the accepted, mitigated and resolved
- * ones (#7307). `urlKey` keeps the table's state in the URL under that prefix.
+ * ones (#7307).
  */
 export function ScopedCasesSection({
   scope,
@@ -76,7 +82,6 @@ export function ScopedCasesSection({
   id = "asset-cases",
   exportName = "ctem-asset-cases",
   rowTestId = "ctem-asset-case-row",
-  urlKey,
 }: {
   scope: CtemCasesScope;
   /** Nothing open on it: the section's one line when it has no case, the table's sentence when only closed ones. */
@@ -84,12 +89,10 @@ export function ScopedCasesSection({
   id?: string;
   exportName?: string;
   rowTestId?: string;
-  urlKey?: string;
 }) {
   const { t_i18n, intl } = useFormatter();
   const [params] = useSearchParams();
-  const [local, setLocal] = useState<DataTableState>(() => initialTableState(CASES_DEFAULTS));
-  const state = urlKey === undefined ? local : readTableState(params, urlKey, CASES_DEFAULTS);
+  const state = readTableState(params, CASES_URL_KEY, CASES_DEFAULTS);
   const sortKey = state.sort ? CASE_SORTS[state.sort.key] : undefined;
   const query: CtemScopedCasesQuery = {
     q: state.search,
@@ -131,7 +134,7 @@ export function ScopedCasesSection({
         rowHref={(c) => `/ctem/cases/${c.id}`}
         server={{ total: total ?? 0 }}
         totalAll={all}
-        {...(urlKey === undefined ? { state: local, onStateChange: setLocal } : { urlKey })}
+        urlKey={CASES_URL_KEY}
         defaultFilters={CASES_DEFAULTS.filters}
         defaultPageSize={CASES_DEFAULTS.pageSize}
         searchPlaceholder={t_i18n("Search fix, product or version")}
@@ -171,7 +174,8 @@ export function ScopedFindingsSection({
   emptyLabel: string;
 }) {
   const { t_i18n } = useFormatter();
-  const [state, setState] = useState<DataTableState>(() => initialTableState(FINDINGS_DEFAULTS));
+  const [params] = useSearchParams();
+  const state = readTableState(params, FINDINGS_URL_KEY, FINDINGS_DEFAULTS);
   const kinds = state.filters.kind ?? [];
   const severities = state.filters.severity ?? [];
   const query = { q: state.search, sort: state.sort?.key, order: state.sort?.direction, state: state.filters.state ?? [], kind: kinds, severity: severities };
@@ -277,8 +281,9 @@ export function ScopedFindingsSection({
         rowHref={(f) => findingPath(f.id)}
         server={{ total: findings.data?.total ?? 0 }}
         totalAll={all}
-        state={state}
-        onStateChange={setState}
+        urlKey={FINDINGS_URL_KEY}
+        defaultFilters={FINDINGS_DEFAULTS.filters}
+        defaultPageSize={FINDINGS_DEFAULTS.pageSize}
         searchPlaceholder={t_i18n("Search findings")}
         filtersInPill
         filters={[
