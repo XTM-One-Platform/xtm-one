@@ -49,7 +49,7 @@ import {
   type DecisionLinkView,
 } from "@/hooks/api/useDecisionLinkApi";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
-import { heldAnswerToast, heldAnswered } from "@/components/decisions/held-answer";
+import { endDatePassedRefusal, heldAnswerToast, heldAnswered } from "@/components/decisions/held-answer";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
 
@@ -108,7 +108,8 @@ function answerRefusal(error: unknown, t_i18n: Translate): string {
   if (message.toLowerCase().includes("needs the value typed in the text field")) {
     return t_i18n("This answer needs the value typed in the text field: type it, then send again.");
   }
-  return message.trim() || t_i18n("Your answer was not recorded. Try again.");
+  // A link asks no date: the person picks a new one on the decision itself (#7270).
+  return endDatePassedRefusal(t_i18n, error) ?? (message.trim() || t_i18n("Your answer was not recorded. Try again."));
 }
 
 function refusalOf(error: unknown): Refusal {

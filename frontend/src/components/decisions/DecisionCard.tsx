@@ -77,6 +77,8 @@ export interface DecisionOption {
 interface DecisionDateField {
   label: string;
   helper?: string;
+  /** Said instead of `helper` while the field holds no day (#7270). */
+  emptyHelper?: string;
   min?: string;
   max?: string;
   initial: string;
@@ -386,11 +388,14 @@ export function DecisionCard({
   const shownDay = (value: string) => intl.formatDate(`${value}T00:00:00Z`, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
   const dayError =
     dayOutOfRange && dateField
-      ? t_i18n("Pick a day from {first} to {last}.", {
-          first: dateField.min ? shownDay(dateField.min) : shownDay(day),
-          last: dateField.max ? shownDay(dateField.max) : shownDay(day),
-        })
+      ? dateField.max
+        ? t_i18n("Pick a day from {first} to {last}.", {
+            first: dateField.min ? shownDay(dateField.min) : shownDay(day),
+            last: shownDay(dateField.max),
+          })
+        : t_i18n("The expiry date must be after today.")
       : null;
+  const dayHelper = dayError ? undefined : (!day && dateField?.emptyHelper) || dateField?.helper;
   const editValue = <T,>(set: (value: T) => void) => (value: T) => {
     set(value);
     if (answerError) onAnswerErrorSeen?.();
@@ -487,11 +492,11 @@ export function DecisionCard({
           )}
           {dateField && (
             <div data-testid={`${testId}-needs-date`}>
-              <SettingsField id={`${textId}-date`} label={dateField.label} helper={dayError ? undefined : dateField.helper} required>
+              <SettingsField id={`${textId}-date`} label={dateField.label} helper={dayHelper} required>
                 <DateFilterInput
                   id={`${textId}-date`}
                   aria-labelledby={settingsFieldLabelId(`${textId}-date`)}
-                  aria-describedby={dateField.helper && !dayError ? settingsFieldHintId(`${textId}-date`) : undefined}
+                  aria-describedby={dayHelper ? settingsFieldHintId(`${textId}-date`) : undefined}
                   min={dateField.min}
                   max={dateField.max}
                   value={day}
@@ -502,7 +507,7 @@ export function DecisionCard({
             </div>
           )}
           {answerError && (
-            <p className="content-compact text-feedback-error-primary" role="alert" data-testid={`${testId}-refusal`}>
+            <p className="content-compact text-feedback-error-tertiary" role="alert" data-testid={`${testId}-refusal`}>
               {answerError}
             </p>
           )}
@@ -541,7 +546,7 @@ export function DecisionCard({
 
       {/* A refusal with no option panel open (a free answer) is said above the text, never lost (#5653). */}
       {answerError && !confirming && (
-        <p className="content-compact text-feedback-error-primary" role="alert" data-testid={`${testId}-refusal`}>
+        <p className="content-compact text-feedback-error-tertiary" role="alert" data-testid={`${testId}-refusal`}>
           {answerError}
         </p>
       )}
