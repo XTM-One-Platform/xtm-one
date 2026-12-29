@@ -87,6 +87,10 @@ class RunStats:
     volume: Mapping[str, Any] = field(default_factory=dict)
     #: #5592: where a read cut by its time budget stopped (``"<last_seen_at>|<id>"``); the next run resumes there.
     resume_cursor: str = ""
+    #: OpenCTI (#7292): its deletions (sent, confirmed gone, refused, kept as someone else's), and where the
+    #: clean-up of the findings closed before stands ({} when this run did not touch it).
+    deletions: Mapping[str, int] = field(default_factory=dict)
+    orphans: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def outcome(self) -> str:
@@ -143,7 +147,9 @@ def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
         return RunStats("opencti", supported=False)
     # #5592: a paged run keeps a sample of its findings and counts them all in ``findings_planned``.
     planned = int(getattr(plan, "findings_planned", 0) or 0) or len(getattr(plan, "findings", []) or [])
-    withdrawals = len(getattr(plan, "findings_delete", []) or [])
+    # #7292: a withdrawal is counted by the run that first sends it, not by the ones that send it again.
+    resent = int(getattr(plan, "findings_delete_resent", 0) or 0)
+    withdrawals = len(getattr(plan, "findings_delete", []) or []) - resent
     total = int(getattr(plan, "bundles_total", 0) or 0)
     if error and not total:
         # #5270: failed before any bundle (read, registration, work): nothing of the plan reached OpenCTI.
@@ -174,6 +180,8 @@ def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
         in_scope=None if error else int(getattr(plan, "findings_in_scope", 0) or 0),
         skipped=skip_counts(getattr(plan, "findings_skipped", None)),
         resume_cursor=str(getattr(plan, "findings_cursor", "") or ""),
+        deletions=plan.deletions() if hasattr(plan, "deletions") else {},
+        orphans=dict(getattr(plan, "orphans", None) or {}),
     )
 
 
@@ -503,6 +511,8 @@ def distribution_block(stats: RunStats, previous: Mapping[str, Any] | None, now:
         "bundle_errors": [dict(e) for e in stats.bundle_errors],
         "volume": dict(stats.volume),
         "resume_cursor": stats.resume_cursor,
+        "deletions": dict(stats.deletions),
+        "orphans": dict(stats.orphans or previous.get("orphans") or {}),
         "last_success_at": now.isoformat() if good else previous.get("last_success_at"),
     }
 
@@ -741,6 +751,7 @@ def destination_view(sync: Any) -> dict[str, Any]:
             if isinstance(e, Mapping)
         ],
         "volume": dict(block["volume"]) if isinstance(block.get("volume"), Mapping) else None,
+        "deletions": skip_counts(block.get("deletions")),
         "last_run_at": last_run.isoformat() if last_run else None,
         "last_success_at": block.get("last_success_at"),
         "purged_providers": sorted(excluded_providers(getattr(sync, "filters", None))),

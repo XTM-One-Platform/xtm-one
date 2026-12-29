@@ -1486,6 +1486,8 @@ async def _run_outbound(
             )
     result["added"], result["updated"], result["removed"] = len(plan.create), len(plan.update), len(plan.delete)
     result["skipped_platform_rows"] = len(plan.skipped)
+    if deletions := plan.deletions():
+        result["deletions"] = deletions
     if plan.error:
         # #5082: an outbound refusal names its field after the accepted values; 500 characters hid it.
         result["error"] = plan.error[:OUTBOUND_ERROR_CAP]

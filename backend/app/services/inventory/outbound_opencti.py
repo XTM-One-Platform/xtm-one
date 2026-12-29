@@ -16,7 +16,8 @@ run it:
 Only what this sync created is updated and deleted, keyed in
 ``OrganizationContextSync.outbound_ids`` (``system:<name>``,
 ``software:<vendor>|<product>|<version>``, ``uses:<name>|<software key>``); a
-System or relationship of OpenCTI's connectors is never touched. A Software
+System or relationship someone else writes too is never deleted
+(:mod:`app.services.inventory.outbound_opencti_deletions`, #7292). A Software
 observable is never deleted: OpenCTI deduplicates observables on their STIX id,
 so the one this sync created may be the one a connector reports too; a software
 no asset runs any more loses its ``uses`` relationships and leaves the keys.
@@ -37,7 +38,10 @@ carries its deterministic STIX id (:func:`system_stix_id`,
 :func:`software_stix_id`, :func:`relationship_stix_id`, the ids OpenCTI derives
 itself), so a re-sent object is an upsert and a Software merges with the one a
 connector reports. A deletion is the object with the ``opencti_operation:
-delete`` extension. ``outbound_ids`` holds the STIX ids from then on; an
+delete`` extension, a relationship with its two ends (OpenCTI's bundle splitter
+drops or refuses one without them, #7292); its key stays in ``outbound_ids``
+until a later read finds the object gone, so one OpenCTI accepted and never
+applied is sent again. ``outbound_ids`` holds the STIX ids from then on; an
 internal id an earlier run stored is replaced by its object's ``standard_id`` at
 the next read.
 """
@@ -48,13 +52,14 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.failures import FailureKind, kind_of
+from app.services.inventory import outbound_opencti_deletions as deletions_of
 from app.services.inventory.outbound import OutboundPlan, outbound_row_matches
 from app.services.organization.profile import OrganizationProfile
 
@@ -190,6 +195,12 @@ def finding_system_key(name: str) -> str:
 
 def finding_key(asset_name: str, cve: str) -> str:
     return f"{FINDING_PREFIX}{_fold(asset_name)}|{cve.strip().upper()}"
+
+
+def is_cve_finding(finding: Mapping[str, Any]) -> bool:
+    """Whether *finding* is sent as a Vulnerability and its ``has``; any other one is a Note."""
+    key = str(finding.get("finding_key") or "").strip()
+    return finding.get("kind") in ("vulnerability", "code_flaw") and bool(_CVE.match(key))
 
 
 def note_key(asset_name: str, key: str) -> str:
@@ -345,6 +356,8 @@ def plan_opencti_outbound(
     plan = OutboundPlan(platform="opencti")
     wanted: set[str] = set()
     aliased: set[str] = set()
+    # #7292: an object whose deletion is on its way is no longer there for a plan that wants it: it is sent again.
+    leaving = deletions_of.deletion_attempts(outbound_ids)
     for asset in getattr(profile, "assets_exposure", None) or []:
         if str(asset.source or "").strip().casefold() == "opencti":
             plan.skipped.append(asset.name)
@@ -363,7 +376,7 @@ def plan_opencti_outbound(
             if system and system.aliases:
                 body["x_opencti_aliases"] = list(system.aliases)
             system_id = outbound_ids.get(key, "")
-            node = current.get(system_id) if system_id else None
+            node = current.get(system_id) if system_id and key not in leaving else None
             if system and system.from_opencti:
                 # #5082: the System OpenCTI already holds is reused: its name and aliases only, never deleted.
                 plan.opencti_owned.append(_fold(name))
@@ -391,9 +404,10 @@ def plan_opencti_outbound(
                 continue
             wanted.add(r_key)
             r_id = outbound_ids.get(r_key, "")
-            if not (r_id and r_id in current):
+            if not (r_id and r_id in current) or r_key in leaving:
                 plan.relations.append((r_key, key, s_key))
     deleted_systems: set[str] = set()
+    shared_systems = _shared_systems(outbound_ids, current)
     for key, object_id in outbound_ids.items():
         if key in wanted or object_id not in current:
             continue
@@ -404,13 +418,20 @@ def plan_opencti_outbound(
                 # OpenCTI holds for the asset: left in OpenCTI, forgotten by this sync.
                 plan.released.extend([key, f"{OPENCTI_OWNED_PREFIX}{folded}"])
                 continue
+            if folded in shared_systems or deletions_of.is_shared(key, outbound_ids, current):
+                plan.shared.append(key)
+                continue
             plan.delete.append((key, object_id))
             deleted_systems.add(key.removeprefix(SYSTEM_PREFIX))
     for key, object_id in outbound_ids.items():
         if key in wanted or object_id not in current or not key.startswith(USES_PREFIX):
             continue
         # A System deleted takes its relationships with it: only the others are deleted one by one.
-        if key.removeprefix(USES_PREFIX).split("|", 1)[0] not in deleted_systems:
+        if key.removeprefix(USES_PREFIX).split("|", 1)[0] in deleted_systems:
+            continue
+        if deletions_of.is_shared(key, outbound_ids, current):
+            plan.shared.append(key)
+        else:
             plan.relations_delete.append((key, object_id))
     plan.released = sorted(
         {
@@ -424,7 +445,20 @@ def plan_opencti_outbound(
         }
     )
     plan.relations_delete = [(k, o) for k, o in plan.relations_delete if k not in plan.released]
+    plan.shared = [k for k in plan.shared if k not in plan.released]
     return plan
+
+
+def _shared_systems(ids: Mapping[str, str], current: Mapping[str, Mapping[str, Any]]) -> set[str]:
+    """The folded names of the Systems one of whose tracked relationships someone else wrote too (#7292).
+
+    Deleting a System takes its relationships with it, so such a System is kept.
+    """
+    return {
+        key.split(":", 1)[1].split("|", 1)[0]
+        for key in ids
+        if key.startswith((USES_PREFIX, FINDING_PREFIX)) and deletions_of.is_shared(key, ids, current)
+    }
 
 
 def finding_markings(filters: Mapping[str, Any] | None) -> list[str]:
@@ -484,6 +518,7 @@ def plan_opencti_findings(
     its time budget, #5533) nothing is withdrawn: a finding the run did not read is not a finding gone.
     """
     wanted = set() if wanted is None else wanted
+    leaving = deletions_of.deletion_attempts(outbound_ids)  # #7292: wanted again, sent again
     plan.markings = finding_markings(filters)
     plan.findings_partial = partial
     skipped: dict[str, int] = {}
@@ -511,19 +546,19 @@ def plan_opencti_findings(
                 if parent not in wanted:
                     wanted.add(parent)
                     s_id = outbound_ids.get(parent, "")
-                    if not (s_id and s_id in current):
+                    if not (s_id and s_id in current) or parent in leaving:
                         plan.finding_systems.append((parent, name))
             # A vulnerability named by a CVE is a Vulnerability with a ``has``; any other finding (a code flaw,
             # a misconfiguration, a scanner check) is a Note on the System, never a Vulnerability named by a
             # check id, which would pollute the CVE knowledge (#5062 slice 3).
             # #5136: a code flaw named by a CVE (a dependency alert) is that CVE on the repository's System.
-            is_cve = finding.get("kind") in ("vulnerability", "code_flaw") and bool(_CVE.match(cve))
+            is_cve = is_cve_finding(finding)
             key = finding_key(name, cve) if is_cve else note_key(name, raw_key)
             if key in wanted:
                 continue
             wanted.add(key)
             f_id = outbound_ids.get(key, "")
-            if not (f_id and f_id in current):
+            if not (f_id and f_id in current) or key in leaving:
                 plan.findings.append((key, parent, {**dict(finding), "cve": cve if is_cve else ""}))
     plan.findings_matched = len([k for k in wanted if not k.startswith(FINDING_SYSTEM_PREFIX)])
     plan.findings_in_scope = in_scope
@@ -540,12 +575,16 @@ def plan_opencti_findings(
         return plan
     # A System deleted takes its relationships with it: only the others are withdrawn one by one.
     deleted_systems = {key.removeprefix(SYSTEM_PREFIX) for key, _ in plan.delete}
+    shared_systems = _shared_systems(outbound_ids, current)
     for key, object_id in outbound_ids.items():
         if not key.startswith(FINDING_SYSTEM_PREFIX) or key in wanted or object_id not in current:
             continue
         folded = key.removeprefix(FINDING_SYSTEM_PREFIX)
         if folded in selected:
             plan.released.append(key)  # the asset joined the inventory: its System is the inventory's now
+            continue
+        if folded in shared_systems or deletions_of.is_shared(key, outbound_ids, current):
+            plan.shared.append(key)
             continue
         plan.finding_systems_delete.append((key, object_id))  # no pushed finding sits on it any more
         deleted_systems.add(folded)
@@ -557,9 +596,75 @@ def plan_opencti_findings(
             continue
         if not key.startswith(FINDING_PREFIX):
             continue
-        if key.removeprefix(FINDING_PREFIX).split("|", 1)[0] not in deleted_systems:
+        if key.removeprefix(FINDING_PREFIX).split("|", 1)[0] in deleted_systems:
+            continue
+        if deletions_of.is_shared(key, outbound_ids, current):
+            plan.shared.append(key)
+        else:
             plan.findings_delete.append((key, object_id))
+    plan.findings_delete_resent = sum(1 for key, _ in plan.findings_delete if key in leaving)
     return plan
+
+
+async def plan_owned(
+    gql: Any, make: Callable[[], OutboundPlan], ids: Mapping[str, str], current: dict[str, dict[str, Any]]
+) -> tuple[OutboundPlan, str | None]:
+    """The plan *make* answers, its deletions kept to what XTM One alone wrote (#7292); ``(plan, error)``.
+
+    The owners are read for what the plan would delete only, with the relationships a deleted System takes with it.
+    """
+    plan = make()
+    systems = {k.split(":", 1)[1] for k, _ in [*plan.delete, *plan.finding_systems_delete]}
+    asked = {
+        object_id
+        for key, object_id in [
+            *plan.delete,
+            *plan.finding_systems_delete,
+            *plan.relations_delete,
+            *plan.findings_delete,
+        ]
+        if not key.startswith(NOTE_PREFIX)  # its id is XTM One's own: nobody else writes it
+    } | {
+        object_id
+        for key, object_id in ids.items()
+        if key.startswith((USES_PREFIX, FINDING_PREFIX))
+        and object_id in current
+        and key.split(":", 1)[1].split("|", 1)[0] in systems
+    }
+    if not asked:
+        return plan, None
+    owners, err = await deletions_of.read_owners(gql, asked)
+    if err:
+        return plan, err
+    deletions_of.annotate(current, owners, asked)
+    return make(), None
+
+
+async def mark_shared(
+    gql: Any, plan: OutboundPlan, ids: dict[str, str], current: Mapping[str, Mapping[str, Any]]
+) -> str | None:
+    """Mark in *ids* what *plan* creates and someone else already wrote in OpenCTI (#7292); an error, else ``None``.
+
+    Read before the push: once merged, an object says who wrote it but no longer who came first.
+    """
+    draft = dict(ids)
+    build_bundle_objects(plan, draft, current)
+    prefixes = (SYSTEM_PREFIX, FINDING_SYSTEM_PREFIX, USES_PREFIX, FINDING_PREFIX)
+    new = {k: v for k, v in draft.items() if k.startswith(prefixes) and ids.get(k) != v}
+    if not new:
+        return None
+    owners, err = await deletions_of.read_owners(gql, new.values())
+    if err:
+        return err
+    for key, object_id in new.items():
+        node = owners.get(object_id)
+        if node is None:
+            continue
+        # A relationship without XTM One's mark may be one a connector writes with the same user.
+        unmarked = bool(node.get("relationship_type")) and not deletions_of.marked_ours(node)
+        if node["shared"] or unmarked:
+            ids[f"{deletions_of.SHARED_PREFIX}{key}"] = object_id
+    return None
 
 
 async def _open_vulnerabilities(
@@ -591,14 +696,19 @@ def finding_pages(
     *,
     budget_seconds: float | None = None,
     start: Any = None,
+    states: tuple[str, ...] = (),
 ) -> Any:
-    """The open vulnerabilities the push's filters keep, :data:`FINDINGS_PAGE` at a time from *start* (#5592)."""
+    """The open vulnerabilities the push's filters keep, :data:`FINDINGS_PAGE` at a time from *start* (#5592).
+
+    With *states*, every finding of the organization in one of them instead, whatever the push's filters.
+    """
     from sqlalchemy import select
 
     from app.models.exposure_finding import ExposureFinding
     from app.services.exposure_distribution import FindingPager
     from app.services.exposure_findings import (
         SCAN_ROWS,
+        FindingFilter,
         after_cursor,
         count_after,
         filter_clauses,
@@ -608,7 +718,7 @@ def finding_pages(
     )
 
     f = ExposureFinding
-    flt = finding_filter(filters)
+    flt = FindingFilter(states=states) if states else finding_filter(filters)
     clauses = filter_clauses(organization_id, flt)
 
     async def fetch(cursor: Any) -> tuple[list[dict[str, Any]], Any]:
@@ -662,15 +772,6 @@ _READ = (
 )
 
 
-def _ids_filter(ids: list[str]) -> dict[str, Any]:
-    # ``ids`` matches an internal id, a standard id or an alias STIX id.
-    return {
-        "mode": "and",
-        "filters": [{"key": ["ids"], "values": ids, "operator": "eq", "mode": "or"}],
-        "filterGroups": [],
-    }
-
-
 async def _taxonomy(gql: Any) -> tuple[bool, str | None]:
     from app.integrations.providers.opencti.systems import _OCTI_SYSTEM_PROBE, opencti_lacks_system_taxonomy
 
@@ -685,7 +786,7 @@ async def _read_current(gql: Any, ids: list[str], taxonomy: bool) -> tuple[dict[
     attributes = " ".join(SYSTEM_FIELDS.values()) if taxonomy else ""
     found: dict[str, dict[str, Any]] = {}
     for start in range(0, len(ids), 500):
-        data, err = await gql(_READ % attributes, {"filters": _ids_filter(ids[start : start + 500])})
+        data, err = await gql(_READ % attributes, {"filters": deletions_of.ids_filter(ids[start : start + 500])})
         if err:
             return found, err
         for root in ("systems", "stixCyberObservables", "stixCoreRelationships", "notes"):
@@ -794,11 +895,17 @@ async def run_opencti_outbound(
     installed, _count = await _installations(db, getattr(row, "organization_id", None), selected)
     if not installed:
         installed = _profile_installations(profile)
-    plan = plan_opencti_outbound(profile, installed, current, ids, filters, taxonomy=taxonomy, names=names)
+
+    def make() -> OutboundPlan:
+        return plan_opencti_outbound(profile, installed, current, ids, filters, taxonomy=taxonomy, names=names)
+
+    plan, err = await plan_owned(gql, make, ids, current)
+    if err:
+        return failed_plan(err), ids
     # #5082: the inventory push carries no finding any more; the module's findings push is its own sync. The
     # finding keys an inventory sync still holds (migrated away by s5082findpush1) are left to that sync.
-    for key in [k for k, v in ids.items() if v not in current]:
-        ids.pop(key, None)  # gone from OpenCTI: forgotten, created again by this plan
+    # Gone from OpenCTI: forgotten, created again by this plan when it is still wanted.
+    plan.deletions_confirmed = deletions_of.forget_gone(ids, current)
     _to_stix_ids(ids, current)
     if not apply:
         return plan, ids
@@ -809,7 +916,27 @@ async def run_opencti_outbound(
     if err:
         plan.error, plan.error_kind = f"OpenCTI: {err}"[:500], error_kind(err)
         return plan, ids
-    return plan, await _apply(gql, plan, ids, connector=connector, current=current)
+    if err := await mark_shared(gql, plan, ids, current):
+        plan.error, plan.error_kind = f"OpenCTI: {err}"[:500], error_kind(err)
+        return plan, ids
+    held = [k for k, v in ids.items() if v in current]
+    systems = [str(current[ids[k]].get("id") or "") for k in held if k.startswith(SYSTEM_PREFIX)]
+    plan.untracked_uses = await deletions_of.untracked_uses(
+        gql, [s for s in systems if s], sum(1 for k in held if k.startswith(USES_PREFIX))
+    )
+    ids = await _apply(gql, plan, ids, connector=connector, current=current)
+    if plan.deletions_refused and not plan.error:
+        plan.error, plan.error_kind = f"OpenCTI: {refused_text(plan.deletions_refused)}", "other"
+    return plan, ids
+
+
+def refused_text(count: int) -> str:
+    """What a run says of the deletions OpenCTI took and never applied (#7292)."""
+    return (
+        f"{count} object(s) are still in OpenCTI after their deletion was sent "
+        f"{deletions_of.DELETION_ATTEMPTS} times or more. Check that the OpenCTI workers run, and that the user of "
+        "the integration may delete knowledge and has a confidence level at least as high as these objects."
+    )
 
 
 # --------------------------------------------------------------------------- the connector and the bundles
@@ -895,6 +1022,7 @@ def uses_object(system_ref: str, software_ref: str, markings: list[str] | None =
             "relationship_type": INSTALLATION_RELATIONSHIP,
             "source_ref": system_ref,
             "target_ref": software_ref,
+            "created_by_ref": author_stix_id(),  # #7292: what tells it from the one a connector writes
         },
         markings,
     )
@@ -994,27 +1122,30 @@ def note_object(key: str, system_ref: str, finding: Mapping[str, Any], markings:
     return obj
 
 
-def delete_object(stix_id: str) -> dict[str, Any]:
-    """A deletion: the object id with OpenCTI's ``opencti_operation: delete`` extension."""
+def delete_object(stix_id: str, node: Mapping[str, Any] | None = None, relationship_type: str = "") -> dict[str, Any]:
+    """A deletion: the object id with OpenCTI's ``opencti_operation: delete`` extension.
+
+    A relationship states its type and its two ends, as *node* (the object as read) holds them: OpenCTI splits a
+    bundle before it applies it, and its splitters raise on a relationship without them or drop it (#7292).
+    """
     stix_type = stix_id.split("--", 1)[0]
-    return {
-        "type": stix_type,
-        "spec_version": "2.1",
-        "id": stix_id,
-        "extensions": {OPENCTI_EXTENSION: {"extension_type": "property-extension", "opencti_operation": "delete"}},
-    }
+    obj: dict[str, Any] = {"type": stix_type, "spec_version": "2.1", "id": stix_id}
+    if stix_type == "relationship":
+        obj["relationship_type"] = str((node or {}).get("relationship_type") or relationship_type)
+        obj["source_ref"], obj["target_ref"] = deletions_of.ends(node or {})
+    obj["extensions"] = {OPENCTI_EXTENSION: {"extension_type": "property-extension", "opencti_operation": "delete"}}
+    return obj
 
 
 def build_bundle_objects(
     plan: OutboundPlan, ids: dict[str, str], current: Mapping[str, Mapping[str, Any]]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, list[str]]]:
-    """The objects of *plan* (``(upserts, deletions, forget)``), updating *ids* to the STIX ids they carry.
+    """The objects of *plan* (``(upserts, deletions, leaving)``), updating *ids* to the STIX ids they carry.
 
     A System created or patched is sent whole: OpenCTI upserts on its standard id. A ``uses`` is
     sent with its System and Software, so the worker resolves both ends in the same bundle.
-    The keys of a deleted object stay in *ids*: ``forget`` maps each deletion's STIX id to the keys
-    to drop once the bundle carrying it is accepted (:func:`forget_deleted`), so a failed push is
-    planned again by the next run.
+    The keys of a deleted object stay in *ids*: ``leaving`` maps each deletion's STIX id to the keys to
+    mark once the bundle carrying it is accepted; a later read that finds the object gone forgets them.
     """
     upserts: list[dict[str, Any]] = []
     sent: set[str] = set()
@@ -1041,6 +1172,8 @@ def build_bundle_objects(
         add(obj)
         software_ids[key] = obj["id"]
         ids[key] = obj["id"]
+    if plan.relations:
+        add(author_object())
     for key, from_key, to_key in plan.relations:
         source_ref = ids.get(from_key) or ""
         target_ref = software_ids.get(to_key) or ids.get(to_key) or ""
@@ -1076,13 +1209,17 @@ def build_bundle_objects(
         return str((current.get(object_id) or {}).get("standard_id") or object_id)
 
     deletions: list[dict[str, Any]] = []
-    forget: dict[str, list[str]] = {}
+    leaving: dict[str, list[str]] = {}
 
     def delete(key: str, object_id: str, *extra: str) -> None:
-        obj = delete_object(stix_id(object_id))
-        if obj["id"] not in forget:
+        kind = INSTALLATION_RELATIONSHIP if key.startswith(USES_PREFIX) else FINDING_RELATIONSHIP
+        obj = delete_object(stix_id(object_id), current.get(object_id), kind)
+        if obj["type"] == "relationship" and not (obj["source_ref"] and obj["target_ref"]):
+            logger.warning("OpenCTI deletion of %s not sent: the relationship was read without its ends", obj["id"])
+            return
+        if obj["id"] not in leaving:
             deletions.append(obj)
-        forget.setdefault(obj["id"], []).extend([key, *extra])
+        leaving.setdefault(obj["id"], []).extend([key, *extra])
 
     for key, object_id in [*plan.relations_delete, *plan.findings_delete]:
         delete(key, object_id)
@@ -1090,16 +1227,9 @@ def build_bundle_objects(
         name = key.removeprefix(SYSTEM_PREFIX).removeprefix(FINDING_SYSTEM_PREFIX)
         prefixes = (f"{USES_PREFIX}{name}|", f"{FINDING_PREFIX}{name}|")
         delete(key, object_id, *[k for k in ids if k.startswith(prefixes)])  # its uses and has go with it
-    for key in plan.released:
-        ids.pop(key, None)  # no asset runs it any more: the observable stays, shared by its STIX id
-    return upserts, deletions, forget
-
-
-def forget_deleted(ids: dict[str, str], bundle: Mapping[str, Any], forget: Mapping[str, list[str]]) -> None:
-    """Drop from *ids* the keys of the deletions *bundle* carried, once OpenCTI accepted it."""
-    for obj in bundle.get("objects") or []:
-        for key in forget.get(str(obj.get("id") or ""), []):
-            ids.pop(key, None)
+    for key in [*plan.released, *plan.shared]:
+        ids.pop(key, None)  # left in OpenCTI: no asset runs it any more, or someone else writes it too
+    return upserts, deletions, leaving
 
 
 def _refs(obj: Mapping[str, Any]) -> list[str]:
@@ -1236,7 +1366,13 @@ async def _apply(
     from datetime import UTC, datetime
 
     before = dict(ids)
-    upserts, deletions, forget = build_bundle_objects(plan, ids, current or {})
+    attempts = deletions_of.deletion_attempts(ids)
+    planned = [
+        k for k, _ in [*plan.delete, *plan.relations_delete, *plan.findings_delete, *plan.finding_systems_delete]
+    ]
+    plan.deletions_refused = sum(1 for k in planned if attempts.get(k, 0) >= deletions_of.DELETION_ATTEMPTS)
+    first_sent = {k for k, _ in plan.findings_delete if k not in attempts}
+    upserts, deletions, leaving = build_bundle_objects(plan, ids, current or {})
     if not (upserts or deletions):
         return ids
     data, err = await gql(_WORK_ADD, {"connectorId": connector, "friendlyName": "XTM One organization inventory"})
@@ -1244,9 +1380,9 @@ async def _apply(
         plan.error = f"OpenCTI: {NOT_SUPPORTED if _unsupported(err) else err}"[:500]
         plan.error_kind = error_kind(err)
         plan.findings_failed = len(plan.findings)
-        plan.findings_delete_failed = len(plan.findings_delete)
+        plan.findings_delete_failed = len(first_sent)
         _restore(ids, before, {str(o["id"]) for o in upserts})
-        return ids  # the deleted keys stay: the next run plans their deletion again
+        return ids  # no deletion was sent: the next run plans them again
     work_id = str((data.get("workAdd") or {}).get("id") or "") or None
     plan.push_volume = push_volume(plan)
     # Upserts first, deletions after: a System deleted never comes back through a later bundle.
@@ -1269,14 +1405,21 @@ async def _apply(
             errors.append({"bundle": bundle["id"], "error": message[:500], "at": datetime.now(UTC).isoformat()})
         else:
             accepted |= objects
-            forget_deleted(ids, bundle, forget)
+            keys = [k for o in bundle["objects"] for k in leaving.get(str(o["id"]), ())]
+            plan.deletions_sent += deletions_of.mark_sent(ids, keys, attempts)
     lost = failed - accepted
     # A finding is sent when its has (or Note) reached OpenCTI; one its bundle lost is planned again next run.
     plan.findings_failed = len([k for k, _p, _f in plan.findings if ids.get(k) in lost])
+    # An object deleted by an earlier run and wanted again was sent whole: its deletion is no longer awaited.
+    resent = {k for k, _, _ in [*plan.relations, *plan.findings]} | {k for k, _ in plan.finding_systems}
+    for key in resent | {system_key(name) for name, _ in plan.create}:
+        if ids.get(key) in accepted:
+            deletions_of.clear_sent(ids, key, attempts)
     _restore(ids, before, lost)
     plan.bundles_failed = len(errors)
     plan.bundle_errors = errors[:BUNDLE_ERRORS_KEPT]
-    plan.findings_delete_failed = len([k for k, _o in plan.findings_delete if k in ids])
+    # Not accepted, which is not "not applied": an accepted deletion keeps its key until a read confirms it.
+    plan.findings_delete_failed = sum(1 for k in first_sent if k not in attempts)
     if errors:
         plan.error_kind = max(set(kinds), key=kinds.count)
         first = errors[0]

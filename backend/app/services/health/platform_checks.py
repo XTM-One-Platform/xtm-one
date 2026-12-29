@@ -379,7 +379,7 @@ def distribution_cause(view: dict[str, Any], lagging: bool) -> str:
 
     One of error, paused, rejected, lagging, then the view's own state (ok, never_run, not_supported).
     """
-    if view["state"] == "error":
+    if view["state"] == "error" or (view.get("deletions") or {}).get("refused"):
         return "error"
     if view["paused_reason"]:
         return "paused"
@@ -398,6 +398,7 @@ async def distribution_destination(db: AsyncSession, now: datetime) -> list[Chec
     """
     from app.models.organization_profile import OrganizationContextSync
     from app.services import exposure_distribution as distribution
+    from app.services.inventory.outbound_opencti import refused_text
 
     syncs = (
         (
@@ -418,7 +419,10 @@ async def distribution_destination(db: AsyncSession, now: datetime) -> list[Chec
         view = distribution.destination_view(sync)
         lagging = distribution_lagging(view, str(sync.frequency), now)
         failing = view["state"] != "not_supported" and (
-            view["state"] == "error" or view["rejected"] > 0 or bool(view["paused_reason"]) or lagging
+            distribution_cause(view, lagging) == "error"
+            or view["rejected"] > 0
+            or bool(view["paused_reason"])
+            or lagging
         )
         values: dict[str, Any] = {
             "destination": view["destination"],
@@ -428,7 +432,8 @@ async def distribution_destination(db: AsyncSession, now: datetime) -> list[Chec
             "rejected": view["rejected"],
             "last_success_at": view["last_success_at"] or "",
         }
-        last_error = (view["error"] or view["paused_reason"])[:300]
+        refused = view["deletions"].get("refused", 0)
+        last_error = (view["error"] or view["paused_reason"] or (refused_text(refused) if refused else ""))[:400]
         if last_error:
             values["last_error"] = last_error
         results.append(

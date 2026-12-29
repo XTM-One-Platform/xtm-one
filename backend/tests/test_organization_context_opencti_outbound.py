@@ -8,6 +8,7 @@ from typing import Any
 
 from app.services.inventory import outbound
 from app.services.inventory import outbound_opencti as cti
+from app.services.inventory import outbound_opencti_deletions as deletions_of
 from app.services.organization import profile as oc
 
 
@@ -157,10 +158,11 @@ def test_first_run_is_one_bundle_of_systems_software_and_uses() -> None:
     upserts, deletions, forget = cti.build_bundle_objects(plan, ids, {})
     assert deletions == [] and forget == {}
     types = [o["type"] for o in upserts]
-    assert types == ["identity", "identity", "software", "relationship"]
+    assert types == ["identity", "identity", "software", "identity", "relationship"]
+    assert upserts[3]["id"] == cti.author_stix_id() == upserts[4]["created_by_ref"]
     web = upserts[0]
     assert web["identity_class"] == "system" and web["x_opencti_criticality"] == "high"
-    uses = upserts[3]
+    uses = upserts[4]
     assert uses["relationship_type"] == "uses"
     assert uses["source_ref"] == cti.system_stix_id("web-01") == ids["system:web-01"]
     assert uses["target_ref"] == upserts[2]["id"] == ids["software:f5|nginx|1.25.3"]
@@ -183,10 +185,9 @@ def test_deletions_are_bundle_delete_operations_on_the_standard_id() -> None:
     assert [o["id"] for o in deletions] == [sid]
     ext = deletions[0]["extensions"][cti.OPENCTI_EXTENSION]
     assert ext["opencti_operation"] == "delete"
-    # Kept until the bundle carrying the deletion is accepted.
+    # Kept until a later read finds the object gone (#7292): accepted is not applied.
     assert "system:db-01" in ids and "uses:db-01|f5|nginx|1.25.3" in ids
-    cti.forget_deleted(ids, cti.bundles(deletions)[0], forget)
-    assert "system:db-01" not in ids and "uses:db-01|f5|nginx|1.25.3" not in ids
+    assert sorted(forget[sid]) == ["system:db-01", "uses:db-01|f5|nginx|1.25.3"]
     assert "software:f5|nginx|1.25.3" not in ids  # released, never deleted
     assert [o["name"] for o in upserts] == ["web-01"]
 
@@ -226,7 +227,7 @@ async def test_apply_opens_one_work_and_pushes_bundles_without_knowledge_mutatio
         assert not any(forbidden in q for q in queries)
     variables = gql.calls[1][1] or {}
     assert variables["connectorId"] == "c-1" and variables["work_id"] == "work_1"
-    assert len(json.loads(variables["bundle"])["objects"]) == 3
+    assert len(json.loads(variables["bundle"])["objects"]) == 4  # the System, its Software, the uses and its author
     assert not plan.error and ids["system:web-01"].startswith("identity--")
 
 
@@ -249,11 +250,13 @@ async def test_a_failed_delete_push_keeps_the_ids_for_the_next_run() -> None:
         assert [key for key, _ in again.delete] == ["system:db-01"]
 
 
-async def test_an_accepted_delete_push_forgets_the_ids() -> None:
+async def test_an_accepted_delete_push_keeps_the_ids_until_a_read_confirms_it_7292() -> None:
     plan, ids, current = _deleting_plan()
     ids = await cti._apply(_Gql(), plan, ids, connector="c-1", current=current)
-    assert not plan.error
-    assert "system:db-01" not in ids and "uses:db-01|f5|nginx|1.25.3" not in ids
+    assert not plan.error and plan.deletions() == {"sent": 2}
+    assert "system:db-01" in ids and "uses:db-01|f5|nginx|1.25.3" in ids
+    assert deletions_of.forget_gone(ids, {ids["system:web-01"]}) == 2
+    assert sorted(ids) == ["system:web-01"]
 
 
 async def test_an_opencti_without_the_bundle_queue_answers_not_supported() -> None:

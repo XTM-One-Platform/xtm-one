@@ -365,6 +365,26 @@ with the CVE, the source and the finding's link. A finding is matched to a Syste
 identity keys. A fixed or gone finding, or the push turned off, withdraws the `has` this sync created through a
 delete operation; the Vulnerability is shared and never deleted; a deleted System takes its `has` with it.
 
+**Deletions (#7292).** A relationship is deleted with its type, `source_ref` and `target_ref`, read from OpenCTI:
+its bundle splitters raise on a relationship without them (the whole bundle is lost) or drop it.
+`stixBundlePush` accepts a bundle before anything is applied, so a deleted object keeps its key, with a mark
+`deletion:<times sent>|<key>`, until a later read no longer finds it. The run tells apart `deletions.sent`,
+`confirmed` and `refused` (sent 3 times or more and still there): a refused one is the error of the inventory
+push, and of the health check `xtm_one.distribution_destination` for the findings push. An object wanted again
+while its deletion waits is sent again, after that deletion.
+
+Only what XTM One alone wrote is deleted (`outbound_opencti_deletions.py`, `ours_alone`): OpenCTI merges two
+writers of one relationship, so a second creator, another author, an external reference of another source or an
+inferred relationship keeps it, and a System that carries such a relationship is kept too. An object someone else
+wrote before the first push is marked `shared:<key>` for as long as it exists. A kept object loses its key and is
+counted (`kept_shared`).
+
+The findings closed before #7292 left objects without a key. After a whole read, the findings push rebuilds
+their ids from the closed findings the store holds (`exposure_findings_opencti_orphans.py`), 120 s a run, from the
+cursor kept in the run's `distribution.orphans`, once. It withdraws those with XTM One's own mark and counts the
+others as `left`. A `uses` pushed before #7292 carries no author: one no key tracks is left and counted
+(`untracked_uses`).
+
 ## 9. One thing across sources (#1178)
 
 `backend/app/services/inventory/asset_identity.py` is the pure rule (no I/O, no model call) that turns the

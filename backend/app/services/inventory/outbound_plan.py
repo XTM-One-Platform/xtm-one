@@ -105,9 +105,33 @@ class OutboundPlan:
     bundle_errors: list[dict[str, str]] = field(default_factory=list)
     findings_failed: int = 0
     findings_delete_failed: int = 0
+    #: OpenCTI deletions (#7292). A push is accepted before it is applied, so each is told apart: the keys whose
+    #: deletion this run sent, the ones a read now finds gone, and the objects still there after several sends.
+    deletions_sent: int = 0
+    deletions_confirmed: int = 0
+    deletions_refused: int = 0
+    #: The withdrawals of ``findings_delete`` an earlier run had sent already.
+    findings_delete_resent: int = 0
+    #: The keys released because someone else wrote their object too: left in OpenCTI, forgotten by this sync.
+    shared: list[str] = field(default_factory=list)
+    #: The ``uses`` of the pushed Systems this sync does not track (a connector's, or its own from before): left.
+    untracked_uses: int | None = None
+    #: Where the clean-up of the findings closed before #7292 stands (``cursor``, ``done``, ``found``, ``left``).
+    orphans: dict[str, Any] = field(default_factory=dict)
     push_objects: int = 0
     push_bytes: int = 0
     push_volume: dict[str, dict[str, int]] = field(default_factory=dict)
+
+    def deletions(self) -> dict[str, int]:
+        """What became of the deletions, the counts that are not zero (OpenCTI, #7292)."""
+        counts = {
+            "sent": self.deletions_sent,
+            "confirmed": self.deletions_confirmed,
+            "refused": self.deletions_refused,
+            "kept_shared": len(self.shared),
+            "untracked_uses": self.untracked_uses or 0,
+        }
+        return {name: count for name, count in counts.items() if count}
 
     def summary(self) -> dict[str, Any]:
         ref = f"{self.platform}_asset_id"
@@ -157,6 +181,7 @@ class OutboundPlan:
                     "bundles_failed": self.bundles_failed,
                     "bundle_errors": [dict(e) for e in self.bundle_errors],
                     "findings_failed": self.findings_failed,
+                    "deletions": self.deletions(),
                     "push_objects": self.push_objects,
                     "push_bytes": self.push_bytes,
                     "push_volume": dict(self.push_volume),
