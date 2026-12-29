@@ -2662,11 +2662,13 @@ def with_head_counts(body: dict[str, Any]) -> dict[str, Any]:
     # is the one of a case whose issues name no device, unless some are hidden from this reader.
     inferred = int(table.get("inferred_count") or 0) > 0
     known = int(table.get("total") or 0) > 0 and not body.get("aggregates_restricted")
-    if body.get("asset_count") is None and (inferred or known):
+    # #7276: a table of the devices the case asks about alone is its count, over the devices the inventory runs the
+    # product on: the head, the assets and the table name the same ones, and none of them is proven exposed.
+    asked = known and int(table.get("asked_count") or 0) == int(table.get("total") or 0)
+    if (body.get("asset_count") is None and (inferred or known)) or asked:
         body["asset_count"] = int(table.get("total") or 0)
-        # #7276: a count of the devices the case asks about alone says so: none of them is proven exposed.
-        asked = int(table.get("asked_count") or 0) == body["asset_count"]
         body["asset_count_source"] = "gate_inferred" if inferred else "evidence_request" if asked else "asset_table"
+        body.pop("asset_count_as_of", None)
         if inferred and table.get("matched_at_least"):
             # #7276: the count is of the devices listed, a sample of the ones the scope gate matched.
             body["asset_count_matched_at_least"] = int(table["matched_at_least"])

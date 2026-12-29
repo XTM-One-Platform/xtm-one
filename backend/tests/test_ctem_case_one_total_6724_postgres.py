@@ -21,8 +21,8 @@ from fastapi import Response
 from app.api.v1 import ctem_cases as api
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
 from app.models.user import User
-from app.services import ctem_case_versions as versions
 from app.services import ctem_case_consistency, ctem_cases_view, ctem_version_match
+from app.services import ctem_case_versions as versions
 from app.services.builtin_tools.ctem_cases import build_ctem_case_tools
 from app.services.ctem.assets import identifier_index
 from app.tools.base import ToolCall

@@ -134,6 +134,17 @@ async def test_the_host_the_case_asks_about_is_its_device_everywhere(named: list
     assert (closing["asked"], closing["asked_no_data"]) == (1, 1)
 
 
+def test_the_asked_host_is_the_count_over_the_devices_running_the_product() -> None:
+    out = table.fold(affected={"assets": [], "asked_assets": [{"name": SERVER}]}, findings=[], now=NOW)
+    live = {"asset_count": 7, "asset_count_source": "inventory", "asset_count_as_of": NOW.isoformat()}
+    head = table.with_head_counts({**live, "asset_table": out})
+    assert (head["asset_count"], head["asset_count_source"]) == (1, "evidence_request")
+    assert "asset_count_as_of" not in head
+    # A reader some issues are hidden from keeps the count it had.
+    hidden = table.with_head_counts({**live, "aggregates_restricted": True, "asset_table": out})
+    assert (hidden["asset_count"], hidden["asset_count_source"]) == (7, "inventory")
+
+
 @pytest.mark.asyncio
 async def test_with_no_request_the_gate_matches_are_a_sample_and_say_so(named: list[Any]) -> None:
     # Two signals that may match the same devices: the highest number is kept, the two are never added.
