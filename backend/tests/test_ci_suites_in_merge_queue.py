@@ -118,7 +118,7 @@ def test_main_runs_the_suite_only_to_refresh_its_caches(name):
     assert triggers["schedule"], name
 
 
-# A one-commit fetch takes under 10 seconds, the full history of editions.yml 40 to 50.
+# A one-commit fetch takes 3 to 14 seconds, the full history of editions.yml 43 to 56.
 FETCH_SECONDS = {"editions.yml": "180"}
 LIMIT_STEP = "Limit the time of a git fetch"
 
@@ -164,11 +164,11 @@ def test_a_git_fetch_past_its_limit_is_cut_and_any_other_git_command_is_not(tmp_
         "GITHUB_PATH": str(path_file),
         "GIT_FETCH_SECONDS": "1",
     }
-    subprocess.run(["bash", "-e", "-c", script], env=env, cwd="/", check=True)
+    subprocess.run(["bash", "-e", "-c", script], env=env, cwd="/", check=True)  # noqa: S603, S607
     limited = {"PATH": f"{path_file.read_text().strip()}:{env['PATH']}"}
 
     def git(*args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["git", *args], env=limited, capture_output=True, text=True, check=False)
+        return subprocess.run(["git", *args], env=limited, capture_output=True, text=True, check=False)  # noqa: S603, S607
 
     cut = git("-c", "protocol.version=2", "fetch", "slow")
     assert cut.returncode == 124 and "ended" not in cut.stdout

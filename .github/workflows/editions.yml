@@ -16,7 +16,7 @@ permissions:
 
 # A git fetch still running after this many seconds is cut, and the checkout
 # tries it again (dev-docs/ci-test-selection.md, "A stalled git fetch"). Longer
-# than elsewhere: the full history takes 40 to 50 seconds.
+# than elsewhere: the full history takes 43 to 56 seconds.
 env:
   GIT_FETCH_SECONDS: "180"
 
