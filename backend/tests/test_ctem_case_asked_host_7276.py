@@ -15,11 +15,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as case_versions
-from app.services import ctem_gate_order as gate_order
+from app.services.ctem.assets import case_assets, case_versions
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.cases import evidence_requests
+from app.services.ctem.decisions import gate_order
 
 NOW = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
 SERVER = "srv-1.example.com"
@@ -200,7 +200,7 @@ def test_a_request_asked_again_after_its_answer_is_pending_again() -> None:
     assert case_assets.decision_hosts(events) == ["srv-new"]
     assert case_assets.decision_parts_not_read(events) == ["the new servers"]
     assert close.unweighed_hosts(events, []) == ["srv-new"]
-    assert gate_order.open_evidence_requests(events) == ["Is it patched?"]
+    assert evidence_requests.open_evidence_requests(events) == ["Is it patched?"]
     assert gate_order.pending_evidence_requests(events) == [{"id": str(events[2].id), "what": "Is it patched?"}]
 
 

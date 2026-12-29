@@ -409,8 +409,8 @@ async def _assets_of(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     """
     if case.remediation_kind in VERSION_KINDS and (case.state, case.resolution_kind) != ("resolved", "fixed"):
         return None
-    issues, _signals = await table.signal_issues(db, case)
-    return await table.affected_for_case(db, case, {"issues": issues})
+    rendered, _signals = await table.case_input(db, case)
+    return await table.affected_for_case(db, case, rendered)
 
 
 async def report(
