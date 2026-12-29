@@ -2259,6 +2259,13 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   number). A name two publishers use (`iOS`) is read behind its own publisher or in a CPE.
   The fix of a device numbered by builds is found by its build under any name of the same
   release (`same`: `Windows` is every release, a server is never a client).
+- A closed finding is no reading of today (#7280): the version of a finding its source
+  closed stays on the source entry (`installed_version`, state `fixed`) and is compared
+  with the fix, but `running_versions` and `version_status` leave it out unless the
+  inventory, or a finding still open or held, gives the same version. One exception: a
+  row whose `exposed` state rests on that version alone still shows it. A system read
+  with no build (`Windows 23H2`) while the case holds its fix is named by the reason of
+  the `fix_unknown` row when nothing else is missing.
 - No fix for the line (#6721): a finding its source closed settles the device only when
   it runs a higher build of the same line than the one the finding names (`moved_past`),
   on the table and in the close pass; devices that share a name are each read on their
