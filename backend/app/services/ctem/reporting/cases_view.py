@@ -5,7 +5,7 @@
 Cases are shared by the organization and store no source content
 (``models/ctem_case.py``). What a viewer sees is decided here, at read time,
 from the viewer's OWN read of OpenCTI and OpenAEV (their own JWT, the same
-reads recompute makes, ``ctem_cases_view.read_view``). XTM One mirrors no
+reads recompute makes, ``cases_view.read_view``). XTM One mirrors no
 group, role, marking, organization or scope: whatever the source returns to
 that viewer is what they see.
 
@@ -139,7 +139,7 @@ PRODUCT_MISSING_MEANINGS = {
 BUILD_LOCK_SECONDS = 60
 #: How often the building pod extends its lock, well inside :data:`BUILD_LOCK_SECONDS`.
 BUILD_LOCK_REFRESH_SECONDS = 20
-#: The reasons a product gives about one identity (``ctem_cases_source.IDENTITY_REASONS``): the
+#: The reasons a product gives about one identity (``cases_source.IDENTITY_REASONS``): the
 #: viewer has no access there, so what it did not return is refused, not unjudged (#2113).
 _IDENTITY_REASONS = frozenset({"rejected", "not_connected"})
 
@@ -419,7 +419,7 @@ async def viewer_view(
 ) -> ViewerView:
     """The viewer's own view of the source, from the per-user cache unless *fresh*.
 
-    The source read is ``ctem_cases_view.read_view``; it is given the member
+    The source read is ``cases_view.read_view``; it is given the member
     ids of the shared cases so the closed members the viewer can still read
     are found by id. The signal members are read fresh on every call.
 
@@ -1183,7 +1183,7 @@ async def _seen_while_missing(client: Any, user_id: str, vertical: str, view: Vi
 
 
 async def _case_view(db: Any, client: Any, user_id: str, vertical: str, members: list[str]) -> ViewerView:
-    """The viewer's own view of one case's *members* (``ctem_cases_view.read_case_view``), never cached.
+    """The viewer's own view of one case's *members* (``cases_view.read_case_view``), never cached.
 
     Same rules as a whole view: what the viewer cannot read stays out (Restricted),
     an id seen before from a product that does not answer now is marked unavailable.
@@ -1518,7 +1518,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
     fixes_of = product_fixes(getattr(case, "fixed_versions", None))
     # Kept and marked, never discarded (#2004): the running version is to validate first. Per device (#6705): a
     # version another member or a conclusive check (#2980) gives clears its own device; the reads of the case and
-    # of the list add the inventory and the findings (``ctem_version_match.reconcile_rows_unverified``).
+    # of the list add the inventory and the findings (``version_match.reconcile_rows_unverified``).
     marks = (
         version_missing.marks_of(
             details,
@@ -1640,7 +1640,7 @@ def _tickets_as_read(case: CtemCase) -> list[Any]:
     return ticketing.with_read_age(case)
 
 
-#: The running-versions record of a case (``ctem_case_version_history.KIND``, #1694).
+#: The running-versions record of a case (``case_version_history.KIND``, #1694).
 VERSIONS_KIND = "versions"
 
 
@@ -1720,7 +1720,7 @@ def case_position(
 
     ``phase``: its CTEM phase (the list's grouping and the Kanban by phase);
     ``waiting_on``: the gate it waits on, who and since when (``None`` when none); who is a person's
-    id: the one the gate names, else the case *owner* (#2452, ``ctem_case_audit.open_wait``);
+    id: the one the gate names, else the case *owner* (#2452, ``case_audit.open_wait``);
     ``stalled_since``: when the sweep found it waiting on nobody, while that is still its newest
     event (``None`` once anything happened to the case after it, #1736);
     ``evidence_read``: the agent read the case waits on when every open evidence request is one
@@ -1730,8 +1730,8 @@ def case_position(
     A case in a closed *state* waits on nobody (#4677): ``waiting_on`` and ``evidence_read`` are
     ``None``, whatever its history holds; its ``phase`` stays the last one it worked in.
 
-    Read from the events' columns in one pass (``ctem_case_audit.position``, #4152): *events* are
-    event rows or the columns ``ctem_cases_store.position_events_of`` reads. The fields *view* may
+    Read from the events' columns in one pass (``case_audit.position``, #4152): *events* are
+    event rows or the columns ``cases_store.position_events_of`` reads. The fields *view* may
     be refused (:func:`_event` hides them on a treatment plan, a risk, a threat package and a
     scenario) never decide a position: those kinds take their phase from their kind alone, so the
     answer is the one the served events gave, for every viewer.
@@ -2326,7 +2326,7 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     """What the case header shows of scoping (#5128): ``{verdict, score, bar, at, relevance}`` or ``None``.
 
     The verdict from the case's current ``Verdict scoping:`` note (its own newest, never a folded case's
-    over it: ``ctem_case_scoping_origin.current_scoping``, #6450); the score and bar from the ``relevance``
+    over it: ``case_scoping_origin.current_scoping``, #6450); the score and bar from the ``relevance``
     event written with it, at the same instant (#5329): the analyst's structured figures, never the
     note's wording. A verdict with no relevance record serves no figure. ``relevance`` is what the
     relevance panel shows of that record (#5355, ``relevance_record.relevance_explained``): the factors,
@@ -3051,7 +3051,7 @@ async def user_sees_case(db: Any, user_id: Any, case_id: Any, vertical: Any = No
 
 
 async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
-    """One viewer's view of the shared cases (``ctem_cases_view.ViewerView``) from their own read."""
+    """One viewer's view of the shared cases (``cases_view.ViewerView``) from their own read."""
     from app.services.organizations import get_primary
 
     vertical = normalize_vertical(vertical)

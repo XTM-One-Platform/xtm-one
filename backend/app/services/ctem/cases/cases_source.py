@@ -379,7 +379,7 @@ def with_inventory_versions(
 ) -> list[dict[str, Any]]:
     """*stack* with every version the device inventory reports for each entry (pure, #2038).
 
-    *inventory* is ``ctem_case_versions.inventory_versions``' answer, keyed by the entry's
+    *inventory* is ``case_versions.inventory_versions``' answer, keyed by the entry's
     ``label``. An entry the inventory reports takes its versions (the entry's own known
     versions kept after them) and their asset counts (``version_counts``); its own
     ``version_source`` is kept, so a version the inventory does not report stays attributed
@@ -865,7 +865,7 @@ def with_inventory_platforms(
 ) -> list[dict[str, Any]]:
     """*stack* with the platforms of every asset running each entry, when all are known (pure, #2152).
 
-    *platforms* is ``ctem_case_versions.inventory_platforms``' answer, keyed by the entry's
+    *platforms* is ``case_versions.inventory_platforms``' answer, keyed by the entry's
     ``label``; an entry it does not name is unchanged (no ``platforms``: nothing is evaluated).
     """
     out: list[dict[str, Any]] = []
@@ -1073,7 +1073,7 @@ def platform_not_affected(vulnerable: Iterable[str | None], running: Iterable[st
 
     *vulnerable* is the platform of each Software OpenCTI relates to the vulnerability
     (:func:`ctem_fixed_version.platform_of_software`); *running* the platforms of every asset
-    running the product (``ctem_case_versions.inventory_platforms``). ``None`` (the member is kept)
+    running the product (``case_versions.inventory_platforms``). ``None`` (the member is kept)
     unless every vulnerable Software names a platform, every asset reports one, and none is shared:
     an unknown on either side is never read as not affected.
     """

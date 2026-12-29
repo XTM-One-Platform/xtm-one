@@ -2317,7 +2317,7 @@ def decide(
     """Both gates on one signal; the record lists every input it read.
 
     *primary_assets* (#1591 S3) is the organization's inventory link index
-    (``ctem_primary_assets.load_index``); every path that decides passes it.
+    (``primary_assets.load_index``); every path that decides passes it.
     *resolution* (#4409 second reopen): ``resolve(profile, facts, primary_assets)`` the caller already
     ran, so a bulk pass resolves each signal once; read only, never changed here.
     *related*: the other signals on the subject; those about another finding of a device are kept in the record as

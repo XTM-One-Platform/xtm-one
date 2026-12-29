@@ -1538,7 +1538,7 @@ async def resolve_off_loop(profile: Any, facts: gate.SignalFacts, primary_assets
     the signal inbox pass ran (ctem.one e45ec92, loop watchdog), and every concurrent read
     (cases list, case detail, posture) stalled with it. The thread hands the loop back.
 
-    #4409 reopen: inside a bulk prefetch (``ctem_cve_software.read_deadline`` set) the wait ends by
+    #4409 reopen: inside a bulk prefetch (``cve_software.read_deadline`` set) the wait ends by
     the read deadline too: the HTTP reads were bounded, the resolves around them were not, and one
     row's resolves carried a 15 s prefetch to 22-23 s on a production platform. Past it the caller
     gets :class:`ReadDeadlinePassedError` (the thread finishes on its own; the result is not used).
@@ -2160,7 +2160,7 @@ async def _evidence_inventory_rows(
 
 
 def _read_deadline_passed() -> bool:
-    """#4409: whether the read deadline of a bulk prefetch (``ctem_cve_software.read_deadline``) has passed."""
+    """#4409: whether the read deadline of a bulk prefetch (``cve_software.read_deadline``) has passed."""
     return ctem_cve_software.read_timeout() is None
 
 
@@ -2683,7 +2683,7 @@ async def _prefetch_cves_bulk(
 
     One prefetch read 2 to 4 OpenCTI calls per row, each with its own credential lookup, so a 15 s window
     prepared one row. Here the CVEs of every row not yet cached are read per reader in round trips of
-    ``ctem_cve_software.BULK_CVES`` CVEs (a bounded concurrent pool), within :data:`BULK_READ_SHARE` of
+    ``cve_software.BULK_CVES`` CVEs (a bounded concurrent pool), within :data:`BULK_READ_SHARE` of
     the window, and each row's answer lands under the very key :func:`_with_cve_software` and
     :func:`_with_cve_scores` read (shared across the passes of a bulk caller, :func:`shared_reads`).
     A CVE OpenCTI did not answer is left uncached: its row reads it one by one, as before. Answers the
@@ -3260,7 +3260,7 @@ async def evaluate(
 
     With *events* (``pending_events.PendingEvents``), a verdict that changes a
     verdict the signal already had adds ``ctem_signal.triaged`` (#1409); the first
-    verdict of a signal is reported by ``ctem_signal.recorded`` instead.
+    verdict of a signal is reported by ``accepted_presence.recorded`` instead.
     """
     if row.state not in GATED_STATES or (dismissed(row) and not restore):
         return None
@@ -4475,7 +4475,7 @@ def _raise_if_session_unusable(exc: BaseException) -> None:
     A per-row read that swallowed a ``PendingRollbackError`` (the connection invalidated mid-pass, a worker
     rollout) went on with the next row on the same dead session: each row logged the same failure, was marked
     a failed read, and the pass ended in a rollback error instead of releasing its session at once. Raised, the
-    error reaches the pass's own handler (``ctem_background_passes._decide_within``), which keeps the batches
+    error reaches the pass's own handler (``background_passes._decide_within``), which keeps the batches
     committed and starts the next run on a fresh session. Any other error is still the row's alone.
     """
     if session_unusable(exc):
@@ -4500,7 +4500,7 @@ def session_unusable(exc: BaseException) -> bool:
 #: #3044: the seconds before a pass deadline the OpenCTI reads of :func:`_decide_again` leave to deciding.
 DECIDE_RESERVE_SECONDS = 5.0
 #: #4409: the seconds the decision step of :func:`_decide_again` keeps after its prefetch, even past the
-#: pass deadline, never more than twice this past it: under ``ctem_background_passes.LOOKUP_RETRY_STOP_SECONDS``
+#: pass deadline, never more than twice this past it: under ``background_passes.LOOKUP_RETRY_STOP_SECONDS``
 #: (5 s), so a pass that decides what it prepared still commits before its own stop.
 DECIDE_FLOOR_SECONDS = 2.0
 #: #4409 reopen: how many rows :func:`recheck_new` decides between two commits, so a stopped pass keeps them.
@@ -4628,7 +4628,7 @@ RECHECK_NEW_BUDGET_SECONDS = 20.0
 #: (:func:`settle_backlog_regime`), and the backlog settings stay until the backlog is drained.
 RECHECK_NEW_BACKLOG_ROWS = 2 * RECHECK_NEW_BATCH
 #: #4524: the slot of :func:`recheck_new_due` on a backlog: shorter than one cycle of the background loop
-#: (``ctem_background_passes.LOOP_SECONDS``), so the drain runs on every cycle instead of every other one.
+#: (``background_passes.LOOP_SECONDS``), so the drain runs on every cycle instead of every other one.
 RECHECK_NEW_BACKLOG_SECONDS = 30
 #: #4524: the budget of one drain pass on a backlog (``PASS_BUDGET_SECONDS`` otherwise): a pass decided ~50 rows
 #: in 20 s while 1,000-1,700 rows an hour came in. The other passes keep their own budget and run each cycle.
@@ -4847,7 +4847,7 @@ async def recheck_new(
     """The signals still ``new`` past *grace*, decided, *batch* per call, oldest first.
 
     A signal whose record-time gate failed, or that a case delete released
-    (``ctem_case_delete._release_signals``) and whose background re-decision
+    (``case_delete._release_signals``) and whose background re-decision
     never ran (a task lost to a pod restart), would otherwise wait "for
     reconcile" for good: nothing else re-gates ``new``. The gate never decides
     ``new``, so a decided signal leaves the selection; the recheck clock (``gate_clock.recheck_clock``)
@@ -5054,7 +5054,7 @@ def _adaptive_batch(size: int, previous: LookupRetryProgress | None) -> int:
 
 #: The watchlist reasons an inventory link or a software change can lift (#1591 S3).
 HELD_BY_SCOPE: tuple[str, ...] = ("primary_asset_below_policy", "criticality_unknown", "below_scope_threshold")
-#: #6360: the evidence key a rollback writes on each signal it retracts (``ctem_attack_surface.rollback_provider_added_pass``).
+#: #6360: the evidence key a rollback writes on each signal it retracts (``attack_surface.rollback_provider_added_pass``).
 ROLLED_BACK_EVIDENCE = "rolled_back"
 
 
@@ -5063,7 +5063,7 @@ def not_rolled_back() -> Any:
 
     A rollback writes ``evidence.rolled_back`` on each signal it retracts: that tombstone keeps it out of
     every recheck an inventory sync or a profile save runs, so a sync never decides it again. A new sighting
-    of the signal replaces its evidence (``ctem_signals.merge_evidence`` starts from the incoming evidence),
+    of the signal replaces its evidence (``signals.merge_evidence`` starts from the incoming evidence),
     which lifts the tombstone: only a new sighting decides a retracted signal again.
     """
     return CtemSignal.evidence[ROLLED_BACK_EVIDENCE].as_string().is_(None)
@@ -5138,58 +5138,13 @@ async def recheck_held(
 SCORE_MISSING_CODE = "score_missing"
 
 
-def _score_missing_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
-    """The selection of :func:`recheck_score_missing`."""
-    return (
-        CtemSignal.organization_id == organization_id,
-        CtemSignal.state == "watchlist",
-        CtemSignal.trigger_path.in_(sorted(gate.VULNERABILITY_PATHS)),
-        CtemSignal.updated_at < since,
-        CtemSignal.decision["reason_code"].as_string() == SCORE_MISSING_CODE,
-    )
-
-
-async def recheck_score_missing(
-    db: AsyncSession,
-    *,
-    organization_id: uuid.UUID,
-    since: datetime,
-    now: datetime | None = None,
-    batch: int = RECHECK_BATCH,
-) -> dict[str, int]:
-    """#4442: the vulnerability signals held with no score read, decided before *since*, decided again.
-
-    Before #4442 the gate read OpenCTI's CVSS v3 only, so a CVE scored in v4 alone reached
-    ``cvss_min`` as "no score read" and, under ``missing_score`` ``hold``, went to the watchlist
-    (``score_missing``). The gate now reads one effective CVSS, v4 then v3 then v2: every such
-    ``code_flaw`` / ``new_vulnerability`` watchlist signal is decided again, *batch* per call, oldest
-    first, each in its own savepoint. Idempotent: a decided signal's ``updated_at`` moves past
-    *since*, so the next call skips it; one still unscored keeps ``score_missing``. A signal the gate
-    confirms waits for the case sweep. The caller commits.
-    """
-    rows = list(
-        (
-            await db.execute(
-                select(CtemSignal)
-                .where(*_score_missing_filter(organization_id, since))
-                .order_by(CtemSignal.updated_at)
-                .limit(max(1, int(batch)))
-            )
-        ).scalars()
-    )
-    if not rows:
-        return {}
-    await prepare_cve_reads(db, rows, release=False)
-    return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
-
-
 #: #6320: how long a ``score_missing`` hold waits before its scores are read again: EPSS is published once a day.
 SCORE_MISSING_RECHECK_AFTER = timedelta(hours=24)
 #: #6320: the ``score_missing`` rows one scheduled recheck call selects at most.
 SCORE_MISSING_RECHECK_BATCH = 500
 #: #6320: how long the score recheck rests once it found less than a batch due, or while the ``new`` backlog is high.
 SCORE_RECHECK_REST_SECONDS = 600.0
-#: #6320: the CVEs of one signal whose scores are read (``ctem_cve_software.MAX_CVES``), and of one OpenCRQ read.
+#: #6320: the CVEs of one signal whose scores are read (``cve_software.MAX_CVES``), and of one OpenCRQ read.
 MAX_SCORED_CVES = 20
 #: #6320: the least time the OpenCRQ score reads get, so each run asks OpenCRQ at least once.
 SCORE_RECHECK_OPENCRQ_SECONDS = 2.0
