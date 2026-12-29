@@ -39,6 +39,7 @@ import re
 import secrets
 from typing import Any
 
+from app.a2a.protocol import is_collect
 from app.tools.base import ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -169,6 +170,11 @@ def build_delegation_tool(integration, target, *, taken=()) -> ToolDefinition:
         },
         source=f"a2a:{integration.provider}",
         entity_id=integration.id,
+        # A collect reads a task's state and sends no work: its answer, once
+        # cleared from the context, is read again by the same call (#7237).
+        read_only_call=lambda arguments: is_collect(arguments.get("message"), arguments.get("continue_task_id")),
+        # What the partner did meanwhile may have changed what the run read before.
+        awaits_writes=True,
     )
 
 

@@ -695,6 +695,7 @@ async def _build_a2a_delegation_tool(
                 # a deployment with the feature off never loads the client package.
                 from app.a2a.client.delegation import delegate
                 from app.a2a.client.tool import render_result
+                from app.a2a.protocol import is_collect
                 from app.core.config import settings as app_settings
 
                 # A collect names a task and carries nothing else, so ``message``
@@ -712,7 +713,7 @@ async def _build_a2a_delegation_tool(
                 # wait: bounded by the grace period like the floor's collect,
                 # so a partner still working hands back in seconds instead of
                 # holding the tool call for the whole delegation ceiling.
-                collecting = bool(continue_task_id) and not (message or "").strip()
+                collecting = is_collect(message, continue_task_id)
                 track = (
                     partner_tasks.begin(
                         calling=calling,
