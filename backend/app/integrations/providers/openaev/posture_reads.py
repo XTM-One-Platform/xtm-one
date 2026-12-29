@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 
 from app.integrations.numbers import to_int
-from app.integrations.providers.openaev import _common
+from app.integrations.providers.openaev import _common, paths
 from app.integrations.providers.openaev._common import _search_body
 
 _SIM_SAMPLE = 100
@@ -73,7 +73,7 @@ async def _aev_asset_groups_total(base_url: str, headers: dict[str, str], client
     a permission difference. Without the fallback "Asset groups" stayed on its
     grey sample even though OpenAEV was connected and endpoints resolved live.
     """
-    total = await _aev_total(base_url, headers, "/api/asset_groups/search", client=client)
+    total = await _aev_total(base_url, headers, paths.ASSET_GROUPS_SEARCH, client=client)
     if total is not None:
         return total
     resp, err = await _common._api(base_url, headers, "get", "/api/asset_groups", "list asset groups", client=client)

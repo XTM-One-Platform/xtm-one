@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from app.integrations.providers.openaev import paths
 from app.integrations.providers.openaev._common import _multi_contains_filter, _search_body
 
 #: ``(integration_id, method, path, json) -> body | None``: one OpenAEV read (injected in tests).
@@ -18,7 +19,7 @@ async def assets_of_host(reader: Reader, integration_id: str, host: str) -> list
     body = _search_body(
         size=10, filter_group=_multi_contains_filter(["asset_name", "asset_hostname", "asset_ips"], host)
     )
-    found = await reader(integration_id, "post", "/api/endpoints/search", body)
+    found = await reader(integration_id, "post", paths.ENDPOINTS_SEARCH, body)
     content = found.get("content", []) if isinstance(found, Mapping) else found
     wanted = host.lower()
     return [

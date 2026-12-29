@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The OpenAEV paths the CTEM code asks a reader for: one function per endpoint, the id quoted.
+"""The OpenAEV paths the CTEM code asks a reader for: one function per endpoint.
 
 A CTEM pass reads OpenAEV through a reader of its own (it tries several identities, or keeps the caller's
-session), so it takes a path and never calls the API itself.
+session), so it takes a path and never calls the API itself. The id is quoted, unless the caller sends it as OpenAEV gave
+it (``quoted=False``).
 """
 
 from __future__ import annotations
@@ -24,8 +25,8 @@ SIMULATION = "/api/exercises/{id}"
 ATOMIC_TEST = "/api/atomic-testings/{id}"
 
 
-def _q(ref: object) -> str:
-    return quote(str(ref), safe="")
+def _q(ref: object, quoted: bool = True) -> str:
+    return quote(str(ref), safe="") if quoted else str(ref)
 
 
 def finding(finding_id: object) -> str:
@@ -40,20 +41,40 @@ def inject(inject_id: object) -> str:
     return f"/api/injects/{_q(inject_id)}"
 
 
-def scenario(scenario_id: object) -> str:
-    return f"/api/scenarios/{_q(scenario_id)}"
+def scenario(scenario_id: object, *, quoted: bool = True) -> str:
+    return f"/api/scenarios/{_q(scenario_id, quoted)}"
 
 
-def scenario_injects(scenario_id: object) -> str:
-    return f"/api/scenarios/{_q(scenario_id)}/injects"
+def scenario_injects(scenario_id: object, *, quoted: bool = True) -> str:
+    return f"/api/scenarios/{_q(scenario_id, quoted)}/injects"
 
 
-def simulation(simulation_id: object) -> str:
-    return f"/api/exercises/{_q(simulation_id)}"
+def simulation(simulation_id: object, *, quoted: bool = True) -> str:
+    return f"/api/exercises/{_q(simulation_id, quoted)}"
 
 
-def endpoint(asset_id: object) -> str:
-    return f"/api/endpoints/{_q(asset_id)}"
+def simulation_injects(simulation_id: object, *, quoted: bool = True) -> str:
+    return f"/api/exercises/{_q(simulation_id, quoted)}/injects"
+
+
+def simulation_injects_search(simulation_id: object) -> str:
+    return f"/api/exercises/{_q(simulation_id)}/injects/search"
+
+
+def simulation_inject_results(simulation_id: object, *, quoted: bool = True) -> str:
+    return f"/api/exercises/{_q(simulation_id, quoted)}/injects/results"
+
+
+def asset_execution_traces(inject_id: object, asset_id: object) -> str:
+    return f"/api/injects/execution-traces?injectId={_q(inject_id)}&targetId={_q(asset_id)}&targetType=ASSETS"
+
+
+def injector_contract(contract_id: object, *, quoted: bool = True) -> str:
+    return f"/api/injector_contracts/{_q(contract_id, quoted)}"
+
+
+def endpoint(asset_id: object, *, quoted: bool = True) -> str:
+    return f"/api/endpoints/{_q(asset_id, quoted)}"
 
 
 def asset(asset_id: object) -> str:

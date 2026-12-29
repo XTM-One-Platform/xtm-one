@@ -41,7 +41,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.integrations.providers.openaev import asset_reads
+from app.integrations.providers.openaev import asset_reads, paths
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 
 logger = logging.getLogger(__name__)
@@ -306,11 +306,11 @@ async def covering_scenarios(
                     exercise_ids.append(str(row["inject_exercise"]))
         exercise_ids = list(dict.fromkeys(exercise_ids))[:MAX_PARENTS]
         exercises = await asyncio.gather(
-            *(reader(integration_id, "get", f"/api/exercises/{e}", None) for e in exercise_ids)
+            *(reader(integration_id, "get", paths.simulation(e, quoted=False), None) for e in exercise_ids)
         )
         scenario_ids = list(dict.fromkeys(s for s in (_scenario_of(e) for e in exercises) if s))[:MAX_PARENTS]
         scenarios = await asyncio.gather(
-            *(reader(integration_id, "get", f"/api/scenarios/{s}", None) for s in scenario_ids)
+            *(reader(integration_id, "get", paths.scenario(s, quoted=False), None) for s in scenario_ids)
         )
     except Exception:
         logger.warning("OpenAEV coverage of %s not read for its exposure case", asset_id or host, exc_info=True)

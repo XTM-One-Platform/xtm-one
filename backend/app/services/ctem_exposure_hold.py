@@ -409,12 +409,11 @@ async def note_finished_scan(
             ]
         if not waiting:
             return 0
-        target = quote(resource_id, safe="")
         if event == "atomic_test_finished":
-            row = await reader(integration_id, "get", f"/api/injects/{target}", None)
+            row = await reader(integration_id, "get", paths.inject(resource_id), None)
             injects = [{**row, "inject_id": resource_id}] if isinstance(row, dict) else []
         else:
-            found = await _pages(reader, integration_id, f"/api/exercises/{target}/injects/search")
+            found = await _pages(reader, integration_id, paths.simulation_injects_search(resource_id))
             injects = found if isinstance(found, list) else []
         scans = [str(r["inject_id"]) for r in injects if r.get("inject_id") and is_exposure_scan(r)]
         if not scans:
@@ -515,8 +514,7 @@ async def _look(reader: Reader, integration_id: str, asset_id: str, evidence: Ma
         traces = await reader(
             integration_id,
             "get",
-            f"/api/injects/execution-traces?injectId={quote(inject_id, safe='')}"
-            f"&targetId={quote(asset_id, safe='')}&targetType=ASSETS",
+            paths.asset_execution_traces(inject_id, asset_id),
             None,
         )
         if not isinstance(inject, dict) or not isinstance(traces, list):
