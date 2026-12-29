@@ -37,7 +37,8 @@ const PAGES_ON_THE_SHARED_HEADER = [
   "src/pages/RelayGroupDetail.tsx",
   "src/pages/EvaluationDetail.tsx",
   "src/pages/DatasetDetail.tsx",
-  "src/pages/EvaluationRunDetail.tsx",
+  // The run detail page draws it through its own header component (#3288).
+  "src/components/evaluation/run-detail/run-header.tsx",
   "src/pages/EvaluationRunCompare.tsx",
   "src/pages/TraceDetail.tsx",
   "src/pages/AssignmentDetail.tsx",
