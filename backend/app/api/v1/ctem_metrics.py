@@ -34,6 +34,7 @@ from app.api.v1.helpers import get_user_group_ids, user_visible_filter
 from app.api.v1.platform_settings_helpers import get_platform_settings
 from app.core.config import settings
 from app.core.database import async_session, release_db_connection_before_loop
+from app.core.db_availability import recover_failed_read, rollback_keeping_rows
 from app.core.redis import redis_client
 from app.core.suite_products import PRODUCT_IDS
 from app.core.utils import format_exception_message, is_valid_uuid
@@ -280,7 +281,8 @@ async def _record_and_load_history(
         await db.commit()
     except Exception as exc:
         logger.warning("CTEM snapshot upsert failed for user %s: %s", user_id, format_exception_message(exc))
-        await db.rollback()
+        # The upsert changed no loaded row: the caller still reads its user and registrations (#7309).
+        await rollback_keeping_rows(db)
 
     trend: list[dict[str, Any]] = []
     prev_stage_scores: dict[str, int | None] = {}
@@ -307,6 +309,7 @@ async def _record_and_load_history(
                 prev_stage_scores = {k: (m or {}).get("score") for k, m in (r.stage_metrics or {}).items()}
     except Exception as exc:
         logger.warning("CTEM history load failed for user %s: %s", user_id, format_exception_message(exc))
+        await recover_failed_read(db, exc)
 
     return trend, prev_stage_scores
 

@@ -27,9 +27,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import release_db_connection_before_loop
+from app.core.db_availability import recover_failed_read
 from app.core.utils import format_exception_message
 from app.integrations.numbers import to_int
 from app.integrations.providers.openaev import cve_findings, paths
@@ -360,7 +361,8 @@ async def _funnel_scope(db: AsyncSession | None, stack: list[dict[str, Any]]) ->
         index = await ctem_primary_assets.load_index(db, row.organization_id)
         accepted = await accepted_risks.cves_everywhere(db, row.organization_id, VERTICAL_CYBER, now=datetime.now(UTC))
     except Exception as exc:  # a bad stored profile never breaks the posture
-        logger.info("CTEM funnel scope unreadable: %s", format_exception_message(exc))
+        logger.warning("CTEM funnel scope unreadable: %s", format_exception_message(exc))
+        await recover_failed_read(db, exc)
         return None
     # Pure CPU work over the whole inventory: off the event loop, so a large
     # inventory never starves /api/health (#2032).
@@ -432,22 +434,12 @@ async def _profile_asset_rows(db: AsyncSession | None) -> tuple[list[Any], list[
         if row is None:
             return None
     except Exception as exc:  # a bad stored profile never breaks the posture
-        logger.info("CTEM organization profile unreadable: %s", format_exception_message(exc))
+        logger.warning("CTEM organization profile unreadable: %s", format_exception_message(exc))
+        await recover_failed_read(db, exc)
         return None
     if not profile.assets_exposure:
         return None
     return list(profile.assets_exposure), list(profile.asset_groups)
-
-
-def _asset_proven_unreachable(name: str, fields: Any, groups: list[Any]) -> bool:
-    """Whether the canonical asset *name* with its *fields* (``{field: {value: ...}}``) is proven unreachable (#2877)."""
-    from app.services.asset_reachability import UNREACHABLE, asset_reachability
-
-    flat: dict[str, Any] = {
-        key: (value.get("value") if isinstance(value, dict) else value) for key, value in (fields or {}).items()
-    }
-    flat["name"] = name
-    return asset_reachability(flat, groups)[0] == UNREACHABLE
 
 
 async def _inventory_exposed_labels(
@@ -462,40 +454,21 @@ async def _inventory_exposed_labels(
     """
     if db is None or not stack:
         return None
-    from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-    from app.services.inventory.software_store import display_name
+    from app.services.inventory import exposed_products
     from app.services.organizations import primary_organization_id
 
-    inst = OrganizationAssetSoftware
+    labels = [str(e["label"]) for e in stack if e.get("label")]
+    groups = list(rows[1]) if rows else []
     try:
         organization_id = await primary_organization_id(db)  # no profile read (#6276)
         if organization_id is None:
             return None
-        pairs = (
-            await db.execute(
-                select(
-                    inst.vendor, inst.product, OrganizationAsset.id, OrganizationAsset.name, OrganizationAsset.fields
-                )
-                .join(OrganizationAsset, OrganizationAsset.id == inst.asset_id)
-                .where(inst.organization_id == organization_id)
-            )
-        ).all()
+        exposed: list[str] = await exposed_products.exposed_labels(db, organization_id, labels, groups)
+        return exposed
     except Exception as exc:  # the inventory evidence is best-effort: the OpenAEV join still counts
-        logger.info("CTEM inventory exposure unreadable: %s", format_exception_message(exc))
+        logger.warning("CTEM inventory exposure unreadable: %s", format_exception_message(exc))
+        await recover_failed_read(db, exc)
         return None
-    groups = list(rows[1]) if rows else []
-    by_label = {str(e["label"]).strip().lower(): str(e["label"]) for e in stack if e.get("label")}
-    unreachable: dict[Any, bool] = {}
-    out: set[str] = set()
-    for vendor, product, asset_id, name, fields in pairs:
-        label = by_label.get(display_name(vendor or "", product or "").lower())
-        if label is None or label in out:
-            continue
-        if asset_id not in unreachable:
-            unreachable[asset_id] = _asset_proven_unreachable(name or "", fields, groups)
-        if not unreachable[asset_id]:
-            out.add(label)
-    return sorted(out)
 
 
 def _profile_reachability(rows: tuple[list[Any], list[Any]] | None) -> dict[str, int] | None:
@@ -1658,6 +1631,11 @@ async def build_posture_for_user(
         except Exception as exc:  # a creds failure for one product never blocks the other
             logger.warning("CTEM creds error for %s (user %s): %s", provider, user_id, format_exception_message(exc))
             creds[provider] = None
+            await recover_failed_read(db, exc)
+    # The last product may have answered no credentials, which releases nothing: the network phase
+    # below never holds a pooled connection.
+    if db is not None:
+        await release_db_connection_before_loop(db)
     # A build runs for a user who did not ask for each query (a dashboard load,
     # a background refresh): an OpenCTI query their role cannot pass (PIRs,
     # playbooks...) is never sent, or OpenCTI logs "<user> tries an

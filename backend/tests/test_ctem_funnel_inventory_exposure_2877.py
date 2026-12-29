@@ -12,6 +12,7 @@ from typing import Any
 from app.integrations.providers.opencti import posture_reads as octi_posture
 from app.services.ctem.reporting import metrics_collector as collector
 from app.services.ctem.reporting.funnel import LIVE, build_funnel
+from app.services.inventory.exposed_products import proven_unreachable
 
 _SPLIT = {"total": 28, "reachable": 28, "unreachable": 0, "unknown": 0, "endpoints": 28}
 _STACK = [
@@ -114,10 +115,10 @@ def test_a_layer_without_sources_keeps_the_field_empty():
 
 
 def test_an_asset_proven_unreachable_brings_no_inventory_evidence():
-    assert collector._asset_proven_unreachable("srv-db", {"internet_facing": {"value": "no"}}, []) is True
-    assert collector._asset_proven_unreachable("ws-01", {"category": {"value": "endpoint"}}, []) is False
+    assert proven_unreachable("srv-db", {"internet_facing": {"value": "no"}}, []) is True
+    assert proven_unreachable("ws-01", {"category": {"value": "endpoint"}}, []) is False
     # Unknown reachability stays in (rule 1).
-    assert collector._asset_proven_unreachable("srv-x", {}, []) is False
+    assert proven_unreachable("srv-x", {}, []) is False
 
 
 def test_the_exposed_filter_is_the_union_under_the_layer_filter():
