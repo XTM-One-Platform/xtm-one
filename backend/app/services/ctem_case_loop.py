@@ -57,6 +57,7 @@ from app.services import ctem_case_status as case_status
 from app.services import ctem_cases as rules
 from app.services.ctem.assets import signal_facts
 from app.services.ctem.assets.signal_facts import CVE_ID, MAX_FIX_LINES, PRODUCT_KEYS
+from app.services.ctem.core.case_tickets import keep_listed
 from app.services.ctem.core.check_results import (
     ACTIVE_SOURCE,
     PASSING_RESULTS,
@@ -3551,12 +3552,12 @@ def record_ticket(
             return case
         if same_status:
             entry["at"] = previous.get("at", entry["at"])
-            case.tickets = [entry if t is previous else t for t in tickets][-20:]
+            case.tickets = keep_listed([entry if t is previous else t for t in tickets], written=entry)
             return case
         tickets = [entry if t is previous else t for t in tickets]
     else:
         tickets.append(entry)
-    case.tickets = tickets[-20:]
+    case.tickets = keep_listed(tickets, written=entry)
     db.add(
         _event(
             case.id,
