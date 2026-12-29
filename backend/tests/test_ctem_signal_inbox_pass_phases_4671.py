@@ -63,7 +63,7 @@ async def test_a_pass_logs_its_phases_and_every_worker_adds_to_the_same_ones(
     monkeypatch.setattr(inbox, "_primary_organization_id", primary)
     monkeypatch.setattr(inbox_drain, "drain", drain)
     monkeypatch.setattr(inbox, "drain_workers", lambda: 2)
-    with caplog.at_level(logging.INFO, logger=inbox.__name__):
+    with caplog.at_level(logging.INFO, logger=inbox_drain.__name__):
         totals = await inbox_drain.drain_within(5.0)
     assert totals["recorded"] == 10
     # Both workers wrote into the one dict of the pass.
@@ -91,7 +91,7 @@ async def test_a_pass_that_settled_nothing_logs_no_phases(
     monkeypatch.setattr(inbox, "_primary_organization_id", primary)
     monkeypatch.setattr(inbox_drain, "drain", drain)
     monkeypatch.setattr(inbox, "drain_workers", lambda: 1)
-    with caplog.at_level(logging.INFO, logger=inbox.__name__):
+    with caplog.at_level(logging.INFO, logger=inbox_drain.__name__):
         await inbox_drain.drain_within(5.0)
     assert not [r for r in caplog.records if "pass phases" in r.getMessage()]
 

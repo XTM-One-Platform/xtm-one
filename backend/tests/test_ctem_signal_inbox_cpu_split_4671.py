@@ -95,7 +95,7 @@ async def test_a_pass_logs_the_split_of_its_cpu(
     monkeypatch.setattr(inbox, "_primary_organization_id", primary)
     monkeypatch.setattr(inbox_drain, "drain", drain)
     monkeypatch.setattr(inbox, "drain_workers", lambda: 1)
-    with caplog.at_level(logging.INFO, logger=inbox.__name__):
+    with caplog.at_level(logging.INFO, logger=inbox_drain.__name__):
         await inbox_drain.drain_within(5.0)
     lines = [r.getMessage() for r in caplog.records if "pass phases" in r.getMessage()]
     assert len(lines) == 1
