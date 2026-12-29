@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 
 import { DecisionCard } from "@/components/decisions/DecisionCard";
-import { acceptanceRefusal, askOptions, endDatePassed } from "@/components/work-items/WorkItemDecisionCard";
+import { endDatePassed } from "@/components/decisions/held-answer";
+import { acceptanceRefusal, askOptions } from "@/components/work-items/WorkItemDecisionCard";
 import { acceptanceDayPassed, acceptanceEndOfDay, acceptanceMaxDay, acceptsRisk, utcDayIn } from "@/pages/xtm-one/ctem/case-acceptance";
 import { renderWithProviders } from "@/testing/providers";
 
@@ -111,6 +112,14 @@ describe("the accept-risk option of a remediation decision (#5174)", () => {
     fireEvent.change(screen.getByTestId("pd-needs-text"), { target: { value: "Compensating WAF rule" } });
     expect(screen.getByText("The end date on this decision has passed. Pick a new one.")).toBeInTheDocument();
     expect(screen.getByTestId("pd-confirm-send")).toBeDisabled();
+    // Once a day is picked, the helper says what it does and no longer asks for one (UX r1 B2).
+    const [year, month, date] = utcDayIn(30).split("-");
+    const field = screen.getByLabelText(/^Expires on/);
+    fireEvent.change(field, { target: { value: `${month}/${date}/${year}` } });
+    fireEvent.blur(field);
+    expect(screen.queryByText("The end date on this decision has passed. Pick a new one.")).not.toBeInTheDocument();
+    expect(screen.getByText("The case returns to New on that day.")).toBeInTheDocument();
+    expect(screen.getByTestId("pd-confirm-send")).toBeEnabled();
     // The same on another decision of a case; a date to come is sent as the option, with no field.
     const mobilize = (until: string) => askOptions([{ ...OPTIONS[1], accepted_until: until }], t, null, "ctem:mobilize:5d0c2b7e")[0];
     expect(mobilize(utcDayIn(-1)).needsDate).toMatchObject({ initial: "" });

@@ -63,7 +63,7 @@ import {
   type DecisionOption,
   type DecisionView,
 } from "@/components/decisions/DecisionCard";
-import { changedDecisionToast, heldAnswered, isHeldAnswer } from "@/components/decisions/held-answer";
+import { changedDecisionToast, endDatePassed, heldAnswered, isHeldAnswer } from "@/components/decisions/held-answer";
 import { useToast } from "@/components/ui/toast";
 import { useOpenAcceptedRisk } from "@/hooks/useOpenAcceptedRisk";
 import { formatEndDay } from "@/lib/accepted-risk-end-day";
@@ -140,7 +140,9 @@ function acceptDateField(until: string | null | undefined, t_i18n: Translate): D
   const tomorrow = utcDayIn(1);
   return {
     label: t_i18n("Expires on"),
-    helper: passed ? t_i18n("The end date on this decision has passed. Pick a new one.") : t_i18n("The case returns to New on that day."),
+    helper: t_i18n("The case returns to New on that day."),
+    // Said only until a new day is picked (#7270, UX r1 B2).
+    ...(passed ? { emptyHelper: t_i18n("The end date on this decision has passed. Pick a new one.") } : {}),
     min: until && !passed && until < tomorrow ? until : tomorrow,
     initial: passed ? "" : until || acceptanceMaxDay(),
   };
@@ -159,11 +161,6 @@ export function acceptanceRefusal(message: string | null | undefined, t_i18n: Tr
   if (text.includes("needs a reason")) return t_i18n("Type the reason.");
   if (text.includes("needs an owner")) return t_i18n("The case needs an owner before its risk is accepted.");
   return null;
-}
-
-/** Whether the server refused an accept because the end date it carries has passed (ctem_gate_answer.ACCEPT_DATE_PASSED, #7270). Pure. */
-export function endDatePassed(message: string | null | undefined): boolean {
-  return /the end date on this decision, [\d-]+, has passed/i.test(message ?? "");
 }
 
 /** The option of the current ask *key* names when it keeps its item waiting (#1719); null otherwise. Pure. */

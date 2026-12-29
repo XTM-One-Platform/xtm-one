@@ -100,6 +100,20 @@ export function changedDecisionToast(
   };
 }
 
+/** Whether the server refused an accept because the end date it carries has passed (ctem_gate_answer.ACCEPT_DATE_PASSED, #7270). Pure. */
+export function endDatePassed(message: string | null | undefined): boolean {
+  return /the end date on this decision, [\d-]+, has passed/i.test(message ?? "");
+}
+
+/**
+ * That refusal on a card with no date field (the inbox, the fleet, an answer link): sending again never works, so it
+ * sends the person to the link beside the card, "Open the source", which asks the new date. Null for any other failure. Pure.
+ */
+export function endDatePassedRefusal(t_i18n: Translate, error: unknown): string | null {
+  if (!(error instanceof Error) || !endDatePassed(error.message)) return null;
+  return t_i18n("The end date on this decision has passed, so nothing was accepted. Open the source and pick a new end date.");
+}
+
 /** A held answer as the shared card shows it, in place of the options; null when none. Pure. */
 export function heldAnswered(t_i18n: Translate, held: HeldAnswer | null | undefined): DecisionAnswered | null {
   // A close whose words ask for another scope waits for the person: its options stay on the card.

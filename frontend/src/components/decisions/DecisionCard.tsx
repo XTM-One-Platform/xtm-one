@@ -77,6 +77,8 @@ export interface DecisionOption {
 interface DecisionDateField {
   label: string;
   helper?: string;
+  /** Said instead of `helper` while the field holds no day (#7270). */
+  emptyHelper?: string;
   min?: string;
   max?: string;
   initial: string;
@@ -393,6 +395,7 @@ export function DecisionCard({
           })
         : t_i18n("The expiry date must be after today.")
       : null;
+  const dayHelper = dayError ? undefined : (!day && dateField?.emptyHelper) || dateField?.helper;
   const editValue = <T,>(set: (value: T) => void) => (value: T) => {
     set(value);
     if (answerError) onAnswerErrorSeen?.();
@@ -489,11 +492,11 @@ export function DecisionCard({
           )}
           {dateField && (
             <div data-testid={`${testId}-needs-date`}>
-              <SettingsField id={`${textId}-date`} label={dateField.label} helper={dayError ? undefined : dateField.helper} required>
+              <SettingsField id={`${textId}-date`} label={dateField.label} helper={dayHelper} required>
                 <DateFilterInput
                   id={`${textId}-date`}
                   aria-labelledby={settingsFieldLabelId(`${textId}-date`)}
-                  aria-describedby={dateField.helper && !dayError ? settingsFieldHintId(`${textId}-date`) : undefined}
+                  aria-describedby={dayHelper ? settingsFieldHintId(`${textId}-date`) : undefined}
                   min={dateField.min}
                   max={dateField.max}
                   value={day}

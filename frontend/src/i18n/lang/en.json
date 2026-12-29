@@ -24513,7 +24513,7 @@
   "The expiry date is past the latest day allowed. Pick an earlier day.": "The expiry date is past the latest day allowed. Pick an earlier day.",
   "The expiry date must be after today.": "The expiry date must be after today.",
   "The end date on this decision has passed. Pick a new one.": "The end date on this decision has passed. Pick a new one.",
-  "The end date on this decision has passed, so nothing was accepted. Open the decision and pick a new end date.": "The end date on this decision has passed, so nothing was accepted. Open the decision and pick a new end date.",
+  "The end date on this decision has passed, so nothing was accepted. Open the source and pick a new end date.": "The end date on this decision has passed, so nothing was accepted. Open the source and pick a new end date.",
   "Pick the expiry date.": "Pick the expiry date.",
   "Type the reason.": "Type the reason.",
   "The case needs an owner before its risk is accepted.": "The case needs an owner before its risk is accepted.",

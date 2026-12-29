@@ -40,7 +40,7 @@ import { Icon, Spinner } from "@filigran/design-system";
 
 import { DecisionCard, type DecisionOption, type DecisionView } from "@/components/decisions/DecisionCard";
 import { Button } from "@/components/ui/button";
-import { askOptions, endDatePassed } from "@/components/work-items/WorkItemDecisionCard";
+import { askOptions } from "@/components/work-items/WorkItemDecisionCard";
 import {
   TEXT_LINK_OPTION,
   linkErrorStatus,
@@ -49,7 +49,7 @@ import {
   type DecisionLinkView,
 } from "@/hooks/api/useDecisionLinkApi";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
-import { heldAnswerToast, heldAnswered } from "@/components/decisions/held-answer";
+import { endDatePassedRefusal, heldAnswerToast, heldAnswered } from "@/components/decisions/held-answer";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
 
@@ -109,8 +109,7 @@ function answerRefusal(error: unknown, t_i18n: Translate): string {
     return t_i18n("This answer needs the value typed in the text field: type it, then send again.");
   }
   // A link asks no date: the person picks a new one on the decision itself (#7270).
-  if (endDatePassed(message)) return t_i18n("The end date on this decision has passed, so nothing was accepted. Open the decision and pick a new end date.");
-  return message.trim() || t_i18n("Your answer was not recorded. Try again.");
+  return endDatePassedRefusal(t_i18n, error) ?? (message.trim() || t_i18n("Your answer was not recorded. Try again."));
 }
 
 function refusalOf(error: unknown): Refusal {
