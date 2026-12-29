@@ -88,7 +88,7 @@ async def test_the_resolve_and_the_decide_go_through_the_lane(monkeypatch: Any) 
 def test_no_gate_step_starts_a_thread_outside_the_lane() -> None:
     import inspect
 
-    source = inspect.getsource(store)
-    lane = inspect.getsource(cpu_lanes.run_in_cpu_lane)
-    # The one to_thread of the module is the lane's own.
-    assert source.count("asyncio.to_thread(") == lane.count("asyncio.to_thread(") == 1
+    assert "asyncio.to_thread(" not in inspect.getsource(store)
+    # The one to_thread of the lanes' module is the lane's own.
+    lanes, lane = inspect.getsource(cpu_lanes), inspect.getsource(cpu_lanes.run_in_cpu_lane)
+    assert lanes.count("asyncio.to_thread(") == lane.count("asyncio.to_thread(") == 1
