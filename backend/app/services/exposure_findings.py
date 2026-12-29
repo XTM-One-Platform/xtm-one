@@ -324,7 +324,7 @@ def provider_key(name: str | None) -> str:
     name folded to lower case, so a reader, a destination's Sources choice and a Loop check never
     disagree on the spelling of one provider.
     """
-    from app.services.ctem_signal_sources import signal_provider_key
+    from app.services.ctem.signals.signal_sources import signal_provider_key
 
     folded = str(name or "").strip().lower()
     return (signal_provider_key(folded) or folded)[:40]
@@ -496,7 +496,7 @@ def software_ecosystem(evidence: Mapping[str, Any]) -> str:
     named = _text(evidence.get("ecosystem"), _MAX["ecosystem"]).lower()
     if named:
         return named
-    from app.services.ctem_product_identity import purl_fields
+    from app.services.ctem.assets.product_identity import purl_fields
 
     found = purl_fields(str(evidence.get("purl") or ""))
     return found[0][: _MAX["ecosystem"]] if found else ""

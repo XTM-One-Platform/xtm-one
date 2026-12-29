@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.group import Group, GroupMember
 from app.models.user import User
 from app.services.audit import log_system_audit
-from app.services.ctem_groups import JOINED_AT_CREATION_KEYS
+from app.services.ctem.core.groups import JOINED_AT_CREATION_KEYS
 
 #: ``GroupMember.source`` of a membership granted at a single sign-on.
 AUTO_JOIN_SOURCE = "auto_join"

@@ -203,7 +203,7 @@ def never_folded(key: object) -> bool:
     fault's own follow-up (#5486).
     """
     from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
-    from app.services.ctem_execution_failure_link import REPAIR_KEY_PREFIX
+    from app.services.ctem.validation.execution_failure_link import REPAIR_KEY_PREFIX
 
     return is_ctem_gate(key) or (isinstance(key, str) and key.startswith((EXECUTION_FAILURE_PREFIX, REPAIR_KEY_PREFIX)))
 
@@ -848,7 +848,7 @@ async def applied_on_case(db: Any, case_id: uuid.UUID) -> list[Applied]:
 
     from app.models.ctem_case import CtemCaseEvent
     from app.models.work_item import WorkItem
-    from app.services.ctem_cases_view import DETECTION_GAP_KIND, detection_gaps_of, rule_title_of
+    from app.services.ctem.reporting.cases_view import DETECTION_GAP_KIND, detection_gaps_of, rule_title_of
 
     found: list[Applied] = []
     events = (
@@ -952,7 +952,7 @@ async def approved_mobilize_changes(db: Any, case_id: uuid.UUID) -> list[dict[st
     from sqlalchemy import or_
 
     from app.models.work_item import WorkItem
-    from app.services.ctem_mobilize_premise import MOBILIZE_PREFIXES
+    from app.services.ctem.ticketing.mobilize_premise import MOBILIZE_PREFIXES
 
     try:
         rows = (
@@ -991,9 +991,9 @@ async def settle_gaps_covered_by_applied(db: Any, case_id: uuid.UUID, *, now: da
     """
     from app.models.ctem_case import CtemCaseEvent
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-    from app.services import ctem_cases_view as view_of
     from app.services.ctem.cases import case_facts
-    from app.services.ctem_detection_gap_merge import GAP_PREFIX
+    from app.services.ctem.cases.detection_gap_merge import GAP_PREFIX
+    from app.services.ctem.reporting import cases_view as view_of
     from app.services.fleet_health_cards import card_in_hand
 
     rows = (
@@ -1212,7 +1212,7 @@ def _refiled_ask(
     )
     own = entry.get(ARTEFACT_ASK_FIELD)
     if isinstance(own, Mapping) and isinstance(own.get("options"), list) and own.get("options"):
-        from app.services.ctem_detection_gap_merge import corrected_gap_ask
+        from app.services.ctem.cases.detection_gap_merge import corrected_gap_ask
 
         card = entry.get(ARTEFACT_PAYLOAD_FIELD)
         # #6054: a no_response card filed with no drafted control is never asked again recommending Done.
@@ -1821,7 +1821,7 @@ def filed_by_breach(decision: Any, case: Any) -> bool:
 
 def active_ticket(tickets: Iterable[object] | None) -> Mapping[str, Any] | None:
     """The newest ticket of a case still in flight (``ctem_case_status.TICKET_ACTIVE``), else ``None``."""
-    from app.services.ctem_case_status import TICKET_ACTIVE
+    from app.services.ctem.cases.case_status import TICKET_ACTIVE
 
     found: Mapping[str, Any] | None = None
     for ticket in tickets or ():
@@ -1913,7 +1913,7 @@ async def retire_desk_reruns(db: Any, *, now: datetime) -> int:
     """
     from app.agents.openaev_detection_desk import LAUNCH_PREFIX
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-    from app.services.ctem_execution_failure_link import is_parked
+    from app.services.ctem.validation.execution_failure_link import is_parked
     from app.services.fleet_health_cards import card_in_hand
 
     cards = (
@@ -2052,7 +2052,7 @@ async def repair_case_decisions(
     """
     from app.models.ctem_case import CtemCase
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-    from app.services.ctem_execution_failure_link import merge_open_faults
+    from app.services.ctem.validation.execution_failure_link import merge_open_faults
     from app.services.fleet_health_cards import card_in_hand, is_past_due_card
 
     now = now or datetime.now(UTC)

@@ -1505,7 +1505,7 @@ async def _legacy_holder_states(db: Any) -> list[tuple[Any, str, dict[str, Any]]
 
     from app.models.agent import Agent
     from app.models.assignment import Assignment
-    from app.services.ctem_platform_sources import RETIRED_HOLDERS
+    from app.services.ctem.sources.platform_sources import RETIRED_HOLDERS
 
     slugs = {slug for slug, _ in RETIRED_HOLDERS}
     rows = (
@@ -1565,7 +1565,7 @@ async def _retire_cleared_holders(db: Any, integration_id: str, *, now: datetime
     """After a removal that left nothing, tombstone the holders of *integration_id* whose Signals source
     delivers, as the maintenance pass would; a holder whose source is not connected keeps its state
     and provisions again (no delivery lost)."""
-    from app.services.ctem_platform_sources import source_connected
+    from app.services.ctem.sources.platform_sources import source_connected
 
     stamp = (now or datetime.now(UTC)).isoformat()
     for assignment, kind, state in await _legacy_holder_states(db):
@@ -1657,7 +1657,7 @@ async def integration_gql(db: Any, integration: Any, user_id: Any, *, timeout: i
     The caller hands the integration a trigger is bound to (the assignment's or
     its agent's binding, or the one the receiver authenticated): provisioning
     here, and the CTEM-08 PIR score rule, which re-reads a delivered entity's
-    live score with the same integration (services/ctem_trigger_rules.py).
+    live score with the same integration (services/ctem/scoping/trigger_rules.py).
     """
     from app.integrations.providers.opencti._common import _client, _graphql
     from app.services.integration_tools import _get_token
@@ -1698,7 +1698,7 @@ async def integration_gql(db: Any, integration: Any, user_id: Any, *, timeout: i
 async def integration_connection(db: Any, integration_id: str, user_id: Any) -> tuple[Gql, str, str] | str:
     """``(gql, integration_id, secret)`` on one OpenCTI integration as *user_id*, or the reason it cannot be built.
 
-    The platform signal sources (``services/ctem_platform_sources.py``, #2434) name
+    The platform signal sources (``services/ctem/sources/platform_sources.py``, #2434) name
     their integration and run-as themselves, with no assignment.
     """
     from app.models.integration import Integration
@@ -1862,7 +1862,7 @@ async def maintain(db: Any, *, now: datetime | None = None) -> int:
     from app.models.assignment import Assignment
 
     now = now or datetime.now(UTC)
-    from app.services.ctem_platform_sources import RETIRED_HOLDERS, replaced_by_source, source_connected
+    from app.services.ctem.sources.platform_sources import RETIRED_HOLDERS, replaced_by_source, source_connected
 
     rows = (
         await db.execute(

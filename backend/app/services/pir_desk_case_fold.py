@@ -224,9 +224,9 @@ async def open_parked_hunt_case(db: Any, organization_id: uuid.UUID | None, card
     through ``open_from_signal``, the single way in. Case opening paused: ``None``, the card waits.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services import ctem_scope_gate_store as gate_store
     from app.services.ctem.cases import case_open
-    from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX
+    from app.services.ctem.scoping import scope_gate_store as gate_store
+    from app.services.ctem.scoping.scope_gate import PIR_DESK_HUNT_PREFIX
 
     subject = card.subject
     query = (
@@ -860,10 +860,10 @@ async def open_hunt_case(
     retried at a next boot.
     """
     from app.models.ctem_case import CtemCase
-    from app.services import ctem_scope_gate_store as gate_store
-    from app.services import ctem_signals as signals
     from app.services.ctem.cases import case_open, signal_record
-    from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX
+    from app.services.ctem.scoping import scope_gate_store as gate_store
+    from app.services.ctem.scoping.scope_gate import PIR_DESK_HUNT_PREFIX
+    from app.services.ctem.signals import signals
 
     if organization_id is None:
         return Resolution(reason="no primary organization to record the hunt signal in")

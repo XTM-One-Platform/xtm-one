@@ -121,7 +121,7 @@ async def groups_without_active_member(db: Any, group_ids: Iterable[Any]) -> set
 
 
 async def _ctem_groups(db: Any, dead: set[str]) -> list[str]:
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
     from app.services.work_item_recipient import group_refs
 
     refs = group_refs(await ctem_access.gate_recipient(db)) or []

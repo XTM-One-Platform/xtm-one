@@ -401,8 +401,8 @@ async def _ticketing_destination(db: AsyncSession) -> tuple[str, Check] | None:
     Reads the project (Jira) or assignment group (ServiceNow) on the system with the
     integration's credential, through ``ctem_ticketing.check_target`` (#2887).
     """
-    from app.services import ctem_ticket_behaviors as tb
-    from app.services.ctem_ticketing import check_target
+    from app.services.ctem.ticketing import ticket_behaviors as tb
+    from app.services.ctem.ticketing.ticketing import check_target
     from app.services.organization import profile as oc
 
     try:

@@ -81,8 +81,8 @@ async def rebuild_batch(
     from app.models.exposure_finding import ExposureFinding as F
     from app.services import exposure_finding_issues, exposure_findings
     from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
-    from app.services.ctem_signal_listeners import finding_asset
-    from app.services.ctem_signals import INTEGRATION_EVIDENCE
+    from app.services.ctem.signals.signal_listeners import finding_asset
+    from app.services.ctem.signals.signals import INTEGRATION_EVIDENCE
 
     counts = _no_counts()
     wanted = [

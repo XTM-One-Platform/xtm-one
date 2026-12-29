@@ -145,8 +145,8 @@ def read_version(
     last_seen). Only the products the finding is about are compared, all of them when it names none. #6750: *flaw* is
     what the sources state on the case (``case_flaw.CaseFlaw``).
     """
-    from app.services import ctem_case_versions as versions
     from app.services.ctem.assets import case_flaw, inventory_rows, product_keys
+    from app.services.ctem.assets import case_versions as versions
     from app.services.ctem.assets.case_products import is_case_product
 
     flaw = flaw or case_flaw.NO_FLAW
@@ -447,7 +447,7 @@ async def _case_products(
     """Per signal key, the products and fixes of the patch cases it is on, and what the sources state on them."""
     from app.models.ctem_case import CtemCase
     from app.models.ctem_signal import CtemSignal as S
-    from app.services.ctem_case_versions import flaws_of_cases, patch_products, same_flaw
+    from app.services.ctem.assets.case_versions import flaws_of_cases, patch_products, same_flaw
 
     cases: dict[uuid.UUID, Products] = {}
     flaws: dict[uuid.UUID, Any] = {}

@@ -262,8 +262,8 @@ async def _visible(case_id: uuid.UUID, user: Any) -> dict[str, Any] | None:
 
     from app.api.v1.ctem_cases import demo_hidden_from, visible_case
     from app.core.database import async_session
-    from app.services import ctem_cases_view as view_of
-    from app.services.ctem_verticals import normalize_vertical
+    from app.services.ctem.core.verticals import normalize_vertical
+    from app.services.ctem.reporting import cases_view as view_of
 
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     try:

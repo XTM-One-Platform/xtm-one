@@ -169,7 +169,7 @@ async def apply(
 
 async def _rows(provider: str, listed: Iterable[ListedFinding]) -> list[Any]:
     """The findings the *listed* ones are, as their webhook delivery would write them, with their source's dates."""
-    from app.services import ctem_signal_listeners as listeners
+    from app.services.ctem.signals import signal_listeners as listeners
 
     out = []
     for n, finding in enumerate(listed, start=1):

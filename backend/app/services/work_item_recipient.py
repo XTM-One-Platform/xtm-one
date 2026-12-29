@@ -331,7 +331,7 @@ async def _company_agent_may_name(
     if person.id == _persons_fleet_owner(fleet):
         return True
     if _is_ctem(agent, fleet):
-        from app.services import ctem_access
+        from app.services.ctem.core import access as ctem_access
 
         return await ctem_access.group_right(db, person.id) == "decide"
     return False
@@ -370,7 +370,7 @@ async def _company_agent_recipient(
     fleet's owner is the seed account too); else ``None``: the administrators.
     A failed read is ``None``, never a widening.
     """
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     try:
         fleet = await _home_fleet(db, agent)
