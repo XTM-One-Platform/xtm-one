@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
-from app.services import ctem_crypto_sync
+from app.services.ctem.signals.signal_sources import CRYPTO_READERS
 from app.services.ctem.sources import schedule
-from app.services.ctem_signal_sources import CRYPTO_READERS
+from app.services.ctem.surface import crypto_sync as ctem_crypto_sync
 
 
 def schedule_of(provider: str) -> schedule.ScheduledRead:

@@ -17,7 +17,7 @@ from app.models.ctem_case import CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 
 if TYPE_CHECKING:
-    from app.services.ctem_case_signal_devices import SignalNames
+    from app.services.ctem.assets.case_signal_devices import SignalNames
 
 #: The evidence written on the closed members and the resolved case.
 ARCHIVED = "asset archived"
@@ -157,7 +157,7 @@ async def source_closed(db: AsyncSession, members: Collection[tuple[uuid.UUID, s
 async def _marks(db: AsyncSession, refs: Collection[str]) -> dict[str, str]:
     """The ``closed_at_source`` mark of the signals among the member *refs*, read by primary key."""
     from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
-    from app.services.ctem_accepted_risks import person_id
+    from app.services.ctem.risks.accepted_risks import person_id
 
     ids = sorted({key for ref in refs if ref.startswith(f"{SIGNAL_SOURCE}:") and (key := person_id(ref[7:]))})
     out: dict[str, str] = {}

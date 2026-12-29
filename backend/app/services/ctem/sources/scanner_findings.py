@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from app.services.exposure_finding_holds import DeviceActivity
 
 if TYPE_CHECKING:
-    from app.services.ctem_code_findings import FindingSpec
+    from app.services.ctem.sources.code_findings import FindingSpec
 
 logger = logging.getLogger(__name__)
 

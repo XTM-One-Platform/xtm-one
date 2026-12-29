@@ -10,8 +10,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_version_match
 from app.services.ctem.assets import gate_case
+from app.services.ctem.assets import version_match as ctem_version_match
 from app.services.ctem.core import card_leads
 from app.services.ctem.core.one_line import one_line
 
@@ -40,7 +40,7 @@ def reader_provider_name(key: object) -> str:
     already written with capitals reads as written. A source several providers saw reads each
     name, comma-separated. Pure.
     """
-    from app.services.ctem_signals import canonical_provider, provider_keys, provider_names
+    from app.services.ctem.signals.signals import canonical_provider, provider_keys, provider_names
 
     text = one_line(key)
     names: list[str] = []

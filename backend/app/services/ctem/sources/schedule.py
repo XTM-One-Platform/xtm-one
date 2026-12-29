@@ -99,8 +99,13 @@ async def paths_on(provider: str, paths: tuple[str, ...]) -> tuple[str, ...]:
     The exclusion map is the one the recorders trust (30 s cache, else the primary organization's profile).
     """
     from app.core.database import async_session
+    from app.services.ctem.signals.signal_sources import (
+        cached_exclusions,
+        excluded_sources,
+        is_excluded,
+        remember_exclusions,
+    )
     from app.services.ctem.surface.source_kind import SOURCE_KIND
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
     from app.services.organizations import get_primary
 
     cached = cached_exclusions()

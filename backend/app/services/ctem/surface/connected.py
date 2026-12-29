@@ -29,8 +29,12 @@ async def walk(
     left out. The token is for the integration's owner and only reads.
     """
     from app.models.integration import Integration
+    from app.services.ctem.signals.signal_sources import (
+        excluded_integrations,
+        integration_excluded,
+        platform_connected_ids,
+    )
     from app.services.ctem.surface.source_kind import SOURCE_KIND
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
     from app.services.integration_tools import _get_token
 
     connected = await platform_connected_ids(db, (provider,))

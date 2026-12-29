@@ -8,8 +8,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_evidence_health
 from app.services.ctem.signals import evidence_pass
+from app.services.ctem.sources import evidence_health as ctem_evidence_health
 
 
 async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> dict[str, Any] | None:
@@ -18,7 +18,7 @@ async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> 
     #4056: *deadline* (``time.monotonic()``) is the background pass budget: the pass stops there,
     keeps its cursor and gives the slot back, and the next tick goes on from the cursor.
 
-    A declared integration is read as declared (:func:`~app.services.ctem_evidence_health.reader_for` checks it);
+    A declared integration is read as declared (:func:`~app.services.ctem.sources.evidence_health.reader_for` checks it);
     with none declared, the connected OpenCRQ integrations decide. The run's start, end,
     duration, settings and state are kept by ``ctem_pass_runs.track`` (#3059).
     """
@@ -42,7 +42,7 @@ async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> 
         profile = profile.model_copy(update={"evidence_health": settings})
     if not await ctem_evidence_health.pass_due(settings.cadence_hours):
         return None
-    from app.services import ctem_pass_runs
+    from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 
     # #3059: a start marker, then the end outcome with its timing and these settings.
     return await ctem_pass_runs.track(

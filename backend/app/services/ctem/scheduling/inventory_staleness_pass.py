@@ -8,7 +8,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_inventory_staleness
+from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
 
 
 async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> dict[str, Any] | None:
@@ -23,7 +23,7 @@ async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> 
     primary = await get_primary(db)
     if primary is None or not await ctem_inventory_staleness.pass_due():
         return None
-    from app.services import ctem_pass_runs
+    from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 
     try:
         _row, profile = await org_context.current_profile(db, primary.id)

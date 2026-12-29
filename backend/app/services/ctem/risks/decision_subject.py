@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from app.services.ctem_settled_devices import Devices, named_devices
+from app.services.ctem.assets.settled_devices import Devices, named_devices
 
 
 def _plain(value: Any) -> str:

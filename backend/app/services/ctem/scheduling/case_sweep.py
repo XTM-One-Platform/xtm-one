@@ -31,10 +31,10 @@ from app.services.ctem.cases import (
 from app.services.ctem.core import clock
 from app.services.ctem.core.database import is_postgres
 from app.services.ctem.core.deadline import past_deadline
+from app.services.ctem.core.sweep_round import PassRun
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import pending_events
-from app.services.ctem_sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +182,7 @@ async def _sweep_data_context(
     db: AsyncSession, *, vertical: str, now: datetime, deadline: float | None, run: PassRun | None = None
 ) -> int:
     """The data context pass (#5473) in a savepoint: a failure is logged, the rest of the sweep stands."""
-    from app.services import ctem_data_context_loop as data_loop
+    from app.services.ctem.cases import data_context_loop as data_loop
 
     try:
         if is_postgres(db):
@@ -196,7 +196,7 @@ async def _sweep_data_context(
 
 async def _sweep_deadline_risks(db: AsyncSession, *, events: pending_events.PendingEvents | None, now: datetime) -> int:
     """The post-quantum deadline pass (#3975) in a savepoint: a failure is logged, the rest of the sweep stands."""
-    from app.services import ctem_pqc_compliance as compliance
+    from app.services.ctem.surface import pqc_compliance as compliance
 
     pending = pending_events.PendingEvents() if events is not None else None
     try:
@@ -246,16 +246,16 @@ async def sweep(
     ``steps_done``, so a sweep cancelled past its budget still says where it was. The control fold before the
     first step is named ``control fold`` and is no step.
 
-    While an administrator paused case opening (#1951, services/ctem_case_opening.py) the
+    While an administrator paused case opening (#1951, services/ctem/cases/case_opening.py) the
     waiting signals stay confirmed with no case; the SLA, announce and stall passes still run.
     """
-    from app.services import ctem_case_opening as case_opening
-    from app.services.ctem_case_asset_retire import close_retired_asset_cases
-    from app.services.ctem_case_demo import expire_demo_cards
-    from app.services.ctem_case_drift_declared import close_declared_drift_cases
-    from app.services.ctem_case_owner import backfill_owners
-    from app.services.ctem_case_stall import sweep_stalled
-    from app.services.ctem_sweep_round import PLACE_SECONDS, Place, go_on, keep_place, read_place
+    from app.services.ctem.cases import case_opening
+    from app.services.ctem.cases.case_asset_retire import close_retired_asset_cases
+    from app.services.ctem.cases.case_demo import expire_demo_cards
+    from app.services.ctem.cases.case_drift_declared import close_declared_drift_cases
+    from app.services.ctem.cases.case_owner import backfill_owners
+    from app.services.ctem.cases.case_stall import sweep_stalled
+    from app.services.ctem.core.sweep_round import PLACE_SECONDS, Place, go_on, keep_place, read_place
 
     now = now or datetime.now(UTC)
     counts = {
@@ -344,7 +344,7 @@ async def sweep(
 
     async def _retired() -> None:
         from app.services.ctem.cases.acceptance_close import close_fixed_acceptances
-        from app.services.ctem_case_unaffected_close import close_unaffected_patch_cases
+        from app.services.ctem.cases.case_unaffected_close import close_unaffected_patch_cases
 
         async def _assets(run: PassRun) -> None:
             # ctem-autoresolve-archived-asset: a case on an asset the inventory archived or removed closes, its
@@ -481,8 +481,8 @@ async def sweep(
 
     async def _titles() -> None:
         # #6683: a title that ends with a device count follows the case, the inventory's later merges included.
+        from app.services.ctem.cases.case_title_count import recount_open_titles
         from app.services.ctem.cases.drift_titles import retitle_open_drift_cases
-        from app.services.ctem_case_title_count import recount_open_titles
 
         async def _exposures(run: PassRun) -> None:
             # #6700: first, since it is a few reads and the recount may use the whole deadline.

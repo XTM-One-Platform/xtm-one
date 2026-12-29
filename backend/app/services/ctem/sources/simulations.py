@@ -24,9 +24,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.ctem.sources.code_findings import FindingSpec
 from app.services.ctem.sources.contract import Observation, SourceRead, text_of
 from app.services.ctem.surface.source_kind import SOURCE_KIND
-from app.services.ctem_code_findings import FindingSpec
 from app.services.exposure_findings import fingerprint
 
 PROVEN_PATH, REGRESSION_PATH = "proven_exploitable", "mitigation_regression"
