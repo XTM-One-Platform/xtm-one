@@ -434,9 +434,12 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    above it not; a range reference never does. Every `version_not_verified`
    decision records `version_rule` (`ctem_scope_gate.VERSION_RULE`); the retry
    pass decides once more any one recorded under an older rule, so a change to
-   the version check reaches the held backlog, 500 per pass, oldest first.
-   So are the signals an older rule discarded `version_not_affected` (#6750), except
-   the ones a person or a rollback settled; no case is closed or reopened by it.
+   the version check reaches the held backlog, 500 per pass, oldest first
+   (`HELD_VERSION_RULE`: a rule that can only keep a discard open, as 7269, leaves
+   the held ones alone). So are the signals an older rule discarded
+   `version_not_affected` (#6750), except the ones a person or a rollback settled:
+   they are taken before the held ones, the known exploited CVEs first (#7269), and
+   one chunk of each run stays for the held ones.
    **A version proven outside the CVE closes it** (#5238): when every asset an
    unproven reach names runs the product only at versions that compare with
    the fix (each on its branch) or the reference's range and are all outside
@@ -444,6 +447,24 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    with `version_not_affected` (`reason_params.assets`, `reconcile.
    version_not_affected`). One asset with no version read, a version that
    does not compare, or no fix and no range keeps `version_not_verified`.
+   **Which devices are compared** (#7269): every device of the inventory that runs
+   a product of the CVE, linked to a primary asset or not. The link index holds the
+   linked ones only, so when they are all fixed the store reads the others before the
+   discard (`with_every_device`, `ctem/assets/device_versions.py`): their installed
+   rows, the products their records declare and the system they report, grouped by
+   what they run, once per pass and set of products. `reconcile.inventory_devices`
+   says how many were compared and names the ones that prevent the discard:
+   - a device the signal names that the inventory does not hold
+     (`not_in_inventory`; a device id or a serial finds it too), or, with no device
+     named, a stated running version below the fix (`stated_version`):
+     `version_not_verified`. A device the inventory identifies is judged on its
+     installed rows alone, whatever older version the evidence states;
+   - a device below the fix (`below_fix`), of any product of the CVE it runs: the
+     signal is decided as if it named that device, so its primary asset, criticality
+     and exclusions give the outcome (no primary asset: the watchlist);
+   - a device whose version is not read or does not compare (`version_not_read`):
+     `version_not_verified`;
+   - a read that failed or was cut (`unread`): `version_not_verified`, never a discard.
    The proof holds for the inventory read at decision time only, so such a
    discard stays eligible: a re-sighting (`re_decided_on_sighting`) and the
    parked recheck after a profile change (`recheck_parked`) decide it again,

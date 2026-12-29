@@ -71,6 +71,7 @@ from app.models.ctem_signal import (
 from app.services import ctem_finding_subject as finding_subject
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signals as signals
+from app.services.ctem.assets import device_versions
 from app.services.ctem.core import cpu_lanes
 from app.services.ctem.core.cpu_lanes import CPU_LANE_SIZE, EVALUATE_TIMINGS
 from app.services.ctem.scoping.same_finding import FindingMarks
@@ -113,7 +114,9 @@ _SHAREABLE_OPENCRQ_READS = frozenset({"opencrq_connection", "opencrq_tenant", "o
 #: #6628: the read name of a risk scenario index OpenCRQ answered in part, never read as a complete one.
 PARTIAL_SCENARIOS = "partial_scenarios"
 _SHAREABLE_READS = (
-    frozenset({"profile", "links", "fallback_reader", "scenarios", PARTIAL_SCENARIOS, "inventory-identifiers"})
+    frozenset(
+        {"profile", "links", "fallback_reader", "scenarios", PARTIAL_SCENARIOS, "inventory-identifiers", "devices"}
+    )
     | _SHAREABLE_REMOTE_READS
     | _SHAREABLE_OPENCRQ_READS
 )
@@ -3351,6 +3354,10 @@ async def evaluate(
         # incomplete, so the verdict taken with its fix is kept (#6236) or the signal is retried (#6237).
         facts = replace(facts, fix_lookup=gate.LOOKUP_NOT_READ)
     _step("resolve")
+    devices: device_versions.DeviceCheck | None = None
+    if isinstance(facts, gate.SignalFacts) and resolution is not None:
+        resolution, devices = await with_every_device(db, row, facts, resolution, profile, primary_assets)
+    _step("devices")
     reading = await accepted_reading(db, row, facts, resolution, now=at)
     accepted = await accepted_reason(db, reading)
     _step("accepted")
@@ -3367,6 +3374,7 @@ async def evaluate(
             today=at.date(),
             resolution=resolution,
             accepted=accepted,
+            devices=devices,
         )
     )
     _step("decide")
@@ -3383,6 +3391,7 @@ async def evaluate(
                 today=at.date(),
                 resolution=resolution,
                 accepted=accepted,
+                devices=devices,
             )
         )
         if gate.verdict_key(most) != gate.verdict_key(decision):
@@ -3475,6 +3484,112 @@ async def evaluate(
             signals.signal_event_id(signals.SIGNAL_TRIAGED, row, f"{before}>{after}@{at.isoformat()}"),
         )
     return None if kept else decision
+
+
+async def _inventory_devices(db: AsyncSession, organization_id: uuid.UUID) -> device_versions.InventoryDevices:
+    """#7269: what the inventory runs, read once per pass and copy of the profile, shared by the pass's signals."""
+    key = ("devices", organization_id)
+    generation = _read_stamp(db, ("profile", organization_id))
+    held = _session_hit(db, key)
+    if held is None or held.generation != generation:
+        at = time.monotonic()
+        held = await device_versions.read_names(db, organization_id, generation)
+        _session_put(db, key, held, at)
+    return cast(device_versions.InventoryDevices, held)
+
+
+def _read_stamp(db: AsyncSession, key: tuple[Any, ...]) -> float | None:
+    """When the kept value of *key* was read (monotonic), ``None`` when none is held."""
+    info = getattr(db, "info", None)
+    cache = info.get(_READ_CACHE_KEY) if isinstance(info, dict) else None
+    hit = cache.get(key) if isinstance(cache, dict) else None
+    if hit is None and key[0] in _SHAREABLE_READS:
+        hit = (_SHARED_READS.get() or {}).get(key)
+    return None if hit is None else hit[0]
+
+
+async def _named_devices(
+    db: AsyncSession, organization_id: uuid.UUID, facts: gate.SignalFacts, resolution: gate.Resolution
+) -> tuple[dict[uuid.UUID, str], list[str]]:
+    """#7269: the inventory assets the signal names, by id, and the devices it names that no asset is.
+
+    Every identifier of the merged inventory is read (its device ids and serials too), so neither the profile's capped
+    list nor an asset linked to nothing counts as a missing device. One identifier found is the device, whatever the
+    other names of it say, as :func:`gate.resolve` reads a MAC or an external reference.
+    """
+    from app.services.inventory import asset_store
+
+    hosts, identifiers = gate.device_names(facts)
+    if finding_subject.subject_of(facts.source_provider, facts.evidence) is not None and hosts:
+        # #6672: the gate told the names of one finding apart; what it left is what is missing.
+        hosts = [h for h in hosts if h in resolution.unmatched_assets]
+    if not hosts and not identifiers:
+        return {}, []
+    index = await _session_cached(
+        db, ("inventory-identifiers", organization_id), lambda: asset_store.identifier_index(db, organization_id)
+    )
+    found: dict[uuid.UUID, str] = {}
+    missing: list[str] = []
+    identified = False
+    for value in [*identifiers, *hosts]:
+        assets = index.match(value, exact_ids=True)[1] or index.match(gate.stable_key(value), exact_ids=True)[1]
+        found.update({asset.id: asset.name for asset in assets})
+        if assets and value in identifiers:
+            identified = True
+        elif not assets and value in hosts:
+            missing.append(value)
+    if identified or (found and gate.one_device(facts)):
+        return found, []
+    return found, missing or ([] if found else identifiers)
+
+
+async def with_every_device(
+    db: AsyncSession,
+    row: CtemSignal,
+    facts: gate.SignalFacts,
+    resolution: gate.Resolution,
+    profile: Any,
+    primary_assets: Any,
+) -> tuple[gate.Resolution, device_versions.DeviceCheck | None]:
+    """#7269: *resolution* and the check of every inventory device, for a signal about to be closed not affected.
+
+    ``None`` for any other signal: nothing is read. The link index holds the devices linked to a primary asset only, so
+    the ones running the CVE's products are read in the whole inventory, once per pass and set of products. A device
+    below the fix is decided as one the signal names: *resolution* is then the one of those devices, and the gate's
+    own rules (its primary asset, criticality and exclusions) give the outcome. A read that fails discards nothing.
+    """
+    if not gate.closes_not_affected(facts, resolution):
+        return resolution, None
+    from app.services import ctem_primary_assets
+
+    org = row.organization_id
+    refs = list(dict.fromkeys([*resolution.software_refs, *resolution.products]))
+    try:
+        async with db.begin_nested():
+            named, missing = await _named_devices(db, org, facts, resolution)
+            if missing:
+                return resolution, device_versions.DeviceCheck(missing=tuple(missing))
+            check, entries = await ctem_primary_assets.compare_devices(
+                db,
+                org,
+                await _inventory_devices(db, org),
+                refs,
+                gate.flaw_versions(facts, resolution.software_refs),
+                only=named or None,
+            )
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
+        logger.warning("CTEM gate: the devices running the products of %s were not read", row.id, exc_info=True)
+        return resolution, device_versions.DeviceCheck(unread="the read failed")
+    if entries:
+        # An exclusion settles the signal only when nothing else keeps it open.
+        every = check.exposed_total <= len(check.exposed) and not check.unproven_total and not check.unread
+        about = gate.about_devices(profile, facts, entries, every=every)
+        if about is not None:
+            return await resolve_off_loop(profile, about, primary_assets), check
+    elif not named and (stated := gate.stated_below_fix(facts, resolution.software_refs)):
+        check = replace(check, stated=stated)
+    return resolution, check
 
 
 async def _drop_inventory_held(db: AsyncSession, organization_id: uuid.UUID, record: dict[str, Any]) -> None:
@@ -3573,7 +3688,7 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
 
 
 #: #4671: the steps :func:`evaluate` times itself; the rest of its time is its setup (profile, index, scenarios).
-_EVALUATE_STEPS = ("reads", "related", "resolve", "accepted", "decide", "inventory", "join")
+_EVALUATE_STEPS = ("reads", "related", "resolve", "devices", "accepted", "decide", "inventory", "join")
 
 
 async def _reread_expired(db: AsyncSession, row: Any) -> None:
@@ -3923,7 +4038,7 @@ async def recheck_lookup_failed(
             or_(
                 decision[("reconcile", "fixed_version_source")].as_string().is_(None),
                 rule.is_(None),
-                rule < gate.VERSION_RULE,
+                rule < gate.HELD_VERSION_RULE,
             ),
         ),
         and_(
@@ -3943,8 +4058,11 @@ async def recheck_lookup_failed(
         decision["reason_code"].as_string().in_(("subject_unresolved", "version_not_verified")),
         failed,
     )
-    discards = old_rule_discards_due()
-    if discards:
+    selecting = time.monotonic()
+    rows: list[CtemSignal] = []
+    if old_rule_discards_due():
+        # #7269: the discards first, the known exploited ones leading, so a wrong one never waits behind the held
+        # backlog; one chunk of the run stays for the held signals.
         # The very text of ``ix_ctem_signals_parked``, so the other discards are not read; it leaves the rolled back out.
         old_rule = and_(
             CtemSignal.state == "discarded",
@@ -3952,15 +4070,13 @@ async def recheck_lookup_failed(
             decision["reason_code"].as_string() == gate.VERSION_NOT_AFFECTED_CODE,
             or_(rule.is_(None), rule < gate.VERSION_RULE),
         )
-        held_open = or_(held_open, old_rule)
-    selecting = time.monotonic()
-    rows = list(
-        (
-            await db.execute(select(CtemSignal).where(held_open, due).order_by(CtemSignal.updated_at).limit(limit))
-        ).scalars()
-    )
-    if discards and len(rows) < limit and not any(version_not_affected(row) for row in rows):
-        _old_rule_discards_rest[0] = time.monotonic() + OLD_RULE_DISCARDS_REST_SECONDS
+        exploited = func.coalesce(decision[("reconcile", "exploited_in_wild")].as_boolean(), False)
+        oldest = select(CtemSignal).where(old_rule, due).order_by(exploited.desc(), CtemSignal.updated_at)
+        rows += (await db.execute(oldest.limit(max(1, limit - LOOKUP_RETRY_CHUNK)))).scalars()
+        if not rows:
+            _old_rule_discards_rest[0] = time.monotonic() + OLD_RULE_DISCARDS_REST_SECONDS
+    held_first = select(CtemSignal).where(held_open, due).order_by(CtemSignal.updated_at)
+    rows += (await db.execute(held_first.limit(max(1, limit - len(rows))))).scalars()
     counts: dict[str, int] = {}
     # #6010: the bulk read back-off is decided once per run, not per chunk.
     skips_bulk = _bulk_read_run()

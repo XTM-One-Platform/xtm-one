@@ -56,6 +56,12 @@ def _row(n: int) -> Any:
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_old_rule_discard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The session double answers every statement with its held rows: no discard of an older rule is looked for."""
+    monkeypatch.setattr(store, "_old_rule_discards_rest", [float("inf")])
+
+
 class _Nested:
     async def __aenter__(self) -> _Nested:
         return self
