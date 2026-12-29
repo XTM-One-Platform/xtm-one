@@ -171,6 +171,11 @@ widened):
   dated note, so the card is back on "Waiting for me" and the decisions inbox
   (the grouped CTEM decisions' "Later" included). An execution fault answered
   `route` waits on its repair item instead (see `ctem-fleets.md`, #5447).
+  So the flag never goes on an option whose effect promises later work (a check,
+  a state change, a message): the tool text, the stale-ticket rule and the skill
+  "Fleet design and operations" say it (#7227). On a CTEM case, the stall check
+  no longer counts a decision answered this way as a wait on a person, unless it
+  is blocked on another item: the stalled run applies the recorded answer.
 - A work item that reaches `done` or `cancelled` (`complete_work_item`,
   `update_work_item` status) no longer waits for a person (#1719): its
   `needs_human` and ask are cleared in the same write, its open decision is
