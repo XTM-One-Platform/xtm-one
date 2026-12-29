@@ -62,7 +62,7 @@ function row(name: string, state: CtemCaseAssetRowState, extra: Partial<CtemCase
     cvss_version: "3.1",
     epss: 0.97,
     kev: true,
-    // The backend invariant (ctem_case_asset_table.fold): a settled row (fixed, not affected, accepted) is never affected.
+    // The backend invariant (case_asset_table.fold): a settled row (fixed, not affected, accepted) is never affected.
     affected: state !== "not_affected" && state !== "fixed" && state !== "accepted",
     apart_reason: null,
     restricted: false,

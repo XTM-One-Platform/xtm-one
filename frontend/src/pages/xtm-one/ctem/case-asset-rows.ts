@@ -5,7 +5,7 @@
  * state words, why a row is in its state, what closes the case, the rows the table opens on (the devices still to act
  * on, #6693) and why it can list more devices than the header counts.
  *
- * The row state itself is the backend's (`ctem_case_asset_table.row_state`, one rule): the page never re-derives it,
+ * The row state itself is the backend's (`case_asset_table.row_state`, one rule): the page never re-derives it,
  * it only names it and explains it from the same row's data, in the catalog's words (never the backend's sentence).
  */
 import type {
@@ -520,7 +520,7 @@ export function shortReason(row: CtemCaseAssetRow): string | null {
 
 /**
  * What a check must say to close the case (#6581), one plural sentence per kind of row, in the backend's order
- * (`ctem_case_asset_table._check_parts`); the counts are the server's. @i18n-keys
+ * (`case_asset_table._check_parts`); the counts are the server's. @i18n-keys
  */
 export const CHECK_CONDITION = {
   checked: "{count, plural, one {a new check no longer finds the exposure on {shown} device} other {a new check no longer finds the exposure on {shown} devices}}",
