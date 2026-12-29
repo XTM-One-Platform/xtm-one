@@ -48,6 +48,19 @@ from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as case_loop
 from app.services import ctem_gate_order
 from app.services import ctem_ticket_ownership as ownership
+from app.services.ctem.core.case_tickets import (
+    PROFILE_TICKET_TARGET,
+    RELINK_RETIRED_PREFIX,
+    followed_in,
+    is_detached,
+    is_pending_creation,
+    is_retired,
+    keep_listed,
+    legacy_relink_retired,
+    managed_in,
+    stands_for,
+    ticket_target,
+)
 from app.services.ctem_ticket_contract import (
     SEVERITY_RANK,
     TITLE_LIMIT,
@@ -749,7 +762,7 @@ async def left_cases(db: AsyncSession, case: CtemCase, ticket: dict[str, Any]) -
             and str(t.get("integration") or "") == integration
             and t.get("sync")
         ]
-        if entries and all(is_retired(t) and not _legacy_relink_retired(t) for t in entries):
+        if entries and all(is_retired(t) and not legacy_relink_retired(t) for t in entries):
             found.append((row, entries[-1]))
     return found
 
@@ -1494,27 +1507,6 @@ async def _add_labels(adapter: Any, key: str, labels: Sequence[str]) -> str:
     return ""
 
 
-def is_retired(ticket: object) -> bool:
-    """Whether a ticket entry was taken out of the sync by a relink, a recreate (#3174) or a detach (#4935)."""
-    return isinstance(ticket, dict) and bool((ticket.get("sync") or {}).get("retired_at"))
-
-
-def is_detached(ticket: object) -> bool:
-    """Whether a ticket entry was detached from its case (#4935): closed by its owner, or by a person."""
-    return isinstance(ticket, dict) and bool((ticket.get("sync") or {}).get("detached_at"))
-
-
-#: The target id a ticket entry without one answers to: the legacy single target (#5153).
-PROFILE_TICKET_TARGET = "default"
-
-
-def ticket_target(ticket: object) -> str:
-    """The named target a ticket entry belongs to (#5153): ``sync.target``, else the legacy ``default``."""
-    if not isinstance(ticket, dict):
-        return PROFILE_TICKET_TARGET
-    return str((ticket.get("sync") or {}).get("target") or PROFILE_TICKET_TARGET)
-
-
 def _of_target(ticket: object, target: str) -> bool:
     """Whether *ticket* belongs to *target*; an empty *target* takes any (the single-target sync)."""
     return not target or ticket_target(ticket) == target
@@ -1546,9 +1538,8 @@ def retire_ticket(case: CtemCase, ticket: dict[str, Any], now: datetime, *, reas
         **ticket,
         "sync": {**(ticket.get("sync") or {}), "retired_at": now.isoformat(), "retired_reason": reason[:200]},
     }
-    case.tickets = [retired if t is ticket else (dict(t) if isinstance(t, dict) else t) for t in (case.tickets or [])][
-        -20:
-    ]
+    tickets = [retired if t is ticket else (dict(t) if isinstance(t, dict) else t) for t in (case.tickets or [])]
+    case.tickets = keep_listed(tickets, written=retired)
 
 
 #: #4935: the reason of the case note a detach writes.
@@ -1692,7 +1683,7 @@ def adopt_recorded_ticket(
             isinstance(ticket, dict) and (ticket.get("integration"), ticket.get("key")) == (declared, found.get("key"))
         ):
             tickets.append(dict(ticket) if isinstance(ticket, dict) else ticket)
-    case.tickets = tickets[-20:]
+    case.tickets = keep_listed(tickets, written=adopted)
     _drop_pending_creation(case)
     return adopted
 
@@ -1729,11 +1720,6 @@ async def declared_integration_key(db: AsyncSession, case: CtemCase, given: str)
 RETRY_FIRST = timedelta(minutes=5)
 #: The longest wait between two retries of a failed creation (#2888).
 RETRY_MAX = timedelta(hours=6)
-
-
-def is_pending_creation(ticket: object) -> bool:
-    """Whether a ticket entry is a creation that failed after the Mobilize decision (#2888): no key yet."""
-    return isinstance(ticket, dict) and bool((ticket.get("sync") or {}).get("pending_create"))
 
 
 def pending_creation(case: CtemCase, target: str = "") -> dict[str, Any] | None:
@@ -1839,7 +1825,7 @@ def _record_creation(
         ),
     }
     kept = [dict(t) for t in (case.tickets or []) if not (is_pending_creation(t) and _of_target(t, target))]
-    case.tickets = [*kept, entry][-20:]
+    case.tickets = keep_listed([*kept, entry], written=entry)
 
 
 def _drop_pending_creation(case: CtemCase, target: str = "") -> None:
@@ -2013,19 +1999,7 @@ def managed_tickets(case: CtemCase) -> list[dict[str, Any]]:
     #6564: a ticket a relink left behind (``sync.followed``) is followed status-only while another behaviour
     holds the ticket a person chose (``sync.pinned``), as it is beside a newer ticket of its own behaviour.
     """
-    seen: dict[str, dict[str, Any]] = {}
-    for ticket in reversed(list(case.tickets or [])):
-        if (
-            isinstance(ticket, dict)
-            and ticket.get("sync")
-            and not is_pending_creation(ticket)
-            and not is_retired(ticket)
-            and not is_detached(ticket)
-        ):
-            seen.setdefault(ticket_target(ticket), ticket)
-    found = list(reversed(list(seen.values())))
-    chosen = any(t["sync"].get("pinned") and not t["sync"].get("followed") for t in found)
-    return [t for t in found if not (chosen and t["sync"].get("followed"))]
+    return managed_in(case.tickets or [])
 
 
 #: #5620: the stale-ticket window when no behaviour states one (``TicketingSync.stale_decision_days``).
@@ -2094,11 +2068,6 @@ def every_ticket_done(case: CtemCase) -> bool:
 
 # --- Followed tickets (#6225): a live ticket a relink kept beside the new one ---------------
 
-#: #6225: the reason prefix :func:`relink_ticket` wrote on the ticket it retired before the fix.
-RELINK_RETIRED_PREFIX = "relinked to "
-#: #6225: the ticket statuses a followed ticket is still read in.
-_FOLLOWED_ACTIVE = ("open", "in_progress")
-
 
 def ticket_is_gone(ticket: dict[str, Any]) -> bool:
     """Whether a managed ticket no longer tracks work (#6225): deleted or unreadable as a ticket, or cancelled.
@@ -2111,18 +2080,6 @@ def ticket_is_gone(ticket: dict[str, Any]) -> bool:
         or ticket.get("status") == "cancelled"
         or closed_by_owner(ticket)
         or is_detached(ticket)
-    )
-
-
-def _legacy_relink_retired(ticket: dict[str, Any]) -> bool:
-    """A ticket a relink retired before #6225 while it was still in flight: read again, status-only."""
-    sync = ticket.get("sync") or {}
-    return (
-        is_retired(ticket)
-        and str(sync.get("retired_reason") or "").startswith(RELINK_RETIRED_PREFIX)
-        and ticket.get("status") in _FOLLOWED_ACTIVE
-        and sync.get("fix_code") != "relink_case"
-        and not sync.get("relink_retired")
     )
 
 
@@ -2142,17 +2099,7 @@ def followed_tickets(case: CtemCase) -> list[dict[str, Any]]:
     A ticket a relink with a key kept live (``sync.followed``), and a ticket a relink retired before
     #6225 whose last pulled status was still open or in progress. A managed, detached or pending one is not.
     """
-    managed = {id(t) for t in managed_tickets(case)}
-    found: list[dict[str, Any]] = []
-    for ticket in case.tickets or []:
-        if not isinstance(ticket, dict) or id(ticket) in managed or not ticket.get("sync"):
-            continue
-        if is_pending_creation(ticket) or is_detached(ticket) or not str(ticket.get("key") or "").strip():
-            continue
-        sync = ticket.get("sync") or {}
-        if (sync.get("followed") and not is_retired(ticket)) or _legacy_relink_retired(ticket):
-            found.append(ticket)
-    return found
+    return followed_in(case.tickets or [])
 
 
 def _follow(case: CtemCase, ticket: dict[str, Any]) -> dict[str, Any]:
@@ -2225,7 +2172,7 @@ async def pull_followed_tickets(
             notes.append(f"the followed ticket {key} could not be read, kept as it was for the next pass: {exc}")
             continue
         before = ticket.get("status")
-        if _legacy_relink_retired(ticket):
+        if legacy_relink_retired(ticket):
             ticket = _follow(case, ticket)
         moved = before != remote.status
         updated = {
@@ -2535,7 +2482,6 @@ async def ensure_ticket(
         _record_creation,
         case,
         adapter,
-        draft.correlation,
         integration=integration,
         now=now,
         preconditions=preconditions,
@@ -2550,7 +2496,7 @@ async def ensure_ticket(
         remote, ours = await _find_ticket(case, adapter, draft.correlation, waiting=waiting, target=target)
         if remote is None:
             unanswered = unanswered or now.isoformat()
-            record(None, attempted_at=unanswered)
+            record(draft.correlation, None, attempted_at=unanswered)
             await db.commit()
             sent = True
             remote = await _create_and_relock(db, case, adapter, draft)
@@ -2559,8 +2505,9 @@ async def ensure_ticket(
         outcome.error = str(exc)
         logger.warning("CTEM ticket for case %s not created: %s", case.id, exc)
         # A refusal of the creation leaves nothing to look for. A search that failed asked for no ticket: what is still
-        # unanswered is the creation before it, if any.
-        record(exc, attempted_at="" if sent and exc.refused else unanswered)
+        # unanswered is the creation before it, if any, under the reference it was sent with: a merged case's (#7250).
+        asked_as = str(waiting.get("correlation") or "") if unanswered and not sent else ""
+        record(asked_as or draft.correlation, exc, attempted_at="" if sent and exc.refused else unanswered)
         return outcome
     _drop_pending_creation(case, target)
     # #6448: a ticket this call opened is the sync's own; one found by its label keeps what the case knew of it,
@@ -5636,12 +5583,6 @@ def _keyed_repository(key: str) -> tuple[str, str]:
 def parse_ticket_repository(key: str) -> str:
     """The repository a ticket key names (``owner/name#N``), else empty (#5153)."""
     return _keyed_repository(key)[1]
-
-
-def stands_for(ticket: Mapping[str, Any]) -> list[str]:
-    """The behaviours whose devices *ticket* carries (pure, #6983): its own, then the ones a corrected reading of
-    the case's device names routed its devices to."""
-    return list(dict.fromkeys([ticket_target(ticket), *((ticket.get("sync") or {}).get("stands_for") or ())]))
 
 
 def _standing(case: CtemCase) -> dict[str, list[str]]:

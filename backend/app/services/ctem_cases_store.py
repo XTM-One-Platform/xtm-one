@@ -37,6 +37,7 @@ from app.services import ctem_case_versions
 from app.services import ctem_cases as rules
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.core import check_results
+from app.services.ctem.core.case_tickets import split_listed, unlisted_text, with_unanswered
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.signals.case_link import SIGNAL_HELD
 from app.services.ctem_case_scoping_origin import mark_merged_scoping, not_affected_cases
@@ -2029,6 +2030,9 @@ async def merge_cases(
     merge took meanwhile is unknown. A wait past :data:`CASE_LOCK_TIMEOUT` raises a lock wait
     (:func:`is_lock_wait`) with nothing changed: the tool and the API answer busy, a sweep retries its fold.
 
+    #7250: the survivor takes the tickets of the merged cases and keeps every one that is not finished, however many
+    (``services/ctem/core/case_tickets.py``), with the ticket creations nobody knows the outcome of.
+
     #6726, #6744: a target accepted as a risk takes the merged cases, and what its ledger entry does not cover goes
     back through the scope gate (:func:`_send_back`); *not_covered* receives the name and devices of each. A merged
     case the entry does not cover whole gives it no priority. The entry of a merged case that was accepted stays in
@@ -2068,6 +2072,8 @@ async def merge_cases(
     keys = list(target.keys or [])
     pinned = list(target.pinned_issues or [])
     tickets = [dict(t) for t in (target.tickets or []) if isinstance(t, dict)]
+    brought_tickets: list[Any] = []
+    merges: list[CtemCaseEvent] = []
     for source_id in wanted:
         source = cases[source_id]
         for key in source.keys or []:
@@ -2075,6 +2081,7 @@ async def merge_cases(
                 keys.append(key)
         # The merged case's tickets move to the survivor with their sync records (#3112): the sync keeps them.
         held_tickets = {(t.get("integration"), t.get("key")) for t in tickets if t.get("key")}
+        brought_tickets += source.tickets or []
         for ticket in source.tickets or []:
             if not isinstance(ticket, dict) or not ticket.get("key"):
                 continue
@@ -2095,7 +2102,7 @@ async def merge_cases(
         from app.models.ctem_signal import CtemSignal
 
         await db.execute(update(CtemSignal).where(CtemSignal.case_id == source_id).values(case_id=target_id))
-        db.add(
+        merges.append(
             _event(
                 target_id,
                 actor,
@@ -2106,6 +2113,7 @@ async def merge_cases(
                 at=now,
             )
         )
+        db.add(merges[-1])
         if audit_user is not None:
             from app.services.audit import log_audit
 
@@ -2129,7 +2137,9 @@ async def merge_cases(
         await db.delete(source)
     target.keys = keys
     target.pinned_issues = pinned
-    target.tickets = tickets[-20:]
+    # #7250: no ticket that is not finished leaves the list, and the last merge event names the finished ones that do.
+    target.tickets, gone = split_listed(with_unanswered(tickets, brought_tickets))
+    merges[-1].evidence = unlisted_text(gone)
     await db.flush()
     # #6744: an accepted case takes no flaw or device its entry does not cover: the gate decides it on its own.
     left = await _send_back(db, target, leaving, now=now)
