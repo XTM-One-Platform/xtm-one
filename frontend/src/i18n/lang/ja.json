@@ -25332,6 +25332,7 @@
   "{count, plural, one {Record the fix of Windows build line {lines}, or accept the risk on those devices.} other {Record the fixes of Windows build lines {lines}, or accept the risk on those devices.}}": "{count, plural, other {Windows ビルド系列 {lines} の修正版を登録するか、それらのデバイスのリスクを受容してください。}}",
   "Read those devices (an inventory sync or a retest), or set them apart.": "それらのデバイスを読み取る（インベントリ同期または再テスト）か、除外してください。",
   "Answer the pending evidence requests of the case.": "ケースの保留中の証拠の依頼に回答してください。",
+  "{answer} {step}": "{answer}{step}",
   "{count, plural, one {At least {matched} device matched by software name, {shown} listed here} other {At least {matched} devices matched by software name, {shown} listed here}}": "{count, plural, other {ソフトウェア名で少なくとも {matched} 台のデバイスが一致し、ここには {shown} 台を表示しています}}",
   "Have those devices report again or retest them, else set them apart or accept the risk.": "それらのデバイスを再び通信させるか再テストしてください。できない場合は、除外するかリスクを受容してください。",
   "What closes this case: {text}": "このケースを閉じる条件：{text}",
