@@ -24506,7 +24506,7 @@
   "The expiry date is past the latest day allowed. Pick an earlier day.": "La date d'expiration dépasse le dernier jour autorisé. Choisissez un jour plus proche.",
   "The expiry date must be after today.": "La date d'expiration doit être postérieure à aujourd'hui.",
   "The end date on this decision has passed. Pick a new one.": "La date de fin de cette décision est passée. Choisissez-en une nouvelle.",
-  "The end date on this decision has passed, so nothing was accepted. Open the decision and pick a new end date.": "La date de fin de cette décision est passée : rien n'a été accepté. Ouvrez la décision et choisissez une nouvelle date de fin.",
+  "The end date on this decision has passed, so nothing was accepted. Open the source and pick a new end date.": "La date de fin de cette décision est passée : rien n'a été accepté. Ouvrez la source et choisissez une nouvelle date de fin.",
   "Pick the expiry date.": "Choisissez la date d'expiration.",
   "Type the reason.": "Saisissez la raison.",
   "The case needs an owner before its risk is accepted.": "Le cas doit avoir un responsable avant que son risque soit accepté.",
