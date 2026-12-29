@@ -115,9 +115,10 @@ async def test_the_tool_files_the_date_as_data(
 # 2. The answer stores that date --------------------------------------------------------------------------------
 
 
-def test_an_answer_with_no_date_stores_the_one_of_the_option() -> None:
+@pytest.mark.parametrize("carried", [True, False])
+def test_an_answer_with_no_date_stores_the_one_of_the_option(carried: bool) -> None:
     _, until = answer.option_acceptance(
-        answer.REMEDIATION_GATE, _accept(accepted_until=FAR), text=None, accepted_until=None, now=NOW, carried=True
+        answer.REMEDIATION_GATE, _accept(accepted_until=FAR), text="ok", accepted_until=None, now=NOW, carried=carried
     )
     assert until == datetime(2027, 6, 30, 23, 59, 59, tzinfo=UTC)
 
@@ -135,11 +136,12 @@ def test_the_date_the_person_sends_wins_over_a_passed_one() -> None:
     assert until == picked
 
 
+@pytest.mark.parametrize("carried", [True, False])
 @pytest.mark.parametrize("gate", [answer.REMEDIATION_GATE, answer.ACCEPT_RISK_GATE, "ctem.mobilize"])
-def test_a_passed_date_is_refused_never_replaced(gate: str) -> None:
+def test_a_passed_date_is_refused_never_replaced(gate: str, carried: bool) -> None:
     with pytest.raises(rules.CaseRuleError, match="2026-12-28, has passed"):
         answer.option_acceptance(
-            gate, _accept(accepted_until="2026-12-28"), text="ok", accepted_until=None, now=NOW, carried=True
+            gate, _accept(accepted_until="2026-12-28"), text="ok", accepted_until=None, now=NOW, carried=carried
         )
 
 

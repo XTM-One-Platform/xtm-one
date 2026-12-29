@@ -833,7 +833,8 @@ def option_acceptance(
 ) -> tuple[str | None, datetime | None]:
     """The reason and review date of a card's accept answer on *gate* (#5298). Pure.
 
-    The remediation card asks both in its panel (#5174): what the person sent is kept as is.
+    The remediation card asks both in its panel (#5174): what the person sent is kept as is, a date not sent
+    being the one its option carries (#7270).
     The dedicated :data:`ACCEPT_RISK_GATE` card shows the options alone, so what the person
     did not type is what the card carries: the reason is the typed *text*, else the reason the card
     *proposed* (:func:`proposed_reason`, #5939), else the option's label as a last resort, never its
@@ -847,6 +848,10 @@ def option_acceptance(
     """
     from app.services import ctem_cases as rules
 
+    if accepted_until is None and (stated := option_until(option)) is not None:
+        if stated <= _utc(now):
+            raise rules.CaseRuleError(ACCEPT_DATE_PASSED.format(day=stated.date()))
+        accepted_until = stated
     words = " ".join((text or "").split())
     if gate != ACCEPT_RISK_GATE and not carried:
         return words or None, accepted_until
@@ -858,10 +863,6 @@ def option_acceptance(
         else ANSWERED_ACCEPT_REASON.format(gate=gate)
     )
     reason = words or " ".join((proposed or "").split()) or fallback or None
-    if accepted_until is None and (stated := option_until(option)) is not None:
-        if stated <= _utc(now):
-            raise rules.CaseRuleError(ACCEPT_DATE_PASSED.format(day=stated.date()))
-        accepted_until = stated
     if accepted_until is None and not option_has_no_end(option):
         day = default_accept_day(option, now)
         accepted_until = datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=UTC)
