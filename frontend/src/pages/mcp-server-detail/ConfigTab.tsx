@@ -324,9 +324,13 @@ function ConfigurationCard({ srv, canManage }: { srv: MCPServer; canManage: bool
                     <p className="content-base">
                       {srv.dcr_registered
                         ? t_i18n("Registered automatically with the server")
-                        : srv.has_client_id
-                          ? t_i18n("Configured manually")
-                          : t_i18n("Not registered yet: registers on first authorization")}
+                        : srv.uses_client_document
+                          ? t_i18n("Uses a client metadata document")
+                          : srv.has_client_id
+                            ? t_i18n("Configured manually")
+                            : srv.automatic_client_setup === false
+                              ? t_i18n("No client yet: enter a client ID")
+                              : t_i18n("No client yet: set up on first authorization")}
                     </p>
                   </div>
                 </div>
@@ -949,7 +953,9 @@ function SharedOAuthStatusCard({ srv, canManage }: { srv: MCPServer; canManage: 
 
         {canManage && !srv.has_client_id && (
           <p className="content-compact text-default-secondary text-center">
-            {t_i18n("No client credentials needed: this platform registers itself with the server when you authorize.")}
+            {srv.automatic_client_setup === false
+              ? t_i18n("Enter a client ID before you authorize: automatic OAuth client registration is off on this platform.")
+              : t_i18n("No client credentials needed: this platform sets up its OAuth client when you authorize.")}
           </p>
         )}
       </CardContent>

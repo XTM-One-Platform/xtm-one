@@ -455,6 +455,41 @@ async def test_a_document_is_neither_forgotten_nor_taken_for_a_registration(netw
         assert stored_client_document(other) is None
 
 
+@pytest.mark.parametrize(
+    ("client_id", "registered", "told"),
+    [
+        ("mcp-minted", True, (True, True, False)),
+        (f"{HERE}{DOCUMENT}", False, (True, False, True)),
+        ("typed-by-hand", False, (True, False, False)),
+        (None, False, (False, False, False)),
+    ],
+    ids=["registered", "document", "by-hand", "none"],
+)
+@pytest.mark.parametrize("automatic", [True, False])
+def test_the_response_tells_how_a_server_got_its_client(
+    monkeypatch: pytest.MonkeyPatch,
+    client_id: str | None,
+    registered: bool,
+    told: tuple[bool, bool, bool],
+    automatic: bool,
+) -> None:
+    monkeypatch.setattr(settings, "mcp_outbound_dcr_enabled", automatic)
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    srv = _server(
+        client_id_enc=encrypt_value(client_id) if client_id else None,
+        dcr_registered_at=now if registered else None,
+        enabled=True,
+        hide_from_chat=False,
+        is_company_managed=False,
+        is_public_catalog=False,
+        created_at=now,
+        updated_at=now,
+    )
+    response = mcp_servers._to_response(srv, can_manage=False)
+    assert (response.has_client_id, response.dcr_registered, response.uses_client_document) == told
+    assert response.automatic_client_setup is automatic
+
+
 async def test_a_document_is_kept_while_the_servers_metadata_cannot_be_read(network: _Network) -> None:
     del network.platforms["remote.example"]
     srv = _connected(f"{HERE}{DOCUMENT}")

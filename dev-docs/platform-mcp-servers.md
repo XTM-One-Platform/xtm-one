@@ -176,7 +176,9 @@ Requests are authenticated with a bearer token, exactly like `/mcp/user`:
       no redirect). One it cannot read is not presented;
     - **the stored client**: neither registered (`dcr_registered_at` stays
       empty) nor typed by hand; `stored_client_document()` tells it by its
-      client ID. `forget_dynamic_client()` leaves it, `offline_access` is asked
+      client ID, and the server response says so in `uses_client_document`
+      (`dcr_registered` is a registered client only). `forget_dynamic_client()`
+      leaves it, `offline_access` is asked
       for it, and it is chosen again only when `BASE_URL` changed or the server
       says it accepts documents no more. Older connections keep their client;
     - **the switch**: `MCP_OUTBOUND_DCR_ENABLED` covers both automatic ways.

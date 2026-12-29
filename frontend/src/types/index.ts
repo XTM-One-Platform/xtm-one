@@ -3858,6 +3858,12 @@ export interface MCPServer {
    *  credentials the operator typed in. Optional so the type stays
    *  backward-compatible with payloads from older backend builds. */
   dcr_registered?: boolean;
+  /** True when the client ID is a client metadata document, whoever set it:
+   *  the remote server reads it, nothing is registered. */
+  uses_client_document?: boolean;
+  /** False when an administrator turned automatic OAuth client setup off, so
+   *  a server with no client needs a client ID typed in. */
+  automatic_client_setup?: boolean;
   agent_ids: string[] | null;
   tags: string[];
   enabled: boolean;

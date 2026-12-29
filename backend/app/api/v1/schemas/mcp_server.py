@@ -195,11 +195,15 @@ class MCPServerResponse(BaseModel):
     authorize_url: str | None = None
     token_url: str | None = None
     registration_url: str | None = None
-    # True when ``has_client_id`` was obtained automatically - by dynamic
-    # registration, or as this platform's metadata document - rather than
-    # operator-entered — the UI labels it so nobody goes looking
-    # for a client ID they never created.
+    # True when the client ID was minted by dynamic registration - the UI labels
+    # it so nobody goes looking for a client ID they never created.
     dcr_registered: bool = False
+    #: The client ID is a client metadata document, whoever set it: the remote
+    #: server reads the document, and nothing is registered.
+    uses_client_document: bool = False
+    #: Whether this platform sets up a client by itself, with a document or by
+    #: registration, for a server that has none (``MCP_OUTBOUND_DCR_ENABLED``).
+    automatic_client_setup: bool = True
 
     tags: list[str] = []
     enabled: bool

@@ -5,7 +5,7 @@
 
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { MCPServer } from "@/types";
@@ -34,8 +34,9 @@ vi.mock("@/components/ui/tool-test-dialog", () => ({ ToolTestDialog: () => null 
 // The card's own chrome (owner, sharing, Save row) is out of scope: render the
 // edit view with a Save button that calls the page's handler.
 vi.mock("@/components/ui/entity-config-card", () => ({
-  EntityConfigCard: ({ editView, onSave }: { editView: ReactNode; onSave: () => void }) => (
+  EntityConfigCard: ({ readView, editView, onSave }: { readView: ReactNode; editView: ReactNode; onSave: () => void }) => (
     <div>
+      <section aria-label="Read view">{readView}</section>
       {editView}
       <button type="button" onClick={onSave}>Save changes</button>
     </div>
@@ -132,6 +133,41 @@ describe("MCP server OAuth: each person's own account (#443)", () => {
     fireEvent.click(perUserButton);
     expect(perUserButton.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText("Saving discards the shared connection: each person then connects their own account.")).toBeTruthy();
+  });
+});
+
+describe("MCP server OAuth client: how the server got it (#7230)", () => {
+  const LABELS = [
+    "Registered automatically with the server",
+    "Uses a client metadata document",
+    "Configured manually",
+    "No client yet: set up on first authorization",
+    "No client yet: enter a client ID",
+  ];
+
+  it.each<[string, Partial<MCPServer>]>([
+    [LABELS[0], { has_client_id: true, dcr_registered: true }],
+    [LABELS[1], { has_client_id: true, uses_client_document: true }],
+    [LABELS[2], { has_client_id: true }],
+    [LABELS[3], { has_client_id: false, automatic_client_setup: true }],
+    [LABELS[4], { has_client_id: false, automatic_client_setup: false }],
+  ])("reads %s", (label, client) => {
+    renderWithProviders(<ConfigTab srv={server({ auth_mode: "oauth", oauth_status: "disconnected", ...client })} canManage />);
+    const readView = within(screen.getByRole("region", { name: "Read view" }));
+    expect(LABELS.filter((text) => readView.queryByText(text))).toEqual([label]);
+  });
+
+  it("asks for a client ID before authorizing only when the platform sets no client up by itself", () => {
+    const automatic = "No client credentials needed: this platform sets up its OAuth client when you authorize.";
+    const manual = "Enter a client ID before you authorize: automatic OAuth client registration is off on this platform.";
+    const none = server({ auth_mode: "oauth", oauth_status: "disconnected", has_client_id: false });
+    const { unmount } = renderWithProviders(<ConfigTab srv={none} canManage />);
+    expect(screen.getByText(automatic)).toBeTruthy();
+    expect(screen.queryByText(manual)).toBeNull();
+    unmount();
+    renderWithProviders(<ConfigTab srv={{ ...none, automatic_client_setup: false }} canManage />);
+    expect(screen.getByText(manual)).toBeTruthy();
+    expect(screen.queryByText(automatic)).toBeNull();
   });
 });
 
