@@ -98,6 +98,25 @@ def proven_hop(hop: Any) -> bool:
     return str(hop.get("source") or "") in PROVEN_SOURCES
 
 
+def without_misread_names(names: Iterable[Any], keys: Any) -> list[Any]:
+    """*names* without the devices a stored decision matched on a piece of their display name (#7272, pure).
+
+    A device named ``sam.doe_AndroidForWork_11/2/2026`` was imported with the hostname ``sam``, so a signal on the
+    computer ``Sam`` matched it too. Such a name is dropped when the *keys* the gate looked up hold what stands
+    before its first dot and not the name itself. Read at each view build, so the stored decisions need no backfill.
+    """
+    from app.services.inventory.asset_identity import split_host_name
+
+    looked_up = {str(k).strip().lower() for k in keys} if isinstance(keys, list) else set()
+
+    def misread(name: Any) -> bool:
+        text = str(name or "").strip().lower().rstrip(".")
+        label, dot, _rest = text.partition(".")
+        return bool(dot) and label in looked_up and text not in looked_up and not split_host_name(text)[1]
+
+    return [n for n in names if not misread(n)]
+
+
 def decision_assets(decision: Any) -> list[str]:
     """The inventory assets a gate decision matched, each name once, in order (#2635).
 
@@ -126,6 +145,7 @@ def decision_assets(decision: Any) -> list[str]:
     # workstations) is a possible exposure in the record, never one of the case's assets. Read at
     # each view build, so the cases built before this change are cleaned with no backfill.
     names += [hop.get("asset") for hop in hops if proven_hop(hop)]
+    names = without_misread_names(names, reconcile.get("keys"))
     from app.services.ctem_object_references import object_reference
 
     # #4418, #6699: an OpenAEV reference (``openaev finding <id>``) an older decision matched as an inventory
