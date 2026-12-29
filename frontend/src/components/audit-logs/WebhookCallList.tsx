@@ -242,14 +242,7 @@ function WebhookCallDialog({ call, onClose }: { call: WebhookCall | null; onClos
   const otherRuns = call?.run_links.filter((run) => !told.has(run.id)) ?? [];
   return (
     <Dialog open={!!call} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        className="max-w-2xl max-h-[80vh] overflow-y-auto"
-        // Focus the dialog itself: its first control is a date or a link, whose tooltip would open with it.
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          (event.currentTarget as HTMLElement).focus();
-        }}
-      >
+      <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="text-base">{t_i18n("Webhook call")}</DialogTitle>
           <DialogDescription>

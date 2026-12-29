@@ -263,7 +263,7 @@ describe("the webhook calls of the audit logs", () => {
     row.focus();
     fireEvent.click(row);
     const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveFocus();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(row).toHaveFocus());
   });
