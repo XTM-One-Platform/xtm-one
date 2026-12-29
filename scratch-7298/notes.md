@@ -1,7 +1,7 @@
 # Retest fixture
 
 line one
-line two
+line two, head side
 line three
 
 end
