@@ -21,9 +21,9 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import cve_reads
-from app.services.ctem.assets import cve_software as cve
-from app.services.ctem.scoping import scope_gate as gate
-from app.services.ctem.scoping import scope_gate_store as store
+from app.services import ctem_cve_software as cve
+from app.services import ctem_scope_gate as gate
+from app.services import ctem_scope_gate_store as store
 
 NOW = datetime(2026, 12, 16, 17, 0, tzinfo=UTC)
 HEAVY = "CVE-2026-0000"
@@ -80,6 +80,12 @@ def opencti(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", _opencti(calls))
     monkeypatch.setattr("app.integrations.providers.opencti.capabilities.attach_probe", lambda h, _u: h)
     return calls
+
+
+@pytest.fixture(autouse=True)
+def _no_old_rule_discard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The session double answers every statement with its held rows: no discard of an older rule is looked for."""
+    monkeypatch.setattr(store, "_old_rule_discards_rest", [float("inf")])
 
 
 class _Nested:

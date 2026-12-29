@@ -23,10 +23,10 @@ from typing import Any
 
 import pytest
 
-from app.services.ctem.assets import primary_assets as pa
-from app.services.ctem.scheduling import background_passes as passes
-from app.services.ctem.scoping import scope_gate as gate
-from app.services.ctem.scoping import scope_gate_store as store
+from app.services import ctem_background_passes as passes
+from app.services import ctem_primary_assets as pa
+from app.services import ctem_scope_gate as gate
+from app.services import ctem_scope_gate_store as store
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 29)
@@ -168,9 +168,10 @@ async def test_the_retry_pass_selects_version_not_verified_of_an_older_rule() ->
 
     db: Any = _Db()
     assert await store.recheck_lookup_failed(db, now=NOW, batch=50) == {}
-    sql = statements[0]
+    discards, sql = statements
+    assert "version_not_affected" in discards and str(gate.VERSION_RULE) in discards
     assert "version_not_verified" in sql and "version_rule" in sql and "fixed_version_source" in sql
-    assert str(gate.VERSION_RULE) in sql
+    assert str(gate.HELD_VERSION_RULE) in sql
     assert "incomplete" in sql and "LIMIT" in sql
 
 

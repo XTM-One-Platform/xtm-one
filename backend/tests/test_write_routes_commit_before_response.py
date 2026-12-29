@@ -154,61 +154,70 @@ REVIEWED_ESCAPES: dict[str, str] = {
     ),
     r"depth limit at (find_assets_by_identifier|match_assets_by_identifier|identifier_index|inventory_names"
     r"|assets_by_reference"
-    r"|name_candidates|_record_candidates|host_candidates|_case_assets) in "
-    r"app\.services\.ctem\.(assets\.case_assets|cases\.case_owner)\.\w+": (
+    r"|name_candidates|_record_candidates|host_candidates|_case_assets) in app\.services\.ctem_case_(assets|owner)\.\w+": (
         "inventory reads only (source records, assets by name); reached past the depth since a merge's patch "
         "title counts distinct hosts (#5924, #6596); the case routes commit after the merge before answering"
     ),
-    r"depth limit at (assets_by_device|_renamed) in app\.services\.ctem\.assets\.signal_names\.signal_names": (
+    r"depth limit at (assets_by_device|_renamed) in app\.services\.ctem_case_signal_devices\.signal_names": (
         "#6688, #6773: the inventory asset of each device id the case's signals carry and of each name that leads to a "
         "renamed computer, SELECTs inside begin_nested; a read only, nothing written through the session"
     ),
     r"depth limit at (matches_of_names|_record_names|_source_ids) in "
-    r"app\.services\.ctem\.assets\.case_assets\.(lookup_names|matches_of_names)": (
+    r"app\.services\.ctem_case_assets\.(lookup_names|matches_of_names)": (
         "SELECTs of the case's asset name lookup (the assets of a name, the assets behind a source record's name, the "
         "source ids of an asset), inside begin_nested; past the depth since a patch case reads the gate's products on "
         "its members (#6661, #6705); a read only, nothing written through the session"
     ),
-    r"depth limit at signal_names in app\.services\.ctem\.assets\.case_versions\.signal_member_issues": (
+    r"depth limit at signal_names in app\.services\.ctem_case_versions\.signal_member_issues": (
         "#6705: the names the case's signals give their devices, SELECTs only (the signals' assets, the inventory "
         "asset of a device id); past the depth since the case page settles a name several assets carry"
     ),
-    r"depth limit at (read_asset_rows|_case_scope|_case_names|_read_scope_ids|matches_of_names) in "
-    r"app\.services\.ctem\.assets\.case_versions\.(_read_newest_versions|_case_scope|_read_scope_ids)": (
+    r"depth limit at (_read_asset_rows|_case_scope|_case_names|_read_scope_ids|matches_of_names) in "
+    r"app\.services\.ctem_case_versions\.(_read_newest_versions|_case_scope|_read_scope_ids)": (
         "inventory reads only (select on the asset software, asset and source record tables); since #6247 the list "
-        "reconcile runs them in a session of its own (version_match._open_session), never the "
+        "reconcile runs them in a session of its own (ctem_version_match._open_session), never the "
         "request's, and a write route reaching it writes nothing there"
     ),
-    r"depth limit at stored_keys_of in app\.services\.ctem\.assets\.inventory_rows\.read_(asset_rows|platforms|rows)"
+    r"depth limit at stored_keys_of in app\.services\.ctem_case_versions\._read_(asset_rows|platforms|rows)"
     r"|depth limit at stored_product_keys in app\.services\.inventory\.software_store\.stored_product_keys": (
         "#6303: the organization's distinct stored product keys, one SELECT DISTINCT kept per cache window "
         "(software_store.stored_product_keys, #6248); a read only, nothing written through the session"
     ),
-    r"depth limit at (covered_products|read_asset_rows|read_rows|read_os_assets|read_platforms) in "
-    r"app\.services\.ctem\.assets\.running_reads\.(asset_rows|_systems)": (
+    r"depth limit at (_covered|_read_asset_rows|_read_rows|_read_os_assets|_read_platforms) in "
+    r"app\.services\.ctem_case_plan_reads\.(asset_rows|_systems)": (
         "#6303: the inventory rows of a patch case's products, read together: SELECTs on the asset and asset "
         "software tables (and the distinct stored product keys), inside begin_nested; a read only, nothing "
         "written through the session"
     ),
-    r"depth limit at stored_product_keys in app\.services\.ctem\.assets\.inventory_rows\.stored_keys_of": (
+    r"depth limit at stored_product_keys in app\.services\.ctem_case_versions\.stored_keys_of": (
         "#6328: the upgrade-case join check reads which assets run the case's product "
-        "(case_versions.running_asset_names, inside begin_nested); the organization's stored product "
+        "(ctem_case_versions.running_asset_names, inside begin_nested); the organization's stored product "
         "keys are one SELECT DISTINCT, a read only, nothing written through the session"
     ),
     r"depth limit at lookup in app\.services\.inventory\.asset_owners\.suggest_owners": (
         "asset_owners.lookup only reads (the users of some emails, the groups of some names); past the depth since "
         "a re-match that joins assets suggests the joined asset's owner again (#6627)"
     ),
-    r"depth limit at _read_related in app\.services\.ctem\.scoping\.scope_gate_store\._read_related_bounded": (
+    r"depth limit at _read_related in app\.services\.ctem_scope_gate_store\._read_related_bounded": (
         "#6359: the decision batch's related signals of its subjects, one SELECT per chunk in a savepoint under a "
         "transaction-local statement timeout given back after the read; a read only, nothing written"
     ),
     r"depth limit at (_judge_all|_records|flaws_of_cases) in "
-    r"app\.services\.(exposure_replaced_records\.current_findings|ctem\.assets\.case_versions\.flaw_of_case)": (
+    r"app\.services\.(exposure_replaced_records\.current_findings|ctem_case_versions\.flaw_of_case)": (
         "the findings of an accepted risk's signals and the flaw of its case: SELECTs only, nothing written; past the "
         "depth since a passing check asks whether all the accepted risk covers is fixed (#6841)"
     ),
-    r"depth limit at _waiting_on in app\.services\.ctem\.cases\.case_delete\._waiting_items": (
+    r"depth limit at (_asset_names|_assets_by_record|_candidates|_case_names|_listed_on_records|_read_scope_ids"
+    r"|_replaced_by|asset_rows|case_device_ids|case_members|current_version|hydrated_profile|lookup_names"
+    r"|matches_of_names|resolve_named_rows|signal_names|software_read_at|with_software_listed) in "
+    r"app\.services\.(ctem_case_gate_products\.read_on_members|ctem_case_signal_devices\.(assets_by_device|_renamed)"
+    r"|ctem_settled_devices\.devices_covered|ctem\.assets\.live_devices\.live_devices"
+    r"|ctem_case_versions\.(names_of_several|patch_case_members|assets_with_known_software)"
+    r"|organization\.profile\.current_profile)": (
+        "#7279: the case's asset table and the inventory names of its devices, read before a passing check closes the "
+        "case: SELECTs only, nothing written; the case routes commit after record_validation before answering"
+    ),
+    r"depth limit at _waiting_on in app\.services\.ctem_case_delete\._waiting_items": (
         "reads the items a case close cancels; past the depth since #4994; the case routes commit "
         "after update_case before answering"
     ),
@@ -319,13 +328,13 @@ REVIEWED_ESCAPES: dict[str, str] = {
     r"(preview_change|resource_exposure)|integration_exposure\.lent_personal_credentials)": (
         "the exposure resolvers work out who a credential reaches: every use of the session is a SELECT or a get"
     ),
-    r"session captured by _Comparison\(\) in app\.services\.ctem\.scoping\.acceptance_cover\.covering": (
+    r"session captured by _Comparison\(\) in app\.services\.ctem_accepted_risks\.covering": (
         "compares the devices of a signal with those of accepted risks: it only reads the inventory (devices_covered)"
     ),
-    r"session captured by _Offered\(\) in app\.services\.ctem\.scoping\.acceptance_cover\.accept_case": (
+    r"session captured by _Offered\(\) in app\.services\.ctem_accepted_risks\.accept_case": (
         "compares what a case holds with what its decision card listed: it only reads the inventory (devices_covered)"
     ),
-    r"passes the session to opener\.open_data_context\(\) in app\.services\.ctem\.cases\.data_context_loop\.providers_for": (
+    r"passes the session to opener\.open_data_context\(\) in app\.services\.ctem_data_context_loop\.providers_for": (
         "a declared data-context provider's opener (#6760; Purview's today) only reads the integration's configuration; "
         "its only route caller, POST /ctem-cases/{case_id}/data-context/suggest, commits after it before answering"
     ),

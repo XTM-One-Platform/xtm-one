@@ -14,10 +14,9 @@ from typing import Any
 
 import pytest
 
-from app.services.ctem.assets import cve_software as ctem_cve_software
-from app.services.ctem.assets import threat_software as ctem_threat_software
-from app.services.ctem.scoping import scope_gate as gate
-from app.services.ctem.scoping import scope_gate_store as store
+from app.services import ctem_cve_software, ctem_threat_software
+from app.services import ctem_scope_gate as gate
+from app.services import ctem_scope_gate_store as store
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 27)
@@ -397,7 +396,7 @@ async def test_the_retry_pass_selects_failed_unmatched_decisions_due_by_backoff(
             return _Result()
 
     assert await store.recheck_lookup_failed(_Db(), now=NOW, batch=50) == {}
-    sql = statements[0]
+    sql = statements[-1]
     assert "ctem_signals.state" in sql and "reason_code" in sql and "subject_unresolved" in sql
     for key in ("incomplete", "lookup_attempts", "threat_lookup", "cve_lookup", FAILED):
         assert key in sql, key

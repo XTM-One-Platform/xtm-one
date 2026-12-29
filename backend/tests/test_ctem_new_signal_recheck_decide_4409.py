@@ -23,9 +23,9 @@ from typing import Any
 
 import pytest
 
+from app.services import ctem_scope_gate as gate
+from app.services import ctem_scope_gate_store as store
 from app.services.ctem.core.cpu_lanes import EVALUATE_TIMINGS
-from app.services.ctem.scoping import scope_gate as gate
-from app.services.ctem.scoping import scope_gate_store as store
 
 NOW = datetime(2026, 12, 9, 8, 0, tzinfo=UTC)
 BUDGET = 20.0
@@ -264,5 +264,6 @@ async def test_evaluate_names_the_seconds_of_each_step(monkeypatch: pytest.Monke
         timings=timings,
     )
     assert timings["resolve"] == 7.0 and timings["related"] == 0.5
-    # #6221: the open-case joins are a named step too; #6744: so is the read of the accepted risks.
-    assert set(timings) == {"reads", "related", "resolve", "accepted", "decide", "inventory", "join"}
+    # #6221: the open-case joins are a named step too; #6744: so is the read of the accepted risks; #7269: so is
+    # the check of every inventory device.
+    assert set(timings) == {"reads", "related", "resolve", "devices", "accepted", "decide", "inventory", "join"}
