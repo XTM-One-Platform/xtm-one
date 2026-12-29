@@ -2941,6 +2941,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             parsed = decision_rules.parse_options(options)
             decision_rules.recommended(parsed, recommendation)
             decision_rules.figure_currency(currency, "")
+            if not answered_option:
+                parsed = decision_rules.with_accept_dates(parsed, now=datetime.now(UTC))
         except decision_rules.DecisionInputError as exc:
             return f"Refused: {exc}. Nothing was changed."
         # Set once the case is read and visible: a failure after it leaves a note on the case (#2930).
@@ -3057,7 +3059,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "holds. Write a note on the case instead; file it again only once its facts change. "
                             "Nothing was changed."
                         )
-                    item_id, notes = await _park(
+                    item_id, parsed, notes = await _park(
                         case,
                         parsed,
                         recommendation,
@@ -3255,8 +3257,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         recipient: str | None = None,
         rate_line: str = "",
         summary: str = "",
-    ) -> tuple[str, list[str]]:
-        """One work item for a person with the unified decision ask, and what its write says; the existing one when open.
+    ) -> tuple[str, list[Any], list[str]]:
+        """One work item for a person with the unified decision ask; the existing one when it is still open.
+
+        Answers its id, *parsed* with the end dates its card shows (#7270), and what its write says (#7282).
 
         *recipient* addresses it to the CTEM decide groups (#1748); ``None`` keeps today's routing.
         *summary* is the case facts (#4793): they lead the card and the item description, the gate's
@@ -3298,7 +3302,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             dedupe_by="key",
             writer=agent_writer(is_company_managed=False, agent_id=agent_id),
         )
-        return str(item.get("id") or ""), list(item.get("warnings") or [])
+        dated = decision_rules.dated_as_card(parsed, item.get("ask"))
+        return str(item.get("id") or ""), dated, list(item.get("warnings") or [])
 
     def _relink_args(relink_key: object, recreate: object) -> dict[str, Any]:
         """The relink arguments of sync_one (#3174), only when asked: a plain sync passes none.
@@ -5793,7 +5798,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             effects=Effects.ASKS,
             description=(
                 "CTEM remediation decision (gate ctem.remediation.decision); waits per gate, "
-                "threshold, tenant_wide, irreversible or preconditions. summary leads the card."
+                "threshold, tenant_wide, irreversible or preconditions."
             ),
             input_schema={
                 "type": "object",
@@ -5815,7 +5820,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 "time_to_apply": _option_text("time_to_apply"),
                                 "runbook": {
                                     **_option_text("runbook"),
-                                    "description": "How the fix is done, by whom; on the card.",
+                                    "description": "Who fixes how; on the card.",
+                                },
+                                "accepted_until": {
+                                    "type": "string",
+                                    "description": "Accept option: end day its label names, or none.",
                                 },
                                 "preapproved": {"type": "boolean"},
                                 "tenant_wide": {"type": "boolean"},
@@ -5832,12 +5841,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 },
                                 "version_source": {
                                     "type": "string",
-                                    "description": "Source of a version the case lacks.",
+                                    "description": "For a version not on the case.",
                                 },
-                                "not_priced_reason": {
-                                    **_option_text("not_priced_reason"),
-                                    "description": "Why a figure is left out.",
-                                },
+                                "not_priced_reason": _option_text("not_priced_reason"),
                             },
                             "required": ["key", "label"],
                         },

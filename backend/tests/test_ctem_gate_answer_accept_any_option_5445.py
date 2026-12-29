@@ -238,7 +238,22 @@ def test_the_option_that_carries_accepted_until_accepts_whatever_its_name(key: s
 def test_a_card_that_does_not_say_what_accepts_is_refused(options: list[dict[str, Any]], problem: str | None) -> None:
     said = answer.accept_card_problem(f"ctem:accept-risk:{uuid.UUID(PERSON)}", {"options": options}, now=NOW)
     assert (said is None) if problem is None else (said is not None and problem in said)
-    assert answer.accept_card_problem(f"ctem:remediation:{uuid.UUID(PERSON)}", {"options": options}, now=NOW) is None
+
+
+@pytest.mark.parametrize(
+    ("options", "problem"),
+    [
+        ([{"key": "accept", "label": "Accept the risk"}, DECLINE], None),
+        ([{"key": "accept", "label": "Accept", "accepted_until": "2026-12-14"}, DECLINE], None),
+        ([{"key": "accept", "label": "Accept", "accepted_until": "2026-12-13"}, DECLINE], "has passed"),
+        ([{"key": "B", "label": "Close as not relevant", "accepted_until": "2027-03-31"}], "does not accept the risk"),
+        ([{**DECLINE, "accepted_until": "none"}], "does not accept the risk"),
+    ],
+)
+def test_the_end_date_of_another_gate_s_card_is_checked_too(options: list[dict[str, Any]], problem: str | None) -> None:
+    """#7270: optional there, but never passed, nor on an option that would store it nowhere."""
+    said = answer.accept_card_problem(f"ctem:remediation:{uuid.UUID(PERSON)}", {"options": options}, now=NOW)
+    assert (said is None) if problem is None else (said is not None and problem in said)
 
 
 def test_the_write_of_an_agent_is_refused_with_what_to_add() -> None:

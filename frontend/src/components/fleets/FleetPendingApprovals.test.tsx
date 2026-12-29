@@ -142,6 +142,22 @@ describe("FleetPendingApprovals with the decisions read on (#1493)", () => {
     expect(screen.getByTestId("fleet-pending-open-source").getAttribute("href")).toBe("/tasks/work-items/work_item:3");
   });
 
+  it("says on the card that the end date has passed, never to try again (#7270, UX r1 B1)", async () => {
+    decisions.data = { enabled: true, reason: null, items: [decision("work_item:3", {})] };
+    renderWithProviders(<MemoryRouter><FleetPendingApprovals fleetId="f1" /></MemoryRouter>);
+    fireEvent.click(screen.getByTestId("fleet-pending-toggle"));
+    decisions.answer.mockRejectedValueOnce(new Error("the end date on this decision, 2026-12-20, has passed: nothing was accepted"));
+    fireEvent.click(screen.getByText("Go"));
+    expect(await screen.findByTestId("fleet-pending-card-refusal")).toHaveTextContent(
+      "The end date on this decision has passed, so nothing was accepted. Open the source and pick a new end date.",
+    );
+    expect(screen.queryByText("Failed to send the answer")).toBeNull();
+    decisions.answer.mockRejectedValueOnce(new Error("Internal Server Error"));
+    fireEvent.click(screen.getByText("Stop"));
+    expect(await screen.findByText("Failed to send the answer")).toBeInTheDocument();
+    expect(screen.queryByTestId("fleet-pending-card-refusal")).toBeNull();
+  });
+
   it("marks a decision addressed to someone else read only, never hidden", () => {
     decisions.data = { enabled: true, reason: null, items: [decision("work_item:9", { can_answer: false })] };
     renderWithProviders(<MemoryRouter><FleetPendingApprovals fleetId="f1" /></MemoryRouter>);

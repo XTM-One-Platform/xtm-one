@@ -138,6 +138,25 @@ describe("WaitingForYou", () => {
     );
   });
 
+  it("says on the card that the end date has passed, never to try again (#7270, UX r1 B1)", async () => {
+    get.mockResolvedValue({ enabled: true, reason: null, items: [row("work_item", "item1")] });
+    renderWithProviders(<WaitingForYou />);
+    fireEvent.click(await screen.findByTestId("waiting-for-you-row"));
+    const panel = await screen.findByTestId("waiting-for-you-panel");
+    post.mockRejectedValueOnce(new Error("the end date on this decision, 2026-12-20, has passed: nothing was accepted"));
+    fireEvent.click(within(panel).getByText("Go item1"));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(
+      "The end date on this decision has passed, so nothing was accepted. Open the source and pick a new end date.",
+    );
+    expect(within(panel).getByText("Open the source")).toBeInTheDocument();
+    expect(screen.queryByText("Failed to send the answer")).toBeNull();
+    // The next answer clears it; any other failure keeps the toast.
+    post.mockRejectedValueOnce(new Error("Internal Server Error"));
+    fireEvent.click(within(panel).getByText("Stop item1"));
+    expect(await screen.findByText("Failed to send the answer")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("waiting-decision-refusal")).toBeNull();
+  });
+
   it("keeps the next row's dialog open when the previous answer settles late", async () => {
     // The answer settles once every invalidated list is read again: the inbox first (the row
     // leaves, the reader opens the next one), then a slower work-items list. Its late close

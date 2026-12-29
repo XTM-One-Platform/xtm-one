@@ -37,7 +37,7 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { changedDecisionToast, heldAnswerToast, heldAnswered } from "@/components/decisions/held-answer";
+import { changedDecisionToast, endDatePassedRefusal, heldAnswerToast, heldAnswered } from "@/components/decisions/held-answer";
 import { useAnswerDecision, useWaitingDecisions, type WaitingDecision } from "@/hooks/api/useDecisionApi";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
@@ -112,9 +112,12 @@ function DecisionDialog({ row, onClose }: { row: WaitingDecision; onClose: () =>
   // The answer resumes an agent: with AI off the card is read-only and says why (FR-018).
   const aiOff = useAiActionDisabled();
   const aiReason = useAiDisabledReason();
+  // Why the server refused the last answer, when sending it again can never work (#7270, UX r1 B1).
+  const [answerError, setAnswerError] = useState<string | null>(null);
 
   const send = async ({ option, text }: DecisionAnswer) => {
     if (aiOff || (!option && !text)) return;
+    setAnswerError(null);
     try {
       const outcome = await answer.mutateAsync({ id: row.id, option, text, ask_revision: row.ask.revision });
       toast(
@@ -128,6 +131,11 @@ function DecisionDialog({ row, onClose }: { row: WaitingDecision; onClose: () =>
     } catch (e) {
       // The backend detail is untranslated: log it, show a translated hint.
       console.error("decision answer failed", e);
+      const refusal = endDatePassedRefusal(t_i18n, e);
+      if (refusal) {
+        setAnswerError(refusal);
+        return;
+      }
       toast(
         changedDecisionToast(t_i18n, e) ?? {
           title: t_i18n("Failed to send the answer"),
@@ -152,6 +160,8 @@ function DecisionDialog({ row, onClose }: { row: WaitingDecision; onClose: () =>
             readOnlyNote={aiReason ?? undefined}
             pending={answer.isPending}
             onAnswer={(a) => void send(a)}
+            answerError={answerError}
+            onAnswerErrorSeen={() => setAnswerError(null)}
             testId="waiting-decision"
           />
           {/* The run, flow or item stays a link under the card. */}

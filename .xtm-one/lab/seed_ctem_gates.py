@@ -78,10 +78,29 @@ REMEDIATION_OPTIONS = [
     },
     {
         "key": "C",
-        "label": "Accept the risk for 30 days",
+        "label": "Accept the risk until the next maintenance window",
         "effect": "residual risk: high; time to apply immediate; not undone by reopening the case",
     },
+    {
+        "key": "D",
+        "label": "Accept the risk: the firewall is retired",
+        "effect": "accepted with no end date; residual risk: high",
+        "accepted_until": "none",
+    },
 ]
+#: How far ahead the option C of the remediation decision ends (#7270): past the 90 days of the default.
+ACCEPT_DAYS = 120
+
+
+def remediation_options(now: datetime) -> list[dict]:
+    """The remediation options, option C with its end date as data and in its effect, as the platform files it."""
+    until = (now + timedelta(days=ACCEPT_DAYS)).date().isoformat()
+    return [
+        {**o, "effect": f"accepted until {until}; {o['effect']}", "accepted_until": until} if o["key"] == "C" else o
+        for o in REMEDIATION_OPTIONS
+    ]
+
+
 #: (gate key, correlation key prefix, record status) of the second case (#4133).
 SECOND_GATES: tuple[tuple[str, str, str], ...] = (
     ("ctem.remediation.decision", "ctem:remediation:", "waiting"),
@@ -97,7 +116,7 @@ def ask(gate: str, deadline: datetime | None) -> dict:
     body = {
         "question": f"Lab sample: decide gate {gate} for this case?",
         "context": "Seeded by the lab so the case page renders every gate record state.",
-        "options": REMEDIATION_OPTIONS if remediation else OPTIONS,
+        "options": remediation_options(datetime.now(UTC)) if remediation else OPTIONS,
         "recommendation": "A",
     }
     if deadline is not None:
