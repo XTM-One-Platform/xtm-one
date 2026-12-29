@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.failures import failure
-from app.integrations.providers.openaev import _common
+from app.integrations.providers.openaev import _common, paths
 from app.integrations.providers.openaev._common import _search_body
 from app.services.inventory.connectors.microsoft import os_family
 from app.services.inventory.connectors.reading import (
@@ -323,7 +323,7 @@ async def _openaev_inventory(
     those assets never reached the XTM One inventory, so no other product could find them there.
     A platform filter names endpoints alone: the second read is skipped.
     """
-    read = await _openaev_search(base_url, headers, "/api/endpoints/search", filter_group)
+    read = await _openaev_search(base_url, headers, paths.ENDPOINTS_SEARCH, filter_group)
     if read.error or endpoints_only:
         return read
     rest = await _openaev_search(base_url, headers, "/api/assets/search", filter_group)
@@ -382,7 +382,7 @@ async def _openaev_group_memberships(base_url: str, headers: dict[str, Any], rea
     syncs. Only the groups already in the inventory are touched (:func:`sync_group_members` keys on
     them). A failed member read keeps the stored memberships and never fails the assets sync.
     """
-    groups = await _openaev_search(base_url, headers, "/api/asset_groups/search", None)
+    groups = await _openaev_search(base_url, headers, paths.ASSET_GROUPS_SEARCH, None)
     ids = [str(g.get("asset_group_id") or "") for g in groups.rows if isinstance(g, dict)]
     ids = [i for i in ids if i]
     if groups.error or groups.truncated or not ids:

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.integrations.providers.openaev import _common
+from app.integrations.providers.openaev import _common, paths
 from app.integrations.providers.openaev._common import _search_body, parse_finding
 
 _AEV_CVE_FINDINGS_FILTER = {
@@ -32,7 +32,7 @@ _AEV_OPEN_CVE_FILTER = {
     ],
 }
 
-SEARCH_PATH = "/api/findings/search"
+SEARCH_PATH = paths.FINDINGS_SEARCH
 
 
 async def search(
