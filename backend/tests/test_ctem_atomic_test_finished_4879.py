@@ -24,8 +24,9 @@ import pytest
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_atomic_test_watch as watch
 from app.services import ctem_gate_answer as answer
-from app.services import ctem_gate_order
 from app.services import ctem_openaev_events as aev
+from app.services.ctem.cases import gate_answers, open_gates, openaev_deliveries
+from app.services.ctem.scoping import openaev_injects
 
 NOW = datetime(2026, 12, 11, 7, 0, tzinfo=UTC)
 END = "2026-12-11T06:56:02Z"
@@ -97,14 +98,14 @@ def test_pending_refs_keeps_the_openaev_atomic_refs_still_waiting() -> None:
 
 @pytest.mark.parametrize("status", ["EXECUTED", "PARTIAL", "ERROR", "SUCCESS"])
 def test_a_closed_inject_status_reads_as_finished(status: str) -> None:
-    got, end = aev.atomic_test_end(_body(status))
-    assert got in aev.CLOSED_INJECT_STATUSES and end == END
+    got, end = openaev_injects.atomic_test_end(_body(status))
+    assert got in openaev_injects.CLOSED_INJECT_STATUSES and end == END
 
 
 @pytest.mark.parametrize("status", ["PENDING", "EXECUTING", "QUEUING", "DRAFT"])
 def test_a_run_in_progress_is_not_finished(status: str) -> None:
-    got, _end = aev.atomic_test_end(_body(status))
-    assert got not in aev.CLOSED_INJECT_STATUSES
+    got, _end = openaev_injects.atomic_test_end(_body(status))
+    assert got not in openaev_injects.CLOSED_INJECT_STATUSES
 
 
 async def _route(monkeypatch: pytest.MonkeyPatch, cases: list[Any], payload: dict[str, Any], **kw: Any) -> Any:
@@ -189,7 +190,7 @@ async def test_the_pass_reads_the_ref_and_hands_a_finished_run_to_note_event(
     monkeypatch.setattr(watch, "_listener_integrations", _integrations)
     monkeypatch.setattr(watch, "_waiting_cases", _cases)
     monkeypatch.setattr(aev, "read_atomic_test", _read)
-    monkeypatch.setattr(aev, "note_event", _note)
+    monkeypatch.setattr(openaev_deliveries, "note_event", _note)
     counts = await watch.check(time.monotonic() + 30)
     assert counts == {"refs": 2, "read": 2, "finished": 1, "events": 1}
     [(event, payload, integration_id)] = calls
@@ -248,7 +249,7 @@ def no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
         return False
 
     monkeypatch.setattr(answer, "_pair_with_answer", _none)
-    monkeypatch.setattr(ctem_gate_order, "waited_item_keys", lambda _g, cid: [f"ctem:remediation:{cid}"])
+    monkeypatch.setattr(open_gates, "waited_item_keys", lambda _g, cid: [f"ctem:remediation:{cid}"])
 
 
 def _open_case_waiting() -> tuple[CtemCase, list[CtemCaseEvent]]:
@@ -268,11 +269,11 @@ async def test_the_repair_ends_the_wait_of_a_decision_cancelled_before_4777(no_a
     [written] = db.added
     assert (written.from_value, written.to_value, written.evidence) == (
         GATE,
-        answer.WITHDRAWN,
+        gate_answers.WITHDRAWN,
         answer.DECISION_WITHDRAWN,
     )
     assert written.at == cancelled_at
-    assert answer.unpaired_gates([*events, written]) == []
+    assert gate_answers.unpaired_gates([*events, written]) == []
 
 
 @pytest.mark.parametrize(

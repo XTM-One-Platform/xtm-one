@@ -40,7 +40,6 @@ ctem_case_header_rewrite.py
 ctem_case_header_text.py
 ctem_case_history.py
 ctem_case_issue_fold.py
-ctem_case_loop.py
 ctem_case_opening.py
 ctem_case_owner.py
 ctem_case_plan_reads.py
@@ -85,7 +84,6 @@ ctem_decision_devices.py
 ctem_decision_executor.py
 ctem_decision_groups.py
 ctem_decision_retarget.py
-ctem_decision_retitle.py
 ctem_decision_routing.py
 ctem_dependency_matches.py
 ctem_detection_gap_merge.py

@@ -27,11 +27,12 @@ from app.models.decision import Decision
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_gate_answer, decision_answer_links, decision_router, work_item_chat_answer
 from app.services.builtin_tools import build_ctem_case_tools
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import relevance_record
+from app.services.ctem.scoping import case_relevance
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_waiting_for_person_postgres import _row
@@ -112,7 +113,7 @@ async def _seed(sessions: Any, world: Any, close: dict[str, Any], accept: dict[s
         await session.flush()
         for kind, values in (
             ("note", {"reason": "Verdict scoping: proven affected."}),
-            (loop.RELEVANCE_KIND, {"evidence": json.dumps(loop.relevance_record(AFFECTED))}),
+            (case_relevance.RELEVANCE_KIND, {"evidence": json.dumps(relevance_record.relevance_record(AFFECTED))}),
             ("gate", {"from_value": GATE, "to_value": "waited", "work_item_id": str(item.id)}),
         ):
             session.add(CtemCaseEvent(case_id=case.id, actor="agent", kind=kind, at=now - timedelta(hours=2), **values))

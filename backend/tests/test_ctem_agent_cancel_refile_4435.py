@@ -19,8 +19,9 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
 from app.services import ctem_decision_executor as executor
+from app.services.ctem.cases import agent_decisions, risk_facts
+from app.services.ctem.scoping import pending_events
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -62,11 +63,11 @@ async def test_the_held_read_leaves_out_a_cancel_of_a_flagged_decision() -> None
     case = _case()
     session = _HeldSession(None)
     key = f"ctem:remediation:{case.id}"
-    assert await loop.held_decision(cast("AsyncSession", session), case, key, []) is None
+    assert await risk_facts.held_decision(cast("AsyncSession", session), case, key, []) is None
     where = _sql(session.statements[0]).partition(" ORDER BY ")[0]
     # A cancel the platform wrote (#4388) and a cancel of a flagged decision (#4391) never hold...
     assert "_platform_cancel" in where
-    assert executor.FLAG_KEY in where
+    assert agent_decisions.FLAG_KEY in where
     # ...but an answered decision holds whatever its flag: only the cancel is the platform's ask.
     assert "work_items.status = 'done'" in where
 
@@ -78,7 +79,7 @@ async def test_a_persons_cancel_still_holds() -> None:
     cancelled_at = NOW - timedelta(minutes=5)
     session = _HeldSession(("cancelled", cancelled_at))
     key = f"ctem:remediation:{case.id}"
-    assert await loop.held_decision(cast("AsyncSession", session), case, key, []) == ("cancelled", cancelled_at)
+    assert await risk_facts.held_decision(cast("AsyncSession", session), case, key, []) == ("cancelled", cancelled_at)
 
 
 def test_the_stall_clause_leaves_out_a_cancel_of_a_flagged_decision() -> None:
@@ -87,7 +88,7 @@ def test_the_stall_clause_leaves_out_a_cancel_of_a_flagged_decision() -> None:
     from app.services import ctem_case_stall as stall
 
     clause = stall._cancel_holds(CtemCase.id.cast(String))
-    assert executor.FLAG_KEY in _sql(select(CtemCase.id).where(clause))
+    assert agent_decisions.FLAG_KEY in _sql(select(CtemCase.id).where(clause))
 
 
 # --- the refile through decide_ctem_case_remediation -------------------------
@@ -98,7 +99,7 @@ async def test_the_agent_cancel_then_refile_is_no_longer_refused() -> None:
     """The flagged decision cancelled by the loop is filtered out of the read: nothing is held."""
     case = _case()
     session = _HeldSession(None)  # the database applies the filter: no row comes back for the flagged cancel
-    held = await loop.held_decision(cast("AsyncSession", session), case, f"ctem:remediation:{case.id}", [])
+    held = await risk_facts.held_decision(cast("AsyncSession", session), case, f"ctem:remediation:{case.id}", [])
     assert held is None
 
 
@@ -113,9 +114,9 @@ def test_a_key_refiled_after_the_cancel_is_not_stranded() -> None:
 
 
 def test_the_stranded_reason_carries_the_refile_marker() -> None:
-    assert executor.STRANDED_REASON.endswith(executor.REFILE_MARKER)
+    assert executor.STRANDED_REASON.endswith(agent_decisions.REFILE_MARKER)
     assert (
-        executor.newest_refile_request(
+        agent_decisions.newest_refile_request(
             [SimpleNamespace(kind="loop_requested", at=NOW, reason=executor.STRANDED_REASON)]
         )
         == NOW
@@ -147,7 +148,7 @@ class _RepairSession:
 
 @pytest.mark.asyncio
 async def test_the_repair_asks_one_loop_run_per_stranded_open_case(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_cases_store
+    from app.services.ctem.scoping import case_history
 
     stranded_case = SimpleNamespace(id=uuid.uuid4(), state="waiting_decision")
     refiled_case = SimpleNamespace(id=uuid.uuid4(), state="waiting_decision")
@@ -157,7 +158,7 @@ async def test_the_repair_asks_one_loop_run_per_stranded_open_case(monkeypatch: 
     def _item(case: Any, **payload: Any) -> SimpleNamespace:
         return SimpleNamespace(
             correlation_key=f"ctem:remediation:{case.id}",
-            payload={executor.FLAG_KEY: True, **payload},
+            payload={agent_decisions.FLAG_KEY: True, **payload},
             created_at=created,
         )
 
@@ -175,8 +176,8 @@ async def test_the_repair_asks_one_loop_run_per_stranded_open_case(monkeypatch: 
     async def _events(_db: Any, ids: list[Any]) -> dict[Any, list[Any]]:
         return {ids[0]: []}
 
-    monkeypatch.setattr(ctem_cases_store, "events_of", _events)
-    monkeypatch.setattr(loop, "case_data", lambda case: {"case_id": str(case.id)})
+    monkeypatch.setattr(case_history, "events_of", _events)
+    monkeypatch.setattr(pending_events, "case_data", lambda case: {"case_id": str(case.id)})
     db = _RepairSession(items, {c.id: c for c in (stranded_case, refiled_case, closed_case)}, newest)
     out = await executor.repair_stranded_refiles(db, now=NOW)
     assert out["cancelled"] == 3

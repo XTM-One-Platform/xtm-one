@@ -12,17 +12,18 @@ import pytest
 from sqlalchemy import select
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
-from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
 from app.models.user import User
 from app.services import ctem_accepted_risk_fixed as fixed
 from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_unaffected_close as unaffected
 from app.services import ctem_case_versions as versions
 from app.services import ctem_cases_store as store
-from app.services.ctem_accepted_risk_fill import fill_cases
+from app.services.ctem.cases import acceptance_close, case_open, member_close, member_reopen, validation_record
+from app.services.ctem.scoping import acceptance_restore, open_cases
+from app.services.ctem.scoping.acceptance_fill import fill_cases
 from app.services.ctem_scoped_join import JOINED_SCOPED_CASE_CODE
 from app.services.exposure_findings import mark_fixed_at_source
 from tests import test_ctem_accepted_flaws_6726_postgres as issues
@@ -92,7 +93,7 @@ class _Risk:
         """The source closed its object, as its listener writes it: the members, then the finding."""
         async with self.world.sessions() as session:
             args = {"organization_id": self.world.org, "provider": SOURCE}
-            await loop.close_signal_members(session, external_id=ext, now=_at(days), note=note, **args)
+            await member_close.close_signal_members(session, external_id=ext, now=_at(days), note=note, **args)
             await mark_fixed_at_source(session, external_ids=[ext], now=_at(days), **args)
             await session.commit()
 
@@ -105,7 +106,7 @@ class _Risk:
             signals = await session.execute(select(CtemSignal).where(CtemSignal.source_external_id == ext))
             for signal in signals.scalars():
                 signal.evidence = {**signal.evidence, **evidence}
-            await loop.reopen_signal_members(
+            await member_reopen.reopen_signal_members(
                 session, organization_id=self.world.org, provider=SOURCE, external_id=ext, now=_at(days),
                 source_closed_only=True,
             )  # fmt: skip
@@ -113,7 +114,7 @@ class _Risk:
 
     async def sweep(self, days: float) -> int:
         async with self.world.sessions() as session:
-            done = await fixed.close_fixed_acceptances(session, now=_at(days))
+            done = await acceptance_close.close_fixed_acceptances(session, now=_at(days))
             await session.commit()
             return done
 
@@ -267,7 +268,7 @@ async def test_a_held_signal_of_a_fixed_flaw_opens_nothing_until_it_returns(risk
     async with risk.world.sessions() as session:
         again = await session.get(CtemSignal, signal)
         if again.state == "confirmed":
-            await loop.open_from_signal(session, again, now=_at(7))
+            await case_open.open_from_signal(session, again, now=_at(7))
             await session.commit()
     assert await risk.state() == OPEN and await risk.world.count(CtemCase) == 1
 
@@ -348,7 +349,7 @@ async def test_a_flaw_that_comes_back_worse_or_late_reopens(risk: _Risk, days: f
     await risk.close("f1")
     await risk.back("f1", days, **evidence)
     state, _, in_force = await risk.state()
-    assert state in loop.OPEN_STATES and not in_force
+    assert state in OPEN_STATES and not in_force
 
 
 async def test_an_entry_a_person_ended_is_not_restored(risk: _Risk) -> None:
@@ -360,13 +361,13 @@ async def test_an_entry_a_person_ended_is_not_restored(risk: _Risk) -> None:
         await session.commit()
     await risk.back("f1", 3)
     state, _, in_force = await risk.state()
-    assert state in loop.OPEN_STATES and not in_force
+    assert state in OPEN_STATES and not in_force
 
 
 async def test_a_new_sighting_of_the_fixed_flaw_is_held_again(risk: _Risk) -> None:
     await risk.accept(("f1", "srv-a"))
     async with risk.world.sessions() as session:
-        await loop.close_signal_members(
+        await member_close.close_signal_members(
             session, organization_id=risk.world.org, provider=SOURCE, external_id="f1", now=NOW - timedelta(hours=1)
         )
         await session.commit()
@@ -460,8 +461,8 @@ async def test_a_case_a_person_moved_to_new_is_left_alone(risk: _Risk) -> None:
 async def test_a_check_resolves_only_when_conclusive(risk: _Risk, conclusive: bool, expected: str) -> None:
     await risk.accept(("f1", "srv-a"), stored=False, validation_plan=True, remediation_kind="restore_control")
     async with risk.world.sessions() as session:
-        case = await loop.locked_case(session, risk.case_id)
-        await loop.record_validation(
+        case = await open_cases.locked_case(session, risk.case_id)
+        await validation_record.record_validation(
             session, case, provider="openaev", kind="simulation", ref="run-1", result="passed",
             conclusive=conclusive, now=_at(1),
         )  # fmt: skip
@@ -473,8 +474,8 @@ async def test_a_check_resolves_only_when_conclusive(risk: _Risk, conclusive: bo
 async def test_a_check_proves_nothing_over_a_finding_its_source_still_lists(risk: _Risk) -> None:
     await risk.accept(("f1", "srv-a"), validation_plan=True, remediation_kind="restore_control")
     async with risk.world.sessions() as session:
-        case = await loop.locked_case(session, risk.case_id)
-        await loop.record_validation(
+        case = await open_cases.locked_case(session, risk.case_id)
+        await validation_record.record_validation(
             session, case, provider="openaev", kind="simulation", ref="run-1", result="passed", now=_at(1)
         )
         await session.commit()
@@ -494,10 +495,10 @@ async def test_a_misplaced_finding_keeps_the_case(risk: _Risk) -> None:
         joined = {"reason_code": JOINED_SCOPED_CASE_CODE, "reason_params": params}
         signal.decision = {**(signal.decision or {}), "joined_case": joined}
         await session.flush()
-        case = await loop.locked_case(session, risk.case_id)
-        why = await fixed.left_open(session, case, now=_at(1), checked=True)
+        case = await open_cases.locked_case(session, risk.case_id)
+        why = await acceptance_restore.left_open(session, case, now=_at(1), checked=True)
         assert why == "a finding of another fix is open on the case"
-        await loop.record_validation(
+        await validation_record.record_validation(
             session, case, provider="openaev", kind="simulation", ref="run-1", result="passed", now=_at(1)
         )
         await session.commit()

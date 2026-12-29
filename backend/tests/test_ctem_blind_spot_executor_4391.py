@@ -130,10 +130,10 @@ def executor_world(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> S
         world.flagged.append((case.id, executors))
         return [SimpleNamespace(id=case.id)]
 
-    from app.services import ctem_decision_executor
+    from app.services.ctem.cases import agent_decisions
 
     monkeypatch.setattr(rescope, "_coverage_context", _coverage)
-    monkeypatch.setattr(ctem_decision_executor, "flag_agent_decisions", _flag)
+    monkeypatch.setattr(agent_decisions, "flag_agent_decisions", _flag)
     return world
 
 
@@ -168,8 +168,8 @@ async def test_a_dry_run_flags_nothing(executor_world: SimpleNamespace) -> None:
 async def test_flag_agent_decisions_notes_once(monkeypatch: pytest.MonkeyPatch) -> None:
     import uuid
 
-    from app.services import ctem_decision_executor as flagger
-    from app.services import ctem_decision_retarget
+    from app.services.ctem.cases import agent_decisions
+    from app.services.ctem.scoping import stale_decisions
 
     case = SimpleNamespace(id=uuid.uuid4())
     item = SimpleNamespace(correlation_key=f"ctem:coverage:{case.id}", payload={}, description="Reinstall?")
@@ -177,25 +177,25 @@ async def test_flag_agent_decisions_notes_once(monkeypatch: pytest.MonkeyPatch) 
     async def _open(_db: Any, _case_id: str) -> list[Any]:
         return [item]
 
-    monkeypatch.setattr(ctem_decision_retarget, "open_decisions", _open)
-    monkeypatch.setattr(ctem_decision_retarget, "_case_id", lambda key: str(key).rsplit(":", 1)[-1])
+    monkeypatch.setattr(stale_decisions, "open_decisions", _open)
+    monkeypatch.setattr(stale_decisions, "case_id_of_key", lambda key: str(key).rsplit(":", 1)[-1])
 
     async def _never_refiled(_db: Any, _case: Any) -> Any:
         return None
 
-    monkeypatch.setattr(flagger, "_refiled_at", _never_refiled)
-    first = await flagger.flag_agent_decisions(None, case, executors=("Microsoft Defender",), now=NOW)
-    assert first == [item] and item.payload[flagger.FLAG_KEY] is True
+    monkeypatch.setattr(agent_decisions, "_refiled_at", _never_refiled)
+    first = await agent_decisions.flag_agent_decisions(None, case, executors=("Microsoft Defender",), now=NOW)
+    assert first == [item] and item.payload[agent_decisions.FLAG_KEY] is True
     assert "Microsoft Defender" in item.description and "accept the gap" in item.description
-    assert await flagger.flag_agent_decisions(None, case, executors=("Microsoft Defender",), now=NOW) == []
+    assert await agent_decisions.flag_agent_decisions(None, case, executors=("Microsoft Defender",), now=NOW) == []
 
 
 async def test_a_card_refiled_after_the_refile_request_is_never_flagged_again(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review of #4403: the loop's refiled card carries no flag; the next daily pass must not flag it."""
     import uuid
 
-    from app.services import ctem_cases_store, ctem_decision_retarget
-    from app.services import ctem_decision_executor as flagger
+    from app.services.ctem.cases import agent_decisions
+    from app.services.ctem.scoping import case_history, stale_decisions
 
     case = SimpleNamespace(id=uuid.uuid4())
     asked = NOW - timedelta(days=1)
@@ -212,7 +212,7 @@ async def test_a_card_refiled_after_the_refile_request_is_never_flagged_again(mo
         created_at=asked + timedelta(minutes=2),
     )
     history = [
-        SimpleNamespace(kind="loop_requested", at=asked, reason=flagger.refile_reason("Microsoft Defender", 1)),
+        SimpleNamespace(kind="loop_requested", at=asked, reason=agent_decisions.refile_reason("Microsoft Defender", 1)),
         SimpleNamespace(kind="loop_requested", at=asked + timedelta(hours=1), reason="approved re-scope"),
     ]
 
@@ -222,20 +222,20 @@ async def test_a_card_refiled_after_the_refile_request_is_never_flagged_again(mo
     async def _events(_db: Any, ids: list[Any]) -> dict[Any, list[Any]]:
         return {ids[0]: history}
 
-    monkeypatch.setattr(ctem_decision_retarget, "open_decisions", _open)
-    monkeypatch.setattr(ctem_decision_retarget, "_case_id", lambda key: str(key).rsplit(":", 1)[-1])
-    monkeypatch.setattr(ctem_cases_store, "events_of", _events)
-    assert flagger.newest_refile_request(history) == asked
-    flagged = await flagger.flag_agent_decisions(None, case, executors=("Microsoft Defender",), now=NOW)
-    assert flagged == [old] and flagger.FLAG_KEY not in refiled.payload
+    monkeypatch.setattr(stale_decisions, "open_decisions", _open)
+    monkeypatch.setattr(stale_decisions, "case_id_of_key", lambda key: str(key).rsplit(":", 1)[-1])
+    monkeypatch.setattr(case_history, "events_of", _events)
+    assert agent_decisions.newest_refile_request(history) == asked
+    flagged = await agent_decisions.flag_agent_decisions(None, case, executors=("Microsoft Defender",), now=NOW)
+    assert flagged == [old] and agent_decisions.FLAG_KEY not in refiled.payload
     assert refiled.description == "Restore the sensor?"
 
 
 def test_newest_refile_request_ignores_other_loop_requests() -> None:
-    from app.services import ctem_decision_executor as flagger
+    from app.services.ctem.cases import agent_decisions
 
-    assert flagger.newest_refile_request([SimpleNamespace(kind="loop_requested", at=NOW, reason="retry")]) is None
-    assert flagger.newest_refile_request([]) is None
+    assert agent_decisions.newest_refile_request([SimpleNamespace(kind="loop_requested", at=NOW, reason="retry")]) is None
+    assert agent_decisions.newest_refile_request([]) is None
 
 
 # ── the asset read prints which executor reaches the asset (criterion 7) ─

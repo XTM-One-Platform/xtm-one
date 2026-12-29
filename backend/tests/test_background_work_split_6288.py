@@ -126,6 +126,7 @@ async def test_a_side_inbox_child_drains_untracked_and_never_touches_the_heartbe
 @pytest.mark.asyncio
 async def test_an_untracked_drain_writes_no_pass_run_record(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_pass_runs, ctem_signal_inbox, ctem_signal_inbox_metrics
+    from app.services.ctem.cases import inbox_drain
 
     tracked: list[str] = []
 
@@ -140,7 +141,7 @@ async def test_an_untracked_drain_writes_no_pass_run_record(monkeypatch: pytest.
         return None
 
     monkeypatch.setattr(ctem_pass_runs, "track", track)
-    monkeypatch.setattr(ctem_signal_inbox, "drain_within", drain_within)
+    monkeypatch.setattr(inbox_drain, "drain_within", drain_within)
     monkeypatch.setattr(ctem_signal_inbox, "refresh_dead_letter_gauge", nothing)
     monkeypatch.setattr(ctem_signal_inbox_metrics, "note_settled", lambda drained: None)
     monkeypatch.setattr(ctem_signal_inbox_metrics, "refresh_oldest_age", nothing)

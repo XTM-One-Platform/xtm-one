@@ -22,6 +22,9 @@ from app.services import ctem_accepted_risk_view as views
 from app.services import ctem_accepted_risks as ledger
 from app.services import ctem_gate_answer as answers
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import acceptance_edit
+from app.services.ctem.risks import corrected_reason
+from app.services.ctem.scoping import acceptance_cover, acceptance_fill
 from tests import test_ctem_accepted_risk_page_6744_postgres as pages
 from tests import test_ctem_accepted_risk_tools_6744_postgres as agents
 from tests import test_ctem_decision_devices_6703_postgres as devices
@@ -67,7 +70,7 @@ async def _passes(world: Any) -> None:
     async with world.sessions() as session:
         await ledger.settle(session, now=NOW)
         await fill.fill_policy(session, now=NOW)
-        await fill.fill_cases(session, now=NOW)
+        await acceptance_fill.fill_cases(session, now=NOW)
         await fill.correct_reason_sources(session, now=NOW)
         await ledger.complete_facts(session)
         await session.commit()
@@ -207,7 +210,7 @@ async def _moved(world: Any, case_id: uuid.UUID, *later: tuple[str, str], reason
         await session.commit()
 
 
-NOTE = ("note", answers.REASON_CORRECTED_NOTE.format(reason=CARD))
+NOTE = ("note", corrected_reason.REASON_CORRECTED_NOTE.format(reason=CARD))
 HISTORIES = [
     pytest.param([NOTE], CARD, "card", id="corrected"),
     pytest.param([NOTE, ("accepted_reason", "My own words")], "My own words", "person", id="edited since"),
@@ -222,7 +225,7 @@ async def test_the_reason_the_card_proposed_is_the_card_s(world: Any, later: Any
     await _moved(world, case_id, *later, reason=reason)
     async with world.sessions() as session:
         await session.execute(delete(CtemAcceptedRisk))
-        await fill.fill_cases(session, now=NOW)
+        await acceptance_fill.fill_cases(session, now=NOW)
         await session.commit()
     [entry] = await _entries(world)
     assert (entry.reason, entry.reason_source) == (reason, source)
@@ -241,8 +244,8 @@ async def _answers(world: Any) -> list[Any]:
         for signal in (
             world.signal("srv-a"), world.signal("srv-a", kev=True), world.signal("lap-c"), world.signal("srv-a", cve=B),
         ):  # fmt: skip
-            read = await ledger.covering(session, signal, vertical="cyber", now=NOW)
-            out.append((ledger.weighs(entry, signal), [e.id for e in read.held], await ledger.takes(session, case, signal, now=NOW)))  # fmt: skip
+            read = await acceptance_cover.covering(session, signal, vertical="cyber", now=NOW)
+            out.append((ledger.weighs(entry, signal), [e.id for e in read.held], await acceptance_cover.takes(session, case, signal, now=NOW)))  # fmt: skip
     return out
 
 
@@ -274,7 +277,7 @@ async def test_a_reason_a_person_changed_in_the_ledger_is_kept(world: Any) -> No
         row = await session.get(CtemAcceptedRisk, entry.id)
         for words in ("My own words", CARD):
             accepted = ledger.Acceptance(by=uuid.uuid4(), at=NOW, reason_source="person")
-            await edits.apply(
+            await acceptance_edit.apply(
                 session, row, edits.Change(reason=words), actor=str(accepted.by), actor_kind="user",
                 accepted=accepted, why="clearer", now=NOW,
             )  # fmt: skip

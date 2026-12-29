@@ -354,9 +354,9 @@ def _no_platform_event_dispatch(monkeypatch):
     monkeypatch.setattr(platform_events, "_registered", True)
     # A launch's window declaration (#3620) reads OpenAEV and the database: the OpenAEV fakes of the
     # unit suite record every request, so it stays off unless the test of the window turns it on.
-    from app.services import ctem_validation_window
+    from app.services.ctem.cases import validation_state
 
-    monkeypatch.setattr(ctem_validation_window, "ACTIVE", False)
+    monkeypatch.setattr(validation_state, "ACTIVE", False)
     # A sample launch's case guard (#4934) reads the database: off unless the test of the guard turns it on.
     from app.services import ctem_copy_simulation
 
@@ -378,12 +378,12 @@ def _ctem_case_opening_on(request, monkeypatch):
     switch itself sets ``READS_CASE_OPENING_SETTING = True`` and reads the real row.
     """
     if not getattr(request.module, "READS_CASE_OPENING_SETTING", False):
-        from app.services import ctem_case_opening
+        from app.services.ctem.scoping import opening_pause
 
         async def on_everywhere(_db):
             return set()
 
-        monkeypatch.setattr(ctem_case_opening, "read_paused_verticals", on_everywhere)
+        monkeypatch.setattr(opening_pause, "read_paused_verticals", on_everywhere)
     # #2570: the per-minute opening budget is off in the suite (a test opens as many cases as it
     # seeds); a module that tests the budget sets ``TESTS_CASE_OPENING_BUDGET = True``.
     if not getattr(request.module, "TESTS_CASE_OPENING_BUDGET", False):
@@ -503,6 +503,7 @@ def _no_accepted_risk_in_the_ledger(request: pytest.FixtureRequest, monkeypatch:
         return
     from app.services import ctem_accepted_risk_fixed
     from app.services import ctem_accepted_risks as ledger
+    from app.services.ctem.scoping import acceptance_cover, acceptance_restore
 
     async def nothing(*_args: object, **_kwargs: object) -> tuple[()]:
         return ()
@@ -513,10 +514,10 @@ def _no_accepted_risk_in_the_ledger(request: pytest.FixtureRequest, monkeypatch:
     monkeypatch.setattr(ledger, "entries_in_force", nothing)
     monkeypatch.setattr(ledger, "fill_owed", none)
     monkeypatch.setattr(ledger, "entry_of_case", none)
-    monkeypatch.setattr(ledger, "accept_case", none)
+    monkeypatch.setattr(acceptance_cover, "accept_case", none)
     # #6841: nor an entry that ended as fixed.
     monkeypatch.setattr(ctem_accepted_risk_fixed, "newest_entry", none)
-    monkeypatch.setattr(ctem_accepted_risk_fixed, "restore_for", none)
+    monkeypatch.setattr(acceptance_restore, "restore_for", none)
 
 
 @pytest.fixture(autouse=True)

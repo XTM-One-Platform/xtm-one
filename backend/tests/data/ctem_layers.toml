@@ -18,7 +18,7 @@ order = [
 ]
 
 # The most CTEM code, in percent of its lines, that may sit in an import cycle. It only goes down, to 0.
-cycle_share = 84
+cycle_share = 0
 
 # The layers without a cycle: their modules import CTEM code at the top of the file only.
 settled = ["core"]
@@ -72,7 +72,6 @@ signals = [
     "ctem_open_devices",
     "ctem_signal_filter_keys",
     "ctem_signal_inbox",
-    "ctem_signal_inbox_metrics",
     "ctem_signal_listeners",
     "ctem_signal_refused",
     "ctem_signal_sources",
@@ -117,7 +116,6 @@ cases = [
     "ctem_case_due",
     "ctem_case_header_rewrite",
     "ctem_case_issue_fold",
-    "ctem_case_loop",
     "ctem_case_opening",
     "ctem_case_owner",
     "ctem_case_rescope",
@@ -155,7 +153,6 @@ decisions = [
     "ctem_decision_executor",
     "ctem_decision_groups",
     "ctem_decision_retarget",
-    "ctem_decision_retitle",
     "ctem_decision_routing",
     "ctem_gate_answer",
     "ctem_gate_order",
@@ -227,6 +224,7 @@ reporting = [
     "ctem_movers",
     "ctem_object_reference_views",
     "ctem_posture_inputs",
+    "ctem_signal_inbox_metrics",
 ]
 scheduling = [
     "ctem_background_passes",

@@ -692,13 +692,13 @@ async def test_the_due_pass_completes_and_names_the_provider_that_refused(monkey
     async def _nothing(*_a: Any, **_k: Any) -> Any:
         return 0
 
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
 
     monkeypatch.setattr(surface, "reader_for", _reader_for)
     monkeypatch.setattr(surface, "run_pass", _run_pass)
     monkeypatch.setattr(surface, "_clear_failures", _nothing)
     monkeypatch.setattr(surface, "back_off_pass_slot", _nothing)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _nothing)
+    monkeypatch.setattr(case_publish, "publish_pending", _nothing)
     db = _Db()
     counts = await surface.run_due_pass(db, object(), _profile())  # type: ignore[arg-type]
     assert "skipped" not in counts
@@ -856,7 +856,8 @@ def _patch_tick(monkeypatch: pytest.MonkeyPatch, redis: _SlotRedis) -> None:
     from types import SimpleNamespace
 
     from app.core import redis as redis_module
-    from app.services import ctem_case_loop, organizations
+    from app.services import organizations
+    from app.services.ctem.cases import case_publish
 
     profile = _profile(attack_surface={"enabled": True, "integration": str(uuid.uuid4())})
 
@@ -880,7 +881,7 @@ def _patch_tick(monkeypatch: pytest.MonkeyPatch, redis: _SlotRedis) -> None:
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(oc, "current_version", _current)
     monkeypatch.setattr(oc, "hydrated_profile", _hydrated)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
 
 
 SLOT = "ctem:attack-surface:pass"
@@ -957,7 +958,8 @@ async def test_a_committed_pass_keeps_the_cadence_slot(monkeypatch: pytest.Monke
 @pytest.mark.asyncio
 async def test_pass_signals_are_recorded_by_system(monkeypatch: pytest.MonkeyPatch) -> None:
     """A pass signal is recorded by ``system``: only an administrator reads it (ctem_signals visibility)."""
-    from app.services import ctem_scope_gate_store, ctem_signals
+    from app.services import ctem_signals
+    from app.services.ctem.cases import signal_admission, signal_record
 
     recorded: list[dict[str, Any]] = []
 
@@ -984,8 +986,8 @@ async def test_pass_signals_are_recorded_by_system(monkeypatch: pytest.MonkeyPat
         async def flush(self):
             pass
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _evaluate)
 
     async def _previous(db, organization_id):
         return None
@@ -1009,7 +1011,7 @@ async def test_a_pass_with_one_domain_404_commits_and_raises_the_new_hosts_of_th
     import uuid
     from types import SimpleNamespace
 
-    from app.services import ctem_scope_gate_store, ctem_signals
+    from app.services.ctem.cases import signal_admission, signal_record
 
     recorded: list[Any] = []
 
@@ -1052,8 +1054,8 @@ async def test_a_pass_with_one_domain_404_commits_and_raises_the_new_hosts_of_th
             pass
 
     _shodan_http(monkeypatch, _answer)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _evaluate)
     monkeypatch.setattr(surface, "_baseline", _baseline)
     monkeypatch.setattr(observed_hosts, "previous_pass", _previous)
     db = _Db()

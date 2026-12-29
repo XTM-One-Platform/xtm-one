@@ -17,6 +17,7 @@ from app.integrations.providers.aikido import issue_details as details
 from app.integrations.providers.aikido import repo_names as names
 from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_findings
+from app.services.ctem.cases import source_events
 
 
 @pytest.fixture(autouse=True)
@@ -122,5 +123,5 @@ async def test_note_event_completes_an_issue_delivery_before_it_matches(monkeypa
     monkeypatch.setattr(details, "complete", complete)
     monkeypatch.setattr(listeners, "match", match)
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
-    assert await listeners.note_event("aikido", "issue_open_created", _BARE, verified=True) is False
+    assert await source_events.note_event("aikido", "issue_open_created", _BARE, verified=True) is False
     assert seen == [_BARE]

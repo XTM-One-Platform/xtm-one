@@ -14,8 +14,9 @@ from sqlalchemy import select
 
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_accepted_presence as presence
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_unaffected_close as close
+from app.services.ctem.cases import scoping_verdicts, validation_record
+from app.services.ctem.scoping import open_cases
 from tests import test_ctem_accepted_presence_6862_postgres as inventory
 from tests import test_ctem_unaffected_close_hold_6661_postgres as base
 
@@ -141,9 +142,9 @@ async def test_a_conclusive_check_still_ends_a_risk_told_in_text(world: World) -
     """A."""
     evidence = {"software": ["Widget Library"], "note": "version 5.3.13.0"}
     await _listed(world, NEWER, evidence=evidence, validation_plan=True, **NO_FIX)
-    case = await loop.locked_case(world.session, world.case.id)
+    case = await open_cases.locked_case(world.session, world.case.id)
     assert case is not None
-    await loop.record_validation(
+    await validation_record.record_validation(
         world.session, case, provider="openaev", kind="simulation", ref="run-1", result="passed",
         conclusive=True, now=inventory.NOW,
     )  # fmt: skip
@@ -169,7 +170,7 @@ async def test_the_removal_of_one_product_says_nothing_of_another(world: World, 
 
 async def test_a_scoping_that_found_it_affected_is_answered_by_the_removal(world: World) -> None:
     await _listed(world)
-    base._scope(world.session, world.case, loop.SCOPING_AFFECTED)
+    base._scope(world.session, world.case, scoping_verdicts.SCOPING_AFFECTED)
     await world.read(-1, SHELL)
     assert await world.sweep(0)
 

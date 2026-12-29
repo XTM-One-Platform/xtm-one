@@ -168,8 +168,9 @@ async def test_a_failed_certificate_read_is_a_partial_read_not_no_certificates(
 def test_the_cloudflare_read_has_a_switch_in_the_drawer() -> None:
     # Review on #4007 (P2): the pass honours ``cloudflare:sync`` exclusions, so the drawer lists it.
     from app.services import ctem_signal_sources as sources
+    from app.services.ctem.signals import source_paths
 
-    row = sources.PATH_SOURCES[ctem_crypto_sync.TRIGGER_PATH]
+    row = source_paths.PATH_SOURCES[ctem_crypto_sync.TRIGGER_PATH]
     assert ("cloudflare", ctem_crypto_sync.SOURCE_KIND) in {(s.provider, s.kind) for s in row}
     assert ("cloudflare", "sync") in sources.sync_pairs({"cloudflare"})
 

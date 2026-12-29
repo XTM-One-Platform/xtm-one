@@ -25,7 +25,6 @@ import pytest
 from app.core import database
 from app.services import (
     ctem_attack_surface,
-    ctem_case_loop,
     ctem_evidence_health,
     ctem_inventory_staleness,
     ctem_signal_purge,
@@ -45,6 +44,7 @@ from app.services.builtin_tools.ctem_admin import (
     RUN_PASS_TOOL,
     build_ctem_admin_tools,
 )
+from app.services.ctem.cases import case_publish, intake_pause
 from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
 
 ORG = uuid.uuid4()
@@ -88,12 +88,12 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(database, "async_session", lambda: state.db)
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(ctem_signal_purge, "read_status", _read_status)
-    monkeypatch.setattr(ctem_signal_purge, "intake_paused", _paused)
+    monkeypatch.setattr(intake_pause, "intake_paused", _paused)
 
     async def _publish(_pending: Any) -> None:
         state.calls.append(("publish",))
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     return state
 
 

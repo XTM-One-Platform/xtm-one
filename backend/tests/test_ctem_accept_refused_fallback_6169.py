@@ -24,6 +24,7 @@ from app.agents import builtin_agents
 from app.models.ctem_case import CtemCase
 from app.services import ctem_cases as rules
 from app.services import ctem_gate_answer as answer
+from app.services.ctem.scoping import accept_answers
 
 NOW = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
@@ -81,7 +82,7 @@ def _decision(key: str, *, text: str = WORDS, by: str | None = PERSON) -> tuple[
 
 
 def test_the_evidence_answer_is_an_accept_of_the_risk() -> None:
-    assert answer.text_accepts_risk(WORDS)
+    assert accept_answers.text_accepts_risk(WORDS)
     assert answer.answer_accepts("ctem.evidence", None, None, WORDS)
     # A bare "accepted" on an evidence request names no risk: it accepts nothing.
     assert not answer.answer_accepts("ctem.evidence", None, None, "accepted")

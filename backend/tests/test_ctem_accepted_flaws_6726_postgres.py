@@ -16,11 +16,12 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
 from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_store as store
 from app.services import ctem_scope_gate_store as gate_store
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem_accepted_risk_fill import fill_cases
+from app.services.ctem.cases import case_merge, case_open, mapped_cves
+from app.services.ctem.scoping import case_join
+from app.services.ctem.scoping.acceptance_fill import fill_cases
 from tests import test_ctem_decision_devices_6703_postgres as devices
 from tests import test_ctem_settled_devices_6685_postgres as base
 
@@ -175,7 +176,7 @@ async def test_an_open_flaw_that_joined_earlier_leaves_once_and_the_history_says
         members = await _members(world)
         assert members.pop(accepted) == {"opencti:a": True}
         assert list(members.values()) == [{"opencti:b": True}]
-        note = CtemCaseEvent.reason == f"{B}: {store.LEFT_NOTE}"
+        note = CtemCaseEvent.reason == f"{B}: {case_merge.LEFT_NOTE}"
         assert await world.count(CtemCaseEvent, CtemCaseEvent.case_id == accepted, note) == 1
     assert (await _case(world, accepted)).state == "accepted_risk"
 
@@ -228,7 +229,7 @@ async def test_a_cve_recorded_on_an_accepted_case_is_not_accepted(world: Any) ->
     async with world.sessions() as session:
         case = await session.get(CtemCase, accepted)
         at = NOW + timedelta(hours=1)
-        assert loop.record_mapped_cves(session, case, [{"cve": B}], actor="agent", history=[], now=at) == [B]
+        assert mapped_cves.record_mapped_cves(session, case, [{"cve": B}], actor="agent", history=[], now=at) == [B]
         await session.commit()
     assert await _fill(world) == {A}
     await _recompute(world, ONE, TWO)
@@ -242,8 +243,8 @@ async def test_a_signal_joins_an_accepted_case_only_on_a_covered_flaw(world: Any
         same, other = (world.signal(cve=cve, evidence={"cvss": 5.0, "epss": None}) for cve in (A, B))
         session.add_all([same, other])
         await session.flush()
-        assert await loop.join_case(session, same, case, now=NOW) is True
-        assert await loop.join_case(session, other, case, now=NOW) is False and other.case_id is None
+        assert await case_open.join_case(session, same, case, now=NOW) is True
+        assert await case_open.join_case(session, other, case, now=NOW) is False and other.case_id is None
 
 
 async def test_a_held_signal_never_joins_an_accepted_case(world: Any) -> None:
@@ -254,7 +255,7 @@ async def test_a_held_signal_never_joins_an_accepted_case(world: Any) -> None:
         signal = world.signal(cve=B, state="watchlist", decision=held, evidence={"case_fix": fix})
         session.add(signal)
         await session.flush()
-        assert await loop.join_held_signal(session, signal, now=NOW) is None and signal.case_id is None
+        assert await case_join.join_held_signal(session, signal, now=NOW) is None and signal.case_id is None
 
 
 async def test_a_cve_key_taken_by_a_merge_after_the_acceptance_holds_no_signal(world: Any) -> None:
@@ -293,7 +294,7 @@ async def _duplicate(world: Any, cve: str, *hosts: str, is_open: bool = True, **
 async def _merge(world: Any, target: uuid.UUID, *others: uuid.UUID) -> list[dict[str, Any]]:
     not_covered: list[dict[str, Any]] = []
     async with world.sessions() as session:
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session, organization_id=world.org, vertical="cyber", target_id=target, source_ids=others,
             actor="agent", now=NOW, not_covered=not_covered,
         )  # fmt: skip
@@ -310,13 +311,13 @@ async def test_a_merge_sends_back_what_the_acceptance_does_not_cover(world: Any,
     async with world.sessions() as session:
         [signal] = (await session.execute(select(CtemSignal).where(CtemSignal.case_id.is_(None)))).scalars().all()
         assert signal.state == "confirmed" and await session.get(CtemCase, other) is None
-        opened = await loop.open_from_signal(session, signal, now=NOW)
+        opened = await case_open.open_from_signal(session, signal, now=NOW)
         assert opened is not None and opened.state == "new" and opened.id != accepted
     after = await _case(world, accepted)
     assert after.state == "accepted_risk"
     ranked = [(c.severity, c.sla_due_at, c.due_at) for c in (before, after)]
     assert ranked[0] == ranked[1]
-    note = CtemCaseEvent.reason == f"{cve}: {store.LEFT_NOTE}"
+    note = CtemCaseEvent.reason == f"{cve}: {case_merge.LEFT_NOTE}"
     assert await world.count(CtemCaseEvent, CtemCaseEvent.case_id == accepted, note) == 1
 
 

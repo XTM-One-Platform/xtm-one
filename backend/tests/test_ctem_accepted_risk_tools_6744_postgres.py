@@ -25,8 +25,8 @@ from app.models.work_item import WorkItem
 from app.services import capabilities as caps
 from app.services import ctem_accepted_risk_edit as edits
 from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import ctem_accepted_risks as tools
+from app.services.ctem.cases import view_generation
 from tests import test_ctem_accepted_risk_ledger_6744_postgres as entries
 from tests import test_ctem_decision_devices_6703_postgres as devices
 from tests import test_ctem_settled_devices_6685_postgres as base
@@ -123,7 +123,7 @@ async def desk(world: Any, monkeypatch: pytest.MonkeyPatch) -> _Desk:
     monkeypatch.setattr("app.core.database.async_session", world.sessions)
     monkeypatch.setattr(tools, "datetime", _Clock)
     # No cache: each read builds the view of its person, and no right of another test is kept.
-    monkeypatch.setattr(view_of, "_redis", AsyncMock(return_value=None))
+    monkeypatch.setattr(view_generation, "redis", AsyncMock(return_value=None))
     caps.invalidate_cache()
     return _Desk(world, agent_id, people)
 

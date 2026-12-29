@@ -21,6 +21,7 @@ from app.integrations.providers.github.code_host import github_repo_row
 from app.integrations.providers.gitlab.code_host import gitlab_project_row
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_inventory_staleness as staleness
+from app.services.ctem.cases import case_rescope_run, device_lifecycle
 from app.services.inventory import asset_identity as identity
 from app.services.inventory.connectors import code
 from app.services.organization.profile import AssetEntry
@@ -100,7 +101,7 @@ def test_no_longer_reported_for_31_days_raises_stale_asset(source: str) -> None:
 
 
 def test_the_signal_label_carries_no_day_count_or_threshold() -> None:
-    assert staleness._reason("unseen", {"days_unseen": 31}, THRESHOLD) == "not seen by its source"
+    assert device_lifecycle.reason("unseen", {"days_unseen": 31}, THRESHOLD) == "not seen by its source"
 
 
 def _false_signal(record: Any) -> Any:
@@ -184,10 +185,10 @@ def test_the_complete_pass_closes_the_observed_code_repositories(monkeypatch: py
         async def rollback(self) -> None:
             return None
 
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
 
-    monkeypatch.setattr(rescope, "rescope", _rescope)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_rescope_run, "rescope", _rescope)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     db: Any = _Db()
     closed = asyncio.run(staleness.close_observed_code_repositories(db, organization_id=uuid.uuid4()))
     assert closed == 3 and published == ["p1", "p2"]
@@ -206,7 +207,7 @@ def test_a_failed_close_never_breaks_the_pass(monkeypatch: pytest.MonkeyPatch) -
         async def rollback(self) -> None:
             rolled.append(True)
 
-    monkeypatch.setattr(rescope, "rescope", _boom)
+    monkeypatch.setattr(case_rescope_run, "rescope", _boom)
     db: Any = _Db()
     assert asyncio.run(staleness.close_observed_code_repositories(db, organization_id=uuid.uuid4())) == 0
     assert rolled == [True]

@@ -230,7 +230,7 @@ def test_with_no_openaev_record_the_gaps_own_sighting_is_the_sensor_date() -> No
 async def test_the_reopened_shape_closes_the_case_and_answers_its_request(
     silent_world: SimpleNamespace, no_case_data: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_cases_store
+    from app.services.ctem.cases import close_cancel
 
     answered: list[Any] = []
 
@@ -238,7 +238,7 @@ async def test_the_reopened_shape_closes_the_case_and_answers_its_request(
         answered.append(case.id)
         return 1
 
-    monkeypatch.setattr(ctem_cases_store, "answer_open_evidence_requests", _answer)
+    monkeypatch.setattr(close_cancel, "answer_open_evidence_requests", _answer)
     silent_world.coverage = _no_edr_ctx(18)
     case = _gap_case(silent_world, [_host_only_gap(17)])
     dry = await _run(silent_world, _Db(), trigger_paths=["blind_spot"])
@@ -276,7 +276,7 @@ def silent_world(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Sim
 async def test_the_daily_shape_closes_not_relevant_and_answers_the_location_request(
     silent_world: SimpleNamespace, no_case_data: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_cases_store
+    from app.services.ctem.cases import close_cancel
 
     answered: list[Any] = []
 
@@ -284,7 +284,7 @@ async def test_the_daily_shape_closes_not_relevant_and_answers_the_location_requ
         answered.append(case.id)
         return 1
 
-    monkeypatch.setattr(ctem_cases_store, "answer_open_evidence_requests", _answer)
+    monkeypatch.setattr(close_cancel, "answer_open_evidence_requests", _answer)
     case = _gap_case(silent_world, [_agent_gap(17)])
     out = await _run(silent_world, _Db(), trigger_paths=["blind_spot"], dry_run=False)
     assert out["closed"] == 1 and out["by_reason"] == {rescope.SILENT_EVERYWHERE: 1}
@@ -338,13 +338,14 @@ async def test_recording_a_real_gap_or_with_an_unreadable_inventory_refuses_noth
 
 async def test_record_signal_refuses_an_agent_recorded_gap_with_the_reason(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_signals
+    from app.services.ctem.cases import signal_record
 
     async def _refused(*_a: Any, **_k: Any) -> str:
         return "silent_everywhere: asset aev-1: sources intune: ..."
 
     monkeypatch.setattr(rescope, "refused_premise", _refused)
     with pytest.raises(ctem_signals.SignalError, match="silent_everywhere"):
-        await ctem_signals.record_signal(
+        await signal_record.record_signal(
             _Db(),  # type: ignore[arg-type]
             organization_id=ORG,
             signal=ctem_signals.SignalInput(
@@ -363,8 +364,8 @@ async def test_record_signal_refuses_an_agent_recorded_gap_with_the_reason(monke
 
 
 async def test_the_edr_pass_records_no_gap_on_a_device_silent_everywhere(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
     from app.services import ctem_sensor_coverage as coverage
+    from app.services.ctem.cases import case_publish, sensor_pass, signal_admission, signal_record
 
     asset = uuid.uuid4()
     record = SimpleNamespace(
@@ -404,9 +405,9 @@ async def test_the_edr_pass_records_no_gap_on_a_device_silent_everywhere(monkeyp
     monkeypatch.setattr(coverage, "_sensor_seen", _seen)
     monkeypatch.setattr(coverage, "match_sensors", _no_matches)
     monkeypatch.setattr(rescope, "refused_premises", _refused)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record_signal)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _none)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _none)
+    monkeypatch.setattr(signal_record, "record_signal", _record_signal)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _none)
+    monkeypatch.setattr(case_publish, "publish_pending", _none)
     from app.services import ctem_signal_sources as sources
 
     monkeypatch.setattr(sources, "is_excluded", lambda *_a: False)
@@ -415,7 +416,7 @@ async def test_the_edr_pass_records_no_gap_on_a_device_silent_everywhere(monkeyp
         return {}
 
     monkeypatch.setattr(sources, "excluded_for", _excluded)
-    out = await coverage.evaluate(
+    out = await sensor_pass.evaluate(
         _CommitDb(),  # type: ignore[arg-type]
         organization_id=ORG,
         profile=None,

@@ -20,6 +20,7 @@ import pytest
 
 from app.services import autonomous
 from app.services import ctem_background_passes as passes
+from app.services.ctem.scheduling import pass_budget
 
 
 def test_the_tick_runs_no_ctem_pass() -> None:
@@ -85,8 +86,8 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
 
 
 async def test_a_slow_pass_is_cancelled_and_the_next_one_runs(monkeypatch: Any, caplog: Any) -> None:
-    monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.05)
-    monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.05)
+    monkeypatch.setattr(pass_budget, "PASS_BUDGET_SECONDS", 0.05)
+    monkeypatch.setattr(pass_budget, "PASS_GRACE_SECONDS", 0.05)
     ran: list[str] = []
 
     async def stuck(_deadline: float) -> None:
@@ -197,13 +198,13 @@ async def test_a_long_cycle_keeps_its_short_lock_alive(monkeypatch: Any) -> None
 
 async def test_the_tick_stays_in_its_window_with_a_slow_ctem_backlog(monkeypatch: Any) -> None:
     # The tick no longer awaits a CTEM pass: a recorder that takes minutes per row cannot reach it.
-    from app.services import ctem_signal_inbox
+    from app.services.ctem.cases import inbox_drain
 
     async def slow_drain(*_a: Any, **_kw: Any) -> dict[str, int]:
         await asyncio.sleep(3600)
         return {}
 
-    monkeypatch.setattr(ctem_signal_inbox, "drain_within", slow_drain)
+    monkeypatch.setattr(inbox_drain, "drain_within", slow_drain)
     assert "drain_within" not in inspect.getsource(autonomous._run_autonomous_tick_inner)
 
 

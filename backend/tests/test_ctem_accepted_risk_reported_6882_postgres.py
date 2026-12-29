@@ -17,7 +17,7 @@ from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
 from app.models.exposure_finding import ExposureFinding
 from app.services import ctem_accepted_risk_view as views
 from app.services import ctem_case_unaffected_close as unaffected
-from app.services import ctem_cases_source as sources
+from app.services import ctem_cases_view
 from tests import test_ctem_accepted_risk_fixed_6841_postgres as fixes
 from tests import test_ctem_accepted_risk_page_6744_postgres as pages
 from tests import test_ctem_accepted_risk_tools_6744_postgres as agents
@@ -31,13 +31,13 @@ ONE, TWO = ("f1", "srv-a"), ("f2", "lap-c")
 @pytest.fixture
 def built(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """Every view the reads below were given: each is one ``read_view`` built."""
-    read, out = sources.read_view, []
+    read, out = ctem_cases_view.read_view, []
 
     async def kept(*args: Any, **values: Any) -> Any:
         out.append(await read(*args, **values))
         return out[-1]
 
-    monkeypatch.setattr(sources, "read_view", kept)
+    monkeypatch.setattr(ctem_cases_view, "read_view", kept)
     return out
 
 

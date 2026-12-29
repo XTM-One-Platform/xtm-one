@@ -12,9 +12,9 @@ import pytest
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
 from app.models.organization_profile import OrganizationProfileRecord
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.cases import member_close
 from app.services.inventory import asset_records as records
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_held_close_6580_postgres import NOW, _case, _signal
@@ -84,7 +84,7 @@ async def test_an_unread_image_holds_the_inventory_close_until_its_source_closes
 
         monkeypatch.setattr(versions, "read_running_versions", on_the_fix)
         assert await versions.fixed_in_inventory(session, case) is not image
-        closed = await loop.close_signal_members(
+        closed = await member_close.close_signal_members(
             session, organization_id=org, provider="aikido", external_id="1", now=NOW
         )
         assert closed == 1 and case.state == "resolved", "the source closing the issue closes the case"

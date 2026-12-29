@@ -22,6 +22,7 @@ from app.integrations.providers.github.code_host import github_repo_row
 from app.integrations.providers.openaev import inventory_reads
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_inventory_staleness as staleness
+from app.services.ctem.risks import close_reasons
 from app.services.inventory import platform_import as imp
 from app.services.inventory.connectors import code
 from app.services.organization.profile import AssetEntry
@@ -293,7 +294,7 @@ def test_the_case_sweep_retires_an_archived_repository_from_every_source(
     found = retire.retired_of([NAME], records, [])
     assert (NAME in found) is retired
     if retired:
-        assert found[NAME].evidence == retire.ARCHIVED
+        assert found[NAME].evidence == close_reasons.ARCHIVED
 
 
 def test_a_silent_sibling_still_keeps_a_non_code_asset_alive() -> None:

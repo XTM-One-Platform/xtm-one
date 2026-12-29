@@ -14,10 +14,10 @@ import pytest
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_accepted_device as accepted
 from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening as case_opening
 from app.services import ctem_settled_devices as settled_devices
-from app.services.ctem_decision_devices import Member
+from app.services.ctem.cases import case_open, device_patch_folds, opening_budget
+from app.services.ctem.risks.decision_subject import Member
+from app.services.ctem.scoping import admission, case_join, case_relevance, fix_resolution, open_cases, opening_pause
 from app.services.ctem_settled_devices import Devices
 
 if TYPE_CHECKING:
@@ -94,7 +94,7 @@ def _entry(case: CtemCase, members: list[tuple[Member, str]], **facts: Any) -> l
 
 
 def _open_case() -> CtemCase:
-    fix_key = loop.device_fix_of(_signal(CVE_A))
+    fix_key = fix_resolution.device_fix_of(_signal(CVE_A))
     assert fix_key is not None
     return CtemCase(
         id=uuid.uuid4(),
@@ -150,7 +150,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return cast("CtemCase", state["open"])
 
     async def reads(_db: object, cases: list[CtemCase]) -> tuple[dict[Any, list[str]], dict[Any, Any]]:
-        fix = loop.device_fix_of(_signal(CVE_A))
+        fix = fix_resolution.device_fix_of(_signal(CVE_A))
         return {c.id: list(state["cves"]) for c in cases}, {c.id: fix for c in cases}
 
     async def in_force(_db: object, _org: object, _vertical: str, *, now: datetime) -> tuple[ledger.Entry, ...]:
@@ -177,12 +177,12 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     from app.services import ctem_case_drift_declared as drift
     from app.services import ctem_patch_case_title as title
 
-    monkeypatch.setattr(case_opening, "is_on", is_on)
-    monkeypatch.setattr(case_opening, "take_opening_token", take)
-    monkeypatch.setattr(loop, "hold_key_lock", no_lock)
-    monkeypatch.setattr(loop, "_open_case_for_key", open_for_key)
-    monkeypatch.setattr(loop, "_device_patch_case_reads", reads)
-    monkeypatch.setattr(loop, "flag_decisions_on_join", no_flag)
+    monkeypatch.setattr(opening_pause, "is_on", is_on)
+    monkeypatch.setattr(opening_budget, "take_opening_token", take)
+    monkeypatch.setattr(open_cases, "hold_key_lock", no_lock)
+    monkeypatch.setattr(open_cases, "open_case_for_key", open_for_key)
+    monkeypatch.setattr(device_patch_folds, "device_patch_case_reads", reads)
+    monkeypatch.setattr(case_join, "flag_decisions_on_join", no_flag)
     monkeypatch.setattr(drift, "drop_if_declared", not_declared)
     monkeypatch.setattr(title, "retitle_patch_case", retitle)
     monkeypatch.setattr(ledger, "entries_in_force", in_force)
@@ -228,7 +228,7 @@ async def test_a_signal_for_the_accepted_cve_joins_no_case(world: dict[str, Any]
     world["accepted"] = [case]
     keys_before = list(world["open"].keys)
     signal = _signal(CVE_A)
-    assert await loop.open_from_signal(_db(session), signal, now=NOW) is None
+    assert await case_open.open_from_signal(_db(session), signal, now=NOW) is None
     _held_on(session, signal, case, world)
     assert world["open"].keys == keys_before
 
@@ -239,7 +239,7 @@ async def test_another_cve_of_the_accepted_fix_is_decided_on_its_own(world: dict
     session = _Session()
     world["accepted"] = [_accepted_case(ACCEPTED_UNTIL)]
     signal = _signal(CVE_B)
-    assert await loop.open_from_signal(_db(session), signal, now=NOW) is world["open"]
+    assert await case_open.open_from_signal(_db(session), signal, now=NOW) is world["open"]
     assert signal.case_id == world["open"].id
 
 
@@ -248,7 +248,7 @@ async def test_an_expired_acceptance_joins_as_before(world: dict[str, Any]) -> N
     session = _Session()
     world["accepted"] = [_accepted_case(NOW - timedelta(days=1))]
     signal = _signal(CVE_A)
-    joined = await loop.open_from_signal(_db(session), signal, now=NOW)
+    joined = await case_open.open_from_signal(_db(session), signal, now=NOW)
     assert joined is world["open"]
     assert signal.case_id == world["open"].id
     assert [i.case_id for i in _issues(session)] == [world["open"].id]
@@ -259,7 +259,7 @@ async def test_an_unrelated_cve_and_fix_joins_as_before(world: dict[str, Any]) -
     session = _Session()
     world["accepted"] = [_accepted_case(ACCEPTED_UNTIL)]
     signal = _signal(CVE_C, fix="KB5034439")
-    joined = await loop.open_from_signal(_db(session), signal, now=NOW)
+    joined = await case_open.open_from_signal(_db(session), signal, now=NOW)
     assert joined is world["open"]
     assert signal.case_id == world["open"].id
 
@@ -268,7 +268,7 @@ async def test_an_unrelated_cve_and_fix_joins_as_before(world: dict[str, Any]) -
 async def test_another_device_joins_as_before(world: dict[str, Any]) -> None:
     session = _Session()
     signal = _signal(CVE_A, device="lapt-fili-0074")
-    joined = await loop.open_from_signal(_db(session), signal, now=NOW)
+    joined = await case_open.open_from_signal(_db(session), signal, now=NOW)
     assert joined is world["open"] and signal.case_id == world["open"].id
 
 
@@ -287,8 +287,8 @@ def covering(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> dict[str
     async def no_scores(*_a: object, **_k: object) -> dict[str, Any]:
         return {}
 
-    monkeypatch.setattr(loop, "covering_case", cover)
-    monkeypatch.setattr(loop, "case_scores", no_scores)
+    monkeypatch.setattr(case_join, "covering_case", cover)
+    monkeypatch.setattr(case_relevance, "case_scores", no_scores)
     return world
 
 
@@ -299,7 +299,7 @@ async def test_a_held_signal_of_the_accepted_device_joins_no_covering_case(cover
     covering["accepted"] = [case]
     keys_before = list(covering["open"].keys)
     signal = _held_signal(CVE_A)
-    assert await loop.join_held_signal(_db(session), signal, now=NOW) is None
+    assert await case_join.join_held_signal(_db(session), signal, now=NOW) is None
     _held_on(session, signal, case, covering)
     assert covering["open"].keys == keys_before
 
@@ -309,6 +309,6 @@ async def test_a_held_signal_joins_the_covering_case_once_the_acceptance_ended(c
     session = _Session()
     covering["accepted"] = [_accepted_case(NOW - timedelta(days=1))]
     signal = _held_signal(CVE_A)
-    joined = await loop.join_held_signal(_db(session), signal, now=NOW)
+    joined = await case_join.join_held_signal(_db(session), signal, now=NOW)
     assert joined is covering["open"]
-    assert (signal.decision or {})["reason_code"] == loop.JOINED_OPEN_CASE_CODE
+    assert (signal.decision or {})["reason_code"] == admission.JOINED_OPEN_CASE_CODE

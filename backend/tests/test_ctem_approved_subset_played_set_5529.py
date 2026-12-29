@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.services import ctem_validation_scenario as scenario_mod
 from app.services import ctem_validation_window as window_mod
 from app.services import platform_events
+from app.services.ctem.cases import validation_state
 
 _SCENARIO_ID = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 _NOW = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
@@ -72,7 +73,7 @@ def _scenario() -> Any:
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    monkeypatch.setattr(window_mod, "ACTIVE", True)
+    monkeypatch.setattr(validation_state, "ACTIVE", True)
     state: dict[str, Any] = {"kept": {}, "history": []}
 
     async def keep(window):

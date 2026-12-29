@@ -224,7 +224,7 @@ def test_the_per_pass_cap_reads_its_setting(monkeypatch: Any) -> None:
 async def test_a_held_finding_is_recorded_on_the_watchlist_without_gate_or_case(monkeypatch: Any) -> None:
     from types import SimpleNamespace
 
-    from app.services import ctem_scope_gate_store, ctem_signals
+    from app.services.ctem.cases import signal_admission, signal_record
 
     rows: list[Any] = []
 
@@ -236,8 +236,8 @@ async def test_a_held_finding_is_recorded_on_the_watchlist_without_gate_or_case(
     async def gate(*a: Any, **kw: Any) -> Any:
         raise AssertionError("a held finding never reaches the gate")
 
-    monkeypatch.setattr(ctem_signals, "record_signal", record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", gate)
+    monkeypatch.setattr(signal_record, "record_signal", record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", gate)
     counts: dict[str, Any] = {}
     pending = await surface._record_findings(
         None,  # type: ignore[arg-type]
