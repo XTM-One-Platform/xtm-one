@@ -17,6 +17,7 @@ from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_case_versions as versions
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
+from app.services.ctem.assets import inventory_rows
 from app.services.inventory import platform_import, sync, systems
 from app.services.organization import profile as oc
 
@@ -279,7 +280,7 @@ async def test_the_fix_read_keeps_the_product_of_each_software(monkeypatch: pyte
 
 @pytest.mark.parametrize("fixes", [FIXES, ["27.2"]])
 def test_the_case_page_and_the_gate_agree_on_every_version(fixes: list[str]) -> None:
-    resolver = versions.FixResolver(None, None, ["macOS"], lines=fixes, product="macOS")
+    resolver = inventory_rows.FixResolver(None, None, ["macOS"], lines=fixes, product="macOS")
     for version in [*BELOW, *FIXED, *UNKNOWN]:
         (hop,) = _index(_mac("mac-1", version)).reach(["macOS"], fixed_version=fixes)
         gate_says = (
@@ -298,7 +299,7 @@ def test_the_version_functions_of_the_cpe_path_follow_the_same_line() -> None:
 
 
 def test_a_product_that_runs_on_macos_keeps_its_own_rule() -> None:
-    resolver = versions.FixResolver(None, None, ["macOS"], lines=["27.2"], product="Google Chrome")
+    resolver = inventory_rows.FixResolver(None, None, ["macOS"], lines=["27.2"], product="Google Chrome")
     assert resolver.status("26.5.2", "macOS")[0] == "below_fixed"
 
 

@@ -24,8 +24,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
-from app.services import ctem_cases_store, ctem_gate_order
+from app.services import ctem_cases_store
 from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import open_gates
 from app.services.work_item import accepts_as_person, accepts_risk_option, answered_as_person
 
 NOW = datetime(2026, 12, 14, 11, 0, tzinfo=UTC)
@@ -78,7 +79,7 @@ def _no_open_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
 
 
 @pytest.fixture

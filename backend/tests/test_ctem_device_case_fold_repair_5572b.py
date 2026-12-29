@@ -17,8 +17,9 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
 from app.services import ctem_device_case_fold_repair as repair
+from app.services.ctem.cases import case_fold, duplicate_merge
+from app.services.ctem.scoping import pending_events
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 ORG = uuid.uuid4()
@@ -100,7 +101,7 @@ class _StaleDb:
 
 @pytest.mark.asyncio
 async def test_a_pre_upgrade_survivor_card_naming_one_device_is_superseded(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_decision_retarget as retarget
+    from app.services.ctem.scoping import stale_decisions
 
     survivor = _case(
         [_cve(OTHER), "patch:asset/lapt-0001", "patch:asset/lapt-0002", "patch:asset/lapt-0003"],
@@ -124,10 +125,10 @@ async def test_a_pre_upgrade_survivor_card_naming_one_device_is_superseded(monke
         calls.append({"case": case.id, "folded": folded, "note": note})
         return 1
 
-    monkeypatch.setattr(retarget, "open_decisions", open_decisions)
-    monkeypatch.setattr(loop, "supersede_after_fold", supersede)
+    monkeypatch.setattr(stale_decisions, "open_decisions", open_decisions)
+    monkeypatch.setattr(case_fold, "supersede_after_fold", supersede)
     db = _StaleDb([survivor], [(survivor.id, merged_at)])
-    pending = loop.PendingEvents()
+    pending = pending_events.PendingEvents()
 
     assert await repair.refresh_stale_cards(cast("Any", db), "cyber", pending, NOW, {}) == 1
     assert len(calls) == 1 and calls[0]["case"] == survivor.id
@@ -136,7 +137,7 @@ async def test_a_pre_upgrade_survivor_card_naming_one_device_is_superseded(monke
 
 @pytest.mark.asyncio
 async def test_a_card_filed_after_the_fold_or_naming_every_device_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_decision_retarget as retarget
+    from app.services.ctem.scoping import stale_decisions
 
     survivor = _case([_cve(KEV), "patch:asset/lapt-0001", "patch:asset/lapt-0002"], NOW - timedelta(days=3))
     merged_at = NOW - timedelta(hours=2)
@@ -162,10 +163,10 @@ async def test_a_card_filed_after_the_fold_or_naming_every_device_is_kept(monkey
         async def supersede(*_a: object, **_k: object) -> int:
             raise AssertionError("a fresh or complete card is never superseded")
 
-        monkeypatch.setattr(retarget, "open_decisions", open_decisions)
-        monkeypatch.setattr(loop, "supersede_after_fold", supersede)
+        monkeypatch.setattr(stale_decisions, "open_decisions", open_decisions)
+        monkeypatch.setattr(case_fold, "supersede_after_fold", supersede)
         db = _StaleDb([survivor], [(survivor.id, merged_at)])
-        assert await repair.refresh_stale_cards(cast("Any", db), "cyber", loop.PendingEvents(), NOW, {}) == 0
+        assert await repair.refresh_stale_cards(cast("Any", db), "cyber", pending_events.PendingEvents(), NOW, {}) == 0
 
 
 # Point 2: a per-device survivor re-keyed on a CVE folds into the open case of its devices' CVE.
@@ -336,7 +337,7 @@ async def test_repair_vertical_runs_every_step_and_reports_the_counts(monkeypatc
 
     monkeypatch.setattr(repair, "repoint_orphan_signals", step("repoint", 5))
     monkeypatch.setattr(repair, "repair_signal_cves", signals)
-    monkeypatch.setattr(loop, "merge_open_duplicates", merge)
+    monkeypatch.setattr(duplicate_merge, "merge_open_duplicates", merge)
     monkeypatch.setattr(repair, "refold_rekeyed_survivors", step("refold", 1))
     monkeypatch.setattr(repair, "fold_same_fix", step("same_fix", 1))
     monkeypatch.setattr(repair, "refresh_stale_cards", step("stale", 2))

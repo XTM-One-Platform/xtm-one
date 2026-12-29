@@ -16,6 +16,7 @@ from app.integrations.providers.opencti import posture_reads as octi_posture
 from app.integrations.providers.opencti import stack_reads
 from app.services import ctem_metrics_collector as collector
 from app.services.asset_reachability import exposed_count, reachability_split
+from app.services.ctem.cases import stack_matcher
 from app.services.ctem.core import product_credentials
 from app.services.ctem_funnel import (
     EPSS_THRESHOLD,
@@ -430,7 +431,7 @@ def _wire(monkeypatch, *, stack, tailored, openaev, reachability=None, rows=None
         return tailored
 
     collectors = [("opencti", fake_octi)] + ([("openaev", fake_aev)] if openaev else [])
-    monkeypatch.setattr(collector, "_organization_software", fake_stack)
+    monkeypatch.setattr(stack_matcher, "organization_software", fake_stack)
     monkeypatch.setattr(collector, "_profile_asset_rows", fake_rows)
     monkeypatch.setattr(collector, "_profile_reachability", fake_reachability)
     monkeypatch.setattr(product_credentials, "user_creds", fake_creds)

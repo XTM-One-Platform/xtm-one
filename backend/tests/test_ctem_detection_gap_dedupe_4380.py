@@ -28,6 +28,7 @@ from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_detection_gap_merge as merge
+from app.services.ctem.cases import case_facts
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 SIMULATIONS = ("exercise-1", "exercise-2", "exercise-3")
@@ -163,9 +164,9 @@ async def test_an_answer_by_inject_finds_the_gap_it_was_seen_in(
 
 
 def test_the_technique_is_normalised_into_the_key() -> None:
-    assert view_of.normalised_technique("t1059.001 PowerShell") == "T1059.001"
-    assert view_of.normalised_technique("Credential dumping: LSASS") == "credential-dumping-lsass"
-    assert view_of.detection_gap_key("host-1", "T1003 (OS credential dumping)", "no_log") == "host-1:T1003:no_log"
+    assert case_facts.normalised_technique("t1059.001 PowerShell") == "T1059.001"
+    assert case_facts.normalised_technique("Credential dumping: LSASS") == "credential-dumping-lsass"
+    assert case_facts.detection_gap_key("host-1", "T1003 (OS credential dumping)", "no_log") == "host-1:T1003:no_log"
 
 
 def test_the_desk_prompt_keys_a_gap_by_what_a_person_fixes() -> None:

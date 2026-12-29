@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from app.services import ctem_decision_groups as groups
+from app.services.ctem.cases import decision_group_cards
 
 NOW = datetime(2026, 11, 26, 7, 0, tzinfo=UTC)
 
@@ -23,7 +24,7 @@ def _case(**over: object) -> groups.CaseFacts:
 
 
 def test_a_first_measure_case_is_groupable() -> None:
-    assert groups.group_kind(_case()) == groups.FIRST_MEASURE
+    assert groups.group_kind(_case()) == decision_group_cards.FIRST_MEASURE
 
 
 def test_any_other_case_stays_individual() -> None:
@@ -38,8 +39,8 @@ def test_a_p1_near_its_sla_keeps_its_own_card() -> None:
 
 
 def test_the_group_key_names_no_case() -> None:
-    key = groups.group_key(groups.FIRST_MEASURE, "user-abc")
-    assert groups.is_group_key(key)
+    key = groups.group_key(decision_group_cards.FIRST_MEASURE, "user-abc")
+    assert decision_group_cards.is_group_key(key)
     assert groups.case_id_of(key) is None
     case_id = str(uuid.uuid4())
     assert groups.case_id_of(f"ctem:validation:{case_id}") == case_id
@@ -62,18 +63,18 @@ def _members(n: int) -> list[dict[str, object]]:
 
 def test_the_card_counts_the_cases_and_fits_its_limits() -> None:
     members = _members(500)
-    ask = groups.build_ask(groups.FIRST_MEASURE, members, cases_url="https://x/ctem/cases")
+    ask = decision_group_cards.build_ask(decision_group_cards.FIRST_MEASURE, members, cases_url="https://x/ctem/cases")
     assert "500" in ask["question"]
     assert len(ask["context"]) <= 800
     assert "more on the cases list" in ask["context"]
     assert [o["key"] for o in ask["options"]] == [
-        groups.APPROVE_ALL,
-        groups.APPROVE_SELECTED,
-        groups.DECLINE_ALL,
-        groups.LATER,
+        decision_group_cards.APPROVE_ALL,
+        decision_group_cards.APPROVE_SELECTED,
+        decision_group_cards.DECLINE_ALL,
+        decision_group_cards.LATER,
     ]
     assert ask["options"][-1]["keeps_waiting"] is True
-    assert ask["recommendation"] == groups.APPROVE_ALL
+    assert ask["recommendation"] == decision_group_cards.APPROVE_ALL
     assert ask["links"][0]["url"] == "https://x/ctem/cases"
     from app.services.decision_ask import normalize_ask, person_ask_missing
 
@@ -83,8 +84,8 @@ def test_the_card_counts_the_cases_and_fits_its_limits() -> None:
 
 def test_the_due_date_is_the_earliest_of_the_group() -> None:
     members = _members(3)
-    assert groups.earliest_due(members) == NOW + timedelta(days=1)
-    assert groups.earliest_due([{"due_at": None}]) is None
+    assert decision_group_cards.earliest_due(members) == NOW + timedelta(days=1)
+    assert decision_group_cards.earliest_due([{"due_at": None}]) is None
 
 
 def test_approve_selected_reads_the_card_numbers_and_ranges() -> None:
@@ -125,27 +126,27 @@ def test_gates_with_different_option_sets_never_share_a_group() -> None:
     a = groups.member_choice(_gate_ask(AGENT_SET, "install_agent"))
     b = groups.member_choice(_gate_ask(SCANNER_SET, "connect_scanner"))
     assert a and b
-    assert groups.group_key(groups.FIRST_MEASURE, "user-1", a[0]) != groups.group_key(
-        groups.FIRST_MEASURE, "user-1", b[0]
+    assert groups.group_key(decision_group_cards.FIRST_MEASURE, "user-1", a[0]) != groups.group_key(
+        decision_group_cards.FIRST_MEASURE, "user-1", b[0]
     )
     same = groups.member_choice(_gate_ask(list(reversed(AGENT_SET)), "connect_scanner"))
-    assert same and groups.group_key(groups.FIRST_MEASURE, "user-1", same[0]) == groups.group_key(
-        groups.FIRST_MEASURE, "user-1", a[0]
+    assert same and groups.group_key(decision_group_cards.FIRST_MEASURE, "user-1", same[0]) == groups.group_key(
+        decision_group_cards.FIRST_MEASURE, "user-1", a[0]
     )
-    assert groups.case_id_of(groups.group_key(groups.FIRST_MEASURE, "user-1", a[0])) is None
+    assert groups.case_id_of(groups.group_key(decision_group_cards.FIRST_MEASURE, "user-1", a[0])) is None
 
 
 def test_the_card_lists_each_case_with_its_option_and_never_says_launch() -> None:
     members = [{**m, "recommended": "install_agent", "recommended_label": "Install agent"} for m in _members(2)]
-    ask = groups.build_ask(groups.FIRST_MEASURE, members, option_keys=sorted(AGENT_SET))
+    ask = decision_group_cards.build_ask(decision_group_cards.FIRST_MEASURE, members, option_keys=sorted(AGENT_SET))
     lines = ask["context"].splitlines()
     assert lines[1].endswith(": Install agent") and lines[2].endswith(": Install agent")
     text = f"{ask['question']} {ask['context']}".lower()
     assert "launch" not in text and "not read-only" not in text
     # No member offers a decline: the card does not offer "decline all".
-    assert groups.DECLINE_ALL not in [o["key"] for o in ask["options"]]
-    with_decline = groups.build_ask(groups.FIRST_MEASURE, members, option_keys=sorted(SCANNER_SET))
-    assert groups.DECLINE_ALL in [o["key"] for o in with_decline["options"]]
+    assert decision_group_cards.DECLINE_ALL not in [o["key"] for o in ask["options"]]
+    with_decline = decision_group_cards.build_ask(decision_group_cards.FIRST_MEASURE, members, option_keys=sorted(SCANNER_SET))
+    assert decision_group_cards.DECLINE_ALL in [o["key"] for o in with_decline["options"]]
     from app.services.decision_ask import normalize_ask, person_ask_missing
 
     assert normalize_ask(ask) is not None
@@ -221,7 +222,7 @@ def _group(items: list[object], recommended: list[str], option_keys: list[str] |
         {"item_id": str(i.id), "case_id": str(uuid.uuid4()), "title": f"case {n}", "recommended": r}  # type: ignore[attr-defined]
         for n, (i, r) in enumerate(zip(items, recommended, strict=True))
     ]
-    spec: dict[str, object] = {"kind": groups.FIRST_MEASURE, "recipient": "user-1", "members": members}
+    spec: dict[str, object] = {"kind": decision_group_cards.FIRST_MEASURE, "recipient": "user-1", "members": members}
     if option_keys is not None:
         spec["option_keys"] = option_keys
     return SimpleNamespace(
@@ -236,8 +237,8 @@ async def test_approve_all_reopens_each_member_with_its_own_recommended_option()
     answered, waiting = await groups.fan_out(
         _Db([first, second]),  # type: ignore[arg-type]
         group,
-        option=groups.APPROVE_ALL,
-        answer={"option": groups.APPROVE_ALL},
+        option=decision_group_cards.APPROVE_ALL,
+        answer={"option": decision_group_cards.APPROVE_ALL},
         note="ANSWERED",
     )
     assert set(answered) == {first.id, second.id} and waiting is False  # type: ignore[attr-defined]
@@ -256,8 +257,8 @@ async def test_a_member_with_no_option_for_the_answer_gets_its_own_card_back() -
     answered, _ = await groups.fan_out(
         _Db([mapped, unmapped]),  # type: ignore[arg-type]
         group,
-        option=groups.DECLINE_ALL,
-        answer={"option": groups.DECLINE_ALL},
+        option=decision_group_cards.DECLINE_ALL,
+        answer={"option": decision_group_cards.DECLINE_ALL},
         note="ANSWERED",
     )
     assert answered == [mapped.id]  # type: ignore[attr-defined]
@@ -276,7 +277,7 @@ async def test_decline_all_is_refused_when_the_cases_offer_no_decline() -> None:
         await groups.fan_out(
             _Db([item]),  # type: ignore[arg-type]
             group,
-            option=groups.DECLINE_ALL,
+            option=decision_group_cards.DECLINE_ALL,
             answer={},
             note="x",
         )
@@ -288,7 +289,7 @@ async def test_a_legacy_binary_group_still_answers_approve() -> None:
     answered, _ = await groups.fan_out(
         _Db([item]),  # type: ignore[arg-type]
         group,
-        option=groups.APPROVE_ALL,
+        option=decision_group_cards.APPROVE_ALL,
         answer={},
         note="x",
     )

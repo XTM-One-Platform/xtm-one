@@ -19,8 +19,8 @@ import pytest
 
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_cases as rules
-from app.services import ctem_close_decision as close_decision
 from app.services.builtin_tools import ctem_cases as tools_module
+from app.services.ctem.cases import close_answers
 from tests.test_ctem_case_tools import _Db, env  # noqa: F401
 
 NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
@@ -344,7 +344,7 @@ def test_an_approval_is_still_no_close_on_another_card() -> None:
 def test_the_gate_is_the_catalog_one() -> None:
     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
 
-    assert close_decision.GATE in CTEM_GATE_KEYS
+    assert close_answers.GATE in CTEM_GATE_KEYS
 
 
 # 5. The recorded reason ---------------------------------------------------------------------------------------------

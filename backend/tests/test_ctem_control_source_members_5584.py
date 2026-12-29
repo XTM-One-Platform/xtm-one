@@ -24,9 +24,11 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.defender import control_members
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_side_findings as side
 from app.services import ctem_control_source_members as source
+from app.services.ctem.cases import control_members as ctem_control_members
+from app.services.ctem.cases import side_finding_record, source_control_reads
+from app.services.ctem.scoping import case_fix, control_signals
 
 NOW = datetime(2026, 12, 15, 14, 0, tzinfo=UTC)
 SCID_KEY = "restore_control:control/scid-5091"
@@ -37,15 +39,15 @@ HEALTH_KEY = "restore_control:control/sensor-health-nosensordata"
 def _no_cache() -> Iterator[None]:
     # The reads here run on a fake clock (now=0.0, 1.0, ...): an entry left behind would be served to a later
     # test reading on time.monotonic() while the runner's uptime is below its fake expiry (#6308 ejection).
-    source._CACHE.clear()
-    source._PENDING.clear()
+    source_control_reads._CACHE.clear()
+    source_control_reads._PENDING.clear()
     yield
-    source._CACHE.clear()
-    source._PENDING.clear()
+    source_control_reads._CACHE.clear()
+    source_control_reads._PENDING.clear()
 
 
-def _answer(devices: list[str], name: str = "") -> source.SourceRead:
-    return source.SourceRead(devices=devices, name=name, tried_at="2026-12-15T17:00:00+00:00")
+def _answer(devices: list[str], name: str = "") -> source_control_reads.SourceRead:
+    return source_control_reads.SourceRead(devices=devices, name=name, tried_at="2026-12-15T17:00:00+00:00")
 
 
 def _case(keys: list[str]) -> Any:
@@ -82,19 +84,19 @@ class _Session:
 
 
 def test_source_control_names_the_controls_the_source_lists() -> None:
-    assert source.source_control(SCID_KEY) == ("scid", "scid-5091")
-    assert source.source_control(HEALTH_KEY) == ("health", "nosensordata")
-    assert source.source_control("restore_control:fix/intune policy") is None
-    assert source.source_control("restore_control:control/ctrl-7") is None
-    assert source.source_control("restore_control:control/sensor-health-active") is None
-    assert source.source_control("restore_control:asset/mac-1") is None
+    assert source_control_reads.source_control(SCID_KEY) == ("scid", "scid-5091")
+    assert source_control_reads.source_control(HEALTH_KEY) == ("health", "nosensordata")
+    assert source_control_reads.source_control("restore_control:fix/intune policy") is None
+    assert source_control_reads.source_control("restore_control:control/ctrl-7") is None
+    assert source_control_reads.source_control("restore_control:control/sensor-health-active") is None
+    assert source_control_reads.source_control("restore_control:asset/mac-1") is None
 
 
 @pytest.mark.parametrize("key", [SCID_KEY, HEALTH_KEY])
 def test_member_evidence_names_the_same_control(key: str) -> None:
-    evidence = source.member_evidence(key)
+    evidence = source_control_reads.member_evidence(key)
     assert evidence is not None and evidence["member_of_control_reading"] is True
-    fix = loop.control_fix_of(SimpleNamespace(trigger_path="control_decay", evidence=evidence))
+    fix = control_signals.control_fix_of(SimpleNamespace(trigger_path="control_decay", evidence=evidence))
     assert fix is not None and fix.key == key
 
 
@@ -198,18 +200,18 @@ async def test_a_slow_read_carries_over_to_the_next_sweep(monkeypatch: pytest.Mo
     async def bearers(_db: Any) -> list[str]:
         return ["t"]
 
-    async def read(_bearer: str, kind: str, value: str, **_k: Any) -> source.SourceRead:
+    async def read(_bearer: str, kind: str, value: str, **_k: Any) -> source_control_reads.SourceRead:
         await gate.wait()
         return _answer(["mac-1", "mac-2"])
 
-    monkeypatch.setattr(source, "_bearers", bearers)
+    monkeypatch.setattr(source_control_reads, "_bearers", bearers)
     monkeypatch.setattr(control_members, "CONTROL", dataclasses.replace(control_members.CONTROL, read=read))
-    monkeypatch.setattr(source, "SWEEP_WAIT_SECONDS", 0.01)
-    first = await source.read_source(None, SCID_KEY, now=0.0)  # type: ignore[arg-type]
+    monkeypatch.setattr(source_control_reads, "SWEEP_WAIT_SECONDS", 0.01)
+    first = await source_control_reads.read_source(None, SCID_KEY, now=0.0)  # type: ignore[arg-type]
     assert first is not None and first.pending and not first.read
     gate.set()
     await asyncio.sleep(0)
-    second = await source.read_source(None, SCID_KEY, now=1.0)  # type: ignore[arg-type]
+    second = await source_control_reads.read_source(None, SCID_KEY, now=1.0)  # type: ignore[arg-type]
     assert second is not None and second.read and second.devices == ["mac-1", "mac-2"]
 
 
@@ -217,10 +219,10 @@ async def test_a_failed_read_says_why_and_when(monkeypatch: pytest.MonkeyPatch) 
     async def bearers(_db: Any) -> list[str]:
         return []
 
-    monkeypatch.setattr(source, "_bearers", bearers)
-    answer = await source.read_source(None, SCID_KEY, now=0.0)  # type: ignore[arg-type]
+    monkeypatch.setattr(source_control_reads, "_bearers", bearers)
+    answer = await source_control_reads.read_source(None, SCID_KEY, now=0.0)  # type: ignore[arg-type]
     assert answer is not None and not answer.read and answer.tried_at
-    text_ = loop.source_read_text(SCID_KEY, answer)
+    text_ = ctem_control_members.source_read_text(SCID_KEY, answer)
     assert "could not be read from Microsoft Defender for Endpoint" in text_ and "Last tried" in text_
 
 
@@ -230,16 +232,16 @@ async def test_failing_devices_is_cached_and_a_failure_is_retried_later(monkeypa
     async def bearers(_db: Any) -> list[str]:
         return ["t"]
 
-    async def read(_bearer: str, kind: str, value: str, **_k: Any) -> source.SourceRead:
+    async def read(_bearer: str, kind: str, value: str, **_k: Any) -> source_control_reads.SourceRead:
         calls.append(value)
-        return _answer(["mac-1"]) if len(calls) > 1 else source.SourceRead(error="defender: HTTP 500")
+        return _answer(["mac-1"]) if len(calls) > 1 else source_control_reads.SourceRead(error="defender: HTTP 500")
 
-    monkeypatch.setattr(source, "_bearers", bearers)
+    monkeypatch.setattr(source_control_reads, "_bearers", bearers)
     monkeypatch.setattr(control_members, "CONTROL", dataclasses.replace(control_members.CONTROL, read=read))
     assert await source.failing_devices(None, SCID_KEY, now=0.0) == []  # type: ignore[arg-type]
     assert await source.failing_devices(None, SCID_KEY, now=1.0) == []  # type: ignore[arg-type]
     assert len(calls) == 1
-    later = source.RETRY_SECONDS + 1
+    later = source_control_reads.RETRY_SECONDS + 1
     assert await source.failing_devices(None, SCID_KEY, now=later) == ["mac-1"]  # type: ignore[arg-type]
     assert await source.failing_devices(None, SCID_KEY, now=later + 1) == ["mac-1"]  # type: ignore[arg-type]
     assert len(calls) == 2
@@ -249,7 +251,7 @@ async def test_no_connected_defender_answers_no_device(monkeypatch: pytest.Monke
     async def bearers(_db: Any) -> list[str]:
         return []
 
-    monkeypatch.setattr(source, "_bearers", bearers)
+    monkeypatch.setattr(source_control_reads, "_bearers", bearers)
     assert await source.failing_devices(None, HEALTH_KEY, now=0.0) == []  # type: ignore[arg-type]
     assert await source.failing_devices(None, "restore_control:fix/x", now=0.0) == []  # type: ignore[arg-type]
 
@@ -267,162 +269,162 @@ def _record_into(recorded: list[Any]) -> Any:
 
 async def test_a_count_only_reading_takes_its_members_from_the_source(monkeypatch: pytest.MonkeyPatch) -> None:
     case = _case([SCID_KEY, "restore_control:asset/mac-1"])
-    fix = loop.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
+    fix = case_fix.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
     reading = {"check_id": "scid-5091", "summary": "165 of 165 Macs fail scid-5091"}
     session = _Session([[(reading, "mac-1")], []])
     macs = [f"mac-{n}" for n in range(1, 166)]
 
-    async def failing(_db: Any, key: str, **_k: Any) -> source.SourceRead:
+    async def failing(_db: Any, key: str, **_k: Any) -> source_control_reads.SourceRead:
         assert key == SCID_KEY
         return _answer(macs, "Enable Gatekeeper")
 
     recorded: list[Any] = []
-    monkeypatch.setattr(source, "read_source", failing)
+    monkeypatch.setattr(source_control_reads, "read_source", failing)
     _quiet_case_writes(monkeypatch)
-    monkeypatch.setattr(side, "record", _record_into(recorded))
-    monkeypatch.setattr(loop, "CONTROL_MEMBERS_PER_FOLD", 1000)
-    count = await loop._record_control_members(session, case, fix, now=NOW)  # type: ignore[arg-type]
+    monkeypatch.setattr(side_finding_record, "record", _record_into(recorded))
+    monkeypatch.setattr(ctem_control_members, "CONTROL_MEMBERS_PER_FOLD", 1000)
+    count = await ctem_control_members.record_control_members(session, case, fix, now=NOW)  # type: ignore[arg-type]
     # mac-1 is the case's own device: 164 new members, one per failing device.
     assert count == 164
     assert [f.subject for f in recorded] == macs[1:]
     for finding in recorded:
         assert finding.trigger_path == "control_decay" and finding.subject_kind == "asset"
-        named = loop.control_fix_of(SimpleNamespace(trigger_path="control_decay", evidence=finding.evidence))
+        named = control_signals.control_fix_of(SimpleNamespace(trigger_path="control_decay", evidence=finding.evidence))
         assert named is not None and named.key == SCID_KEY
 
 
 async def test_165_source_devices_are_recorded_within_the_fold_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     """#5584 reopen 4: the 165 failing Macs land in one pass when the fold has time left."""
     case = _case([SCID_KEY, "restore_control:asset/mac-1"])
-    fix = loop.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
+    fix = case_fix.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
     session = _Session([[({"check_id": "scid-5091"}, "mac-1")], []])
     macs = [f"mac-{n}" for n in range(1, 166)]
 
-    async def failing(_db: Any, _key: str, **_k: Any) -> source.SourceRead:
+    async def failing(_db: Any, _key: str, **_k: Any) -> source_control_reads.SourceRead:
         return _answer(macs, "Enable Gatekeeper")
 
     recorded: list[Any] = []
-    monkeypatch.setattr(source, "read_source", failing)
+    monkeypatch.setattr(source_control_reads, "read_source", failing)
     _quiet_case_writes(monkeypatch)
-    monkeypatch.setattr(side, "record", _record_into(recorded))
+    monkeypatch.setattr(side_finding_record, "record", _record_into(recorded))
     deadline = time.monotonic() + 30
-    count = await loop._record_control_members(session, case, fix, now=NOW, deadline=deadline)  # type: ignore[arg-type]
+    count = await ctem_control_members.record_control_members(session, case, fix, now=NOW, deadline=deadline)  # type: ignore[arg-type]
     assert count == 164
 
 
 async def test_member_records_stop_past_the_fold_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     """#5584 reopen 4: past its deadline and floor the fold stops after a few records, so the sweep commits them."""
     case = _case([SCID_KEY, "restore_control:asset/mac-1"])
-    fix = loop.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
+    fix = case_fix.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
     session = _Session([[({"check_id": "scid-5091"}, "mac-1")], []])
     macs = [f"mac-{n}" for n in range(1, 166)]
 
-    async def failing(_db: Any, _key: str, **_k: Any) -> source.SourceRead:
+    async def failing(_db: Any, _key: str, **_k: Any) -> source_control_reads.SourceRead:
         return _answer(macs, "Enable Gatekeeper")
 
     recorded: list[Any] = []
-    monkeypatch.setattr(source, "read_source", failing)
+    monkeypatch.setattr(source_control_reads, "read_source", failing)
     _quiet_case_writes(monkeypatch)
-    monkeypatch.setattr(side, "record", _record_into(recorded))
-    monkeypatch.setattr(loop, "CONTROL_MEMBER_SECONDS", 0.0)
-    count = await loop._record_control_members(  # type: ignore[arg-type]
+    monkeypatch.setattr(side_finding_record, "record", _record_into(recorded))
+    monkeypatch.setattr(ctem_control_members, "CONTROL_MEMBER_SECONDS", 0.0)
+    count = await ctem_control_members.record_control_members(  # type: ignore[arg-type]
         session, case, fix, now=NOW, deadline=time.monotonic() - 1
     )
-    assert count == loop.CONTROL_MEMBERS_PAST_DEADLINE
-    assert [f.subject for f in recorded] == macs[1 : 1 + loop.CONTROL_MEMBERS_PAST_DEADLINE]
+    assert count == ctem_control_members.CONTROL_MEMBERS_PAST_DEADLINE
+    assert [f.subject for f in recorded] == macs[1 : 1 + ctem_control_members.CONTROL_MEMBERS_PAST_DEADLINE]
 
 
 async def test_a_silent_sensor_case_takes_every_machine_in_its_health_state(monkeypatch: pytest.MonkeyPatch) -> None:
     case = _case([HEALTH_KEY, "restore_control:asset/mac-a"])
-    fix = loop.CaseFix(key=HEALTH_KEY, kind="restore_control", title="Restore the EDR sensors: no sensor data")
+    fix = case_fix.CaseFix(key=HEALTH_KEY, kind="restore_control", title="Restore the EDR sensors: no sensor data")
     session = _Session([[({"summary": "health NoSensorData"}, "mac-a")], []])
 
-    async def failing(_db: Any, _key: str, **_k: Any) -> source.SourceRead:
+    async def failing(_db: Any, _key: str, **_k: Any) -> source_control_reads.SourceRead:
         return _answer(["mac-a", "mac-b", "mac-c", "mac-d", "mac-e", "mac-f"])
 
     recorded: list[Any] = []
-    monkeypatch.setattr(source, "read_source", failing)
+    monkeypatch.setattr(source_control_reads, "read_source", failing)
     _quiet_case_writes(monkeypatch)
-    monkeypatch.setattr(side, "record", _record_into(recorded))
-    assert await loop._record_control_members(session, case, fix, now=NOW) == 5  # type: ignore[arg-type]
+    monkeypatch.setattr(side_finding_record, "record", _record_into(recorded))
+    assert await ctem_control_members.record_control_members(session, case, fix, now=NOW) == 5  # type: ignore[arg-type]
     assert {f.subject for f in recorded} == {"mac-b", "mac-c", "mac-d", "mac-e", "mac-f"}
 
 
 async def test_a_reading_device_list_wins_over_the_source(monkeypatch: pytest.MonkeyPatch) -> None:
     case = _case([SCID_KEY])
-    fix = loop.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
+    fix = case_fix.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
     session = _Session([[({"check_id": "scid-5091", "devices": ["mac-1", "mac-2"]}, None)], []])
 
-    async def failing(*_a: Any, **_k: Any) -> source.SourceRead:
+    async def failing(*_a: Any, **_k: Any) -> source_control_reads.SourceRead:
         raise AssertionError("the reading lists its devices: no source read")
 
     recorded: list[Any] = []
-    monkeypatch.setattr(source, "read_source", failing)
-    monkeypatch.setattr(side, "record", _record_into(recorded))
-    assert await loop._record_control_members(session, case, fix, now=NOW) == 2  # type: ignore[arg-type]
+    monkeypatch.setattr(source_control_reads, "read_source", failing)
+    monkeypatch.setattr(side_finding_record, "record", _record_into(recorded))
+    assert await ctem_control_members.record_control_members(session, case, fix, now=NOW) == 2  # type: ignore[arg-type]
 
 
 async def test_a_fix_case_has_no_source_read(monkeypatch: pytest.MonkeyPatch) -> None:
     key = "restore_control:fix/intune pua policy"
     case = _case([key])
-    fix = loop.CaseFix(key=key, kind="restore_control", title="Restore the control: Intune PUA policy")
+    fix = case_fix.CaseFix(key=key, kind="restore_control", title="Restore the control: Intune PUA policy")
     session = _Session([[({"fix": "Intune PUA policy", "summary": "165 Macs"}, None)], []])
 
-    async def failing(*_a: Any, **_k: Any) -> source.SourceRead:
+    async def failing(*_a: Any, **_k: Any) -> source_control_reads.SourceRead:
         raise AssertionError("a fix key has no source read")
 
-    monkeypatch.setattr(source, "read_source", failing)
-    assert await loop._record_control_members(session, case, fix, now=NOW) == 0  # type: ignore[arg-type]
+    monkeypatch.setattr(source_control_reads, "read_source", failing)
+    assert await ctem_control_members.record_control_members(session, case, fix, now=NOW) == 0  # type: ignore[arg-type]
 
 
 def _quiet_case_writes(monkeypatch: pytest.MonkeyPatch, notes: list[Any] | None = None) -> None:
     async def note(_db: Any, _case: Any, key: str, answer: Any, **_k: Any) -> None:
         if notes is not None:
-            notes.append(loop.source_read_text(key, answer))
+            notes.append(ctem_control_members.source_read_text(key, answer))
 
     async def retitle(_db: Any, case: Any, key: str, answer: Any, **_k: Any) -> None:
-        case.title = loop.control_case_title(key, answer)
+        case.title = ctem_control_members.control_case_title(key, answer)
 
-    monkeypatch.setattr(loop, "_note_source_read", note)
-    monkeypatch.setattr(loop, "_retitle_control_case", retitle)
+    monkeypatch.setattr(ctem_control_members, "_note_source_read", note)
+    monkeypatch.setattr(ctem_control_members, "_retitle_control_case", retitle)
 
 
 async def test_a_refused_member_is_recorded_again_a_recorded_one_is_not(monkeypatch: pytest.MonkeyPatch) -> None:
     """#5584 reopen 4: only RECORDED side-finding events count as members; an UNRECORDED one is retried."""
     case = _case([SCID_KEY])
-    fix = loop.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
+    fix = case_fix.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
     history = [
-        (json.dumps({"source": loop.CONTROL_MEMBER_SOURCE, "subject": "mac-1"}), side.RECORDED),
-        (json.dumps({"source": loop.CONTROL_MEMBER_SOURCE, "subject": "mac-2"}), side.UNRECORDED),
-        *[(json.dumps({"source": loop.CONTROL_MEMBER_SOURCE, "subject": "mac-3"}), side.UNRECORDED)] * 3,
+        (json.dumps({"source": ctem_control_members.CONTROL_MEMBER_SOURCE, "subject": "mac-1"}), side.RECORDED),
+        (json.dumps({"source": ctem_control_members.CONTROL_MEMBER_SOURCE, "subject": "mac-2"}), side.UNRECORDED),
+        *[(json.dumps({"source": ctem_control_members.CONTROL_MEMBER_SOURCE, "subject": "mac-3"}), side.UNRECORDED)] * 3,
     ]
     session = _Session([[({"check_id": "scid-5091"}, None)], history])
 
-    async def failing(*_a: Any, **_k: Any) -> source.SourceRead:
+    async def failing(*_a: Any, **_k: Any) -> source_control_reads.SourceRead:
         return _answer(["mac-1", "mac-2", "mac-3", "mac-4"])
 
     recorded: list[Any] = []
-    monkeypatch.setattr(source, "read_source", failing)
-    monkeypatch.setattr(side, "record", _record_into(recorded))
+    monkeypatch.setattr(source_control_reads, "read_source", failing)
+    monkeypatch.setattr(side_finding_record, "record", _record_into(recorded))
     _quiet_case_writes(monkeypatch)
-    assert await loop._record_control_members(session, case, fix, now=NOW) == 2  # type: ignore[arg-type]
+    assert await ctem_control_members.record_control_members(session, case, fix, now=NOW) == 2  # type: ignore[arg-type]
     # mac-1 recorded already; mac-3 refused CONTROL_MEMBER_RETRIES times is left out.
     assert [f.subject for f in recorded] == ["mac-2", "mac-4"]
 
 
 async def test_the_source_read_retitles_the_case_and_notes_the_count(monkeypatch: pytest.MonkeyPatch) -> None:
     case = _case([SCID_KEY, "restore_control:asset/mac-1"])
-    fix = loop.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
+    fix = case_fix.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
     session = _Session([[({"check_id": "scid-5091"}, "mac-1")], []])
 
-    async def failing(*_a: Any, **_k: Any) -> source.SourceRead:
+    async def failing(*_a: Any, **_k: Any) -> source_control_reads.SourceRead:
         return _answer([f"mac-{n}" for n in range(1, 166)], "Enable Gatekeeper")
 
     notes: list[str] = []
-    monkeypatch.setattr(source, "read_source", failing)
-    monkeypatch.setattr(side, "record", _record_into([]))
+    monkeypatch.setattr(source_control_reads, "read_source", failing)
+    monkeypatch.setattr(side_finding_record, "record", _record_into([]))
     _quiet_case_writes(monkeypatch, notes)
-    await loop._record_control_members(session, case, fix, now=NOW)  # type: ignore[arg-type]
+    await ctem_control_members.record_control_members(session, case, fix, now=NOW)  # type: ignore[arg-type]
     assert case.title == "Restore the control Enable Gatekeeper (165 devices failing)"
     assert "asset/" not in case.title and "mac-1" not in case.title
     assert notes == [
@@ -432,20 +434,20 @@ async def test_the_source_read_retitles_the_case_and_notes_the_count(monkeypatch
 
 async def test_a_failed_read_is_noted_and_keeps_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
     case = _case([SCID_KEY])
-    fix = loop.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
+    fix = case_fix.CaseFix(key=SCID_KEY, kind="restore_control", title=case.title)
     session = _Session([[({"check_id": "scid-5091"}, None)], []])
-    refused = source.SourceRead(error=control_members.refused_message(403, "AdvancedQuery.Read.All"), tried_at="t0")
+    refused = source_control_reads.SourceRead(error=control_members.refused_message(403, "AdvancedQuery.Read.All"), tried_at="t0")
 
-    async def failing(*_a: Any, **_k: Any) -> source.SourceRead:
+    async def failing(*_a: Any, **_k: Any) -> source_control_reads.SourceRead:
         return refused
 
     notes: list[str] = []
-    monkeypatch.setattr(source, "read_source", failing)
+    monkeypatch.setattr(source_control_reads, "read_source", failing)
     _quiet_case_writes(monkeypatch, notes)
-    assert await loop._record_control_members(session, case, fix, now=NOW) == 0  # type: ignore[arg-type]
+    assert await ctem_control_members.record_control_members(session, case, fix, now=NOW) == 0  # type: ignore[arg-type]
     assert case.title == "Restore the control scid-5091"
     assert len(notes) == 1 and "AdvancedQuery.Read.All" in notes[0] and "Last tried t0" in notes[0]
 
 
 def test_the_title_without_a_name_uses_the_control_id_and_the_count() -> None:
-    assert loop.control_case_title(SCID_KEY, _answer(["a"])) == "Restore the control scid-5091 (1 device failing)"
+    assert ctem_control_members.control_case_title(SCID_KEY, _answer(["a"])) == "Restore the control scid-5091 (1 device failing)"

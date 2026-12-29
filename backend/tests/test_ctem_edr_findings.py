@@ -20,13 +20,14 @@ from app.integrations.providers import crowdstrike as crowdstrike_provider
 from app.integrations.providers.crowdstrike import findings as crowdstrike_findings
 from app.integrations.providers.sentinelone import findings as sentinelone_findings
 from app.services import (
-    ctem_case_loop,
     ctem_code_findings,
     ctem_scanner_findings,
-    ctem_scope_gate_store,
     ctem_signals,
 )
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import source_paths
 from app.services.ctem.sources import scanner_findings
 
 ORG = uuid.uuid4()
@@ -277,7 +278,7 @@ async def test_sentinelone_without_a_token_reads_nothing() -> None:
 
 @pytest.mark.parametrize(("provider", "name"), [("crowdstrike", "CrowdStrike Falcon"), ("sentinelone", "SentinelOne")])
 def test_the_edr_sync_sources_are_on_path_1_on_by_default_and_bound_when_connected(provider: str, name: str) -> None:
-    (source,) = [s for s in sources.PATH_SOURCES["new_vulnerability"] if s.provider == provider]
+    (source,) = [s for s in source_paths.PATH_SOURCES["new_vulnerability"] if s.provider == provider]
     assert (source.kind, source.default_on) == ("sync", True)
     assert (provider, "sync") in sources.sync_pairs({provider: {"i-1"}})
     assert ctem_signals.provider_name(provider) == name
@@ -348,8 +349,8 @@ async def test_a_spotlight_finding_records_path_1_inside_and_a_closed_one_closes
         recorded.append(kw)
         return SimpleNamespace(id=uuid.uuid4()), True
 
-    async def _gate(_db: Any, _signal: Any, *, created: bool) -> ctem_case_loop.PendingEvents:
-        return ctem_case_loop.PendingEvents()
+    async def _gate(_db: Any, _signal: Any, *, created: bool) -> pending_events.PendingEvents:
+        return pending_events.PendingEvents()
 
     async def _stored(_db: Any, _org: Any, _assets: set[str], provider: str) -> set[str]:
         assert provider == "crowdstrike"
@@ -376,11 +377,11 @@ async def test_a_spotlight_finding_records_path_1_inside_and_a_closed_one_closes
 
             return _cm()
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
-    monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
-    monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
+    monkeypatch.setattr(member_close, "close_signal_members", _close)
+    monkeypatch.setattr(code_finding_events, "publish_after_commit", lambda _db, _p: None)
     monkeypatch.setattr(sources, "excluded_sources", _excluded)
     found = crowdstrike_findings.spotlight_findings([_spotlight(), _spotlight(aid=OTHER_AID, status="closed")])
     records = {asset: [f.as_record() for f in items] for asset, items in found.items()}

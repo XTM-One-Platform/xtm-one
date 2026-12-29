@@ -16,6 +16,7 @@ from app.integrations.providers.opencti import vulnerability_reads
 from app.services import background_role
 from app.services import ctem_case_versions as cv
 from app.services import ctem_cases_source as source
+from app.services.ctem.assets import product_keys
 from app.services.ctem.core import own_session
 from app.services.organization import profile as org_context
 
@@ -24,7 +25,7 @@ def _sql_rule(stored: list[str], labels: list[str]) -> list[str]:
     """What the former ``product_key IN keys OR product_key LIKE '% key'`` read selected."""
     out = set()
     for label in labels:
-        keys = cv.product_keys(label)
+        keys = product_keys.product_keys(label)
         if not keys:
             continue
         for key in stored:

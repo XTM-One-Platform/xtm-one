@@ -21,7 +21,7 @@ from app.integrations.providers.wiz import crypto as wiz_crypto
 from app.integrations.providers.wiz.client import _Graph
 from app.services import ctem_crypto_store, ctem_crypto_sync, integration_tools
 from app.services import ctem_signal_sources as sources
-from app.services.ctem.sources import schedule
+from app.services.ctem.sources import crypto_schedule, schedule
 
 ORG = uuid.uuid4()
 WIZ_TOKEN = "https://api.us1.app.wiz.io||client-id||client-secret"
@@ -269,10 +269,10 @@ async def test_the_pass_starts_each_provider_once_its_slot_is_free(monkeypatch: 
     monkeypatch.setattr(schedule, "take_slot", _slot)
     monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {}))
     monkeypatch.setattr(schedule, "run_now", _run)
-    assert await ctem_crypto_sync.scheduled_pass() == ["wiz"]
+    assert await crypto_schedule.scheduled_pass() == ["wiz"]
     assert slots == ["wiz", "crowdstrike", "cloudflare", "openaev"]
 
 
 async def test_the_pass_never_runs_on_copilot(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: True), raising=False)
-    assert await ctem_crypto_sync.scheduled_pass() == []
+    assert await crypto_schedule.scheduled_pass() == []

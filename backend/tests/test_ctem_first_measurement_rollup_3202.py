@@ -23,9 +23,10 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_case_loop as loop
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_evidence_health as health
+from app.services.ctem.cases import case_open, first_measurement, first_measurement_merge, member_close
+from app.services.ctem.scoping import control_signals, fix_resolution, pending_events
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
@@ -73,23 +74,23 @@ def _without_scenario(signal: CtemSignal) -> CtemSignal:
 
 def test_a_never_measured_signal_keys_on_its_scenario_else_its_primary_asset() -> None:
     """#3202 reopened: the scenario groups first; a primary asset only when no scenario is named."""
-    by_scenario = loop.fix_of(_signal("a1", scenario="Ransomware", primary="Customer SaaS"))
+    by_scenario = fix_resolution.fix_of(_signal("a1", scenario="Ransomware", primary="Customer SaaS"))
     assert by_scenario.key == "restore_control:first_measurement/ransomware"
     assert by_scenario.title == "Measure 1 asset of Ransomware for the first time (no test evidence yet)"
     assert (
-        loop.fix_of(_without_scenario(_signal("a2", primary="Customer SaaS"))).key
+        fix_resolution.fix_of(_without_scenario(_signal("a2", primary="Customer SaaS"))).key
         == "restore_control:first_measurement/customer saas"
     )
     unscoped = _signal("a3")
     unscoped.evidence = {"state": "never_measured"}
     unscoped.decision = {"outcome": "case", "scope": {}}
-    assert loop.fix_of(unscoped).key == "restore_control:first_measurement/unscoped"
+    assert fix_resolution.fix_of(unscoped).key == "restore_control:first_measurement/unscoped"
 
 
 def test_an_asset_that_is_its_own_primary_asset_never_makes_a_group_of_one() -> None:
     """#3202 reopened: a repository or workflow registered as its own primary asset grouped alone."""
     signal = _without_scenario(_signal("a1", primary="host-a1"))
-    assert loop.fix_of(signal).key == "restore_control:first_measurement/unscoped"
+    assert fix_resolution.fix_of(signal).key == "restore_control:first_measurement/unscoped"
 
 
 @pytest.mark.parametrize(
@@ -105,15 +106,15 @@ def test_an_asset_that_is_its_own_primary_asset_never_makes_a_group_of_one() -> 
     ],
 )
 def test_expired_and_attested_only_roll_up_per_scenario(state: str, key: str, title: str) -> None:
-    fix = loop.fix_of(_signal("a1", state=state))
+    fix = fix_resolution.fix_of(_signal("a1", state=state))
     assert (fix.key, fix.title) == (key, title)
 
 
 def test_the_roll_up_title_is_still_a_first_measurement_for_the_gate() -> None:
     """#2461: the gate of a never_measured case reads its title tail; the roll-up keeps it."""
-    case = CtemCase(trigger_path="control_decay", title=loop.first_measurement_title("Data theft", 42))
+    case = CtemCase(trigger_path="control_decay", title=control_signals.first_measurement_title("Data theft", 42))
     assert case.title == "Measure 42 assets of Data theft for the first time (no test evidence yet)"
-    assert measurement.is_never_measured(case) and loop.is_first_measurement_case(case)
+    assert measurement.is_never_measured(case) and first_measurement.is_first_measurement_case(case)
 
 
 def test_the_pass_reads_measured_and_never_measured_assets_by_id() -> None:
@@ -140,8 +141,9 @@ async def _database() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 @pytest.fixture
 def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
     """No owner lookup, no inventory read, no opening budget: the roll-up is under test."""
-    from app.services import ctem_case_opening as case_opening
     from app.services import ctem_case_owner
+    from app.services.ctem.cases import opening_budget
+    from app.services.ctem.scoping import opening_pause
 
     async def no_owner(_db: Any, _signal: Any, _case: Any = None) -> ctem_case_owner.Route:
         return ctem_case_owner.Route()
@@ -150,8 +152,8 @@ def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
         return True
 
     monkeypatch.setattr(ctem_case_owner, "route_for_signal", no_owner)
-    monkeypatch.setattr(case_opening, "is_on", yes)
-    monkeypatch.setattr(case_opening, "take_opening_token", yes)
+    monkeypatch.setattr(opening_pause, "is_on", yes)
+    monkeypatch.setattr(opening_budget, "take_opening_token", yes)
 
 
 async def _org(session: AsyncSession) -> uuid.UUID:
@@ -167,7 +169,7 @@ async def _open_all(session: AsyncSession, org_id: uuid.UUID, signals: list[Ctem
         session.add(signal)
     await session.flush()
     for signal in signals:
-        await loop.open_from_signal(session, signal, events=loop.PendingEvents(), now=NOW)
+        await case_open.open_from_signal(session, signal, events=pending_events.PendingEvents(), now=NOW)
     await session.flush()
 
 
@@ -193,7 +195,7 @@ async def test_hundreds_of_never_measured_assets_open_one_case_per_group() -> No
         ]
         # A second identical pass records nothing new: the signals are already on their case.
         for signal in signals:
-            assert await loop.open_from_signal(session, signal, now=NOW) is None
+            assert await case_open.open_from_signal(session, signal, now=NOW) is None
         assert len(await _open_cases(session, org_id)) == 4
 
 
@@ -234,9 +236,9 @@ async def test_the_groups_of_one_already_open_fold_into_their_scenario_case() ->
                 id=uuid.uuid4(),
                 organization_id=org_id,
                 vertical="cyber",
-                title=loop.first_measurement_title(signal.subject_ref, 1),
+                title=control_signals.first_measurement_title(signal.subject_ref, 1),
                 remediation_kind="restore_control",
-                keys=[loop.first_measurement_key(signal.subject_ref)],
+                keys=[control_signals.first_measurement_key(signal.subject_ref)],
                 pinned_issues=[],
                 state="analyzing" if n == 0 else "new",
                 state_since=NOW,
@@ -256,15 +258,15 @@ async def test_the_groups_of_one_already_open_fold_into_their_scenario_case() ->
             session.add(CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=True))
         await session.flush()
         assert len(await _open_cases(session, org_id)) == UNGROUPED_ASSETS
-        merged = await loop.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW)
+        merged = await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW)
         await session.flush()
         cases = await _open_cases(session, org_id)
         # After: one case per scenario, plus the one a person triaged (kept as it is).
         assert merged == UNGROUPED_ASSETS - 1 - len(UNGROUPED_SCENARIOS)
         assert len(cases) == len(UNGROUPED_SCENARIOS) + 1
         keys = sorted(k for c in cases for k in c.keys if c.state == "new")
-        assert keys == sorted(loop.first_measurement_key(s) for s in UNGROUPED_SCENARIOS)
-        assert await loop.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW) == 0
+        assert keys == sorted(control_signals.first_measurement_key(s) for s in UNGROUPED_SCENARIOS)
+        assert await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW) == 0
 
 
 @pytest.mark.integration
@@ -275,20 +277,20 @@ async def test_a_first_measurement_closes_its_member_and_the_last_one_resolves_t
         signals = [_signal(f"a{i}") for i in range(3)]
         await _open_all(session, org_id, signals)
         (case,) = await _open_cases(session, org_id)
-        closed = await loop.close_first_measured(session, organization_id=org_id, measured_asset_ids={"a0"}, now=NOW)
+        closed = await member_close.close_first_measured(session, organization_id=org_id, measured_asset_ids={"a0"}, now=NOW)
         assert closed == 1
         assert case.title == "Measure 2 assets of Data theft for the first time (no test evidence yet)"
         assert case.state in OPEN_STATES
         # The same pass again changes nothing; an asset still never measured is never closed.
-        assert await loop.close_first_measured(session, organization_id=org_id, measured_asset_ids={"a0"}) == 0
-        closed = await loop.close_first_measured(
+        assert await member_close.close_first_measured(session, organization_id=org_id, measured_asset_ids={"a0"}) == 0
+        closed = await member_close.close_first_measured(
             session, organization_id=org_id, measured_asset_ids={"a1", "a2"}, now=NOW
         )
         assert closed == 2
         await session.flush()
         await session.refresh(case)
         assert case.state == "resolved" and case.resolution_kind == "fixed"
-        assert case.validations[-1]["kind"] == loop.FIRST_MEASUREMENT_KIND
+        assert case.validations[-1]["kind"] == first_measurement.FIRST_MEASUREMENT_KIND
 
 
 @pytest.mark.integration
@@ -345,7 +347,7 @@ async def test_per_asset_first_measurement_cases_fold_into_their_group_once() ->
         )
         session.add(expired)
         await session.flush()
-        merged = await loop.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW)
+        merged = await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW)
         await session.flush()
         assert merged == 3  # five cases, two groups: three folded into the two survivors
         cases = {c.title: c for c in await _open_cases(session, org_id)}
@@ -357,7 +359,7 @@ async def test_per_asset_first_measurement_cases_fold_into_their_group_once() ->
         theft = cases["Measure 3 assets of Data theft for the first time (no test evidence yet)"]
         assert theft.keys == ["restore_control:first_measurement/data theft"]
         # A re-run changes nothing; a new never-measured signal of the group joins the roll-up.
-        assert await loop.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW) == 0
+        assert await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW) == 0
         late = _signal("a9", scenario="Data theft")
         await _open_all(session, org_id, [late])
         assert late.case_id == theft.id
@@ -406,7 +408,7 @@ async def test_the_fold_takes_the_roll_up_of_the_same_organization_only() -> Non
             session.add(signal)
             session.add(CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=True))
         await session.flush()
-        assert await loop.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW) == 1
+        assert await first_measurement_merge.merge_first_measurement_cases(session, vertical="cyber", events=None, now=NOW) == 1
         await session.flush()
         (roll_up_b,) = await _open_cases(session, org_b)
         assert roll_up_b.id != roll_up_a.id

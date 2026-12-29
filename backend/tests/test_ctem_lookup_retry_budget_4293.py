@@ -25,6 +25,7 @@ from app.services import ctem_background_passes as passes
 from app.services import ctem_cve_software, ctem_threat_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scheduling import pass_budget
 
 NOW = datetime(2026, 12, 8, 13, 0, tzinfo=UTC)
 #: The real OpenCRQ read, kept before the ``no_io`` fixture stubs it.
@@ -330,8 +331,9 @@ async def test_the_pass_stops_itself_within_the_grace_and_keeps_a_partial_outcom
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import app.core.database as database
-    from app.services import ctem_pass_runs, ctem_signal_inbox
+    from app.services import ctem_pass_runs
     from app.services.ctem.core import pass_records
+    from app.services.ctem.scoping import gate_reads
 
     kept: list[Any] = []
     cancelled: list[str] = []
@@ -358,13 +360,13 @@ async def test_the_pass_stops_itself_within_the_grace_and_keeps_a_partial_outcom
         cancelled.append(name)
 
     monkeypatch.setattr(passes, "_paused", _not_paused)
-    monkeypatch.setattr(ctem_signal_inbox, "gate_reads_ready", _reads_ready)
+    monkeypatch.setattr(gate_reads, "gate_reads_ready", _reads_ready)
     monkeypatch.setattr(database, "async_session", _Session)
     monkeypatch.setattr(store, "recheck_lookup_failed", _stuck)
     monkeypatch.setattr(ctem_pass_runs, "track", _track)
     monkeypatch.setattr(passes, "_record_cancel", _record_cancel)
-    monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.1)
-    monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.3)
+    monkeypatch.setattr(pass_budget, "PASS_BUDGET_SECONDS", 0.1)
+    monkeypatch.setattr(pass_budget, "PASS_GRACE_SECONDS", 0.3)
     monkeypatch.setattr(passes, "LOOKUP_RETRY_STOP_SECONDS", 0.1)
 
     await passes.run_pass("lookup retry", passes._lookup_retry)
@@ -448,8 +450,8 @@ async def test_no_pass_of_passes_runs_past_budget_and_grace_when_every_read_hang
     monkeypatch.setattr(redis_module, "redis_client", _no_redis)
     monkeypatch.setattr(passes, "_paused", _not_paused)
     monkeypatch.setattr(passes, "_record_cancel", _record_cancel)
-    monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.05)
-    monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.1)
+    monkeypatch.setattr(pass_budget, "PASS_BUDGET_SECONDS", 0.05)
+    monkeypatch.setattr(pass_budget, "PASS_GRACE_SECONDS", 0.1)
     monkeypatch.setattr(passes, "LOOKUP_RETRY_STOP_SECONDS", 0.05)
     # The pass itself, as the loop runs it: whatever it reads hangs, it returns. Its duration is not
     # asserted: a loaded xdist worker stalls the event loop for seconds (6.66 s on a 0.15 s limit in

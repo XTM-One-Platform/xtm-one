@@ -21,9 +21,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, organizations
 from app.services import ctem_inventory_staleness as staleness
 from app.services import ctem_signal_sources as sources
+from app.services import organizations
+from app.services.ctem.cases import case_publish, device_lifecycle, signal_admission, signal_record
 from app.services.ctem.scheduling import inventory_staleness_pass
 from app.services.organization import profile as organization_context
 
@@ -109,12 +110,12 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(staleness, "_read_syncs", _syncs)
     monkeypatch.setattr(staleness, "_read_page", _page)
     monkeypatch.setattr(staleness, "_count", _count)
-    monkeypatch.setattr(staleness, "_clock", lambda: clock.now)
+    monkeypatch.setattr(device_lifecycle, "clock", lambda: clock.now)
     monkeypatch.setattr(staleness, "PAGE_SIZE", 120)
     monkeypatch.setattr(staleness, "BATCH_SIZE", 50)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record_signal)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _after)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(signal_record, "record_signal", _record_signal)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _after)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     monkeypatch.setattr(sources, "parse_excluded", lambda _p: {})
 
     async def _no_edr(*_a: Any, **_k: Any) -> bool:

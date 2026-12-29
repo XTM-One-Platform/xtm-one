@@ -13,6 +13,8 @@ import pytest
 from app.models.ctem_case import CASE_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_cases as cc
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.risks import close_reasons
+from app.services.ctem.scoping import same_upgrade
 
 NOW = datetime(2026, 11, 13, 12, 0, tzinfo=UTC)
 OWNER = "6f1c2c3e-0000-4000-8000-000000000001"
@@ -118,8 +120,8 @@ def test_a_new_key_becomes_a_new_case():
 )
 def test_one_fix_of_one_product_under_two_spellings_is_one_key(left, right, same):
     """#2037: vendor present or absent and label case never split a fix; another vendor or version does."""
-    assert cc.same_product_key(left, right) is same
-    assert cc.same_product_key(right, left) is same
+    assert same_upgrade.same_product_key(left, right) is same
+    assert same_upgrade.same_product_key(right, left) is same
 
 
 def test_an_alias_key_joins_the_open_case_of_its_product():
@@ -184,13 +186,13 @@ def test_a_case_whose_members_all_closed_is_resolved_with_evidence():
     case = _case(members={"opencti:v1": True})
     (plan,) = cc.plan_recompute([case], [], closed=["opencti:v1"])
     assert plan.new_state == "resolved"
-    assert plan.evidence == cc.CLOSED_AT_SOURCE
+    assert plan.evidence == close_reasons.CLOSED_AT_SOURCE
 
 
 def test_an_accepted_risk_whose_members_all_close_is_planned_resolved():
     """#6841 replaces "keeps its state": the store then asks for the proof of all it covers."""
     (plan,) = cc.plan_recompute([_case("accepted_risk", {"opencti:v1": True})], [], closed=["opencti:v1"])
-    assert (plan.new_state, plan.evidence) == ("resolved", cc.CLOSED_AT_SOURCE)
+    assert (plan.new_state, plan.evidence) == ("resolved", close_reasons.CLOSED_AT_SOURCE)
     members = {"opencti:v1": True, "opencti:v2": True}
     (plan,) = cc.plan_recompute([_case("accepted_risk", members)], [], closed=["opencti:v1"])
     assert plan.new_state is None
@@ -239,7 +241,7 @@ def test_only_a_resolution_recompute_did_not_write_is_a_decided_closure() -> Non
     out = _decided_closures(
         {
             by_gate: [state("resolved", "gate close_not_exploitable")],
-            by_source: [state("resolved", cc.CLOSED_AT_SOURCE)],
+            by_source: [state("resolved", close_reasons.CLOSED_AT_SOURCE)],
             reopened_then_source: [
                 state("resolved", "gate close_not_exploitable"),
                 state("new", None),

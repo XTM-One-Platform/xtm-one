@@ -21,9 +21,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import gate_answers, relevance_record
+from app.services.ctem.scoping import case_relevance
 from tests.test_ctem_case_tools import _Db, env  # noqa: F401
 from tests.test_ctem_gate_answer_by_meaning_6279 import _case, _decision, _Session
 
@@ -40,10 +41,10 @@ WATCH = {"option": "keep_watching", "label": "Keep watching"}
 
 def test_any_decision_key_of_a_case_is_read_and_no_other_form() -> None:
     case_id = str(uuid.uuid4())
-    assert answer.case_decision_key(f"ctem:scoping-unread:{case_id}") == ("ctem.scoping-unread", case_id)
-    assert answer.case_decision_key(f"ctem:f1:ticket-cancelled:{case_id}") == ("ctem.f1.ticket-cancelled", case_id)
-    assert answer.case_decision_key(f"ctem:evidence:{case_id}") == ("ctem.evidence", case_id)
-    assert answer.case_decision_key(f"ctem:remediation:{case_id}") == (answer.REMEDIATION_GATE, case_id)
+    assert gate_answers.case_decision_key(f"ctem:scoping-unread:{case_id}") == ("ctem.scoping-unread", case_id)
+    assert gate_answers.case_decision_key(f"ctem:f1:ticket-cancelled:{case_id}") == ("ctem.f1.ticket-cancelled", case_id)
+    assert gate_answers.case_decision_key(f"ctem:evidence:{case_id}") == ("ctem.evidence", case_id)
+    assert gate_answers.case_decision_key(f"ctem:remediation:{case_id}") == (answer.REMEDIATION_GATE, case_id)
     for key in (
         None,
         "",
@@ -56,7 +57,7 @@ def test_any_decision_key_of_a_case_is_read_and_no_other_form() -> None:
         f"dev:scoping-unread:{case_id}",
         f"other:ctem:scoping-unread:{case_id}",
     ):
-        assert answer.case_decision_key(key) is None, key
+        assert gate_answers.case_decision_key(key) is None, key
 
 
 @pytest.mark.parametrize(
@@ -110,7 +111,7 @@ def _unsettled() -> list[Any]:
     return [
         SimpleNamespace(**{**base, "kind": "note", "reason": "Verdict scoping: unproven."}),
         SimpleNamespace(
-            **{**base, "kind": loop.RELEVANCE_KIND, "evidence": json.dumps(loop.relevance_record(figures))}
+            **{**base, "kind": case_relevance.RELEVANCE_KIND, "evidence": json.dumps(relevance_record.relevance_record(figures))}
         ),
     ]
 

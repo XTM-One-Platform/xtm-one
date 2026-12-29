@@ -21,12 +21,12 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.models.user import User
 from app.services import ctem_accepted_risks as accepted
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_view as view
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signals as signals
+from app.services.ctem.cases import case_open, signal_record
+from app.services.ctem.scoping.acceptance_fill import fill_cases
 from app.services.ctem.signals.case_link import COVERED_KIND
-from app.services.ctem_accepted_risk_fill import fill_cases
 from tests import test_ctem_settled_devices_6685_postgres as base
 
 pytestmark = pytest.mark.integration
@@ -237,7 +237,7 @@ async def test_a_later_sighting_does_not_widen_the_decision(world: Any, close: A
 
     async def record(*hosts: str) -> CtemSignal:
         async with world.sessions() as session:
-            row, _ = await signals.record_signal(
+            row, _ = await signal_record.record_signal(
                 session,
                 organization_id=world.org,
                 signal=sighting(*hosts),
@@ -328,7 +328,7 @@ async def test_the_inventory_not_read_decides_nothing(world: Any, close: Any, co
     world.unreadable = False
     async with world.sessions() as session:
         again = await session.get(CtemSignal, signal.id)
-        assert again is not None and await loop.open_from_signal(session, again, now=NOW) is not None
+        assert again is not None and await case_open.open_from_signal(session, again, now=NOW) is not None
 
 
 # ── the holds decided before ────────────────────────────────────────────

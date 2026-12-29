@@ -221,14 +221,14 @@ def test_the_repair_runs_with_the_upgrade_repairs() -> None:
 
 @pytest.mark.asyncio
 async def test_a_validating_case_without_a_retest_item_is_raised() -> None:
-    from app.services import ctem_case_loop as loop
     from app.services import ctem_case_stall as stall
+    from app.services.ctem.scoping import pending_events
     from tests.test_ctem_case_stall import _case as stall_case
     from tests.test_ctem_case_stall import _session
 
     case = stall_case(state="validating", state_since=NOW - timedelta(days=1), updated_at=NOW - timedelta(minutes=5))
     db, session = _session([case])
-    assert await stall.sweep_stalled(session, events=loop.PendingEvents(), now=NOW) == 1
+    assert await stall.sweep_stalled(session, events=pending_events.PendingEvents(), now=NOW) == 1
     event: Any = db.added[0]
     assert "no open re-test item" in (event.reason or "")
     dialect: Any = cast(Any, postgresql).dialect()

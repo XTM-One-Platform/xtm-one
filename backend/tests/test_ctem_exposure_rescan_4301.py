@@ -21,9 +21,10 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_exposure_rescan as rescan
 from app.services import ctem_openaev_events as aev
+from app.services.ctem.cases import case_topics, rescan_plans, validation_record
+from app.services.ctem.scoping import pending_events
 
 NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -119,7 +120,7 @@ def _openaev(scan_title: str = "Nmap SYN port scan", recurrence: str | None = "0
 async def test_a_close_exposure_case_gets_the_covering_scenario_as_its_validation_plan() -> None:
     case = _case()
     db = _Session([case])
-    planned = await rescan.attach_rescan_plans(
+    planned = await rescan_plans.attach_rescan_plans(
         db,  # type: ignore[arg-type]
         now=NOW,
         reader=_openaev(),
@@ -142,7 +143,7 @@ async def test_a_close_exposure_case_gets_the_covering_scenario_as_its_validatio
     assert [(n.kind, n.to_value) for n in notes] == [("note", "scenario:S")]
     # A second pass finds the reference already there and reads nothing remote for the case.
     again = _openaev()
-    assert await rescan.attach_rescan_plans(db, now=NOW, reader=again, integration_ids=[INTEGRATION]) == 0  # type: ignore[arg-type]
+    assert await rescan_plans.attach_rescan_plans(db, now=NOW, reader=again, integration_ids=[INTEGRATION]) == 0  # type: ignore[arg-type]
     assert again.calls == [] and len(case.validations) == 1
 
 
@@ -153,7 +154,7 @@ async def test_a_close_exposure_case_gets_the_covering_scenario_as_its_validatio
 )
 async def test_no_plan_without_a_recurring_port_or_service_scan(title: str, recurrence: str | None) -> None:
     case = _case()
-    planned = await rescan.attach_rescan_plans(
+    planned = await rescan_plans.attach_rescan_plans(
         _Session([case]),  # type: ignore[arg-type]
         now=NOW,
         reader=_openaev(title, recurrence),
@@ -234,7 +235,7 @@ async def test_a_case_of_another_kind_is_never_planned() -> None:
     patch_case = _case(remediation_kind="patch", keys=["patch:cve/CVE-2026-1"])
     reader = _openaev()
     assert (
-        await rescan.attach_rescan_plans(
+        await rescan_plans.attach_rescan_plans(
             _Session([patch_case]),  # type: ignore[arg-type]
             now=NOW,
             reader=reader,
@@ -279,7 +280,7 @@ async def test_newer_uncovered_cases_never_keep_an_older_covered_case_unplanned(
     ]
     older = _case(created_at=NOW - timedelta(days=2))
     db = _Session([*uncovered, older])
-    first = await rescan.attach_rescan_plans(
+    first = await rescan_plans.attach_rescan_plans(
         db,  # type: ignore[arg-type]
         now=NOW,
         reader=_only_host_covered(),
@@ -287,7 +288,7 @@ async def test_newer_uncovered_cases_never_keep_an_older_covered_case_unplanned(
         batch=2,
     )
     assert first == 0 and older.validations == []
-    second = await rescan.attach_rescan_plans(
+    second = await rescan_plans.attach_rescan_plans(
         db,  # type: ignore[arg-type]
         now=NOW,
         reader=_only_host_covered(),
@@ -304,11 +305,11 @@ async def test_an_uncovered_case_is_read_again_only_after_the_recheck_delay(monk
     clock = [1000.0]
     monkeypatch.setattr(time, "monotonic", lambda: clock[0])
     reader = _only_host_covered()
-    await rescan.attach_rescan_plans(db, now=NOW, reader=reader, integration_ids=[INTEGRATION])  # type: ignore[arg-type]
-    await rescan.attach_rescan_plans(db, now=NOW, reader=reader, integration_ids=[INTEGRATION])  # type: ignore[arg-type]
+    await rescan_plans.attach_rescan_plans(db, now=NOW, reader=reader, integration_ids=[INTEGRATION])  # type: ignore[arg-type]
+    await rescan_plans.attach_rescan_plans(db, now=NOW, reader=reader, integration_ids=[INTEGRATION])  # type: ignore[arg-type]
     assert len(reader.calls) == 1
     clock[0] += rescan.RECHECK_AFTER + 1
-    await rescan.attach_rescan_plans(db, now=NOW, reader=reader, integration_ids=[INTEGRATION])  # type: ignore[arg-type]
+    await rescan_plans.attach_rescan_plans(db, now=NOW, reader=reader, integration_ids=[INTEGRATION])  # type: ignore[arg-type]
     assert len(reader.calls) == 2
 
 
@@ -322,7 +323,7 @@ async def test_the_rescan_result_resolves_or_keeps_the_case(
 ) -> None:
     case = _case()
     db = _Session([case])
-    await rescan.attach_rescan_plans(db, now=NOW, reader=_openaev(), integration_ids=[INTEGRATION])  # type: ignore[arg-type]
+    await rescan_plans.attach_rescan_plans(db, now=NOW, reader=_openaev(), integration_ids=[INTEGRATION])  # type: ignore[arg-type]
     # The resolve path reads its side rows (work items, decision groups): none here.
     db.cases = []
 
@@ -342,8 +343,8 @@ async def test_the_rescan_result_resolves_or_keeps_the_case(
     out = await aev.route(db, "simulation_finished", delivery, now=NOW, integration_id=INTEGRATION)  # type: ignore[arg-type]
     assert len(out) == 1
     # The fleet reads the scan and writes its answer on the scenario reference.
-    events = loop.PendingEvents()
-    await loop.record_validation(
+    events = pending_events.PendingEvents()
+    await validation_record.record_validation(
         db,  # type: ignore[arg-type]
         case,
         provider="openaev",
@@ -363,4 +364,4 @@ async def test_the_rescan_result_resolves_or_keeps_the_case(
     assert len(refs) == 1 and refs[0]["result"] == result
     if result == "not_exposed":
         assert case.resolution_kind == "not_exposed"
-        assert loop.CASE_RESOLVED in [n for n, _, _ in events.items]
+        assert case_topics.CASE_RESOLVED in [n for n, _, _ in events.items]

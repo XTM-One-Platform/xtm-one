@@ -19,10 +19,11 @@ import pytest
 
 from app.integrations.providers.opencti import cve_reads
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
 from app.services import ctem_ticketing
-from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets import inventory_rows, signal_facts
+from app.services.ctem.cases import case_fixes, product_fix_repair, product_labels
+from app.services.ctem.scoping import case_fix, fix_resolution
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 CVE = "CVE-2026-13579"
@@ -77,7 +78,7 @@ def test_opencti_remediating_software_is_read_per_cve_and_product() -> None:
 
 def test_acceptance_1_the_case_takes_every_product_opencti_fixes_and_reads_b_below_its_fix() -> None:
     case = _case()
-    change = loop.repaired_product_fixes(
+    change = product_fix_repair.repaired_product_fixes(
         case, [_signal(case.id, [{"product": EDGE, "fixed_version": EDGE_FIX}])], OPENCTI
     )
     assert change is not None
@@ -110,25 +111,25 @@ def test_acceptance_1_the_case_takes_every_product_opencti_fixes_and_reads_b_bel
 
 def test_a_joining_signal_naming_a_new_product_adds_its_fix() -> None:
     held = {EDGE: EDGE_FIX}
-    offered = loop._with_product_fixes(
-        loop.CaseFix(key="", kind="patch", title=""), {"fixes": [{"product": CHROME, "fixed_version": CHROME_FIX}]}
+    offered = fix_resolution.with_product_fixes(
+        case_fix.CaseFix(key="", kind="patch", title=""), {"fixes": [{"product": CHROME, "fixed_version": CHROME_FIX}]}
     ).fixed_versions
-    merged = loop.merged_product_fixes(held, offered)
+    merged = case_fixes.merged_product_fixes(held, offered)
     assert merged == {EDGE: EDGE_FIX, CHROME: CHROME_FIX}
-    assert loop.products_label(merged, EDGE) == f"{EDGE}, {CHROME}"
-    assert not loop.shares_one_fix(merged)
+    assert product_labels.products_label(merged, EDGE) == f"{EDGE}, {CHROME}"
+    assert not case_fixes.shares_one_fix(merged)
 
 
 def test_a_listed_label_is_never_replaced_by_one_of_its_products() -> None:
     case = _case(product_label=f"{EDGE}, {CHROME}", fixed_versions={EDGE: EDGE_FIX, CHROME: CHROME_FIX})
-    assert not loop._replaces_label(case, CHROME)
+    assert not product_labels.replaces_label(case, CHROME)
 
 
 def test_the_fix_map_stays_bounded() -> None:
     many = {
         CVE: [{"product": f"Product {i}", "fixed_version": f"{i}.0"} for i in range(signal_facts.MAX_FIXED_PLATFORMS)]
     }
-    fixes = loop.case_product_fixes({EDGE: EDGE_FIX}, [_signal(uuid.uuid4())], many)
+    fixes = case_fixes.case_product_fixes({EDGE: EDGE_FIX}, [_signal(uuid.uuid4())], many)
     assert len(fixes) == signal_facts.MAX_FIXED_PLATFORMS
     assert EDGE in fixes  # the product the case holds is never dropped
 
@@ -171,10 +172,10 @@ def test_acceptance_2_a_member_running_neither_product_is_set_apart_and_out_of_t
 
 
 def test_the_set_apart_note_is_written_once_per_change() -> None:
-    assert loop.set_apart_note(["pc-2", "PC-1"], None) == "PC-1, pc-2"
-    assert loop.set_apart_note(["pc-2", "PC-1"], "PC-1, pc-2") is None
-    assert loop.set_apart_note([], None) is None
-    assert loop.set_apart_note([], "pc-2") == "none"
+    assert product_fix_repair.set_apart_note(["pc-2", "PC-1"], None) == "PC-1, pc-2"
+    assert product_fix_repair.set_apart_note(["pc-2", "PC-1"], "PC-1, pc-2") is None
+    assert product_fix_repair.set_apart_note([], None) is None
+    assert product_fix_repair.set_apart_note([], "pc-2") == "none"
 
 
 def test_acceptance_3_a_row_shows_the_source_and_date_of_a_15_day_old_reading() -> None:
@@ -194,11 +195,11 @@ def test_acceptance_3_a_row_shows_the_source_and_date_of_a_15_day_old_reading() 
             "raw_product": None,
         },
     ]
-    states = versions.patch_product_states(CHROME, CHROME_FIX, rows)
+    states = inventory_rows.patch_product_states(CHROME, CHROME_FIX, rows)
     assert states["mac-1"]["reading"] == {"sources": ["intune"], "synced_at": old.isoformat()}
     # Two sources disagree: the newest wins, the older one is named for the tooltip.
     rows.append({**rows[0], "version": CHROME_FIX, "sources": ["defender"], "last_seen": newer})
-    states = versions.patch_product_states(CHROME, CHROME_FIX, rows)
+    states = inventory_rows.patch_product_states(CHROME, CHROME_FIX, rows)
     assert states["mac-1"]["reading"]["sources"] == ["defender"]
     assert states["mac-1"]["seen"]["status"] == "fixed"
     assert states["mac-1"]["older"] == [
@@ -272,10 +273,10 @@ def pass_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     async def no_set_apart(*_a: object, **_k: object) -> int:
         return 0
 
-    monkeypatch.setattr(loop, "_product_fix_cursor", no_cursor)
-    monkeypatch.setattr(loop, "_write_product_fix_cursor", keep)
-    monkeypatch.setattr(loop, "_opencti_product_fixes", opencti)
-    monkeypatch.setattr(loop, "_record_set_apart", no_set_apart)
+    monkeypatch.setattr(product_fix_repair, "_product_fix_cursor", no_cursor)
+    monkeypatch.setattr(product_fix_repair, "_write_product_fix_cursor", keep)
+    monkeypatch.setattr(product_fix_repair, "_opencti_product_fixes", opencti)
+    monkeypatch.setattr(product_fix_repair, "_record_set_apart", no_set_apart)
 
 
 @pytest.mark.asyncio
@@ -284,17 +285,17 @@ async def test_acceptance_4_the_repair_pass_corrects_an_open_case_once_and_a_sec
     case = _case()
     signals = [_signal(case.id, [{"product": EDGE, "fixed_version": EDGE_FIX}])]
     first = _Session([case], signals)
-    assert await loop.repair_product_fixes(first, now=NOW) == 1  # type: ignore[arg-type]
+    assert await product_fix_repair.repair_product_fixes(first, now=NOW) == 1  # type: ignore[arg-type]
     [note] = first.notes()
-    assert note.reason == loop.PRODUCT_FIX_REASON
+    assert note.reason == product_fix_repair.PRODUCT_FIX_REASON
     assert note.to_value is not None and CHROME_FIX in note.to_value
     again = _Session([case], signals)
-    assert await loop.repair_product_fixes(again, now=NOW) == 0  # type: ignore[arg-type]
+    assert await product_fix_repair.repair_product_fixes(again, now=NOW) == 0  # type: ignore[arg-type]
     assert again.notes() == []
     assert case.fixed_versions == {EDGE: EDGE_FIX, CHROME: CHROME_FIX}
 
 
 def test_an_upgrade_case_is_never_read_by_the_pass() -> None:
     case = _case(remediation_kind="upgrade", fixed_versions={})
-    assert loop.repaired_product_fixes(case, [_signal(case.id)], OPENCTI) is None
+    assert product_fix_repair.repaired_product_fixes(case, [_signal(case.id)], OPENCTI) is None
     assert case.fixed_versions == {}

@@ -24,9 +24,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import builtin_agents
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as case_loop
 from app.services import ctem_cases as rules
 from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import gate_answers
+from app.services.ctem.scoping import accept_answers, loop_requests, pending_events
 
 NOW = datetime(2026, 12, 19, 9, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
@@ -94,9 +95,9 @@ def _decision(
 
 def test_the_keyword_matcher_misses_what_a_person_means() -> None:
     """The regression: the shipped matcher reads none of these as an accept, a person reads each as one."""
-    assert answer.text_accepts_risk("This is just a library, we accept the risk.")
+    assert accept_answers.text_accepts_risk("This is just a library, we accept the risk.")
     for words in (MISSPELT, FRENCH, "Fine, keep it as is."):
-        assert not answer.text_accepts_risk(words)
+        assert not accept_answers.text_accepts_risk(words)
 
 
 @pytest.mark.asyncio
@@ -177,13 +178,13 @@ async def test_a_close_decided_in_words_is_checked_for_provenance_with_its_own_m
     case = _case()
     item, decision = _decision(f"ctem:remediation:{case.id}", said={"text": "Not relevant, close it"}, by=None)
     with pytest.raises(rules.CaseRuleError, match="not answered by a person") as refused:
-        await answer.person_answered_decision(
-            cast(AsyncSession, _Session(item, decision)), case, str(item.id), template=answer.NO_ANSWERED_CLOSE
+        await gate_answers.person_answered_decision(
+            cast(AsyncSession, _Session(item, decision)), case, str(item.id), template=gate_answers.NO_ANSWERED_CLOSE
         )
     assert str(refused.value).startswith("only a person decides this close")
     item, decision = _decision(f"ctem:remediation:{case.id}", said={"text": "Not relevant, close it"})
-    person, found, _decision_row, gate, option, _label, words = await answer.person_answered_decision(
-        cast(AsyncSession, _Session(item, decision)), case, str(item.id), template=answer.NO_ANSWERED_CLOSE
+    person, found, _decision_row, gate, option, _label, words = await gate_answers.person_answered_decision(
+        cast(AsyncSession, _Session(item, decision)), case, str(item.id), template=gate_answers.NO_ANSWERED_CLOSE
     )
     assert str(person) == PERSON and found is item and gate == answer.REMEDIATION_GATE
     assert option == "" and words == "Not relevant, close it"
@@ -201,10 +202,10 @@ def _rows(case: CtemCase, said: dict[str, Any], *, by: str | None = PERSON) -> l
 async def test_the_boot_pass_asks_the_loop_once_to_reread_a_misspelt_accept() -> None:
     case = _case()
     rows = _rows(case, {"text": MISSPELT})
-    pending = case_loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     db = _Session(rows, [], cases={case.id: case})
     assert await answer.reread_unapplied_answers(cast(AsyncSession, db), now=NOW, events=pending) == 1
-    asked = [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == case_loop.LOOP_REQUESTED]
+    asked = [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == loop_requests.LOOP_REQUESTED]
     assert len(asked) == 1
     item_id = str(rows[0][0].source_id)
     assert f"decision {item_id}" in str(asked[0].reason) and "by meaning" in str(asked[0].reason)

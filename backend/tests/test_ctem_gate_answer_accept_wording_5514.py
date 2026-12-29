@@ -21,8 +21,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
-from app.services import ctem_cases_store, ctem_gate_order
+from app.services import ctem_cases_store
 from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import open_gates
+from app.services.ctem.scoping import accept_answers
 from app.services.work_item import accepts_as_person, accepts_risk_text, answered_as_person
 
 NOW = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
@@ -70,7 +72,7 @@ def _no_open_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
 
 
 @pytest.fixture
@@ -184,7 +186,7 @@ def _request(case: CtemCase, state: str, what: str, at: datetime) -> Any:
     ],
 )
 def test_free_text_reads_the_persons_accept(text: str | None, accepts: bool) -> None:
-    assert answer.text_accepts_risk(text) is accepts
+    assert accept_answers.text_accepts_risk(text) is accepts
 
 
 async def _answer_text(text: str, *, uid: str | None = PERSON, acting_as: str | None = None) -> tuple[Any, Any, Any]:
@@ -345,7 +347,7 @@ async def test_the_repair_leaves_a_case_with_an_open_decision(
     async def _other(_db: Any, case_id: str) -> set[str]:
         return {f"ctem:validation:{case_id}"}
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _other)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _other)
     case, events, payloads = _answered_case("Please patch it this week.")
     db: Any = _RepairDb(case, events, payloads=payloads, requests=[])
     assert (await answer.repair(db, now=NOW))["answered_cases_handed_back"] == 0

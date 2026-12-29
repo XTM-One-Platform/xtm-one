@@ -24,8 +24,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
-from app.services import ctem_cases_store, ctem_gate_order
+from app.services import ctem_cases_store
 from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import open_gates
+from app.services.ctem.scoping import accept_answers
 from app.services.work_item import accepts_as_person, accepts_risk_text, answered_as_person
 
 NOW = datetime(2026, 12, 14, 11, 0, tzinfo=UTC)
@@ -67,7 +69,7 @@ def _no_open_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
 
 
 @pytest.fixture
@@ -174,7 +176,7 @@ async def _answer_text(text: str, *, uid: str | None = PERSON, acting_as: str | 
     ],
 )
 def test_free_text_accepts_only_when_its_words_accept(text: str | None, accepts: bool) -> None:
-    assert answer.text_accepts_risk(text) is accepts
+    assert accept_answers.text_accepts_risk(text) is accepts
 
 
 def test_free_text_counts_on_the_accept_gates_only() -> None:
@@ -254,7 +256,7 @@ async def test_a_free_text_with_another_decision_open_keeps_waiting(
     async def _other(_db: Any, case_id: str) -> set[str]:
         return {f"ctem:validation:{case_id}"}
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _other)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _other)
     case, _db, _item = await _answer_text("Please patch it this week.")
     assert case.state == "waiting_decision" and not writes
 

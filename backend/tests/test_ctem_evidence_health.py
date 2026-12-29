@@ -186,7 +186,7 @@ class _Reader:
 
 
 def _patch_record(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    from app.services import ctem_scope_gate_store, ctem_signals
+    from app.services.ctem.cases import signal_admission, signal_record
 
     recorded: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -204,12 +204,12 @@ def _patch_record(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     async def _close_first_measured(db: Any, **kw: Any) -> int:
         return 0
 
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import coverage_cases, member_close
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
-    monkeypatch.setattr(ctem_case_loop, "close_first_measured", _close_first_measured)
-    monkeypatch.setattr(ctem_case_loop, "settle_coverage_members", _close_first_measured)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _evaluate)
+    monkeypatch.setattr(member_close, "close_first_measured", _close_first_measured)
+    monkeypatch.setattr(coverage_cases, "settle_coverage_members", _close_first_measured)
     return recorded
 
 
@@ -382,7 +382,8 @@ async def test_a_skipped_pass_gives_the_slot_back(monkeypatch: pytest.MonkeyPatc
 
 @pytest.mark.asyncio
 async def test_a_committed_pass_keeps_the_slot(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
     slot = _patch_tick(monkeypatch)
 
@@ -390,14 +391,14 @@ async def test_a_committed_pass_keeps_the_slot(monkeypatch: pytest.MonkeyPatch) 
         return object()
 
     async def _ok(db, **kw):
-        return {"pending": ctem_case_loop.PendingEvents(), "counts": {"new": 0}}
+        return {"pending": pending_events.PendingEvents(), "counts": {"new": 0}}
 
     async def _publish(pending):
         return None
 
     monkeypatch.setattr(health, "reader_for", _reader)
     monkeypatch.setattr(health, "run_pass", _ok)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     db = _TickDb()
     assert await evidence_health_pass.scheduled_pass(db) == {"new": 0}  # type: ignore[arg-type]
     assert db.commits == 1 and slot["released"] == 0

@@ -14,13 +14,12 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
 from app.services import ctem_cases as rules
-from app.services import ctem_fixed_version as fixed_versions
 from app.services import ctem_version_verdict as verdicts
-from app.services.ctem.assets import case_products
+from app.services.ctem.assets import case_products, inventory_rows, product_fixes, product_keys
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_fixes, cve_mappings, mapped_cves
 from app.services.inventory import systems
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -116,7 +115,7 @@ def test_one_known_fix_says_nothing_of_another_line() -> None:
     case = _case({"macOS": "26.7.3"}, fixed_version="26.7.3")
     row, out = _fold(case, validations=[_retest("27.1")])
     assert row["state"] == "fix_unknown" and row["fixed_version"] is None
-    assert versions.FIX_NOT_KNOWN_FOR_LINE in row["state_reason"]
+    assert inventory_rows.FIX_NOT_KNOWN_FOR_LINE in row["state_reason"]
     assert out["closing"]["closable"] is False
     row, _out = _fold(case, findings=[_finding("27.1")])
     assert row["version_status"] == "not_comparable" and row["state"] == "exposed"
@@ -147,11 +146,11 @@ def test_a_newer_retest_on_a_line_without_a_fix_overrules_an_older_fixed() -> No
 
 @pytest.mark.parametrize("label", MACOS_LABELS)
 def test_every_name_of_macos_is_one_product(label: str) -> None:
-    assert versions.os_family_of(label) == "macOS"
+    assert product_keys.os_family_of(label) == "macOS"
     for vendor, product in (("apple", "mac_os"), ("Apple", "macOS"), (None, "Mac OS X"), ("apple", "macos")):
-        assert versions.matches_case(label, vendor, product)
+        assert inventory_rows.matches_case(label, vendor, product)
         _keys, index = versions._row_index([(vendor, product, "26.5.2", [])])
-        assert versions._label_candidates(index, versions._key(label)) == [0]
+        assert versions._label_candidates(index, product_keys.folded_key(label)) == [0]
         assert list(versions.matching_product_keys([product.lower(), "chrome", "macos server"], [label])) == [
             product.lower()
         ]
@@ -162,21 +161,21 @@ def test_every_name_of_macos_is_one_product(label: str) -> None:
 
 @pytest.mark.parametrize(("vendor", "product"), [("apple", "macOS Server"), ("apple", "Safari for macOS")])
 def test_a_product_that_only_mentions_macos_stays_another_one(vendor: str, product: str) -> None:
-    assert versions.os_family_of(product) is None
+    assert product_keys.os_family_of(product) is None
     assert systems.bare(product) is None
-    assert not versions.matches_case(product, "apple", "mac_os")
+    assert not inventory_rows.matches_case(product, "apple", "mac_os")
     assert table.fix_of_reading(f"{product} 5.1", table.product_fix_keys([("macOS", "26.7.3")])) is None
 
 
 def test_the_family_of_a_windows_server_label_is_unchanged() -> None:
     for label in ("Windows Server 2025 (Server Core installation)", "Windows Server 2022", "windows_11"):
-        assert versions.os_family_of(label) == "Windows"
+        assert product_keys.os_family_of(label) == "Windows"
 
 
 def test_a_label_naming_a_line_never_takes_another_one() -> None:
-    assert not versions.matches_case("macOS 26", "apple", "mac_os")
+    assert not inventory_rows.matches_case("macOS 26", "apple", "mac_os")
     for label in ("macOS 26", "macOS 26.5", "Apple macOS 26"):
-        assert versions.os_family_of(label) == "macOS"
+        assert product_keys.os_family_of(label) == "macOS"
         assert case_products.is_case_product(_finding("26.5.2"), [label])
         assert not case_products.is_case_product(_finding("27.1"), [label])
         assets = [
@@ -193,11 +192,11 @@ def test_a_stored_map_with_two_names_reads_as_one_product() -> None:
     assert versions.patch_products(case) == [("mac_os", TWO_LINES)]
     row, _out = _fold(case, findings=[_finding("27.1")])
     assert (row["version_status"], row["fixed_version"]) == ("below_fixed", "27.2.1")
-    assert loop.merged_product_fixes({"mac_os": "26.7.3"}, {"macOS": "27.2.1"}) == {"mac_os": TWO_LINES}
-    assert fixed_versions.product_fixes(case.fixed_versions) == {"mac_os": TWO_LINES}
-    assert fixed_versions.product_fixes({"Windows 11": "10.0.1", "": "1"}) == {"Windows 11": ["10.0.1"]}
+    assert case_fixes.merged_product_fixes({"mac_os": "26.7.3"}, {"macOS": "27.2.1"}) == {"mac_os": TWO_LINES}
+    assert product_fixes.product_fixes(case.fixed_versions) == {"mac_os": TWO_LINES}
+    assert product_fixes.product_fixes({"Windows 11": "10.0.1", "": "1"}) == {"Windows 11": ["10.0.1"]}
     # The higher fix of a line wins, a recorded fix is never lowered.
-    assert loop.merged_product_fixes({"macOS": ["26.7.3", "27.2.1"]}, {"mac_os": "26.7.1"}) == {"macOS": TWO_LINES}
+    assert case_fixes.merged_product_fixes({"macOS": ["26.7.3", "27.2.1"]}, {"mac_os": "26.7.1"}) == {"macOS": TWO_LINES}
 
 
 def test_macos_beside_another_product_keeps_its_lines_apart() -> None:
@@ -227,15 +226,15 @@ def test_every_fix_given_in_one_call_is_stored(cves: tuple[str, str]) -> None:
     db = MagicMock()
     added: list[Any] = []
     db.add.side_effect = added.append
-    mappings = loop.cve_mappings([_mapping(cves[0], "26.7.1"), _mapping(cves[1], "27.2", "mac_os")])
-    assert loop.record_mapped_fixes(db, case, mappings, actor="agent-1", now=NOW) is True
+    mappings = cve_mappings.cve_mappings([_mapping(cves[0], "26.7.1"), _mapping(cves[1], "27.2", "mac_os")])
+    assert mapped_cves.record_mapped_fixes(db, case, mappings, actor="agent-1", now=NOW) is True
     assert case.fixed_versions == {"macOS": ["26.7.1", "27.2"]} and case.fixed_version is None
-    assert loop.record_mapped_fixes(db, case, mappings, actor="agent-1", now=NOW) is False
+    assert mapped_cves.record_mapped_fixes(db, case, mappings, actor="agent-1", now=NOW) is False
     added.clear()
-    written = loop.record_mapped_cves(db, case, mappings, actor="agent-1", history=[], now=NOW)
+    written = mapped_cves.record_mapped_cves(db, case, mappings, actor="agent-1", history=[], now=NOW)
     assert written == list(dict.fromkeys(cves))
     [event] = added
-    assert loop.mapped_cves(event.evidence) == written
+    assert mapped_cves.mapped_cves(event.evidence) == written
     if cves[0] == cves[1]:
         [entry] = json.loads(event.evidence)["mapped"]
         assert [f["fixed_version"] for f in entry["fixes"]] == ["26.7.1", "27.2"]
@@ -244,14 +243,14 @@ def test_every_fix_given_in_one_call_is_stored(cves: tuple[str, str]) -> None:
 def test_the_fix_a_case_keeps_beside_its_label_stays_with_a_new_line() -> None:
     case = _case({}, fixed_version="26.7.3")
     db = MagicMock()
-    assert loop.record_mapped_fixes(
-        db, case, loop.cve_mappings([_mapping("CVE-2026-0001", "27.2.1")]), actor="agent-1", now=NOW
+    assert mapped_cves.record_mapped_fixes(
+        db, case, cve_mappings.cve_mappings([_mapping("CVE-2026-0001", "27.2.1")]), actor="agent-1", now=NOW
     )
     assert case.fixed_versions == {"macOS": TWO_LINES} and case.fixed_version is None
     # The one fix of another product is not a line of macOS: it is never replaced.
     other = _case({}, label="Google Chrome", fixed_version="150.0.1")
-    loop.record_mapped_fixes(
-        db, other, loop.cve_mappings([_mapping("CVE-2026-0001", "27.2.1")]), actor="agent-1", now=NOW
+    mapped_cves.record_mapped_fixes(
+        db, other, cve_mappings.cve_mappings([_mapping("CVE-2026-0001", "27.2.1")]), actor="agent-1", now=NOW
     )
     assert other.fixed_versions == {"macOS": "27.2.1"} and other.fixed_version == "150.0.1"
 

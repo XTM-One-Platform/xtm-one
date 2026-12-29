@@ -23,7 +23,7 @@ import pytest
 
 from app.services import ctem_background_passes as passes
 from app.services import ctem_evidence_health as health
-from app.services.ctem.scheduling import evidence_health_pass
+from app.services.ctem.scheduling import evidence_health_pass, pass_budget
 from app.services.organization import profile as oc
 
 SIZES = (112, 111, 111, 111, 111, 111, 111, 111, 111)  # 9 scenarios, 1,000 gaps
@@ -122,7 +122,8 @@ class _Reader:
 def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """The pass with a fake Redis, a patched recorder, and a clock that reads the gaps recorded."""
     from app.core import redis as redis_module
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, organizations
+    from app.services import organizations
+    from app.services.ctem.cases import case_publish, coverage_cases, member_close, signal_admission, signal_record
 
     redis = FakeRedis()
     recorded: list[str] = []
@@ -158,11 +159,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return reader
 
     monkeypatch.setattr(redis_module, "redis_client", _client)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
-    monkeypatch.setattr(ctem_case_loop, "close_first_measured", _close_first_measured)
-    monkeypatch.setattr(ctem_case_loop, "settle_coverage_members", _close_first_measured)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _evaluate)
+    monkeypatch.setattr(member_close, "close_first_measured", _close_first_measured)
+    monkeypatch.setattr(coverage_cases, "settle_coverage_members", _close_first_measured)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(oc, "current_version", _version)
     monkeypatch.setattr(health, "reader_for", _reader_for)
@@ -239,10 +240,10 @@ async def test_a_cancelled_pass_keeps_its_last_batch_cursor_and_gives_the_slot_b
     monkeypatch: pytest.MonkeyPatch, world: dict[str, Any]
 ) -> None:
     """Cancelled past its budget mid-batch: the committed batches stay, the cursor names the last one."""
-    from app.services import ctem_signals
+    from app.services.ctem.cases import signal_record
 
     recorded: list[str] = world["recorded"]
-    original = ctem_signals.record_signal
+    original = signal_record.record_signal
     mid_batch = asyncio.Event()
 
     async def _stuck(db: Any, **kw: Any) -> tuple[object, bool]:
@@ -251,7 +252,7 @@ async def test_a_cancelled_pass_keeps_its_last_batch_cursor_and_gives_the_slot_b
             await asyncio.Event().wait()
         return await original(db, **kw)
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _stuck)
+    monkeypatch.setattr(signal_record, "record_signal", _stuck)
     # Cancelled once the pass is known to be mid-batch, never after a wall-clock delay: a slow runner
     # could spend that delay before the first batch was committed.
     running = asyncio.ensure_future(evidence_health_pass.scheduled_pass(_Db(), deadline=10_000.0))  # type: ignore[arg-type]
@@ -271,8 +272,8 @@ async def test_a_cancelled_pass_keeps_its_last_batch_cursor_and_gives_the_slot_b
 async def test_a_cancelled_evidence_health_pass_says_its_slot_was_given_back(
     monkeypatch: pytest.MonkeyPatch, world: dict[str, Any], caplog: Any
 ) -> None:
-    monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.01)
-    monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.01)
+    monkeypatch.setattr(pass_budget, "PASS_BUDGET_SECONDS", 0.01)
+    monkeypatch.setattr(pass_budget, "PASS_GRACE_SECONDS", 0.01)
 
     async def stuck(_deadline: float) -> None:
         await asyncio.sleep(60)

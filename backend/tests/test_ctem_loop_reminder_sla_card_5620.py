@@ -25,11 +25,11 @@ from pydantic import ValidationError
 
 import app.agents.builtin_agents as ba
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as case_loop
 from app.services import ctem_gate_order
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.cases import ticket_record
 from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
@@ -151,7 +151,7 @@ def test_day_seven_is_stale_and_keep_waiting_rearms_seven_days_later() -> None:
 def test_a_ticket_that_moves_restarts_the_window() -> None:
     case = _case(tickets=[_ticket(NOW - timedelta(days=6))])
     # The pull writes the move through record_ticket, which stamps ``at`` with the move's time.
-    case_loop.record_ticket(
+    ticket_record.record_ticket(
         _Session(),  # type: ignore[arg-type]
         case,
         integration="jira-1",

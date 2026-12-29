@@ -29,12 +29,18 @@ from app.models.organization_asset import OrganizationAsset
 from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import (
-    ctem_case_loop,
-    ctem_case_rescope,
     ctem_inventory_staleness,
-    ctem_sensor_coverage,
 )
 from app.services.ctem.assets import identifier_index
+from app.services.ctem.cases import (
+    case_open,
+    case_publish,
+    case_rescope_run,
+    coverage_cases,
+    coverage_titles,
+    sensor_pass,
+)
+from app.services.ctem.scoping import pending_events
 from app.services.ctem_patch_case_title import set_case_title
 from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -185,9 +191,9 @@ def _pass_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     async def quiet(*_a: Any, **_k: Any) -> None:
         return None
 
-    monkeypatch.setattr(ctem_sensor_coverage, "evaluate", nothing)
-    monkeypatch.setattr(ctem_case_rescope, "daily_blind_spot_pass", nothing)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", quiet)
+    monkeypatch.setattr(sensor_pass, "evaluate", nothing)
+    monkeypatch.setattr(case_rescope_run, "daily_blind_spot_pass", nothing)
+    monkeypatch.setattr(case_publish, "publish_pending", quiet)
 
 
 @asynccontextmanager
@@ -347,8 +353,8 @@ async def test_a_title_someone_set_is_kept_by_a_join_and_by_the_pass() -> None:
             joining.state = "confirmed"
             session.add(joining)
             await session.flush()
-            joined = await ctem_case_loop.open_from_signal(
-                session, joining, events=ctem_case_loop.PendingEvents(), now=NOW
+            joined = await case_open.open_from_signal(
+                session, joining, events=pending_events.PendingEvents(), now=NOW
             )
             assert joined is not None and joined.id == world.case
             await session.commit()
@@ -374,7 +380,7 @@ async def test_a_case_that_becomes_the_roll_up_loses_its_device_title_only(named
             await session.commit()
         await world.join("host-2", on=other.id)
         async with world.sessions() as session:
-            assert await ctem_case_loop.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW) == 1
+            assert await coverage_cases.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW) == 1
             await session.commit()
         assert await world.title() == ("Enrol the lab servers" if named else f"{EDR} 2 devices")
 
@@ -389,7 +395,7 @@ def test_only_the_words_of_the_platform_are_a_coverage_title() -> None:
         "Restore coverage on 27 devices",
         "Restore coverage on 1 device",
     ):
-        assert ctem_case_loop.is_coverage_title(title, cause), title
+        assert coverage_titles.is_coverage_title(title, cause), title
     for title in (
         "Restore coverage of host-1",
         "Enrol the lab servers on 12 devices",
@@ -398,4 +404,4 @@ def test_only_the_words_of_the_platform_are_a_coverage_title() -> None:
         "",
         None,
     ):
-        assert not ctem_case_loop.is_coverage_title(title, cause), title
+        assert not coverage_titles.is_coverage_title(title, cause), title

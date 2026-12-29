@@ -26,8 +26,6 @@ from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
 from app.models.organization import Organization
 from app.models.work_item import WorkItem
-from app.services import ctem_case_issue_fold as fold
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_stall as stall
 from app.services import ctem_decision_groups as groups
 from app.services import ctem_decision_retarget as retarget
@@ -35,6 +33,15 @@ from app.services import decision_router
 from app.services.channel_notices import notice
 from app.services.company_managed_writes import person_writer
 from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
+from app.services.ctem.cases import (
+    case_open,
+    case_publish,
+    decision_group_cards,
+    decision_recheck,
+    member_close,
+    member_reopen,
+)
+from app.services.ctem.scoping import advisory_members, loop_requests, pending_events, stale_decisions
 from app.services.decision_cards import held_answer_key
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_waiting_for_person_postgres import _row
@@ -71,7 +78,7 @@ def _signal(org: uuid.UUID, issue: str, *, ghsa: str = GHSA_1, entry: str | None
         "installed_version": "4.17.20",
     }
     if entry:
-        evidence[fold.SOURCE_ENTRY_EVIDENCE] = entry
+        evidence[advisory_members.SOURCE_ENTRY_EVIDENCE] = entry
     return CtemSignal(
         id=uuid.uuid4(),
         organization_id=org,
@@ -132,7 +139,7 @@ async def _decision(session: Any, case: CtemCase, **kw: Any) -> tuple[Any, WorkI
 
 
 def _held(*signals: str) -> dict[str, Any]:
-    return {retarget.STALE_EVIDENCE_KEY: True, retarget.JOINED_SIGNALS_KEY: list(signals)}
+    return {stale_decisions.STALE_EVIDENCE_KEY: True, stale_decisions.JOINED_SIGNALS_KEY: list(signals)}
 
 
 async def _rows(session: Any, case_id: uuid.UUID, kind: str) -> int:
@@ -142,7 +149,7 @@ async def _rows(session: Any, case_id: uuid.UUID, kind: str) -> int:
 
 @pytest.fixture(autouse=True)
 def published(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    from app.services import ctem_case_opening
+    from app.services.ctem.scoping import opening_pause
 
     async def on(*_a: Any, **_k: Any) -> bool:
         return True
@@ -153,29 +160,29 @@ def published(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         seen.append(events)
         return 0
 
-    monkeypatch.setattr(ctem_case_opening, "is_on", on)
-    monkeypatch.setattr(loop, "publish_pending", publish)
+    monkeypatch.setattr(opening_pause, "is_on", on)
+    monkeypatch.setattr(case_publish, "publish_pending", publish)
     return seen
 
 
 def test_the_entry_the_source_names_is_part_of_the_identity() -> None:
     org = uuid.uuid4()
     first = _signal(org, "1")
-    assert fold.join_identity(first) == fold.join_identity(_signal(org, "2"))
-    assert fold.join_identity(first) != fold.join_identity(_signal(org, "3", entry=ENTRY_B)), "another branch"
-    assert fold.join_identity(_signal(org, "4", entry=None)) is None, "an unknown entry is never identical"
-    assert fold.join_identity(first) != fold.join_identity(_signal(org, "5", ghsa=GHSA_2))
-    assert fold.member_identity(first) is None, "the boot repair never folds an advisory"
+    assert advisory_members.join_identity(first) == advisory_members.join_identity(_signal(org, "2"))
+    assert advisory_members.join_identity(first) != advisory_members.join_identity(_signal(org, "3", entry=ENTRY_B)), "another branch"
+    assert advisory_members.join_identity(_signal(org, "4", entry=None)) is None, "an unknown entry is never identical"
+    assert advisory_members.join_identity(first) != advisory_members.join_identity(_signal(org, "5", ghsa=GHSA_2))
+    assert advisory_members.member_identity(first) is None, "the boot repair never folds an advisory"
     with_cve = _signal(org, "6", ghsa=CVE)
-    assert fold.member_identity(with_cve) is not None
-    assert fold.join_identity(with_cve) == fold.member_identity(with_cve)
+    assert advisory_members.member_identity(with_cve) is not None
+    assert advisory_members.join_identity(with_cve) == advisory_members.member_identity(with_cve)
 
 
 def test_the_listener_records_the_entry_of_a_delivery() -> None:
     row: Any = SimpleNamespace(object_types=())
     payload = {"event_type": "issue.open.created", "payload": {"issue_id": 7, "code_repo_id": 2169024}}
     out = _aikido_signal(row, payload)
-    assert out is not None and out["evidence"][fold.SOURCE_ENTRY_EVIDENCE] == ENTRY_B
+    assert out is not None and out["evidence"][advisory_members.SOURCE_ENTRY_EVIDENCE] == ENTRY_B
 
 
 async def test_a_repeat_folds_and_a_burst_from_another_branch_asks_the_loop_once() -> None:
@@ -184,25 +191,25 @@ async def test_a_repeat_folds_and_a_burst_from_another_branch_asks_the_loop_once
         first, second = _signal(org, "1"), _signal(org, "2", ghsa=GHSA_2)
         case = await _case(session, first, second)
         _, item = await _decision(session, case)
-        events = loop.PendingEvents()
+        events = pending_events.PendingEvents()
 
         async def join(signal: CtemSignal, at: datetime) -> None:
             session.add(signal)
             await session.flush()
-            assert await loop.join_case(session, signal, case, events=events, now=at)
+            assert await case_open.join_case(session, signal, case, events=events, now=at)
 
         repeat = _signal(org, "3")
         await join(repeat, NOW)
-        assert (repeat.decision or {})[fold.FOLDED_INTO] == f"signal:{first.id}"
+        assert (repeat.decision or {})[advisory_members.FOLDED_INTO] == f"signal:{first.id}"
         assert item.payload == {} and events.items == []
         assert await _rows(session, case.id, "loop_requested") == 0
 
         late = [_signal(org, "4", entry=ENTRY_B), _signal(org, "5", ghsa=GHSA_2, entry=ENTRY_B)]
         for n, signal in enumerate(late):
             await join(signal, NOW + timedelta(seconds=1.4 * n))
-            assert fold.FOLDED_INTO not in (signal.decision or {})
-        assert item.payload[retarget.JOINED_SIGNALS_KEY] == [str(s.id) for s in late]
-        assert [name for name, *_ in events.items] == [loop.CASE_RESCOPE_REQUESTED]
+            assert advisory_members.FOLDED_INTO not in (signal.decision or {})
+        assert item.payload[stale_decisions.JOINED_SIGNALS_KEY] == [str(s.id) for s in late]
+        assert [name for name, *_ in events.items] == [loop_requests.CASE_RESCOPE_REQUESTED]
         assert await _rows(session, case.id, "loop_requested") == 1
 
         await join(_signal(org, "6", ghsa=GHSA_3), NOW + timedelta(minutes=5))
@@ -278,14 +285,14 @@ async def test_a_grouped_close_a_signal_holds_says_why_and_runs_the_case() -> No
         )
         reruns: list[Any] = []
         out = await groups.fan_out(
-            session, group, option=groups.DECLINE_ALL, answer={"answered_by": "Ada"}, note="n", reruns=reruns
+            session, group, option=decision_group_cards.DECLINE_ALL, answer={"answered_by": "Ada"}, note="n", reruns=reruns
         )
         assert out == ([], False)
         assert item.needs_human is True and "s1 joined the case" in (item.description or "").splitlines()[0]
         stored = (item.payload or {})["answer"]
         assert stored["option"] == "reject" and stored["answered_by"] == "Ada"
-        assert stored[retarget.NOT_APPLIED_KEY] == retarget.NOT_APPLIED_EVIDENCE
-        assert [name for name, *_ in reruns[0].items] == [loop.CASE_RESCOPE_REQUESTED]
+        assert stored[decision_recheck.NOT_APPLIED_KEY] == retarget.NOT_APPLIED_EVIDENCE
+        assert [name for name, *_ in reruns[0].items] == [loop_requests.CASE_RESCOPE_REQUESTED]
         assert case.state == "analyzing"
 
 
@@ -297,11 +304,11 @@ async def test_a_member_closes_only_once_every_folded_signal_closed_at_source(ad
         repeat = _signal(org, "2", ghsa=advisory)
         session.add(repeat)
         await session.flush()
-        assert await loop.join_case(session, repeat, case, now=NOW)
-        assert fold.FOLDED_INTO in (repeat.decision or {})
+        assert await case_open.join_case(session, repeat, case, now=NOW)
+        assert advisory_members.FOLDED_INTO in (repeat.decision or {})
 
         async def close(issue: str) -> int:
-            return await loop.close_signal_members(
+            return await member_close.close_signal_members(
                 session, organization_id=org, provider="aikido", external_id=issue, now=NOW
             )
 
@@ -309,7 +316,7 @@ async def test_a_member_closes_only_once_every_folded_signal_closed_at_source(ad
         assert await close("1") == 0
         assert await _rows(session, case.id, "note") == 1, "a replayed close writes nothing"
         assert await close("2") == 1 and case.state == "resolved"
-        reopened = await loop.reopen_signal_members(
+        reopened = await member_reopen.reopen_signal_members(
             session, organization_id=org, provider="aikido", external_id="2", now=NOW + timedelta(minutes=1)
         )
         assert reopened == 1 and case.state != "resolved"
@@ -325,7 +332,7 @@ async def test_a_folded_signal_closed_before_the_mark_existed_is_read_from_its_f
         repeat = _signal(org, "2", ghsa=CVE)
         session.add(repeat)
         await session.flush()
-        assert await loop.join_case(session, repeat, case, now=NOW)
+        assert await case_open.join_case(session, repeat, case, now=NOW)
         assert CLOSED_AT_SOURCE not in (repeat.decision or {})
         for n, state in enumerate(states):
             session.add(
@@ -341,7 +348,7 @@ async def test_a_folded_signal_closed_before_the_mark_existed_is_read_from_its_f
             )
         await session.flush()
         assert (
-            await loop.close_signal_members(session, organization_id=org, provider="aikido", external_id="1", now=NOW)
+            await member_close.close_signal_members(session, organization_id=org, provider="aikido", external_id="1", now=NOW)
             == closed
         )
 
@@ -397,5 +404,5 @@ async def test_a_signal_that_joined_during_the_run_outdates_the_decision_it_file
             assert await retarget.flag_joined_during_run(str(item_id), key) == [], "a decision naming it is left alone"
         async with db.sessions() as session:
             stored = await session.get(WorkItem, item_id)
-            assert stored is not None and (stored.payload or {})[retarget.JOINED_SIGNALS_KEY] == [during]
+            assert stored is not None and (stored.payload or {})[stale_decisions.JOINED_SIGNALS_KEY] == [during]
             assert await _rows(session, case_id, "loop_requested") == 1

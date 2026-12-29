@@ -26,11 +26,10 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening, ctem_scope_gate_store
 from app.services import ctem_case_side_findings as side
-from app.services import ctem_control_source_members as source
 from app.services import ctem_signals as signals
+from app.services.ctem.cases import control_members, signal_admission, signal_record, source_control_reads
+from app.services.ctem.scoping import case_fix, case_join, control_signals, opening_pause
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -42,9 +41,9 @@ OLD_KEY = f"control_decay:asset:{DEVICE}"
 
 
 def _member(key: str, **evidence: Any) -> side.SideFinding:
-    named = source.member_evidence(key)
+    named = source_control_reads.member_evidence(key)
     assert named is not None
-    return side.SideFinding(DEVICE, "asset", "control_decay", loop.CONTROL_MEMBER_SOURCE, {**named, **evidence})
+    return side.SideFinding(DEVICE, "asset", "control_decay", control_members.CONTROL_MEMBER_SOURCE, {**named, **evidence})
 
 
 # --- The key ---------------------------------------------------------------------------
@@ -74,7 +73,7 @@ def test_no_other_signal_changes_key() -> None:
 
 def test_a_member_names_the_case_that_records_it_not_the_one_its_reading_came_from() -> None:
     reading = {"check_id": "scid-5091", "devices": [DEVICE], "found_on_case": "another"}
-    assert "found_on_case" not in loop.control_member_evidence(reading)
+    assert "found_on_case" not in control_members.control_member_evidence(reading)
 
 
 # --- The cases, on PostgreSQL ------------------------------------------------------------
@@ -90,8 +89,8 @@ async def _database() -> AsyncIterator[async_sessionmaker[Any]]:
 def _loop(monkeypatch: pytest.MonkeyPatch) -> None:
     """The source lists the device failing every control; the gate confirms a new signal; opening is on."""
 
-    async def read(_db: Any, _key: str, **_k: Any) -> source.SourceRead:
-        return source.SourceRead(devices=[DEVICE], details={}, tried_at=NOW.isoformat())
+    async def read(_db: Any, _key: str, **_k: Any) -> source_control_reads.SourceRead:
+        return source_control_reads.SourceRead(devices=[DEVICE], details={}, tried_at=NOW.isoformat())
 
     async def gate(_db: Any, row: Any, *, created: bool) -> None:
         if created:
@@ -103,10 +102,10 @@ def _loop(monkeypatch: pytest.MonkeyPatch) -> None:
     async def nothing(*_a: Any, **_k: Any) -> None:
         return None
 
-    monkeypatch.setattr(source, "read_source", read)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", gate)
-    monkeypatch.setattr(ctem_case_opening, "is_on", opening_on)
-    monkeypatch.setattr(loop, "flag_decisions_on_join", nothing)
+    monkeypatch.setattr(source_control_reads, "read_source", read)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", gate)
+    monkeypatch.setattr(opening_pause, "is_on", opening_on)
+    monkeypatch.setattr(case_join, "flag_decisions_on_join", nothing)
 
 
 async def _case(session: Any, org: uuid.UUID, key: str, state: str = "new") -> CtemCase:
@@ -124,8 +123,8 @@ async def _org(session: Any) -> uuid.UUID:
 
 
 async def _sweep(session: Any, case: CtemCase, *, at: datetime = NOW) -> int:
-    fix = loop.CaseFix(key=case.keys[0], kind="restore_control", title=case.title)
-    done = await loop._record_control_members(session, case, fix, now=at)
+    fix = case_fix.CaseFix(key=case.keys[0], kind="restore_control", title=case.title)
+    done = await control_members.record_control_members(session, case, fix, now=at)
     await session.flush()
     return done
 
@@ -180,7 +179,7 @@ async def test_the_same_control_read_twice_is_one_signal_and_no_new_event() -> N
         assert await _sweep(session, case, at=NOW + timedelta(hours=1)) == 0
         assert await _events(session, case) == before
         # The intake itself: the same member seen again is a re-sighting of the one signal.
-        row, created = await signals.record_signal(
+        row, created = await signal_record.record_signal(
             session,
             organization_id=case.organization_id,
             signal=side.signal_input(_member(SCID), case_id=case.id),
@@ -204,7 +203,7 @@ async def _stored_under_the_old_key(session: Any, on: CtemCase | None, key: str)
         subject_kind="asset",
         subject_ref=DEVICE,
         dedupe_key=OLD_KEY,
-        evidence={**(source.member_evidence(HEALTH) or {}), **(source.member_evidence(key) or {})},
+        evidence={**(source_control_reads.member_evidence(HEALTH) or {}), **(source_control_reads.member_evidence(key) or {})},
         state="case_opened" if on else "new",
         case_id=on.id if on else None,
         recorded_via="listener",
@@ -231,7 +230,7 @@ def _recorded_event(case: CtemCase, signal: CtemSignal, key: str) -> CtemCaseEve
         issue=f"signal:{signal.id}",
         to_value=side.RECORDED,
         reason=json.dumps(
-            {"subject": DEVICE, "source": loop.CONTROL_MEMBER_SOURCE, "evidence": source.member_evidence(key)}
+            {"subject": DEVICE, "source": control_members.CONTROL_MEMBER_SOURCE, "evidence": source_control_reads.member_evidence(key)}
         ),
     )
 
@@ -244,7 +243,7 @@ async def test_a_device_the_old_key_left_on_another_case_joins_at_the_next_sweep
         org = await _org(session)
         a, b = await _case(session, org, HEALTH, first_state), await _case(session, org, SCID)
         old = await _stored_under_the_old_key(session, a, SCID)
-        assert loop.control_fix_of(old) == loop.control_fix_of(_Named(source.member_evidence(SCID)))
+        assert control_signals.control_fix_of(old) == control_signals.control_fix_of(_Named(source_control_reads.member_evidence(SCID)))
         session.add(_recorded_event(b, old, SCID))
         await session.flush()
         await _sweep(session, b)
@@ -290,7 +289,7 @@ async def test_a_waiting_signal_under_the_old_key_is_met_by_its_own_control_only
         org = await _org(session)
         case = await _case(session, org, SCID)
         old = await _stored_under_the_old_key(session, None, stored_control)
-        row, created = await signals.record_signal(
+        row, created = await signal_record.record_signal(
             session,
             organization_id=org,
             signal=side.signal_input(_member(SCID), case_id=case.id),

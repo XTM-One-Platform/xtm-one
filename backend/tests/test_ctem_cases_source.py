@@ -216,7 +216,7 @@ async def test_recompute_merges_and_resolves_only_what_the_reader_confirms_close
     monkeypatch.setattr(source, "read_open_issues", read)
     monkeypatch.setattr(source.store, "apply_recompute", apply)
     monkeypatch.setattr(source.store, "member_ids", members)
-    monkeypatch.setattr("app.services.ctem_cases_view.forget_view", forget)
+    monkeypatch.setattr("app.services.ctem.cases.view_generation.forget_view", forget)
     answer = await source.recompute_for_user(db, organization_id=uuid.uuid4(), user_id="u-1", vertical="cyber")
     assert answer["applied"] is True and answer["created"] == 1 and answer["issues"] == 1
     # #4592: the remap commits before the first case, the last case's write at the end; every write
@@ -307,14 +307,14 @@ async def test_recompute_applies_when_opencti_and_openaev_answer(monkeypatch):
         return None
 
     db = _write_db()
-    monkeypatch.setattr(source, "_organization_software", stack)
+    monkeypatch.setattr(source, "organization_software", stack)
     monkeypatch.setattr(source, "user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti", read_opencti)
     monkeypatch.setattr(source, "attach_probe", lambda headers, base_url: headers)
     monkeypatch.setattr(openaev_common, "_api", _aev_findings_api([]))
     monkeypatch.setattr(source.store, "member_ids", members)
     monkeypatch.setattr(source.store, "apply_recompute", apply)
-    monkeypatch.setattr("app.services.ctem_cases_view.forget_view", forget)
+    monkeypatch.setattr("app.services.ctem.cases.view_generation.forget_view", forget)
     answer = await source.recompute_for_user(db, organization_id=uuid.uuid4(), user_id="u-1", vertical="cyber")
     assert answer["missing"] == [] and answer["applied"] is True
     assert applied == [["openaev:f-1", "opencti:v-1"]]

@@ -19,6 +19,7 @@ import pytest
 
 from app.agents import builtin_agents, openaev_detection_desk
 from app.services import ctem_execution_failure_link as link
+from app.services.ctem.decisions import execution_failure_cases
 
 # A fixed id: a random one at import names the parametrized cases differently on each xdist worker.
 CASE = "5d8f3c2a-1b4e-4a6f-9c7d-2e1f0a9b8c7d"
@@ -198,11 +199,11 @@ async def test_a_fault_with_no_waiting_gate_links_the_case_and_says_the_next_val
     # #5558: the report and the payload list every case the fault hits.
     assert linked.report == {
         "case_id": CASE,
-        link.CASE_IDS_KEY: [CASE],
+        execution_failure_cases.CASE_IDS_KEY: [CASE],
         link.GATE_ID_KEY: None,
         link.NEXT_VALIDATION_KEY: True,
     }
-    assert linked.payload[link.CASE_IDS_KEY] == [CASE]
+    assert linked.payload[execution_failure_cases.CASE_IDS_KEY] == [CASE]
     assert done_gate.status == "done" and done_gate.blocked_on is None
 
 

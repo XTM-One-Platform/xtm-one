@@ -16,9 +16,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop, ctem_case_rescope, ctem_sensor_coverage, ctem_signals
+from app.services import ctem_case_rescope, ctem_sensor_coverage
 from app.services import ctem_inventory_staleness as staleness
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.cases import case_rescope_run, coverage_cases, sensor_pass, signal_record
 from app.services.ctem.scheduling import inventory_staleness_pass
 from app.services.organization import profile as organization_context
 from tests.test_ctem_inventory_staleness_resume_3578 import ORG, _records, world  # noqa: F401 - world is a fixture
@@ -125,9 +126,9 @@ def estate(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNam
         monkeypatch.setattr(ctem_sensor_coverage, name, _nothing)
     monkeypatch.setattr(ctem_case_rescope, "refused_premises", _nothing)
     monkeypatch.setattr(ctem_case_rescope, "PAGE", 4)
-    monkeypatch.setattr(ctem_case_rescope, "rescope", _rescope)
-    monkeypatch.setattr(ctem_case_loop, "coverage_case_ids", _case_ids)
-    monkeypatch.setattr(ctem_case_loop, "settle_coverage_member", _settle)
+    monkeypatch.setattr(case_rescope_run, "rescope", _rescope)
+    monkeypatch.setattr(coverage_cases, "coverage_case_ids", _case_ids)
+    monkeypatch.setattr(coverage_cases, "settle_coverage_member", _settle)
     return world
 
 
@@ -179,7 +180,7 @@ async def test_without_a_deadline_the_final_part_runs_whole(estate: SimpleNamesp
 async def test_a_run_cancelled_in_the_final_part_resumes_from_its_last_page(
     estate: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    record = ctem_signals.record_signal
+    record = signal_record.record_signal
     calls = 0
 
     async def _cut(*args: Any, **kwargs: Any) -> Any:
@@ -189,7 +190,7 @@ async def test_a_run_cancelled_in_the_final_part_resumes_from_its_last_page(
             raise asyncio.CancelledError
         return await record(*args, **kwargs)
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _cut)
+    monkeypatch.setattr(signal_record, "record_signal", _cut)
     with pytest.raises(asyncio.CancelledError):
         await inventory_staleness_pass.scheduled_pass(_Db(), deadline=estate.clock.now + 1000)  # type: ignore[arg-type]
     assert staleness._SLOT_KEY not in estate.redis.store
@@ -213,7 +214,7 @@ async def test_a_stop_after_sensor_coverage_does_not_run_it_again(
     async def _never(*_a: Any, **_k: Any) -> Any:
         raise AssertionError("sensor coverage ended in the first run")
 
-    monkeypatch.setattr(ctem_sensor_coverage, "evaluate", _never)
+    monkeypatch.setattr(sensor_pass, "evaluate", _never)
     out, _ = await _until_complete(estate, 1000)
     assert _final(out) == WHOLE
 
@@ -342,7 +343,7 @@ async def test_an_unreadable_final_part_is_dropped(estate: SimpleNamespace, chan
 async def test_a_case_that_cannot_be_settled_keeps_those_before_it(
     estate: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settle = ctem_case_loop.settle_coverage_member
+    settle = coverage_cases.settle_coverage_member
     trail: list[str] = []
 
     async def _fails(db: Any, case_id: uuid.UUID, **kwargs: Any) -> int:
@@ -357,6 +358,6 @@ async def test_a_case_that_cannot_be_settled_keeps_those_before_it(
         async def rollback(self) -> None:
             trail.append("rollback")
 
-    monkeypatch.setattr(ctem_case_loop, "settle_coverage_member", _fails)
+    monkeypatch.setattr(coverage_cases, "settle_coverage_member", _fails)
     out = await staleness._settle_coverage_cases(_Trail(), organization_id=ORG, now=datetime.now(UTC))  # type: ignore[arg-type]
     assert out == {"failed": True} and trail == ["commit", "rollback"]

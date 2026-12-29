@@ -23,6 +23,8 @@ from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_ticketing as ticketing
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_merge
+from app.services.ctem.scoping import case_history
 
 ORG = uuid.uuid4()
 NOW = datetime.now(UTC)
@@ -112,7 +114,7 @@ def api(monkeypatch):
     monkeypatch.setattr(api_module, "get_primary", _primary)
     monkeypatch.setattr(store, "list_cases", _list)
     monkeypatch.setattr(store, "get_case", _get)
-    monkeypatch.setattr(store, "events_of", _events_of)
+    monkeypatch.setattr(case_history, "events_of", _events_of)
     # The list page reads the position columns and the newest versions record (#4671).
     monkeypatch.setattr(store, "position_events_of", _events_of)
     monkeypatch.setattr(store, "latest_versions_of", _events_of)
@@ -165,9 +167,9 @@ def api(monkeypatch):
         # The open decision keys (#1954), read once by the case read for both reads above (#3164).
         return set()
 
-    from app.services import ctem_gate_order
+    from app.services.ctem.cases import open_gates
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open_gate_item_keys)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _open_gate_item_keys)
     # XTM One mode: the platform mode of the test settings already is xtm_one.
     monkeypatch.setattr(api_module, "_require_xtm_one", lambda: None)
 
@@ -180,16 +182,17 @@ def api(monkeypatch):
 
     # A write's case events (ctem_case.owner_changed on Start or a reassignment, #4053) are recorded,
     # never published: the publisher drops demo cases through its own PostgreSQL session (#3475).
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
     seen.published = []
 
-    async def _publish(pending: ctem_case_loop.PendingEvents | None) -> int:
+    async def _publish(pending: pending_events.PendingEvents | None) -> int:
         items = list(pending.items) if pending else []
         seen.published.extend(name for name, _data, _id in items)
         return len(items)
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
 
     @asynccontextmanager
     async def _detail_session() -> AsyncIterator[_Db]:
@@ -598,7 +601,7 @@ async def test_a_merge_needs_every_case_visible_to_the_caller(api, monkeypatch):
     async def _merge(*_a, **kw):
         called.append(kw)
 
-    monkeypatch.setattr(store, "merge_cases", _merge)
+    monkeypatch.setattr(case_merge, "merge_cases", _merge)
     async with api.client as client:
         response = await client.post(
             "/api/v1/ctem-cases/merge", json={"target_id": str(api.case.id), "case_ids": [str(uuid.uuid4())]}
@@ -619,7 +622,7 @@ async def test_a_merge_into_a_visible_case_answers_the_survivor(api, monkeypatch
     async def _get(db: object, case_id: object, *, organization_id: object, **_options: object) -> object:
         return await real_get(db, api.case.id if case_id == other else case_id, organization_id=organization_id)
 
-    monkeypatch.setattr(store, "merge_cases", _merge)
+    monkeypatch.setattr(case_merge, "merge_cases", _merge)
     monkeypatch.setattr(store, "get_case", _get)
     async with api.client as client:
         response = await client.post(

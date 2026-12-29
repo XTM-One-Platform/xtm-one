@@ -24,8 +24,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents import builtin_agents
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
-from app.services import ctem_cases_store, ctem_gate_order
+from app.services import ctem_cases_store
 from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import open_gates
+from app.services.ctem.scoping import accept_answers
 from app.services.work_item import accepts_as_person, accepts_risk_option, accepts_risk_text
 
 NOW = datetime(2026, 12, 17, 9, 0, tzinfo=UTC)
@@ -71,7 +73,7 @@ def _no_open_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
 
 
 @pytest.fixture
@@ -194,7 +196,7 @@ async def test_an_accept_option_on_mobilize_accepts_as_the_person_never_with_the
     assert case.state == "accepted_risk"
     assert writes[0]["actor"] == PERSON and writes[0]["actor_kind"] == "user"
     assert case.accepted_reason not in ("Accept the risk", "accept_risk")
-    assert case.accepted_reason == answer.ANSWERED_ACCEPT_REASON.format(gate=MOBILIZE)
+    assert case.accepted_reason == accept_answers.ANSWERED_ACCEPT_REASON.format(gate=MOBILIZE)
     assert case.accepted_until == datetime(2026, 12, 17, 23, 59, 59, tzinfo=UTC) + rules.DEFAULT_MAX_ACCEPTANCE
     assert str(case.owner_user_id) == PERSON and item.status == "done"
     assert f"decision {item.id}" in str(writes[0]["evidence"])
