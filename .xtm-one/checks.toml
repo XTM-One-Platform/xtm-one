@@ -306,8 +306,11 @@ depends_on = ["lab-opencti"]
 # connectors manifest, runs graphql-codegen and the esbuild development build, starts the backend on 4100 against
 # the lab's OpenSearch, RabbitMQ, Redis and S3 under its own prefixes (migrations run at boot), compiles Relay and
 # serves the front through a proxy that signs every request in as the lab admin. It seeds a label, a vocabulary
-# entry and one filled and one empty Organization, Individual, Sector, System, Malware, Indicator and Report; the
-# start answer lists their pages ("seeded opencti page <label>: <url>"). A PR adds its own seed in
+# entry, one filled and one empty Organization, Individual, Sector, Indicator, System, Malware, Vulnerability and
+# Report, one attack pattern and one intrusion set; the start answer lists the last 12 pages ("seeded opencti page
+# <label>: <url>"). OpenCTI is connected to an OpenAEV and an OpenCRQ stub the script serves on 3502, so the
+# counterpart cards render with no edit (#7248); env = { LAB_OPENCTI_XTM = "off" } on this service leaves both not
+# connected. A PR adds its own seed in
 # opencti-lab-seed.json at this checkout's root: GraphQL entries, a playbook, or {label, script, path?} naming the PR's
 # own .mjs/.js seed, run with the lab's pinned node (OPENCTI_URL, OPENCTI_TOKEN in its environment). Theme: /lab/theme/dark or /lab/theme/light (?next=<path>). Heavy
 # (the four OpenCTI store image keys, a full backend build), started only on purpose.
