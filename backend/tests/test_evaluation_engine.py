@@ -1371,12 +1371,16 @@ def _run_prose_evaluation(
         async def _mock_kb_state(_db, _agent):
             return []
 
+        async def _mock_run_state(*_args, **_kwargs):
+            return {}
+
         async def _mock_find_reusable(*_args, **_kwargs):
             return reuse_source
 
         evaluation.reuse_default = "on"
         monkeypatch.setattr(run_params, "get_run_params", _mock_run_params)
         monkeypatch.setattr(ee, "load_agent_kb_state", _mock_kb_state)
+        monkeypatch.setattr(ee, "capture_run_state", _mock_run_state)
         monkeypatch.setattr(ee, "_find_reusable_prediction", _mock_find_reusable)
 
     if break_run_config:

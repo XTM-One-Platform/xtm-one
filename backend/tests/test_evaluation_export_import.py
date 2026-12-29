@@ -55,6 +55,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 # scored result, and the next recompute averages it in.
 
 
+_ROUND_TRIP_RUN_STATE = {"agent": {"name": "Agent"}, "output_format": "plain_text", "max_iterations": 30}
 _ROUND_TRIP_CHAIN = {
     "calls": [
         {
@@ -107,6 +108,7 @@ async def _export_fixture(sm):
             execution_mode="full_loop",
             apply_prompt_guards=True,
             require_tool_approval=True,
+            run_state=_ROUND_TRIP_RUN_STATE,
         )
         s.add(run)
         await s.flush()
@@ -451,6 +453,8 @@ async def test_a_round_trip_keeps_what_each_run_and_result_recorded(monkeypatch)
         assert run.execution_mode == "full_loop"
         assert (evaluation.apply_prompt_guards, run.apply_prompt_guards) == (True, True)
         assert (evaluation.require_tool_approval, run.require_tool_approval) == (True, True)
+        # The record of what the agent ran with travels with the run.
+        assert run.run_state == _ROUND_TRIP_RUN_STATE
     finally:
         await cleanup()
 

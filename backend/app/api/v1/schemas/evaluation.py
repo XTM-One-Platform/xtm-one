@@ -807,6 +807,10 @@ class EvaluationRunResponse(BaseModel):
     # snapshotted version is absent rather than null — there is nothing to pin,
     # and `load_skill` falls back to live content — so the value is never `None`.
     skill_versions: dict[str, int] | None = None
+    # The rest of what the agent ran with: its settings and a digest of the
+    # content they point to (`services/evaluation/run_state.py`). `null` on LLM
+    # Only, a flow, an external subject, or a run older than the column.
+    run_state: dict[str, Any] | None = None
     # Score lineage and judge provenance. `null` on runs older
     # than their column, and meaningful: the first reads "scored by an unknown
     # suite", the second "the judge was not yet suppressible, so this run was
@@ -1324,6 +1328,7 @@ class PackagedRun(BaseModel):
     prompt_versions: dict | None = None
     agent_config_versions: dict | None = None
     skill_versions: dict | None = None
+    run_state: dict | None = None
     score: FiniteFloat | None = None
     f1_score: FiniteFloat | None = None
     duration_seconds: FiniteFloat | None = None
