@@ -84,7 +84,7 @@ MAX_FINDINGS_PER_READ = 500_000
 #: cut it before its commit, so nothing of the read was ever kept.
 UPSERT_BATCH = 500
 #: Integration ids a complete read naming its own integration replaces on the same assets (#5062, #5173): an
-#: older build's empty id, and the provider-level webhook route's (``ctem_signal_sources.OAUTH_DEFAULT_INTEGRATION``).
+#: older build's empty id, and the provider-level webhook route's (``signal_sources.OAUTH_DEFAULT_INTEGRATION``).
 REPLACED_INTEGRATION_IDS: tuple[str, ...] = ("", "oauth_default")
 
 
@@ -326,7 +326,7 @@ def provider_key(name: str | None) -> str:
     name folded to lower case, so a reader, a destination's Sources choice and a Loop check never
     disagree on the spelling of one provider.
     """
-    from app.services.ctem_signal_sources import signal_provider_key
+    from app.services.ctem.signals.signal_sources import signal_provider_key
 
     folded = str(name or "").strip().lower()
     return (signal_provider_key(folded) or folded)[:40]
@@ -499,7 +499,7 @@ def software_ecosystem(evidence: Mapping[str, Any]) -> str:
     named = _text(evidence.get("ecosystem"), _MAX["ecosystem"]).lower()
     if named:
         return named
-    from app.services.ctem_product_identity import purl_fields
+    from app.services.ctem.assets.product_identity import purl_fields
 
     found = purl_fields(str(evidence.get("purl") or ""))
     return found[0][: _MAX["ecosystem"]] if found else ""
@@ -530,7 +530,7 @@ def rows_of_read(
 # ── intake switch ─────────────────────────────────────────────────────────
 
 
-#: Seconds a read intake map is trusted (as the exclusion maps, ``ctem_signal_sources.EXCLUSIONS_TTL_SECONDS``):
+#: Seconds a read intake map is trusted (as the exclusion maps, ``signal_sources.EXCLUSIONS_TTL_SECONDS``):
 #: a catch-up storm of deliveries reads it once; a switch changed here is seen at once (:func:`set_intake`).
 INTAKE_TTL_SECONDS = 30.0
 _intake_cache: tuple[float, dict[str, bool]] | None = None
@@ -746,7 +746,7 @@ def on_an_asset() -> Any:
 
     An OpenCTI vulnerability signal (the object, its ``has``, its sighting) names no asset; before #5820 it was
     stored with ``asset_key`` = its CVE. The hourly pass deletes them (#6863,
-    ``ctem_signal_listeners.delete_subject_findings``); the case page and the counts skip them until then.
+    ``signal_listeners.delete_subject_findings``); the case page and the counts skip them until then.
     """
     from app.models.exposure_finding import ExposureFinding as F
 
@@ -990,7 +990,7 @@ async def record(
     statement; an asset whose write fails is rolled back alone and counted in ``errors``, never the whole read.
 
     #5403: *written_before* is what the earlier chunks of the same read wrote (a read written chunk by chunk,
-    ``ctem_code_findings.record_findings``): the cap :data:`MAX_FINDINGS_PER_READ` counts them.
+    ``code_findings.record_findings``): the cap :data:`MAX_FINDINGS_PER_READ` counts them.
 
     #6632: with *activity* (what the read says of each asset's last data), a gone finding is marked fixed only when
     ``exposure_finding_holds.settle`` proves it gone; else it is held, open. Without it, gone is fixed as before.

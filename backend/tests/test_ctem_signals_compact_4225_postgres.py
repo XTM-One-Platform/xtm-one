@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import event
 
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_signals as signals
+from app.services.ctem.signals import signals
 from tests.test_ctem_signals_postgres import _database, _org
 
 pytestmark = pytest.mark.integration

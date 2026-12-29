@@ -263,7 +263,7 @@ _CTEM_CASE_KEYS = (
     "vertical",
     "state",
     "trigger_path",
-    # The fleet that runs the case (#1390, services/ctem_case_routing.py): the CTEM loop
+    # The fleet that runs the case (#1390, services/ctem/cases/case_routing.py): the CTEM loop
     # unless an active use-case fleet takes the case's path.
     "owner_fleet",
 )
@@ -602,7 +602,7 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     },
     "ctem_case.opened": {
         "description": (
-            "A CTEM case was opened from a confirmed, in-scope exposure signal (services/ctem_case_loop.py): "
+            "A CTEM case was opened from a confirmed, in-scope exposure signal (services/ctem/cases/case_open.py): "
             "start a fleet run from the case. Payload: case_id, vertical, state, trigger_path, owner_fleet "
             "(the fleet that runs it); read the "
             "case with get_ctem_case. Heard only when the user the subscription runs as sees the case "
@@ -688,7 +688,7 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     "ctem_case.validation_started": {
         "description": (
             "A CTEM validation or re-test simulation was launched in OpenAEV (manage_openaev_scenario launch, "
-            "services/ctem_validation_window.py, #3620): the declared activity window, once per case waiting on "
+            "services/ctem/validation/validation_window.py, #3620): the declared activity window, once per case waiting on "
             "the scenario or simulation, else once with case_id null; also written on the case history "
             "(validation_window). Match an EDR alert to it by device and time. Payload: the case fields (or "
             "case_id null), simulation_id, scenario_id, platform_url, assets [{id, name, hostname, agent_ids}], "
@@ -700,7 +700,7 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     "ctem_case.validation_finished": {
         "description": (
             "An OpenAEV result a CTEM case waits on arrived (a simulation it references finished, a finding it "
-            "holds changed or was deleted; services/ctem_openaev_events.py), once per case and occurrence: read "
+            "holds changed or was deleted; services/ctem/cases/openaev_events.py), once per case and occurrence: read "
             "the result and write it on the case with record_ctem_case_validation. Payload: the case fields and "
             "openaev {event, resource_type, resource_id, platform_url}; for a simulation whose launch declared "
             "its window (#3620) also simulation_id, scenario_id, assets, started_at and finished_at, and raised "
@@ -713,14 +713,14 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     "ctem_case.retest_requested": {
         "description": (
             "The remediation ticket of an open CTEM case reached done in the declared ticketing system "
-            "(services/ctem_ticketing.py): run the re-test; the case closes on its result, never on the ticket. "
+            "(services/ctem/ticketing/ticketing.py): run the re-test; the case closes on its result, never on the ticket. "
             "Payload: the case fields, ticket_integration, ticket_key. Heard only by readers of the case."
         ),
         "filter_keys": _CTEM_CASE_KEYS,
     },
     "ctem_case.opening_changed": {
         "description": (
-            "An administrator turned CTEM case opening on or off (#1951, services/ctem_case_opening.py). "
+            "An administrator turned CTEM case opening on or off (#1951, services/ctem/cases/case_opening.py). "
             "Off: no confirmed signal opens a case, they wait; on: the waiting signals open their cases "
             "at once. Payload: vertical, on, changed_by (user id), waiting (confirmed signals with no case)."
         ),
@@ -728,7 +728,7 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     },
     "ctem_signal.recorded": {
         "description": (
-            "A CTEM signal was seen for the first time (services/ctem_signals.py), after the scope gate gave it "
+            "A CTEM signal was seen for the first time (services/ctem/signals/signals.py), after the scope gate gave it "
             "its first verdict; a re-sighting raises nothing. Payload: signal_id, trigger_path, lens, "
             "source_provider, subject_kind, verdict (confirmed, to_validate, watchlist, discarded, or null when "
             "the gate did not run), case_id, pir_floor_met (a PIR score reached the policy threshold), "
@@ -742,9 +742,8 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     "ctem_signal.triaged": {
         "description": (
             "The scope gate changed the verdict of a CTEM signal after its first sighting (an on-demand or "
-            "bulk evaluation, services/ctem_scope_gate_store.py): confirmed, to_validate, watchlist or "
-            "discarded. Payload: the signal fields, verdict and previous_verdict; facts.kev is also true when "
-            "the gate knows the CVE as exploited from OpenCTI or OpenCRQ. Heard only by readers of "
+            "bulk evaluation, services/ctem/scoping/scope_gate_store.py): confirmed, to_validate, watchlist or "
+            "discarded. Payload: the signal fields, verdict and previous_verdict. Heard only by readers of "
             "the signal."
         ),
         "filter_keys": (*_CTEM_SIGNAL_KEYS, "previous_verdict"),
@@ -847,7 +846,7 @@ TRAINING_JOB_EVENTS: tuple[str, ...] = (
 
 #: The events about an object whose readers only the object's own view decides
 #: (#933): a CTEM case is shared, its visibility is per viewer
-#: (``services/ctem_cases_view``); a CTEM signal is read by administrators and
+#: (``services/ctem/reporting/cases_view``); a CTEM signal is read by administrators and
 #: its recorder (#1409). Any scope may subscribe; each delivery is then
 #: checked by :func:`can_read_object` with the identity the run executes as.
 VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(
@@ -1008,7 +1007,7 @@ async def ctem_event_error(trigger_type: object, trigger_config: object, user_id
         return None
     if not any(is_ctem_event(n) for n in event_names(trigger_config)):
         return None
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     if await ctem_access.wires_ctem(user_id):
         return None
@@ -1528,7 +1527,7 @@ async def publish(name: str, data: Mapping[str, Any], *, event_id: str | None = 
         "event": name,
         "event_id": event_id,
         # A publisher that raises an event after its commit may name when the fact happened (a case's
-        # creation, ctem_case_loop.case_data): that time wins over the time it is raised.
+        # creation, pending_events.case_data): that time wins over the time it is raised.
         "occurred_at": str(data.get("occurred_at") or datetime.now(UTC).isoformat()),
     }
     try:
@@ -1994,7 +1993,7 @@ async def _deliver(name: str, payload: Mapping[str, Any], sub: Subscription, ass
     if result.status == "dropped" and is_re_raised_event(name) and getattr(result, "reason", None) is None:
         await _record_queue_full(sub.assignment_id)
         # #4021: its source raises it again within minutes, and the burst is surfaced.
-        from app.services.ctem_case_drop_catch_up import record_drop
+        from app.services.ctem.cases.case_drop_catch_up import record_drop
 
         await record_drop(sub.assignment_id, name, payload)
         return f"dropped: {QUEUE_FULL_OUTCOME}"
@@ -2217,14 +2216,14 @@ async def user_reads_object(user_id: str, payload: Mapping[str, Any]) -> bool:
                 return bool(user is not None and user.is_active and user.is_admin)
             if kind == "openaev_simulation":
                 # A caseless validation window (#3620): no case decides its readers, a CTEM right does.
-                from app.services import ctem_access
+                from app.services.ctem.core import access as ctem_access
 
                 return await ctem_access.level(db, str(user_id)) is not None
             if kind == "ctem_signal":
-                from app.services.ctem_signals import user_reads_signal
+                from app.services.ctem.signals.signals import user_reads_signal
 
                 return await user_reads_signal(db, user_id, payload.get("signal_id"))
-            from app.services.ctem_cases_view import user_sees_case
+            from app.services.ctem.reporting.cases_view import user_sees_case
 
             return await user_sees_case(db, user_id, payload.get("case_id"), payload.get("vertical"))
     except Exception as exc:  # unreadable: refuse, never leak

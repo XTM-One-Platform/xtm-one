@@ -61,7 +61,7 @@ decision wins (#6474); the routes by asset type and the scanning know-how are in
 the seeded skill `ctem-proof-know-how`. The platform puts a line first on the
 `ctem:validation:<case id>` card of a `control_decay` case stating permanent
 versus one-off and what OpenCRQ updates
-(`ctem_control_measurement.complete_gate_ask`).
+(`control_measurement.complete_gate_ask`).
 
 A `never_measured` case (#2461) closes only on a first measurement OpenCRQ books
 for the asset: a DETECTION or PREVENTION expectation result on a covered
@@ -72,10 +72,10 @@ and never closes the case. Each option of the gate says whether its pass
 `never_measured_line` instead of the general line; the recommendation stays the
 agent's, and the write answers a warning when it sits on a non-closing option
 (`not_closing_warning`). The case is recognised by its platform title, which ends
-with "for the first time (no test evidence yet)" (`ctem_control_measurement.is_never_measured`).
+with "for the first time (no test evidence yet)" (`control_measurement.is_never_measured`).
 
 First measurements are rolled up (#3202): a `never_measured` signal does not
-open a case of its own. It keys on its group (`ctem_case_loop.first_measurement_fix`,
+open a case of its own. It keys on its group (`control_signals.first_measurement_fix`,
 key `restore_control:first_measurement/<group>`), the group being the OpenCRQ
 risk scenario its evidence names, else its scope's first risk scenario, else the
 first primary asset its scope reaches that is not the asset itself, else
@@ -103,10 +103,9 @@ inside lens of path 1). `GET /api/v1/ctem-signals/paths` answers this table.
 An OpenCTI `has` signal keeps the inside lens only when its software resolves to
 something of the organization (#6334): a vulnerability feed imports Software has
 Vulnerability edges for the whole market, so the gate store sets the lens after
-each decision (`ctem_has_lens_repair.settled_lens`): `subject_unresolved` is
+each decision (`lens_verdict.settled_lens`): `subject_unresolved` is
 `world` (never a second lens beside the CVE's world signal), any other reason is
-`inside`. The upgrade repair `ctem-has-lens-repair` settles the rows decided
-before it once. The Platform Health check `xtm_one.ctem_source_unresolved`
+`inside`. The Platform Health check `xtm_one.ctem_source_unresolved`
 counts only the signals whose subject names an asset, host, address, repository
 or device id (an `asset` or `code` subject, or an evidence naming assets or an
 unresolved source id); a CVE or threat naming none is never counted.
@@ -133,17 +132,15 @@ scope gate matches it to the one non-fork `code_repository` asset whose last
 path segment folds to it; two or more such assets stay `subject_unresolved`,
 the reason naming the name and its candidates. A container whose detail names
 its `linked_code_repo_id` adds that code repository (never guessed from the
-image name). The boot repair `ctem_aikido_bare_name_repair` (once per version)
-decides the parked `aikido` `subject_unresolved` signals again; a dismissed or
-decided signal is never read.
+image name).
 A dependency issue that names its fixed version opens an upgrade case keyed
 and titled on that version (`upgrade:-/<package>@<version>`). An
 `issue.closed` records no signal: it closes the case member of the signals the
 issue recorded, and the last member closed resolves the case on a passing
-validation of kind `rescan` (`ctem_case_loop.close_signal_members`).
+validation of kind `rescan` (`member_close.close_signal_members`).
 
 An asset the inventory retires closes its cases too
-(ctem-autoresolve-archived-asset, `ctem_case_asset_retire.close_retired_asset_cases`,
+(ctem-autoresolve-archived-asset, `case_asset_retire.close_retired_asset_cases`,
 run by the scheduled case sweep), on a lifecycle fact only (#3802): a signal
 member whose `asset` subject names inventory records that all carry a lifecycle
 tag (`archived`, `retired`, `decommissioned`: an archived repository), with no
@@ -182,11 +179,11 @@ OpenAEV import maps the lifecycle a collector states
 (`openaev_lifecycle_tags`: metadata `<prefix>_archived`, `<prefix>_state`
 `archived` or `deleted`, a past `<prefix>_end_date`, tag names
 `<prefix>-state:<value>`) to the same tags. A lifecycle-tagged record never
-raises `stale_asset` (`ctem_inventory_staleness.findings`, counted
+raises `stale_asset` (`inventory_staleness.findings`, counted
 `lifecycle_ended`). When a code host record (GitHub, GitLab) of the asset states
 a lifecycle end, a sibling record of another source that states neither a
 lifecycle nor the status `active` does not keep the asset alive
-(`ctem_case_asset_retire._silent_sibling`); a sibling reporting `active`, or a
+(`case_asset_retire._silent_sibling`); a sibling reporting `active`, or a
 code host record with no end, still does.
 
 A GitHub Dependabot alert (#1331, slice 2 of the code repository sources) is
@@ -203,7 +200,7 @@ The signal's reference is the package; its label reads `<advisory>: <package> in
 <repository>` (the CVE id, else the GHSA id, else no prefix; the repository by its
 name), so alerts on one package read one row each (`dependabot_signal_name`,
 #3530). The label is a display name: the evidence carries `display_label: true`
-and the scope gate (`ctem_scope_gate.signal_cve_ids`) reads no CVE id out of such a
+and the scope gate (`scope_gate.signal_cve_ids`) reads no CVE id out of such a
 label, so the gate's inputs are those of the package-named signal. The signals
 recorded under the package alone are renamed by an administrator's one-off
 `POST /api/v1/ctem-signals/dependabot/rename` (`dry_run` true by default answers
@@ -212,7 +209,7 @@ moved since it was read is left to its newer name, a second run renames nothing,
 nothing runs it at startup.
 
 OpenAEV finding labels (#4292). A live `finding_created` finding is read
-(`ctem_openaev_events._read_object`) as the first identity OpenAEV accepts: on a
+(`openaev_events._read_object`) as the first identity OpenAEV accepts: on a
 `platform_managed` row, whose JWT is minted per person and whose owner is often the
 seed account OpenAEV does not know, the run-as users of the integration's OpenAEV
 signal sources, then the active administrators, the owner last
@@ -223,7 +220,7 @@ stored credential is the owner's, as before. The label is per type
 finding its `finding_name` and the first host of the value (`discovered_hosts
 chat.example.com`); a credential its type alone. The signals recorded before with
 OpenAEV's line are read again by an administrator's one-off
-`POST /api/v1/ctem-signals/openaev/finding-labels` (`ctem_openaev_finding_relabel`):
+`POST /api/v1/ctem-signals/openaev/finding-labels` (`openaev_finding_relabel`):
 `dry_run` (default) counts them without reading OpenAEV; an apply reads one page,
 writes the live label and facts, decides each signal again and answers `next_cursor`.
 
@@ -265,7 +262,7 @@ member closing never resolves a case whose `ctem:remediation:<case>` decision is
 open, nor a patch or upgrade case whose running versions still read an asset below
 the fixed version: the rescan is stored inconclusive with a `note` event ("close
 proposed" or "close held") and the case keeps its state and its work
-(`ctem_case_loop.source_close_hold`). A 403, an error, a listing that did not
+(`close_hold.source_close_hold`). A 403, an error, a listing that did not
 answer or no credential closes nothing and counts an error. A run stops at its
 deadline and the next cycle goes on from the repository it stopped before.
 
@@ -274,12 +271,12 @@ source, not from a webhook: the project's dependency list
 (`GET /projects/:id/dependencies`, GitLab Ultimate) names the vulnerabilities
 of each dependency when the token may read the security dashboard
 (`organization_context_code.gitlab_dependency_findings`). After the sync saved,
-`ctem_code_findings.record_findings` records each one as a path 3 signal keyed
+`code_findings.record_findings` records each one as a path 3 signal keyed
 `<project id>:<vulnerability id>`, provider `gitlab`, with the package,
 installed version, PURL, manifest, severity and link, and the repository's
 path, id and identity key (`<host>:repository:<id>`) in `evidence.assets`. The
 dependency list names no fixed version, so the case keys on the path and the
-package (`ctem_case_loop.fix_of`), never a guessed version. A vulnerability
+package (`fix_resolution.fix_of`), never a guessed version. A vulnerability
 a project read whole no longer lists closes its members (a cut, refused or
 off-tier list closes nothing). Read-only: nothing is written to GitLab.
 
@@ -288,7 +285,7 @@ source the same way: after the machines and the software inventory,
 `organization_context_microsoft.read_defender` reads the tenant's
 `/api/machines/SoftwareVulnerabilitiesByMachine` export (permission
 `Vulnerability.Read.All`) into findings per machine read in the sync. After the
-sync saved, `record_findings` with `ctem_code_findings.DEFENDER_TVM` records
+sync saved, `record_findings` with `code_findings.DEFENDER_TVM` records
 each one as a path 1 signal (`new_vulnerability`, lens `inside`, subject the
 CVE), provider `defender`, keyed `<deviceId>:<cveId>:<vendor>/<software>`, with
 the software, the installed version Defender measured, severity,
@@ -304,7 +301,7 @@ Defender integration is connected; taking it off the path stops the recording.
 Read-only: nothing is written to Defender.
 
 Vulnerability scanners on one shared finding model (#3927, slice 2,
-`ctem_scanner_findings`, the reader of each vendor in
+`scanner_findings_sync`, the reader of each vendor in
 `integrations/providers/<vendor>/findings.py`, their shared model in
 `services/ctem/sources/scanner_findings.py`): each scanner reader answers `ScannerFinding`s per
 scanner asset id (asset name, identity keys: hostname, FQDN, IPs, the asset id;
@@ -312,7 +309,7 @@ MACs; the CVE; the scanner's check id; severity; the installed and fixed
 versions the scanner wrote in its own output, never guessed; first and last
 seen; state). Each open finding is one path 1 signal (`new_vulnerability`, lens
 `inside`, subject the CVE, key `<asset id>:<CVE>:<check id>`) recorded through
-`ctem_code_findings.record_findings`; a finding reported fixed, or no longer
+`code_findings.record_findings`; a finding reported fixed, or no longer
 reported on an asset a complete export listed, closes its members; a failed or
 cut export records and closes nothing. Tenable is the first reader (the
 `/vulns/export` of open, reopened and fixed findings, one finding per CVE of a
@@ -356,12 +353,12 @@ listed agent, the installed version the agent reported, the check id
 Both are cut past 200 pages and are the sources `crowdstrike:sync` and
 `sentinelone:sync`, on by default as `defender:sync` (a version the sensor
 measured). The CrowdStrike cryptographic inventory (#3976) stays with
-`ctem_crypto_sync`: the vulnerability pass never stores or clears it.
+`crypto_sync`: the vulnerability pass never stores or clears it.
 
-EDR sensor coverage (#3927 slice 4b, `ctem_sensor_coverage`): the source
+EDR sensor coverage (#3927 slice 4b, `sensor_coverage`): the source
 `xtm_one:pass` of `blind_spot`, off by default (new after #2436, it mirrors no
 default-on source). It runs at the end of the daily inventory evaluation
-(`ctem_inventory_staleness`, `sensor_coverage` in its outcome), once the
+(`inventory_staleness`, `sensor_coverage` in its outcome), once the
 inventory was read whole, and also when path 6 is excluded. It reads the
 inventory records of category `host` page by page (keyset on the record id,
 20,000 at most) and, per canonical asset, the latest `last_seen_at` of a record
@@ -394,7 +391,7 @@ as a coverage gap. A device with no dated source keeps the gap (never a refusal
 on a doubt).
 
 The sensor causes roll up per cause (#6393), as `version_unknown` and
-`no_source` do (#5587): `ctem_case_loop.coverage_cause` reads the cause of a
+`no_source` do (#5587): `coverage_causes.coverage_cause` reads the cause of a
 `sensor_coverage_gap` finding from `evidence.detail`, so every `no_sensor`
 device joins one case keyed `restore_coverage:cause/xtm_one/no_sensor`
 ("Restore EDR coverage: no sensor reports on N devices") and every
@@ -408,7 +405,7 @@ evaluation ends by settling these cases with no new signal (#6682,
 devices of the open members.
 
 A coverage gap that names no fix of its own joins the open case of its scope
-(#6400, `ctem_scoped_join.scoped_case`): a `blind_spot` or `control_decay`
+(#6400, `scoped_join.scoped_case`): a `blind_spot` or `control_decay`
 signal keyed on its device alone (`restore_coverage:asset/<device>`,
 `restore_control:asset/<device>`), whose key matches no open case, and whose
 primary asset (the `primary_asset` sources of its gate decision) or inventory
@@ -458,7 +455,7 @@ side are two machines cloned with one id, and the silent one stays
 
 Every `merge_candidate` rolls up under one reconciliation case keyed
 `restore_coverage:cause/xtm_one/merge_candidate`, never a per-device coverage
-case. The re-scope rule (`ctem_case_rescope`) closes an open `no_sensor` gap
+case. The re-scope rule (`case_rescope`) closes an open `no_sensor` gap
 whose possible match now reports (`sensor_on_possible_match`), an open
 `sensor_silent` one whose replacing record does (same reason), and a
 `merge_candidate` whose two assets were merged since: a device's own silent
@@ -466,9 +463,9 @@ sensor never closes it. For a `no_sensor` gap, a match whose last sensor
 activity is older than the threshold, or a silent one with no known activity,
 leaves `no_sensor` as it was; a silent one with activity inside the threshold
 counts as active. The other coverage passes judged for the same assumption:
-`ctem_case_rescope` (fixed here), `ctem_evidence_health`
+`case_rescope` (fixed here), `evidence_health`
 (`no_source` / `version_unknown` read a source's own report of an asset, not an
-EDR presence), `ctem_control_source_members` (reads the EDR's own machines,
+EDR presence), `control_source_members` (reads the EDR's own machines,
 never the inventory merge).
 
 Coverage paths and cited CVEs (#4815): `blind_spot`, `stale_asset` and
@@ -482,11 +479,11 @@ the gap: an inferred primary asset link alone caps it at P3
 or case as `related_signal` / `related_case` text, never as a CVE id the gate
 reads. A `blind_spot` whose subject is `inventory:source:<provider>` for a
 provider of `PATH_SOURCES` (a signal source) is refused at record. The name is
-read through `ctem_signal_sources.signal_provider_key` (#5161): a vendor or
+read through `signal_sources.signal_provider_key` (#5161): a vendor or
 product form of the key (`microsoft_defender_tvm`, `ms-defender`, `tenable_io`)
 or a short name its provider declares (`SIGNAL_PROVIDER_ALIASES`: `mde`, `falcon`) names the same
 provider. A signal and a case validation are stored under that key
-(`ctem_signals.canonical_provider`, #5629; the dedupe key keeps the written
+(`signals.canonical_provider`, #5629; the dedupe key keeps the written
 form, a module name is never taken from a vendor form), and every reader draws
 the integration's catalog name and logo (`defender` reads "Microsoft Defender
 XDR"; frontend `lib/provider-key.ts`, the twin of the backend rule); a string
@@ -607,7 +604,7 @@ slot, cadence, the paths its source feeds and the read) and `schedule.start` sta
 when the source is on, no run of it is alive and the slot is free. A source that needs
 more says so there: `backoff` (retry after a failed read), `lease` (the slot held only
 while the run lives, scanners #5314), `on_demand` (read for a findings destination with
-its paths off, #4642). A read with its own run (`ctem_code_findings_sync` and its
+its paths off, #4642). A read with its own run (`code_findings_sync` and its
 read-now lock, `exposure_finding_states`) uses the slot and the task of the same module.
 
 The validation platforms (#6849, `services/ctem/sources/reads.py`): one detached read every 6
@@ -646,7 +643,7 @@ machine (a credential) is a signal only.
   `Not Prevented` says nothing.
 
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
-`ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
+`dependency_matches`): after a GitHub or GitLab sync is saved, each
 repository's components that carry a PURL and a known version are looked up in
 OpenCTI with the sync owner's own credential, in a session of its own after the
 sync's commit. A Software whose `x_opencti_purl` names the same package (type,
@@ -722,7 +719,7 @@ recording point stamps `evidence.xtm_source_key` with the source key
 recorded before the stamp counts under its provider, credited to that
 provider's unnamed source only when the path has exactly one. Additive: the
 former fields are unchanged. The table lives in
-`services/ctem_signal_sources.py` (`PATH_SOURCES`), built from what each
+`services/ctem/signals/signal_sources.py` (`PATH_SOURCES`), built from what each
 provider declares with `register_signal_sources`
 (`integrations/signal_sources.py`, #6760) in its own package: the paths it
 feeds, the line shown, off by default or not, its place in the list, its short
@@ -791,7 +788,7 @@ CTEM right, so its status and counts read them too. For a reader who cannot open
 such an integration, its webhooks carry its name in place of their organization
 or repository, and its read gaps are left out. Both passes
 are read on the platform's connected integrations
-(`ctem_signal_sources.platform_connected_ids`), because a pass is
+(`signal_sources.platform_connected_ids`), because a pass is
 organization-wide: a reader who cannot see the administrator's Shodan or
 OpenCRQ integration reads the same `connected` or `off` as the administrator.
 
@@ -845,7 +842,7 @@ to the PIR field. A provider with no integration here gets Connect.
 
 Every connected source has "Use on this path", written by
 `POST /api/v1/ctem-signals/routes/use` `{trigger_path, source_key, used}`
-(`services/ctem_signal_path_use`, administrators, #6987). Once the organization
+(`services/ctem/sources/signal_path_use`, administrators, #6987). Once the organization
 holds a route or an added source, the switch removes the routes of the source on
 the path, or writes them (the integrations the source already uses, else each
 added integration of its provider, its connected ones being added first when
@@ -857,18 +854,18 @@ exists, the switch writes the profile: the per path exclusion
 is not bound on that path (`bound` false, `excluded` true, `available` true:
 its provider still reads connected), so the path status and the connected count
 follow, and it keeps feeding its other paths. The recording points read the
-exclusions before they record (`ctem_signal_sources.excluded_sources`,
+exclusions before they record (`signal_sources.excluded_sources`,
 `is_excluded`): the listener and PIR playbook delivery
-(`ctem_signal_listeners.note_event`), the OpenCTI third party listener
+(`source_events.note_event`), the OpenCTI third party listener
 (`note_tracked_organizations`), the evidence health pass, and the attack
 surface pass, which skips a finding only excluded providers saw
-(`ctem_attack_surface._kept_for_path`). Every write is a profile save, so the
+(`attack_surface._kept_for_path`). Every write is a profile save, so the
 controls are an administrator's; a reader sees the same states, controls
 disabled.
 
 Each source also names the integrations it reads (`integrations` on every
 source of `GET /api/v1/ctem-signals/paths`, from
-`ctem_signal_sources.provider_integrations`): `id`, `name`, `status`,
+`signal_sources.provider_integrations`): `id`, `name`, `status`,
 `webhook_secret_set` (a delivery records a signal only when signed with it),
 `last_delivery_at` (when a verified delivery of that integration last reached XTM One,
 whatever it recorded; `null` before any; table `ctem_integration_deliveries`, written by
@@ -894,7 +891,7 @@ once a secret is set), the content type, the events and the GitHub settings link
 drawer header counts the sources waiting for their webhook and those not connected; a
 source not connected shows Connect on its row.
 
-The webhook events have one source (#6860): `ctem_signal_listeners.webhook_events` derives
+The webhook events have one source (#6860): `signal_listeners.webhook_events` derives
 them from `LISTENERS`, for one source (`webhook_events` on `GET /ctem-signals/paths`) or for
 every source of its provider (`provider_webhook_events`, what a created webhook and the steps
 by hand use). A new listener needs no second list. A last delivery proves nothing about
@@ -983,7 +980,7 @@ devices on different versions are one side finding each.
   are part of its key, so the agent can record the same signal again. A signal the gate has not decided is `new` with a
   `gate_note`, and so is said a re-sighting the gate did not decide again. `ignored_fields` names the fields not kept.
 
-Idempotence: `services/ctem_signals.record_signal` is one `INSERT ... ON
+Idempotence: `services/signal_record.record_signal` is one `INSERT ... ON
 CONFLICT (organization_id, recorded_by, dedupe_key) DO UPDATE`. The recorder
 is part of the key: a caller never reads back, nor overwrites, a row another
 user or a listener recorded under the same (guessable) key; it gets its own
@@ -1028,8 +1025,8 @@ families of every folded delivery (`products`, bounded by
 `SOFTWARE_PRODUCTS_KEPT`), so a product folded past the versions kept still
 reaches `software`. Each folded delivery brings its own product
 (`software_fold` returns it with the key and the version), also when its
-Software names no version (one Software per hardware SKU). Signals recorded before under `<CVE>|<family>` keep their key; a
-repair pass that merges them is a later slice of #6301.
+Software names no version (one Software per hardware SKU). Signals recorded before under `<CVE>|<family>` were
+merged once by release 1.261228.1.
 The backlog reads of a drain batch (`absorb_waiting`, `_superseded`,
 `_fold_into_later`) end together at `fold_until`: `FOLD_SHARE` of the time left
 before the last recording may start. Each runs under a server
@@ -1040,7 +1037,7 @@ and grace, and the cancelled batch settled nothing).
 
 ## 4. Three ways in
 
-1. **Listeners** (`services/ctem_signal_listeners.py`): `LISTENERS` is the
+1. **Listeners** (`services/ctem/signals/signal_listeners.py`): `LISTENERS` is the
    declarative table (provider, event keys, object types, path, lens, subject
    kind). The three webhook routes that carry integration events (provider,
    integration, integration-assignment) hand every delivery to `note_event`
@@ -1141,7 +1138,7 @@ calls of 200) took 531 ms server side before any transfer.
 ## 4bis. Platform signal sources (#2434)
 
 The sources XTM One must provision in the source platform before they
-deliver (`ctem_platform_sources.PROVISIONED`: the OpenAEV listener, the
+deliver (`platform_sources.PROVISIONED`: the OpenAEV listener, the
 OpenCTI live listener, the OpenCTI PIR playbook) are platform objects, one
 `ctem_signal_sources` row per `(provider, kind, integration_id)` (model
 `models/ctem_signal_source.py`, migration `s2434sigsrc01`). No fleet,
@@ -1152,7 +1149,7 @@ source.
   source never switched on as `off`.
 - **Enable with a run-as.** `POST /api/v1/ctem-signals/sources/enable`
   (administrator) takes the provider, kind, integration and run-as user, and
-  provisions at once as that user (`ctem_platform_sources.enable`). The UI asks
+  provisions at once as that user (`platform_sources.enable`). The UI asks
   it in the enable dialog's "Act in <module> as" field before anything is
   created (#2650): the caller by default, an administrator may pick any active
   user from `GET /users/module-run-as?provider=` (users without the module
@@ -1166,14 +1163,14 @@ source.
 - **Disable.** `POST /api/v1/ctem-signals/sources/{id}/disable` removes the
   provisioned objects; a removal that fails keeps their ids and the error on
   the row, and the next pass finishes it.
-- **Recheck.** `ctem_platform_sources.maintain` runs on the provisioning tick
+- **Recheck.** `platform_sources.maintain` runs on the provisioning tick
   (`trigger_provisioning`): every enabled source is rechecked each
   `RECHECK_SECONDS`, an edited or deleted object is repaired, and a run-as
   that is gone or disconnected puts the source in `error` with that reason,
   never a silent stop.
 - **Status.** `connected` only when the objects exist and the last check
   passed (`is_connected`); `off`; `error` with its reason. The path statuses of
-  section 2bis follow the same rule (`ctem_signal_sources.provisioned_pairs`):
+  section 2bis follow the same rule (`signal_sources.provisioned_pairs`):
   a connected integration alone never reads Connected.
 - **Receiver.** The provisioned objects post to
   `/api/hooks/integrations/{integration_id}/signal-sources/{source_id}`
@@ -1183,7 +1180,7 @@ source.
 - **Burst admission (#4354).** At most `CTEM_SIGNAL_SOURCE_WEBHOOK_CONCURRENCY`
   deliveries (default 8, clamped to 1..64 and to half of
   `DB_POOL_SIZE + DB_MAX_OVERFLOW`) are handled at once per process
-  (`ctem_signal_source_admission`); past it a delivery waits for a slot before
+  (`signal_source_admission`); past it a delivery waits for a slot before
   it reads the body or takes a pool connection, so a notifier burst never
   exhausts the web pool. It is never refused (no 429, no 503): OpenCTI never
   retries a webhook, so a refused delivery would be lost. The receiver reads
@@ -1196,7 +1193,7 @@ source.
   integration (`opencti_provisioning` / `openaev_provisioning` in their trigger
   config) come apart in `fleet_objects` on the listener row, each with the
   owner its name carries (`XTM One - <Owner> - <Purpose>`,
-  `ctem_platform_sources.object_owner`), so a source row counts only its own.
+  `platform_sources.object_owner`), so a source row counts only its own.
   A source trigger whose event a fleet also listens to carries `shared_with`,
   and the page says why both exist: each owner keeps its own trigger, its own
   receiver and its own run as its own run-as user (the source records the
@@ -1238,7 +1235,7 @@ source of its path in the signal sources view: kind `webhook`, provider
 **Fleets route on signals.** The F2 triage assignments of the vulnerability
 prioritization orchestrator (New KEV or EPSS jump, Vulnerability on software
 we run, Vulnerability flagged in a PIR, Vulnerability sighted) are
-`platform_event` triggers on `ctem_signal.recorded`, scope all, filtered on
+`platform_event` triggers on `accepted_presence.recorded`, scope all, filtered on
 `trigger_path`, `source_provider` and one routing fact each (section 6bis).
 They provision nothing.
 
@@ -1253,9 +1250,9 @@ once (`adopted_from`).
 
 ## 4quater. The inventory evaluation of path 6 (#2642)
 
-`services/ctem_inventory_staleness.py` evaluates the inventory records of the primary organization as they stand: a record whose `last_seen_at` is older than `attack_surface.stale_after_days` (14 by default) is `unseen`, a record whose `sync_id` names a sync that no longer exists is `orphaned`. A record of a sync whose last run failed or that paused itself is withheld and counted (`withheld_sync_failed`): its age is the sync's failure. Each finding is recorded through `record_signal` (source `xtm_one:pass`, dedupe `stale_asset:xtm_one:<detail>:<record id>`). It runs daily on the autonomous tick (Redis slot `ctem:inventory-staleness:pass`) and once in the resync step of a purge (`resync_passes`); the source is always on and can be taken off the path like any other.
+`services/ctem/cases/inventory_staleness.py` evaluates the inventory records of the primary organization as they stand: a record whose `last_seen_at` is older than `attack_surface.stale_after_days` (14 by default) is `unseen`, a record whose `sync_id` names a sync that no longer exists is `orphaned`. A record of a sync whose last run failed or that paused itself is withheld and counted (`withheld_sync_failed`): its age is the sync's failure. Each finding is recorded through `record_signal` (source `xtm_one:pass`, dedupe `stale_asset:xtm_one:<detail>:<record id>`). It runs daily on the autonomous tick (Redis slot `ctem:inventory-staleness:pass`) and once in the resync step of a purge (`resync_passes`); the source is always on and can be taken off the path like any other.
 
-**A new build runs the passes once (#4996).** `services/ctem_pass_release.py` gives the cadence slots of the attack surface, evidence health and inventory staleness passes back once per build, so pass logic a build ships reaches the open cases at the next tick instead of after the remaining window. `platform_builds.record_running_build` schedules it on the `platform.release.deployed` that says `rollout_complete: true` (the release, else the follow-up of a mixed rollout, #4701); a release with `rollout_complete: false` gives nothing back. The build is claimed once (`SET NX` on `ctem:pass-release:<version>:<git_sha>`, 30 days), so a second boot or refresh of the same build releases nothing; nothing is released while a purge runs (its resync runs the passes); a pass that is running is waited for (30 s polls, 30 minutes at most, else its slot is kept), and the next tick's `SET NX` on the slot still serialises the run when two builds serve at once. Only the slot is deleted: the inventory cursor of a run cut by its deadline (#3578) stays and the next tick resumes from it.
+**A new build runs the passes once (#4996).** `services/ctem/scheduling/pass_release.py` gives the cadence slots of the attack surface, evidence health and inventory staleness passes back once per build, so pass logic a build ships reaches the open cases at the next tick instead of after the remaining window. `platform_builds.record_running_build` schedules it on the `platform.release.deployed` that says `rollout_complete: true` (the release, else the follow-up of a mixed rollout, #4701); a release with `rollout_complete: false` gives nothing back. The build is claimed once (`SET NX` on `ctem:pass-release:<version>:<git_sha>`, 30 days), so a second boot or refresh of the same build releases nothing; nothing is released while a purge runs (its resync runs the passes); a pass that is running is waited for (30 s polls, 30 minutes at most, else its slot is kept), and the next tick's `SET NX` on the slot still serialises the run when two builds serve at once. Only the slot is deleted: the inventory cursor of a run cut by its deadline (#3578) stays and the next tick resumes from it.
 
 On the background loop the evaluation honours the pass deadline (#3578): records are handled in batches of 100, each batch's findings recorded, committed and published, then a keyset cursor is kept (`ctem:inventory-staleness:cursor`: organization, the run's `at`, last record id, counts so far, the inputs it was judged on: `stale_after_days`, the ids of every sync and the ids of the failed syncs; 2 days). A cursor whose inputs differ from the current ones is dropped and the run starts again from the first record, so one run never mixes two thresholds, and a sync deleted with its rows left (which turns them into orphans) restarts the run too. A run that reaches the deadline stops between two batches, answers `complete: false, deferred: true` and gives the daily slot back, so the next cycle resumes from the cursor with the same `at` and counts (`resumed` counts the cycles). The slot is kept, the cursor cleared and the outcome kept only once the cursor reaches the end. A run that fails or is cancelled past its budget (`asyncio.CancelledError`) also gives the slot back. The purge resync and `run_ctem_pass` pass no deadline: they evaluate the whole inventory from the first record.
 
@@ -1269,9 +1266,9 @@ XTM One distributes findings and inventory to OpenCTI, OpenAEV and OpenCRQ (#463
 
 Where it applies:
 
-- `ctem_signal_listeners.match`: an OpenCTI delivery (`data`, PIR playbook events and the resync's replays included) or an OpenAEV delivery (`_openaev_event`, the finding and asset facts stamped on it) about an object XTM One wrote matches no listener and records nothing;
+- `signal_listeners.match`: an OpenCTI delivery (`data`, PIR playbook events and the resync's replays included) or an OpenAEV delivery (`_openaev_event`, the finding and asset facts stamped on it) about an object XTM One wrote matches no listener and records nothing;
 - `opencti_system` (`providers/opencti/systems.py`) and `openaev_asset` (`providers/openaev/inventory_reads.py`): a System or asset XTM One pushed is never imported back as an inventory row (the Systems query reads `description` and `externalReferences`);
-- `ctem_evidence_health.gaps_of`: an OpenCRQ asset XTM One wrote, or whose every evidence source is XTM One, raises no evidence or coverage gap; an asset with no source keeps its `no_source` gap.
+- `evidence_health.gaps_of`: an OpenCRQ asset XTM One wrote, or whose every evidence source is XTM One, raises no evidence or coverage gap; an asset with no source keeps its `no_source` gap.
 
 Tests: `tests/test_xtm_one_authorship_4641.py`.
 
@@ -1292,27 +1289,27 @@ The distributors (OpenCRQ evidence `services/exposure_distribution_opencrq`, Ope
 
 ## 4septies. Explicit signal routes (#4686, S1c)
 
-A route (`ctem_signal_routes`, migration `r4686sigroute1`, model `models/ctem_signal_route.py`) names one trigger path, one source (`provider:kind[:name]`) and one integration, or every integration of the source (`integration_id` empty, `oauth_default` for the provider's OAuth default app); `origin` is `person` or `migration`. A source will feed a path only when a route exists, replacing the exclusion lists of s.2bis. `services/ctem_signal_routes.routes_from_profile` writes the routes effective under a profile (not excluded on the path, a default-off source only when included, provider connected or needing no integration, one route per integration still used when the profile takes one off the source), and `is_routed` is the recording points' question. `PATH_SOURCES` stays the compatibility table. First slice: the table and the pure service only; no recording point reads routes yet, no row is written, so nothing changes. The later slices write the routes at upgrade, move every recording point from `is_excluded` / `integration_excluded` to `is_routed`, drop `excluded`, `included` and `excluded_integrations`, and replace the Paths tab. Tests: `tests/test_ctem_signal_routes.py` (parity with the exclusions per path, source and integration).
+A route (`ctem_signal_routes`, migration `r4686sigroute1`, model `models/ctem_signal_route.py`) names one trigger path, one source (`provider:kind[:name]`) and one integration, or every integration of the source (`integration_id` empty, `oauth_default` for the provider's OAuth default app); `origin` is `person` or `migration`. A source will feed a path only when a route exists, replacing the exclusion lists of s.2bis. `services/ctem/sources/signal_routes.routes_from_profile` writes the routes effective under a profile (not excluded on the path, a default-off source only when included, provider connected or needing no integration, one route per integration still used when the profile takes one off the source), and `is_routed` is the recording points' question. `PATH_SOURCES` stays the compatibility table. First slice: the table and the pure service only; no recording point reads routes yet, no row is written, so nothing changes. The later slices write the routes at upgrade, move every recording point from `is_excluded` / `integration_excluded` to `is_routed`, drop `excluded`, `included` and `excluded_integrations`, and replace the Paths tab. Tests: `tests/test_ctem_signal_routes.py` (parity with the exclusions per path, source and integration).
 
-Routes API (slice 2a, administrators, XTM One mode): `GET /api/v1/ctem-signals/routes` lists the stored routes with `origin`, `created_by` and `created_at`; `POST /api/v1/ctem-signals/routes` adds routes and `POST /api/v1/ctem-signals/routes/remove` removes them, body `{routes: [{trigger_path, source_key, integration_id}]}` (1 to 200). `services/ctem_signal_route_store` writes them: a source must be listed for the path in `PATH_SOURCES`, a custom webhook source (`webhook:webhook:<id>`) feeds only the path it was created for, and one refused route writes nothing (422). Adds are idempotent on the unique key, a remove of an absent route is not an error, the integration id is stored lower-case, and each write that changed a row leaves one audit entry (`ctem_signal_route`, `create` or `delete`). The recording points still read the exclusion lists, so these routes change no signal until the next slice moves them. Tests: `tests/test_ctem_signal_route_store.py`.
+Routes API (slice 2a, administrators, XTM One mode): `GET /api/v1/ctem-signals/routes` lists the stored routes with `origin`, `created_by` and `created_at`; `POST /api/v1/ctem-signals/routes` adds routes and `POST /api/v1/ctem-signals/routes/remove` removes them, body `{routes: [{trigger_path, source_key, integration_id}]}` (1 to 200). `services/ctem/sources/signal_route_store` writes them: a source must be listed for the path in `PATH_SOURCES`, a custom webhook source (`webhook:webhook:<id>`) feeds only the path it was created for, and one refused route writes nothing (422). Adds are idempotent on the unique key, a remove of an absent route is not an error, the integration id is stored lower-case, and each write that changed a row leaves one audit entry (`ctem_signal_route`, `create` or `delete`). The recording points still read the exclusion lists, so these routes change no signal until the next slice moves them. Tests: `tests/test_ctem_signal_route_store.py`.
 
-Added sources (slice 2a', refinement of 10 Dec 2026): connecting an integration and adding it as a signal source are two acts. `ctem_added_sources` (migration `s4686addsrc1`, model `models/ctem_added_source.py`) holds one row per `(organization, provider, integration_id)`: an integration id, `oauth_default`, a custom webhook source id (`provider` `webhook`), or empty for a provider that needs no integration; `paused` true is intake off with its routes kept; `origin` is `person` or `migration`. `services/ctem_added_sources` holds the provider catalog (`catalog`: every provider of `PATH_SOURCES`, its source keys, the paths each can feed and the suggested ones, `default_on`), adds (idempotent, every source checked first: a provider that produces signals, an integration of that provider, an existing webhook source; one refused source writes nothing), pauses and resumes, removes (the routes of that integration go with it; a route of every integration goes once no integration of the provider is left added; a webhook source takes its own routes), and lists one page searched on the server (integration name or provider, filters provider and paused, with the paths each source feeds). API (administrators, XTM One mode, at most 200 sources per call, each change audited as `ctem_added_source`): `GET /api/v1/ctem-signals/added-sources/catalog`, `GET /api/v1/ctem-signals/added-sources` (`q`, `provider` repeated for several providers, `paused`, `state`, `kind`, `sort`, `offset`, `limit` up to 200; a source with no integration is named by its product, never its provider key), `POST /api/v1/ctem-signals/added-sources`, `POST /added-sources/pause`, `POST /added-sources/resume`, `POST /added-sources/remove`, body `{sources: [{provider, integration_id}]}`. `POST /added-sources` answers `added` (a count) and `sources`, the ones this call added: the Add source dialog reads every added source before it offers any (an added one is ticked, disabled and links to its page) and writes routes for the answered `sources` only, so a source already there keeps its own routes (#6853). No recording point reads the list yet: the intake switches and the exclusion lists stay in force until the slice that writes the sources and routes effective at upgrade (every integration that feeds a path or a destination today) and moves the recording points. Tests: `tests/test_ctem_added_sources.py`.
+Added sources (slice 2a', refinement of 10 Dec 2026): connecting an integration and adding it as a signal source are two acts. `ctem_added_sources` (migration `s4686addsrc1`, model `models/ctem_added_source.py`) holds one row per `(organization, provider, integration_id)`: an integration id, `oauth_default`, a custom webhook source id (`provider` `webhook`), or empty for a provider that needs no integration; `paused` true is intake off with its routes kept; `origin` is `person` or `migration`. `services/ctem/sources/added_sources` holds the provider catalog (`catalog`: every provider of `PATH_SOURCES`, its source keys, the paths each can feed and the suggested ones, `default_on`), adds (idempotent, every source checked first: a provider that produces signals, an integration of that provider, an existing webhook source; one refused source writes nothing), pauses and resumes, removes (the routes of that integration go with it; a route of every integration goes once no integration of the provider is left added; a webhook source takes its own routes), and lists one page searched on the server (integration name or provider, filters provider and paused, with the paths each source feeds). API (administrators, XTM One mode, at most 200 sources per call, each change audited as `ctem_added_source`): `GET /api/v1/ctem-signals/added-sources/catalog`, `GET /api/v1/ctem-signals/added-sources` (`q`, `provider` repeated for several providers, `paused`, `state`, `kind`, `sort`, `offset`, `limit` up to 200; a source with no integration is named by its product, never its provider key), `POST /api/v1/ctem-signals/added-sources`, `POST /added-sources/pause`, `POST /added-sources/resume`, `POST /added-sources/remove`, body `{sources: [{provider, integration_id}]}`. `POST /added-sources` answers `added` (a count) and `sources`, the ones this call added: the Add source dialog reads every added source before it offers any (an added one is ticked, disabled and links to its page) and writes routes for the answered `sources` only, so a source already there keeps its own routes (#6853). No recording point reads the list yet: the intake switches and the exclusion lists stay in force until the slice that writes the sources and routes effective at upgrade (every integration that feeds a path or a destination today) and moves the recording points. Tests: `tests/test_ctem_added_sources.py`.
 
-Written at upgrade (slice 2b): `services/ctem_signal_routes_upgrade` writes once, for the primary organization, the rows that say what records today, origin `migration`, from the worker's upgrade repairs (`ctem-signal-routes-upgrade` in `ctem_upgrade_repairs`, before the vulnerability backfill). `plan` is pure: the routes are `routes_from_profile` of the current profile over the platform's connected integrations (a provider's OAuth default app counted as `oauth_default`), plus one route per custom webhook source to its path; the added sources are exactly the integrations those routes name (a route of every integration adds each connected integration of its provider, a provider that needs no integration is added once); an integration whose `exposure_intake` is off, or a webhook source switched off, is added paused. `write_upgrade` skips an organization that already holds an added source or a route (the rows are the marker: a rerun writes nothing, a person's choice is never overwritten). Still no recording point reads the rows. Tests: `tests/test_ctem_signal_routes_upgrade.py`.
+Written at upgrade (slice 2b): `services/ctem/repairs/signal_routes_upgrade` writes once, for the primary organization, the rows that say what records today, origin `migration`, from the worker's upgrade steps (`ctem-signal-routes-upgrade` in `upgrade_repairs`). `plan` is pure: the routes are `routes_from_profile` of the current profile over the platform's connected integrations (a provider's OAuth default app counted as `oauth_default`), plus one route per custom webhook source to its path; the added sources are exactly the integrations those routes name (a route of every integration adds each connected integration of its provider, a provider that needs no integration is added once); an integration whose `exposure_intake` is off, or a webhook source switched off, is added paused. `write_upgrade` skips an organization that already holds an added source or a route (the rows are the marker: a rerun writes nothing, a person's choice is never overwritten). Still no recording point reads the rows. Tests: `tests/test_ctem_signal_routes_upgrade.py`.
 
-Read by the recording points (slice 2b-ii): once the organization holds a route or an added source, `excluded_sources` and `excluded_integrations` answer from them (`ctem_signal_sources.routed_maps`, pure part `route_maps.maps_from_routes`), so every recording point follows the routes with no change of its own; the passes handed a profile (attack surface, inventory staleness, sensor coverage) read the same maps through `excluded_for`. A source with no route on a path is off there; an integration not added, paused, or named by no route of its source (when no route of that source covers every integration) feeds nothing for it; a provider needing no integration feeds only while added and not paused. Before the upgrade writes a row the profile's lists apply as before; after it, what the old Paths panel still switches off in the profile (`excluded`, `excluded_integrations`) stays off too (union) until slice 3 deletes the panel, so no switch records more than before. Every route or source write drops the recorders' 30-second exclusion cache of the pod. Parity tests: `tests/test_ctem_signal_routes_recording.py` (the maps of the routes the upgrade writes equal the profile's maps for every source a connected provider can feed).
+Read by the recording points (slice 2b-ii): once the organization holds a route or an added source, `excluded_sources` and `excluded_integrations` answer from them (`signal_sources.routed_maps`, pure part `route_maps.maps_from_routes`), so every recording point follows the routes with no change of its own; the passes handed a profile (attack surface, inventory staleness, sensor coverage) read the same maps through `excluded_for`. A source with no route on a path is off there; an integration not added, paused, or named by no route of its source (when no route of that source covers every integration) feeds nothing for it; a provider needing no integration feeds only while added and not paused. Before the upgrade writes a row the profile's lists apply as before; after it, what the old Paths panel still switches off in the profile (`excluded`, `excluded_integrations`) stays off too (union) until slice 3 deletes the panel, so no switch records more than before. Every route or source write drops the recorders' 30-second exclusion cache of the pod. Parity tests: `tests/test_ctem_signal_routes_recording.py` (the maps of the routes the upgrade writes equal the profile's maps for every source a connected provider can feed).
 
 ## 4octies. Side findings of a case become signals before any close (#4994)
 
-A side finding is an exposure an agent meets while working one case that is about another subject (an identity, an IP, another asset). `update_ctem_case` takes `side_findings` [{subject, subject_kind, trigger_path, source, evidence}]: each is checked with `ctem_signals.normalize` before any write, recorded at once through `record_signal` (subject and source make the dedupe key, so a subject recorded elsewhere is joined, never duplicated) and linked from one `side_finding` history event (`issue` `signal:<id>`, `to_value` `recorded` or `unrecorded`, `reason` the finding as JSON, `evidence` why it is not recorded yet). `services/ctem_case_side_findings` holds it.
+A side finding is an exposure an agent meets while working one case that is about another subject (an identity, an IP, another asset). `update_ctem_case` takes `side_findings` [{subject, subject_kind, trigger_path, source, evidence}]: each is checked with `signals.normalize` before any write, recorded at once through `record_signal` (subject and source make the dedupe key, so a subject recorded elsewhere is joined, never duplicated) and linked from one `side_finding` history event (`issue` `signal:<id>`, `to_value` `recorded` or `unrecorded`, `reason` the finding as JSON, `evidence` why it is not recorded yet). `services/ctem/cases/case_side_findings` holds it.
 
-The close guard: every close (`ctem_cases_store.update_case` for a person's or an agent's close, the re-scope sweep in `ctem_case_rescope`) first records the side findings of the case not recorded yet (`record_pending_before_close`). One that still cannot be recorded holds the close: `update_case` refuses it with `close held: ...`, the sweep proposes the close instead, the reason in the history.
+The close guard: every close (`cases_store.update_case` for a person's or an agent's close, the re-scope sweep in `case_rescope`) first records the side findings of the case not recorded yet (`record_pending_before_close`). One that still cannot be recorded holds the close: `update_case` refuses it with `close held: ...`, the sweep proposes the close instead, the reason in the history.
 
-A `blind_spot` side finding the premise check refuses (a device every source stopped reporting) is a verdict, not a failure: its event is written `refused_premise` (`ctem_case_side_findings.REFUSED_PREMISE`), the close guard never retries it and it never holds a close. Every side finding meets the premise check whatever its intake (`record_signal(check_premise=True)`), and the close guard records through the closer's intake (`CLOSER_INTAKE`: `tool` for an agent, `api` for a person, `listener` for a sweep), so no retry path bypasses a refusal. `update_ctem_case` answers `side_findings`: one entry per finding the call or its close guard recorded or refused (subject, trigger_path, recorded, signal, case_id when a case was opened, status and why when not recorded). The premise also declines to refuse when a compared inventory source saw no device of the organization later than this one (`sync_lagging`, `CoverageContext.source_alive`): a stopped sync is never read as a silent device.
+A `blind_spot` side finding the premise check refuses (a device every source stopped reporting) is a verdict, not a failure: its event is written `refused_premise` (`case_side_findings.REFUSED_PREMISE`), the close guard never retries it and it never holds a close. Every side finding meets the premise check whatever its intake (`record_signal(check_premise=True)`), and the close guard records through the closer's intake (`CLOSER_INTAKE`: `tool` for an agent, `api` for a person, `listener` for a sweep), so no retry path bypasses a refusal. `update_ctem_case` answers `side_findings`: one entry per finding the call or its close guard recorded or refused (subject, trigger_path, recorded, signal, case_id when a case was opened, status and why when not recorded). The premise also declines to refuse when a compared inventory source saw no device of the organization later than this one (`sync_lagging`, `CoverageContext.source_alive`): a stopped sync is never read as a silent device.
 
-At upgrade, `ctem-side-finding-backfill` (in `ctem_upgrade_repairs`, its own marker and advisory lock) logs a dry run, then records the accounts and IPv4 addresses on the note lines that name a side finding, over the cases closed in the last 30 days. Idempotent: a subject the case already holds as a `side_finding` event is skipped. The agent rule `CTEM_SIDE_FINDING_COVERAGE_RULE` and the two orchestrator personas say side findings go in `side_findings`, never only in a note.
+The agent rule `CTEM_SIDE_FINDING_COVERAGE_RULE` and the two orchestrator personas say side findings go in `side_findings`, never only in a note.
 
-A threat reach with no verified version: on a `relevant_threat` signal the typed products come from the threat's own software list, so `ctem_scope_gate.threat_unverified_reach` reads the reach on the hops alone (`name_only_reach` with `typed_products` False); a threat whose hops are none `version_verified` stays a candidate (`to_validate`, kind `unverified_threat_reach`), after the PIR desk hunt rule. At upgrade, `ctem-threat-reach-backfill` (`services/ctem_threat_reach_backfill`, in `ctem_upgrade_repairs`, its own marker and advisory lock) logs a dry run, then resolves `not_relevant` (never accepted risk) the open threat cases in `new`, `analyzing` or `waiting_decision` whose every signal the gate of today keeps on that shape (confidence low, proven false). A case the Threat Relevance Analyst scored relevant, a case with a validation or a ticket, or a case with a member of another source is left alone; a held gate gets the close proposed.
+A threat reach with no verified version: on a `relevant_threat` signal the typed products come from the threat's own software list, so `scope_gate.threat_unverified_reach` reads the reach on the hops alone (`name_only_reach` with `typed_products` False); a threat whose hops are none `version_verified` stays a candidate (`to_validate`, kind `unverified_threat_reach`), after the PIR desk hunt rule.
 
 ## 5. Visibility
 
@@ -1322,21 +1319,21 @@ write, not a mirror of a source product's object (cases render per viewer,
 restricted fields). An administrator reads every signal of the organization;
 anyone else reaches CTEM only through the CTEM capabilities of a role one of
 their groups carries (#1748, #2441, #5157: `ctem.signals.view`,
-`ctem.cases.view`, `ctem.cases.decide`; `services/ctem_access.py` is their one
+`ctem.cases.view`, `ctem.cases.decide`; `services/ctem/core/access.py` is their one
 reader, `services/capabilities.py` resolves them as a family of their own, so a
 CTEM role narrows no general capability and the `Default` role carries none).
 Without a right there is no CTEM at all: every signal
 and case route answers 403 (a router dependency), no CTEM tool is wired in
-their turns or runs (`ctem_access.wires_ctem`), the `ctem_signal.*` and
+their turns or runs (`access.wires_ctem`), the `ctem_signal.*` and
 `ctem_case.*` events are neither offered nor saved in their triggers
 (`platform_events.ctem_event_error`), and the menu hides the section. There
 is no own-signals fallback. Two built-in roles and two built-in groups are
-seeded in XTM One (`services/ctem_groups.py`; roles found by
+seeded in XTM One (`services/ctem/core/groups.py`; roles found by
 `roles.builtin_key`, groups by `groups.seed_key`; a built-in group is renamable,
 its members, managers and roles manageable, and never deletable: 409): "CTEM
 Viewers" (the "CTEM Viewer" role, both views; Auto join on, #2478: every active account at its first seed, every
 account created afterwards once, at its creation; the single sign-on auto join
-skips it (`ctem_groups.JOINED_AT_CREATION_KEYS`), so an administrator's removal
+skips it (`groups.JOINED_AT_CREATION_KEYS`), so an administrator's removal
 holds; migration `t2478viewersaj01` turned the toggle on once on platforms
 seeded before, and nothing turns it on again, so a toggle-off holds) and
 "CTEM Operators" (the "CTEM Operator" role, both views and decide; empty). A
@@ -1402,15 +1399,15 @@ anyone else is answered `Refused: ...` and nothing is read or changed.
 | Function | Route or code | Notes |
 | --- | --- | --- |
 | `get_ctem_signal_purge` | `GET /ctem-signals/purge` | counts, artifact counts per module, confirm word, resync routes and default windows, the running or last job |
-| `purge_ctem_signals` | `POST /ctem-signals/purge` | `confirm` (the word), `resync`, `resync_windows`, `resync_sources` (validated by `ctem_signal_resync.plan`), `module_artifacts` (`keep` default, `remove`; section 6ter), `keep_manual` (default true; section 6ter); `always_ask`: every call waits for a person; a running job is refused; the job writes its own audit row |
-| `run_ctem_pass` | `module.release_pass_slot` then `module.scheduled_pass`, as the resync step | `attack_surface`, `evidence_health` (control decay, blind spot), `inventory_staleness` (alias `inside_state`); refused while a purge job runs or intake is paused; a pass off in the profile answers `skipped`; the answer carries `settings` (the profile values the pass runs with, `ctem_pass_runs.pass_settings`: the profile stays the source of truth, no settings argument) and `run` (the kept run, below); `dry_run: true` answers `settings` alone and runs nothing (#3059); `attack_surface_reraise` (#3079) runs `ctem_attack_surface.reraise_baseline` as `POST /ctem-signals/attack-surface/reraise-baseline` does (commit, then `publish_pending`), `dry_run` answering the hosts |
+| `purge_ctem_signals` | `POST /ctem-signals/purge` | `confirm` (the word), `resync`, `resync_windows`, `resync_sources` (validated by `signal_resync.plan`), `module_artifacts` (`keep` default, `remove`; section 6ter), `keep_manual` (default true; section 6ter); `always_ask`: every call waits for a person; a running job is refused; the job writes its own audit row |
+| `run_ctem_pass` | `module.release_pass_slot` then `module.scheduled_pass`, as the resync step | `attack_surface`, `evidence_health` (control decay, blind spot), `inventory_staleness` (alias `inside_state`); refused while a purge job runs or intake is paused; a pass off in the profile answers `skipped`; the answer carries `settings` (the profile values the pass runs with, `pass_runs.pass_settings`: the profile stays the source of truth, no settings argument) and `run` (the kept run, below); `dry_run: true` answers `settings` alone and runs nothing (#3059); `attack_surface_reraise` (#3079) runs `attack_surface.reraise_baseline` as `POST /ctem-signals/attack-surface/reraise-baseline` does (commit, then `publish_pending`), `dry_run` answering the hosts |
 | `evaluate_ctem_signals` | `POST /ctem-signals/evaluate`, `POST /ctem-signals/{id}/evaluate` | one `signal_id`, or one page of the gated signals (#2882): optional `state` (one gated state, `watchlist` for a held-signal recheck), `limit` (default 200, cap `MAX_BULK`) and `cursor`; rows are read oldest id first after the cursor and decided until `TRIAGE_DEADLINE_SECONDS` (60 s), the decided rows committed; the answer is `evaluated`, `counts` (by state after), `deferred`, `total` (the whole selection, never cut), `next_cursor` (`null` at the end) and `truncated`; the caller calls again with `next_cursor` until it is `null`; a signal that opened a case is refused |
-| `count_ctem_signals` | `ctem_signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`, `lens` (#4492; also over HTTP, `GET /ctem-signals/counts?group_by=...`, the home exposure funnel), `recorded_hour` and `recorded_day` (#4281: the UTC hour or day the signal was recorded, its volume per source over time), `decided_hour` (the UTC hour of the gate's latest `decision.decided_at`, #3042), `case_state` (`open` or `closed` by the state of the signal's case, `null` for a signal in no case, #4241); filter `decided_since` on that time; `recorded_since` (inclusive; `ctem_signals.count_signals` also takes `recorded_until`, exclusive) filters on `created_at`, the time `recorded_hour` and `recorded_day` read, so a past bucket stays the same across reads (#4500), while `since` filters on `last_seen_at`, which moves forward on every re-sighting (a past `recorded_hour` bucket read with `since` grows between reads); the answer's `time_basis` names the time each filter and bucket reads; no rows. A `case_opened` signal of a closed case counts under the `state` key `case_closed` and the `case_opened` filter keeps the signals of an open case only (#4241); `state=case_closed` on this function, on `list_ctem_signals` (#6741) and on `GET /ctem-signals` keeps the others, and each list row carries `case_state` (`open`, `closed`, `null`). A signal decided twice counts once, at its latest decision: there is no transition history, so decisions per hour are the latest decision of each signal |
-| `get_ctem_pass_outcomes` | `ctem_admin.pass_outcomes` | read only (#3042): the attack surface's latest committed pass (`pass_to_dict` without `coverage`, or `never_run` with `why_no_pass`), the inventory evaluation's kept outcome (`ctem_inventory_staleness.last_outcome`) and the evidence health pass's kept outcome (`ctem_evidence_health.last_outcome`: `at`, `scenarios`, `recorded`, `new`, the events, `by_state` per OpenCRQ state, or `skipped`); `null` for a pass with no outcome kept (never ran, or older than the 30-day Redis key); `runs` (#3059): the last run of `attack_surface`, `case_sweep` (#4703), `evidence_health`, `inventory_staleness`, `lookup_retry`, `new_signal_recheck`, `parked_recheck` (#6628), `score_recheck` (#6320) and `signal_inbox` (#4172) (`ctem_pass_runs.read_all`: `started_at`, `finished_at`, `duration_s`, `settings`, `trigger` `schedule` / `run_ctem_pass` / `purge_resync`, `state` `running` / `completed` / `skipped` / `failed` / `interrupted`, `outcome` or `error`); `signal_inbox_depth` (#4172): the verified deliveries waiting in the signal inbox, `null` when unreadable; `signal_inbox` (#4281): the top provider and event key groups waiting, the oldest age, accepted and settled per minute over 15 and 60 minutes, `drain_eta_minutes` (`null` when the inbox does not drain; #5235: on the 15-minute rates, the 60-minute ones only when no settled rate of the last 15 minutes is kept, so it follows a burst) and `deferral_reason` (`pass_budget_reached`, `only_retries`, `gate_reads_building`, `nothing_recorded`, `pass_failed`, `pass_interrupted`, `batch_limit`, `no_run_kept`, `pass_running`; while a pass is in flight it is read on the newest finished run, `pass_running` only when none is kept, #4727); with `inbox` (dimensions `provider`, `integration_id`, `event_key`, `attempts`, `age`, comma-separated, or `true`) it answers the inbox composition alone: count, oldest and newest per group (at most 200 rows, `truncated`), the integration's name, the rates, and `head`, the first 10 deliveries of the claim order without payload (`ctem_signal_inbox_metrics`, read only, on the intake engine), and `dead_lettered` (#7273), the deliveries past an attempt cap, which `total`, `rows` and `head` leave out (`null` with a `dead_lettered_note` when the count cannot be read, never 0); `inbox="dead_letters"` (#7273), alone, lists those deliveries instead (`ctem_signal_inbox.dead_letters`: the full `count`, then `limit` rows, 50 by default and at most 200, newest first, with id, provider, integration, event key, attempts, `accepted_at`, `dead_lettered_at` and `last_error`, no payload); its `last_error` goes through `ctem_signal_inbox.readable_error` (first line, at most `READABLE_ERROR_MAX` characters, credentials, URLs and quoted values masked), since a stored database or validation error can quote the delivery: the administrator route `GET /ctem-signals/signal-inbox/dead-letters` keeps the stored text, and a replay stays on its `POST .../replay`; with `name` (#4414) it answers that pass alone (`ctem_admin.named_pass_outcome`: `run`, its kept `outcome` or, for `signal_inbox`, the inbox figures) and its `history`, the last `NAMED_HISTORY_LIMIT` (5) runs unless `since`, `until` or `limit` say otherwise, never `passes`; `cancellable` (#4703): every pass of the background loop (`ctem_admin.cancellable_passes`) by its id (`ctem_background_passes.pass_id`, the id the `ctem_pass_cancelled` evidence names), with `display_name`, `tracked`, `budget_seconds`, `grace_seconds` and `cancelled_last_hour` (`{count, last_at, slot}` or `null`); `name` takes that id or the display name (`ctem_admin.resolve_pass_name`): a tracked pass answers its run and history with its budget and cancellations, any other pass its budget and cancellations with `tracked: false` and the note `not tracked: ...`, never a refusal; only a name of no pass is refused with every id; never runs a pass |
-| `ctem_ticket_priorities` | `ctem_admin.ticket_priority_view`; a save as `PATCH /organization-context` with `ticketing` | read (#3079): `priority_map`, the provider's `defaults` (its `TicketingProvider.default_priorities`, empty for a system whose tickets carry no priority), and for Jira `allowed`, the priority names the project offers for `record_type` (`null`: the scheme could not be read); `priority_map` `{P1, P2, P3: name}` replaces the map, checked by `ctem_ticketing.target_problem` as the settings save is (a name the project lacks is refused with the allowed ones), and saves the next profile version (`saved_version`); refused with no ticketing target |
-| `repair_ctem_signals` | `ctem_attack_surface.repair_rolled_back_case_opened` (`POST /ctem-signals/attack-surface/repair-rolled-back-case-opened`), `ctem_attack_surface.repair_partial_read_new_hosts` (`POST /ctem-signals/attack-surface/repair-new-hosts`) | #4249: `kind` `rolled_back_case_opened` or `new_hosts`; `dry_run` true unless the call passes `false` (a missing or unreadable value stays a dry run); answers the route's body with `kind`: `discarded`, `cases` or `hosts`, the capped `signals`; commits as the route |
+| `count_ctem_signals` | `signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`, `lens` (#4492; also over HTTP, `GET /ctem-signals/counts?group_by=...`, the home exposure funnel), `recorded_hour` and `recorded_day` (#4281: the UTC hour or day the signal was recorded, its volume per source over time), `decided_hour` (the UTC hour of the gate's latest `decision.decided_at`, #3042), `case_state` (`open` or `closed` by the state of the signal's case, `null` for a signal in no case, #4241); filter `decided_since` on that time; `recorded_since` (inclusive; `signals.count_signals` also takes `recorded_until`, exclusive) filters on `created_at`, the time `recorded_hour` and `recorded_day` read, so a past bucket stays the same across reads (#4500), while `since` filters on `last_seen_at`, which moves forward on every re-sighting (a past `recorded_hour` bucket read with `since` grows between reads); the answer's `time_basis` names the time each filter and bucket reads; no rows. A `case_opened` signal of a closed case counts under the `state` key `case_closed` and the `case_opened` filter keeps the signals of an open case only (#4241); `state=case_closed` on this function, on `list_ctem_signals` (#6741) and on `GET /ctem-signals` keeps the others, and each list row carries `case_state` (`open`, `closed`, `null`). A signal decided twice counts once, at its latest decision: there is no transition history, so decisions per hour are the latest decision of each signal |
+| `get_ctem_pass_outcomes` | `ctem_admin.pass_outcomes` | read only (#3042): the attack surface's latest committed pass (`pass_to_dict` without `coverage`, or `never_run` with `why_no_pass`), the inventory evaluation's kept outcome (`inventory_staleness.last_outcome`) and the evidence health pass's kept outcome (`evidence_health.last_outcome`: `at`, `scenarios`, `recorded`, `new`, the events, `by_state` per OpenCRQ state, or `skipped`); `null` for a pass with no outcome kept (never ran, or older than the 30-day Redis key); `runs` (#3059): the last run of `attack_surface`, `case_sweep` (#4703), `evidence_health`, `inventory_staleness`, `lookup_retry`, `new_signal_recheck`, `parked_recheck` (#6628), `score_recheck` (#6320) and `signal_inbox` (#4172) (`pass_runs.read_all`: `started_at`, `finished_at`, `duration_s`, `settings`, `trigger` `schedule` / `run_ctem_pass` / `purge_resync`, `state` `running` / `completed` / `skipped` / `failed` / `interrupted`, `outcome` or `error`); `signal_inbox_depth` (#4172): the verified deliveries waiting in the signal inbox, `null` when unreadable; `signal_inbox` (#4281): the top provider and event key groups waiting, the oldest age, accepted and settled per minute over 15 and 60 minutes, `drain_eta_minutes` (`null` when the inbox does not drain; #5235: on the 15-minute rates, the 60-minute ones only when no settled rate of the last 15 minutes is kept, so it follows a burst) and `deferral_reason` (`pass_budget_reached`, `only_retries`, `gate_reads_building`, `nothing_recorded`, `pass_failed`, `pass_interrupted`, `batch_limit`, `no_run_kept`, `pass_running`; while a pass is in flight it is read on the newest finished run, `pass_running` only when none is kept, #4727); with `inbox` (dimensions `provider`, `integration_id`, `event_key`, `attempts`, `age`, comma-separated, or `true`) it answers the inbox composition alone: count, oldest and newest per group (at most 200 rows, `truncated`), the integration's name, the rates, and `head`, the first 10 deliveries of the claim order without payload (`signal_inbox_metrics`, read only, on the intake engine); with `name` (#4414) it answers that pass alone (`ctem_admin.named_pass_outcome`: `run`, its kept `outcome` or, for `signal_inbox`, the inbox figures) and its `history`, the last `NAMED_HISTORY_LIMIT` (5) runs unless `since`, `until` or `limit` say otherwise, never `passes`; `cancellable` (#4703): every pass of the background loop (`ctem_admin.cancellable_passes`) by its id (`background_passes.pass_id`, the id the `ctem_pass_cancelled` evidence names), with `display_name`, `tracked`, `budget_seconds`, `grace_seconds` and `cancelled_last_hour` (`{count, last_at, slot}` or `null`); `name` takes that id or the display name (`ctem_admin.resolve_pass_name`): a tracked pass answers its run and history with its budget and cancellations, any other pass its budget and cancellations with `tracked: false` and the note `not tracked: ...`, never a refusal; only a name of no pass is refused with every id; never runs a pass |
+| `ctem_ticket_priorities` | `ctem_admin.ticket_priority_view`; a save as `PATCH /organization-context` with `ticketing` | read (#3079): `priority_map`, the provider's `defaults` (its `TicketingProvider.default_priorities`, empty for a system whose tickets carry no priority), and for Jira `allowed`, the priority names the project offers for `record_type` (`null`: the scheme could not be read); `priority_map` `{P1, P2, P3: name}` replaces the map, checked by `ticketing.target_problem` as the settings save is (a name the project lacks is refused with the allowed ones), and saves the next profile version (`saved_version`); refused with no ticketing target |
+| `repair_ctem_signals` | `attack_surface.repair_rolled_back_case_opened` (`POST /ctem-signals/attack-surface/repair-rolled-back-case-opened`), `attack_surface.repair_partial_read_new_hosts` (`POST /ctem-signals/attack-surface/repair-new-hosts`) | #4249: `kind` `rolled_back_case_opened` or `new_hosts`; `dry_run` true unless the call passes `false` (a missing or unreadable value stays a dry run); answers the route's body with `kind`: `discarded`, `cases` or `hosts`, the capped `signals`; commits as the route |
 
-A pass run (#3059, `services/ctem_pass_runs.py`, its records in `services/ctem/core/pass_records.py`) is written `running` at its
+A pass run (#3059, `services/ctem/scheduling/pass_runs.py`, its records in `services/ctem/core/pass_records.py`) is written `running` at its
 start with its settings and a heartbeat key (60 s, refreshed while it runs),
 then rewritten at its end with the timing, the state and the counts. A
 `running` record whose heartbeat expired is read `interrupted`: its process
@@ -1433,8 +1430,8 @@ when a `last_run` there ended on an error, or when a source used on the path has
 a gap. `status` is the page's and says neither.
 
 `list_ctem_signals` and `count_ctem_signals` take a `reason_code` filter
-(`decision.reason_code`, `ctem_signals.reason_code_condition`) and a `cve`
-filter (#2880, `ctem_signals.cve_condition`): a CVE id, any case, matched in
+(`decision.reason_code`, `signals.reason_code_condition`) and a `cve`
+filter (#2880, `signals.cve_condition`): a CVE id, any case, matched in
 `subject_ref`, `subject_label` and the evidence text, never a longer id;
 anything but a CVE id (4 to 19 digits after the year) is refused. The `cve`
 filter is wider than `signal_cve_ids`, which the gate decides on: it also finds
@@ -1442,14 +1439,13 @@ an advisory's CVE, a CVE in a free text and one in a display label.
 
 Both filters, and the counts grouped by `reason_code`, read two small indexed
 columns, never the decision or evidence records (#6880,
-`services/ctem_signal_filter_keys.py`): `ctem_signals.reason_code` and
+`services/ctem/signals/signal_filter_keys.py`): `source_status.reason_code` and
 `ctem_signals.named_cves` (every CVE id in those three texts, upper case). One
 row trigger derives them on every insert and on every update of the subject, the
 label, the evidence or the decision, whoever writes: no writer sets them, and
 they are read in SQL only. `named_cves` is `NULL` on a row written before the
-trigger; the filters read that row's records instead, so an answer is right
-while the worker fills them at its start (`ctem_upgrade_repairs`,
-`ctem-signal-filter-keys`; `updated_at` does not move). A new filter or count on
+trigger and not filled by release 1.261228.1; the filters read that row's
+records instead, so an answer is right. A new filter or count on
 the reason code uses these helpers, not `decision ->> 'reason_code'`.
 
 The same trigger keeps `source_keys` (#6303), the sources that saw the signal:
@@ -1473,7 +1469,7 @@ tool adds it to the full rows (`page_case_states`, one read per page);
 `to_dict`, the REST shape, does not carry it.
 
 `list_ctem_signals` takes `compact` and `fields` for a bulk read (#4225).
-`compact=true` answers one short row per signal (`ctem_signals.to_compact`,
+`compact=true` answers one short row per signal (`signals.to_compact`,
 keys `COMPACT_SIGNAL_KEYS`), read in SQL (`list_signals(bulk=True)`) so neither
 the evidence nor the decision record is loaded:
 
@@ -1504,11 +1500,11 @@ Two platform events (`services/platform_events.PLATFORM_EVENTS`, listed by
 
 | Event | Raised when | Raised by |
 |---|---|---|
-| `ctem_signal.recorded` | the first sighting of a signal, after the scope gate gave its first verdict (or none when the gate did not run) | `ctem_scope_gate_store.evaluate_after_record` |
-| `ctem_signal.triaged` | a later evaluation changes a verdict the signal already had (`confirmed`, `to_validate`, `watchlist`, `discarded`) | `ctem_scope_gate_store.evaluate` with `events`, from `POST /ctem-signals/{id}/evaluate` and `POST /ctem-signals/evaluate` |
+| `accepted_presence.recorded` | the first sighting of a signal, after the scope gate gave its first verdict (or none when the gate did not run) | `signal_admission.evaluate_after_record` |
+| `ctem_signal.triaged` | a later evaluation changes a verdict the signal already had (`confirmed`, `to_validate`, `watchlist`, `discarded`) | `scope_gate_store.evaluate` with `events`, from `POST /ctem-signals/{id}/evaluate` and `POST /ctem-signals/evaluate` |
 
 A re-sighting raises nothing; the first verdict of a new signal is carried by
-`recorded`, never a `triaged`. Both are queued in `ctem_case_loop.PendingEvents`
+`recorded`, never a `triaged`. Both are queued in `pending_events.PendingEvents`
 and published after the commit, `recorded` ahead of the case events of the
 same sighting. Event ids are stable (one per signal for `recorded`, one per
 verdict change for `triaged`).
@@ -1516,7 +1512,7 @@ verdict change for `triaged`).
 **Payload: ids and routing only.** `signal_id`, `trigger_path`, `lens`,
 `source_provider`, `subject_kind`, `verdict`, `case_id`, `pir_floor_met`,
 `facts`, plus `previous_verdict` on `triaged`. These are the filter keys.
-`facts` (#2434, `ctem_signals.routing_facts`) holds yes/no only, never a
+`facts` (#2434, `signals.routing_facts`) holds yes/no only, never a
 value: `kev`, `epss_high` (EPSS at or above 0.5), `sighted`,
 `software_named`, `pir_flagged`. The agent reads the
 signal itself with `list_ctem_signals signal_id=...` under the run's
@@ -1538,7 +1534,7 @@ and the exposure findings use it, so a new name is added there only.
 
 **Visibility.** Both events are viewer-checked (`VIEWER_CHECKED_EVENTS`), the
 case events' delivery check: a subscription hears one only when the user its
-run executes as reads the signal (`ctem_signals.user_reads_signal`: an
+run executes as reads the signal (`signals.user_reads_signal`: an
 administrator or a member of a group with a CTEM right, read at delivery
 time, #2441). A delivery dropped because the run-as person lost the right is
 counted (`xtmone_platform_event_object_dropped_total`, label `reason`) and
@@ -1562,7 +1558,7 @@ trigger offers no "batch every N minutes" setting.
 
 When the scope threshold was set wrong and too many cases were opened, an
 administrator starts over from the Signals page: a destructive icon button next
-to **Sources**, administrators only. `app.services.ctem_signal_purge` runs one
+to **Sources**, administrators only. `app.services.ctem.scheduling.signal_purge` runs one
 job at a time on the platform (Redis lock `ctem:signals:purge-job`), in a strict
 order:
 
@@ -1570,7 +1566,7 @@ order:
    pod never leaves intake off; the running job refreshes it and the job lock
    every third of the TTL, #2652, so a resync of any length keeps intake paused
    on every pod, the status `running` and a second purge out, while a job whose
-   process died loses both within one TTL and reads interrupted) is read by `ctem_signals.record_signal`, which
+   process died loses both within one TTL and reads interrupted) is read by `signal_record.record_signal`, which
    every source goes through: while it is set each one is refused with
    `SignalIntakePausedError` (a `SignalError`) and records nothing. The refusal is
    neutral and retryable (#2820): `Signal intake is busy; nothing was recorded.
@@ -1582,7 +1578,7 @@ order:
    delete step ends (#2820), so live intake runs during the resync, and a live
    delivery and the resync's replay of the same source object meet on the same
    recorder and dedupe key (one row, its sightings merged).
-   A refused signal is kept (#2821, `app.services.ctem_signal_refused`): normalized,
+   A refused signal is kept (#2821, `app.services.ctem.signals.signal_refused`): normalized,
    in the Redis hash `ctem:signals:refused`, one field per organization, recorder and
    dedupe key (the latest sighting wins), at most 5,000 and 7 days. The refusal then
    reads `the signal is kept and recorded automatically once intake reopens ... do not
@@ -1605,11 +1601,11 @@ order:
    holds no `pending` or `running` step: one it never reached reads `skipped`.
    The scheduled recheck and case sweep, the paced opening, the attack surface,
    evidence health and inventory passes and the retention pass skip their tick for
-   the whole job (`ctem_signal_purge.job_running`: a job of this process, the
+   the whole job (`intake_pause.job_running`: a job of this process, the
    pause or the job lock), their cadence slot left for after the purge.
 2. **Purge.** The cases a signal opened or joined (a signal names it, a
    `signal` member, or a `created ... signal` or `signal` event) go 200 at a time
-   through `ctem_case_delete.delete_cases`: members, history, open work items,
+   through `case_delete.delete_cases`: members, history, open work items,
    armed timers, coverage, one tombstone audit row per case. Their signals are
    never handed back to the scope gate: every signal is deleted next, 1,000 per
    transaction. Then the raised state outside `ctem_signals`: the attack surface
@@ -1621,7 +1617,7 @@ order:
    A raised port of path 5 or 7 also leaves a `rearm:<signal key>` mark.
    No other source keeps raised state outside the signal row.
 3. **Resync**, only when the administrator ticked it (unchecked by default),
-   `app.services.ctem_signal_resync`, beside live intake (the pause is already
+   `app.services.ctem.scheduling.signal_resync`, beside live intake (the pause is already
    lifted; `RESYNC_BYPASS` stays set for this step). It opens with `reraise_held` (#2634): every `rearm:` mark of the
    baseline is raised again at once, dated now, from what the last committed pass
    held (a new host still undeclared on path 7, a held port on path 5 or 7), and
@@ -1636,7 +1632,7 @@ order:
    this run finished (null before the first ends), written at most every 5 s
    while entities are read.
    While the routes replay, the paths list gives the outside paths the reason
-   `resync_queued` (`quiet_reason`, `ctem_attack_surface.quiet_reasons`);
+   `resync_queued` (`quiet_reason`, `attack_surface.quiet_reasons`);
    after it, an outside path with no signal in 30 days names why (first pass
    baseline, no undeclared host, new hosts withheld, re-armed hosts waiting, or
    an owned scope the provider read `empty`). The reason is data, never a
@@ -1651,7 +1647,7 @@ order:
    gate together, so dedupe and case joining stay as for two live deliveries in a row. A
    route still reports the moment it ends, and a cut job cancels the entities in flight. Each
    entity records in a session of its own, so the resync (a resumed one included) runs inside
-   `ctem_scope_gate_store.shared_reads()`: the organization's software profile, its link index
+   `scope_gate_store.shared_reads()`: the organization's software profile, its link index
    and the OpenCRQ reads are built once for the whole resync (fresh for `READ_CACHE_SECONDS`),
    never once per entity, which kept a resync near 13 entities a minute whatever the bound
    (#3139 reopen). A signal's own CVE software read stays in its session, and so does a failed
@@ -1676,7 +1672,7 @@ order:
    - path 11: the reports naming a tracked organization's OpenCTI identity,
      through `note_tracked_organizations`;
    - inside state (paths 3, 10): the sources that declare a route (#6760).
-     `ctem_signal_resync` names none: a provider declares its line in the
+     `signal_resync` names none: a provider declares its line in the
      dialog, its default window and the module that reads it with
      `register_signal_resync` (`integrations/signal_resync.py`) in its package,
      or, when nothing lists its signals (GitLab: its asset sync records them),
@@ -1715,35 +1711,17 @@ order:
      its value names, else its asset), never `openaev finding <id>`; a finding
      that names no asset keeps that reference, which the case loop keys as
      `<kind>:finding/<id>` and the case views never list as an affected asset;
-     `ctem_finding_subject_repair` re-subjects the rows stored before, once per
-     repair version at boot, with the same order (the named assets of the
-     stored evidence, `stored_asset_names`, an unnamed asset id and the own value
-     of a `computer` or `asset` finding left out, before
-     the host its value names), and swaps their case's pseudo exposure key;
-     from repair version `4418-2` a row whose stored evidence names no asset
-     has its finding's location read once from OpenAEV (`read_location_names`,
-     at most `MAX_READS_PER_RUN` findings per organization and run), the names
-     written on its `assets` evidence, its subject and its case's
-     `<kind>:finding/<id>` key moved to that asset, the views of the changed
-     verticals retired; a finding OpenAEV locates on no named asset is flagged
-     `finding_location_read` on its evidence and never read again, and the boot
-     run records its version done only when no finding was left `unread`
-     (OpenAEV not reached) or `capped` (past the read cap), so the next boot
-     continues; from repair version `4418-3` one boot runs each organization
-     in passes (`_repair_organization`, at most `MAX_PASSES_PER_BOOT`,
-     `PASS_PAUSE_SECONDS` apart) until nothing is capped, stopping on a pass
-     that settles nothing, and a row whose evidence names no integration is
-     flagged with no read and takes no slot of the cap; `decision_assets` never lists `openaev finding <id>`
-     (nor any other OpenAEV reference, #6699: `ctem_object_references.object_reference`)
+     `decision_assets` never lists `openaev finding <id>`
+     (nor any other OpenAEV reference, #6699: `object_references.object_reference`)
      from a decision stored before,
      and a live `finding_created` delivery gets the same fields from one
      `GET /api/findings/{id}` read with the owner's credential,
-     `ctem_openaev_events.stamp_finding_facts`; a CVE value is named once in the
+     `openaev_events.stamp_finding_facts`; a CVE value is named once in the
      label; `finding_value` is carried and stored for a host, IP or URL type only:
      a `credentials` value is the secret, never stored nor named in the label; #3509:
      a live `asset_created` delivery (path 7) gets the asset's `asset_name`, `asset_hostname`,
      `asset_mac_addresses` and `asset_external_reference` from one `GET /api/endpoints/{id}`
-     read (else `/api/assets/{id}`), `ctem_openaev_events.stamp_asset_facts`, which
+     read (else `/api/assets/{id}`), `openaev_events.stamp_asset_facts`, which
      `providers/openaev/deliveries.signal` carries as `assets` / `hostnames` / `macs` / `external_references`
      evidence, never the IPs); skipped with its reason when that source is
      off on path 5, a refused read is one error line naming the integration and
@@ -1770,10 +1748,10 @@ order:
 **Module artifacts (#2857).** `module_artifacts` is `keep` (default: nothing
 changes in the modules) or `remove`. With `remove`, step 2 reads, before it
 deletes each case, the module objects the case recorded on its history
-(`ctem_case_artifacts.artifacts_of`): the OpenCTI threat package (the Grouping,
+(`case_artifacts.artifacts_of`): the OpenCTI threat package (the Grouping,
 its security coverage and, while drafted, its draft) and every OpenAEV scenario
 of the validation. Nothing is searched by name. Once the cases and signals are
-gone, `ctem_case_artifacts.remove_artifacts` deletes each with the
+gone, `case_artifacts.remove_artifacts` deletes each with the
 administrator's own access (drafts first: what lived only in a deleted draft goes
 with it), and keeps, naming why: an object created before the case (a package
 reused, a scenario adopted), one whose `updated_at` is past the case's newest
@@ -1791,7 +1769,7 @@ provider `manual`. A signal an agent recorded under another provider (an
 integration it read) is not manual and goes with the purge. With
 `keep_manual` true (default), step 2 first keeps each of them as recorded
 (recorder, agent and run, provider, subject, evidence, dedupe key) in the Redis hash
-`ctem_signal_refused.MANUAL_KEY`; a snapshot that cannot keep every one fails
+`signal_refused.MANUAL_KEY`; a snapshot that cannot keep every one fails
 the job before any delete. Once intake reopens the job records them again
 through `record_signal`, as the recorder did, so the scope gate opens or joins
 their case as for a live record; the replayed signal names nothing of the
@@ -1816,13 +1794,13 @@ instead of opening a new case. Those signals are neither deleted nor snapshotted
 (`GET /ctem-signals/purge`) leave them out. With `keep_manual` false these cases
 are deleted and tombstoned like the others. `purge.removed_case_ids` lists the deleted case ids by trigger path
 (at most 500 per path; `counts.cases` is the total). Every deleted case keeps
-its tombstone (`ctem_case_delete.deleted_case_answer`, its title and path
+its tombstone (`case_delete.deleted_case_answer`, its title and path
 included), answered by id or by an 8+ character prefix on every case tool.
 `merge_cases` with `audit_user` writes one `audit_logs` row (`action` `merge`)
 per merged-away case (the API route and the `merge_ctem_cases` tool pass it).
 
 Sources, trigger paths, webhook sources, exclusions and the case-opening switch
-are never touched. One `audit_logs` row (`entity_type` `ctem_signal_purge`)
+are never touched. One `audit_logs` row (`entity_type` `signal_purge`)
 holds the actor, the resync choice and the counts per step.
 
 `GET /api/v1/ctem-signals/purge` (administrators): the live counts
@@ -1860,7 +1838,7 @@ confirm dialog again.
 rollout, a stray error) ends `failed` with the signals already deleted. Its
 resync alone runs again, never the delete: `GET /purge` (and the
 `get_ctem_signal_purge` tool) answers `resume` `{resumable, routes, why_not,
-confirm_word}` (`ctem_signal_purge.resumable`): resumable is a `failed` job
+confirm_word}` (`signal_purge.resumable`): resumable is a `failed` job
 that asked for a resync, whose `purge` step is `done`, whose `resync` step is
 `failed` or `skipped`, with routes left; the routes are every `route_keys` entry
 not in `steps.resync.counts.paths` (finished) nor in the job's `skip`
@@ -1869,12 +1847,12 @@ finished (#3157): it is resumed, also from a job whose resync ended `done`, so a
 source fixed after the job (a credential re-authorized) is replayed without a new
 purge. Before the delete step a job with a resync writes `preflight`
 `{at, routes: {<a declared route>: ok | the error}}`
-(`ctem_signal_resync.preflight`, 30 s per route at most): the credential-bound
+(`signal_resync.preflight`, 30 s per route at most): the credential-bound
 routes checked as they will read; it never refuses nor stops the purge. `POST /api/v1/ctem-signals/purge/resume-resync` `{job_id, confirm}`
 (administrators; the tool `resume_ctem_signal_resync`, `always_ask`) checks the
 word `RESYNC` (422), then `resume_resync`: 409 when a job runs, the id is not the
 last job, or the job is not resumable; else it takes the job lock, puts the same
-job back to `running` on its resync step and runs `ctem_signal_purge.run_resume`
+job back to `running` on its resync step and runs `signal_purge.run_resume`
 in the background: the heartbeat as in the job, intake live (#2820), the
 finished routes passed as `skip` and their counts kept, the held signals raised
 again only when the cut run had not, the refused signals replayed at the end,
@@ -1892,7 +1870,7 @@ tool `resume_ctem_signal_resync` with `routes` instead of `job_id`,
 `always_ask`) replays those routes now and deletes nothing: the word `RESYNC`
 (422), `routes` one or more `ROUTE_KEYS` entries (422 on an unknown one),
 `sources` `{route: {window, unit}}` for a chosen route only, as the purge dialog
-(`ctem_signal_purge.routes_plan`: every other route and pass is in `skip`).
+(`signal_purge.routes_plan`: every other route and pass is in `skip`).
 `start_routes_resync` takes the job lock (409 `BUSY_DETAIL` while a purge or a
 resync runs, and a purge is refused while it runs) and runs `run_routes_resync`
 in the background as a job with `kind` `resync` and `routes`, read by `GET
@@ -1925,7 +1903,7 @@ job, resume}`.
 ## 6quater. Retention of discarded and watchlist signals (#2581, #2726, #4282)
 
 Without it a signal is only deleted by the purge (section 6ter) or with its
-organization. `services/ctem_signal_retention.py` deletes the signals nobody will
+organization. `services/ctem/scheduling/signal_retention.py` deletes the signals nobody will
 act on, in the hourly retention pass of the autonomous tick
 (`autonomous._run_retention_pass`, next to the file, coordination and run
 retentions):
@@ -1946,15 +1924,15 @@ retentions):
   a signal in a case (it names one in `case_id`, or a case holds it as a
   `signal` member, `ctem_case_issues`); any other state.
 - **A later sighting** of a deleted signal records it again as a first
-  sighting: the scope gate decides it anew and `ctem_signal.recorded` is raised.
+  sighting: the scope gate decides it anew and `accepted_presence.recorded` is raised.
 - **Watchlist re-decided on every sighting:** a new sighting of a watchlist
   signal runs the scope gate again (`ctem-scope-gate.md` section 1), so it
   rarely reaches its window while it keeps being seen.
 - **Parked signals kept and re-decided whatever their age (#4282, replaces
   #2726):** the sweep never deletes a `to_validate` signal
-  (`ctem_signal_retention.NEVER_DELETED`; `expired_rules` refuses the state), and
+  (`signal_retention.NEVER_DELETED`; `expired_rules` refuses the state), and
   every profile change decides all of them again
-  (`ctem_scope_gate_store.recheck_parked`, `seen_within_days=0`).
+  (`parked_recheck.recheck_parked`, `seen_within_days=0`).
   `GET /api/v1/ctem-signals/{id}` answers `unmatched_retention_days: 0` on a
   parked signal, so the loop trace reads its inventory sentence.
 - **Batches:** `SIGNAL_RETENTION_BATCH` (1,000) per transaction, oldest
@@ -1966,7 +1944,7 @@ retentions):
   (a job of this process, the intake pause `PAUSE_KEY`, the job lock
   `JOB_LOCK_KEY`); a Redis error never stops retention for good.
 - **Audit:** one platform audit row per pass that deleted anything
-  (`system:ctem_signal_retention`, action `retention_purge`, entity type
+  (`system:signal_retention`, action `retention_purge`, entity type
   `ctem_signal`), with `details.deleted` per state (`discarded`, `watchlist`,
   `to_validate`) and `details.retention_days`.
 
@@ -1987,7 +1965,7 @@ a non-admin subscriber does not hear an admin-only signal, filters match),
 with a run-as provisions, refusals with their reason, disable deprovisions,
 an assignment off never stops a source, adoption new before old, status reads
 Connected only when provisioned), `tests/test_ctem_f2_vuln_prioritization.py`
-(the F2 assignments on `ctem_signal.recorded` and their routing facts),
+(the F2 assignments on `accepted_presence.recorded` and their routing facts),
 `tests/test_ctem_signal_purge.py` and `tests/test_ctem_signal_purge_postgres.py`
 (section 6ter: the admin gate, the paused intake refuses every source, the job
 order, intake resumed after a forced failure, the cascade with no orphan, a large
