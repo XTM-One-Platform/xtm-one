@@ -28,9 +28,9 @@ from app.models.platform_timer import PlatformTimer
 from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import ctem_case_stall as stall
-from app.services import ctem_case_waits as waits
 from app.services import ctem_cases_list_query as list_query
 from app.services.assignment_dispatch import ORDERING_KEY_CONTEXT
+from app.services.ctem.reporting import case_waits as waits
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

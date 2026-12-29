@@ -11,8 +11,8 @@ and its group headers draw, computed here over the whole read.
 
 Pure: the rows are the list rows of :func:`app.services.ctem_cases_view.list_for_viewer`, with the
 fields the case history gives (``phase``, ``opened_by``, ``waits_on``) added by the route for the rows
-that need them. What a case waits on is read, never derived, here (``ctem_case_waits``, #7226). Every other
-definition mirrors the list's own (``frontend/src/pages/xtm-one/ctem/cases-quick-filters.ts``, ``cases-due.ts``,
+that need them. What a case waits on is read, never derived, here (``ctem/reporting/case_waits.py``, #7226).
+Every other definition mirrors the list's own (``frontend/src/pages/xtm-one/ctem/cases-quick-filters.ts``, ``cases-due.ts``,
 ``cases-created-range.ts``, ``cases-grouping.ts``), so a chip count and the rows it opens agree.
 """
 

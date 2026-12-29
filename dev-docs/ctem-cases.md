@@ -1577,7 +1577,7 @@ then the existing AI assessment and facts grid unchanged.
   `c_quick` once). Every open case says what it waits on, never "-" (the "Waits
   on" column, #7226): `waits_on` on each list row, on the case page and on
   `get_ctem_case`, `{kind, facet, at, by?, gate?, ticket?}`, one reading on the
-  server (`services/ctem_case_waits.py`) that the list, the Kanban card, the
+  server (`services/ctem/reporting/case_waits.py`) that the list, the Kanban card, the
   filter, the sort and the case page draw without deriving anything. First match
   wins: `decision` (a gate or an open decision card, in any open state: the
   person, else "A decision"), `read` (an agent read), `loop` (a loop run or a

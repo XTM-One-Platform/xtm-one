@@ -1213,9 +1213,9 @@ async def case_read_extra(
     from app.services import ctem_case_routing as routing
     from app.services import ctem_case_stall as stall
     from app.services import ctem_case_versions as case_versions
-    from app.services import ctem_case_waits as case_waits
     from app.services import ctem_gate_order
     from app.services import ctem_version_match as matching
+    from app.services.ctem.reporting import case_waits
 
     if case.remediation_kind == "upgrade" and (not running or not running.get("versions")):
         # No asset reports the product: the case's own signals may name the running version (#3244),

@@ -47,7 +47,6 @@ from app.services import ctem_case_routing as case_routing
 from app.services import ctem_case_stall as case_stall
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions as case_versions
-from app.services import ctem_case_waits as case_waits
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_list_query as list_query_of
 from app.services import ctem_cases_overview as overview
@@ -58,6 +57,7 @@ from app.services import ctem_signals as signal_store
 from app.services import ctem_ticketing as ticketing
 from app.services import ctem_version_match as version_match
 from app.services import ctem_version_missing as version_missing
+from app.services.ctem.reporting import case_waits
 from app.services.ctem_case_chat import CaseChatTarget
 from app.services.ctem_verticals import normalize_vertical
 from app.services.organizations import get_primary
