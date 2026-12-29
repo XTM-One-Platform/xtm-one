@@ -3760,7 +3760,9 @@ async def execute_evaluation_run(
         # read once like the KB state and stored on the run as its record. A
         # flow or an external subject has none. A resumed run fingerprints its
         # remaining entries with the state read now, and keeps the record of
-        # its first start, as it keeps its other stamped settings.
+        # its first start, as it keeps its other stamped settings; one with no
+        # record and entries already settled (started before the column, or
+        # whose first read failed) gets none: those entries never ran with it.
         run_state: dict | None = None
         if run_execution_mode in ("full_loop", "skip_llm") and agent is not None and flow is None and external is None:
             run_state = await capture_run_state(
@@ -3773,7 +3775,7 @@ async def execute_evaluation_run(
             )
             if run_state is None:
                 reuse_enabled = False
-            elif run.run_state is None:
+            elif run.run_state is None and not settled_entries:
                 run.run_state = run_state
                 await db.commit()
 

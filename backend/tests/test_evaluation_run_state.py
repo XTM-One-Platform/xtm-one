@@ -747,6 +747,36 @@ async def test_a_resumed_run_keeps_the_record_of_its_first_start(monkeypatch):
 
 
 @pytest.mark.integration
+async def test_a_resumed_run_with_no_record_and_settled_entries_records_none(monkeypatch):
+    """Entries settled before the resume never ran with the state read now:
+    a run started before the column, or whose first read failed, stays without a record."""
+    from datetime import UTC, datetime
+
+    async with _evaluated_agent(monkeypatch) as evaluation:
+        async with evaluation.sessions() as s:
+            [created] = await evaluations_api.trigger_evaluation(
+                evaluation_id=str(evaluation.ids.evaluation),
+                body=TriggerEvaluationRequest(reuse="off"),
+                user=await s.get(User, evaluation.ids.owner),
+                db=s,
+            )
+            run = await s.get(EvaluationRun, uuid.UUID(str(created["id"])))
+            # Put back to pending after a stop: started, one entry settled.
+            run.started_at = datetime.now(UTC)
+            entry_id = (await s.execute(select(DatasetEntry.id))).scalar_one()
+            s.add(EvaluationResult(run_id=run.id, entry_id=entry_id, agent_output="MARKER", score=80, sub_scores={}))
+            await s.commit()
+        async with evaluation.sessions() as s:
+            await ee.execute_evaluation_run(s, str(created["id"]))
+        async with evaluation.sessions() as s:
+            resumed = await s.get(EvaluationRun, uuid.UUID(str(created["id"])))
+
+    assert resumed.status == "completed"
+    assert resumed.run_state is None
+    assert evaluation.agent_calls == []
+
+
+@pytest.mark.integration
 async def test_a_placebo_skill_is_recorded_as_the_text_the_run_sends(monkeypatch):
     from app.services.builtin_tools import SkillSubstitute
 
