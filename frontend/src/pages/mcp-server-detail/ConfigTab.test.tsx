@@ -142,7 +142,7 @@ describe("MCP server OAuth client: how the server got it (#7230)", () => {
     "Uses a client metadata document",
     "Configured manually",
     "No client yet: set up on first authorization",
-    "No client yet: enter a client ID",
+    "No client yet: a client ID is required",
   ];
 
   it.each<[string, Partial<MCPServer>]>([

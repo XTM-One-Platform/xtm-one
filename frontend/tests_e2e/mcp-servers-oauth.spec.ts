@@ -108,7 +108,7 @@ test.describe.serial('MCP Servers — OAuth without pre-provisioned credentials'
     await expect(mcpPage.registrationUrlInput()).toHaveValue(DCR_CAPABLE.registration_url);
     await expect(mcpPage.scopesInput()).toHaveValue(DCR_CAPABLE.scopes);
     await expect(
-      page.getByText(/supports automatic client registration/),
+      page.getByText(/No client ID or secret needed/),
     ).toBeVisible();
   });
 
@@ -154,7 +154,7 @@ test.describe.serial('MCP Servers — OAuth without pre-provisioned credentials'
     await mcpPage.gotoUrl(`/mcp-servers/${serverId}`);
     await mcpPage.openConfigTab();
 
-    await expect(page.getByText(/Not registered yet/)).toBeVisible();
+    await expect(page.getByText(/No client yet/)).toBeVisible();
     // Previously gated on a stored client ID, which made a credential-free
     // server impossible to authorize at all.
     await expect(page.getByRole('button', { name: 'Authorize', exact: true })).toBeVisible();

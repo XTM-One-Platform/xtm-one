@@ -447,7 +447,7 @@ export function NewServerForm() {
               <div className="rounded-sm bg-accent/5 p-3 flex gap-2.5">
                 <Info className="h-4 w-4 shrink-0 text-accent mt-0.5" />
                 <p className="content-compact text-accent/90 leading-relaxed">
-                  {t_i18n("Client credentials are optional. Leave them empty and this platform registers itself with the server automatically when you authorize the connection: you only need the Authorize and Token URLs, and even those are detected from the server URL when it publishes OAuth metadata.")}
+                  {t_i18n("Client credentials are optional, unless automatic OAuth client registration is off on this platform. Leave them empty and this platform sets up its OAuth client when you authorize the connection: you only need the Authorize and Token URLs, and even those are detected from the server URL when it publishes OAuth metadata.")}
                 </p>
               </div>
 
@@ -455,10 +455,10 @@ export function NewServerForm() {
                 <div className="rounded-sm bg-elevation-hover p-3 content-compact text-default-secondary">
                   {discovery.supports_dynamic_registration
                     ? discovery.registration_url_advertised
-                      ? t_i18n("This server supports automatic client registration: no client ID or secret needed.")
+                      ? t_i18n("No client ID or secret needed: this platform can set up its OAuth client with this server automatically.")
                       : t_i18n("This server publishes no registration endpoint, so the standard one will be tried. If it is refused, enter a client ID below.")
                     : discovery.discovered
-                      ? t_i18n("OAuth endpoints detected. This server does not offer automatic registration, so enter a client ID below.")
+                      ? t_i18n("OAuth endpoints detected. This platform cannot set up its OAuth client with this server automatically, so enter a client ID below.")
                       : t_i18n("No OAuth metadata published by this server. Enter the Authorize and Token URLs manually.")}
                 </div>
               )}
@@ -526,7 +526,7 @@ export function NewServerForm() {
                   id="new-server-client-id"
                   label={t_i18n("Client ID (optional)")}
                   helper={t_i18n("The client this platform signs in as.")}
-                  info={t_i18n("The client ID the provider gave you when you registered this platform. Empty: this platform registers itself automatically when you authorize the connection.")}
+                  info={t_i18n("The client ID the provider gave you when you registered this platform. Empty: this platform sets up its OAuth client when you authorize the connection, unless automatic OAuth client registration is off.")}
                 >
                   <Input id="new-server-client-id" aria-labelledby={settingsFieldLabelId("new-server-client-id")} aria-describedby={settingsFieldHintId("new-server-client-id")}
                     type={showSecrets ? "text" : "password"}

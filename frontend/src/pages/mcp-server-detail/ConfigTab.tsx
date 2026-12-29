@@ -329,7 +329,7 @@ function ConfigurationCard({ srv, canManage }: { srv: MCPServer; canManage: bool
                           : srv.has_client_id
                             ? t_i18n("Configured manually")
                             : srv.automatic_client_setup === false
-                              ? t_i18n("No client yet: enter a client ID")
+                              ? t_i18n("No client yet: a client ID is required")
                               : t_i18n("No client yet: set up on first authorization")}
                     </p>
                   </div>
@@ -512,7 +512,7 @@ function ConfigurationCard({ srv, canManage }: { srv: MCPServer; canManage: bool
                   id="edit-server-client-id"
                   label={t_i18n("Client ID (optional)")}
                   helper={t_i18n("The client this platform signs in as.")}
-                  info={t_i18n("The client ID the provider gave you when you registered this platform. Empty: this platform registers itself automatically when you authorize the connection.")}
+                  info={t_i18n("The client ID the provider gave you when you registered this platform. Empty: this platform sets up its OAuth client when you authorize the connection, unless automatic OAuth client registration is off.")}
                 >
                   <Input id="edit-server-client-id" aria-labelledby={settingsFieldLabelId("edit-server-client-id")} aria-describedby={settingsFieldHintId("edit-server-client-id")} type={showSecrets ? "text" : "password"} value={editClientId} onChange={(e) => setEditClientId(e.target.value)} placeholder={t_i18n("Leave empty to keep current")} className="font-mono-plex" />
                 </SettingsField>
