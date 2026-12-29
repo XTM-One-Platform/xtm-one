@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { BackendUnavailableError } from "@/lib/api";
 import { useBackendRecovery } from "@/lib/backend-recovery";
 import { isChunkLoadError } from "@/lib/lazyWithRetry";
+import { cn } from "@/lib/utils";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -82,7 +83,8 @@ function ErrorFallback({ error, fullPage, onRetry }: { error: Error | null; full
   useBackendRecovery(isConnection, onRetry);
 
   const content = (
-    <Card className={isConnection ? "border-feedback-alert-primary/20 bg-feedback-alert-primary/10" : "border-feedback-error-primary/20 bg-feedback-error-primary/10"}>
+    // Full width: in a flex row (the studio rail) a card sized by its text leaves a gap or overflows.
+    <Card className={cn("w-full min-w-0", isConnection ? "border-feedback-alert-primary/20 bg-feedback-alert-primary/10" : "border-feedback-error-primary/20 bg-feedback-error-primary/10")}>
       <CardContent className="flex flex-col items-center justify-center py-16 text-center">
         {isConnection ? (
           <>
@@ -112,7 +114,7 @@ function ErrorFallback({ error, fullPage, onRetry }: { error: Error | null; full
             <p className="content-compact text-default-secondary max-w-sm mb-2">
               {t_i18n("This page reconnects by itself as soon as the server answers.")}
             </p>
-            <p className="content-caption text-feedback-warning-primary font-mono-plex mb-6 max-w-md truncate">
+            <p className="content-caption text-feedback-warning-primary font-mono-plex mb-6 w-full max-w-md truncate">
               {error?.message}
             </p>
           </>
@@ -139,7 +141,7 @@ function ErrorFallback({ error, fullPage, onRetry }: { error: Error | null; full
                   : t_i18n("An unexpected error occurred while loading this page.")}
             </p>
             {SHOW_ERROR_DETAIL && error?.message ? (
-              <p className="text-[11px] text-feedback-error-primary/60 font-mono-plex mb-6 max-w-md truncate">
+              <p className="text-[11px] text-feedback-error-primary/60 font-mono-plex mb-6 w-full max-w-md truncate">
                 {error.message}
               </p>
             ) : (
