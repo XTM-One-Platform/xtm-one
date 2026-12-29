@@ -31,7 +31,7 @@ records them with their provenance:
   to that inventory asset, once, with the other names as ``asset_aliases``;
 - :func:`name_candidates` (#6596): the assets a name matches, the one lookup behind the
   title, the owner ratio and the asset list of a case;
-- :func:`~app.services.ctem.cases.asset_alias_repair.repair_case_asset_aliases`: how many open cases fold one inventory
+- :func:`repair_case_asset_aliases`: how many open cases fold one inventory
   asset named twice at read (nothing is stored), the cached views refreshed
   (apply) and a post-state check of the fold (#4351).
 
@@ -56,7 +56,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.assets import ambiguous_names, asset_keys
+from app.services.ctem.core.card_leads import ASSETS_LEAD
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +73,6 @@ ID_SPACE = "inventory"
 ATTACHED_SOURCE = "attached"
 #: The most attached assets a case read serves.
 MAX_ATTACHED = 50
-#: The line a completed gate card carries.
-LINE_LEAD = "Assets:"
 _WORDS: dict[str, str] = {
     PROVENANCE_ISSUE: "named by an issue",
     PROVENANCE_INVENTORY: "running the product in the inventory",
@@ -86,20 +84,39 @@ _MAX_LINE_ASSETS = 10
 _MAX_CONTEXT_CHARS = 800
 
 
+def asset_key(value: object) -> str:
+    """A name folded as ``organization_assets.name_key`` stores it (pure).
+
+    The one identity of an asset name: the case's ``assets`` list and its counts
+    (``ctem_cases.aggregates``) both fold with it, so they never disagree (#2860).
+    """
+    return " ".join(str(value or "").split()).casefold()
 
 
 #: The most inventory ids an ambiguous name keeps (#4417): the count is whole, the ids are a sample.
 AMBIGUOUS_IDS_CAP = 10
 
+#: #5928: the characters a loose name match drops: apostrophes (straight and curly), hyphens, spaces.
+_LOOSE_DROPPED: tuple[str, ...] = (" ", "'", "\u2019", "\u2018", "`", "-", "\u2010", "\u2011")
 
 
+def loose_key(value: object) -> str:
+    """*value* folded as :func:`asset_key`, without apostrophes, hyphens or spaces (pure, #5928).
+
+    ``X\u2019s Laptop`` and ``Xs-Laptop`` are one host written two ways (a free-text display name
+    against a hostname): both fold to ``xslaptop``. Used only when the exact name matches nothing.
+    """
+    folded = asset_key(value)
+    for char in _LOOSE_DROPPED:
+        folded = folded.replace(char, "")
+    return folded
 
 
 def _loose_column(column: Any) -> Any:
-    """The SQL of :func:`~app.services.ctem.assets.asset_keys.loose_key` over a stored ``name_key`` (already folded)."""
+    """The SQL of :func:`loose_key` over a stored ``name_key`` (already folded)."""
     from sqlalchemy import func
 
-    for char in asset_keys.LOOSE_DROPPED:
+    for char in _LOOSE_DROPPED:
         column = func.replace(column, char, "")
     return column
 
@@ -115,7 +132,7 @@ async def lookup_names(
     match. A name no asset carries is in neither. ``None`` when the store cannot be read.
 
     #5928: a name no asset carries exactly is matched again without apostrophes, hyphens and
-    spaces (:func:`~app.services.ctem.assets.asset_keys.loose_key`), so ``X\u2019s Laptop`` resolves to ``Xs-Laptop``; the answer stays
+    spaces (:func:`loose_key`), so ``X\u2019s Laptop`` resolves to ``Xs-Laptop``; the answer stays
     keyed by the name as asked, and several loose matches are ambiguous, never guessed.
 
     #6627: a name no asset shows is matched on the source records' names, so a case opened on the name a
@@ -151,7 +168,7 @@ async def lookup_names(
 
 def _name_keys(names: Iterable[str]) -> list[str]:
     """The folded *names*, each once (pure)."""
-    return list(dict.fromkeys(asset_keys.asset_key(n)[:300] for n in names if asset_keys.asset_key(n)))
+    return list(dict.fromkeys(asset_key(n)[:300] for n in names if asset_key(n)))
 
 
 async def matches_of_names(
@@ -184,7 +201,7 @@ async def matches_of_names(
         left = [k for k in left if k not in by_key]
     if not left:
         return by_key
-    loose_keys = list(dict.fromkeys(k for k in (asset_keys.loose_key(key) for key in left) if k))
+    loose_keys = list(dict.fromkeys(k for k in (loose_key(key) for key in left) if k))
     # One read for the exact and the loose keys: the page stays at one name lookup (#2492).
     rows = await db.execute(columns.where(or_(asset.name_key.in_(left), _loose_column(asset.name_key).in_(loose_keys))))
     by_key |= _matches_by_key(left, rows.all())
@@ -194,7 +211,7 @@ async def matches_of_names(
 
 
 def _matches_by_key(keys: list[str], rows: Iterable[Any]) -> dict[str, list[Any]]:
-    """Per asked name key, the assets it names: exact ``name_key`` first, else its :func:`~app.services.ctem.assets.asset_keys.loose_key` (#5928, pure)."""
+    """Per asked name key, the assets it names: exact ``name_key`` first, else its :func:`loose_key` (#5928, pure)."""
     rows = list(rows)
     by_key: dict[str, list[Any]] = {}
     asked = set(keys)
@@ -203,13 +220,13 @@ def _matches_by_key(keys: list[str], rows: Iterable[Any]) -> dict[str, list[Any]
             by_key.setdefault(str(row[2]), []).append(row)
     wanted: dict[str, list[str]] = {}
     for key in keys:
-        if key not in by_key and (loose := asset_keys.loose_key(key)):
+        if key not in by_key and (loose := loose_key(key)):
             wanted.setdefault(loose, []).append(key)
     if not wanted:
         return by_key
     seen: set[tuple[str, str]] = set()
     for row in rows:
-        for key in wanted.get(asset_keys.loose_key(row[2]), ()):
+        for key in wanted.get(loose_key(row[2]), ()):
             if (key, str(row[0])) not in seen:
                 seen.add((key, str(row[0])))
                 by_key.setdefault(key, []).append(row)
@@ -243,7 +260,7 @@ async def drop_ambiguous_names(
     found = await lookup_names(db, organization_id, listed)
     if found is None or not found[1]:
         return listed
-    return [n for n in listed if asset_keys.asset_key(n)[:300] not in found[1]]
+    return [n for n in listed if asset_key(n)[:300] not in found[1]]
 
 
 async def _source_ids(db: AsyncSession, asset_ids: Iterable[Any]) -> dict[str, list[dict[str, str]]]:
@@ -402,7 +419,7 @@ async def case_device_ids(db: AsyncSession, case_id: Any) -> dict[str, str]:
                 held = evidence.get("device_id") if isinstance(evidence, dict) else None
                 device = str(held or "") or record_ref(provider, evidence)
                 if ref and device:
-                    out.setdefault(asset_keys.asset_key(ref)[:300], set()).add(device)
+                    out.setdefault(asset_key(ref)[:300], set()).add(device)
             several = {name: ids for name, ids in out.items() if len(ids) > 1}
             # #6854: several ids of one inventory asset (two findings on one device) are that one device.
             asked = {d for ids in several.values() for d in ids}
@@ -449,7 +466,7 @@ async def resolve_named_rows(
         for r in rows or ()
         if isinstance(r, dict)
         and not r.get("asset_id")
-        and asset_keys.asset_key(r.get("name"))
+        and asset_key(r.get("name"))
         and r.get("provenance", PROVENANCE_ISSUE) in _NAMED_PROVENANCES
     ]
     if not targets:
@@ -479,7 +496,7 @@ async def resolve_named_rows(
                 "source_ids": ids.get(str(asset[0]), []),
             }
     for row in targets:
-        key = asset_keys.asset_key(row["name"])[:300]
+        key = asset_key(row["name"])[:300]
         hit = resolved.get(key)
         if hit is None:
             row["resolved"] = False
@@ -536,7 +553,7 @@ def attach_run_order(
     assets: list[dict[str, Any]] = []
     unresolved: list[str] = []
     for name in order:
-        hit = resolved.get(asset_keys.asset_key(name)[:300])
+        hit = resolved.get(asset_key(name)[:300])
         if hit is None:
             unresolved.append(name)
             continue
@@ -587,11 +604,11 @@ def evidence_host_parts(text: Any) -> tuple[list[str], list[str]]:
     """The host names one evidence request's ``assets`` text gives, and the parts not read as hosts (#6430, pure).
 
     The text is split on commas, semicolons, new lines and "and"; a part kept is one host name (no space),
-    never an opaque device id (``opaque_ids.is_opaque_identifier``, left out as #6306 decided). A
+    never an opaque device id (``ctem_primary_assets.is_opaque_identifier``, left out as #6306 decided). A
     part with words (``developer laptops host-a``, ``all developer laptops``) is never read as a host, never
     guessed: it is returned in the second list so the caller is told and can rewrite it, never dropped silently.
     """
-    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
+    from app.services.ctem_primary_assets import is_opaque_identifier
 
     hosts: list[str] = []
     not_read: list[str] = []
@@ -629,7 +646,7 @@ def decision_hosts(events: Iterable[Any]) -> list[str]:
     out: dict[str, str] = {}
     for event in _open_requests(events):
         for name in evidence_host_parts(getattr(event, "evidence", ""))[0]:
-            out.setdefault(asset_keys.asset_key(name), name)
+            out.setdefault(asset_key(name), name)
     return list(out.values())[:MAX_DECISION_HOSTS]
 
 
@@ -671,22 +688,22 @@ def merged_assets(
         known = issue.get("asset_ids") or {}
         provenance = PROVENANCE_INVENTORY if issue.get("assets_from") == PROVENANCE_INVENTORY else PROVENANCE_ISSUE
         for name in issue.get("assets") or ():
-            if asset_keys.asset_key(name) and asset_keys.asset_key(name) not in seen:
-                seen.add(asset_keys.asset_key(name))
+            if asset_key(name) and asset_key(name) not in seen:
+                seen.add(asset_key(name))
                 held = {"asset_id": str(known[name]), "id_space": ID_SPACE} if name in known else {}
                 ids.update(filter(None, [held.get("asset_id")]))
                 out.append({"name": str(name).strip(), "provenance": provenance, **held})
             # #4295: the other names the issue gives this inventory asset, on its one row.
-            row = next((r for r in out if asset_keys.asset_key(r["name"]) == asset_keys.asset_key(name)), None)
+            row = next((r for r in out if asset_key(r["name"]) == asset_key(name)), None)
             if row is not None:
                 add_aliases(row, _aliases_of(issue, str(name)))
     for asset in attached:
-        if asset_keys.asset_key(asset.get("name")) not in seen and str(asset.get("asset_id") or "") not in ids:
-            seen.add(asset_keys.asset_key(asset.get("name")))
+        if asset_key(asset.get("name")) not in seen and str(asset.get("asset_id") or "") not in ids:
+            seen.add(asset_key(asset.get("name")))
             out.append(dict(asset))
     for name in decided:
-        if asset_keys.asset_key(name) and asset_keys.asset_key(name) not in seen:
-            seen.add(asset_keys.asset_key(name))
+        if asset_key(name) and asset_key(name) not in seen:
+            seen.add(asset_key(name))
             out.append({"name": str(name).strip(), "provenance": PROVENANCE_DECISION})
     return out
 
@@ -694,16 +711,16 @@ def merged_assets(
 def _aliases_of(issue: Mapping[str, Any], name: str) -> list[str]:
     """The other names *issue* gives the inventory asset it names *name* (#4295, pure)."""
     found = issue.get("asset_aliases") if isinstance(issue.get("asset_aliases"), Mapping) else {}
-    return [str(a) for a in found.get(name) or () if asset_keys.asset_key(a)]
+    return [str(a) for a in found.get(name) or () if asset_key(a)]
 
 
 def add_aliases(row: dict[str, Any], aliases: Iterable[str]) -> None:
     """Add *aliases* to the row's ``aliases``, each once and never its own name (#4295, pure)."""
     kept = row.get("aliases") or []
-    keys = {asset_keys.asset_key(row.get("name")), *(asset_keys.asset_key(a) for a in kept)}
+    keys = {asset_key(row.get("name")), *(asset_key(a) for a in kept)}
     for alias in aliases:
-        if asset_keys.asset_key(alias) and asset_keys.asset_key(alias) not in keys:
-            keys.add(asset_keys.asset_key(alias))
+        if asset_key(alias) and asset_key(alias) not in keys:
+            keys.add(asset_key(alias))
             kept.append(str(alias).strip())
     if kept:
         row["aliases"] = kept
@@ -729,7 +746,7 @@ async def inventory_names(
     handful of names of one case. The index holds no reference, so those values are looked up on their
     own index (``assets_by_reference``) and answer first. ``{}`` when the store cannot be read.
     #6306: when *ambiguous* is given, each name the matcher answers ambiguous is written there with the
-    ``(id, name)`` of its candidates, for :func:`~app.services.ctem.assets.ambiguous_names.settle_ambiguous`; it is still left out of the answer.
+    ``(id, name)`` of its candidates, for :func:`settle_ambiguous`; it is still left out of the answer.
     #6682: *strict* raises when the store cannot be read, instead of ``{}``.
     """
     from app.services.inventory import asset_store as store
@@ -773,7 +790,7 @@ def fold_names(names: Iterable[str], resolved: Mapping[str, tuple[str, str]]) ->
 
     A name *resolved* maps to an inventory asset is replaced by that asset's name, the first time
     the asset is met; its other names become its aliases. A name that resolves to nothing stays
-    its own entry, folded by :func:`~app.services.ctem.assets.asset_keys.asset_key` only: never merged on a guess.
+    its own entry, folded by :func:`asset_key` only: never merged on a guess.
     """
     out: list[str] = []
     # Each entry's folded name, and the inventory id it stands for ("" for a name no asset answers).
@@ -782,32 +799,55 @@ def fold_names(names: Iterable[str], resolved: Mapping[str, tuple[str, str]]) ->
     aliases: dict[str, list[str]] = {}
     for raw in names:
         name = str(raw or "").strip()
-        if not asset_keys.asset_key(name):
+        if not asset_key(name):
             continue
         hit = resolved.get(name)
         if hit is None:
-            if asset_keys.asset_key(name) not in owner:
-                owner[asset_keys.asset_key(name)] = ""
+            if asset_key(name) not in owner:
+                owner[asset_key(name)] = ""
                 out.append(name)
             continue
         asset_id, canonical = hit
         if asset_id not in by_id:
             # Two assets of one name stay two entries: the second keeps the name the issue gave it.
-            taken = owner.get(asset_keys.asset_key(canonical))
+            taken = owner.get(asset_key(canonical))
             if taken is not None and taken != asset_id:
-                canonical = name if owner.get(asset_keys.asset_key(name)) in (None, asset_id) else f"{name} ({asset_id[:8]})"
+                canonical = name if owner.get(asset_key(name)) in (None, asset_id) else f"{name} ({asset_id[:8]})"
             by_id[asset_id] = canonical
-            if asset_keys.asset_key(canonical) not in owner:
-                owner[asset_keys.asset_key(canonical)] = asset_id
+            if asset_key(canonical) not in owner:
+                owner[asset_key(canonical)] = asset_id
                 out.append(canonical)
         canonical = by_id[asset_id]
-        if asset_keys.asset_key(name) != asset_keys.asset_key(canonical):
+        if asset_key(name) != asset_key(canonical):
             kept = aliases.setdefault(canonical, [])
-            if all(asset_keys.asset_key(a) != asset_keys.asset_key(name) for a in kept):
+            if all(asset_key(a) != asset_key(name) for a in kept):
                 kept.append(name)
     return out, aliases
 
 
+def settle_ambiguous(
+    names: Iterable[str],
+    resolved: Mapping[str, tuple[str, str]],
+    ambiguous: Mapping[str, list[tuple[str, str]]],
+) -> dict[str, tuple[str, str]]:
+    """The ambiguous names of one issue (#6306) or one case (#6596), settled on an asset it names itself (pure).
+
+    A device's directory id two inventory records hold (two unreconciled records of one laptop) is
+    ambiguous to the matcher; when exactly one of its candidates is an asset *names* already names
+    with certainty, the id is that asset's, so it folds as its alias. Any other ambiguous name stays
+    unresolved: never guessed. The one rule of the fold and of the host count
+    (:func:`~app.services.ctem.assets.signal_assets.affected_hosts`).
+    """
+    listed = [str(n or "").strip() for n in names]
+    own = {resolved[n][0]: resolved[n] for n in listed if n in resolved}
+    out: dict[str, tuple[str, str]] = {}
+    for name in listed:
+        if name in resolved or name not in ambiguous:
+            continue
+        hits = {asset_id for asset_id, _ in ambiguous[name] if asset_id in own}
+        if len(hits) == 1:
+            out[name] = own[next(iter(hits))]
+    return out
 
 
 def fold_issue(
@@ -818,7 +858,7 @@ def fold_issue(
     A host its evidence recorded as not in the inventory that the inventory now answers joins the
     assets (as that asset, or as one of its aliases) and leaves ``assets_not_in_inventory``, so one
     host is never an inventory asset and "not in the inventory" at once. #6306: such a name the matcher
-    answered *ambiguous* folds onto the one candidate the issue already names (:func:`~app.services.ctem.assets.ambiguous_names.settle_ambiguous`): one
+    answered *ambiguous* folds onto the one candidate the issue already names (:func:`settle_ambiguous`): one
     finding paired them. An ambiguous name among the ``assets`` is settled over its whole case, before
     (:func:`fold_issues`, #6596).
     """
@@ -827,7 +867,7 @@ def fold_issue(
     unmatched = tuple(getattr(issue, "assets_not_in_inventory", ()) or ())
     if ambiguous and unmatched:
         listed = {str(n or "").strip() for n in issue.assets}
-        paired = ambiguous_names.settle_ambiguous([*issue.assets, *unmatched], resolved, ambiguous)
+        paired = settle_ambiguous([*issue.assets, *unmatched], resolved, ambiguous)
         settled = {n: hit for n, hit in paired.items() if n not in listed}
         if settled:
             resolved = {**resolved, **settled}
@@ -952,9 +992,9 @@ def _with_asset_ids(issue: Any, asset_ids: Mapping[str, str]) -> Any:
 
     from app.services.ctem_case_signal_devices import plain_name
 
-    shared = {asset_keys.asset_key(plain_name(label, asset_id)) for label, asset_id in asset_ids.items()}
+    shared = {asset_key(plain_name(label, asset_id)) for label, asset_id in asset_ids.items()}
     aliases = (
-        (n, tuple(a for a in given if n not in asset_ids or asset_keys.asset_key(a) not in shared))
+        (n, tuple(a for a in given if n not in asset_ids or asset_key(a) not in shared))
         for n, given in issue.asset_aliases
     )
     return replace(
@@ -1022,10 +1062,10 @@ def _labels_by_case(
             for name in _names_of(issue):
                 if (hit := known.get(name)) is not None:
                     by_name.setdefault(scope, {})[hit[0]] = hit[1]
-                    if asset_keys.asset_key(name) != asset_keys.asset_key(hit[1]):
+                    if asset_key(name) != asset_key(hit[1]):
                         decided.setdefault(scope, set()).add(hit[0])
                 elif name in ambiguous:
-                    apart.setdefault(scope, set()).add(asset_keys.asset_key(name))
+                    apart.setdefault(scope, set()).add(asset_key(name))
     out: dict[str, dict[str, str]] = {}
     for scope, ids in decided.items():
         assets: dict[str, tuple[str, Sequence[str]]] = dict(given.get(scope, {}))
@@ -1057,7 +1097,7 @@ def _settled_by_case(
     pins: Mapping[str, tuple[str, str]],
     unknown: Collection[str],
 ) -> dict[str, dict[str, tuple[str, str]]]:
-    """Per case, its ambiguous names settled on an asset the case itself names (:func:`~app.services.ctem.assets.ambiguous_names.settle_ambiguous`, #6596, pure).
+    """Per case, its ambiguous names settled on an asset the case itself names (:func:`settle_ambiguous`, #6596, pure).
 
     An asset a device id names is one of them, its own signals' names are not (#6688).
     """
@@ -1068,7 +1108,7 @@ def _settled_by_case(
         for scope in scopes[member_id]:
             named.setdefault(scope, []).extend(names)
     resolved = ChainMap(by_id, dict(certain)) if by_id else certain
-    return {s: hits for s, names in named.items() if (hits := ambiguous_names.settle_ambiguous(names, resolved, ambiguous))}
+    return {s: hits for s, names in named.items() if (hits := settle_ambiguous(names, resolved, ambiguous))}
 
 
 #: Most names one statement of :func:`_record_candidates` looks up (#6596): more names are read in more statements.
@@ -1089,7 +1129,7 @@ async def name_candidates(
     One asset is a certain answer, several an ambiguous one, a name matching nothing is left out. The first
     lookup that answers a name wins, so its title, its owner ratio and its page rest on the same answer: the
     inventory matcher (:func:`inventory_names`), the source records of that name, then the name without
-    apostrophes, hyphens and spaces (:func:`~app.services.ctem.assets.asset_keys.loose_key`), as :func:`lookup_names` reads a row of the page.
+    apostrophes, hyphens and spaces (:func:`loose_key`), as :func:`lookup_names` reads a row of the page.
     *recorded* are names read by the matcher alone: the hosts an evidence recorded as not in the inventory.
     Whatever the number of names, the answer is the same. A lookup that cannot be read answers nothing.
     *index*: the inventory's identifier index the caller already holds (#6303), else it is read once.
@@ -1137,7 +1177,7 @@ async def _record_candidates(
     from app.models.organization_asset_record import OrganizationAssetRecord
 
     record, asset = OrganizationAssetRecord, OrganizationAsset
-    keys = {n: asset_keys.asset_key(n)[:200] for n in names}
+    keys = {n: asset_key(n)[:200] for n in names}
     wanted = list(dict.fromkeys(keys.values()))
     found: dict[str, dict[str, str]] = {}
     try:
@@ -1163,12 +1203,12 @@ async def _record_candidates(
 
 def _loose_candidates(names: Sequence[str], index: Any) -> dict[str, list[tuple[str, str]]]:
     """Per name, the assets of *index* that carry it without apostrophes, hyphens and spaces (#5928, #6596, pure)."""
-    wanted = {loose for n in names if (loose := asset_keys.loose_key(n))}
+    wanted = {loose for n in names if (loose := loose_key(n))}
     by_loose: dict[str, list[tuple[str, str]]] = {}
     for asset in index.assets.values():
-        if (loose := asset_keys.loose_key(asset.name)) in wanted:
+        if (loose := loose_key(asset.name)) in wanted:
             by_loose.setdefault(loose, []).append((str(asset.id), str(asset.name)))
-    return {n: sorted(by_loose[k]) for n in names if (k := asset_keys.loose_key(n)) in by_loose}
+    return {n: sorted(by_loose[k]) for n in names if (k := loose_key(n)) in by_loose}
 
 
 #: The case ids a repair answer names, at most.
@@ -1192,7 +1232,7 @@ async def _signal_names_by_case(
 
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.assets.listed_names import listed_assets
+    from app.services.ctem_case_devices import listed_assets
     from app.services.ctem_object_references import reference_evidence
 
     rows = (
@@ -1235,17 +1275,64 @@ def listed_duplicates(names: Iterable[str], resolved: Mapping[str, tuple[str, st
     folded, _aliases = fold_names(names, resolved)
     by_canonical: dict[str, set[str]] = {}
     for asset_id, canonical in resolved.values():
-        by_canonical.setdefault(asset_keys.asset_key(canonical), set()).add(asset_id)
+        by_canonical.setdefault(asset_key(canonical), set()).add(asset_id)
     seen: dict[str, int] = {}
     for name in folded:
         hit = resolved.get(name)
-        ids = {hit[0]} if hit else by_canonical.get(asset_keys.asset_key(name), set())
+        ids = {hit[0]} if hit else by_canonical.get(asset_key(name), set())
         if len(ids) == 1:
             only = next(iter(ids))
             seen[only] = seen.get(only, 0) + 1
     return sum(1 for count in seen.values() if count > 1)
 
 
+async def repair_case_asset_aliases(
+    db: AsyncSession, organization_id: uuid.UUID, *, dry_run: bool = True
+) -> dict[str, Any]:
+    """The open cases that fold one inventory asset named twice at read, and their views refreshed (#4295, #4351).
+
+    No case stores its assets: a case read builds them from its members (#2635), and since #4295
+    folds them by inventory identity. Nothing here writes to the database (``stored_changes`` 0).
+    The dry run counts the open cases whose signal members name an inventory asset under more than
+    one name (``cases_folded_at_read``) and the duplicate names the read folds (``assets_merged``);
+    those counts come from the stored signal names, so they are the same before and after an apply.
+    The apply refreshes the cached views of their verticals (``view_cache_refreshed``: a generation
+    bump, the next read of each viewer rebuilds folded, nothing removed) and answers ``post_check``:
+    the listed cases read again through the same fold, ``cases_still_listing_duplicates`` 0 when the
+    fold holds. Product members (OpenCTI, OpenAEV) are read with a viewer's own credentials and are
+    not counted here; they fold the same way at the next view build.
+    """
+    names_by_case, verticals = await _signal_names_by_case(db, organization_id)
+    resolved = await inventory_names(db, organization_id, {n for names in names_by_case.values() for n in names})
+    folded_cases: list[str] = []
+    merged = 0
+    for case_id, names in names_by_case.items():
+        folded, _aliases = fold_names(names, resolved)
+        distinct = len({asset_key(n) for n in names if asset_key(n)})
+        if distinct > len(folded):
+            folded_cases.append(case_id)
+            merged += distinct - len(folded)
+    answer: dict[str, Any] = {
+        "dry_run": dry_run,
+        "open_cases_read": len(names_by_case),
+        "cases_folded_at_read": len(folded_cases),
+        "assets_merged": merged,
+        "case_ids": sorted(folded_cases)[:_REPAIR_IDS],
+        "stored_changes": 0,
+        "note": REPAIR_ALIASES_NOTE,
+        "members": "signal members only; product members fold at the next view build",
+    }
+    if not dry_run and folded_cases:
+        from app.services.ctem_cases_view import forget_all_views
+
+        refreshed = sorted({verticals[c] for c in folded_cases})
+        for vertical in refreshed:
+            await forget_all_views(vertical)
+        answer["view_cache_refreshed"] = refreshed
+        answer["view_cache_note"] = VIEW_REFRESH_NOTE
+    if not dry_run:
+        answer["post_check"] = await _post_check(db, organization_id, folded_cases)
+    return answer
 
 
 async def _post_check(db: AsyncSession, organization_id: uuid.UUID, case_ids: list[str]) -> dict[str, int]:
@@ -1270,13 +1357,13 @@ def _alias_names(found: Any) -> list[str]:
 
 def _not_in_inventory_all(issues: Iterable[Mapping[str, Any]]) -> list[str]:
     visible = [i for i in issues if not i.get("restricted")]
-    matched = {asset_keys.asset_key(n) for i in visible for n in i.get("assets") or ()}
+    matched = {asset_key(n) for i in visible for n in i.get("assets") or ()}
     # An alias of a matched asset is that asset (#4295): never listed as not in the inventory.
-    matched |= {asset_keys.asset_key(a) for i in visible for a in _alias_names(i.get("asset_aliases"))}
+    matched |= {asset_key(a) for i in visible for a in _alias_names(i.get("asset_aliases"))}
     out: dict[str, str] = {}
     for issue in visible:
         for name in issue.get("assets_not_in_inventory") or ():
-            key = asset_keys.asset_key(name)
+            key = asset_key(name)
             if key and key not in matched:
                 out.setdefault(key, str(name).strip())
     return list(out.values())
@@ -1285,7 +1372,7 @@ def _not_in_inventory_all(issues: Iterable[Mapping[str, Any]]) -> list[str]:
 def not_in_inventory(issues: Iterable[Mapping[str, Any]]) -> list[str]:
     """The hosts the visible issues' evidence named that the inventory lacks, each once (#2890, pure).
 
-    Folded by :func:`~app.services.ctem.assets.asset_keys.asset_key`, first spelling kept; a host also among the issues' matched assets
+    Folded by :func:`asset_key`, first spelling kept; a host also among the issues' matched assets
     is left out, so the two lists never overlap and the matched count stays honest.
     """
     return _not_in_inventory_all(issues)[:MAX_ATTACHED]
@@ -1308,13 +1395,13 @@ def with_attached(answer: dict[str, Any], attached: Iterable[Mapping[str, Any]])
     rows = answer.setdefault("assets", [])
     for row in rows:
         row.setdefault("provenance", PROVENANCE_ISSUE)
-    names = {asset_keys.asset_key(r.get("name")) for r in rows}
+    names = {asset_key(r.get("name")) for r in rows}
     ids = {str(r["asset_id"]) for r in rows if r.get("asset_id")}
     added = 0
     for asset in attached:
-        if asset_keys.asset_key(asset.get("name")) in names or str(asset.get("asset_id") or "") in ids:
+        if asset_key(asset.get("name")) in names or str(asset.get("asset_id") or "") in ids:
             continue
-        names.add(asset_keys.asset_key(asset.get("name")))
+        names.add(asset_key(asset.get("name")))
         rows.append(
             {
                 "name": asset.get("name"),
@@ -1345,25 +1432,25 @@ def card_line(attached: Iterable[Mapping[str, Any]]) -> str | None:
     ]
     more = len(shown) - _MAX_LINE_ASSETS
     tail = f", and {more} more" if more > 0 else ""
-    return f"{LINE_LEAD} {', '.join(parts)}{tail}."
+    return f"{ASSETS_LEAD} {', '.join(parts)}{tail}."
 
 
 def has_line(ask: Mapping[str, Any] | None) -> bool:
     """Whether an ask already states the assets line (its context names it)."""
-    return LINE_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
+    return ASSETS_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
 
 
 async def complete_gate_ask(
     db: AsyncSession, correlation_key: object, ask: Mapping[str, Any] | None
 ) -> Mapping[str, Any] | None:
-    """*ask* with the ``Assets:`` line first in its context when its case has attached assets.
+    """*ask* with the ``Assets:`` line after the agent's subject when its case has attached assets.
 
-    Only the remediation and mobilize gates of a case (``gate_case.GATE_KEY_PREFIXES``).
+    Only the remediation and mobilize gates of a case (``ctem_version_match.GATE_KEY_PREFIXES``).
     Never fails a work item write: a case that cannot be read leaves the ask as given.
     """
     if not ask or has_line(ask):
         return ask
-    from app.services.ctem.assets.gate_case import case_id_of
+    from app.services.ctem_version_match import case_id_of
 
     case_id = case_id_of(correlation_key)
     if case_id is None:
@@ -1380,5 +1467,4 @@ async def complete_gate_ask(
         return ask
     from app.services.decision_ask import full_context, lead_full_context
 
-    # The agent's whole context follows the line, kept reachable when the card cuts it (#2800).
     return lead_full_context(dict(ask), line, full_context(ask), _MAX_CONTEXT_CHARS)

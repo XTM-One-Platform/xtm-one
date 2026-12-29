@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from app.services import ctem_validation_scenario as scenario_mod
-from app.services.ctem.cases import decision_notes
 from app.services.decision_ask import CUT_MARK, MAX_EFFECT_CHARS
 
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
@@ -74,7 +73,9 @@ def test_the_incompatible_reason_is_kept_whole() -> None:
     out = scenario_mod.complete_ask(
         {"question": "Launch?", "context": "Ready.", "options": [], "recommendation": ""}, found, None, "APT-X"
     )
-    assert _REASON in str(out["context"])
+    # #6185: the card names the techniques, the reason is read whole under Full context.
+    assert "3 not runnable (T1586.002, T1199, T1110.003)" in str(out["context"])
+    assert _REASON in str(out["context_full"])
 
 
 def test_a_reason_past_its_cap_is_cut_on_a_word_with_the_mark() -> None:
@@ -112,7 +113,7 @@ def test_each_technique_carries_its_own_reason() -> None:
 
 def test_an_older_event_with_the_short_reason_still_reads() -> None:
     row = SimpleNamespace(
-        kind=decision_notes.SCENARIO_KIND,
+        kind=scenario_mod.SCENARIO_KIND,
         at=datetime.now(UTC),
         to_value=_SCENARIO_ID,
         from_value="8/10/2+c||inc=T1059.004,T1543.002;why=Linux-only",

@@ -21,13 +21,13 @@ from app.integrations.providers.openaev import expectation_coverage as cov
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
 from app.services import ctem_validation_window as window
-from app.services.ctem.validation import card_warnings
+from app.services.ctem.core import card_leads
 from app.services.decision_ask import MAX_CONTEXT_CHARS
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 from tests.test_ctem_detection_gap_dedupe_4380 import _propose, items, validated  # noqa: F401 (fixtures)
 from tests.test_ctem_validation_healthcheck_5302 import _BROAD, _ERROR_ROWS, _gate
 
-_COLLECTOR = [card_warnings.COLLECTOR_CHECK]
+_COLLECTOR = [healthcheck.COLLECTOR_CHECK]
 _PLATFORMS = [{"asset_id": "edr-1", "security_platform_type": "EDR", "security_platform_collectors": ["col-1"]}]
 
 
@@ -65,7 +65,7 @@ def test_a_findings_only_step_is_no_fault_and_is_never_left_out(payload: Any) ->
     context = _full(out)
     assert "Findings only, no score: Port scan." in context
     assert "detection and prevention" in context and "is still usable" in context
-    assert healthcheck.HEALTHCHECK_LEAD not in context
+    assert card_leads.HEALTHCHECK_LEAD not in context
     assert "leaves those injects out" not in context
     assert out["recommendation"] == "A"
     assert all(healthcheck.UNSCORED_LEAD not in str(o["effect"]) for o in out["options"])
@@ -75,14 +75,14 @@ def test_a_findings_only_step_is_no_fault_and_is_never_left_out(payload: Any) ->
 def test_a_step_that_also_holds_an_answerable_expectation_is_judged_as_before() -> None:
     out = healthcheck.apply_errors(_BROAD, _COLLECTOR, coverage=_coverage(_MIXED))
     assert "Detection on 1 inject (Mixed step)" in _full(out)
-    assert healthcheck.FINDINGS_LEAD not in _full(out)
+    assert card_leads.FINDINGS_LEAD not in _full(out)
     assert out["recommendation"] == "A"
     assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
 
 
 def test_a_findings_only_step_beside_a_real_fault_never_joins_the_at_risk_list() -> None:
     out = healthcheck.apply_errors(_BROAD, _COLLECTOR, coverage=_coverage(_SCAN, _MIXED))
-    at_risk = next(line for line in _full(out).splitlines() if line.startswith(healthcheck.HEALTHCHECK_LEAD))
+    at_risk = next(line for line in _full(out).splitlines() if line.startswith(card_leads.HEALTHCHECK_LEAD))
     assert "Mixed step" in at_risk and "Port scan" not in at_risk
     assert "Findings only, no score: Port scan." in _full(out)
 
@@ -147,7 +147,7 @@ def test_the_line_names_each_step_and_is_idempotent() -> None:
     assert out["recommendation"] == "A"
     assert healthcheck.apply_errors(out, [], left_out=left) == out
     # The steps were given expectations since: the line goes.
-    assert healthcheck.NOT_RUN_LEAD not in _full(healthcheck.apply_errors(out, []))
+    assert card_leads.NOT_RUN_LEAD not in _full(healthcheck.apply_errors(out, []))
     assert healthcheck.apply_errors(_BROAD, [], left_out=[]) == _BROAD
 
 
@@ -196,7 +196,7 @@ async def test_the_gate_says_nothing_when_the_injects_are_not_read(monkeypatch: 
 
     monkeypatch.setattr(healthcheck, "scenario_injects", _unread)
     out, _ = await _gate(monkeypatch, [])
-    assert healthcheck.NOT_RUN_LEAD not in _full(out)
+    assert card_leads.NOT_RUN_LEAD not in _full(out)
     assert scenario_mod.launches_nothing(None, _BROAD) is False
 
 

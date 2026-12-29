@@ -2,7 +2,7 @@
 
 """CTEM Cases: the quality barriers of a decision card an agent writes (#3024).
 
-A CTEM gate card (a work item ask keyed by a gate, ``open_gates.gate_of``)
+A CTEM gate card (a work item ask keyed by a gate, ``ctem_gate_order.gate_of``)
 is how a person decides a case: it must be understood on its own, with no
 useless line. The barriers here refuse what lowers the quality of that
 decision, each with a message saying how to rewrite the card. They never read
@@ -42,6 +42,8 @@ from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
 from typing import Any
+
+from app.services.ctem.core.card_leads import PLATFORM_LEADS, UNANSWERED_LINE
 
 #: Two labels or effects at least this similar (normalized) are one option written twice.
 NEAR_DUPLICATE_RATIO = 0.9
@@ -146,30 +148,8 @@ def _check_labels(ask: Mapping[str, Any]) -> None:
             )
 
 
-def _platform_leads() -> tuple[str, ...]:
-    """How the lines the platform writes on a gate card begin (version match, proofs, assets, measurement)."""
-    from app.services import ctem_case_assets
-    from app.services import ctem_version_match as vm
-    from app.services.ctem.decisions import validation_leads
-    from app.services.ctem_held_close import PREVIOUS_ANSWER_LEAD
-
-    return (
-        PREVIOUS_ANSWER_LEAD,
-        vm.LINE_LEAD,
-        vm.BLIND_LEAD,
-        vm.BELOW_FIXED_LEAD,
-        vm.NONE_BELOW_FIXED_LEAD,
-        vm.EXPOSURE_LEAD,
-        ctem_case_assets.LINE_LEAD,
-        validation_leads.LINE_LEAD,
-        validation_leads.NOT_PLAYABLE_LEAD,
-        validation_leads.PARTIAL_LEAD,
-    )
-
-
 def _is_platform_line(line: str) -> bool:
-    leads = tuple(lead.casefold() for lead in _platform_leads())
-    return line.strip().casefold().startswith(leads)
+    return line.strip().casefold().startswith(tuple(lead.casefold() for lead in PLATFORM_LEADS))
 
 
 def _platform_line_of(text: str, name: str) -> str:
@@ -217,7 +197,7 @@ def internal_name_check(correlation_key: object, written: object) -> Callable[[s
     left off with a warning, never refused, since the agent did not write it (#3262, #4818).
     A name the agent's own ask holds (a package named in the question) is the matter. Pure.
     """
-    from app.services.ctem.cases.open_gates import gate_of
+    from app.services.ctem_gate_order import gate_of
 
     if gate_of(correlation_key) is None:
         return None
@@ -398,23 +378,18 @@ def _check_answers(ask: Mapping[str, Any]) -> None:
         _refuse("options", "is empty", "Give the choices, each with what it does")
 
 
-#: The line the platform writes on a gate card that does not say what happens without an answer (#6185 fix 5).
-UNANSWERED_LINE = "If nobody answers, nothing runs and the case waits for this decision."
-
-
 def with_unanswered_line(correlation_key: object, ask: Any) -> Any:
     """*ask* whose visible context says what happens if nobody answers, on a CTEM gate card (pure, #6185 fix 5).
 
     A gate waits for its person: the platform states it once, after the agent's text, when the card does not
     already say it. Off a gate, an attestation or a card that says it, *ask* is returned as is.
     """
-    from app.services.ctem.cases.open_gates import gate_of
+    from app.services.ctem_gate_order import gate_of
     from app.services.decision_ask import (
         MAX_CONTEXT_CHARS,
-        fit_sentences,
+        compose_context,
         full_context,
         is_attestation,
-        lead_full_context,
         with_full_context,
     )
 
@@ -422,24 +397,10 @@ def with_unanswered_line(correlation_key: object, ask: Any) -> Any:
         return ask
     if is_attestation(dict(ask)) or IF_UNANSWERED not in missing_answers(ask):
         return ask
-    context = str(ask.get("context") or "").strip()
-    if len(context) + 1 + len(UNANSWERED_LINE) <= MAX_CONTEXT_CHARS:
-        out = dict(ask)
-        out["context"] = f"{context}\n{UNANSWERED_LINE}" if context else UNANSWERED_LINE
-        full = full_context(ask)
-        if full and full != context:
-            out["context_full"] = f"{full}\n{UNANSWERED_LINE}"
-        return out
-    # No room left: the agent's opening lines keep their place (subject and why-now first, #6217), its last
-    # sentences move under Full context, and the line still closes the card.
-    whole = full_context(ask) or context
-    kept = fit_sentences(context, MAX_CONTEXT_CHARS - 1 - len(UNANSWERED_LINE), lambda _sentence: False)
-    if kept:
-        out = dict(ask)
-        out["context"] = f"{kept}\n{UNANSWERED_LINE}"
-        return with_full_context(out, f"{whole}\n{UNANSWERED_LINE}")
-    # Not even the agent's first sentence fits beside it: the line leads, the agent's text is fitted after it.
-    return lead_full_context(dict(ask), UNANSWERED_LINE, whole, MAX_CONTEXT_CHARS)
+    # The card is cut from what it shows, never from Full context: some of that text is kept off it on purpose.
+    shown, _ = compose_context("", f"{ask.get('context') or ''}\n{UNANSWERED_LINE}", MAX_CONTEXT_CHARS)
+    _, whole = compose_context("", f"{full_context(ask)}\n{UNANSWERED_LINE}", MAX_CONTEXT_CHARS)
+    return with_full_context({**ask, "context": shown}, whole)
 
 
 def refuse_low_quality(
@@ -453,7 +414,7 @@ def refuse_low_quality(
     *dropped_recommendation*: why the platform left the recommended option off a composed card (#5306), so a
     card with no recommendation left names that cause instead of a missing recommendation.
     """
-    from app.services.ctem.cases.open_gates import gate_of
+    from app.services.ctem_gate_order import gate_of
 
     if gate_of(correlation_key) is None or not isinstance(ask, Mapping):
         return
@@ -474,7 +435,7 @@ def refuse_low_quality(
 
 def wording_advice(correlation_key: object, ask: object) -> list[str]:
     """The write warnings on how a CTEM gate card the agent wrote reads, never a refusal (pure, #6474)."""
-    from app.services.ctem.cases.open_gates import gate_of
+    from app.services.ctem_gate_order import gate_of
     from app.services.decision_ask import is_attestation
 
     if gate_of(correlation_key) is None or not isinstance(ask, Mapping):

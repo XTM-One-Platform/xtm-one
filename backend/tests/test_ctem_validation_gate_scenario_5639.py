@@ -21,7 +21,7 @@ import pytest
 
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
-from app.services.ctem.validation import scenario_ask
+from app.services.ctem.core import card_leads
 
 _NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 _S1 = "11111111-1111-4111-8111-111111111111"
@@ -77,7 +77,7 @@ class _Db:
 
 
 async def _gate(monkeypatch: pytest.MonkeyPatch, events: list[Any], payload: Any) -> tuple[Any, list[object]]:
-    from app.services.ctem.scoping import case_history
+    from app.services import ctem_cases_store as store
 
     case = SimpleNamespace(id=uuid.uuid4(), validations=[], remediation_kind=None)
     read: list[object] = []
@@ -89,9 +89,9 @@ async def _gate(monkeypatch: pytest.MonkeyPatch, events: list[Any], payload: Any
         read.append(scenario_id)
         return []
 
-    monkeypatch.setattr(case_history, "events_of", _events_of)
+    monkeypatch.setattr(store, "events_of", _events_of)
     monkeypatch.setattr(healthcheck, "scenario_errors", _errors)
-    out = await scenario_ask.complete_gate_ask(
+    out = await scenario_mod.complete_gate_ask(
         _Db(case),  # type: ignore[arg-type]
         f"ctem:validation:{case.id}",
         _ASK,
@@ -119,7 +119,7 @@ async def test_a_gate_naming_the_older_scenario_reads_it_and_says_so(monkeypatch
     assert "This gate re-tests Scenario S1, not the case's latest scenario Scenario S2." in context
     # Idempotent: a re-completed card keeps one mismatch line.
     again, _ = await _gate(monkeypatch, _MERGED, {"validation_scenario_id": _S1})
-    assert _context(again).count(scenario_mod.OTHER_SCENARIO_LEAD) == 1
+    assert _context(again).count(card_leads.OTHER_SCENARIO_LEAD) == 1
 
 
 async def test_a_gate_naming_no_scenario_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -127,7 +127,7 @@ async def test_a_gate_naming_no_scenario_is_unchanged(monkeypatch: pytest.Monkey
     assert _links(out) == ["Scenario: Scenario S2", "Threat package: Threat C"]
     assert "13 of 18 techniques are playable" in _context(out)
     assert read == [_S2]
-    assert scenario_mod.OTHER_SCENARIO_LEAD not in _context(out)
+    assert card_leads.OTHER_SCENARIO_LEAD not in _context(out)
 
 
 async def test_a_gate_naming_the_newest_or_an_unknown_scenario_has_no_mismatch_line(
@@ -136,7 +136,7 @@ async def test_a_gate_naming_the_newest_or_an_unknown_scenario_has_no_mismatch_l
     for named in (_S2, str(uuid.uuid4())):
         out, read = await _gate(monkeypatch, _MERGED, {"validation_scenario_id": named})
         assert read == [_S2]
-        assert scenario_mod.OTHER_SCENARIO_LEAD not in _context(out)
+        assert card_leads.OTHER_SCENARIO_LEAD not in _context(out)
 
 
 async def test_a_one_scenario_case_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -179,10 +179,10 @@ async def test_the_filing_records_the_scenario_of_a_one_scenario_case(monkeypatc
         return _Resp(), None
 
     from app.integrations.providers.openaev import _common
+    from app.services import ctem_cases_store
     from app.services.ctem.core import product_credentials
-    from app.services.ctem.scoping import case_history
 
-    monkeypatch.setattr(case_history, "events_of", events_of)
+    monkeypatch.setattr(ctem_cases_store, "events_of", events_of)
     monkeypatch.setattr(product_credentials, "user_creds", creds)
     monkeypatch.setattr(_common, "_api", api)
     key = f"ctem:validation:{case_id}"

@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_version_match
-from app.services.ctem.assets import gate_case
+from app.services.ctem.core import card_leads
 from app.services.ctem.core.one_line import one_line
 
 logger = logging.getLogger(__name__)
@@ -88,11 +88,11 @@ def _proof_lines(match: Mapping[str, Any]) -> list[str]:
         if match.get("fixed_comparison") == "below":
             below = int(match.get("assets_below_fixed") or 0)
             lines.append(
-                f"{ctem_version_match.BELOW_FIXED_LEAD} {below} asset(s) below the fixed version {fixed} per the asset inventory."
+                f"{card_leads.BELOW_FIXED_LEAD} {below} asset(s) below the fixed version {fixed} per the asset inventory."
             )
         elif match.get("fixed_comparison") == "none_below":
             lines.append(
-                f"{ctem_version_match.NONE_BELOW_FIXED_LEAD} no asset below the fixed version {fixed} per the asset inventory."
+                f"{card_leads.NONE_BELOW_FIXED_LEAD} no asset below the fixed version {fixed} per the asset inventory."
             )
     proofs = [p for p in match.get("exposure_proofs") or () if isinstance(p, Mapping)]
     if proofs:
@@ -102,7 +102,7 @@ def _proof_lines(match: Mapping[str, Any]) -> list[str]:
         noun = "validation" if len(proofs) == 1 else "validations"
         tail = f", {more} more" if named and more > 0 else (f" ({len(proofs)})" if not named else "")
         what = f" {', '.join(named)}" if named else ""
-        lines.append(f"{ctem_version_match.EXPOSURE_LEAD} conclusive exposure {noun}{what}{tail}.")
+        lines.append(f"{card_leads.EXPOSURE_LEAD} conclusive exposure {noun}{what}{tail}.")
     return lines
 
 
@@ -114,44 +114,33 @@ def card_lines(match: Mapping[str, Any]) -> list[str]:
     (#3245).
     """
     lines = [
-        f"{ctem_version_match.LINE_LEAD} running {match['running']}; affected {match['affected']}; fixed {match['fixed']}."
+        f"{card_leads.VERSION_LEAD} running {match['running']}; affected {match['affected']}; fixed {match['fixed']}."
     ]
     lines.extend(_proof_lines(match))
     if match.get("blind"):
         reasons = ctem_version_match.blind_reasons(match) or ["versions not compared"]
-        lines.append(f"{ctem_version_match.BLIND_LEAD} {', '.join(reasons)}.")
+        lines.append(f"{card_leads.BLIND_LEAD} {', '.join(reasons)}.")
         if not match.get("exposure_proofs"):
-            lines.append(ctem_version_match.BLIND_ACTION)
+            lines.append(card_leads.BLIND_ACTION)
     return lines
 
 
 def _states_blindness(line: str) -> bool:
     """Whether a context line repeats the blind statement or the blind action of :func:`card_lines`."""
     text = one_line(line).casefold()
-    return (
-        text.startswith(ctem_version_match.BLIND_LEAD.casefold()) or text == ctem_version_match.BLIND_ACTION.casefold()
-    )
+    return text.startswith(card_leads.BLIND_LEAD.casefold()) or text == card_leads.BLIND_ACTION.casefold()
 
 
 def complete_ask(ask: Mapping[str, Any], match: Mapping[str, Any]) -> dict[str, Any]:
-    """*ask* with the version match lines first in its context (pure; an ask that has them is kept as is).
-
-    The lines come first so the cut at the context limit takes the agent's
-    text, never the version match.
-    """
+    """*ask* with the version match lines after the agent's subject (pure; an ask that has them is kept as is)."""
     out = dict(ask)
     if ctem_version_match.has_line(out):
         return out
-    from app.services.decision_ask import fit, full_context, with_full_context
+    from app.services.decision_ask import full_context, lead_full_context
 
-    head = "\n".join(card_lines(match))
-    # The agent's own blindness lines say what the head now says: never twice (#1598).
+    # The agent's own blindness lines say what the platform's now say: never twice (#1598).
     kept = [line for line in full_context(out).splitlines() if not _states_blindness(line)]
-    rest = "\n".join(kept).strip()
-    whole = f"{head}\n{rest}" if rest else head
-    out["context"] = fit(whole, _MAX_CONTEXT_CHARS)
-    # What the cut leaves out stays reachable under "Full context" (#2800).
-    return with_full_context(out, whole)
+    return lead_full_context(out, "\n".join(card_lines(match)), "\n".join(kept), _MAX_CONTEXT_CHARS)
 
 
 async def complete_gate_ask(
@@ -164,7 +153,7 @@ async def complete_gate_ask(
     """
     if not ask or ctem_version_match.has_line(ask):
         return ask
-    case_id = gate_case.case_id_of(correlation_key)
+    case_id = ctem_version_match.case_id_of(correlation_key)
     if case_id is None:
         return ask
     from app.models.ctem_case import CtemCase

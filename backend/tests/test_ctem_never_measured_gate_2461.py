@@ -12,11 +12,10 @@ from typing import Any
 import pytest
 
 from app.agents import builtin_agents as ba
+from app.services import ctem_case_loop, work_item
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_validation_healthcheck as healthcheck
-from app.services import work_item
-from app.services.ctem.decisions import validation_leads
-from app.services.ctem.scoping import control_signals
+from app.services.ctem.core import card_leads
 from app.services.organization import profile as org_context
 
 _PERSONA = Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"
@@ -52,9 +51,9 @@ class _Db:
 
 def _case(state: str = "never_measured") -> SimpleNamespace:
     if state == "never_measured":  # rolled up per group since #3202
-        title = control_signals.first_measurement_title("Data theft", 1)
+        title = ctem_case_loop.first_measurement_title("Data theft", 1)
     else:
-        title = control_signals.CONTROL_DECAY_TITLES[state].format(asset="web-01")
+        title = ctem_case_loop._CONTROL_DECAY_TITLES[state].format(asset="web-01")
     return SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), trigger_path="control_decay", title=title)
 
 
@@ -83,7 +82,7 @@ def test_the_rule_asks_each_option_for_its_closing_outcome() -> None:
 
 def test_the_card_line_says_what_closes_a_never_measured_case() -> None:
     line = measurement.never_measured_line(10)
-    assert line.startswith(validation_leads.LINE_LEAD)
+    assert line.startswith(card_leads.MEASUREMENT_LEAD)
     assert "DETECTION or PREVENTION" in line and "CVE findings from a scan that reads versions" in line
     assert f"its pass {measurement.NOT_CLOSING_WORDS}" in line
     assert "expires after 10 days" in line
@@ -95,7 +94,7 @@ async def test_the_agent_recommendation_is_stored_unchanged_with_a_warning() -> 
     case = _case()
     healthcheck.take_warnings()
     ask = await work_item._complete_case_ask(_Db(case), f"ctem:validation:{case.id}", _SCAN_FIRST)
-    assert ask["context"].splitlines()[0] == measurement.never_measured_line(10)
+    assert ask["context"].splitlines()[1] == measurement.never_measured_line(10)
     assert (ask["recommendation"], ask["options"]) == ("A", _SCAN_FIRST["options"])
     assert healthcheck.take_warnings() == [measurement.not_closing_warning(_SCAN_FIRST)]
     assert measurement.not_closing_warning(dict(_SCAN_FIRST, recommendation="B")) is None
@@ -107,5 +106,5 @@ async def test_the_agent_recommendation_is_stored_unchanged_with_a_warning() -> 
 async def test_an_expired_case_keeps_the_general_line_and_its_recommendation() -> None:
     case = _case("expired")
     ask = await work_item._complete_case_ask(_Db(case), f"ctem:validation:{case.id}", _SCAN_FIRST)
-    assert ask["context"].splitlines()[0] == measurement.card_line(10)
+    assert ask["context"].splitlines()[1] == measurement.card_line(10)
     assert ask["recommendation"] == "A"

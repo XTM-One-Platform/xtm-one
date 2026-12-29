@@ -41,22 +41,20 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_version_missing as version_missing
-from app.services.ctem.assets import validated_versions as ctem_validated_versions
+from app.services.ctem.core.card_leads import VERSION_LEAD
 from app.services.ctem.core.one_line import one_line
 
 logger = logging.getLogger(__name__)
 
-#: The line every completed card carries, first in its context.
-LINE_LEAD = "Version match:"
-BLIND_LEAD = "Proposed without version matching:"
-#: Never prescribes an upgrade: the card's recommended option may be another treatment (#2174).
-BLIND_ACTION = "Verify the running version before acting: the hosts are not known to be vulnerable."
+#: The work item keys of the gates that decide or mobilize a case's remediation,
+#: each followed by the case id (builtin_agents.CTEM_*_GATE_PREFIXES).
+GATE_KEY_PREFIXES: tuple[str, ...] = (
+    "ctem:remediation:",
+    "ctem:f1:case-mobilize:",
+    "ctem:f2:mobilize:",
+)
 NO_AFFECTED = "unknown: OpenCTI holds no affected versions"
 UNKNOWN = "unknown"
-#: The proof lines of a card that is not blind for want of an affected range (#3245).
-BELOW_FIXED_LEAD = "Vulnerable by version:"
-NONE_BELOW_FIXED_LEAD = "Not below the fixed version:"
-EXPOSURE_LEAD = "Exposure proven:"
 #: The most running versions named on the line; the rest are counted.
 MAX_LINE_VERSIONS = 3
 
@@ -186,8 +184,36 @@ UNVERIFIED_NOT_KNOWN = "running version not verified: OpenCTI does not know"
 UNVERIFIED_NOT_REPORTED = "running version not verified: no running version reported"
 
 
+#: The evidence types whose conclusive entry verifies a running version it read (#2980).
+VERIFYING_EVIDENCE: tuple[str, ...] = ("exposure", "remediation")
 
 
+def validated_versions(validations: Any) -> list[dict[str, str]]:
+    """The running versions conclusive validations read on the hosts, newest entry first (pure, #2980).
+
+    Only an entry with ``conclusive`` true and ``evidence_type`` exposure or remediation
+    counts: a detection test or an inconclusive pass never verifies a version. Each row is
+    ``{asset, product, version, provider, ref, at}``.
+    """
+    rows: list[dict[str, str]] = []
+    entries = [v for v in validations or () if isinstance(v, Mapping)]
+    for entry in sorted(entries, key=lambda v: str(v.get("at") or ""), reverse=True):
+        if entry.get("conclusive") is not True or entry.get("evidence_type") not in VERIFYING_EVIDENCE:
+            continue
+        for row in entry.get("running_versions") or ():
+            if not isinstance(row, Mapping) or not one_line(row.get("version")):
+                continue
+            rows.append(
+                {
+                    "asset": one_line(row.get("asset")),
+                    "product": one_line(row.get("product")),
+                    "version": one_line(row.get("version")),
+                    "provider": one_line(entry.get("provider")),
+                    "ref": one_line(entry.get("ref")),
+                    "at": one_line(entry.get("at")),
+                }
+            )
+    return rows
 
 
 def exposure_proofs(validations: Any) -> list[dict[str, str]]:
@@ -257,7 +283,7 @@ def with_validated_versions(
     """
     from app.services.ctem.core.check_results import VERSION_REMEDIATIONS
 
-    read = ctem_validated_versions.validated_versions(validations)
+    read = validated_versions(validations)
     if read and str(remediation_kind or "") in VERSION_REMEDIATIONS:
         read = _without_removed(read, validations, table)
     if not read:
@@ -577,9 +603,21 @@ def blind_reasons(match: Mapping[str, Any]) -> list[str]:
 
 def has_line(ask: Mapping[str, Any] | None) -> bool:
     """Whether an ask already states a version match (its context names it)."""
-    return LINE_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
+    return VERSION_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
 
 
+def case_id_of(correlation_key: object) -> uuid.UUID | None:
+    """The case id of a remediation or mobilize gate key, else ``None`` (pure)."""
+    if not isinstance(correlation_key, str):
+        return None
+    key = correlation_key.strip()
+    for prefix in GATE_KEY_PREFIXES:
+        if key.startswith(prefix):
+            try:
+                return uuid.UUID(key[len(prefix) :].strip())
+            except ValueError:
+                return None
+    return None
 
 
 async def match_for_case(db: AsyncSession, case: Any) -> dict[str, Any] | None:

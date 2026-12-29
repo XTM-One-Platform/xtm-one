@@ -13,7 +13,7 @@ The desk's item is keyed by injector AND asset (#5558): one implant that cannot
 start on one asset is one fault, whatever number of cases it fails the validation
 of. :func:`scoped_key` writes ``<prefix><injector>:asset:<asset id>`` when the
 payload names the asset (``asset_id``); the item's payload lists every case it
-hits (``case_ids``, :func:`~app.services.ctem.decisions.execution_failure_cases.failure_cases`), and a later filing of the same injector
+hits (``case_ids``, :func:`failure_cases`), and a later filing of the same injector
 and asset for another case is joined to the open item (:func:`join_case`): the
 case is added to the list, a line says so, and that case's re-run gate parks
 behind the same fault, silently. A payload with no asset keeps the case scope of
@@ -48,7 +48,7 @@ The platform links them where the items are written, whichever comes first:
   ``ctem:validation:<case>`` gate is parked behind it at its write (a gate that
   would join a decision group stays out of it while the fault is open).
 
-A parked gate is a decision the case still waits on: :data:`~app.services.ctem.cases.decision_notes.PARKED_REASON_LEAD`
+A parked gate is a decision the case still waits on: :data:`PARKED_REASON_LEAD`
 is read by the stall sweep and the gate-order check like a grouped decision's.
 """
 
@@ -81,14 +81,24 @@ from app.agents.openaev_detection_desk import (
 from app.core.config import settings
 from app.core.json_sql import when_json_parseable
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-from app.services.ctem.cases import decision_notes
-from app.services.ctem.decisions import execution_failure_cases
+from app.services.ctem.core.card_leads import (
+    ACCEPT_UNAVAILABLE_LINE,
+    CASES_LINE_LEAD,
+    DRAFTED_CHANGE_LEAD,
+    NARROWED_LEAD,
+    REPAIR_ENDED_LEAD,
+    RESTORED_CARD_LINE,
+    ROUTE_UNAVAILABLE_LINE,
+    WAITS_REPAIR_LEAD,
+)
 from app.services.decision_ask import normalize_ask, unreadable_reasons
 
 logger = logging.getLogger(__name__)
 
 #: The CTEM re-run gate of a case, followed by the case id.
 VALIDATION_GATE_PREFIX = "ctem:validation:"
+#: The blocked reason of a re-run gate parked behind an execution fault (read by the stall sweep).
+PARKED_REASON_LEAD = "Waits for the execution fault "
 #: The payload key of an execution-failure item naming the re-run gate it holds.
 GATE_ID_KEY = "ctem_validation_gate_id"
 #: The payload key of a re-run gate naming the execution-failure items it waits on.
@@ -112,11 +122,6 @@ UNRESOLVED_INJECTS_KEY = "unresolved_failed_inject_ids"
 #: The payload keys naming the simulation the failure was read in and the case scenario it copies (#5670).
 SIMULATION_ID_KEY = "simulation_id"
 SCENARIO_ID_KEY = "scenario_id"
-#: The context line of a card whose failed step was not found in the case scenario (#5670).
-ACCEPT_UNAVAILABLE_LINE = (
-    "Leaving out the failed step alone is not offered: failed step not found in the scenario, so it would "
-    "remove nothing from the re-run."
-)
 #: At most this many failed simulation injects are read in OpenAEV per filing (#5670).
 _MAX_RESOLVED_READS = 20
 #: The payload key of a re-run gate approving its injects (mirrors ctem_validation_scenario, #5431).
@@ -128,6 +133,8 @@ SCENARIO_INJECTS_KEY = "scenario_inject_ids"
 NOTHING_LEFT_LEAD = "Nothing left to run"
 #: The payload key of a fault filed while no re-run gate of its case waits (#4682): the next one will.
 NEXT_VALIDATION_KEY = "ctem_next_validation_waits"
+#: The payload key of an execution-failure item listing every case it hits (#5558).
+CASE_IDS_KEY = "case_ids"
 #: The payload key of an execution-failure item naming the asset it fails on (#5558).
 ASSET_ID_KEY = "asset_id"
 #: The payload key of an execution-failure item listing every re-run gate it holds (#5558).
@@ -153,11 +160,8 @@ ROUTED_ANSWER_KEY = "routed_answer"
 #: Where a fault keeps the question and the recommendation it was filed with while its card asks whether
 #: the injector runs again (#7183); a new ``route`` puts them back, so the next repair names the fault.
 FILED_ASK_KEY = "ask_before_repaired"
-#: The blocked reason of a fault card waiting on its repair item (read by the dependency sweep), and the
-#: lead of the id-free line its card shows (#5487).
-WAITS_REPAIR_LEAD = "Waits for the repair "
 #: The leads of the lines a card carries about its repair, replaced as one when the card changes (#5487).
-_REPAIR_ENDED_LEADS: tuple[str, ...] = ("The repair this fault waited on ended", "The repair of the ")
+_REPAIR_ENDED_LEADS: tuple[str, ...] = (REPAIR_ENDED_LEAD, "The repair of the ")
 #: The payload key the desk may fill with the injector's name as OpenAEV shows it (#5487).
 INJECTOR_NAME_KEY = "injector_name"
 FALLBACK_INJECTOR = "the injector"
@@ -190,22 +194,41 @@ class CreateLink:
         return self.note
 
 
+def _uuid_text(value: object) -> str | None:
+    try:
+        return str(uuid.UUID(str(value).strip())) if value else None
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 def gate_case(correlation_key: object) -> str | None:
     """The case id of a ``ctem:validation:<case id>`` key, else ``None``. Pure."""
     key = str(correlation_key or "").strip()
-    return execution_failure_cases.uuid_text(key[len(VALIDATION_GATE_PREFIX) :]) if key.startswith(VALIDATION_GATE_PREFIX) else None
+    return _uuid_text(key[len(VALIDATION_GATE_PREFIX) :]) if key.startswith(VALIDATION_GATE_PREFIX) else None
 
 
+def _key_parts(correlation_key: object) -> tuple[str, str] | None:
+    """(injector id, scope) of an execution-failure key, the scope empty in the former shape, else ``None``."""
+    key = str(correlation_key or "").strip()
+    if not key.startswith(EXECUTION_FAILURE_PREFIX):
+        return None
+    injector, _, scope = key[len(EXECUTION_FAILURE_PREFIX) :].partition(":")
+    return (injector.strip(), scope.strip()) if injector.strip() else None
 
 
 def _payload_case(payload: object) -> str | None:
     if not isinstance(payload, Mapping):
         return None
-    return execution_failure_cases.uuid_text(payload.get("case_id")) or execution_failure_cases.uuid_text(payload.get("ctem_case_id"))
+    return _uuid_text(payload.get("case_id")) or _uuid_text(payload.get("ctem_case_id"))
 
 
+def _payload_cases(payload: object) -> list[str]:
+    """Every case a payload names: ``case_id``, ``ctem_case_id``, then the ``case_ids`` list, in order (#5558)."""
+    if not isinstance(payload, Mapping):
+        return []
+    listed = payload.get(CASE_IDS_KEY)
+    values = [payload.get("case_id"), payload.get("ctem_case_id"), *(listed if isinstance(listed, list) else [])]
+    return list(dict.fromkeys(c for c in (_uuid_text(v) for v in values) if c))
 
 
 def _asset_text(value: object) -> str | None:
@@ -223,16 +246,23 @@ def failure_case(correlation_key: object, payload: object) -> str | None:
     """The first case an execution-failure item is about (``case_id``, else ``ctem_case_id``), else ``None``. Pure.
 
     Read from the payload alone: the scope of the key is the simulation id when the
-    simulation validates no case (#5197), never a case. :func:`~app.services.ctem.decisions.execution_failure_cases.failure_cases` lists them all.
+    simulation validates no case (#5197), never a case. :func:`failure_cases` lists them all.
     """
-    return _payload_case(payload) if execution_failure_cases.key_parts(correlation_key) is not None else None
+    return _payload_case(payload) if _key_parts(correlation_key) is not None else None
 
 
+def failure_cases(correlation_key: object, payload: object) -> list[str]:
+    """Every case an execution-failure item hits (#5558), the first one first, else ``[]``. Pure.
+
+    One fault of one injector on one asset fails the validation of every case run on
+    that asset: its payload lists them in ``case_ids`` next to ``case_id``.
+    """
+    return _payload_cases(payload) if _key_parts(correlation_key) is not None else []
 
 
 def asset_of(correlation_key: object, payload: object = None) -> str | None:
     """The asset an execution-failure item fails on (#5558): ``payload.asset_id``, else the key's asset scope. Pure."""
-    parts = execution_failure_cases.key_parts(correlation_key)
+    parts = _key_parts(correlation_key)
     if parts is None:
         return None
     if (asset := _payload_asset(payload)) is not None:
@@ -243,7 +273,7 @@ def asset_of(correlation_key: object, payload: object = None) -> str | None:
 
 def injector_of(correlation_key: object) -> str | None:
     """The injector id of an execution-failure key, in both shapes (#5197), else ``None``. Pure."""
-    parts = execution_failure_cases.key_parts(correlation_key)
+    parts = _key_parts(correlation_key)
     return parts[0] if parts else None
 
 
@@ -257,7 +287,7 @@ def scoped_key(correlation_key: str | None, payload: object) -> str | None:
     already scoped to an asset. A payload with neither keeps the key as filed (the
     simulation id scopes it). Any other key is returned as given.
     """
-    parts = execution_failure_cases.key_parts(correlation_key)
+    parts = _key_parts(correlation_key)
     if parts is None:
         return correlation_key
     asset = _payload_asset(payload)
@@ -271,7 +301,7 @@ def scoped_key(correlation_key: str | None, payload: object) -> str | None:
 
 def legacy_key(correlation_key: object) -> str | None:
     """The former injector-only key of a scoped execution-failure key, else ``None``. Pure."""
-    parts = execution_failure_cases.key_parts(correlation_key)
+    parts = _key_parts(correlation_key)
     return f"{EXECUTION_FAILURE_PREFIX}{parts[0]}" if parts and parts[1] else None
 
 
@@ -285,7 +315,7 @@ def former_keys(correlation_key: object, payload: object) -> list[str]:
     former = legacy_key(correlation_key)
     if former is None:
         return []
-    parts = execution_failure_cases.key_parts(correlation_key)
+    parts = _key_parts(correlation_key)
     case_id = _payload_case(payload)
     if parts and parts[1].startswith(ASSET_SCOPE) and case_id:
         return [former, f"{former}:{case_id}"]
@@ -323,10 +353,6 @@ def same_asset(correlation_key: object, payload: object, existing_key: object, e
     return wanted is not None and asset_key(existing_key, existing_payload) == wanted
 
 
-#: The lead of the line a fault's card context carries once it covers several cases (#5558).
-CASES_LINE_LEAD = "One fault for "
-
-
 def cases_line(count: int) -> str:
     """The card line of a fault covering *count* cases (#5558). Pure."""
     return (
@@ -336,7 +362,7 @@ def cases_line(count: int) -> str:
 
 
 def with_cases_line(ask: Any, count: int) -> Any:
-    """*ask* whose context opens with :func:`cases_line` for *count* cases, replacing a former one. Pure.
+    """*ask* whose context carries :func:`cases_line` for *count* cases, replacing a former one. Pure.
 
     A fault of one case keeps its ask as written.
     """
@@ -348,13 +374,13 @@ def with_cases_line(ask: Any, count: int) -> Any:
 
 def is_parked(blocked_reason: object) -> bool:
     """Whether a blocked reason is the one of a re-run gate parked behind a fault. Pure."""
-    return isinstance(blocked_reason, str) and blocked_reason.startswith(decision_notes.PARKED_REASON_LEAD)
+    return isinstance(blocked_reason, str) and blocked_reason.startswith(PARKED_REASON_LEAD)
 
 
 def parked_reason(failure_ids: Sequence[str]) -> str:
     """The blocked reason of a re-run gate waiting on *failure_ids*. Pure."""
     return (
-        f"{decision_notes.PARKED_REASON_LEAD}{', '.join(failure_ids)}: a re-run now would fail on the same injector; "
+        f"{PARKED_REASON_LEAD}{', '.join(failure_ids)}: a re-run now would fail on the same injector; "
         "the re-run is asked once the fault is answered fixed or accepted."
     )
 
@@ -368,25 +394,20 @@ def _prepend(item: Any, line: str) -> None:
     item.description = f"{line}\n\n{item.description}" if item.description else line
 
 
-def _with_context_line(ask: object, line: str) -> object:
-    """*ask* with *line* first in its context (the card shows it), capped as an ask context is.
+def _with_context_line(ask: object, line: str, *, detail: str = "") -> object:
+    """*ask* with the platform's *line* after the agent's subject, capped as an ask context is.
 
-    The line stays whole and the context after it keeps whole sentences in the room left, never a
-    raw slice (#6099); the context as it was stays under the full context when the card cuts it.
+    The card keeps whole sentences, never a raw slice (#6099); the context as it was stays under the full
+    context when the card cuts it, with *detail*, what the line leaves out.
     """
     if not isinstance(ask, Mapping):
         return ask
-    from app.services.decision_ask import FULL_CONTEXT_FIELD, lead_then_fit, with_full_context
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, compose_context, with_full_context
 
-    context = str(ask.get("context") or "").strip()
-    shown = lead_then_fit(line, context, _CONTEXT_CHARS)
-    before = str(ask.get(FULL_CONTEXT_FIELD) or context).strip()
-    whole = f"{line}\n{before}" if before else line
+    context = str(ask.get("context") or "")
+    shown, _ = compose_context(line, context, _CONTEXT_CHARS)
+    _, whole = compose_context(line, str(ask.get(FULL_CONTEXT_FIELD) or context), _CONTEXT_CHARS, detail=detail)
     return with_full_context({**ask, "context": shown}, whole)
-
-
-#: The card line of a re-run gate given back by the dependency sweep: the sweep's note stays in the description (#6099).
-RESTORED_CARD_LINE = "The execution fault this re-run waited on ended: the re-run is asked again."
 
 
 def _park(gate: Any, failure_id: str, now: datetime) -> None:
@@ -468,15 +489,10 @@ def recommendation_at_create(correlation_key: object, ask: object) -> tuple[obje
     return {**ask, "recommendation": chosen}, warning
 
 
-#: The lead of the context line carrying a payload fault's drafted change (#5724).
-DRAFTED_CHANGE_LEAD = "Drafted fix, applied if you choose to apply it: "
 #: The lead of the line a route option gains when it names no target (#5724).
 ROUTE_TARGET_LEAD = "Repair target: "
-#: The context line of an executor fault whose route was dropped: nothing names who repairs it (#5724).
-ROUTE_UNAVAILABLE_LINE = (
-    "Sending the repair to an owner is not offered: the card names no injector or integration to send it to."
-)
-_CHANGE_CHARS = 560
+#: A longer change is cut on the card, which leaves room for the agent's subject, and read whole under Full context.
+_CHANGE_CHARS = 400
 
 
 def _option_key(option: object) -> str:
@@ -520,7 +536,7 @@ def fault_card_at_create(correlation_key: object, ask: Any, payload: object) -> 
 
     The payload gains ``fault_kind``. A ``payload`` fault carrying its drafted change
     is repaired by the loop: the card offers ``repair_payload`` (added when the desk
-    left it out) and recommends it, its context opens with the change word for word,
+    left it out) and recommends it, its context carries the change word for word,
     and ``route`` (a repair with no owner) is dropped. Any other fault keeps ``route``
     only when it names a target in words: the injector as OpenAEV shows it is added to
     its effect when neither its label nor its effect names it, and with no readable
@@ -561,12 +577,13 @@ def fault_card_at_create(correlation_key: object, ask: Any, payload: object) -> 
             out["recommendation"] = next(
                 o.get("key") for o in kept if _option_key(o) == EXECUTION_FAILURE_REPAIR_PAYLOAD
             )
-        cut = change if len(change) <= _CHANGE_CHARS else f"{change[:_CHANGE_CHARS].rstrip()}... (whole in the payload)"
+        long = len(change) > _CHANGE_CHARS
+        cut = f"{change[:_CHANGE_CHARS].rstrip()}... (whole under Full context)" if long else change
         context = str(out.get("context") or "")
         context = context.replace("Drafted payload change, applied on repair_payload: ", DRAFTED_CHANGE_LEAD)
         out["context"] = context
         if change[:80] not in context:
-            led = _with_context_line(out, f"{DRAFTED_CHANGE_LEAD}{cut}")
+            led = _with_context_line(out, f"{DRAFTED_CHANGE_LEAD}{cut}", detail=change if long else "")
             out = dict(led) if isinstance(led, Mapping) else out
         return out, data, warnings
     fault = type("_Fault", (), {"payload": data, "correlation_key": correlation_key})()
@@ -612,7 +629,7 @@ async def _open_failures(db: AsyncSession, case_id: str) -> list[Any]:
         )
     )
     # A fault of one asset lists every case it hits (#5558): each of them waits on it.
-    return [f for f in rows.scalars().all() if case_id in execution_failure_cases.failure_cases(f.correlation_key, f.payload)]
+    return [f for f in rows.scalars().all() if case_id in failure_cases(f.correlation_key, f.payload)]
 
 
 async def _waiting_gates(db: AsyncSession, case_id: str) -> list[Any]:
@@ -628,7 +645,7 @@ async def _waiting_gates(db: AsyncSession, case_id: str) -> list[Any]:
 
 async def open_failure_ids(db: AsyncSession, case_id: object) -> list[str]:
     """The ids of the open execution-failure items of *case_id* (#4682): what its next re-run waits on."""
-    case = execution_failure_cases.uuid_text(case_id)
+    case = _uuid_text(case_id)
     if case is None:
         return []
     return [str(f.id) for f in await _open_failures(db, case)]
@@ -675,13 +692,13 @@ async def link_at_create(
             park_on=ids,
             report={"case_id": case_id, "execution_failure_item_ids": list(ids)},
         )
-    cases = execution_failure_cases.failure_cases(correlation_key, payload)
+    cases = failure_cases(correlation_key, payload)
     if not cases:
         return None
     case_id = cases[0]
     # Every case the fault hits (#5558): each waiting re-run gate parks behind it, silently.
     gates = [gate for case in cases for gate in await _waiting_gates(db, case)]
-    listed = {execution_failure_cases.CASE_IDS_KEY: cases}
+    listed = {CASE_IDS_KEY: cases}
     if not gates:
         # No gate to park now (#4682): the case and its next gate are linked instead, never nothing.
         stored = {k: v for k, v in (payload or {}).items() if k not in (GATE_ID_KEY, GATE_IDS_KEY)}
@@ -722,18 +739,18 @@ async def join_case(
     already listed changes nothing. The fault's card, answer and recommendation are
     never touched. The caller commits.
     """
-    fid = execution_failure_cases.uuid_text(failure_id)
+    fid = _uuid_text(failure_id)
     if fid is None:
         return None
     failure = (await db.execute(select(WorkItem).where(WorkItem.id == uuid.UUID(fid)))).scalars().first()
     if failure is None or failure.status not in WORK_ITEM_OPEN_STATUSES:
         return None
-    have = execution_failure_cases.failure_cases(failure.correlation_key, failure.payload)
-    new_cases = [c for c in execution_failure_cases.payload_cases(payload) if c not in have]
-    if execution_failure_cases.key_parts(failure.correlation_key) is None or not new_cases:
+    have = failure_cases(failure.correlation_key, failure.payload)
+    new_cases = [c for c in _payload_cases(payload) if c not in have]
+    if _key_parts(failure.correlation_key) is None or not new_cases:
         return None
     stored = dict(failure.payload or {})
-    stored[execution_failure_cases.CASE_IDS_KEY] = [*have, *new_cases]
+    stored[CASE_IDS_KEY] = [*have, *new_cases]
     asset = _payload_asset(payload)
     if asset is not None and _payload_asset(stored) is None:
         stored[ASSET_ID_KEY] = asset
@@ -755,10 +772,10 @@ async def join_case(
     rekeyed = asset_key(failure.correlation_key, stored)
     if rekeyed is not None and rekeyed != failure.correlation_key:
         failure.correlation_key = rekeyed
-    failure.ask = with_cases_line(failure.ask, len(stored[execution_failure_cases.CASE_IDS_KEY]))
+    failure.ask = with_cases_line(failure.ask, len(stored[CASE_IDS_KEY]))
     failure.payload = stored
     failure.last_activity_at = now
-    return {"case_ids": stored[execution_failure_cases.CASE_IDS_KEY], "joined_case_ids": new_cases, GATE_IDS_KEY: parked}
+    return {"case_ids": stored[CASE_IDS_KEY], "joined_case_ids": new_cases, GATE_IDS_KEY: parked}
 
 
 async def _parked_on(db: AsyncSession, failure_id: str) -> list[Any]:
@@ -766,7 +783,7 @@ async def _parked_on(db: AsyncSession, failure_id: str) -> list[Any]:
         select(WorkItem).where(
             WorkItem.correlation_key.like(f"{VALIDATION_GATE_PREFIX}%"),
             WorkItem.status == "blocked",
-            WorkItem.blocked_reason.like(f"{decision_notes.PARKED_REASON_LEAD}%"),
+            WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
         )
     )
     return [g for g in rows.scalars().all() if failure_id in [str(b) for b in g.blocked_on or []]]
@@ -1037,7 +1054,7 @@ async def resolve_failed_injects_at_create(
     never offers an accept that removes nothing. Never fails the filing.
     """
     given = payload if isinstance(payload, dict) else None
-    if given is None or execution_failure_cases.key_parts(correlation_key) is None:
+    if given is None or _key_parts(correlation_key) is None:
         return payload
     failed = _ids(given.get(FAILED_INJECTS_KEY))
     if not failed:
@@ -1122,11 +1139,11 @@ async def _case_scenario(db: AsyncSession, payload: Mapping[str, Any]) -> str:
     case = _payload_case(payload)
     if case is None:
         return ""
-    from app.services.ctem.scoping import case_history
+    from app.services import ctem_cases_store as store
     from app.services.ctem_validation_scenario import scenario_of
 
     case_id = uuid.UUID(case)
-    events = (await case_history.events_of(db, [case_id])).get(case_id, [])
+    events = (await store.events_of(db, [case_id])).get(case_id, [])
     found = scenario_of(events) or {}
     return str(found.get("scenario_id") or "").strip()
 
@@ -1179,7 +1196,7 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
             if counts is None:
                 removed_part = f" ({_injects_word(len(excluded))} removed)" if excluded else ""
                 line = (
-                    f"Re-run narrowed: the failure of {name} was accepted on {failure_id}; the re-run excludes "
+                    f"{NARROWED_LEAD} the failure of {name} was accepted on {failure_id}; the re-run excludes "
                     f"{what}{removed_part}."
                 )
             else:
@@ -1187,7 +1204,7 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
                 empty = left <= 0
                 tail = f"{NOTHING_LEFT_LEAD.lower()}" if empty else f"{left} left to run"
                 line = (
-                    f"Re-run narrowed: the failure of {name} was accepted on {failure_id}; the re-run excludes "
+                    f"{NARROWED_LEAD} the failure of {name} was accepted on {failure_id}; the re-run excludes "
                     f"{what}: {_injects_word(removed)} removed, {tail}."
                 )
         else:
@@ -1315,7 +1332,7 @@ def _is_repair_line(line: str) -> bool:
 
 
 def _with_repair_context(ask: object, line: str) -> object:
-    """*ask* with *line* first in its context, every former repair line of the card dropped (#5487)."""
+    """*ask* with *line* in its context, every former repair line of the card dropped (#5487)."""
     if not isinstance(ask, Mapping):
         return ask
     kept = [x for x in str(ask.get("context") or "").split("\n") if not _is_repair_line(x.strip())]
@@ -1711,7 +1728,7 @@ async def end_repair_on_answer(db: AsyncSession, repair: Any, *, option: object,
     repair.claimed_by_run_id = None
     repair.claimed_at = None
     repair.last_activity_at = now
-    failure_id = execution_failure_cases.uuid_text((repair.payload or {}).get(REPAIR_OF_KEY))
+    failure_id = _uuid_text((repair.payload or {}).get(REPAIR_OF_KEY))
     if failure_id is None:
         return None
     # Read on the card: the words of the answer, never the repair's id.
@@ -1788,7 +1805,7 @@ async def give_repairs_an_audience(*, now: datetime | None = None, limit: int = 
         for repair in rows:
             if not stranded_repair(repair):
                 continue
-            failure_id = execution_failure_cases.uuid_text((repair.payload or {}).get(REPAIR_OF_KEY))
+            failure_id = _uuid_text((repair.payload or {}).get(REPAIR_OF_KEY))
             failure = await db.get(WorkItem, uuid.UUID(failure_id)) if failure_id else None
             if failure is None or failure.status not in WORK_ITEM_OPEN_STATUSES:
                 repair.status = "cancelled"
@@ -1886,13 +1903,13 @@ async def merge_open_faults(db: AsyncSession, *, now: datetime) -> dict[str, int
             continue
         kept = next((c for c in cards if _answered(c)), cards[0])
         stored = dict(kept.payload or {})
-        have = execution_failure_cases.failure_cases(kept.correlation_key, stored)
+        have = failure_cases(kept.correlation_key, stored)
         merged = [m for m in stored.get(MERGED_FAULTS_KEY) or [] if isinstance(m, Mapping)]
         kept_id = str(kept.id)
         for card in cards:
             if card is kept or _answered(card) or card_in_hand(card):
                 continue
-            cases = execution_failure_cases.failure_cases(card.correlation_key, card.payload)
+            cases = failure_cases(card.correlation_key, card.payload)
             card_id = str(card.id)
             gates = list(await _parked_on(db, card_id))
             for case in cases:
@@ -1932,7 +1949,7 @@ async def merge_open_faults(db: AsyncSession, *, now: datetime) -> dict[str, int
             counts["fault_cards_merged"] += 1
             counts["fault_gates_reparked"] += len(gates)
         if have:
-            stored[execution_failure_cases.CASE_IDS_KEY] = have
+            stored[CASE_IDS_KEY] = have
             stored.setdefault("case_id", have[0])
         if merged:
             stored[MERGED_FAULTS_KEY] = merged
@@ -2006,12 +2023,11 @@ async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now
 
 __all__ = [
     "ACCEPT_ANSWERS",
-    "ACCEPT_UNAVAILABLE_LINE",
     "APPROVED_INJECTS_KEY",
     "ASSET_ID_KEY",
     "ASSET_SCOPE",
     "CANNOT_REPAIR",
-    "DRAFTED_CHANGE_LEAD",
+    "CASE_IDS_KEY",
     "EXCLUDED_INJECTORS_KEY",
     "EXCLUDED_INJECTS_KEY",
     "FAILED_INJECTS_KEY",
@@ -2025,19 +2041,18 @@ __all__ = [
     "MERGED_FAULTS_KEY",
     "NEXT_VALIDATION_KEY",
     "NOTHING_LEFT_LEAD",
+    "PARKED_REASON_LEAD",
     "RELEASING_ANSWERS",
     "REPAIRED",
     "REPAIR_ITEM_KEY",
     "REPAIR_KEY_PREFIX",
     "REPAIR_WAITS_LEAD",
     "ROUTE_TARGET_LEAD",
-    "ROUTE_UNAVAILABLE_LINE",
     "SCENARIO_ID_KEY",
     "SCENARIO_INJECTS_KEY",
     "SIMULATION_ID_KEY",
     "UNRESOLVED_INJECTS_KEY",
     "VALIDATION_GATE_PREFIX",
-    "WAITS_REPAIR_LEAD",
     "CreateLink",
     "accept_effect",
     "accept_effects_at_create",
@@ -2047,6 +2062,7 @@ __all__ = [
     "end_repair_on_answer",
     "exclusion_counts",
     "failure_case",
+    "failure_cases",
     "fault_card_at_create",
     "fault_group",
     "fault_kind",

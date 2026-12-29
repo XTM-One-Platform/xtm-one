@@ -37,16 +37,21 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
-from app.services.ctem.scoping.stale_decisions import DECISION_PREFIX, JOINED_AT_KEY, joined_signals
-from app.services.ctem_decision_retarget import NOT_APPLIED_EVIDENCE
+from app.services.ctem.core.card_leads import PREVIOUS_ANSWER_LEAD
+from app.services.ctem_decision_retarget import (
+    DECISION_PREFIX,
+    JOINED_AT_KEY,
+    NOT_APPLIED_EVIDENCE,
+    NOT_APPLIED_KEY,
+    joined_signals,
+)
 
 logger = logging.getLogger(__name__)
 
+#: The ``payload.answer`` key of a held answer the platform applied after a re-check.
+APPLIED_AFTER_RECHECK_KEY = "applied_after_recheck"
 #: The payload key of the held answer a new card replaces, with what changed since.
 PREVIOUS_ANSWER_KEY = "previous_answer"
-#: How the platform's line about that answer begins on the card.
-PREVIOUS_ANSWER_LEAD = "Previous answer:"
 #: Changes a card line names; the rest are counted.
 _CHANGES_SHOWN = 3
 _CHANGE_MAX = 80
@@ -114,7 +119,7 @@ def _utc(at: datetime) -> datetime:
 
 
 def _entry(signal: Any) -> str:
-    from app.services.ctem.scoping.advisory_members import SOURCE_ENTRY_EVIDENCE
+    from app.services.ctem_case_issue_fold import SOURCE_ENTRY_EVIDENCE
 
     return _text(_evidence(signal).get(SOURCE_ENTRY_EVIDENCE))
 
@@ -136,9 +141,8 @@ def _assets(signal: Any) -> set[str]:
 
 def signal_changes(signal: Any, earlier: Sequence[Any]) -> list[str]:
     """What *signal* brings that no *earlier* signal of the case carried, its branch left aside (pure)."""
-    from app.services.ctem.risks.new_facts import new_relevance_fact
-    from app.services.ctem.scoping.advisory_members import advisory_ids
-    from app.services.ctem_settled_relevance import known_facts
+    from app.services.ctem_case_issue_fold import advisory_ids
+    from app.services.ctem_settled_relevance import known_facts, new_relevance_fact
 
     changes: list[str] = []
     ids = advisory_ids(signal)
@@ -181,8 +185,7 @@ def _history_changes(history: Iterable[Any], *, since: datetime) -> list[str]:
 
     The newest scoping verdict counts, whether or not a score came with it.
     """
-    from app.services.ctem.cases import scoping_verdicts
-    from app.services.ctem.scoping import case_relevance
+    from app.services import ctem_case_loop as loop
 
     changes: list[str] = []
     affected_before = affected_now = False
@@ -190,10 +193,10 @@ def _history_changes(history: Iterable[Any], *, since: datetime) -> list[str]:
         at = _utc(event.at)
         if event.kind == "exploitation" and at >= since:
             changes.append("a new exploitation report")
-        elif event.kind == case_relevance.CVE_RECORD_KIND and at >= since:
+        elif event.kind == loop.CVE_RECORD_KIND and at >= since:
             changes.append("a new CVE on the case")
-        elif event.kind == "note" and scoping_verdicts.scoping_verdict(event.reason) is not None:
-            affected = scoping_verdicts.scoping_verdict(event.reason) == scoping_verdicts.SCOPING_AFFECTED
+        elif event.kind == "note" and loop.scoping_verdict(event.reason) is not None:
+            affected = loop.scoping_verdict(event.reason) == loop.SCOPING_AFFECTED
             affected_before = affected if at < since else affected_before
             affected_now = affected
     if affected_now and not affected_before:
@@ -208,10 +211,10 @@ async def assess(db: Any, item: Any) -> Assessment | None:
     """
     from app.models.ctem_case import OPEN_STATES, CtemCase
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.risks.close_reasons import SIGNAL_SOURCE
-    from app.services.ctem.scoping import case_history, case_relevance
-    from app.services.ctem.scoping.advisory_members import FOLDED_INTO
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases_store as store
     from app.services.ctem.signals.case_link import signal_joined
+    from app.services.ctem_case_issue_fold import FOLDED_INTO, SIGNAL_SOURCE
     from app.services.work_item_ctem_case import case_id_of
 
     joined = joined_signals(getattr(item, "payload", None))
@@ -222,10 +225,10 @@ async def assess(db: Any, item: Any) -> Assessment | None:
         return None
     # An event a merge moved in names the folded case in ``from_value`` (#6450): it says nothing of this one,
     # but for an exploitation or a CVE record, whose ``from_value`` is its own.
-    moved = ("signal", "note", case_relevance.RELEVANCE_KIND)
+    moved = ("signal", "note", loop.RELEVANCE_KIND)
     history = [
         e
-        for e in (await case_history.events_of(db, [case.id])).get(case.id, [])
+        for e in (await store.events_of(db, [case.id])).get(case.id, [])
         if e.at is not None and not (e.kind in moved and e.from_value)
     ]
     signals = {
@@ -239,7 +242,7 @@ async def assess(db: Any, item: Any) -> Assessment | None:
     with suppress(ValueError):  # flagged without that time: the history rows say when they joined
         last = max(last, _utc(datetime.fromisoformat(str((item.payload or {}).get(JOINED_AT_KEY)))))
     records = sorted(
-        ((_utc(e.at), case_relevance.relevance_of(e.evidence) or {}) for e in history if e.kind == case_relevance.RELEVANCE_KIND),
+        ((_utc(e.at), loop.relevance_of(e.evidence) or {}) for e in history if e.kind == loop.RELEVANCE_KIND),
         key=lambda pair: pair[0],
     )
     before = next((record for at, record in reversed(records) if at < first), None)
@@ -307,8 +310,8 @@ def record_on_case(
     db: Any, item: Any, found: Assessment, *, label: object, who: str | None, answered_at: datetime, now: datetime
 ) -> None:
     """Write on the case history who closed it, when, the re-check and that the platform applied the answer."""
+    from app.services import ctem_case_loop as loop
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
     from app.services.work_item_ctem_case import case_id_of
 
     case_id = case_id_of(str(item.correlation_key))
@@ -321,7 +324,7 @@ def record_on_case(
         f"The re-check of {_when(found.recheck_at)} counts the {joined} the case: relevance score {found.score} under "
         f"the bar of {found.bar}, no new advisory, asset, branch, vulnerable version or exploitation report."
     )
-    db.add(case_events.case_event(case_id, SYSTEM_ACTOR, "note", now, reason=reason))
+    db.add(loop._event(case_id, SYSTEM_ACTOR, "note", now, reason=reason))
 
 
 async def apply_held_answers(case_id: uuid.UUID) -> list[dict[str, Any]]:
@@ -336,7 +339,7 @@ async def apply_held_answers(case_id: uuid.UUID) -> list[dict[str, Any]]:
     from app.models.work_item import WorkItem
     from app.services import work_item as items
     from app.services.company_managed_writes import person_writer
-    from app.services.ctem.scoping.stale_decisions import open_decisions
+    from app.services.ctem_decision_retarget import open_decisions
     from app.services.work_item_answer_consumers import BY_USER_KEY
 
     out: list[dict[str, Any]] = []
@@ -460,8 +463,8 @@ async def with_previous_answer(db: Any, key: object, ask: Any, payload: Any) -> 
 
 
 __all__ = [
+    "APPLIED_AFTER_RECHECK_KEY",
     "PREVIOUS_ANSWER_KEY",
-    "PREVIOUS_ANSWER_LEAD",
     "Assessment",
     "applied_words",
     "apply_held_answers",

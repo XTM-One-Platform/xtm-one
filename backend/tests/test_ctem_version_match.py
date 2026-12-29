@@ -14,7 +14,7 @@ import pytest
 
 from app.services import ctem_version_match as matching
 from app.services import work_item
-from app.services.ctem.assets import gate_case
+from app.services.ctem.core import card_leads
 from app.services.ctem.signals import version_card
 
 _KNOWN = {
@@ -76,7 +76,7 @@ def test_no_asset_reports_the_product_and_no_affected_range_is_blind() -> None:
     }
     lines = version_card.card_lines(match)
     assert lines[1] == "Proposed without version matching: running version unknown, affected range unknown."
-    assert lines[2] == matching.BLIND_ACTION
+    assert lines[2] == card_leads.BLIND_ACTION
     assert "upgrade" not in lines[2]  # the recommended option may be another treatment (#2174)
 
 
@@ -100,11 +100,10 @@ def test_assets_with_no_version_reported_count_as_unknown() -> None:
     assert match["running"] == "unknown: 4 asset(s) run Example BI with no version reported"
 
 
-def test_the_line_goes_first_in_the_context_and_is_never_added_twice() -> None:
+def test_the_line_follows_the_agent_subject_and_is_never_added_twice() -> None:
     match = matching.version_match(None, product_label="Example BI", fixed_version=None)
     completed = version_card.complete_ask(_ASK, match)
-    assert completed["context"].startswith("Version match: running unknown")
-    assert completed["context"].endswith("The case is P1.")
+    assert completed["context"].startswith("The case is P1.\nVersion match: running unknown")
     assert version_card.complete_ask(completed, match) == completed
     assert _ASK["context"] == "The case is P1."  # the given ask is not changed
 
@@ -122,7 +121,7 @@ def test_the_line_goes_first_in_the_context_and_is_never_added_twice() -> None:
 )
 def test_only_the_remediation_and_mobilize_gate_keys_name_a_case(key: str, expected: bool) -> None:
     case_id = uuid.uuid4()
-    assert (gate_case.case_id_of(key.format(id=case_id)) == case_id) is expected
+    assert (matching.case_id_of(key.format(id=case_id)) == case_id) is expected
 
 
 class _Db:
@@ -146,11 +145,12 @@ async def test_the_platform_completes_a_mobilize_card_of_a_blind_upgrade_case(mo
     monkeypatch.setattr(ctem_case_versions, "for_case", _no_inventory)
     case = _case()
     ask = await work_item._complete_case_ask(_Db(case), f"ctem:f1:case-mobilize:{case.id}", _ASK)
-    assert ask["context"].splitlines()[:3] == [
+    assert ask["context"].splitlines()[:4] == [
+        "The case is P1.",
         "Version match: running unknown: no asset reports Example BI; "
         "affected unknown: OpenCTI holds no affected versions; fixed unknown.",
         "Proposed without version matching: running version unknown, affected range unknown.",
-        matching.BLIND_ACTION,
+        card_leads.BLIND_ACTION,
     ]
 
 

@@ -19,7 +19,6 @@ import pytest
 
 from app.agents import builtin_agents, openaev_detection_desk
 from app.services import ctem_execution_failure_link as link
-from app.services.ctem.decisions import execution_failure_cases
 
 # A fixed id: a random one at import names the parametrized cases differently on each xdist worker.
 CASE = "5d8f3c2a-1b4e-4a6f-9c7d-2e1f0a9b8c7d"
@@ -199,11 +198,11 @@ async def test_a_fault_with_no_waiting_gate_links_the_case_and_says_the_next_val
     # #5558: the report and the payload list every case the fault hits.
     assert linked.report == {
         "case_id": CASE,
-        execution_failure_cases.CASE_IDS_KEY: [CASE],
+        link.CASE_IDS_KEY: [CASE],
         link.GATE_ID_KEY: None,
         link.NEXT_VALIDATION_KEY: True,
     }
-    assert linked.payload[execution_failure_cases.CASE_IDS_KEY] == [CASE]
+    assert linked.payload[link.CASE_IDS_KEY] == [CASE]
     assert done_gate.status == "done" and done_gate.blocked_on is None
 
 
@@ -520,8 +519,8 @@ async def test_a_routed_card_context_holds_no_id_and_blocked_reason_keeps_it() -
     repair = await link.route_on_answer(db, failure, option="route", now=NOW)
     context = failure.ask["context"]
     assert unreadable_reasons(context) == []
-    assert context.startswith("Waits for the repair of the injector's execution:")
-    assert "Two injects timed out." in context
+    # #6185: what the desk wrote opens the card, the platform's line follows it.
+    assert context.startswith("Two injects timed out.\nWaits for the repair of the injector's execution:")
     assert str(repair.id) in failure.blocked_reason and link.is_waiting_repair(failure.blocked_reason)
     assert any(str(repair.id) in x["url"] for x in failure.ask["links"])
     # The repair is titled in words: no raw injector id, no case id.
@@ -625,12 +624,12 @@ async def test_cards_routed_before_the_fix_are_reworded_once(monkeypatch: pytest
     monkeypatch.setattr(database, "async_session", _Session)
     assert await link.rewrite_routed_contexts() == 2
     assert waiting.ask["context"] == (
-        "Waits for the repair of the injector's execution: this card comes back when it ends, "
-        "to answer fixed or accept.\nTwo injects timed out."
+        "Two injects timed out.\nWaits for the repair of the injector's execution: this card comes back "
+        "when it ends, to answer fixed or accept."
     )
     assert waiting.blocked_reason == old_line
-    assert restored.ask["context"].startswith("The repair of the injector's execution ended")
-    assert restored.ask["context"].endswith("\nKept.") and str(repair_id) not in restored.ask["context"]
+    assert restored.ask["context"].startswith("Kept.\nThe repair of the injector's execution ended")
+    assert str(repair_id) not in restored.ask["context"]
     assert clean.ask["context"] == "Readable."
     assert commits == [1]
     # Idempotent: nothing left to reword, nothing committed.
