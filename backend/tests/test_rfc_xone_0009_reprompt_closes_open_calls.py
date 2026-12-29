@@ -155,3 +155,33 @@ def test_rfc_xone_0009_tst_005_several_open_calls_each_get_a_result():
         ("tool", "call_b", "fetch"),
     ]
     assert len(result) == 4
+
+
+def test_rfc_xone_0009_tst_004_failed_reprompt_still_delivers_first_unmarked():
+    """AC-006: a corrective call that raises delivers the first answer, unmarked, as today."""
+    import json
+
+    from app.services.structured_output import (
+        CORRECTIVE_NO_ANSWER,
+        deliver_json_answer_checked_in_thread,
+        deliver_json_answer_with_contract,
+    )
+
+    schema = {"type": "object", "required": ["verdict"], "properties": {"verdict": {"type": "string"}}}
+    answer = '{"other": 1}'
+
+    async def _raising_reprompt(corrective: str, first_answer: str) -> str | None:
+        raise RuntimeError("provider 400")
+
+    first = asyncio.run(deliver_json_answer_checked_in_thread(answer, "json", schema, log_context="tst-004"))
+    delivery = asyncio.run(
+        deliver_json_answer_with_contract(answer, "json", schema, log_context="tst-004", reprompt=_raising_reprompt)
+    )
+
+    assert json.loads(delivery.content) == {"other": 1}
+    assert delivery.schema_errors, "the first answer is still off its schema"
+    assert delivery.reprompted is True
+    assert delivery.stop_reason == first.stop_reason, "the answer keeps its own stop reason, unmarked"
+    assert delivery.corrective is not None
+    assert delivery.corrective["outcome"] == CORRECTIVE_NO_ANSWER
+    assert delivery.corrective["kept"] == "first"
