@@ -1,4 +1,4 @@
-import { expect, request, type APIRequestContext, type APIResponse, type Page } from '@playwright/test';
+import { expect, request, type APIRequestContext, type APIResponse, type Page, type Request } from '@playwright/test';
 import { ADMIN_EMAIL, ADMIN_PASSWORD, BASE_URL } from './constants';
 import { SCRIPTED_LLM, SCRIPTED_MODEL, SCRIPTED_PROVIDER, SERVED_MODEL } from './scripted-llm/client';
 
@@ -15,6 +15,35 @@ export const DECK_POLL_MS = 15_000;
  */
 export async function expectEditorSaved(page: Page, timeout = 15_000): Promise<void> {
   await expect(page.getByTestId('presentation.saveStatus')).toHaveAttribute('data-state', 'saved', { timeout });
+}
+
+/** Path of the live stream every signed-in page holds open: it never finishes. */
+const ACTIVITY_STREAM = /\/api\/v1\/activity\/stream$/;
+
+/**
+ * Waits for a page's own requests to finish. `waitForLoadState('networkidle')`
+ * never resolves on a signed-in page: the activity stream is a `fetch` that
+ * stays open. Call this BEFORE the navigation, then await the function it
+ * returns: it resolves once no other request has been in flight for 500 ms.
+ */
+export function trackPageRequests(page: Page): (timeout?: number) => Promise<void> {
+  const pending = new Set<Request>();
+  let lastChange = Date.now();
+  const settle = (request: Request) => {
+    if (pending.delete(request)) lastChange = Date.now();
+  };
+  page.on('request', (request) => {
+    if (ACTIVITY_STREAM.test(new URL(request.url()).pathname)) return;
+    pending.add(request);
+    lastChange = Date.now();
+  });
+  page.on('requestfinished', settle);
+  page.on('requestfailed', settle);
+  return async (timeout = 15_000) => {
+    await expect
+      .poll(() => (Date.now() - lastChange >= 500 ? Array.from(pending, (request) => request.url()) : ['settling']), { timeout })
+      .toEqual([]);
+  };
 }
 
 /**

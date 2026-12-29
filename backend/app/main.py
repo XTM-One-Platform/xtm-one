@@ -3693,7 +3693,7 @@ class ConcurrencyLimitMiddleware:
 # into a clean response completion instead:
 #
 #   * response already started (SSE stream mid-flight): send the final empty
-#     body frame so uvicorn sees a COMPLETED response — EventSource clients
+#     body frame so uvicorn sees a COMPLETED response — SSE clients
 #     reconnect transparently to a live worker;
 #   * response never started: send a minimal 503 + Retry-After so the client
 #     retries against a live worker;

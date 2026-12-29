@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { trackPageRequests } from './helpers';
 
 // ---------------------------------------------------------------------------
 // Every widget card of one dashboard row is as tall as the row's tallest
@@ -62,9 +63,10 @@ test.describe('Dashboard widget rows', () => {
     for (const path of PAGES) {
       test(`${path} draws the cards of a row at one height at ${viewport.width}x${viewport.height}`, async ({ page }) => {
         await page.setViewportSize(viewport);
+        const requestsSettled = trackPageRequests(page);
         await page.goto(path);
         await expect(page.locator('[data-widget-row]').first()).toBeVisible({ timeout: 15_000 });
-        await page.waitForLoadState('networkidle');
+        await requestsSettled();
         // The cards fade in and their data arrives one by one: poll the widest spread.
         await expect.poll(async () => (await rowHeights(page)).length).toBeGreaterThan(0);
         await expect

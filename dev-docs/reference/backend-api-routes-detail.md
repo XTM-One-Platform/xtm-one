@@ -37,7 +37,7 @@ One row per router `app/main.py` registers (`File` is relative to `backend/app/a
 | `/api/v1/knowledge-bases`| `v1/knowledge_bases.py`, `v1/kb_import_<source>.py` (`/{id}/sync/<source>`) | KB CRUD, documents, sync sources, crawl, test search, activity, export/import, company-managed toggle | Authenticated (toggle, `POST /global/reprocess-stale`, embedding stats and dimension purge: **Admin**) |
 | `/api/hooks`             | `v1/webhooks.py`       | Webhook receiver for assignment triggers (`/{agent_id}/{path}`, `/providers/{provider}`, `/integrations/{id}`) | Public (external) |
 | `/api/v1/tasks`          | `v1/tasks.py`          | List task history                              | Authenticated        |
-| `/api/v1/activity`       | `v1/activity.py`       | List activity, stats, adoption, traces, SSE stream | Authenticated (stream: the JWT in `?token=`) |
+| `/api/v1/activity`       | `v1/activity.py`       | List activity, stats, adoption, traces, SSE stream | Authenticated (stream: the session JWT in the `Authorization` header) |
 | `/api/v1/learning`       | `v1/learning.py`       | Document ingestion, style learning             | Authenticated        |
 | `/api/v1/annotations`    | `v1/annotations.py`    | Ratings of agent work                          | Authenticated        |
 | `/api/v1/feedback-criteria` | `v1/feedback_criteria.py` | Feedback criteria                        | List: Authenticated; create, update, delete: **Admin** |
@@ -273,7 +273,7 @@ the call site.
 - `GET /activity/stats` — activity statistics
 - `GET /activity/adoption` — adoption statistics
 - `GET /activity/traces` — Langfuse trace listing
-- `GET /activity/stream` — SSE stream for real-time activity updates (the JWT as `?token=`)
+- `GET /activity/stream` — SSE stream for real-time activity updates (the session JWT in the `Authorization` header, read over `fetch`; the `token` query parameter of the previous web app is accepted for one release, the header winning when both are sent)
 
 ## AI API Detail
 

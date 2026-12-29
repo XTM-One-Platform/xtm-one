@@ -55,7 +55,7 @@ export function useMeAboveRoutes(signedIn: boolean) {
 }
 
 /** Whether the stored session still holds, for a surface that cannot read its
- *  own refusal - the activity stream's `EventSource`. A request
+ *  own refusal - the activity stream's reader. A request
  *  through the API client, whose 401 handling ends a dead session (sign-in
  *  page, or the admin session after an impersonation); outside the `["me"]`
  *  query, so an outage it meets never reaches that query's observers. */
