@@ -89,7 +89,8 @@ def test_a_cve_case_fix_keeps_the_list_of_lines() -> None:
     assert fix.fixed_versions == {"Node.js": LINES}
     assert fix.fixed_version is None
     one = fix_resolution.with_product_fixes(
-        case_fix.CaseFix(key="k", kind="patch", title="t"), {"fixes": [{"product": "Node.js", "fixed_version": "24.22.1"}]}
+        case_fix.CaseFix(key="k", kind="patch", title="t"),
+        {"fixes": [{"product": "Node.js", "fixed_version": "24.22.1"}]},
     )
     assert one.fixed_versions == {"Node.js": "24.22.1"} and one.fixed_version == "24.22.1"
 

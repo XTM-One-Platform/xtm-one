@@ -225,47 +225,8 @@ async def test_the_rescope_sweep_close_takes_the_same_guard(recorded: dict[str, 
 def test_the_rescope_close_calls_the_guard_before_it_closes() -> None:
     import inspect
 
-    from app.services.ctem.cases import case_rescope as rescope
+    from app.services.ctem.cases import case_rescope_run as rescope
 
     source = inspect.getsource(rescope)
     guard = source.index("record_pending_before_close")
     assert guard < source.index("evidence_text = ", guard)
-
-
-# -- the backfill -----------------------------------------------------------------------------------
-
-
-def test_the_backfill_reads_only_marked_lines() -> None:
-    note = (
-        "Scoping done for the VPN appliance.\n"
-        "Side finding: j.doe@example.com signed in from 198.51.100.4, not this case's asset.\n"
-        "Unrelated host 192.0.2.9 is out of scope."
-    )
-    found = {(f.subject_kind, f.subject) for f in side.marked_findings(note)}
-    assert found == {("identity", "j.doe@example.com"), ("asset", "198.51.100.4")}
-
-
-async def test_the_backfill_creates_the_two_signals_once(recorded: dict[str, Any]) -> None:
-    case = _case(state="resolved")
-    note = CtemCaseEvent(
-        case_id=case.id,
-        actor="agent",
-        kind="note",
-        at=NOW - timedelta(days=2),
-        reason="Side findings: account j.doe@example.com and IP 198.51.100.4 seen during enrichment.",
-    )
-    db = _Db([note], cases=[case])
-    planned = await side_finding_record.backfill(db, dry_run=True, now=NOW)  # type: ignore[arg-type]
-    assert planned["findings_found"] == 2 and planned["recorded"] == 0 and recorded == {}
-    first = await side_finding_record.backfill(db, dry_run=False, now=NOW)  # type: ignore[arg-type]
-    assert first["recorded"] == 2
-    assert sorted(r.input.subject_ref for r in recorded.values()) == ["198.51.100.4", "j.doe@example.com"]
-    second = await side_finding_record.backfill(db, dry_run=False, now=NOW)  # type: ignore[arg-type]
-    assert second["recorded"] == 0 and second["already_held"] == 2
-    assert len(recorded) == 2
-
-
-def test_the_backfill_runs_with_the_upgrade_repairs() -> None:
-    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
-
-    assert "ctem-side-finding-backfill" in [name for name, _ in ctem_upgrade_repairs._repairs()]

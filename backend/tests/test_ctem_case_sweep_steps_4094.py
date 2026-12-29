@@ -158,5 +158,7 @@ async def test_merge_open_duplicates_past_its_deadline_folds_nothing(monkeypatch
     monkeypatch.setattr(case_fold, "duplicate_groups", lambda rows: [list(rows)])
     monkeypatch.setattr(case_merge, "merge_cases", merge)
     session = cast(AsyncSession, _Session())
-    merged = await duplicate_merge.merge_open_duplicates(session, vertical="cyber", events=None, deadline=time.monotonic() - 1)
+    merged = await duplicate_merge.merge_open_duplicates(
+        session, vertical="cyber", events=None, deadline=time.monotonic() - 1
+    )
     assert merged == 0 and folded == []

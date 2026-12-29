@@ -24,7 +24,6 @@ import pytest
 from app.services.ctem.assets import cve_software as ctem_cve_software
 from app.services.ctem.cases import case_side_findings as side
 from app.services.ctem.cases import side_finding_record, signal_admission, signal_record
-from app.services.ctem.repairs import scope_gate_backfill as backfill
 from app.services.ctem.scoping import scope_gate as gate
 from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization import profile as oc
@@ -170,37 +169,3 @@ async def test_the_cve_score_is_read_and_decides_the_score_check(
 
 
 # -- the heal ----------------------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_the_recheck_decides_again_a_held_row_its_agent_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
-    held = SimpleNamespace(
-        id=uuid.uuid4(),
-        recorded_by=AGENT,
-        recorded_by_agent_id=AGENT,
-        state="watchlist",
-        decision={"reason_code": store.SCORE_MISSING_CODE},
-    )
-    decided: list[Any] = []
-
-    class _Db:
-        async def execute(self, _statement: Any) -> Any:
-            return SimpleNamespace(scalars=lambda: [held])
-
-    async def _prepare(_db: Any, rows: list[Any], **_kw: Any) -> None:
-        return None
-
-    async def _again(_db: Any, rows: list[Any], **_kw: Any) -> dict[str, int]:
-        decided.extend(rows)
-        return {"case": len(rows)}
-
-    monkeypatch.setattr(store, "prepare_cve_reads", _prepare)
-    monkeypatch.setattr(store, "_decide_again", _again)
-    counts = await store.recheck_score_missing(_Db(), organization_id=uuid.uuid4(), since=NOW)  # type: ignore[arg-type]
-    assert decided == [held] and counts == {"case": 1}
-
-
-def test_the_boot_pass_runs_again_for_5723() -> None:
-    # #5986 bumped the version again: the boot pass still runs after 5723.
-    assert backfill.UPGRADE_REPAIR_VERSION not in ("4876", "4644")
-    assert backfill.UPGRADE_MARKER_KEY.endswith(f":{backfill.UPGRADE_REPAIR_VERSION}")

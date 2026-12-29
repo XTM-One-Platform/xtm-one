@@ -72,7 +72,9 @@ def test_a_not_playable_card_keeps_the_stock_cleanup_confirmed() -> None:
 
 def test_a_grouped_card_offers_decline_all_on_any_decline_key() -> None:
     members = [{"item_id": str(uuid.uuid4()), "title": "web-01", "severity": "P2"}]
-    offered = decision_group_cards.build_ask(decision_group_cards.FIRST_MEASURE, members, option_keys=["do_not_run", "run"])["options"]
+    offered = decision_group_cards.build_ask(
+        decision_group_cards.FIRST_MEASURE, members, option_keys=["do_not_run", "run"]
+    )["options"]
     assert decision_group_cards.DECLINE_ALL in [o["key"] for o in offered]
     assert decision_group_cards.decline_key(None) == decision_group_cards.CASE_DECLINE
     ask = {"options": [_RUN, _DO_NOT_RUN], "recommendation": "run"}

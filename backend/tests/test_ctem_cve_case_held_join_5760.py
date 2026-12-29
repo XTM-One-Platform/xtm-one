@@ -208,7 +208,9 @@ async def test_a_validation_gate_naming_a_non_case_host_is_refused(monkeypatch: 
         )
     assert "Bring each asset into the case first" in str(refused.value)
     # Case assets only: accepted, on both keys of the gate.
-    await validation_target_checks.refuse_targets_outside_case(cast("AsyncSession", None), key, {"targets": ["laptop-1"]}, {})
+    await validation_target_checks.refuse_targets_outside_case(
+        cast("AsyncSession", None), key, {"targets": ["laptop-1"]}, {}
+    )
     await validation_target_checks.refuse_targets_outside_case(
         cast("AsyncSession", None), f"ctem:f2:validate:{case_id}", {}, {"options": [{"asset_ids": ["LAPTOP-2"]}]}
     )
@@ -223,6 +225,8 @@ async def test_no_target_another_gate_or_an_unreadable_case_is_never_refused(mon
 
     monkeypatch.setattr(validation_target_checks, "case_assets", unreadable)
     db = cast("AsyncSession", None)
-    await validation_target_checks.refuse_targets_outside_case(db, f"ctem:validation:{case_id}", {"targets": ["srv-a"]}, {})
+    await validation_target_checks.refuse_targets_outside_case(
+        db, f"ctem:validation:{case_id}", {"targets": ["srv-a"]}, {}
+    )
     await validation_target_checks.refuse_targets_outside_case(db, f"ctem:validation:{case_id}", {}, {})
     await validation_target_checks.refuse_targets_outside_case(db, f"ctem:review:{case_id}", {"targets": ["srv-a"]}, {})

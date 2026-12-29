@@ -37,7 +37,9 @@ def _row(kind: str, at: datetime, **over: Any) -> Any:
 
 
 def _exposure(at: datetime, record: dict[str, Any]) -> Any:
-    return _row(scoping_verdicts.EXPOSURE_READ_KIND, at, evidence=json.dumps(exposure_read_record.exposure_read_record(record)))
+    return _row(
+        scoping_verdicts.EXPOSURE_READ_KIND, at, evidence=json.dumps(exposure_read_record.exposure_read_record(record))
+    )
 
 
 def test_the_record_is_checked_and_normalised() -> None:
@@ -56,7 +58,10 @@ def test_the_record_is_checked_and_normalised() -> None:
     }
     assert record["unreadable"] == [{"name": "Mail tables", "reason": "not collected by the endpoint product"}]
     assert (
-        exposure_read_record.exposure_read_record({"unreadable": [{"name": "Network devices", "reason": "no source"}]})["sources"] == []
+        exposure_read_record.exposure_read_record({"unreadable": [{"name": "Network devices", "reason": "no source"}]})[
+            "sources"
+        ]
+        == []
     )
 
 
@@ -114,7 +119,10 @@ def test_a_verdict_without_a_record_says_not_recorded_never_reads_the_note() -> 
 
 def test_no_verdict_serves_nothing_and_a_broken_record_reads_not_recorded() -> None:
     assert case_facts.exposure_read_of([_row("note", _T0, reason="Just a note.")]) is None
-    events = [_row("note", _T0, reason="Verdict scoping: unproven."), _row(scoping_verdicts.EXPOSURE_READ_KIND, _T0, evidence="x")]
+    events = [
+        _row("note", _T0, reason="Verdict scoping: unproven."),
+        _row(scoping_verdicts.EXPOSURE_READ_KIND, _T0, evidence="x"),
+    ]
     assert case_facts.exposure_read_of(events)["recorded"] is False  # type: ignore[index]
 
 

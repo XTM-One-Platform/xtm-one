@@ -18,13 +18,12 @@ from typing import Any, cast
 
 import pytest
 
-from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services.builtin_tools.ctem_cases import _cve_rollups
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_fold, cve_mappings, mapped_cves, relevance_record
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import cases_source as source
-from app.services.ctem.repairs import mapped_cve_repair as repair_of
 from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import case_relevance
 from app.services.ctem.scoping.scope_gate import case_cve_ids
@@ -192,48 +191,3 @@ def test_without_a_mapping_the_case_reads_as_before() -> None:
 
 
 # --- The repair --------------------------------------------------------------------------
-
-
-class _RepairDb:
-    def __init__(self, case: CtemCase, history: list[Any]) -> None:
-        self.case = case
-        self.history = history
-        self.calls = 0
-
-    async def execute(self, _query: Any) -> Any:
-        self.calls += 1
-        if self.calls == 1:
-            return SimpleNamespace(scalars=lambda: [self.case.id])
-        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: list(self.history)))
-
-    async def get(self, _model: Any, _id: Any) -> Any:
-        return self.case
-
-    def add(self, row: Any) -> None:
-        self.history.append(row)
-
-
-def _relevance_event(case: CtemCase, record: dict[str, Any]) -> CtemCaseEvent:
-    return CtemCaseEvent(
-        case_id=case.id, actor="agent", kind=case_relevance.RELEVANCE_KIND, at=NOW, evidence=json.dumps(record, sort_keys=True)
-    )
-
-
-async def test_the_repair_records_the_analyst_mapping_once() -> None:
-    case = _case()
-    record = relevance_record.relevance_record({"score": 70, "bar": 50, "mapped_cves": [MAPPING]})
-    db = _RepairDb(case, [_relevance_event(case, record)])
-    first = await repair_of.repair(cast("Any", db), now=NOW)
-    assert first == {"cases": 1, "recorded": 1, "cves": 1, "verticals": ["cyber"]}
-    assert case_relevance.recorded_cves(db.history)["cve_ids"] == [CVE]
-    db.calls = 0
-    second = await repair_of.repair(cast("Any", db), now=NOW)
-    assert second == {"cases": 1, "recorded": 0, "cves": 0, "verticals": []}
-    assert sum(1 for e in db.history if e.kind == case_relevance.CVE_RECORD_KIND) == 1
-
-
-def test_the_repair_reads_only_an_explicit_mapping() -> None:
-    assert repair_of.relevance_mappings(json.dumps({"name_match_cves": [{"cve": CVE, "confidence": 40}]})) == []
-    assert repair_of.relevance_mappings("not json") == []
-    assert repair_of.relevance_mappings(json.dumps({"mapped_cves": [{"cve": ADVISORY, "basis": "x"}]})) == []
-    assert repair_of.relevance_mappings(json.dumps({"mapped_cves": [MAPPING]}))[0]["cve"] == CVE

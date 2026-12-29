@@ -107,10 +107,14 @@ def test_a_case_parked_on_a_person_question_resumes_once_the_fact_is_recorded_un
     )
     assert case.state == "waiting_decision"
     later = _T0 + timedelta(minutes=5)
-    evidence_waits.record_evidence_request(_session(db), case, _unreadable(), actor="agent", now=later, history=list(db.rows))
+    evidence_waits.record_evidence_request(
+        _session(db), case, _unreadable(), actor="agent", now=later, history=list(db.rows)
+    )
     assert case.state == "analyzing"
     reason = [r.reason for r in db.rows if r.kind == "state"][-1]
-    assert reason == evidence_requests.unreadable_reason({"what": _FACT, "sources": _SOURCES, "remediation": _REMEDIATION[:170]})
+    assert reason == evidence_requests.unreadable_reason(
+        {"what": _FACT, "sources": _SOURCES, "remediation": _REMEDIATION[:170]}
+    )
 
 
 def test_a_person_request_beside_an_unreadable_fact_still_parks_on_the_person() -> None:

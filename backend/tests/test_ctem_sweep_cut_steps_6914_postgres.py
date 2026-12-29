@@ -59,7 +59,11 @@ async def _retired_step(world: Any, clock: _Clock, redis: _Redis, days: float, *
 
             session.commit = commit
         await case_sweep.sweep(
-            session, events=pending_events.PendingEvents(), now=accepted._at(days), deadline=time.monotonic() - 1, min_steps=1
+            session,
+            events=pending_events.PendingEvents(),
+            now=accepted._at(days),
+            deadline=time.monotonic() - 1,
+            min_steps=1,
         )
 
 

@@ -131,7 +131,9 @@ async def test_a_merged_case_waiting_for_a_decision_makes_the_survivor_decide_ag
     monkeypatch.setattr(case_fold, "fold_cases", fold)
     monkeypatch.setattr(case_fold, "supersede_after_fold", supersede)
     monkeypatch.setattr(device_patch_folds, "below_bar_cves", nothing)
-    merged = await duplicate_merge.merge_open_duplicates(_session([second, first]), vertical="cyber", events=None, now=NOW)
+    merged = await duplicate_merge.merge_open_duplicates(
+        _session([second, first]), vertical="cyber", events=None, now=NOW
+    )
     assert merged == 1
     assert folds[0]["survivor"] is first and folds[0]["others"] == [second]
     assert len(refiles) == 1
@@ -158,7 +160,10 @@ async def test_a_merge_of_cases_waiting_for_nothing_asks_nothing(monkeypatch: py
     monkeypatch.setattr(case_fold, "fold_cases", fold)
     monkeypatch.setattr(case_fold, "supersede_after_fold", supersede)
     monkeypatch.setattr(device_patch_folds, "below_bar_cves", nothing)
-    assert await duplicate_merge.merge_open_duplicates(_session([second, first]), vertical="cyber", events=None, now=NOW) == 1
+    assert (
+        await duplicate_merge.merge_open_duplicates(_session([second, first]), vertical="cyber", events=None, now=NOW)
+        == 1
+    )
     assert refiles == []
 
 

@@ -159,7 +159,9 @@ def test_same_gate_tells_two_items_of_one_key_apart() -> None:
 async def test_the_run_records_the_answer_of_a_second_gate_of_the_key(history: SimpleNamespace) -> None:  # noqa: F811
     first, second = str(uuid.uuid4()), str(uuid.uuid4())
     for item in (first, second):
-        threat_package.record_gate(history.db, history.case, key=GATE, outcome="waited", by="full_gates", work_item_id=item)
+        threat_package.record_gate(
+            history.db, history.case, key=GATE, outcome="waited", by="full_gates", work_item_id=item
+        )
     threat_package.record_gate(
         history.db,
         history.case,

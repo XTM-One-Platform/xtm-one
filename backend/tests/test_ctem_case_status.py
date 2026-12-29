@@ -127,7 +127,9 @@ def test_an_automatic_pass_only_moves_forward() -> None:
 def test_a_gate_never_moves_a_closed_case() -> None:
     db = _Recorder()
     case = _case("resolved")
-    threat_package.record_gate(_db(db), case, key="ctem.remediation.decision", outcome="waited", by="x", actor=AGENT, now=T0)
+    threat_package.record_gate(
+        _db(db), case, key="ctem.remediation.decision", outcome="waited", by="x", actor=AGENT, now=T0
+    )
     assert case.state == "resolved"
 
 
@@ -145,14 +147,18 @@ def test_ticket_in_flight_then_done_hands_to_validation() -> None:
 def test_one_case_walks_the_whole_loop_with_no_hand_edit() -> None:
     db = _Recorder()
     case = _case()
-    exposure_paths.record_exploitation(_db(db), case, [{"asset": "edge-01", "techniques": ["T1190"]}], actor=AGENT, now=T0)
+    exposure_paths.record_exploitation(
+        _db(db), case, [{"asset": "edge-01", "techniques": ["T1190"]}], actor=AGENT, now=T0
+    )
     threat_package.record_gate(
         _db(db), case, key="ctem.remediation.decision", outcome="waited", by="the CISO", actor=AGENT, now=T0
     )
     threat_package.record_gate(
         _db(db), case, key="ctem.remediation.decision", outcome="answered", by="the CISO", actor=AGENT, now=T0
     )
-    ticket_record.record_ticket(_db(db), case, integration="jira", key="SEC-1", status="in_progress", actor=AGENT, now=T0)
+    ticket_record.record_ticket(
+        _db(db), case, integration="jira", key="SEC-1", status="in_progress", actor=AGENT, now=T0
+    )
     ticket_record.record_ticket(_db(db), case, integration="jira", key="SEC-1", status="done", actor=AGENT, now=T0)
     assert [m[1] for m in db.states()] == ["analyzing", "waiting_decision", "remediating", "validating"]
     assert all(m[2] == AGENT for m in db.states())

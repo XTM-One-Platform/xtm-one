@@ -85,12 +85,6 @@ def _waited(case: CtemCase, at: datetime, gate: str = MOBILIZE) -> CtemCaseEvent
     )
 
 
-def _answered_gate(case: CtemCase, at: datetime, gate: str = MOBILIZE) -> CtemCaseEvent:
-    return CtemCaseEvent(
-        case_id=case.id, actor=PERSON, kind="gate", at=at, from_value=gate, to_value="answered", reason=PERSON
-    )
-
-
 def _request(
     case: CtemCase, state: str, at: datetime, reader: str | None = None, what: str = "the package version"
 ) -> Any:
@@ -213,54 +207,6 @@ async def test_the_handed_back_case_waits_on_no_decision() -> None:
 
 
 # 5. The boot repair at the bumped version --------------------------------------------------------------------
-
-
-class _RepairDb:
-    """Serves the case ids, the cases, the gate events, then the decision payloads and evidence requests."""
-
-    def __init__(self, case: CtemCase, events: list[Any], requests: list[Any]) -> None:
-        self.case, self.events, self.requests = case, events, requests
-        self.reads = 0
-        self.added: list[Any] = []
-
-    async def execute(self, stmt: Any) -> _Result:
-        self.reads += 1
-        if self.reads == 1:
-            return _Result([self.case.id])
-        if self.reads == 2:
-            return _Result([self.case])
-        if "work_items" in str(stmt):
-            return _Result([])
-        if "evidence_request" in stmt.compile().params.values():
-            return _Result(self.requests)
-        return _Result(self.events)
-
-    def add(self, row: Any) -> None:
-        self.added.append(row)
-
-
-@pytest.mark.asyncio
-async def test_the_repair_hands_back_a_case_parked_behind_an_unreadable_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def _none(*_a: Any, **_k: Any) -> bool:
-        return False
-
-    monkeypatch.setattr(answer, "_pair_with_answer", _none)
-    monkeypatch.setattr(answer, "_end_withdrawn", _none)
-    case = _case()
-    events = [_waited(case, NOW - timedelta(days=2)), _answered_gate(case, NOW - timedelta(days=1))]
-    requests = [_request(case, "open", NOW - timedelta(days=2), UNREADABLE)]
-    totals = await answer.repair(cast(Any, _RepairDb(case, events, requests)), now=NOW)
-    assert totals["answered_cases_handed_back"] == 1 and case.state == "analyzing"
-    again = await answer.repair(cast(Any, _RepairDb(case, events, requests)), now=NOW)
-    assert again["answered_cases_handed_back"] == 0
-
-
-def test_the_repair_version_is_bumped_for_5892() -> None:
-    assert int(answer.UPGRADE_REPAIR_VERSION) >= 5892
-    assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")
-    assert answer.UPGRADE_MARKER_KEY.startswith("ctem:gate-answer-repair:")
 
 
 # 6. A mobilize card may offer an accept since #6001: the person's answer is applied as that person -------------

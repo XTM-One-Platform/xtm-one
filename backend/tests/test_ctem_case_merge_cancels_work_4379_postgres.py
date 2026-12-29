@@ -20,13 +20,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.agent import Agent
-from app.models.ctem_case import CtemCase, CtemCaseEvent
+from app.models.ctem_case import CtemCase
 from app.models.organization import Organization
 from app.models.platform_timer import PlatformTimer
 from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services.ctem.cases import case_merge
-from app.services.ctem.cases import cases_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -171,30 +170,3 @@ async def test_a_persons_merge_cancels_a_held_item_too() -> None:
         async with sessions() as session:
             held = await session.get(WorkItem, world["loop"])
             assert held is not None and held.status == "cancelled"
-
-
-async def test_the_cleanup_ends_the_work_a_merge_left_before_the_fix_once() -> None:
-    async with _database() as sessions:
-        async with sessions() as session:
-            world = await _world(session)
-            # A merge before #4379: the source is gone, its merge event on the survivor, its work open.
-            source = await session.get(CtemCase, world["source"])
-            session.add(
-                CtemCaseEvent(
-                    case_id=world["target"], at=NOW, actor="system", kind="merge", from_value=str(world["source"])
-                )
-            )
-            await session.delete(source)
-            await session.commit()
-        async with sessions() as session:
-            out = await store.cancel_merged_away_work(session, now=NOW)
-            await session.commit()
-            assert out == {"cases": 1, "items": 3, "timers": 1}
-        async with sessions() as session:
-            for name in ("gate", "loop", "advisory"):
-                item = await session.get(WorkItem, world[name])
-                assert item is not None and item.status == "cancelled", name
-                assert f"merged into {world['target']}" in (item.result or "")
-            kept = await session.get(WorkItem, world["kept"])
-            assert kept is not None and kept.status == "open"
-            assert await store.cancel_merged_away_work(session, now=NOW) == {"cases": 0, "items": 0, "timers": 0}

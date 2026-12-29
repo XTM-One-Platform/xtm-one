@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -179,7 +178,6 @@ async def test_two_simulations_of_the_same_case_still_dedupe_onto_one_item(two_c
 
 # --- the desk state and the upgrade -------------------------------------------------------------
 
-T0 = datetime(2026, 12, 12, tzinfo=UTC)
 CASE_X, CASE_Y = str(uuid.uuid4()), str(uuid.uuid4())
 
 
@@ -200,60 +198,3 @@ def test_two_cases_keep_two_open_gap_entries() -> None:
     ]
     kept, folded = rec.normalise_open_gaps(entries)
     assert folded == 0 and len(kept) == 2
-
-
-def _item(n: int, case: str, key: str | None = None) -> dict[str, Any]:
-    identity = ("laptop-1", "T1560.001", "no_rule")
-    return {
-        "id": f"item-{n}",
-        "row": SimpleNamespace(payload={"ctem_case_id": case}),
-        "created_at": T0 + timedelta(minutes=n),
-        "correlation_key": key or f"{merge.GAP_PREFIX}laptop-1:T1560.001:no_rule",
-        "scope": ("u", "w", "desk", False),
-        "case": case,
-        "identity": identity,
-    }
-
-
-def test_the_upgrade_never_merges_two_cases_and_rekeys_each_with_its_case() -> None:
-    plans = {p["keep"]["id"]: p for p in merge.plan_item_merges([_item(1, CASE_X), _item(2, CASE_Y)])}
-    assert set(plans) == {"item-1", "item-2"}
-    assert plans["item-1"]["drop"] == [] and plans["item-2"]["drop"] == []
-    assert plans["item-1"]["key"] == merge.case_gap_item_key(CASE_X, "laptop-1:T1560.001:no_rule")
-    assert plans["item-2"]["key"] == f"{merge.GAP_PREFIX}{CASE_Y}:laptop-1:T1560.001:no_rule"
-    # Idempotent once re-keyed.
-    assert merge.plan_item_merges([_item(1, CASE_X, plans["item-1"]["key"])]) == []
-
-
-def test_a_case_whose_gap_names_another_case_s_item_gets_its_own() -> None:
-    def ev(case: str, at: int, to: str, detail: dict[str, Any]) -> CtemCaseEvent:
-        return CtemCaseEvent(
-            case_id=uuid.UUID(case),
-            actor="desk",
-            kind="detection_gap",
-            at=T0 + timedelta(seconds=at),
-            from_value="laptop-1:T1560.001:no_rule",
-            to_value=to,
-            evidence=json.dumps(detail),
-        )
-
-    events = [
-        ev(CASE_X, 0, "no_rule", {"item_id": "item-1"}),
-        ev(CASE_Y, 1, "no_rule", {"item_id": "item-1"}),
-    ]
-    splits = merge.plan_case_splits(events, {"item-1": _item(1, CASE_X)})
-    [split] = splits
-    assert split["case_id"] == CASE_Y and split["source"]["id"] == "item-1"
-    assert split["key"] == f"{merge.GAP_PREFIX}{CASE_Y}:laptop-1:T1560.001:no_rule"
-    assert [e.case_id for e in split["events"]] == [uuid.UUID(CASE_Y)]
-    # A caseless item is never split.
-    assert merge.plan_case_splits(events, {"item-1": _item(1, "")}) == []
-    # A closed case waits on no decision: no card.
-    assert merge.plan_case_splits(events, {"item-1": _item(1, CASE_X)}, closed_cases={CASE_Y.upper()}) == []
-    # A gap the case already answered: no card.
-    answered = [*events, ev(CASE_Y, 2, "answered:done", {})]
-    assert merge.plan_case_splits(answered, {"item-1": _item(1, CASE_X)}) == []
-    # Proposed again after the answer: the case waits again, it gets its card.
-    again = [*answered, ev(CASE_Y, 3, "no_rule", {"item_id": "item-1"})]
-    [split] = merge.plan_case_splits(again, {"item-1": _item(1, CASE_X)})
-    assert split["case_id"] == CASE_Y and len(split["events"]) == 2

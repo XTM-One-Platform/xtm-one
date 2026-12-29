@@ -140,7 +140,9 @@ async def test_record_validation_keeps_the_scope_the_count_and_the_label() -> No
 
 async def test_record_validation_without_a_scope_writes_none_of_its_keys() -> None:
     case = _case()
-    await validation_record.record_validation(_Db(), case, provider="openaev", kind="validation", ref="sim-2", result="pending")
+    await validation_record.record_validation(
+        _Db(), case, provider="openaev", kind="validation", ref="sim-2", result="pending"
+    )
     entry = case.validations[-1]
     assert not {"scope", "asset_count", "scope_label"} & set(entry)
 

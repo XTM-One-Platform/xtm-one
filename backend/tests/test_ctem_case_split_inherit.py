@@ -159,7 +159,9 @@ async def test_verify_package_records_the_inherited_live_grouping(monkeypatch: p
 
     monkeypatch.setattr(package_live, "grouping_placement", _live)
     package = {"grouping_id": GROUPING, "url": PAGE}
-    assert await package_live.verify_package(cast(Any, None), "u", package, review_gate.review_outcome(events)) == package
+    assert (
+        await package_live.verify_package(cast(Any, None), "u", package, review_gate.review_outcome(events)) == package
+    )
     # Without the inherited review (the behaviour before #3111) the same record is refused.
     with pytest.raises(Exception, match="live graph"):
         await package_live.verify_package(cast(Any, None), "u", {"grouping_id": GROUPING}, None)

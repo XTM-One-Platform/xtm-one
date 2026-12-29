@@ -53,7 +53,11 @@ def test_headline_reads_the_figures_from_the_relevance_record_never_the_note() -
     """#5329: the note's wording is the log; its numbers are never read."""
     note = "Verdict scoping: unproven. UNC4899 targets Technology; score 57, bar 50. No hunt hit."
     assert scoping_verdicts.scoping_headline(note) == {"verdict": "unproven", "score": None, "bar": None}
-    assert scoping_verdicts.scoping_headline(note, {"score": 44, "bar": 50}) == {"verdict": "unproven", "score": 44, "bar": 50}
+    assert scoping_verdicts.scoping_headline(note, {"score": 44, "bar": 50}) == {
+        "verdict": "unproven",
+        "score": 44,
+        "bar": 50,
+    }
 
 
 def test_headline_without_figures_keeps_the_verdict_alone() -> None:
@@ -164,6 +168,9 @@ def test_the_structured_record_is_gone() -> None:
 def test_the_indicative_sla_still_follows_the_newest_verdict() -> None:
     """#4312 is untouched: an unproven verdict keeps the SLA provisional and clears a breach."""
     case = SimpleNamespace(sla_provisional=False, sla_breached_at=_T0)
-    assert scoping_verdicts.apply_scoping_verdict(case, scoping_verdicts.scoping_verdict("Verdict scoping: unproven")) is True
+    assert (
+        scoping_verdicts.apply_scoping_verdict(case, scoping_verdicts.scoping_verdict("Verdict scoping: unproven"))
+        is True
+    )
     assert case.sla_provisional is True
     assert case.sla_breached_at is None

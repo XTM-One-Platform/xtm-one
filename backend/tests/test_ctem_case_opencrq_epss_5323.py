@@ -114,11 +114,14 @@ def test_only_opencrq_checks_are_read_from_the_decision() -> None:
     assert signal_facts.decision_opencrq_scores(decision) == {}
     assert signal_facts.decision_opencrq_scores(None) == {}
     assert (
-        signal_facts.decision_opencrq_scores({"policy_checks": [{"rule": "epss_min", "value": None, "source": "opencrq"}]})
+        signal_facts.decision_opencrq_scores(
+            {"policy_checks": [{"rule": "epss_min", "value": None, "source": "opencrq"}]}
+        )
         == {}
     )
     assert (
-        signal_facts.decision_opencrq_scores({"policy_checks": [{"rule": "epss_min", "value": 7, "source": "opencrq"}]}) == {}
+        signal_facts.decision_opencrq_scores({"policy_checks": [{"rule": "epss_min", "value": 7, "source": "opencrq"}]})
+        == {}
     )
 
 

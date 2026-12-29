@@ -20,7 +20,6 @@ from app.integrations.providers.opencti import cve_reads
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases import close_cancel
-from app.services.ctem.repairs import scope_gate_backfill as backfill
 from app.services.ctem.scoping import same_upgrade
 
 NOW = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)
@@ -136,9 +135,3 @@ def test_the_opencti_fallback_reads_v4_then_v3_then_v2() -> None:
     assert cve_reads.node_cvss({"x_opencti_cvss_v2_base_score": "4.3"}) == 4.3
     assert cve_reads.node_cvss({}) is None
     assert cve_reads.highest_scores([{"x_opencti_cvss_v4_base_score": 7.1}])[0] == 7.1
-
-
-def test_the_boot_pass_runs_again_for_this_rule() -> None:
-    # #4442 bumped the version again (score_missing signals decided again first); the pass reruns.
-    assert backfill.UPGRADE_REPAIR_VERSION not in ("4444", "4466")
-    assert backfill.UPGRADE_MARKER_KEY.endswith(f":{backfill.UPGRADE_REPAIR_VERSION}")

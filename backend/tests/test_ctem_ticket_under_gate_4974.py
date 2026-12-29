@@ -106,7 +106,9 @@ def test_a_ticket_going_open_on_a_case_with_no_gate_still_moves_it_to_remediatin
     gated = asyncio.run(ctem_gate_order.waits_on_gate(db, case))
     assert gated is False
     assert db.reads == 0
-    ticket_record.record_ticket(cast(Any, db), case, integration="jira", key="SEC-1", status="open", now=T0, gated=gated)
+    ticket_record.record_ticket(
+        cast(Any, db), case, integration="jira", key="SEC-1", status="open", now=T0, gated=gated
+    )
     assert case.state == "remediating"
     assert [(r.from_value, r.to_value) for r in db.kinds("state")] == [("analyzing", "remediating")]
 
@@ -117,7 +119,9 @@ def test_after_the_gate_is_answered_a_later_ticket_sync_behaves_as_today() -> No
     db = _Recorder(open_keys=[])
     gated = asyncio.run(ctem_gate_order.waits_on_gate(db, case))
     assert gated is False
-    ticket_record.record_ticket(cast(Any, db), case, integration="jira", key="SEC-1", status="open", now=T0, gated=gated)
+    ticket_record.record_ticket(
+        cast(Any, db), case, integration="jira", key="SEC-1", status="open", now=T0, gated=gated
+    )
     assert case.state == "remediating"
     # The Gate answered run moved it on; a ticket done with a re-test plan hands it to validation.
     case2 = _case("remediating", tickets=[{**_done_ticket()[0], "status": "in_progress"}])

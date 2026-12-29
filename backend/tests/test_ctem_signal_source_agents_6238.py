@@ -10,7 +10,6 @@ from __future__ import annotations
 import pytest
 
 from app.services.ctem.cases import case_side_findings as side
-from app.services.ctem.repairs import signal_source_repair as repair
 from app.services.ctem.signals import signals
 
 AGENT_WRITTEN = [
@@ -92,22 +91,3 @@ def test_the_source_filter_lists_one_intune(stored: str, key: str) -> None:
 def test_the_source_filter_keeps_a_free_text_source_as_written() -> None:
     assert signals.stored_provider_keys("acme scanner") == ["acme scanner"]
     assert signals.stored_provider_keys("opencti_feed") == ["opencti_feed"]
-
-
-@pytest.mark.parametrize(
-    ("stored", "evidence", "after"),
-    [
-        ("threat relevance analyst run 07d90532-d4", {}, "xtm_one"),
-        ("organization inventory (microsoft defend", {}, "defender"),
-        ("microsoft intun", {}, "intune"),
-        ("ctem-control-reading", {"source_read": "defender"}, "defender"),
-        ("ctem-case", {}, "xtm_one"),
-    ],
-)
-def test_the_repair_moves_an_agent_source_to_its_key(stored: str, evidence: dict, after: str) -> None:
-    assert repair.repaired_source(stored, evidence) == (after, stored)
-
-
-@pytest.mark.parametrize("stored", ["defender", "shodan+censys", "xtm_one", "manual"])
-def test_the_repair_leaves_a_key_alone(stored: str) -> None:
-    assert repair.repaired_source(stored, {}) is None

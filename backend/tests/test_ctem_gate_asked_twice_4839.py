@@ -155,7 +155,9 @@ def test_a_second_ask_of_an_open_gate_is_not_written() -> None:
     recorder = _Recorder()
     case = _case()
     history = [_row("gate", T0, frm=GATE, to="waited", reason="loop")]
-    threat_package.record_gate(cast(Any, recorder), case, key=GATE, outcome="waited", by="SLA breach", now=T0, history=history)
+    threat_package.record_gate(
+        cast(Any, recorder), case, key=GATE, outcome="waited", by="SLA breach", now=T0, history=history
+    )
     assert recorder.rows == []
 
 
@@ -163,6 +165,8 @@ def test_a_gate_answered_since_is_asked_again() -> None:
     recorder = _Recorder()
     case = _case()
     history = [_row("gate", T0, frm=GATE, to="waited"), _row("gate", T1, frm=GATE, to="answered", reason=PERSON)]
-    threat_package.record_gate(cast(Any, recorder), case, key=GATE, outcome="waited", by="loop", now=T2, history=history)
+    threat_package.record_gate(
+        cast(Any, recorder), case, key=GATE, outcome="waited", by="loop", now=T2, history=history
+    )
     gates = [r for r in recorder.rows if isinstance(r, CtemCaseEvent) and r.kind == "gate"]
     assert [(g.from_value, g.to_value) for g in gates] == [(GATE, "waited")]

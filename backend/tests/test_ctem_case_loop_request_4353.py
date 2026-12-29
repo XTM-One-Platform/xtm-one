@@ -98,7 +98,9 @@ def test_the_dedupe_window_and_the_event_id() -> None:
     first = pending_events.PendingEvents()
     assert loop_requests.request_loop(db, first, case, actor="a", reason="r", history=[], now=NOW)  # type: ignore[arg-type]
     ((name, data, event_id),) = first.items
-    assert name == loop_requests.CASE_RESCOPE_REQUESTED and data["case_id"] == str(case.id) and data["requested_by"] == "a"
+    assert (
+        name == loop_requests.CASE_RESCOPE_REQUESTED and data["case_id"] == str(case.id) and data["requested_by"] == "a"
+    )
     assert event_id == case_topics.case_event_id(loop_requests.CASE_RESCOPE_REQUESTED, case, NOW.isoformat())  # type: ignore[arg-type]
     inside = pending_events.PendingEvents()
     later = NOW + loop_requests.LOOP_REQUEST_WINDOW - timedelta(seconds=1)

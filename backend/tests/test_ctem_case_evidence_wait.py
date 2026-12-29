@@ -69,7 +69,9 @@ def test_the_last_answer_returns_the_case_to_analysis() -> None:
 
 def test_one_answer_of_two_open_requests_keeps_the_case_waiting() -> None:
     db, case = _Db(), _case("analyzing")
-    evidence_waits.record_evidence_request(_session(db), case, {"what": _WHAT, "assets": "a"}, actor="agent", now=_T0, history=[])
+    evidence_waits.record_evidence_request(
+        _session(db), case, {"what": _WHAT, "assets": "a"}, actor="agent", now=_T0, history=[]
+    )
     evidence_waits.record_evidence_request(
         _session(db),
         case,
@@ -114,7 +116,9 @@ def test_a_request_past_scoping_never_moves_the_case(state: str) -> None:
 
 def test_without_history_the_write_moves_nothing() -> None:
     db, case = _Db(), _case("analyzing")
-    evidence_waits.record_evidence_request(_session(db), case, {"what": _WHAT, "assets": "build-01"}, actor="agent", now=_T0)
+    evidence_waits.record_evidence_request(
+        _session(db), case, {"what": _WHAT, "assets": "build-01"}, actor="agent", now=_T0
+    )
     assert case.state == "analyzing"
     assert _states(db) == []
 
@@ -122,7 +126,9 @@ def test_without_history_the_write_moves_nothing() -> None:
 def test_the_migration_parks_a_case_left_in_analyzing_and_resumes_an_answered_one() -> None:
     """The sweep's move (``_evidence_move``) from the whole history, as on the cases parked before the fix."""
     parked = _case("analyzing")
-    move = evidence_waits._evidence_move(parked, [_request(parked, _WHAT, "open", _T0)], _T0 + timedelta(days=1), actor="system")
+    move = evidence_waits._evidence_move(
+        parked, [_request(parked, _WHAT, "open", _T0)], _T0 + timedelta(days=1), actor="system"
+    )
     assert move is not None and parked.state == "waiting_decision"
     answered = _request(parked, _WHAT, "answered", _T0 + timedelta(days=2))
     back = evidence_waits._evidence_move(

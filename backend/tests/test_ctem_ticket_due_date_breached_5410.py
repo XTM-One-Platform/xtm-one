@@ -1,6 +1,6 @@
 """A ticket's due date is never written in the past when the case SLA is already breached (#5410).
 
-``services/ctem_ticketing.ticket_due``: an SLA still ahead is the due date; an SLA already
+``services/ctem/ticketing/ticketing.ticket_due``: an SLA still ahead is the due date; an SLA already
 past gives the create day plus ``breached_lead_days`` business days, and the description keeps
 the original date marked "breached". An update never sends that due date (Jira, ServiceNow).
 """

@@ -13,7 +13,6 @@ from app.models.ctem_case import CtemCase
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_due, case_merge, case_severity
 from app.services.ctem.cases import cases_store as store
-from app.services.ctem.repairs import case_due_repair as repair
 from app.services.ctem.reporting import cases_list_query as lq
 
 OPENED = datetime(2026, 11, 30, 11, 16, 3, tzinfo=UTC)
@@ -134,78 +133,6 @@ def test_a_split_past_its_sla_gets_its_own_and_its_emptied_source_never_gives_th
     assert new.severity == "P1" and new.sla_due_at == NOW + timedelta(hours=24)
 
 
-def _history(**kw: Any) -> repair.History:
-    return repair.History(**kw)
-
-
-def _apply(case: CtemCase, history: repair.History) -> dict[str, Any]:
-    values = repair.settle(case, history)
-    for name, value in values.items():
-        setattr(case, name, value)
-    assert repair.settle(case, history) == {}, "a second pass changes nothing"
-    return values
-
-
-def test_the_repair_corrects_a_case_flagged_early_and_one_shown_late() -> None:
-    early = _case("P3", datetime(2027, 1, 20, 15, 36, 15, tzinfo=UTC), FIRST_SLA, sla_breached_at=FIRST_SLA)
-    _apply(early, _history())
-    assert early.due_at == early.sla_due_at and early.sla_breached_at is None
-    assert lq.due_flags(_row(early), NOW) == []
-    late = _case("P1", datetime(2026, 12, 14, 15, 18, 51, tzinfo=UTC), datetime(2026, 12, 17, 3, 57, 27, tzinfo=UTC))
-    assert _apply(late, _history()) == {"due_at": late.sla_due_at}
-
-
-def test_the_repair_keeps_a_chosen_date_and_records_who_chose_it() -> None:
-    case = _case("P2", NOW, CHOSEN)
-    assert _apply(case, _history(chosen={case.id: [(OPENED, CHOSEN, "someone")]})) == {"due_set_by": "someone"}
-    assert case.due_at == CHOSEN
-
-
-def test_an_event_a_merge_brought_for_another_date_does_not_freeze_the_survivor() -> None:
-    case = _case("P2", NOW, FIRST_SLA)
-    assert _apply(case, _history(chosen={case.id: [(OPENED, CHOSEN, "someone")]})) == {"due_at": NOW}
-    # Its own older choice holds even when the merged case's event is newer.
-    own = _case("P2", NOW, CHOSEN)
-    events = [(OPENED, CHOSEN, "me"), (MOVED, FIRST_SLA, "other")]
-    assert _apply(own, _history(chosen={own.id: events})) == {"due_set_by": "me"}
-
-
-def test_the_repair_reads_a_split_date_on_the_cases_it_came_from() -> None:
-    root, middle = uuid.uuid4(), uuid.uuid4()
-    case = _case("P2", NOW, CHOSEN)
-    origins = {case.id: {middle: OPENED, case.id: OPENED}, middle: {root: OPENED}}
-    assert _apply(case, _history(chosen={root: [(OPENED, CHOSEN, "someone")]}, origins=origins)) == {
-        "due_set_by": "someone"
-    }
-
-
-def test_the_repair_never_turns_a_split_born_past_its_sla_overdue() -> None:
-    kept = NOW + timedelta(days=3)
-    case = _case("P3", OPENED - timedelta(days=5), kept)
-    origins = {case.id: {uuid.uuid4(): OPENED}}
-    assert _apply(case, _history(origins=origins)) == {"sla_due_at": kept}
-    assert lq.due_flags(_row(case), NOW) == []
-    # An SLA a later merge gave is a real one.
-    sla = OPENED - timedelta(days=5)
-    merged = _case("P1", sla, kept)
-    note = f"Priority {case_merge.MERGE_PRIORITY_REASON}: SLA none -> {sla.isoformat()}"
-    history = _history(origins={merged.id: {uuid.uuid4(): OPENED}}, merged={merged.id: [(MOVED, note)]})
-    assert _apply(merged, history) == {"due_at": sla}
-
-
-def test_the_repair_leaves_the_mark_of_the_current_sla_and_of_a_closed_case() -> None:
-    assert repair.settle(_case(sla_breached_at=FIRST_SLA + timedelta(minutes=1)), _history()) == {}
-    closed = _case(sla=NOW, state="resolved", sla_breached_at=FIRST_SLA)
-    assert repair.settle(closed, _history()) == {}
-
-
 def test_a_date_with_no_sla_is_shown_as_it_is() -> None:
     case = SimpleNamespace(due_at=NOW, sla_due_at=None, due_set_by=None)
     assert case_due.due_of(case) == NOW and case_due.due_source_of(case) is None
-
-
-def test_the_repair_runs_after_those_that_give_a_case_its_sla() -> None:
-    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
-
-    names = [name for name, _ in ctem_upgrade_repairs._repairs()]
-    assert names.index("ctem-case-due-repair") == names.index("ctem-merge-urgency-repair") + 1

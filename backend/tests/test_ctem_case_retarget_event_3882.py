@@ -47,7 +47,10 @@ async def test_a_family_join_that_flags_a_decision_queues_one_retargeted_event(
 ) -> None:
     session = _Session()
     case = await case_open.open_from_signal(
-        _db(session), _signal(old, repository=repository, package=package), events=pending_events.PendingEvents(), now=NOW
+        _db(session),
+        _signal(old, repository=repository, package=package),
+        events=pending_events.PendingEvents(),
+        now=NOW,
     )
     assert case is not None
     item = _decision(case.id, filed_for=old)
@@ -77,7 +80,10 @@ async def test_a_retarget_with_no_open_decision_queues_nothing(
 ) -> None:
     session = _Session()
     case = await case_open.open_from_signal(
-        _db(session), _signal(old, repository=repository, package=package), events=pending_events.PendingEvents(), now=NOW
+        _db(session),
+        _signal(old, repository=repository, package=package),
+        events=pending_events.PendingEvents(),
+        now=NOW,
     )
     assert case is not None
     events = pending_events.PendingEvents()

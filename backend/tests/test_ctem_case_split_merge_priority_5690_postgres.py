@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
-from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services.ctem.assets.source_issue import SourceIssue
@@ -175,47 +175,3 @@ async def test_a_merge_takes_the_most_urgent_severity_and_never_relaxes() -> Non
         )
         await session.commit()
         assert kept.severity == "P1" and clock.as_utc(kept.sla_due_at) == own_sla
-
-
-async def test_the_boot_repair_gives_a_kev_member_case_p1_once() -> None:
-    async with _database() as sessions:
-        async with sessions() as session:
-            org_id = await _org(session)
-            case = _case(org_id, "Lost its priority", None, None)
-            session.add(case)
-            await session.flush()
-            signal = CtemSignal(
-                organization_id=org_id,
-                trigger_path="new_vulnerability",
-                lens="world",
-                source_provider="manual",
-                subject_kind="vulnerability",
-                subject_ref="CVE-2026-0001",
-                evidence={"kev": True},
-                dedupe_key="kev-1",
-                state="case_opened",
-                case_id=case.id,
-                recorded_via="api",
-                recorded_by="system",
-            )
-            session.add(signal)
-            await session.flush()
-            session.add(CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=True))
-            await session.commit()
-            case_id = case.id
-        async with sessions() as session:
-            assert await store.fill_missing_priority(session, now=NOW + timedelta(hours=3)) == {"cases": 1}
-            await session.commit()
-        async with sessions() as session:
-            filled = await session.get(CtemCase, case_id)
-            assert filled is not None and filled.severity == "P1"
-            assert clock.as_utc(filled.sla_due_at) == NOW + timedelta(hours=case_severity.DEFAULT_SLA_HOURS["P1"])
-            assert filled.due_at is not None
-            assert await store.fill_missing_priority(session, now=NOW + timedelta(hours=4)) == {"cases": 0}
-
-
-def test_the_repair_runs_with_the_upgrade_repairs() -> None:
-    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
-
-    names = [name for name, _ in ctem_upgrade_repairs._repairs()]
-    assert names.index("ctem-priority-fill-repair") == names.index("ctem-split-fold-repair") + 1

@@ -51,7 +51,12 @@ def _case_rows() -> tuple[list[Row], Seen]:
 def test_two_not_affected_and_two_stale_members_settle_with_four_evidence_lines() -> None:
     rows, seen = _case_rows()
     verdicts = _verdicts(rows, seen)
-    assert [v.verdict for v in verdicts] == [close_reasons.NOT_AFFECTED, close_reasons.NOT_AFFECTED, close.STALE, close.STALE]
+    assert [v.verdict for v in verdicts] == [
+        close_reasons.NOT_AFFECTED,
+        close_reasons.NOT_AFFECTED,
+        close.STALE,
+        close.STALE,
+    ]
     assert close.settles(verdicts)
     assert len([v.line for v in verdicts]) == 4
     assert "ws-4: stale past 30 days, last seen 2026-10-07 by intune (70 days); signal s-ws-4" in [

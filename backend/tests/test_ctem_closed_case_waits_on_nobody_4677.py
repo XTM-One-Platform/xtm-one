@@ -18,7 +18,6 @@ import pytest
 from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
 from app.services.ctem.cases import case_audit as audit
 from app.services.ctem.cases import close_cancel, gate_answers
-from app.services.ctem.decisions import gate_answer as answer
 from app.services.ctem.reporting.cases_view import ViewerView, case_position
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
@@ -182,10 +181,3 @@ async def test_a_demo_case_is_left_as_it_is() -> None:
     case.demo = True
     db: Any = _Db(events)
     assert await gate_answers.pair_waits_on_close(db, case, now=NOW) == 0
-
-
-def test_the_repair_runs_again_for_closed_cases() -> None:
-    # #4677 bumped it, #4879 and #5445 bumped it again: a boot whose marker predates
-    # #4677 still runs the repair that ends the waits of closed cases.
-    assert int(answer.UPGRADE_REPAIR_VERSION) >= 4677
-    assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")

@@ -92,7 +92,9 @@ async def test_a_step_cut_then_followed_by_the_others_goes_on_in_the_sweep_that_
     seen: list[tuple[str, uuid.UUID | None]] = []
     _steps(monkeypatch, [])
     _passes(monkeypatch, seen, cut="accepted")
-    counts = await case_sweep.sweep(_Db(), events=pending_events.PendingEvents(), deadline=time.monotonic() - 1, min_steps=1)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(
+        _Db(), events=pending_events.PendingEvents(), deadline=time.monotonic() - 1, min_steps=1
+    )  # type: ignore[arg-type]
     assert counts["stopped_at_step"] == RETIRED + 1 and redis.kv[PLACE] == f"2:{SEVEN}"
     seen.clear()
     _passes(monkeypatch, seen)
@@ -210,7 +212,9 @@ async def test_a_round_that_ended_waits_for_the_sweep_to_complete(
     seen: list[tuple[str, uuid.UUID | None]] = []
     _steps(monkeypatch, [])
     _passes(monkeypatch, seen)
-    counts = await case_sweep.sweep(_Db(), events=pending_events.PendingEvents(), deadline=time.monotonic() - 1, min_steps=1)  # type: ignore[arg-type]
+    counts = await case_sweep.sweep(
+        _Db(), events=pending_events.PendingEvents(), deadline=time.monotonic() - 1, min_steps=1
+    )  # type: ignore[arg-type]
     assert counts["stopped_at_step"] == RETIRED + 1 and seen == [("accepted", SEVEN)]
     # The other steps have the whole of the next sweep, which completes and starts a new round.
     assert "stopped_at_step" not in await _sweep()

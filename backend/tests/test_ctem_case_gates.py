@@ -37,7 +37,9 @@ def _case() -> CtemCase:
 
 def test_an_automatic_pass_is_written_with_what_let_it_run() -> None:
     db, case = FakeSession(), _case()
-    threat_package.record_gate(db, case, key="ctem.remediation.decision", outcome="passed_automatically", by="level low", now=NOW)
+    threat_package.record_gate(
+        db, case, key="ctem.remediation.decision", outcome="passed_automatically", by="level low", now=NOW
+    )
     (event,) = db.gates()
     assert (event.from_value, event.to_value, event.reason) == (
         "ctem.remediation.decision",

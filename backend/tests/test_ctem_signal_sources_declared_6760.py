@@ -55,7 +55,8 @@ SHIPPED: dict[str, str] = {
 
 def test_the_shipped_sources_give_the_table_they_had() -> None:
     now = {
-        path: " ".join(s.key + ("" if s.default_on else "~") for s in row) for path, row in source_paths.PATH_SOURCES.items()
+        path: " ".join(s.key + ("" if s.default_on else "~") for s in row)
+        for path, row in source_paths.PATH_SOURCES.items()
     }
     assert now == SHIPPED
     assert list(now) == list(SHIPPED)

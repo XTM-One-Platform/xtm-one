@@ -60,7 +60,11 @@ async def test_a_stale_decision_answer_is_recorded_and_not_applied(
                 ask=_ASK,
                 description="brief",
                 correlation_key=f"ctem:evidence:{case_id}",
-                payload={decision_notes.FILED_FOR_KEY: old, decision_recheck.STALE_KEY: True, decision_notes.RETARGETED_TO_KEY: new},
+                payload={
+                    decision_notes.FILED_FOR_KEY: old,
+                    decision_recheck.STALE_KEY: True,
+                    decision_notes.RETARGETED_TO_KEY: new,
+                },
             )
             fresh = _row(
                 person,

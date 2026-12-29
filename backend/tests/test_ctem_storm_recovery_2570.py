@@ -143,7 +143,9 @@ async def test_open_waiting_stops_on_a_spent_budget(redis: FakeRedis, monkeypatc
 
     monkeypatch.setattr(case_open, "open_from_signal", never)
     counts = {"opened": 0, "joined": 0, "skipped": 0}
-    throttled = await case_open.open_waiting(Db(), vertical="cyber", events=pending_events.PendingEvents(), now=None, counts=counts)  # type: ignore[arg-type]
+    throttled = await case_open.open_waiting(
+        Db(), vertical="cyber", events=pending_events.PendingEvents(), now=None, counts=counts
+    )  # type: ignore[arg-type]
     assert throttled is True and counts == {"opened": 0, "joined": 0, "skipped": 0}
 
 

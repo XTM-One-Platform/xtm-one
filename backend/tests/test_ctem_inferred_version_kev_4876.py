@@ -13,14 +13,12 @@ The vulnerability policy backfill closes the open cases built only from such sig
 from __future__ import annotations
 
 from datetime import date
-from types import SimpleNamespace
 
 import pytest
 
 from app.services.builtin_tools import ctem_signals as tools
 from app.services.ctem.assets import primary_assets as pa
 from app.services.ctem.assets import stated_versions
-from app.services.ctem.repairs import scope_gate_backfill as backfill
 from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization import profile as oc
 
@@ -136,20 +134,3 @@ def test_free_text_is_never_read_as_an_inference() -> None:
 def test_the_signal_tool_documents_the_version_basis() -> None:
     assert "version_basis" in tools.EVIDENCE_DESCRIPTION
     assert "version_basis" in tools.facts_read({"version_basis": "inferred"})
-
-
-def _decision(code: str, *, basis: str | None = None) -> SimpleNamespace:
-    reconcile = {"score_lookup": gate.LOOKUP_READ}
-    if basis:
-        reconcile["version_basis"] = basis
-    return SimpleNamespace(outcome="to_validate", record={"reason_code": code, "reconcile": reconcile})
-
-
-def test_the_backfill_closes_a_case_built_only_from_inferred_version_signals() -> None:
-    row = SimpleNamespace(id="s1")
-    assert backfill.policy_closes([(row, _decision("version_not_verified", basis="inferred"))])
-    # A name-only reach the boot pass could misread stays a person's call.
-    assert not backfill.policy_closes([(row, _decision("version_not_verified"))])
-    assert backfill.case_verdict([("to_validate", "version_not_verified")]) == ("to_validate", "version_not_verified")
-    assert backfill.case_verdict([("to_validate", "version_not_verified"), ("case", "in_scope")]) is None
-    assert backfill.UPGRADE_REPAIR_VERSION not in ("4444", "4442", "4644")

@@ -77,7 +77,9 @@ async def _apart(session: Any, case: Any) -> set[str]:
 
 
 async def _pass(session: Any, case: Any, hour: int = 0) -> int:
-    wrote = await product_fix_repair._record_set_apart(session, case, await _signals(session, case), now=NOW.replace(hour=hour))
+    wrote = await product_fix_repair._record_set_apart(
+        session, case, await _signals(session, case), now=NOW.replace(hour=hour)
+    )
     await session.flush()
     return wrote
 

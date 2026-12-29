@@ -106,7 +106,9 @@ async def test_the_repair_is_idempotent_and_never_parks_the_case_again() -> None
 async def test_inside_the_grace_the_writer_still_has_time_to_file_the_item() -> None:
     case = _case("waiting_decision")
     db = _SweepDb([case], _parked_history(case))
-    assert await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + evidence_waits.EVIDENCE_ITEM_GRACE / 2) == 0
+    assert (
+        await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + evidence_waits.EVIDENCE_ITEM_GRACE / 2) == 0
+    )
     assert case.state == "waiting_decision" and db.rows == []
 
 

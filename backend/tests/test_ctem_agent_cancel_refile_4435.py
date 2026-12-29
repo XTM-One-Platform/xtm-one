@@ -20,8 +20,6 @@ import pytest
 
 from app.models.ctem_case import CtemCase
 from app.services.ctem.cases import agent_decisions, risk_facts
-from app.services.ctem.decisions import decision_executor as executor
-from app.services.ctem.scoping import pending_events
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -104,84 +102,3 @@ async def test_the_agent_cancel_then_refile_is_no_longer_refused() -> None:
 
 
 # --- the boot repair ---------------------------------------------------------
-
-
-def test_a_key_refiled_after_the_cancel_is_not_stranded() -> None:
-    cancelled = {"ctem:remediation:a": NOW, "ctem:remediation:b": NOW}
-    newest = {"ctem:remediation:a": NOW, "ctem:remediation:b": NOW + timedelta(minutes=1)}
-    assert executor.stranded_keys(cancelled, newest) == ["ctem:remediation:a"]
-    assert executor.stranded_keys({"ctem:remediation:c": NOW}, {}) == ["ctem:remediation:c"]
-
-
-def test_the_stranded_reason_carries_the_refile_marker() -> None:
-    assert executor.STRANDED_REASON.endswith(agent_decisions.REFILE_MARKER)
-    assert (
-        agent_decisions.newest_refile_request(
-            [SimpleNamespace(kind="loop_requested", at=NOW, reason=executor.STRANDED_REASON)]
-        )
-        == NOW
-    )
-
-
-class _RepairSession:
-    """The cancelled flagged items, then per case the newest item time of each key."""
-
-    def __init__(self, items: list[Any], cases: dict[uuid.UUID, Any], newest: dict[str, datetime]) -> None:
-        self.items = items
-        self.cases = cases
-        self.newest = newest
-        self.added: list[Any] = []
-        self.calls = 0
-
-    def add(self, row: Any) -> None:
-        self.added.append(row)
-
-    async def get(self, _model: Any, key: uuid.UUID) -> Any:
-        return self.cases.get(key)
-
-    async def execute(self, _statement: object) -> SimpleNamespace:
-        self.calls += 1
-        if self.calls == 1:
-            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: self.items))
-        return SimpleNamespace(all=lambda: list(self.newest.items()))
-
-
-@pytest.mark.asyncio
-async def test_the_repair_asks_one_loop_run_per_stranded_open_case(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.ctem.scoping import case_history
-
-    stranded_case = SimpleNamespace(id=uuid.uuid4(), state="waiting_decision")
-    refiled_case = SimpleNamespace(id=uuid.uuid4(), state="waiting_decision")
-    closed_case = SimpleNamespace(id=uuid.uuid4(), state="resolved")
-    created = NOW - timedelta(hours=1)
-
-    def _item(case: Any, **payload: Any) -> SimpleNamespace:
-        return SimpleNamespace(
-            correlation_key=f"ctem:remediation:{case.id}",
-            payload={agent_decisions.FLAG_KEY: True, **payload},
-            created_at=created,
-        )
-
-    items = [
-        _item(stranded_case),
-        _item(refiled_case),
-        _item(closed_case),
-        _item(stranded_case, _platform_cancel="4424"),  # the platform's own cancel: never counted
-    ]
-    newest = {
-        f"ctem:remediation:{stranded_case.id}": created,
-        f"ctem:remediation:{refiled_case.id}": created + timedelta(minutes=2),
-    }
-
-    async def _events(_db: Any, ids: list[Any]) -> dict[Any, list[Any]]:
-        return {ids[0]: []}
-
-    monkeypatch.setattr(case_history, "events_of", _events)
-    monkeypatch.setattr(pending_events, "case_data", lambda case: {"case_id": str(case.id)})
-    db = _RepairSession(items, {c.id: c for c in (stranded_case, refiled_case, closed_case)}, newest)
-    out = await executor.repair_stranded_refiles(db, now=NOW)
-    assert out["cancelled"] == 3
-    assert out["requested"] == 1 and out["stranded"] >= 1
-    assert [row.case_id for row in db.added] == [stranded_case.id]
-    assert db.added[0].reason == executor.STRANDED_REASON
-    assert len(out["pending"].items) == 1

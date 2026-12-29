@@ -14,7 +14,6 @@ import pytest
 from app.services import work_item as work_item_service
 from app.services.ctem.cases import decision_route
 from app.services.ctem.decisions import decision_routing as routing
-from app.services.ctem.repairs import case_gate_route_repair as repair
 
 CASE = uuid.UUID("00000000-0000-4000-8000-0000000000c1")
 MEMBER = uuid.UUID("00000000-0000-4000-8000-000000000011")
@@ -206,59 +205,3 @@ async def test_damping_still_holds_on_a_gate_that_just_moved(monkeypatch: pytest
     case = SimpleNamespace(id=CASE, owner_user_id=None, owner_group_id=TEAM, organization_id=None)
     assert await decision_route.move_pending_cards(_Session([card]), case, now=NOW) == 0
     assert card.waits_for_user_id == MEMBER
-
-
-async def test_the_boot_repair_moves_a_single_person_card_of_a_team_case(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import work_item_group_reroute
-
-    single = _card(f"ctem:production-change:{CASE}")
-    grouped = _card(f"ctem:review:{CASE}", user=None, groups=[str(TEAM)])
-    synced: list[tuple[uuid.UUID, str]] = []
-
-    async def _team(_db: object, _case: object) -> decision_route.DecisionRoute:
-        return TEAM_ROUTE
-
-    async def _sync(_db: object, item: SimpleNamespace, to: str) -> None:
-        synced.append((item.id, to))
-
-    monkeypatch.setattr(decision_route, "route_decision", _team)
-    monkeypatch.setattr(work_item_group_reroute, "sync_open_decision", _sync)
-    case = SimpleNamespace(id=CASE, owner_user_id=None, owner_group_id=TEAM, organization_id=None)
-    session = _Session([single, grouped], [case])
-    assert await repair.reroute_single_person_gates(session, now=NOW) == 1
-    assert single.waits_for_user_id is None and single.waits_for_group_ids == [str(TEAM)]
-    assert single.payload[decision_route.MOVED_AT_KEY] == NOW.isoformat()
-    assert str(MEMBER) in single.description.splitlines()[0]
-    assert synced == [(single.id, "groups")]
-    # the card already on the team is left as it is
-    assert grouped.description == "brief"
-
-
-async def test_the_boot_repair_reads_only_open_unanswered_cards() -> None:
-    from sqlalchemy.dialects import postgresql
-
-    session = _Session([])
-    assert await repair.reroute_single_person_gates(session, now=NOW) == 0
-    sql = str(session.queries[0].compile(dialect=postgresql.dialect()))
-    # an answered card has needs_human cleared, a finished one a terminal status: neither is read
-    assert "needs_human IS true" in sql
-    assert "status NOT IN" in sql
-    assert "waits_for_user_id IS NOT NULL" in sql
-
-
-async def test_the_boot_repair_leaves_a_person_route(monkeypatch: pytest.MonkeyPatch) -> None:
-    single = _card(f"ctem:production-change:{CASE}")
-
-    async def _owner(_db: object, _case: object) -> decision_route.DecisionRoute:
-        return OWNER_ROUTE
-
-    monkeypatch.setattr(decision_route, "route_decision", _owner)
-    case = SimpleNamespace(id=CASE, owner_user_id=OWNER, owner_group_id=None, organization_id=None)
-    assert await repair.reroute_single_person_gates(_Session([single], [case]), now=NOW) == 0
-    assert single.waits_for_user_id == MEMBER
-
-
-def test_the_repair_runs_with_the_upgrade_repairs() -> None:
-    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
-
-    assert "ctem-case-gate-route-repair" in [name for name, _ in ctem_upgrade_repairs._repairs()]

@@ -92,7 +92,9 @@ def no_other_item(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_withdrawn_outcome_is_a_gate_outcome_that_moves_nothing() -> None:
     assert gate_answers.WITHDRAWN in threat_package.GATE_OUTCOMES
     case = _case("waiting_decision")
-    moved = case_status.after_gate(case, NOW, key=GATE, outcome=gate_answers.WITHDRAWN, by="the platform", actor="system")
+    moved = case_status.after_gate(
+        case, NOW, key=GATE, outcome=gate_answers.WITHDRAWN, by="the platform", actor="system"
+    )
     assert moved is None and case.state == "waiting_decision"
 
 
@@ -151,41 +153,3 @@ def test_the_read_models_count_a_withdrawal_as_no_answer() -> None:
     assert audit.open_wait(served) is None or audit.open_wait(served).get("gate") is None  # type: ignore[union-attr]
     assert next(e for e in annotated if e.get("to") == gate_answers.WITHDRAWN)["autonomy"] == audit.SYSTEM
     assert gate_records._EVENT_STATUS[gate_answers.WITHDRAWN] == gate_records.CANCELLED
-
-
-@pytest.mark.asyncio
-async def test_the_repair_relabels_the_closing_answers_written_before_the_fix(monkeypatch: pytest.MonkeyPatch) -> None:
-    case = _case("resolved")
-    old_close = _gate(case, "answered", NOW - timedelta(hours=1), evidence=gate_answers.CLOSED_WITH_CASE)
-    old_close.reason = "the platform"
-    old_close.actor = "system"
-    a_person = _gate(case, "answered", NOW - timedelta(hours=3), evidence="approve")
-    events = [
-        _gate(case, "waited", NOW - timedelta(hours=4)),
-        a_person,
-        _gate(case, "waited", NOW - timedelta(hours=2)),
-    ]
-    events.append(old_close)
-
-    class _RepairDb:
-        def __init__(self) -> None:
-            self.reads = 0
-            self.added: list[Any] = []
-
-        async def execute(self, _stmt: Any) -> _Result:
-            self.reads += 1
-            if self.reads == 1:
-                return _Result([case.id])
-            if self.reads == 2:
-                return _Result([case])
-            return _Result(events)
-
-        def add(self, row: Any) -> None:
-            self.added.append(row)
-
-    db: Any = _RepairDb()
-    totals = await answer.repair(db, now=NOW)
-    assert totals["closing_answers_relabelled"] == 1
-    assert old_close.to_value == gate_answers.WITHDRAWN
-    # A person's answer is left as it is.
-    assert a_person.to_value == "answered"

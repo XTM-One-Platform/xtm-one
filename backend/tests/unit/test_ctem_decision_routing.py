@@ -76,7 +76,9 @@ def test_no_decider_in_the_group_falls_to_the_decision_fallback_user() -> None:
 
 
 def test_decision_fallback_group() -> None:
-    route = _route(owner_decides=False, fallback=decision_route.Fallback(group_id=FALLBACK_GROUP), fallback_decides=True)
+    route = _route(
+        owner_decides=False, fallback=decision_route.Fallback(group_id=FALLBACK_GROUP), fallback_decides=True
+    )
     assert route.recipient == f"group:{FALLBACK_GROUP}"
 
 
@@ -126,11 +128,16 @@ class _Answer:
 
 
 def test_card_target_of_a_group_and_a_person() -> None:
-    assert decision_route.card_target(decision_route.DecisionRoute(group_ids=(str(GROUP),), via=decision_route.VIA_GROUP_OWNER)) == (
+    assert decision_route.card_target(
+        decision_route.DecisionRoute(group_ids=(str(GROUP),), via=decision_route.VIA_GROUP_OWNER)
+    ) == (
         None,
         [str(GROUP)],
     )
-    assert decision_route.card_target(decision_route.DecisionRoute(user_id=OWNER, via=decision_route.VIA_OWNER)) == (OWNER, None)
+    assert decision_route.card_target(decision_route.DecisionRoute(user_id=OWNER, via=decision_route.VIA_OWNER)) == (
+        OWNER,
+        None,
+    )
 
 
 def test_moved_at_reads_the_card_payload() -> None:

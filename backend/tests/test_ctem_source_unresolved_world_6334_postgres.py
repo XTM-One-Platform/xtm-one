@@ -18,13 +18,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services.ctem.repairs import has_lens_repair as lens_repair
 from app.services.health import platform_checks as checks
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -125,24 +123,3 @@ async def test_opencti_world_intelligence_never_fails_the_check_and_aikido_unkno
     assert by_source["aikido"].failing is True
     assert by_source["aikido"].evidence["values"] == {"source": "aikido", "signals": 10, "unresolved": 6}
     assert "does not bring" not in by_source["aikido"].recommendation
-
-
-async def test_the_upgrade_repair_settles_the_lens_of_the_has_signals_once() -> None:
-    async with _database() as sessions:
-        async with sessions() as session:
-            org = await _org(session)
-            session.add_all([_has(org, n) for n in range(3)])
-            session.add(_has(org, 9, lens="world", state="confirmed", decision={"reason_code": "in_scope"}))
-            session.add(_has(org, 10, state="new", decision=None))
-            session.add(_signal(org, "sighting", lens="inside", evidence={"stix_type": "sighting"}))
-            await session.commit()
-        async with sessions() as session:
-            assert await lens_repair.relabel_has_lens(session) == {"to_world": 3, "to_inside": 1}
-        async with sessions() as session:
-            lenses = {r.subject_ref: r.lens for r in (await session.execute(select(CtemSignal))).scalars()}
-        assert [lenses[f"has-{n}"] for n in range(3)] == ["world"] * 3
-        assert lenses["has-9"] == "inside"
-        assert lenses["has-10"] == "inside", "an undecided signal keeps its lens"
-        assert lenses["sighting"] == "inside", "a sighting is seen in the organization's data"
-        async with sessions() as session:
-            assert await lens_repair.relabel_has_lens(session) == {"to_world": 0, "to_inside": 0}

@@ -135,7 +135,9 @@ async def test_a_foreign_host_is_refused_with_the_case_assets_and_their_ids(monk
 async def test_an_unresolved_case_asset_never_makes_an_id_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     # The shared names carry no device id: they stay unresolved, so an unmatched id may be theirs.
     db = cast("Any", _wire(monkeypatch, [*SINGLE, *SHARED], devices={})["db"])
-    await validation_target_checks.refuse_targets_outside_case(db, _key(), {"targets": [OPENAEV["lapt-fili-0061"]]}, {}, READER)
+    await validation_target_checks.refuse_targets_outside_case(
+        db, _key(), {"targets": [OPENAEV["lapt-fili-0061"]]}, {}, READER
+    )
     with pytest.raises(ValueError, match="not resolved in the inventory") as refused:
         await validation_target_checks.refuse_targets_outside_case(db, _key(), {"targets": ["srv-foreign"]}, {}, READER)
     assert "srv-foreign" in str(refused.value)

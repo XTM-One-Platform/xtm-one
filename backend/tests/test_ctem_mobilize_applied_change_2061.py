@@ -162,7 +162,9 @@ def test_update_ctem_case_requires_the_ids_of_an_applied_change() -> None:
 
 def test_the_production_change_gate_moves_the_case_to_remediating() -> None:
     db, case = FakeSession(), _case()
-    threat_package.record_gate(db.db, case, key="ctem.production_change", outcome="passed_automatically", by="level low", now=NOW)
+    threat_package.record_gate(
+        db.db, case, key="ctem.production_change", outcome="passed_automatically", by="level low", now=NOW
+    )
     assert case.state == "remediating"
 
 

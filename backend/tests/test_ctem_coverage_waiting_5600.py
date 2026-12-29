@@ -84,7 +84,9 @@ async def test_a_coverage_case_closed_not_relevant_takes_its_waiting_blind_spots
         assert all(scope_gate.dismissed(s) for s in waiting)
         assert foreign.state == "confirmed"
         counts: dict[str, int] = {"opened": 0, "joined": 0, "skipped": 0}
-        await case_open.open_waiting(session, vertical="cyber", events=pending_events.PendingEvents(), now=NOW, counts=counts)
+        await case_open.open_waiting(
+            session, vertical="cyber", events=pending_events.PendingEvents(), now=NOW, counts=counts
+        )
         await session.flush()
         assert all(c.id != case.id for c in await _open_cases(session, org_id))
         assert counts["opened"] + counts["joined"] <= 1  # the foreign no_source signal alone

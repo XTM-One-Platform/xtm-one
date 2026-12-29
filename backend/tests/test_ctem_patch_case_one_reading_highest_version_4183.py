@@ -128,7 +128,9 @@ async def test_a_side_by_side_older_install_in_one_reading_keeps_the_worst_statu
 
 def test_one_reading_needs_one_install_holding_the_highest_version() -> None:
     edge = "Microsoft Edge"
-    assert inventory_rows.one_reading_assets([_store("l", "152.0.1", SYNC), _row("l", "158.0.1", SYNC)], edge) == ["id-l"]
+    assert inventory_rows.one_reading_assets([_store("l", "152.0.1", SYNC), _row("l", "158.0.1", SYNC)], edge) == [
+        "id-l"
+    ]
     # A registration above the install, two installs beside a registration, registrations alone.
     assert inventory_rows.one_reading_assets([_store("l", "158.0.1", SYNC), _row("l", "152.0.1", SYNC)], edge) == []
     two = [_store("l", "150.0.1", SYNC), _row("l", "152.0.1", SYNC), _row("l", "158.0.1", SYNC)]

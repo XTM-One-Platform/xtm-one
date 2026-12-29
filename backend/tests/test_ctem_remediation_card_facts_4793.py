@@ -146,9 +146,13 @@ def test_the_description_is_the_summary_and_the_case_link_with_the_gate_in_refer
     text = rd.decision_description(SUMMARY, url, case_id, decision)
     blocks = text.split("\n\n")
     assert blocks[0] == SUMMARY and blocks[1] == f"The case: {url}"
-    assert blocks[-1].startswith("References: ") and decision_notes.GATE_KEY in blocks[-1] and "full_gates" in blocks[-1]
+    assert (
+        blocks[-1].startswith("References: ") and decision_notes.GATE_KEY in blocks[-1] and "full_gates" in blocks[-1]
+    )
     head = "\n\n".join(blocks[:-1])
-    assert decision_notes.GATE_KEY not in head and "full_gates" not in head and str(case_id) not in head.replace(url, "")
+    assert (
+        decision_notes.GATE_KEY not in head and "full_gates" not in head and str(case_id) not in head.replace(url, "")
+    )
 
 
 async def test_a_waiting_decision_files_the_facts_first(

@@ -156,7 +156,9 @@ async def test_a_case_open_on_the_report_key_is_joined_and_gets_the_threat_key()
     assert len(session.cases) == 1
 
     hits = _hits()
-    assert await case_join.join_threat_hits(_db(session), hits, events=pending_events.PendingEvents(), now=NOW) is former
+    assert (
+        await case_join.join_threat_hits(_db(session), hits, events=pending_events.PendingEvents(), now=NOW) is former
+    )
     assert hits.decision["reason_code"] == admission.JOINED_OPEN_CASE_CODE
 
 

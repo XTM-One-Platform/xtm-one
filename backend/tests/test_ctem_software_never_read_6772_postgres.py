@@ -18,7 +18,6 @@ from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.cases import case_asset_table as asset_table
 from app.services.ctem.cases import case_unaffected_close as close
 from app.services.ctem.cases import product_fix_repair
-from app.services.ctem.repairs import unaffected_close_repair as repair
 from tests.test_ctem_unaffected_close_hold_6661_postgres import (
     NOW,
     READ_SINCE,
@@ -126,18 +125,6 @@ async def test_the_history_names_no_member_with_no_software_listed_as_set_apart(
         await session.flush()
         query = select(CtemCaseEvent.to_value).where(CtemCaseEvent.reason == product_fix_repair.SET_APART_REASON)
         assert (await session.execute(query)).scalar_one_or_none() == noted
-
-
-async def test_the_upgrade_repair_does_not_reopen_a_case_closed_on_such_a_device() -> None:
-    async with _database() as sessions, sessions() as session:
-        case = await _member(session, OTHER, case=EDITOR)
-        assert await _settle(session, case) is True
-        # As a case closed before this rule: its one member has no software listed.
-        for row in (await session.execute(select(OrganizationAssetSoftware))).scalars():
-            await session.delete(row)
-        await session.commit()
-        reopened, read, _last = await repair.reopen_wrong_unaffected_closes(session, now=NOW + timedelta(hours=1))
-        assert (reopened, read) == (0, 1) and case.state == "resolved"
 
 
 async def test_the_software_of_another_organization_says_nothing() -> None:

@@ -52,7 +52,9 @@ def _case(keys: list[str], minutes: int, **kw: Any) -> Any:
 
 def test_165_macs_failing_one_check_with_one_policy_fix_are_one_case() -> None:
     fixes = [
-        fix_resolution.fix_of(_signal(f"mac-{i}", state="failed", check_id="scid-5091", fleet_fix="Intune macOS PUA block"))
+        fix_resolution.fix_of(
+            _signal(f"mac-{i}", state="failed", check_id="scid-5091", fleet_fix="Intune macOS PUA block")
+        )
         for i in range(165)
     ]
     assert len({f.key for f in fixes}) == 1
@@ -63,7 +65,9 @@ def test_165_macs_failing_one_check_with_one_policy_fix_are_one_case() -> None:
 
 
 def test_a_check_without_a_named_fix_keys_on_the_check() -> None:
-    a = fix_resolution.fix_of(_signal("mac-a", state="failed", check_id="scid-5091", check_name="PUA protection in block mode"))
+    a = fix_resolution.fix_of(
+        _signal("mac-a", state="failed", check_id="scid-5091", check_name="PUA protection in block mode")
+    )
     b = fix_resolution.fix_of(_signal("mac-b", state="failed", check_id="scid-5091"))
     assert a.key == b.key == "restore_control:control/scid-5091"
     assert a.title == "Restore the control PUA protection in block mode (scid-5091)"
@@ -76,12 +80,16 @@ def test_a_check_named_only_in_the_side_finding_prose_still_groups() -> None:
 
 def test_expired_and_attested_only_on_n_devices_are_one_case_per_scenario_and_state() -> None:
     for state in ("expired", "attested_only"):
-        keys = {fix_resolution.fix_of(_signal(f"host-{i}", state=state, risk_scenario="Ransomware")).key for i in range(20)}
+        keys = {
+            fix_resolution.fix_of(_signal(f"host-{i}", state=state, risk_scenario="Ransomware")).key for i in range(20)
+        }
         assert keys == {f"restore_control:scenario/{state}/ransomware"}
 
 
 def test_the_never_measured_roll_up_is_unchanged() -> None:
-    fix = fix_resolution.fix_of(_signal("host-1", state="never_measured", risk_scenario="Ransomware", check_id="scid-1"))
+    fix = fix_resolution.fix_of(
+        _signal("host-1", state="never_measured", risk_scenario="Ransomware", check_id="scid-1")
+    )
     assert fix.key == "restore_control:first_measurement/ransomware"
 
 

@@ -160,7 +160,9 @@ def test_the_sweep_repairs_a_case_an_agent_read_parked_before_the_fix_once() -> 
     assert back is not None and case.state == "analyzing"
     assert back.reason == f"{status.AGENT_READ_LEAD}{_READ} by {_AGENT}, next try {_NEXT.isoformat()}"
     # Idempotent: the next pass moves nothing.
-    assert evidence_waits._evidence_move(case, [request, parked, back], _T0 + timedelta(hours=2), actor="system") is None
+    assert (
+        evidence_waits._evidence_move(case, [request, parked, back], _T0 + timedelta(hours=2), actor="system") is None
+    )
 
 
 def test_a_gate_wait_is_never_moved_by_an_agent_read() -> None:
@@ -199,7 +201,9 @@ def test_an_agent_read_still_holds_the_close_at_scoping() -> None:
 )
 def test_a_bad_reader_or_next_try_is_refused(extra: dict[str, Any], message: str) -> None:
     with pytest.raises(CaseRuleError, match=message):
-        evidence_waits.record_evidence_request(_session(_Db()), _case(), _agent_request(**extra), actor="agent", now=_T0)
+        evidence_waits.record_evidence_request(
+            _session(_Db()), _case(), _agent_request(**extra), actor="agent", now=_T0
+        )
 
 
 def test_the_reader_value_round_trips_and_a_legacy_request_is_a_person() -> None:

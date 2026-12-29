@@ -69,25 +69,6 @@ def test_platform_cancel_is_not_a_persons_cancel():
     assert not fold.is_platform_cancel({"a": 1})
 
 
-def test_sla_framing_and_active_ticket():
-    assert fold.has_sla_framing(SimpleNamespace(title="SLA breached: decide remediation", ask=None))
-    assert fold.has_sla_framing(SimpleNamespace(title="Decide", ask={"question": "Missed deadline on case"}))
-    assert not fold.has_sla_framing(SimpleNamespace(title="Decide the remediation", ask={"question": "Patch?"}))
-    assert fold.active_ticket([{"key": "T-1", "status": "done"}, {"key": "T-2", "status": "open"}])["key"] == "T-2"
-    assert fold.active_ticket([{"key": "T-1", "status": "done"}]) is None
-    assert fold.active_ticket(None) is None
-
-
-def test_the_sla_repair_needs_a_decision_filed_at_or_after_the_breach() -> None:
-    breach = datetime(2026, 12, 1, tzinfo=UTC)
-    case = SimpleNamespace(sla_breached_at=breach)
-    assert fold.filed_by_breach(SimpleNamespace(created_at=breach), case)
-    assert fold.filed_by_breach(SimpleNamespace(created_at=datetime(2026, 12, 2)), case)
-    # An "overdue" title on a decision the case had before its breach is not an SLA re-file.
-    assert not fold.filed_by_breach(SimpleNamespace(created_at=datetime(2026, 11, 30, tzinfo=UTC)), case)
-    assert not fold.filed_by_breach(SimpleNamespace(created_at=breach), SimpleNamespace(sla_breached_at=None))
-
-
 async def _never_refiled(db: object, key: object, case_id: object) -> None:
     return None
 

@@ -19,7 +19,6 @@ from app.models.organization import Organization
 from app.services.ctem.cases import case_due, case_fold, case_merge, case_severity, case_topics
 from app.services.ctem.cases import cases_store as store
 from app.services.ctem.core import clock
-from app.services.ctem.repairs import case_due_repair as due_repair
 from app.services.ctem.scheduling import case_sweep
 from app.services.ctem.scoping import pending_events
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -70,7 +69,11 @@ async def _events(session: Any, case_id: uuid.UUID, kind: str) -> list[CtemCaseE
 
 def _breaches(events: pending_events.PendingEvents) -> list[tuple[str, str]]:
     """``(case id, event id)`` of each SLA breach queued on *events*."""
-    return [(str(data["case_id"]), event_id) for name, data, event_id in events.items if name == case_topics.CASE_SLA_BREACHED]
+    return [
+        (str(data["case_id"]), event_id)
+        for name, data, event_id in events.items
+        if name == case_topics.CASE_SLA_BREACHED
+    ]
 
 
 async def _choose(session: Any, case: CtemCase, due: datetime) -> None:
@@ -179,35 +182,3 @@ async def test_a_sweep_raises_a_bounded_number_of_breaches_the_most_urgent_first
         again = _breaches(events)
         assert [case_id for case_id, _ in again] == [str(cases[0].id)]
         assert again[0][1] != raised[1][0][1]
-
-
-async def test_the_boot_repair_settles_every_case_once_and_keeps_updated_at() -> None:
-    async with _database() as sessions:
-        async with sessions() as session:
-            org_id = await _org(session)
-            new_sla, old = NOW + timedelta(days=24), NOW - timedelta(days=24)
-            early = _case(org_id, "Early", "P3", new_sla, due_at=old, sla_breached_at=old)
-            owed = _case(org_id, "Owed", "P1", NOW - timedelta(days=1), due_at=old, sla_breached_at=old)
-            chosen = _case(org_id, "Chosen", "P3", new_sla, due_at=CHOSEN)
-            closed = _case(org_id, "Closed", "P3", new_sla, due_at=old, state="resolved")
-            session.add_all([early, owed, chosen, closed])
-            await session.flush()
-            session.add(
-                CtemCaseEvent(case_id=chosen.id, actor="someone", kind="due", at=old, to_value=CHOSEN.isoformat())
-            )
-            await session.commit()
-            ids = {c.title: c.id for c in (early, owed, chosen, closed)}
-        async with sessions() as session:
-            totals = await due_repair.repair(session, now=NOW)
-        assert totals == {"cases": 4, "repaired": 4, "chosen": 1, "breaches_owed": 1, "verticals": ["cyber"]}
-        async with sessions() as session:
-            held = {t: await session.get(CtemCase, i) for t, i in ids.items()}
-            assert held["Early"].due_at == new_sla and held["Early"].sla_breached_at is None
-            assert held["Chosen"].due_at == CHOSEN and held["Chosen"].due_set_by == "someone"
-            assert held["Closed"].due_at == new_sla
-            assert {c.updated_at for c in held.values()} == {NOW - timedelta(days=9)}
-            assert len(await _events(session, ids["Early"], case_due.SLA_KIND)) == 1
-            assert await _events(session, ids["Closed"], case_due.SLA_KIND) == []
-        async with sessions() as session:
-            again = await due_repair.repair(session, now=NOW)
-        assert again["repaired"] == 0
