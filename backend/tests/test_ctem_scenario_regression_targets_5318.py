@@ -18,6 +18,8 @@ import pytest
 from app.services import ctem_openaev_events as events
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import source_events
+from app.services.ctem.scoping import openaev_injects
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 13)
@@ -55,7 +57,7 @@ def _live(monkeypatch: pytest.MonkeyPatch, answers: dict[str, Any]) -> list[str]
 
     async def _read(integration_id: str, path: str, **_kw: Any) -> Any:
         asked.append(path)
-        return answers.get(path, events.GONE)
+        return answers.get(path, openaev_injects.GONE)
 
     monkeypatch.setattr(events, "_read_object", _read)
     return asked
@@ -205,7 +207,7 @@ def test_an_assertion_scenario_stays_path_5() -> None:
 
 @pytest.mark.asyncio
 async def test_the_queued_path_stamps_the_targets_before_the_listener(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_signal_inbox as inbox
+    from app.services.ctem.cases import inbox_drain
 
     calls: list[str] = []
 
@@ -218,7 +220,7 @@ async def test_the_queued_path_stamps_the_targets_before_the_listener(monkeypatc
 
     for name in ("stamp_reachability_assertion", "stamp_scenario_targets", "stamp_finding_facts", "stamp_asset_facts"):
         monkeypatch.setattr(events, name, _stub(name))
-    monkeypatch.setattr(listeners, "note_event", _stub("note_event"))
-    await inbox.record("openaev", "i", "scenario_score_degraded", _delivery(), verified=True)
+    monkeypatch.setattr(source_events, "note_event", _stub("note_event"))
+    await inbox_drain.record("openaev", "i", "scenario_score_degraded", _delivery(), verified=True)
     assert calls.index("stamp_reachability_assertion") < calls.index("stamp_scenario_targets")
     assert calls.index("stamp_scenario_targets") < calls.index("note_event")

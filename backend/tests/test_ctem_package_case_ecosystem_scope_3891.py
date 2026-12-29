@@ -21,6 +21,7 @@ from sqlalchemy.dialects import postgresql
 from app.models.organization_asset import OrganizationAssetSoftware
 from app.services import ctem_case_versions as versions
 from app.services import ctem_version_match as version_match
+from app.services.ctem.assets import inventory_rows
 
 # repo-a, repo-b: npm tar 7.5.24; repo-c, repo-d: the Rust crate tar 0.4.46.
 _INVENTORY = [
@@ -80,8 +81,8 @@ def inventory(monkeypatch: pytest.MonkeyPatch) -> None:
     async def scope(_db: Any, _org: Any, names: list[str]) -> set[str]:
         return {_IDS[n] for n in names if n in _IDS}
 
-    monkeypatch.setattr(versions, "_read_rows", rows)
-    monkeypatch.setattr(versions, "_read_platforms", platforms)
+    monkeypatch.setattr(inventory_rows, "read_rows", rows)
+    monkeypatch.setattr(inventory_rows, "read_platforms", platforms)
     monkeypatch.setattr(versions, "_read_scope_ids", scope)
 
 
@@ -97,11 +98,11 @@ def test_the_ecosystem_rule_keeps_only_the_case_ecosystem_purls() -> None:
     soft = OrganizationAssetSoftware
     sql = str(
         select(soft.id)
-        .where(*versions.ecosystem_rows(soft, frozenset({"npm"})))
+        .where(*inventory_rows.ecosystem_rows(soft, frozenset({"npm"})))
         .compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})  # type: ignore[no-untyped-call]
     )
     assert "pkg:npm/%" in sql and "pkg:cargo/%" in sql  # a cargo row is a language row, kept only as npm
-    assert versions.ecosystem_rows(soft, frozenset()) == []
+    assert inventory_rows.ecosystem_rows(soft, frozenset()) == []
 
 
 @pytest.mark.asyncio

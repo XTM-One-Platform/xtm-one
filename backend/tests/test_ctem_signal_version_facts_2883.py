@@ -15,11 +15,11 @@ from types import SimpleNamespace
 from typing import cast
 
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_case_loop as loop
 from app.services import ctem_version_match as version_match
 from app.services.builtin_tools import ctem_signals as tools
 from app.services.ctem.assets import signal_facts
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.scoping import fix_resolution
 
 NOW = datetime.now(UTC)
 CVE = "CVE-2026-125350"
@@ -58,7 +58,7 @@ def _member(evidence: Mapping[str, object]) -> SourceIssue:
 
 
 def test_a_cve_signal_with_fixes_carries_the_fixed_version_of_each_product() -> None:
-    fix = loop.fix_of(_signal({"cve": CVE, "fixes": FIXES}))
+    fix = fix_resolution.fix_of(_signal({"cve": CVE, "fixes": FIXES}))
     assert fix.key == f"patch:vulnerability/{CVE.lower()}"
     assert fix.fixed_versions == {"Google Chrome": "140.0.7339.80", "Microsoft Edge": "140.0.3485.54"}
     # Two products, two versions: no single fixed version is claimed.
@@ -67,7 +67,7 @@ def test_a_cve_signal_with_fixes_carries_the_fixed_version_of_each_product() -> 
 
 def test_one_shared_fixed_version_is_the_case_fixed_version() -> None:
     fixes = [{"product": "A", "fixed_version": "2.0"}, {"product": "B", "fixed_version": "2.0"}]
-    assert loop.fix_of(_signal({"cve": CVE, "fixes": fixes})).fixed_version == "2.0"
+    assert fix_resolution.fix_of(_signal({"cve": CVE, "fixes": fixes})).fixed_version == "2.0"
 
 
 def test_the_highest_fixed_version_of_one_product_wins() -> None:
@@ -83,7 +83,7 @@ def test_the_highest_fixed_version_of_one_product_wins() -> None:
 
 
 def test_without_fixes_the_cve_case_is_unchanged() -> None:
-    fix = loop.fix_of(_signal({"cve": CVE, "notes": "fixed in 140.0.7339.80, running 139"}))
+    fix = fix_resolution.fix_of(_signal({"cve": CVE, "notes": "fixed in 140.0.7339.80, running 139"}))
     assert fix.fixed_versions == {} and fix.fixed_version is None
     assert signal_facts.signal_fixes_of({"fixes": "fixed in 140"}) == []
     assert signal_facts.signal_fixes_of(None) == []

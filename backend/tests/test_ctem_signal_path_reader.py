@@ -22,6 +22,7 @@ from app.services import ctem_signal_route_store as store
 from app.services import ctem_signal_sources as sources
 from app.services import exposure_findings
 from app.services.builtin_tools.ctem_signals import signal_sources_report
+from app.services.ctem.signals import source_paths
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.stored_routes import Route, SourceRef
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -32,7 +33,7 @@ TARGET = "secret-organization"
 def _listener() -> tuple[str, str, str]:
     """A path and a source any connected integration of its provider binds (nothing to provision)."""
     provisioned = {provider for provider, _ in sources.PROVISIONED_PAIRS}
-    for path, row in sources.PATH_SOURCES.items():
+    for path, row in source_paths.PATH_SOURCES.items():
         for s in row:
             if s.kind == "listener" and s.provider not in provisioned | NO_INTEGRATION_PROVIDERS:
                 return s.provider, path, s.key

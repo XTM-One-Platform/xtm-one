@@ -17,9 +17,9 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening as case_opening
 from app.services import ctem_case_versions as case_versions
+from app.services.ctem.cases import case_open, opening_budget
+from app.services.ctem.scoping import fix_resolution, open_cases, opening_pause, pending_events
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -124,9 +124,9 @@ def _opening_on(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
 
     from app.services import ctem_case_owner
 
-    monkeypatch.setattr(case_opening, "is_on", is_on)
-    monkeypatch.setattr(case_opening, "take_opening_token", take)
-    monkeypatch.setattr(loop, "hold_key_lock", no_lock)
+    monkeypatch.setattr(opening_pause, "is_on", is_on)
+    monkeypatch.setattr(opening_budget, "take_opening_token", take)
+    monkeypatch.setattr(open_cases, "hold_key_lock", no_lock)
     monkeypatch.setattr(case_versions, "running_asset_names", running)
     monkeypatch.setattr(ctem_case_owner, "route_for_signal", route)
     return tokens
@@ -141,7 +141,7 @@ async def test_a_manual_signal_joins_the_open_upgrade_case_of_its_product(_openi
     upgrade = _case(["upgrade:google/chrome@latest"], "upgrade")
     session = _Session([upgrade])
     signal = _signal()
-    case = await loop.open_from_signal(_db(session), signal, events=loop.PendingEvents(), now=NOW)
+    case = await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW)
     assert case is upgrade
     assert signal.case_id == upgrade.id
     assert not any(isinstance(r, CtemCase) for r in session.added)
@@ -149,7 +149,7 @@ async def test_a_manual_signal_joins_the_open_upgrade_case_of_its_product(_openi
     # The existing join rule: the most urgent severity and the earliest SLA win.
     assert upgrade.severity == "P1"
     assert upgrade.sla_due_at == NOW + timedelta(hours=24)
-    assert loop.fix_of(signal).key in upgrade.keys
+    assert fix_resolution.fix_of(signal).key in upgrade.keys
     assert _opening_on["taken"] == 0
 
 
@@ -158,7 +158,7 @@ async def test_a_manual_signal_joins_the_open_patch_case_of_its_cve() -> None:
     patch = _case([f"patch:vulnerability/{CVE.lower()}"], "patch", product_label=None)
     session = _Session([patch])
     signal = _signal(evidence={"assets": ["LAPTOP-042"], "cve": CVE})
-    assert await loop.open_from_signal(_db(session), signal, now=NOW) is patch
+    assert await case_open.open_from_signal(_db(session), signal, now=NOW) is patch
     assert signal.case_id == patch.id
 
 
@@ -167,7 +167,7 @@ async def test_an_asset_the_upgrade_case_does_not_run_on_opens_its_own_case() ->
     upgrade = _case(["upgrade:-/chrome@latest"], "upgrade")
     session = _Session([upgrade])
     signal = _signal(evidence={"assets": ["SERVER-9"], "products": ["Chrome"], "cve": CVE})
-    case = await loop.open_from_signal(_db(session), signal, now=NOW)
+    case = await case_open.open_from_signal(_db(session), signal, now=NOW)
     assert case is not None and case is not upgrade
     assert case.remediation_kind == "manual"
     assert upgrade.keys == ["upgrade:-/chrome@latest"]
@@ -177,7 +177,7 @@ async def test_an_asset_the_upgrade_case_does_not_run_on_opens_its_own_case() ->
 async def test_a_signal_on_another_product_opens_its_own_case() -> None:
     upgrade = _case(["upgrade:mozilla/firefox@latest"], "upgrade", product_label="Mozilla Firefox")
     session = _Session([upgrade])
-    case = await loop.open_from_signal(_db(session), _signal(), now=NOW)
+    case = await case_open.open_from_signal(_db(session), _signal(), now=NOW)
     assert case is not None and case is not upgrade and case.remediation_kind == "manual"
 
 
@@ -185,13 +185,13 @@ async def test_a_signal_on_another_product_opens_its_own_case() -> None:
 async def test_a_closed_upgrade_case_is_never_joined() -> None:
     # The lookup reads open cases only: an empty answer stands for a store whose upgrade case is closed.
     session = _Session([])
-    case = await loop.open_from_signal(_db(session), _signal(), now=NOW)
+    case = await case_open.open_from_signal(_db(session), _signal(), now=NOW)
     assert case is not None and case.remediation_kind == "manual"
 
 
 def test_two_subject_spellings_of_one_exposure_key_one_case() -> None:
-    by_cve = loop.fix_of(_signal(CVE))
-    by_name = loop.fix_of(
+    by_cve = fix_resolution.fix_of(_signal(CVE))
+    by_name = fix_resolution.fix_of(
         _signal(
             f"{CVE} in Google Chrome on laptop-042",
             evidence={"assets": ["laptop-042 "], "products": ["CHROME"], "cve": CVE.lower()},
@@ -205,7 +205,7 @@ def test_two_subject_spellings_of_one_exposure_key_one_case() -> None:
 
 
 def test_a_manual_signal_without_a_cve_keeps_its_subject_key() -> None:
-    fix = loop.fix_of(_signal("Some campaign", subject_label="Some campaign", evidence={"assets": ["A"]}))
+    fix = fix_resolution.fix_of(_signal("Some campaign", subject_label="Some campaign", evidence={"assets": ["A"]}))
     assert fix.key == "manual:vulnerability/some campaign"
     assert fix.aliases == ()
 
@@ -215,4 +215,4 @@ async def test_an_open_case_on_the_former_manual_key_is_still_joined() -> None:
     former = _case([f"manual:vulnerability/{CVE.lower()}"], "manual", product_label=None)
     session = _Session([former])
     signal = _signal()
-    assert await loop.open_from_signal(_db(session), signal, now=NOW) is former
+    assert await case_open.open_from_signal(_db(session), signal, now=NOW) is former

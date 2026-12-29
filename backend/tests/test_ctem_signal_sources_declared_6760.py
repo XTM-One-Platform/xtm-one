@@ -19,6 +19,7 @@ from app.integrations.signal_sources import SignalSource, attack_surface_sources
 from app.services import ctem_added_sources as added
 from app.services import ctem_signal_routes as routes
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.signals import source_paths
 from app.services.ctem.signals.stored_routes import Route
 from app.services.organization.profile import SignalSourcesSettings
 
@@ -54,7 +55,7 @@ SHIPPED: dict[str, str] = {
 
 def test_the_shipped_sources_give_the_table_they_had() -> None:
     now = {
-        path: " ".join(s.key + ("" if s.default_on else "~") for s in row) for path, row in sources.PATH_SOURCES.items()
+        path: " ".join(s.key + ("" if s.default_on else "~") for s in row) for path, row in source_paths.PATH_SOURCES.items()
     }
     assert now == SHIPPED
     assert list(now) == list(SHIPPED)
@@ -71,7 +72,7 @@ def test_the_shipped_sources_keep_their_short_names() -> None:
 
 
 def test_the_shipped_scanners_measure_and_the_others_do_not() -> None:
-    connected = {s.provider for row in sources.PATH_SOURCES.values() for s in row}
+    connected = {s.provider for row in source_paths.PATH_SOURCES.values() for s in row}
     assert sources.measuring_source_keys(connected, {}) == [
         "aikido:listener",
         "crowdstrike:sync",
@@ -111,11 +112,11 @@ def invented(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_an_invented_source_is_listed_where_it_says(invented: None) -> None:
-    keys = [s.key for s in sources.PATH_SOURCES["new_vulnerability"]]
+    keys = [s.key for s in source_paths.PATH_SOURCES["new_vulnerability"]]
     assert keys[keys.index("zeta_scan:sync") - 1] == "defender:sync"
     # Without an order of its own, a provider is listed last.
     assert [
-        row[-1].key for row in (sources.PATH_SOURCES[p] for p in ("new_exposure", "stale_asset", "surface_drift"))
+        row[-1].key for row in (source_paths.PATH_SOURCES[p] for p in ("new_exposure", "stale_asset", "surface_drift"))
     ] == ["eta_surface:pass"] * 3
     row = next(r for r in added.catalog() if r["provider"] == "zeta_scan")
     assert row["needs_integration"] is True and row["kinds"] == ["listener", "sync"]
@@ -172,4 +173,4 @@ def test_the_table_follows_a_declaration_removed(invented: None, monkeypatch: py
 def test_a_path_that_does_not_exist_is_refused(invented: None) -> None:
     register_signal_sources("zeta_scan", SignalSource("no_such_path", "sync", "Never"))
     with pytest.raises(ValueError, match="no_such_path"):
-        sources.PATH_SOURCES.get("new_vulnerability")
+        source_paths.PATH_SOURCES.get("new_vulnerability")

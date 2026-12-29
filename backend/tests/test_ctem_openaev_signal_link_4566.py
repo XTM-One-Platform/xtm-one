@@ -119,9 +119,9 @@ async def test_the_repair_rewrites_the_home_links_and_forgets_the_views(monkeypa
     async def _forget(vertical: str) -> None:
         forgotten.append(vertical)
 
-    from app.services import ctem_cases_view
+    from app.services.ctem.cases import view_generation
 
-    monkeypatch.setattr(ctem_cases_view, "forget_all_views", _forget)
+    monkeypatch.setattr(view_generation, "forget_all_views", _forget)
     home = SimpleNamespace(
         id=uuid.uuid4(),
         source_external_id="f-1",

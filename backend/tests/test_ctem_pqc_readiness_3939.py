@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from app.services import ctem_pqc_readiness as readiness
 from app.services import ctem_surface_crypto as crypto
+from app.services.ctem.cases import crypto_severity
 from app.services.ctem_surface_crypto import TlsPosture
 
 # Group names, as TLS registries spell them (not secrets: kept off key= lines for the secret scan).
@@ -40,7 +41,7 @@ def test_n_classical_endpoints_in_one_group_make_one_finding() -> None:
     assert list(rolled) == ["Web shop"]
     group = rolled["Web shop"]
     assert len(group.debt) == 3
-    assert group.severity == readiness.HIGH
+    assert group.severity == crypto_severity.HIGH
     evidence = group.evidence()
     assert evidence["pqc_readiness"]["endpoints_total"] == 3
     assert evidence["quantum_vulnerable"] is True
@@ -108,21 +109,21 @@ def test_severity_rules() -> None:
         hosts = {f"h{i}": {"443/tcp": p} for i, p in enumerate(postures)}
         return readiness.rollup(hosts, dict.fromkeys(hosts, "g"))["g"].severity
 
-    assert sev(CLASSICAL) == readiness.HIGH
-    assert sev(LEGACY) == readiness.HIGH
-    assert sev(CERT_DEBT, HYBRID) == readiness.MEDIUM
-    assert sev(P256_CA) == readiness.MEDIUM
+    assert sev(CLASSICAL) == crypto_severity.HIGH
+    assert sev(LEGACY) == crypto_severity.HIGH
+    assert sev(CERT_DEBT, HYBRID) == crypto_severity.MEDIUM
+    assert sev(P256_CA) == crypto_severity.MEDIUM
     assert sev(HYBRID) is None
 
 
 def test_case_severity_floors_the_gate_decision() -> None:
-    high = {"pqc_readiness": {"severity": readiness.HIGH}}
-    medium = {"pqc_readiness": {"severity": readiness.MEDIUM}}
-    assert readiness.case_severity(high, None) == "P2"
-    assert readiness.case_severity(high, "P3") == "P2"
-    assert readiness.case_severity(high, "P1") == "P1"
-    assert readiness.case_severity(medium, None) == "P3"
-    assert readiness.case_severity({}, "P3") == "P3"
+    high = {"pqc_readiness": {"severity": crypto_severity.HIGH}}
+    medium = {"pqc_readiness": {"severity": crypto_severity.MEDIUM}}
+    assert crypto_severity.case_severity(high, None) == "P2"
+    assert crypto_severity.case_severity(high, "P3") == "P2"
+    assert crypto_severity.case_severity(high, "P1") == "P1"
+    assert crypto_severity.case_severity(medium, None) == "P3"
+    assert crypto_severity.case_severity({}, "P3") == "P3"
 
 
 def test_measured_hybrid_verdict_removes_the_endpoint() -> None:
@@ -144,7 +145,7 @@ def test_measured_classical_verdict_wins_over_an_unknown_reading() -> None:
         {"a.corp.example": "g"},
         {"a.corp.example:443/tcp": crypto.KEX_CLASSICAL},
     )["g"]
-    assert group.severity == readiness.HIGH
+    assert group.severity == crypto_severity.HIGH
 
 
 def test_measured_of_refuses_incomplete_verdicts() -> None:

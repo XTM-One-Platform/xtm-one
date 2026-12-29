@@ -28,8 +28,7 @@ from app.models.organization import Organization
 from app.services import ctem_added_sources as added
 from app.services import ctem_signal_routes as routes_mod
 from app.services import ctem_signal_routes_upgrade as upgrade
-from app.services import ctem_signal_sources as sources
-from app.services.ctem.signals import stored_routes
+from app.services.ctem.signals import source_paths, stored_routes
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.stored_routes import Route, SourceRef
 from app.services.organization import profile as oc
@@ -41,7 +40,7 @@ _B = "22222222-2222-4222-8222-222222222222"
 
 def _provider_path_key() -> tuple[str, str, str]:
     """A provider needing an integration, a path its default-on source feeds, and that source's key."""
-    for path, row in sources.PATH_SOURCES.items():
+    for path, row in source_paths.PATH_SOURCES.items():
         for s in row:
             if s.default_on and s.provider not in NO_INTEGRATION_PROVIDERS:
                 return s.provider, path, s.key
@@ -49,7 +48,7 @@ def _provider_path_key() -> tuple[str, str, str]:
 
 
 def _connected() -> dict[str, set[str]]:
-    providers = {s.provider for row in sources.PATH_SOURCES.values() for s in row}
+    providers = {s.provider for row in source_paths.PATH_SOURCES.values() for s in row}
     return {p: {_A, _B} for p in providers if p not in NO_INTEGRATION_PROVIDERS}
 
 
@@ -76,7 +75,7 @@ def test_the_added_sources_are_the_integrations_the_routes_name() -> None:
 
 def test_an_integration_taken_off_every_source_of_its_provider_is_not_added() -> None:
     provider, _, _ = _provider_path_key()
-    keys = {s.key for row in sources.PATH_SOURCES.values() for s in row if s.provider == provider}
+    keys = {s.key for row in source_paths.PATH_SOURCES.values() for s in row if s.provider == provider}
     profile = oc.parse_profile({"signal_sources": {"excluded_integrations": {k: [_A] for k in keys}}})
     wanted = upgrade.plan(profile, {provider: {_A, _B}})
     assert SourceRef(provider, _A) not in wanted.sources

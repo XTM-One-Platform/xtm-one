@@ -19,9 +19,9 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_case_loop, ctem_case_opening
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scoping import case_join, opening_pause
 
 NOW = datetime(2026, 12, 19, 6, 0, tzinfo=UTC)
 RELATED_QUERY_SECONDS = 0.2
@@ -165,8 +165,8 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(store, "_drop_inventory_held", _held)
     monkeypatch.setattr(store, "facts_of", lambda _row: None)
     monkeypatch.setattr(gate, "decide", _decide)
-    monkeypatch.setattr(ctem_case_opening, "read_paused_verticals", _paused)
-    monkeypatch.setattr(ctem_case_loop, "covering_case", _no_case)
+    monkeypatch.setattr(opening_pause, "read_paused_verticals", _paused)
+    monkeypatch.setattr(case_join, "covering_case", _no_case)
     return now
 
 
@@ -224,7 +224,7 @@ async def test_outside_a_batch_each_call_reads_as_before(clock: SimpleNamespace)
         await store.related_signals(db, row)  # type: ignore[arg-type]
     assert len(db.queries) == 3 and len(db.user_reads) == 3
     for _ in range(2):
-        assert await ctem_case_opening.is_on(db, "cyber")  # type: ignore[arg-type]
+        assert await opening_pause.is_on(db, "cyber")  # type: ignore[arg-type]
     assert clock.settings_reads == 2
 
 

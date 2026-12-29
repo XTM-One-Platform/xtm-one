@@ -15,8 +15,8 @@ import pytest
 
 import app.services.coordination_retention as cr
 from app.core.config import Settings
-from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_retention as retention
+from app.services.ctem.cases import intake_pause
 from app.services.ctem.core import redis_connection
 
 
@@ -91,8 +91,8 @@ class _Redis:
 
 @pytest.mark.asyncio
 async def test_a_running_purge_is_seen_through_the_pause_the_lock_or_a_local_job(monkeypatch):
-    monkeypatch.setitem(purge._LOCAL, "paused", False)
-    monkeypatch.setattr(purge, "_JOBS", set())
+    monkeypatch.setitem(intake_pause.LOCAL, "paused", False)
+    monkeypatch.setattr(intake_pause, "JOBS", set())
     store: set[str] = set()
 
     async def _redis() -> Any:
@@ -100,22 +100,22 @@ async def test_a_running_purge_is_seen_through_the_pause_the_lock_or_a_local_job
 
     monkeypatch.setattr(redis_connection, "connect", _redis)
     assert await retention.purge_running() is False
-    store.add(purge.JOB_LOCK_KEY)
+    store.add(intake_pause.JOB_LOCK_KEY)
     assert await retention.purge_running() is True
     store.clear()
-    store.add(purge.PAUSE_KEY)
+    store.add(intake_pause.PAUSE_KEY)
     assert await retention.purge_running() is True
     store.clear()
     job = asyncio.get_running_loop().create_future()
-    monkeypatch.setattr(purge, "_JOBS", {job})
+    monkeypatch.setattr(intake_pause, "JOBS", {job})
     assert await retention.purge_running() is True
     job.set_result(None)
 
 
 @pytest.mark.asyncio
 async def test_a_redis_outage_never_stops_retention(monkeypatch):
-    monkeypatch.setitem(purge._LOCAL, "paused", False)
-    monkeypatch.setattr(purge, "_JOBS", set())
+    monkeypatch.setitem(intake_pause.LOCAL, "paused", False)
+    monkeypatch.setattr(intake_pause, "JOBS", set())
 
     async def _down() -> Any:
         raise ConnectionError("no redis")

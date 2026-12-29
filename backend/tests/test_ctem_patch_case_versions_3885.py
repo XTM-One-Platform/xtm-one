@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_flaw, inventory_rows
 
 
 def _case(**kw: Any) -> SimpleNamespace:
@@ -71,7 +72,7 @@ def test_a_patch_fix_is_one_version_whatever_the_platform() -> None:
     upgrade = versions.running_versions(rows, product_label="Google Chrome", fixed_version="157.0.8103.50")
     assert upgrade is not None and upgrade["platform_unverified"] is True
     # #6750: the affected range its source states says the later major is past it.
-    flaw = versions.CaseFlaw((("Chrome 157.0.8103.50", "<157.0.8103.50"),))
+    flaw = case_flaw.CaseFlaw((("Chrome 157.0.8103.50", "<157.0.8103.50"),))
     patch = versions.running_versions(
         rows, product_label="Google Chrome", fixed_version="157.0.8103.50", platform_neutral=True, flaw=flaw
     )
@@ -193,7 +194,7 @@ def test_the_assets_read_compares_a_mixed_platform_patch_case_with_its_one_fix()
             "sources": ["defender"],
         },
     ]
-    neutral = versions.versions_on_assets(
+    neutral = inventory_rows.versions_on_assets(
         rows, product_label="Google Chrome", fixed_version="157.0.8103.50", platform_neutral=True
     )
     assert {name: e["status"] for name, e in neutral.items()} == {
@@ -202,5 +203,5 @@ def test_the_assets_read_compares_a_mixed_platform_patch_case_with_its_one_fix()
         "laptop-3": "below_fixed",
     }
     assert not any("status_reason" in e for e in neutral.values())
-    strict = versions.versions_on_assets(rows, product_label="Google Chrome", fixed_version="157.0.8103.50")
+    strict = inventory_rows.versions_on_assets(rows, product_label="Google Chrome", fixed_version="157.0.8103.50")
     assert strict["laptop-1"]["status"] == "not_comparable"

@@ -14,6 +14,7 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
 from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import inventory_rows, product_keys
 from app.services.inventory import software_store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -66,28 +67,28 @@ async def test_the_reads_of_a_case_hold_every_spelling_of_a_program_and_one_of_a
             ("Node.js", {("lapt-1", "24.12.0.0"), ("lapt-2", "24.22.1"), ("lapt-2", "18.15.0")}),
             ("cross-env", {("acme/web", "7.0.3")}),
         ):
-            keys = versions.product_keys(label)
-            rows = await versions._read_asset_rows(session, org.id, keys, None)
-            assert {(r["name"], r["version"]) for r in rows if versions.row_matches(label, r)} == expected
-            grouped, *_rest = await versions._read_rows(session, org.id, keys)
+            keys = product_keys.product_keys(label)
+            rows = await inventory_rows.read_asset_rows(session, org.id, keys, None)
+            assert {(r["name"], r["version"]) for r in rows if inventory_rows.row_matches(label, r)} == expected
+            grouped, *_rest = await inventory_rows.read_rows(session, org.id, keys)
             counted = {
                 version
                 for _vk, _pk, version, vendor, product, _assets, package in grouped
-                if versions.matches_case(label, vendor, product, package=package)
+                if inventory_rows.matches_case(label, vendor, product, package=package)
             }
             assert counted == {version for _name, version in expected}
             case = SimpleNamespace(
                 id=uuid.uuid4(), organization_id=org.id, remediation_kind="upgrade", product_label=label
             )
             assert set(await versions.running_asset_names(session, case)) == {name for name, _version in expected}
-        rows = await versions._read_asset_rows(session, org.id, versions.product_keys("Node.js"), ["lapt-2"])
-        seen = versions.versions_on_assets(
+        rows = await inventory_rows.read_asset_rows(session, org.id, product_keys.product_keys("Node.js"), ["lapt-2"])
+        seen = inventory_rows.versions_on_assets(
             rows, product_label="Node.js", fixed_version="24.22.1", platform_neutral=True
         )["lapt-2"]
         assert seen["status"] == "below_fixed"
         assert seen["second_copy"]["where"] == "Visual Studio Build Tools"
 
         found = await software_store.stored_product_keys(session, org.id)
-        assert versions.covered_keys(found, versions.product_keys("Node.js")) != ()
+        assert inventory_rows.covered_keys(found, product_keys.product_keys("Node.js")) != ()
         counts = await versions.inventory_versions(session, org.id, ["Node.js", "cross-env"])
         assert set(counts["Node.js"]) == {"24.12.0.0", "24.22.1", "18.15.0"}

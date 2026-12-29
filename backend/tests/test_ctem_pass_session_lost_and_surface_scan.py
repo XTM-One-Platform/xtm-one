@@ -22,6 +22,7 @@ from sqlalchemy.exc import PendingRollbackError
 
 from app.services import ctem_background_passes as passes
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scheduling import pass_budget
 
 
 def test_a_dead_session_is_raised_to_the_pass() -> None:
@@ -126,4 +127,4 @@ async def test_the_surface_scan_is_bounded_by_its_own_limit(monkeypatch: pytest.
 
 
 def test_the_surface_scan_limit_is_past_the_cycle_budget() -> None:
-    assert passes.ATTACK_SURFACE_SCAN_SECONDS > passes.PASS_BUDGET_SECONDS + passes.PASS_GRACE_SECONDS
+    assert passes.ATTACK_SURFACE_SCAN_SECONDS > pass_budget.PASS_BUDGET_SECONDS + pass_budget.PASS_GRACE_SECONDS

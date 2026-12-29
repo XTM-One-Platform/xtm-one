@@ -16,6 +16,7 @@ import pytest
 
 from app.agents import opencti_pir_desk as desk
 from app.services import ctem_signals as signals
+from app.services.ctem.cases import signal_record
 
 RULE = "c0ffee00-1111-4222-8333-bbbbbbbbbbbb"
 HITS_KEY = f"pir-desk:hits:{RULE}"
@@ -105,7 +106,7 @@ def test_record_ctem_signal_refuses_a_full_triage_against_partial_hits() -> None
     db = _Db(PARTIAL_HITS)
     with pytest.raises(signals.SignalCoverageRefusedError) as refused:
         asyncio.run(
-            signals.record_signal(
+            signal_record.record_signal(
                 db,  # type: ignore[arg-type]
                 organization_id=uuid.uuid4(),
                 signal=_triage({"verdict": "benign: all 164 rows"}),

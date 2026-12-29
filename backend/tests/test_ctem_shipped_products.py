@@ -10,9 +10,9 @@ import pytest
 from pydantic import ValidationError
 
 from app.integrations.providers.opencti import deliveries as opencti
-from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.scoping import fix_resolution
 from app.services.inventory import rows
 from app.services.organization import categories
 from app.services.organization import profile as oc
@@ -200,4 +200,4 @@ def test_the_opencti_cve_and_the_repository_advisory_share_one_case_key() -> Non
         evidence={"repository": "acme/server", "assets": ["acme/server"]},
     )
     expected = f"patch:vulnerability/{CVE.lower()}"
-    assert loop.fix_of(world).key == loop.fix_of(advisory).key == expected  # type: ignore[arg-type]
+    assert fix_resolution.fix_of(world).key == fix_resolution.fix_of(advisory).key == expected  # type: ignore[arg-type]

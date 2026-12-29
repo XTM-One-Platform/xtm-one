@@ -17,9 +17,10 @@ from typing import Any, cast
 import pytest
 
 from app.agents import builtin_agents
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
+from app.services.ctem.cases import scoping_verdicts
+from app.services.ctem.scoping import case_relevance
 
 NOW = datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
 _RELEVANCE = {"score": 12, "bar": 50, "relevant": False, "below_bar_settled": True}
@@ -103,7 +104,7 @@ async def test_the_refusal_names_every_verdict_and_writes_nothing(field: str, re
     ],
 )
 def test_a_verdict_in_bold_is_read(note: str, verdict: str | None) -> None:
-    assert loop.scoping_verdict(note) == verdict
+    assert scoping_verdicts.scoping_verdict(note) == verdict
 
 
 async def test_an_unproven_note_settled_below_the_bar_closes_as_not_relevant() -> None:
@@ -118,7 +119,7 @@ async def test_an_unproven_note_settled_below_the_bar_closes_as_not_relevant() -
         relevance=dict(_RELEVANCE),
     )
     assert (case.state, case.resolution_kind) == ("resolved", "not_relevant")
-    assert loop.RELEVANCE_KIND in [getattr(row, "kind", None) for row in db.added]
+    assert case_relevance.RELEVANCE_KIND in [getattr(row, "kind", None) for row in db.added]
 
 
 def test_the_persona_says_the_verdict_of_a_not_relevant_close_with_a_fact_unread() -> None:

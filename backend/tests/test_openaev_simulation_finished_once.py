@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_openaev_events as aev
+from app.services.ctem.scoping import openaev_injects
 
 
 class _Redis:
@@ -58,7 +59,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         if state["fail"] == "unread":
             return None
         if state["fail"] == "gone":
-            return aev.GONE
+            return openaev_injects.GONE
         return {"exercise_id": path.rsplit("/", 1)[-1], "exercise_end_date": state["end"]}
 
     async def client() -> Any:
@@ -189,7 +190,7 @@ async def test_the_read_tells_a_missing_object_from_an_unread_one(
     monkeypatch.setattr(_common, "_api", api)
     body = await aev._read_object(str(uuid.uuid4()), "/api/exercises/sim-1")
     if expected == "gone":
-        assert body is aev.GONE
+        assert body is openaev_injects.GONE
     elif expected == "read":
         assert body == {"exercise_end_date": "2026-11-23T15:16:31Z"}
     else:

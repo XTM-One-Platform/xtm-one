@@ -18,8 +18,8 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_cases_store as store
 from app.services import ctem_remediation_decision as rd
+from app.services.ctem.scoping import case_history
 from tests.test_ctem_case_tools import SUMMARY, _remediation_env, env  # noqa: F401 - fixture
 
 _UNPRICED = [
@@ -93,7 +93,7 @@ async def test_a_risk_record_on_the_case_prices_the_recommended_option(
     async def _events(_db: object, case_ids: list[Any]) -> dict[Any, list[Any]]:
         return {cid: [_risk_event(cid, r) for r in records] for cid in case_ids}
 
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     await _decide(env)
     effects = {o["key"]: o["effect"] for o in created[0]["ask"]["options"]}
     assert "expected loss 12,000 USD before, 3,000 USD after" in effects["A"], effects

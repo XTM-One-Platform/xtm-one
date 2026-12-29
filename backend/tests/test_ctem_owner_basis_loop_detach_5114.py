@@ -18,9 +18,9 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_owner as owner_of
 from app.services import ctem_ticketing as tk
+from app.services.ctem.scoping import loop_requests, pending_events
 from tests.test_ctem_case_owner import Session, _signal
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, _case
 from tests.test_ctem_ticketing import FakeSession as _FakeSession
@@ -98,7 +98,7 @@ def test_the_event_and_the_loop_prompt_say_a_loop_request_is_not_a_re_scope() ->
     from app.agents import builtin_agents
     from app.services.platform_events import PLATFORM_EVENTS
 
-    described = PLATFORM_EVENTS[loop.CASE_RESCOPE_REQUESTED]["description"]
+    described = PLATFORM_EVENTS[loop_requests.CASE_RESCOPE_REQUESTED]["description"]
     assert "not a re-scope" in described and "e.g. after an approved re-scope" not in described
     text = repr(vars(builtin_agents))
     assert "never 'Re-scope requested' unless that" in text
@@ -112,7 +112,7 @@ def FakeSession() -> Any:  # noqa: N802 - the shared fake, typed as the session 
 
 
 def _loop_rows(db: Any) -> list[CtemCaseEvent]:
-    return [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == loop.LOOP_REQUESTED]
+    return [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == loop_requests.LOOP_REQUESTED]
 
 
 async def _detached_by_owner(state: str = "remediating") -> tuple[Any, Any, Any, tk.SyncOutcome]:
@@ -120,7 +120,7 @@ async def _detached_by_owner(state: str = "remediating") -> tuple[Any, Any, Any,
     await tk.ensure_ticket(db, case, adapter, SYNC, integration="jira", now=NOW)
     key = tk.managed_ticket(case)["key"]
     adapter.tickets[key] = tk.RemoteTicket(key=key, url="u", status="cancelled", external_status="Done (Won't Do)")
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     outcome = await tk.sync_case(db, case, adapter, SYNC, integration="jira", events=events, now=NOW)
     return case, db, events, outcome
 
@@ -132,7 +132,7 @@ async def test_a_wont_do_detach_asks_the_loop_to_run_again() -> None:
     rows = _loop_rows(db)
     assert len(rows) == 1 and rows[0].actor == "system"
     assert "detached" in (rows[0].reason or "") and "next step" in (rows[0].reason or "")
-    assert loop.CASE_RESCOPE_REQUESTED in repr(vars(events))
+    assert loop_requests.CASE_RESCOPE_REQUESTED in repr(vars(events))
 
 
 @pytest.mark.asyncio

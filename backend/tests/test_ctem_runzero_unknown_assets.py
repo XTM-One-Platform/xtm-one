@@ -12,6 +12,7 @@ import pytest
 from app.integrations.providers.runzero import signals as unknown
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
+from app.services.ctem.signals import source_paths
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000aa")
 
@@ -62,7 +63,7 @@ def test_the_spec_records_on_path_7_lens_outside_subject_asset() -> None:
 
 
 def test_the_runzero_source_is_on_path_7_off_by_default_and_bound_when_connected() -> None:
-    (source,) = [s for s in sources.PATH_SOURCES["surface_drift"] if s.provider == "runzero"]
+    (source,) = [s for s in source_paths.PATH_SOURCES["surface_drift"] if s.provider == "runzero"]
     assert source.kind == "sync" and source.default_on is False
     assert ("runzero", "sync") in sources.sync_pairs({"runzero": {"i-1"}})
     assert ctem_signals.provider_name("runzero") == "runZero"

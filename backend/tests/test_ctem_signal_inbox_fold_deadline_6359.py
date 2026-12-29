@@ -19,6 +19,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.integrations.providers.opencti import deliveries as opencti
 from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.cases import inbox_drain
 
 CVE = "CVE-2026-635901"
 
@@ -161,9 +162,9 @@ async def test_drain_bounds_its_backlog_reads_by_its_deadline(monkeypatch: pytes
     monkeypatch.setattr(inbox, "_superseded", superseded)
     monkeypatch.setattr(inbox, "_fold_into_later", later)
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
-    monkeypatch.setattr(inbox, "_record_row", record_row)
+    monkeypatch.setattr(inbox_drain, "_record_row", record_row)
     monkeypatch.setattr(inbox, "_delete_many", done)
     monkeypatch.setattr(inbox, "_give_back", done)
-    await inbox.drain(10, deadline=120.0)
+    await inbox_drain.drain(10, deadline=120.0)
     expected = inbox.fold_until(120.0, now=100.0)
     assert seen == {"absorb": expected, "superseded": expected, "later": expected}

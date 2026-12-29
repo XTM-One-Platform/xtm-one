@@ -2,7 +2,7 @@
 
 """#6622 on PostgreSQL: a side finding held for its version is decided again once recorded with it.
 
-Through :func:`ctem_case_side_findings.record` and the real scope gate: only the organization's profile, its
+Through :func:`side_finding_record.record` and the real scope gate: only the organization's profile, its
 inventory index and the remote reads are given.
 """
 
@@ -22,12 +22,13 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening, ctem_cve_software
 from app.services import ctem_case_side_findings as side
+from app.services import ctem_cve_software
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.cases import case_open, side_finding_record
+from app.services.ctem.scoping import opening_pause
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -90,7 +91,7 @@ def _world(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ctem_cve_software, "cve_scores", scores)
     monkeypatch.setattr(ctem_cve_software, "cve_software", software)
     monkeypatch.setattr(ctem_cve_software, "cve_fixes", fixes)
-    monkeypatch.setattr(ctem_case_opening, "is_on", paused)
+    monkeypatch.setattr(opening_pause, "is_on", paused)
 
 
 async def _case(session: Any) -> CtemCase:
@@ -120,7 +121,7 @@ async def _write(session: Any, case: CtemCase, *, at: datetime = NOW, **fields: 
     }
     (finding,) = side.parse([{**item, **fields}])
     report: list[dict[str, Any]] = []
-    await side.record(session, case, finding, actor="agent", now=at, recorded_via="tool", report=report)
+    await side_finding_record.record(session, case, finding, actor="agent", now=at, recorded_via="tool", report=report)
     await session.flush()
     return report[0]
 
@@ -165,8 +166,8 @@ async def test_a_re_sighting_that_joins_a_case_answers_the_case(monkeypatch: pyt
         async def join(_db: Any, row: Any, **_k: Any) -> None:
             row.case_id, row.state = case.id, "case_opened"
 
-        monkeypatch.setattr(ctem_case_opening, "is_on", on)
-        monkeypatch.setattr(loop, "open_from_signal", join)
+        monkeypatch.setattr(opening_pause, "is_on", on)
+        monkeypatch.setattr(case_open, "open_from_signal", join)
         joined = await _write(session, case, at=NOW + timedelta(hours=1), running_version="10.0.20348.2000")
         assert joined["state"] == "case_opened" and joined["case_id"] == str(case.id)
         assert "reason_code" not in joined and "next" not in joined
@@ -184,8 +185,8 @@ async def test_a_case_the_database_refuses_leaves_the_signal_confirmed_and_answe
         row.state = "no such state"
         await db.flush()
 
-    monkeypatch.setattr(ctem_case_opening, "is_on", on)
-    monkeypatch.setattr(loop, "open_from_signal", refused)
+    monkeypatch.setattr(opening_pause, "is_on", on)
+    monkeypatch.setattr(case_open, "open_from_signal", refused)
     async with _database() as sessions, sessions() as session:
         answer = await _write(session, await _case(session), running_version="10.0.20348.2000")
         assert answer["recorded"] is True and answer["state"] == "confirmed"

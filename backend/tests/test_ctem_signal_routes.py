@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, CtemSignalRoute
 from app.services import ctem_signal_routes as routes_mod
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.signals import source_paths
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.stored_routes import Route
 from app.services.organization import profile as oc
@@ -23,12 +24,12 @@ _B = "22222222-2222-4222-8222-222222222222"
 
 
 def _connected() -> dict[str, set[str]]:
-    providers = {s.provider for row in sources.PATH_SOURCES.values() for s in row}
+    providers = {s.provider for row in source_paths.PATH_SOURCES.values() for s in row}
     return {p: {_A, _B} for p in providers if p not in NO_INTEGRATION_PROVIDERS}
 
 
-def _first(predicate: Callable[[sources.Source], bool]) -> tuple[str, sources.Source]:
-    for path, row in sources.PATH_SOURCES.items():
+def _first(predicate: Callable[[source_paths.Source], bool]) -> tuple[str, source_paths.Source]:
+    for path, row in source_paths.PATH_SOURCES.items():
         for s in row:
             if predicate(s):
                 return path, s
@@ -63,7 +64,7 @@ def test_the_routes_of_a_profile_record_what_the_exclusions_record(index: int) -
     routes = routes_mod.routes_from_profile(profile, connected)
     excluded = sources.parse_excluded(profile)
     taken_off = sources.parse_excluded_integrations(profile)
-    for path, row in sources.PATH_SOURCES.items():
+    for path, row in source_paths.PATH_SOURCES.items():
         for s in row:
             ids = [None] if s.provider in NO_INTEGRATION_PROVIDERS else sorted(connected[s.provider])
             for iid in ids:
@@ -96,7 +97,7 @@ def test_a_provider_with_no_connected_integration_gets_no_route() -> None:
     providers = {r.source_key.split(":", 1)[0] for r in routes}
     assert providers <= NO_INTEGRATION_PROVIDERS
     # XTM One's own inventory evaluation needs no integration and keeps recording.
-    key = sources.source_key(*sources.INVENTORY_PASS)
+    key = source_paths.source_key(*source_paths.INVENTORY_PASS)
     assert any(r.source_key == key for r in routes)
 
 

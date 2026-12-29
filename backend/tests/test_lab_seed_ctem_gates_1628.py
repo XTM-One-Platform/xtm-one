@@ -33,6 +33,7 @@ def _seed():
 def test_the_seed_covers_every_record_status_on_known_gate_keys():
     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
     from app.services import ctem_case_gate_records as records
+    from app.services.ctem.cases import gate_keys
 
     module = _seed()
     statuses = {status for _, _, status in module.GATES} | {"passed_automatically"}
@@ -41,7 +42,7 @@ def test_the_seed_covers_every_record_status_on_known_gate_keys():
     assert len(set(gates)) == len(gates) and set(gates) <= set(CTEM_GATE_KEYS)
     for gate, prefix, _ in module.GATES:
         # The case page finds the item by the same key the personas file it under.
-        assert records.item_keys("c")[prefix + "c"] == gate
+        assert gate_keys.item_keys("c")[prefix + "c"] == gate
     reason = records.reason_kind(module.POLICY_GATE[1], "passed_automatically")
     assert reason and reason["kind"] == "runbook"
 
@@ -165,12 +166,12 @@ def test_the_seeded_threat_package_reads_drafted_after_the_review_answer():
     """Gap lab-ctem-screens-no-threat-package: the package card renders without a fetch override."""
     from types import SimpleNamespace
 
-    from app.services import ctem_case_loop as loop
     from app.services import ctem_cases_view as view
+    from app.services.ctem.cases import threat_package
 
     module = _seed()
-    assert loop._GROUPING_ID.match(module.PACKAGE["grouping_id"])
-    assert loop._DRAFT_URL.match(module.PACKAGE["url"])
+    assert threat_package._GROUPING_ID.match(module.PACKAGE["grouping_id"])
+    assert threat_package.DRAFT_URL.match(module.PACKAGE["url"])
     now = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
     events = []
     for row in module.plan("case-1", now):

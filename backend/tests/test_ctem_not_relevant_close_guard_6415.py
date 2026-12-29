@@ -19,10 +19,11 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import relevance_record
+from app.services.ctem.scoping import case_relevance
 
 NOW = datetime(2026, 12, 21, 14, 0, tzinfo=UTC)
 _T0 = NOW - timedelta(hours=2)
@@ -38,7 +39,7 @@ def _scoping(at: datetime, verdict: str, **figures: Any) -> list[Any]:
     """A ``Verdict scoping:`` note and its relevance record, written at the same instant."""
     return [
         _row("note", at, reason=f"Verdict scoping: {verdict}."),
-        _row(loop.RELEVANCE_KIND, at, evidence=json.dumps(loop.relevance_record(figures))),
+        _row(case_relevance.RELEVANCE_KIND, at, evidence=json.dumps(relevance_record.relevance_record(figures))),
     ]
 
 
@@ -192,10 +193,10 @@ def test_check_transition_holds_an_agent_with_the_reason_given_never_a_person() 
 
 
 def test_the_relevance_record_keeps_the_flag_and_checks_it() -> None:
-    assert loop.relevance_record(_UNSETTLED)["below_bar_settled"] is False
-    assert "below_bar_settled" not in loop.relevance_record({"score": 45, "bar": 50})
+    assert relevance_record.relevance_record(_UNSETTLED)["below_bar_settled"] is False
+    assert "below_bar_settled" not in relevance_record.relevance_record({"score": 45, "bar": 50})
     with pytest.raises(rules.CaseRuleError, match="below_bar_settled"):
-        loop.relevance_record({"score": 45, "bar": 50, "below_bar_settled": "no"})
+        relevance_record.relevance_record({"score": 45, "bar": 50, "below_bar_settled": "no"})
 
 
 def test_the_case_read_serves_the_flag_when_recorded() -> None:

@@ -19,6 +19,8 @@ import pytest
 
 from app.services import ctem_scope_gate_store as gate_store
 from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.cases import inbox_drain
+from app.services.ctem.scoping import gate_reads
 
 
 def _rows(attempts: int, count: int = 1) -> list[Any]:
@@ -69,7 +71,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, rows: list[Any], record: Any) -> dic
         seen["dead"].append((row_id, error))
 
     monkeypatch.setattr(database, "async_session", lambda: _Session())
-    monkeypatch.setattr(inbox, "record", record)
+    monkeypatch.setattr(inbox_drain, "record", record)
     # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete_many", lambda ids, _one=delete: asyncio.gather(*(_one(i) for i in ids)))
@@ -88,7 +90,7 @@ async def _slow(*_a: Any, **_k: Any) -> bool:
 @pytest.mark.asyncio
 async def test_a_delivery_slow_every_time_is_dead_lettered_at_the_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = _patch(monkeypatch, _rows(inbox.MAX_SLOW_ATTEMPTS - 1), _slow)
-    counts = await inbox.drain(1)
+    counts = await inbox_drain.drain(1)
     assert counts["dead_lettered"] == 1 and counts["retried"] == 0
     # #4280: kept with its reason, never deleted.
     assert seen["deleted"] == []
@@ -98,7 +100,7 @@ async def test_a_delivery_slow_every_time_is_dead_lettered_at_the_cap(monkeypatc
 @pytest.mark.asyncio
 async def test_a_slow_delivery_under_the_cap_keeps_its_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = _patch(monkeypatch, _rows(2), _slow)
-    counts = await inbox.drain(1)
+    counts = await inbox_drain.drain(1)
     assert counts["retried"] == 1 and counts["dead_lettered"] == 0
     assert seen["deleted"] == [] and seen["given_back"] == [] and [r for r, _ in seen["retried"]] == [0]
 
@@ -109,7 +111,7 @@ async def test_the_drain_reads_the_fewest_attempts_first(monkeypatch: pytest.Mon
         return True
 
     seen = _patch(monkeypatch, _rows(0), fast)
-    await inbox.drain(2)
+    await inbox_drain.drain(2)
     # #4280: the fresh lane is read first (newest first), then the backlog by attempts, then age.
     selects = [str(s) for s in seen["statements"] if type(s).__name__.lower() == "select"]
     backlog = selects[1].split("ORDER BY", 1)[1]
@@ -128,9 +130,9 @@ async def test_one_drain_pass_shares_the_gate_reads(monkeypatch: pytest.MonkeyPa
     async def ready(_deadline: float) -> bool:
         return True
 
-    monkeypatch.setattr(inbox, "drain", drain)
-    monkeypatch.setattr(inbox, "_gate_reads_ready", ready)
-    await inbox.drain_within(1.0)
+    monkeypatch.setattr(inbox_drain, "drain", drain)
+    monkeypatch.setattr(gate_reads, "cached_reads_ready", ready)
+    await inbox_drain.drain_within(1.0)
     assert shared and shared[0] is not None
     assert gate_store._SHARED_READS.get() is None
 
@@ -167,7 +169,7 @@ async def test_a_retried_older_update_never_wins_over_a_newer_one(monkeypatch: p
 
     # The SELECT orders by attempts first: the newer row (0 attempts) comes back before the older (3).
     seen = _patch(monkeypatch, [newer, older], record)
-    counts = await inbox.drain(2)
+    counts = await inbox_drain.drain(2)
     assert counts["coalesced"] == 1 and counts["recorded"] == 1
     assert seen["deleted"][0] == "old"
     assert recorded == [newer.payload]

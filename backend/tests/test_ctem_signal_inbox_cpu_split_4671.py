@@ -20,8 +20,10 @@ from typing import Any
 import pytest
 
 from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.cases import inbox_drain
 from app.services.ctem.core import cpu_lanes
 from app.services.ctem.core.cpu_lanes import LANE_CPU_PREFIX, PASS_PHASES
+from app.services.ctem.scoping import gate_reads
 
 
 def _spin(seconds: float) -> str:
@@ -89,12 +91,12 @@ async def test_a_pass_logs_the_split_of_its_cpu(
         return counts
 
     monkeypatch.setattr(inbox, "_SHARED_GATE_READS", {("profile", org): (time.monotonic(), "profile")})
-    monkeypatch.setattr(inbox, "_prepare_task", None)
+    monkeypatch.setattr(gate_reads, "_prepare_task", None)
     monkeypatch.setattr(inbox, "_primary_organization_id", primary)
-    monkeypatch.setattr(inbox, "drain", drain)
+    monkeypatch.setattr(inbox_drain, "drain", drain)
     monkeypatch.setattr(inbox, "drain_workers", lambda: 1)
     with caplog.at_level(logging.INFO, logger=inbox.__name__):
-        await inbox.drain_within(5.0)
+        await inbox_drain.drain_within(5.0)
     lines = [r.getMessage() for r in caplog.records if "pass phases" in r.getMessage()]
     assert len(lines) == 1
     assert "process CPU" in lines[0] and "(loop " in lines[0] and "lane resolve " in lines[0] and "other " in lines[0]

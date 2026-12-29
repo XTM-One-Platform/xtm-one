@@ -14,13 +14,13 @@ import pytest
 
 from app.core.config import settings
 from app.services import (
-    ctem_case_loop,
     ctem_code_findings,
     ctem_scanner_findings,
     ctem_scope_gate_store,
-    ctem_signals,
     exposure_findings,
 )
+from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
+from app.services.ctem.scoping import pending_events
 
 ORG = uuid.uuid4()
 START = datetime(2026, 12, 14, 3, 30, 49, tzinfo=UTC)
@@ -69,11 +69,11 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         seen["routed"].append(kw["signal"].source_external_id)
         return SimpleNamespace(id=uuid.uuid4()), True
 
-    async def _gate(_db: Any, _signal: Any, *, created: bool) -> ctem_case_loop.PendingEvents:
+    async def _gate(_db: Any, _signal: Any, *, created: bool) -> pending_events.PendingEvents:
         # What the gate runs under: the inbox's record-time gate and shared organization reads, or not.
         seen["local"].add(ctem_scope_gate_store._RECORD_TIME_LOCAL.get())
         seen["shared"].add(ctem_scope_gate_store._SHARED_READS.get() is not None)
-        return ctem_case_loop.PendingEvents()
+        return pending_events.PendingEvents()
 
     async def _prepare(_db: Any, _org: Any) -> None:
         seen["prepared"] += 1
@@ -96,15 +96,15 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     from app.services import ctem_signal_sources
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     monkeypatch.setattr(ctem_scope_gate_store, "prepare_shared_reads", _prepare)
     monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
-    monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
+    monkeypatch.setattr(member_close, "close_signal_members", _close)
     monkeypatch.setattr(exposure_findings, "record", _layer)
     monkeypatch.setattr(exposure_findings, "mark_used", _used)
     monkeypatch.setattr(ctem_signal_sources, "excluded_sources", _excluded)
-    monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
+    monkeypatch.setattr(code_finding_events, "publish_after_commit", lambda _db, _p: None)
     return seen
 
 

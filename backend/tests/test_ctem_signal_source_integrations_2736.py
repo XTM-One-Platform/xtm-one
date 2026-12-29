@@ -12,6 +12,7 @@ import pytest
 
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.cases import source_events
 from app.services.organization.profile import SignalSourcesSettings
 
 PROD = str(uuid.uuid4())
@@ -112,18 +113,18 @@ async def test_a_delivery_of_an_excluded_integration_records_nothing(monkeypatch
         return SimpleNamespace(), True
 
     import app.core.database as database
-    import app.services.ctem_signals as ctem_signals
     import app.services.organizations as organizations
+    from app.services.ctem.cases import signal_record
 
     monkeypatch.setattr(database, "async_session", lambda: _Db())
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(sources, "excluded_sources", _no_exclusions)
     monkeypatch.setattr(sources, "excluded_integrations", _by_integration)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
     sources.forget_exclusions()
     try:
         assert (
-            await listeners.note_event(
+            await source_events.note_event(
                 "github", "dependabot_alert.created", _dependabot(), verified=True, integration_id=LAB
             )
             is False
@@ -131,12 +132,12 @@ async def test_a_delivery_of_an_excluded_integration_records_nothing(monkeypatch
         assert recorded == []
         # Cached now: the next excluded delivery is dropped before any session.
         assert sources.cached_integration_exclusions() is not None
-        await listeners.note_event(
+        await source_events.note_event(
             "github", "dependabot_alert.created", _dependabot(), verified=True, integration_id=PROD
         )
         assert len(recorded) == 1
         # No integration named (a caller that does not know it): recorded, as before.
-        await listeners.note_event("github", "dependabot_alert.created", _dependabot(), verified=True)
+        await source_events.note_event("github", "dependabot_alert.created", _dependabot(), verified=True)
         assert len(recorded) == 2
     finally:
         sources.forget_exclusions()
@@ -209,9 +210,9 @@ async def test_note_event_stamps_a_verified_delivery_only(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(sources, "note_delivery", _stamp)
     # An event no listener maps still proves the integration delivers.
-    await listeners.note_event("github", "push", {}, verified=True, integration_id=PROD)
-    await listeners.note_event("github", "push", {}, verified=False, integration_id=LAB)
-    await listeners.note_event("github", "push", {}, verified=True)
+    await source_events.note_event("github", "push", {}, verified=True, integration_id=PROD)
+    await source_events.note_event("github", "push", {}, verified=False, integration_id=LAB)
+    await source_events.note_event("github", "push", {}, verified=True)
     assert stamped == [("github", PROD)]
 
 

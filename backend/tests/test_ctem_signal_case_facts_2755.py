@@ -15,13 +15,14 @@ from typing import cast
 
 from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_version_match as version_match
 from app.services.builtin_tools.ctem_cases import _cve_rollups
 from app.services.ctem.assets import signal_facts
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import product_labels
+from app.services.ctem.scoping import fix_resolution
 
 NOW = datetime.now(UTC)
 CVE = "CVE-2024-9680"
@@ -89,39 +90,39 @@ def test_a_signal_row_without_a_cve_carries_no_cve_fields() -> None:
 
 
 def test_product_label_falls_back_to_the_evidence_software() -> None:
-    assert loop._product_label(_signal()) == "Mozilla Thunderbird"
+    assert product_labels.product_label(_signal()) == "Mozilla Thunderbird"
 
 
 def test_product_label_of_a_reader_fix_still_wins() -> None:
     evidence = {**EVIDENCE, "case_fix": {"product_label": "Thunderbird ESR"}}
-    assert loop._product_label(_signal(evidence=evidence)) == "Thunderbird ESR"
+    assert product_labels.product_label(_signal(evidence=evidence)) == "Thunderbird ESR"
 
 
 def test_product_label_is_never_a_composite_reference() -> None:
-    assert loop._product_label(_signal(evidence={"cve": CVE})) is None
-    assert loop._product_label(_signal(subject_ref="NGINX", subject_label="NGINX", evidence={})) == "NGINX"
+    assert product_labels.product_label(_signal(evidence={"cve": CVE})) is None
+    assert product_labels.product_label(_signal(subject_ref="NGINX", subject_label="NGINX", evidence={})) == "NGINX"
 
 
 def test_fix_of_a_composite_software_ref_keys_on_the_evidence_product() -> None:
-    fix = loop.fix_of(_signal())
+    fix = fix_resolution.fix_of(_signal())
     assert fix.kind == "upgrade"
     assert fix.key == "upgrade:-/mozilla thunderbird@latest"
     assert fix.title == "Upgrade Mozilla Thunderbird to a fixed version"
     # The key an open case opened before #2755 holds is still joined.
     assert fix.aliases == (f"upgrade:-/{REF.lower()}@latest",)
     # Another spelling of the same product's reference lands on the same case.
-    other = loop.fix_of(_signal(subject_ref="host-2:thunderbird:115.9:CVE-2024-9680"))
+    other = fix_resolution.fix_of(_signal(subject_ref="host-2:thunderbird:115.9:CVE-2024-9680"))
     assert other.key == fix.key
 
 
 def test_fix_of_a_software_signal_naming_its_fixed_version_keys_on_it() -> None:
-    fix = loop.fix_of(_signal(evidence={**EVIDENCE, "fixed_version": "115.16.0"}))
+    fix = fix_resolution.fix_of(_signal(evidence={**EVIDENCE, "fixed_version": "115.16.0"}))
     assert fix.key == "upgrade:-/mozilla thunderbird@115.16.0"
     assert fix.fixed_version == "115.16.0" and fix.title == "Upgrade Mozilla Thunderbird to 115.16.0"
 
 
 def test_fix_of_a_plain_software_subject_is_unchanged() -> None:
-    fix = loop.fix_of(_signal(subject_ref="NGINX", subject_label="NGINX", evidence={}))
+    fix = fix_resolution.fix_of(_signal(subject_ref="NGINX", subject_label="NGINX", evidence={}))
     assert fix.key == "upgrade:-/nginx@latest" and fix.aliases == ()
     assert fix.title == "Upgrade NGINX to a fixed version"
 

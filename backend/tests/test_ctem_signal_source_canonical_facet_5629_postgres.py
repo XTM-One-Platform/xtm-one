@@ -22,6 +22,7 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_signals as signals
+from app.services.ctem.cases import signal_record
 from tests.scratch_database import scratch_database, with_referenced_tables
 
 pytestmark = pytest.mark.integration
@@ -43,7 +44,7 @@ async def _seeded(session: AsyncSession) -> uuid.UUID:
     session.add(org)
     await session.flush()
     for n, stored in enumerate(STORED, start=1):
-        row, _ = await signals.record_signal(
+        row, _ = await signal_record.record_signal(
             session,
             organization_id=org.id,
             signal=signals.SignalInput(

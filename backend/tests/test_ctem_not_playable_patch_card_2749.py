@@ -10,6 +10,7 @@ from typing import Any
 
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.decisions import validation_leads
 from app.services.decision_ask import (
     CUT_MARK,
     MAX_CONTEXT_CHARS,
@@ -172,7 +173,7 @@ def test_a_long_agent_context_keeps_its_figure_and_ask_lines() -> None:
     context = filler * 8 + "The upgrade costs 12 hours of IT time. Which validation do you choose?"
     out = _complete({**_ASK, "context": context})
     kept = str(out["context"])
-    assert kept.startswith(scenario_mod.NOT_PLAYABLE_LEAD)
+    assert kept.startswith(validation_leads.NOT_PLAYABLE_LEAD)
     assert len(kept) <= MAX_CONTEXT_CHARS and CUT_MARK not in kept
     assert "The upgrade costs 12 hours of IT time." in kept
     assert "Which validation do you choose?" in kept

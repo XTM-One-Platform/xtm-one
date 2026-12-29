@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 from app.services import software_names as names
-from app.services.ctem_case_versions import publisher_key
+from app.services.ctem.assets.inventory_rows import publisher_key
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import software_store as sw
 from app.services.inventory.connectors import microsoft

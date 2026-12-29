@@ -15,7 +15,7 @@ import pytest
 
 from app.services import ctem_cases_view as view_of
 from app.services import work_item_case_decision_fold as fold
-from app.services.ctem_detection_platform import detection_platform
+from app.services.ctem.cases.detection_platform import detection_platform
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 from tests.test_ctem_case_tools_budget import history  # noqa: F401 - fixture
 
@@ -123,7 +123,7 @@ async def test_a_second_change_on_a_technique_answers_facts_and_files_nothing(
 
 
 def test_record_applied_change_writes_the_replaced_ids_and_the_platform() -> None:
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import change_record
 
     added: list[Any] = []
     db: Any = SimpleNamespace(add=added.append)
@@ -138,7 +138,7 @@ def test_record_applied_change_writes_the_replaced_ids_and_the_platform() -> Non
     }
     # The status move reads more of the case than this fake holds; the event is added before it.
     with contextlib.suppress(Exception):
-        loop.record_applied_change(db, case, change, actor="agent", now=_NOW)
+        change_record.record_applied_change(db, case, change, actor="agent", now=_NOW)
     evidence = json.loads(next(e for e in added if getattr(e, "kind", "") == "applied_change").evidence)
 
     assert evidence["replaces"] == ["744"] and evidence["platform"] == "defender"

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.services.ctem_case_versions import keys_match, product_match_key
+from app.services.ctem.assets.inventory_rows import keys_match, product_match_key
 
 
 @pytest.mark.parametrize(

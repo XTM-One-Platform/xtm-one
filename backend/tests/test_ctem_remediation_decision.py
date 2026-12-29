@@ -13,6 +13,7 @@ import pytest
 
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
 from app.services import ctem_remediation_decision as rd
+from app.services.ctem.cases import decision_notes
 
 #: Where each figure of the options below was read (#2935): a scenario run and two what-ifs.
 SOURCES = {
@@ -50,7 +51,7 @@ def _parsed() -> list[rd.RemediationOption]:
 
 
 def test_the_gate_key_is_in_the_ctem_catalog() -> None:
-    assert rd.GATE_KEY in CTEM_GATE_KEYS
+    assert decision_notes.GATE_KEY in CTEM_GATE_KEYS
 
 
 def test_no_threshold_is_decided_by_policy() -> None:

@@ -18,9 +18,9 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_loop as case_loop
 from app.services import ctem_validation_scenario as scenario_mod
 from app.services import ctem_validation_window as window_mod
+from app.services.ctem.cases import exposure_paths, validation_record
 
 _SCENARIO_ID = "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
 _NOW = datetime(2026, 12, 15, 8, 0, tzinfo=UTC)
@@ -143,7 +143,7 @@ def test_listed_ids_dropped_with_no_window_are_counted() -> None:
 
 def test_the_partial_entry_keeps_technique_ids_only() -> None:
     raw = ["T1003", "0F6A3C2E-1B2D-4C5E-9F80-1A2B3C4D5E6F", "T1021.002"]
-    kept = [t for t in case_loop._untested_ids(raw) if case_loop._TECHNIQUE_ID.match(t.upper())]
+    kept = [t for t in validation_record._untested_ids(raw) if exposure_paths.TECHNIQUE_ID.match(t.upper())]
     assert kept == ["T1003", "T1021.002"]
 
 

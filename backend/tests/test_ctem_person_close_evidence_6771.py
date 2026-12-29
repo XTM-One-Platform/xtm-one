@@ -16,9 +16,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_write_guard as guard
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import case_publish
+from app.services.ctem.scoping import case_history, case_relevance, pending_events
 from app.services.ctem.signals.case_link import SIGNAL_HELD, SIGNAL_HELD_ACCEPTED, SIGNAL_HELD_CLOSED
 from tests.test_ctem_case_tools import NOW, env  # noqa: F401  (fixture)
 
@@ -88,12 +88,12 @@ def _closed_case(env: Any, monkeypatch: pytest.MonkeyPatch, state: str, *since: 
     async def _people(_db: object, _history: object) -> set[str]:
         return {PERSON}
 
-    async def _publish(_pending: loop.PendingEvents) -> None:
+    async def _publish(_pending: pending_events.PendingEvents) -> None:
         return None
 
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     monkeypatch.setattr(guard, "people_among", _people)
-    monkeypatch.setattr(loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
 
 
 async def _reopen(env: SimpleNamespace) -> str:  # noqa: F811
@@ -160,5 +160,5 @@ async def test_a_cve_an_agent_maps_adds_no_issue_and_does_not_lift_the_close(
     mapped = {"cve": "CVE-2026-0002", "basis": "the advisory names it", "source": "the vendor's advisory page"}
     answer = await env.call("update_ctem_case", case_id=str(env.case.id), cves=[mapped])
     kinds = {r.kind for r in env.db.added if isinstance(r, CtemCaseEvent)}
-    assert loop.CVE_RECORD_KIND in kinds and not kinds & guard.NEW_EVIDENCE_KINDS, answer
+    assert case_relevance.CVE_RECORD_KIND in kinds and not kinds & guard.NEW_EVIDENCE_KINDS, answer
     assert (await _reopen(env)).startswith("Refused:")

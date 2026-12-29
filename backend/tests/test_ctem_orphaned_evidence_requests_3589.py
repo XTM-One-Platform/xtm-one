@@ -17,7 +17,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases_store as store
-from app.services import ctem_gate_order
+from app.services.ctem.cases import close_cancel, evidence_requests
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _case
 
@@ -53,8 +53,8 @@ async def test_a_closed_case_with_no_open_item_gets_its_request_answered() -> No
     assert await store.answer_orphaned_evidence_requests(db, now=NOW) == 1  # type: ignore[arg-type]
     (answer,) = db.added
     assert (answer.actor, answer.kind, answer.to_value) == (SYSTEM_ACTOR, "evidence_request", "answered")
-    assert (answer.reason, answer.evidence) == ("Installed version of openssl", store.OBSOLETE_EVIDENCE_REQUEST)
-    assert ctem_gate_order.open_evidence_requests([asked, answer]) == []
+    assert (answer.reason, answer.evidence) == ("Installed version of openssl", close_cancel.OBSOLETE_EVIDENCE_REQUEST)
+    assert evidence_requests.open_evidence_requests([asked, answer]) == []
 
 
 async def test_a_request_opened_after_the_close_stays_open() -> None:
@@ -64,7 +64,7 @@ async def test_a_request_opened_after_the_close_stays_open() -> None:
     db = _SweepDb([case], [before, after])
     assert await store.answer_orphaned_evidence_requests(db, now=NOW) == 1  # type: ignore[arg-type]
     assert [e.reason for e in db.added] == ["Asked before the close"]
-    assert ctem_gate_order.open_evidence_requests([before, after, *db.added]) == ["Asked after the close"]
+    assert evidence_requests.open_evidence_requests([before, after, *db.added]) == ["Asked after the close"]
 
 
 async def test_nothing_selected_writes_nothing() -> None:

@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from app.services import software_names as names
-from app.services.ctem_case_versions import keys_match, product_match_key
+from app.services.ctem.assets.inventory_rows import keys_match, product_match_key
 from app.services.inventory import software_store
 from app.services.inventory.connectors.microsoft import intune_software
 

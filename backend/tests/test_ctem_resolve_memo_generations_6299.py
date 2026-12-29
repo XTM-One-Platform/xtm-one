@@ -20,6 +20,7 @@ from typing import Any
 
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scoping import read_cache
 
 #: Rebuilds of the profile and index the soak runs (about 2.5 hours of ctem.one passes at 5 minutes each).
 GENERATIONS = 30
@@ -82,4 +83,4 @@ async def test_a_generation_in_use_keeps_its_resolves(monkeypatch: Any) -> None:
 
 
 async def test_the_window_covers_a_pass_started_on_the_previous_generation() -> None:
-    assert store.RESOLVE_GENERATION_SECONDS >= store.READ_CACHE_SECONDS
+    assert store.RESOLVE_GENERATION_SECONDS >= read_cache.READ_CACHE_SECONDS

@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_signals as signals
+from app.services.ctem.cases import signal_record
 from app.services.ctem_scope_gate_store import RE_DECIDED_ON_SIGHTING
 from tests.test_ctem_signals_postgres import _database, _org
 
@@ -34,7 +35,7 @@ def _finding(label: str) -> signals.SignalInput:
 async def test_a_replayed_sighting_refreshes_the_label_and_adds_no_row() -> None:
     async with _database() as sessions, sessions() as session:
         org = await _org(session, "A")
-        first, created = await signals.record_signal(
+        first, created = await signal_record.record_signal(
             session,
             organization_id=org,
             signal=_finding("CVE-2026-0001 CVE-2026-0001"),
@@ -45,7 +46,7 @@ async def test_a_replayed_sighting_refreshes_the_label_and_adds_no_row() -> None
         first.state = "to_validate"
         first.decision = {"reason_code": "subject_unresolved"}
         await session.commit()
-        again, created_again = await signals.record_signal(
+        again, created_again = await signal_record.record_signal(
             session,
             organization_id=org,
             signal=_finding("CVE-2026-0001"),

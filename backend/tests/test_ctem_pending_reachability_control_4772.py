@@ -16,8 +16,8 @@ from types import SimpleNamespace
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
 from app.services import ctem_reachability_control as reach
+from app.services.ctem.cases import validation_record
 
 NOW = datetime(2026, 12, 11, 5, 0, tzinfo=UTC)
 TARGET = "www.example.com:443"
@@ -119,7 +119,7 @@ async def test_pending_then_not_exposed_keeps_the_control_and_resolves():
     case = _case()
     pending = reach.parse_control({"target": TARGET}, result="pending")
     assert pending is not None
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),
         case,
         provider="openaev",
@@ -140,7 +140,7 @@ async def test_pending_then_not_exposed_keeps_the_control_and_resolves():
     known = reach.pending_control(case.validations, "openaev", "sim-1")
     final = reach.parse_control({"answered": True}, result="not_exposed", known=known)
     assert final is not None
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),
         case,
         provider="openaev",

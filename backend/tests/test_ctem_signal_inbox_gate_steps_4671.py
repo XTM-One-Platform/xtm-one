@@ -18,6 +18,7 @@ import pytest
 
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.cases import signal_admission
 from app.services.ctem.core.cpu_lanes import EVALUATE_TIMINGS, PASS_PHASES
 
 NOW = datetime(2026, 12, 11, 9, 0, tzinfo=UTC)
@@ -55,7 +56,8 @@ def _row() -> Any:
 
 
 def _patch(monkeypatch: pytest.MonkeyPatch, *, opening: bool) -> None:
-    from app.services import ctem_case_loop, ctem_case_opening
+    from app.services.ctem.cases import case_open
+    from app.services.ctem.scoping import opening_pause
 
     async def _evaluate(_db: Any, row: Any, **_kw: Any) -> None:
         timings = EVALUATE_TIMINGS.get()
@@ -72,8 +74,8 @@ def _patch(monkeypatch: pytest.MonkeyPatch, *, opening: bool) -> None:
         return None
 
     monkeypatch.setattr(store, "evaluate", _evaluate)
-    monkeypatch.setattr(ctem_case_opening, "is_on", _is_on)
-    monkeypatch.setattr(ctem_case_loop, "open_from_signal", _open)
+    monkeypatch.setattr(opening_pause, "is_on", _is_on)
+    monkeypatch.setattr(case_open, "open_from_signal", _open)
 
 
 async def test_the_gate_parts_are_added_to_the_record_steps_of_the_pass(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -81,8 +83,8 @@ async def test_the_gate_parts_are_added_to_the_record_steps_of_the_pass(monkeypa
     phases = inbox._phases()
     token = PASS_PHASES.set(phases)
     try:
-        await store.evaluate_after_record(_db(), _row(), created=True)
-        await store.evaluate_after_record(_db(), _row(), created=True)
+        await signal_admission.evaluate_after_record(_db(), _row(), created=True)
+        await signal_admission.evaluate_after_record(_db(), _row(), created=True)
     finally:
         PASS_PHASES.reset(token)
     assert phases[inbox.RECORD_STEP_PREFIX + "gate reads"] == 1.0
@@ -96,7 +98,7 @@ async def test_the_gate_parts_are_added_to_the_record_steps_of_the_pass(monkeypa
 async def test_outside_a_pass_the_gate_adds_nothing_and_still_decides(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch(monkeypatch, opening=False)
     row = _row()
-    pending = await store.evaluate_after_record(_db(), row, created=True)
+    pending = await signal_admission.evaluate_after_record(_db(), row, created=True)
     assert row.state == "watchlist"
     assert pending is not None
     assert PASS_PHASES.get() is None

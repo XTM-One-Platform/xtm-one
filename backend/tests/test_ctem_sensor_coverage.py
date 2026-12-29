@@ -12,6 +12,8 @@ import pytest
 
 from app.services import ctem_sensor_coverage as coverage
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.cases import sensor_pass
+from app.services.ctem.signals import source_paths
 from app.services.organization.profile import SignalSourcesSettings
 
 NOW = datetime(2026, 12, 6, 7, 0, tzinfo=UTC)
@@ -109,7 +111,7 @@ def test_the_reason_reads_plainly() -> None:
 
 
 def test_the_source_is_on_path_12_and_off_until_included() -> None:
-    row = {s.key: s for s in sources.PATH_SOURCES["blind_spot"]}
+    row = {s.key: s for s in source_paths.PATH_SOURCES["blind_spot"]}
     assert "xtm_one:pass" in row and row["xtm_one:pass"].default_on is False
     assert sources.is_excluded(sources.parse_excluded(_profile()), "blind_spot", "xtm_one", "pass")
     included = _profile({"blind_spot": ["xtm_one:pass"]})
@@ -121,7 +123,7 @@ async def test_an_excluded_source_records_nothing(monkeypatch: pytest.MonkeyPatc
         raise AssertionError("no read while excluded")
 
     monkeypatch.setattr(coverage, "_edr_present", _boom)
-    out = await coverage.evaluate(
+    out = await sensor_pass.evaluate(
         SimpleNamespace(),  # type: ignore[arg-type]
         organization_id=uuid.uuid4(),
         profile=_profile(),
@@ -140,7 +142,7 @@ async def test_no_edr_source_means_no_blind_spot(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(coverage, "_edr_present", _absent)
     monkeypatch.setattr(coverage, "_read_devices", _boom)
-    out = await coverage.evaluate(
+    out = await sensor_pass.evaluate(
         SimpleNamespace(),  # type: ignore[arg-type]
         organization_id=uuid.uuid4(),
         profile=_profile({"blind_spot": ["xtm_one:pass"]}),
@@ -151,7 +153,8 @@ async def test_no_edr_source_means_no_blind_spot(monkeypatch: pytest.MonkeyPatch
 
 
 async def test_each_blind_spot_is_recorded_once_on_path_12(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import ctem_signals
+    from app.services.ctem.cases import case_publish, signal_admission, signal_record
 
     covered, bare = uuid.uuid4(), uuid.uuid4()
     pages = [[_record("lap-06", asset_id=covered), _record("lap-07", asset_id=bare)]]
@@ -188,10 +191,10 @@ async def test_each_blind_spot_is_recorded_once_on_path_12(monkeypatch: pytest.M
         return {}  # #6395: no possible match of the bare device holds a sensor
 
     monkeypatch.setattr(coverage, "match_sensors", _no_matches)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record_signal)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
-    out = await coverage.evaluate(
+    monkeypatch.setattr(signal_record, "record_signal", _record_signal)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
+    out = await sensor_pass.evaluate(
         _Db(),  # type: ignore[arg-type]
         organization_id=uuid.uuid4(),
         profile=_profile({"blind_spot": ["xtm_one:pass"]}),

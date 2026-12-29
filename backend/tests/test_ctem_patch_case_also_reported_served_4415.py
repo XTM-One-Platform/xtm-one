@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import inventory_rows
 
 SYNC = datetime(2026, 12, 8, 5, 22, 5, tzinfo=UTC)
 FIX = "158.0.4370.50"
@@ -82,7 +83,7 @@ def inventory(monkeypatch: pytest.MonkeyPatch) -> None:
     async def read(*_a: Any, **_k: Any) -> list[dict[str, Any]]:
         return [dict(r) for r in FOUND]
 
-    monkeypatch.setattr(versions, "_read_asset_rows", read)
+    monkeypatch.setattr(inventory_rows, "read_asset_rows", read)
 
 
 @pytest.mark.asyncio

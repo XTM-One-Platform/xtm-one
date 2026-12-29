@@ -26,7 +26,7 @@ from app.services import ctem_cve_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_backfill as backfill
 from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signals as signals
+from app.services.ctem.cases import side_finding_record, signal_admission, signal_record
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 15, 23, 0, tzinfo=UTC)
@@ -94,13 +94,13 @@ async def test_a_tool_side_finding_is_recorded_for_the_person_and_names_the_agen
         async def begin_nested(self):  # type: ignore[no-untyped-def]
             yield self
 
-    monkeypatch.setattr(signals, "record_signal", _record)
-    monkeypatch.setattr(store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), trigger_path="new_vulnerability")
     (finding,) = side.parse(
         [{"subject": "pc-042", "subject_kind": "asset", "trigger_path": "new_exposure", "source": "defender"}]
     )
-    event, why = await side.record(
+    event, why = await side_finding_record.record(
         _Db(), case, finding, actor=AGENT, now=NOW, recorded_via="tool", agent_id=AGENT, recorded_by=str(USER)
     )
     assert why is None
@@ -109,7 +109,7 @@ async def test_a_tool_side_finding_is_recorded_for_the_person_and_names_the_agen
     # The history event keeps the agent as its actor.
     assert event.actor == AGENT
     # Without a person (a listener, the re-scope sweep) the actor records, as before.
-    await side.record(_Db(), case, finding, actor="system", now=NOW)
+    await side_finding_record.record(_Db(), case, finding, actor="system", now=NOW)
     assert seen[-1]["recorded_by"] == "system"
 
 

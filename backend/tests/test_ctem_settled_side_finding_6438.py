@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_settled_relevance as settled
+from app.services.ctem.risks import case_keys
+from app.services.ctem.scoping import fix_resolution
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -106,8 +107,8 @@ def _below_the_bar(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _hold(store: _Store, signal: CtemSignal) -> Any:
-    fix = loop.fix_of(signal)
-    keys = (fix.key, loop.canonical_key(fix.key), *fix.aliases)
+    fix = fix_resolution.fix_of(signal)
+    keys = (fix.key, case_keys.canonical_key(fix.key), *fix.aliases)
     return await settled.hold_on_settled(cast("AsyncSession", store), signal, vertical="cyber", keys=keys, now=NOW)
 
 
@@ -116,7 +117,7 @@ def _events(store: _Store) -> list[Any]:
 
 
 def test_a_device_signal_naming_several_cves_is_keyed_on_its_device() -> None:
-    assert loop.fix_of(_signal(FIRST, SECOND)).key == f"patch:asset/{DEVICE}"
+    assert fix_resolution.fix_of(_signal(FIRST, SECOND)).key == f"patch:asset/{DEVICE}"
 
 
 @pytest.mark.asyncio
@@ -185,8 +186,8 @@ async def test_a_settled_device_case_holds_only_the_cves_its_members_name(named:
 @pytest.mark.asyncio
 async def test_a_shared_fix_never_settles_a_cve_its_case_did_not_weigh() -> None:
     signal = _signal(FIRST, SECOND, recommended_update="KB5000001")
-    key = loop.fix_of(signal).key
-    assert key.startswith(loop.FIX_KEY_PREFIX)
+    key = fix_resolution.fix_of(signal).key
+    assert key.startswith(fix_resolution.FIX_KEY_PREFIX)
     assert await _hold(_Store((_case(key), [_member(FIRST)])), signal) is None
     case = _case(key)
     assert await _hold(_Store((case, [_member(FIRST), _member(SECOND)])), signal) is case

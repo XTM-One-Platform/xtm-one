@@ -18,7 +18,9 @@ from typing import Any
 import pytest
 
 from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.cases import inbox_drain
 from app.services.ctem.core.cpu_lanes import PASS_PHASES
+from app.services.ctem.scoping import gate_reads
 
 
 def test_phase_line_names_every_phase_and_the_cost_of_a_recording() -> None:
@@ -57,12 +59,12 @@ async def test_a_pass_logs_its_phases_and_every_worker_adds_to_the_same_ones(
         return counts
 
     monkeypatch.setattr(inbox, "_SHARED_GATE_READS", {("profile", org): (time.monotonic(), "profile")})
-    monkeypatch.setattr(inbox, "_prepare_task", None)
+    monkeypatch.setattr(gate_reads, "_prepare_task", None)
     monkeypatch.setattr(inbox, "_primary_organization_id", primary)
-    monkeypatch.setattr(inbox, "drain", drain)
+    monkeypatch.setattr(inbox_drain, "drain", drain)
     monkeypatch.setattr(inbox, "drain_workers", lambda: 2)
     with caplog.at_level(logging.INFO, logger=inbox.__name__):
-        totals = await inbox.drain_within(5.0)
+        totals = await inbox_drain.drain_within(5.0)
     assert totals["recorded"] == 10
     # Both workers wrote into the one dict of the pass.
     assert len(seen) == 2 and seen[0] is seen[1]
@@ -85,12 +87,12 @@ async def test_a_pass_that_settled_nothing_logs_no_phases(
         return inbox._counts()
 
     monkeypatch.setattr(inbox, "_SHARED_GATE_READS", {("profile", org): (time.monotonic(), "profile")})
-    monkeypatch.setattr(inbox, "_prepare_task", None)
+    monkeypatch.setattr(gate_reads, "_prepare_task", None)
     monkeypatch.setattr(inbox, "_primary_organization_id", primary)
-    monkeypatch.setattr(inbox, "drain", drain)
+    monkeypatch.setattr(inbox_drain, "drain", drain)
     monkeypatch.setattr(inbox, "drain_workers", lambda: 1)
     with caplog.at_level(logging.INFO, logger=inbox.__name__):
-        await inbox.drain_within(5.0)
+        await inbox_drain.drain_within(5.0)
     assert not [r for r in caplog.records if "pass phases" in r.getMessage()]
 
 
@@ -119,13 +121,14 @@ def test_a_record_step_adds_to_the_pass_under_way_and_nothing_outside_one() -> N
 async def test_a_recording_names_its_listener_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core.config import settings
     from app.services import ctem_signal_listeners as listeners
+    from app.services.ctem.cases import source_events
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda self: False), raising=False)
     monkeypatch.setattr(listeners, "match", lambda *args: None)
     phases = inbox._phases()
     token = PASS_PHASES.set(phases)
     try:
-        assert await listeners.note_event("opencti", "create", {}, verified=True) is False
+        assert await source_events.note_event("opencti", "create", {}, verified=True) is False
     finally:
         PASS_PHASES.reset(token)
     assert inbox.RECORD_STEP_PREFIX + "match" in phases

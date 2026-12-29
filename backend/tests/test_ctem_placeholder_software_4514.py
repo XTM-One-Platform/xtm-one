@@ -20,6 +20,7 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.integrations.providers.opencti import deliveries as opencti
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.signals import listener
 
 PLACEHOLDER = "n/a n/a (n/a)"
 
@@ -58,7 +59,7 @@ def test_real_products_are_not_placeholders(name: str, family: str) -> None:
     assert pa.software_family(name) == family
 
 
-def _row() -> listeners.Listener:
+def _row() -> listener.Listener:
     return next(
         r
         for r in listeners.LISTENERS

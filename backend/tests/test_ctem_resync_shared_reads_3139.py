@@ -20,6 +20,7 @@ from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.providers.opencti import signal_resync as opencti_resync
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signal_resync as resync
+from app.services.ctem.scoping import read_cache
 
 
 def _session() -> Any:
@@ -70,7 +71,7 @@ async def test_a_stale_shared_read_is_read_again(monkeypatch: pytest.MonkeyPatch
     load = _Loads()
     with store.shared_reads():
         await store._session_cached(_session(), ("profile", "org-1"), load)
-        monkeypatch.setattr(store, "READ_CACHE_SECONDS", -1.0)
+        monkeypatch.setattr(read_cache, "READ_CACHE_SECONDS", -1.0)
         await store._session_cached(_session(), ("profile", "org-1"), load)
     assert load.count == 2
 

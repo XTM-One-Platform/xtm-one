@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import inventory_rows
 
 OLD = datetime(2026, 12, 1, tzinfo=UTC)
 NEW = datetime(2026, 12, 4, tzinfo=UTC)
@@ -62,7 +63,7 @@ async def test_the_newest_reading_wins_in_the_running_versions(monkeypatch: pyte
     async def read(*_a: Any, **_k: Any) -> list[dict[str, Any]]:
         return found
 
-    monkeypatch.setattr(versions, "_read_asset_rows", read)
+    monkeypatch.setattr(inventory_rows, "read_asset_rows", read)
     answer = await versions.read_running_versions(
         _Db(),  # type: ignore[arg-type]
         uuid.uuid4(),
@@ -83,9 +84,9 @@ async def test_the_newest_reading_wins_in_the_running_versions(monkeypatch: pyte
 @pytest.mark.asyncio
 async def test_a_read_cut_at_the_row_cap_falls_back_to_the_grouped_read(monkeypatch: pytest.MonkeyPatch) -> None:
     async def read(*_a: Any, **_k: Any) -> list[dict[str, Any]]:
-        return [_row("laptop-1", "157.0.8103.60", "intune", NEW)] * versions.MAX_INVENTORY_JOIN_ROWS
+        return [_row("laptop-1", "157.0.8103.60", "intune", NEW)] * inventory_rows.MAX_INVENTORY_JOIN_ROWS
 
-    monkeypatch.setattr(versions, "_read_asset_rows", read)
+    monkeypatch.setattr(inventory_rows, "read_asset_rows", read)
     answer = await versions._read_newest_versions(
         _Db(),  # type: ignore[arg-type]
         uuid.uuid4(),

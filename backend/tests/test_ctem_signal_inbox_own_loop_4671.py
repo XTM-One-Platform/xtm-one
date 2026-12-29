@@ -19,6 +19,8 @@ import pytest
 
 from app.services import background_role, ctem_signal_inbox, ctem_signal_inbox_metrics
 from app.services import ctem_background_passes as passes
+from app.services.ctem.cases import inbox_drain
+from app.services.ctem.scoping import gate_reads
 
 
 @pytest.fixture
@@ -33,7 +35,7 @@ def drains(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     async def nothing(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    monkeypatch.setattr(ctem_signal_inbox, "drain_within", drain_within)
+    monkeypatch.setattr(inbox_drain, "drain_within", drain_within)
     monkeypatch.setattr(ctem_signal_inbox, "refresh_dead_letter_gauge", nothing)
     monkeypatch.setattr(ctem_signal_inbox_metrics, "refresh_oldest_age", nothing)
     monkeypatch.setattr(ctem_signal_inbox_metrics, "check_baseline", nothing)
@@ -136,7 +138,7 @@ async def test_two_waiters_on_one_gate_reads_build_never_read_a_cleared_handle(m
     the first was still awaiting it. Each caller now holds the build it waits on."""
     import uuid
 
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import read_cache
 
     organization_id = uuid.uuid4()
     gate = asyncio.Event()
@@ -151,20 +153,20 @@ async def test_two_waiters_on_one_gate_reads_build_never_read_a_cleared_handle(m
         ctem_signal_inbox._SHARED_GATE_READS[("profile", org)] = (_time.monotonic(), object())
 
     monkeypatch.setattr(ctem_signal_inbox, "_primary_organization_id", primary)
-    monkeypatch.setattr(ctem_signal_inbox, "_prepare", prepare)
-    monkeypatch.setattr(ctem_signal_inbox, "_prepare_task", None)
+    monkeypatch.setattr(gate_reads, "_prepare", prepare)
+    monkeypatch.setattr(gate_reads, "_prepare_task", None)
     monkeypatch.setattr(ctem_signal_inbox, "_SHARED_GATE_READS", {})
-    assert gate_store.READ_CACHE_SECONDS > ctem_signal_inbox.PREPARE_MARGIN_SECONDS
+    assert read_cache.READ_CACHE_SECONDS > ctem_signal_inbox.PREPARE_MARGIN_SECONDS
 
     import time
 
     deadline = time.monotonic() + 5.0
-    first = asyncio.ensure_future(ctem_signal_inbox._gate_reads_ready(deadline))
-    second = asyncio.ensure_future(ctem_signal_inbox._gate_reads_ready(deadline))
+    first = asyncio.ensure_future(gate_reads.cached_reads_ready(deadline))
+    second = asyncio.ensure_future(gate_reads.cached_reads_ready(deadline))
     await asyncio.sleep(0)
     gate.set()
     assert await asyncio.gather(first, second) == [True, True]
-    assert ctem_signal_inbox._prepare_task is None
+    assert gate_reads._prepare_task is None
 
 
 def test_the_worker_starts_the_own_drain_loop() -> None:

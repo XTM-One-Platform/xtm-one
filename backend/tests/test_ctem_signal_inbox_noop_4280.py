@@ -17,6 +17,7 @@ import pytest
 from app.services import ctem_signal_inbox as inbox
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.cases import inbox_drain
 
 
 class _Row:
@@ -130,12 +131,12 @@ async def test_the_drain_settles_noops_without_recording_them(monkeypatch: pytes
 
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     monkeypatch.setattr(inbox, "claim", claim)
-    monkeypatch.setattr(inbox, "record", record)
+    monkeypatch.setattr(inbox_drain, "record", record)
     monkeypatch.setattr(inbox, "_delete_many", delete_many)
     monkeypatch.setattr(inbox, "_superseded", nothing_superseded)
     monkeypatch.setattr(sources, "note_delivery", stamp)
     monkeypatch.setattr(inbox, "settles_as_noop", lambda _p, _e, payload, _i, *, verified: bool(payload.get("noop")))
-    counts = await inbox.drain(10)
+    counts = await inbox_drain.drain(10)
     assert counts["recorded_noop"] == 3 and counts["recorded"] == 3
     assert all(not p["noop"] for p in recorded)
     assert sorted(deleted) == list(range(6))

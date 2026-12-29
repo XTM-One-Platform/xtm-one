@@ -14,6 +14,7 @@ import pytest
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
+from app.services.ctem.signals import source_paths
 from app.services.organization import profile as oc
 
 
@@ -27,7 +28,7 @@ def test_a_profile_without_the_field_excludes_nothing_and_dumps_no_new_text() ->
     # #2436: only the sources off by default record nothing; every source on by default records.
     off_by_default = {
         path: {tuple(s.key.split(":", 2)) for s in row if not s.default_on}
-        for path, row in sources.PATH_SOURCES.items()
+        for path, row in source_paths.PATH_SOURCES.items()
         if any(not s.default_on for s in row)
     }
     assert sources.parse_excluded(profile) == off_by_default
@@ -49,14 +50,14 @@ def test_the_setting_keeps_known_sources_only_sorted_and_deduplicated() -> None:
 def test_every_source_of_every_path_can_be_included_and_excluded(field: str) -> None:
     # #3929 (UX r1 B1 on #4008): a ``sync`` source (okta:sync, runzero:sync) was refused with a 422,
     # so an administrator could never switch an off-by-default sync source on.
-    for path, row in sources.PATH_SOURCES.items():
+    for path, row in source_paths.PATH_SOURCES.items():
         keys = sorted({s.key for s in row})
         profile = oc.parse_profile({"signal_sources": {field: {path: keys}}})
         assert getattr(profile.signal_sources, field) == {path: keys}, path
 
 
 def test_a_sync_source_is_accepted_and_an_unknown_kind_is_refused() -> None:
-    sync_keys = {(path, s.key) for path, row in sources.PATH_SOURCES.items() for s in row if s.kind == "sync"}
+    sync_keys = {(path, s.key) for path, row in source_paths.PATH_SOURCES.items() for s in row if s.kind == "sync"}
     assert sync_keys, "at least one sync source is declared"
     path, key = sorted(sync_keys)[0]
     profile = oc.parse_profile({"signal_sources": {"included": {path: [key]}}})
