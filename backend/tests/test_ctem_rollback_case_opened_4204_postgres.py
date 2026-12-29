@@ -23,8 +23,8 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.ctem_surface_pass import CtemSurfacePass
 from app.models.organization import Organization
-from app.services.ctem.scoping import surface_source
-from app.services.ctem.surface import attack_surface as surface
+from app.services import ctem_attack_surface as surface
+from app.services.ctem.signals.rollback import ROLLBACK_REASON_CODE
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -77,7 +77,7 @@ def _signal(
         source_provider="censys",
         subject_kind="host",
         subject_ref=host,
-        dedupe_key=f"outside:{surface_source.SOURCE}:{host}:port:443/tcp",
+        dedupe_key=f"outside:{surface.SOURCE}:{host}:port:443/tcp",
         state="case_opened" if case is not None else "confirmed",
         case_id=case.id if case is not None else None,
         decision={"outcome": "case", "state": "confirmed"},
@@ -135,12 +135,12 @@ async def test_the_rollback_discards_the_signals_of_the_cases_it_closes_and_keep
     assert (rows[kept.id].state, rows[kept.id].case_id) == ("case_opened", held.id)
     assert rows[unopened.id].state == "discarded"
     for row in rows.values():
-        assert row.evidence["rolled_back"] == surface.ROLLBACK_REASON_CODE
+        assert row.evidence["rolled_back"] == ROLLBACK_REASON_CODE
         assert row.decision is not None and row.decision["outcome"] == "discarded"
 
 
 async def test_the_repair_moves_only_the_stranded_rows_and_a_second_run_lists_none() -> None:
-    rolled = {"rolled_back": surface.ROLLBACK_REASON_CODE}
+    rolled = {"rolled_back": ROLLBACK_REASON_CODE}
     async with _database() as sessions, sessions() as session:
         org = await _org(session)
         closed = await _case(session, org, "dev.corp.example", state="resolved")

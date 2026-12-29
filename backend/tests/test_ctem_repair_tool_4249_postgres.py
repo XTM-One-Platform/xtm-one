@@ -23,9 +23,9 @@ from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
+from app.services import ctem_attack_surface as surface
 from app.services.builtin_tools.ctem_admin import NOT_ADMIN, REPAIR_TOOL, build_ctem_admin_tools
-from app.services.ctem.scoping import surface_source
-from app.services.ctem.surface import attack_surface as surface
+from app.services.ctem.signals.rollback import ROLLBACK_REASON_CODE
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -86,11 +86,11 @@ def _signal(org: uuid.UUID, host: str, case: CtemCase) -> CtemSignal:
         source_provider="censys",
         subject_kind="host",
         subject_ref=host,
-        dedupe_key=f"outside:{surface_source.SOURCE}:{host}:port:443/tcp",
+        dedupe_key=f"outside:{surface.SOURCE}:{host}:port:443/tcp",
         state="case_opened",
         case_id=case.id,
         decision={"outcome": "case", "state": "confirmed"},
-        evidence={"rolled_back": surface.ROLLBACK_REASON_CODE},
+        evidence={"rolled_back": ROLLBACK_REASON_CODE},
         first_seen_at=PASS_AT,
         observed_at=PASS_AT,
         last_seen_at=PASS_AT,

@@ -12,10 +12,9 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services.ctem.scoping import parked_recheck
-from app.services.ctem.scoping import scope_gate_store as store
-from app.services.ctem.signals import signals as ctem_signals
-from app.services.ctem.surface.attack_surface import ROLLBACK_REASON_CODE
+from app.services import ctem_scope_gate_store as store
+from app.services import ctem_signals
+from app.services.ctem.signals.rollback import ROLLBACK_REASON_CODE, ROLLED_BACK_EVIDENCE
 from app.services.inventory import sync as osync
 
 _ORG = uuid.uuid4()
@@ -29,7 +28,7 @@ def _sql(clauses: Any) -> str:
 
 def test_the_tombstone_key_is_the_one_the_rollback_writes() -> None:
     # rollback_provider_added_pass writes evidence["rolled_back"] = ROLLBACK_REASON_CODE on each retracted signal.
-    assert store.ROLLED_BACK_EVIDENCE == "rolled_back"
+    assert ROLLED_BACK_EVIDENCE == "rolled_back"
     assert ROLLBACK_REASON_CODE == "provider_added_pass"
 
 
@@ -60,7 +59,7 @@ async def test_recheck_parked_leaves_out_the_retracted_signals() -> None:
             seen.append(statement)
             return _Result()
 
-    assert await parked_recheck.recheck_parked(_Db(), batch=5) == {}  # type: ignore[arg-type]
+    assert await store.recheck_parked(_Db(), batch=5) == {}  # type: ignore[arg-type]
     dialect = postgresql.dialect()  # type: ignore[no-untyped-call]
     sql = str(seen[0].compile(dialect=dialect, compile_kwargs={"literal_binds": True}))
     assert "rolled_back" in sql
