@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -132,8 +132,13 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "_builds": [],
         "_by_build": False,
         "_closed_on": [],
-        # #6858: the readings that are only the version of a finding its source closed; dropped before it is served.
+        # #6858: the readings that are only the version of a finding its source closed. #7280: they are compared with
+        # the fix and never served as running versions; dropped before the row is served.
         "_closed_readings": [],
+        # #7280: whether ``version_status`` rests on those alone; dropped before the row is served.
+        "_status_of_closed": False,
+        # #7280: what a "Fix unknown" row misses while the case holds its fix (``_UNCONFIRMED``).
+        "unconfirmed_fix": None,
         # #6721: every product of the case was read on the device at this time or later; ``None``: not known.
         "_read_since": None,
         # #6721: the Windows build lines of a "Fix unknown" row the case holds no fix for (``10.0.26300``).
@@ -188,9 +193,6 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         # #6414: a device the scope gate matched for the case's signals (a name match, not confirmed by an
         # owner), carried when nothing else names a device of the case: never a silent empty table.
         "inferred": False,
-        # #7276: a device a pending evidence request of the case asks about, on a case whose issues and validations
-        # name none. Nothing proves it exposed: the case waits for the answer.
-        "asked": False,
         "reading_at": None,
         # #6723: what a reading below the fix that is no longer current says (``ctem_old_reading.judge``).
         "old_reading": None,
@@ -389,15 +391,23 @@ def _with_source(
         version = None  # #6858: a finding its source dropped no longer says what the device runs
     if version:
         label = f"{product} {version}" if product and not version.startswith(product) else version
-        if (
-            not any(_reads_already(v, version, finding) for v in row["running_versions"])
-            and not _has_label(row["running_versions"], version)
-            and not _has_label(row["running_versions"], label)
-        ):
+        closed = from_source and entry["state"] == "fixed"
+        same = next(
+            (
+                v
+                for v in row["running_versions"]
+                if _reads_already(v, version, finding) or _has_label((version, label), v)
+            ),
+            None,
+        )
+        if same is None:
             row["running_versions"].append(label)
             row["_readings"].append((label, version, _case_product_of(finding, products, package=package)))
-            if from_source and entry["state"] == "fixed":
+            if closed:
                 row["_closed_readings"].append(label)
+        elif not closed and same in row["_closed_readings"]:
+            # #7280: another finding still says the device runs it, whichever of the two is read first.
+            row["_closed_readings"].remove(same)
     # A source's fix is shown only when it is a version of this product (never a KB of another update).
     if not row["fixed_version"] and entry["fixed_version"] and _is_version(entry["fixed_version"]):
         row["fixed_version"] = entry["fixed_version"]
@@ -596,6 +606,8 @@ def closed_on_case(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
 
 #: #6720: how the reason of a row an older copy decides starts (:func:`_other_copy`).
 _ALSO_HAS = "also has "
+#: The reason of a row a version below the fix exposes, when no product is named.
+_BELOW_FIX = "runs a version below the fix"
 
 
 def _copy_name(copy: Mapping[str, Any]) -> str:
@@ -697,7 +709,7 @@ def row_state(
     status = row.get("version_status")
     # #6757: a device that runs several products names the one below its fix.
     named = ", ".join(row.get("below_fix") or ())
-    below = f"runs {named}, below its fix" if named else "runs a version below the fix"
+    below = f"runs {named}, below its fix" if named else _BELOW_FIX
     if copy:
         below = f"{_other_copy(copy)}, below the fix"
     shared = bool(row.get("ambiguous")) and not row.get("asset_id")
@@ -750,6 +762,9 @@ def row_state(
     if unplaced and not any(_older(unplaced["at"], at) for at in (row.get("reading_at"), newest_fixed)):
         read_by = f"{unplaced['provider'] or 'retest'} read {unplaced['version']}"
         return "fix_unknown", f"{read_by}: {unplaced['status_reason']}", unplaced["at"]
+    if status == "fixed" and row.get("_status_of_closed") and fixed_sources:
+        # #7280: the version compared is the one the closed finding was on: the source's word is what is known today.
+        return "fixed", _fixed_reason(fixed_sources[0]), row.get("reading_at") or newest_fixed
     if status == "fixed":
         each = "every inventory asset of this name " if shared else ""
         return "fixed", f"{each}runs a version at or above the fix", row.get("reading_at")
@@ -762,22 +777,19 @@ def row_state(
     # #6858: neither exposed nor fixed: the source dropped the finding, nothing else reads the asset.
     if dropped := _dropped_reason(row):
         return "no_data", dropped, None
-    unnamed = row.get("inferred") or _asked_only(row)
-    if led_by_checks and not unnamed and (row.get("asset_id") or not row.get("ambiguous")):
+    if led_by_checks and not row.get("inferred") and (row.get("asset_id") or not row.get("ambiguous")):
         # #6581: no version closes the case, so what is missing is a check, never a product, a fix or a source.
         by = next((s["provider"] for s in row.get("sources") or () if s["state"] == "listed"), None)
         return "to_check", f"{by} {LISTED_REASON}" if by else TO_CHECK_REASON, None
     if row.get("missing_fix_lines"):
         return "fix_unknown", no_line_reason(row["missing_fix_lines"]), row.get("reading_at")
     if row.get("running_versions"):
-        return "fix_unknown", "version read, no fixed version known for this product or platform", row.get("reading_at")
+        return "fix_unknown", _undecided_reason(row), row.get("reading_at")
     if shared:
         # #6386: tested before "not in the inventory": the name is in the inventory, carried by several records.
         return "no_data", ambiguous_reason(row.get("inventory_matches")), None
     if not row.get("in_inventory"):
         # #6414: a gate name match the inventory does not resolve to one device: a person confirms the device.
-        if _asked_only(row):
-            return "no_data", ASKED_REASON, None
         reason = INFERRED_REASON if row.get("inferred") else "not in the inventory and no source reports it"
         return "no_data", reason, None
     if row.get("signal_version"):
@@ -787,11 +799,25 @@ def row_state(
         return "no_data", f"no source has read the device since {silent[:10]}", silent
     if row.get("inferred"):
         return "no_data", INFERRED_REASON, None
-    if _asked_only(row):
-        return "no_data", ASKED_REASON, None
     if row.get("unread_reason") == "no_software_listed":
         return "no_data", NO_SOFTWARE_REASON, None
     return "no_data", "no source reports this product on the device", None
+
+
+def _undecided_reason(row: Mapping[str, Any]) -> str:
+    """What a "Fix unknown" row on a version misses (pure, #7280): what confirms its fix, else the fix itself."""
+    missing = row.get("unconfirmed_fix") or {}
+    if missing.get("kind") == "build":
+        unread = missing["systems"]
+        return f"{', '.join(unread)}: build not read, so {'its' if len(unread) == 1 else 'their'} fix is not confirmed"
+    if missing.get("kind") == "range":
+        return (
+            f"{missing['version']} is later than the fix {missing['fix']}, but no affected range is stated, "
+            "so it is not confirmed"
+        )
+    if missing.get("kind") == "reading":
+        return "no current version read on the device, so the fix its source reports is not confirmed"
+    return "version read, no fixed version known for this product or platform"
 
 
 def _dropped_reason(row: Mapping[str, Any]) -> str | None:
@@ -813,10 +839,6 @@ def no_line_reason(lines: list[str]) -> str:
 
 #: #6414: the reason of a row the scope gate matched by name for the case's signals while no source reads it.
 INFERRED_REASON = "matched by name by the scope gate, not confirmed by an owner; no source reports it"
-#: #7276: the reason of a row only a pending evidence request of the case names, while no source reads it.
-ASKED_REASON = "a pending evidence request of the case asks about it; no source reports it"
-#: #7276: what a person does for the devices the case's pending evidence requests ask about.
-ASKED_DECISION = "answer the pending evidence requests of the case"
 #: #6772: the reason of a row whose asset the inventory holds without any software: absent there proves nothing.
 NO_SOFTWARE_REASON = "the inventory lists no software on the device, so it cannot say whether the product is on it"
 #: #6414: the blocker and the decision of a case whose table names no device at all.
@@ -900,23 +922,17 @@ def _check_parts(counts: Mapping[str, int]) -> list[str]:
     return parts
 
 
-def _asked_only(row: Mapping[str, Any]) -> bool:
-    """Whether only a pending evidence request of the case names *row*: no finding sits on it (pure, #7276)."""
-    return bool(row.get("asked")) and row.get("added_by") is None
-
-
 def _mark_case_rows(rows: Iterable[dict[str, Any]]) -> None:
     """Set ``on_case`` on each row (#6724): the devices of the case are those its members name.
 
     A case whose members name none is about what is left: the hosts its validations ran on (its device count, #2395),
-    else the devices its findings sit on and the ones its evidence requests ask about (#7276), else the ones the
-    inventory adds. A table with rows never counts 0 devices.
+    else the devices its findings sit on, else the ones the inventory adds. A table with rows never counts 0 devices.
     """
     rows = list(rows)
     groups = (
-        [r for r in rows if not r["joined"] and r["added_by"] is None and not r.get("asked")],
+        [r for r in rows if not r["joined"] and r["added_by"] is None],
         [r for r in rows if r["added_by"] == ADDED_BY_VALIDATION],
-        [r for r in rows if r["added_by"] == ADDED_BY_FINDING or r.get("asked")],
+        [r for r in rows if r["added_by"] == ADDED_BY_FINDING],
         rows,
     )
     of_case = {id(r) for r in next((g for g in groups if g), [])}
@@ -1029,12 +1045,29 @@ def _added_sentence(
     return text, counts
 
 
-def _added_decision(no_fix: int, others: int) -> str:
+#: What a "Fix unknown" device misses when the case holds its fix (#7280, ``unconfirmed_fix``).
+_UNCONFIRMED = ("build", "range", "reading")
+
+
+def _fix_decision(no_fix: int, unconfirmed: Mapping[str, int]) -> str:
+    """What settles the "Fix unknown" devices of the case (pure, #7280): a fix already recorded is never asked for."""
+    if not any(unconfirmed.values()):
+        return "set the fixed version of the product"
+    if not no_fix and not unconfirmed["range"]:
+        return "read the current version of those devices (inventory sync or a retest)"
+    if not no_fix and unconfirmed["range"] == sum(unconfirmed.values()):
+        return "have a source state the affected range"
+    return "give what the state of each device says is missing"
+
+
+def _added_decision(no_fix: int, others: int, *, no_range: int = 0) -> str:
     """What a person can do for the devices beside the case no fix alone settles (pure, #6724).
 
     A new reading never settles a device whose fix is not known, and no screen accepts the risk on a device that is
     not on the case: neither is ever advised.
     """
+    if no_range:
+        return "give what the state of each device that is not on this case says is missing"
     if not no_fix:
         return "read the devices that are not on this case again"
     if not others:
@@ -1078,8 +1111,6 @@ def closing(
     cap: int | None = None,
     led_by_checks: bool = False,
     joined_more: int = 0,
-    asked_more: int = 0,
-    matched_at_least: int | None = None,
 ) -> dict[str, Any]:
     """What closes the case, computed from its rows (pure, #6338): counts, one sentence, and what blocks it.
 
@@ -1105,10 +1136,6 @@ def closing(
     #6724: a closed case (``closed`` true) waits for nothing: the sentence says it is closed, and ``case_left`` is how
     many of its own devices are still to act on all the same. #6858: the ones whose source ignored or deleted the
     finding are not, ``case_dropped`` counts them and the sentence says nothing proves it fixed there.
-
-    #7276: an open case waits for the answer on each device its evidence requests ask about (``asked``, *asked_more* of
-    them past the cap), whatever its row says; the ones with no data (``asked_no_data``) are counted there alone.
-    *matched_at_least*: the rows are a sample of the devices the scope gate matched, and the sentence says so.
     """
     every_row = list(rows)
     rows, added = [r for r in every_row if on_case(r)], [r for r in every_row if not on_case(r)]
@@ -1173,12 +1200,11 @@ def closing(
             **dict.fromkeys(_ADDED_COUNTS, 0),
             "added_unsettled": 0,
             "added_fix_unknown": 0,
+            "added_no_range": 0,
             "closed": False,
             "case_left": 0,
             "case_dropped": 0,
             "not_listed": past_cap,
-            "asked": 0,
-            "asked_no_data": 0,
             "checks": checks,
         }
     counts = {s: 0 for s in STATES}
@@ -1193,12 +1219,8 @@ def closing(
             else:
                 below += 1
     # #6386: a device whose name several inventory records carry is counted apart from the devices with no data.
-    closed = case_state in _CLOSED_STATES
-    asked_rows = [] if closed else [r for r in rows if r.get("asked")]
-    asked = 0 if closed else len(asked_rows) + asked_more
-    asked_no_data = sum(1 for r in asked_rows if r["state"] == "no_data")
-    ambiguous = sum(1 for row in rows if _is_ambiguous(row) and (closed or not row.get("asked")))
-    no_data = counts["no_data"] - asked_no_data - ambiguous + ids_only
+    ambiguous = sum(1 for row in rows if _is_ambiguous(row))
+    no_data = counts["no_data"] - ambiguous + ids_only
     parts: list[str] = []
     if below:
         target = f"at or above {fix_label}" if fix_label else "at or above the fix"
@@ -1208,8 +1230,6 @@ def closing(
     if checks is not None:
         parts += _check_parts(checks)
     blockers: list[str] = []
-    if asked:
-        blockers.append(f"the case waits for an answer on {_devices(asked)} its evidence requests ask about")
     # #6721: the Windows build lines the case holds no fix for, the missing fact a person or a source must give.
     missing = sorted({line for r in rows for line in r.get("missing_fix_lines") or ()})
     # The "Fix unknown" devices the fixes of those lines do not settle: no build line is known for them, or they also
@@ -1219,21 +1239,23 @@ def closing(
         for r in rows
         if missing
         and r["state"] == "fix_unknown"
+        and not r.get("unconfirmed_fix")
         and (not r.get("missing_fix_lines") or r.get("affected_no_fix") or r.get("second_copy"))
     )
-    if counts["fix_unknown"]:
+    # #7280: the case holds the fix of these: what is missing is a build, a reading of today or an affected range.
+    unconfirmed = {
+        kind: sum(1 for r in rows if (r.get("unconfirmed_fix") or {}).get("kind") == kind) for kind in _UNCONFIRMED
+    }
+    no_fix_known = counts["fix_unknown"] - sum(unconfirmed.values())
+    if no_fix_known:
         others = f"; {_devices(no_line)} not settled by it" if no_line else ""
         what = f" ({no_line_reason(missing)}{others})" if missing else ""
-        blockers.append(
-            f"{counts['fix_unknown']} device{'s' if counts['fix_unknown'] != 1 else ''} with no known fix{what}"
-        )
+        blockers.append(f"{_devices(no_fix_known)} with no known fix{what}")
+    if any(unconfirmed.values()):
+        blockers.append(f"{_devices(sum(unconfirmed.values()))} whose fix is not confirmed")
     if ambiguous:
         blockers.append(f"{ambiguous} device{'s' if ambiguous != 1 else ''} with an ambiguous name")
-    unlisted = sum(
-        1
-        for r in rows
-        if r["state"] == "no_data" and r.get("state_reason") == NO_SOFTWARE_REASON and (closed or not r.get("asked"))
-    )
+    unlisted = sum(1 for r in rows if r["state"] == "no_data" and r.get("state_reason") == NO_SOFTWARE_REASON)
     if no_data:
         why = f" (no software listed in the inventory on {unlisted})" if unlisted else ""
         blockers.append(f"{no_data} device{'s' if no_data != 1 else ''} with no data{why}")
@@ -1254,12 +1276,11 @@ def closing(
     empty = not rows and not no_data and not past_cap
     if empty:
         blockers.append(NO_DEVICE_BLOCKER)
+    closed = case_state in _CLOSED_STATES
     # What a closed case leaves to act on among its own devices, the ones without a row included.
     case_left = sum(1 for r in rows if _to_act_on(r, closed=closed)) + ids_only + past_cap
     case_dropped = sum(1 for r in rows if _dropped(r)) if closed else 0
-    closable = not (
-        counts["fix_unknown"] or no_data or ambiguous or held or old["holding"] or past_cap or empty or asked
-    )
+    closable = not (counts["fix_unknown"] or no_data or ambiguous or held or old["holding"] or past_cap or empty)
     if empty:
         text = "No device is named on the case: a person names them, sets the case apart or accepts the risk."
     elif closed and checks is not None:
@@ -1295,7 +1316,7 @@ def closing(
         lead = "Closes by itself when " if alone else "Closes when "
         text = lead + " and ".join(parts) + ("; " + ", ".join(blockers) if blockers else "") + "."
     else:
-        lead = "No device left to fix" if checks is None and not asked else "No device is proven exposed"
+        lead = "No device left to fix" if checks is None else "No device is proven exposed"
         text = f"{lead}, but " + ", ".join(blockers) + ": a person decides."
     if case_dropped:
         text += (
@@ -1309,15 +1330,10 @@ def closing(
             f"{'its' if one else 'their'} source no longer returns {'it' if one else 'them'}, "
             f"{old_reading.left_aside(silence, one=one)}."
         )
-    if matched_at_least and not closed:
-        text += (
-            f" The scope gate matched at least {_devices(matched_at_least)} by software name: "
-            f"{len(rows)} {'is' if len(rows) == 1 else 'are'} listed."
-        )
     text += apart_text
     decision = None
     if counts["fix_unknown"]:
-        decision = "set the fixed version of the product, or accept the risk on those devices"
+        decision = f"{_fix_decision(no_fix_known, unconfirmed)}, or accept the risk on those devices"
     elif ambiguous or no_data or held or old["holding"]:
         decisions = []
         if ambiguous:
@@ -1339,21 +1355,22 @@ def closing(
         decision = "review the devices past the cap (split the case or read them), or set them apart"
     elif empty:
         decision = NO_DEVICE_DECISION
-    if asked:
-        decision = f"{ASKED_DECISION}; {decision}" if decision else ASKED_DECISION
     # #6724: a device beside the case the close waits for, whose state no fix alone settles, needs a person too.
-    open_states = [
-        r["state"]
+    open_rows = [
+        r
         for r in added
         if case_state not in _CLOSED_STATES
         and r["state"] in ("fix_unknown", "no_data", "not_proven", "old_reading")
         and holds_close(r, led_by_checks=led_by_checks)
     ]
-    unsettled, no_fix = len(open_states), open_states.count("fix_unknown")
+    kinds = [(r.get("unconfirmed_fix") or {}).get("kind") for r in open_rows]
+    unsettled, no_range = len(open_rows), kinds.count("range")
+    # #7280: a new reading settles the ones whose build or version of today is missing.
+    no_fix = sum(1 for r, kind in zip(open_rows, kinds, strict=True) if r["state"] == "fix_unknown" and not kind)
     if unsettled:
         closable = False
         blockers.append(f"{_devices(unsettled)} not on this case to settle")
-        decision = decision or _added_decision(no_fix, unsettled - no_fix)
+        decision = decision or _added_decision(no_fix, unsettled - no_fix, no_range=no_range)
     return {
         "counts": counts,
         "closable": closable,
@@ -1369,12 +1386,12 @@ def closing(
         **added_counts,
         "added_unsettled": unsettled,
         "added_fix_unknown": no_fix,
+        "added_no_range": no_range,
+        "fix_unconfirmed": unconfirmed,
         "closed": closed,
         "case_left": case_left if closed else 0,
         "case_dropped": case_dropped,
         "not_listed": past_cap,
-        "asked": asked,
-        "asked_no_data": asked_no_data,
         "checks": checks,
     }
 
@@ -1646,6 +1663,54 @@ def _current_retest(
     return {**retest, "unsettled_by": mine}
 
 
+def _builds_unread(
+    labels: Iterable[str], built: Iterable[str], fix_keys: Mapping[str, Fix], flaw: Any, *, reported_fixed: bool
+) -> list[str]:
+    """The systems *labels* read without a build, when only that build is missing (pure, #7280).
+
+    *built* names the systems the case holds the fix of a build for. Only the build is missing when a source reports
+    the finding fixed (*reported_fixed*: nothing else keeps the row open), or when every other reading is at its fix.
+    """
+    from app.services.ctem_case_versions import placed_by_build, system_reading
+
+    read, systems_fixed = list(labels), list(built)
+    unread = [
+        label
+        for label in read
+        if placed_by_build(label)
+        and system_reading(label)[1] is None
+        and any(systems.same(name, label) for name in systems_fixed)
+    ]
+    others = [label for label in read if label not in unread]
+    return unread if reported_fixed or _statuses(others, fix_keys, flaw) <= {"fixed"} else []
+
+
+def _past_the_fix(labels: Iterable[str], fix_of: Callable[[str], Fix | None], flaw: Any) -> dict[str, str] | None:
+    """The reading later than the one fix of its product that only an affected range can confirm (pure, #7280).
+
+    ``None`` when a range is stated, when another reading is not at its fix, or when the product has several fixes or
+    is an operating system: there the fix of the reading's own line is what is missing.
+    """
+    from app.services.ctem_case_versions import FIX_NOT_KNOWN_FOR_LINE
+    from app.services.ctem_fixed_version import compare_versions
+
+    if flaw is not None and flaw.ranges:
+        return None
+    past = None
+    for label in labels:
+        fix = fix_of(label)
+        status, reason, _own = _status_of(label, [label], fix, flaw)
+        if status == "fixed":
+            continue
+        fixes = _fixes(fix)
+        if reason != FIX_NOT_KNOWN_FOR_LINE or len(fixes) != 1 or ctem_case_products.is_system(label):
+            return None
+        if (compare_versions(_version_of(label, False), fixes[0]) or 0) <= 0:
+            return None
+        past = past or {"version": label, "fix": fixes[0]}
+    return past
+
+
 def fold(
     *,
     affected: Mapping[str, Any] | None,
@@ -1726,9 +1791,12 @@ def fold(
     elif not per_product:
         fix = held[1] if held and isinstance(held[1], tuple) else case_fixed_version or (held[1] if held else None)
     # #6721: whether the case knows the fix of any build line of an operating system.
-    builds_known = any(
-        _device_build(f, p) for p, own in [*given, (fix_product, _fixes(case_fixed_version))] for f in own
-    )
+    built = [
+        str(p)
+        for p, own in [*given, (fix_product, _fixes(case_fixed_version))]
+        if any(_device_build(f, p) for f in own)
+    ]
+    builds_known = bool(built)
     accepted = {folded_text.fold(a) for a in accepted_assets if folded_text.fold(a)}
     findings = list(findings)
     # #6720: a case whose findings are about packages compares every name as written.
@@ -1745,24 +1813,6 @@ def fold(
             if folded_text.fold(name):
                 by_name.setdefault(folded_text.fold(name), key)
                 aliases.setdefault(key, []).append(folded_text.fold(name))
-
-    def _name_row(asset: Mapping[str, Any]) -> dict[str, Any]:
-        """The row of a device known by its name alone, as the inventory resolved it: the one it has, else a new one."""
-        name = str(asset.get("name") or "").strip()
-        asset_id = str(asset["asset_id"]) if asset.get("asset_id") else None
-        key = f"id:{asset_id}" if asset_id else f"name:{folded_text.fold(name)}"
-        if held := rows.get(key) or rows.get(by_name.get(folded_text.fold(name), "")):
-            return held
-        row = rows[key] = _new_row(name, asset_id)
-        row["in_inventory"] = asset_id is not None
-        if asset_id is None and asset.get("ambiguous"):
-            row["ambiguous"] = True
-            matches = _num(asset.get("inventory_matches"))
-            row["inventory_matches"] = int(matches) if matches else None
-            candidates = [str(c) for c in asset.get("inventory_candidates") or () if c]
-            row["inventory_candidates"] = candidates[:AMBIGUOUS_IDS_CAP]
-        _index(key, [name])
-        return row
 
     for asset in (affected or {}).get("assets") or []:
         name = str(asset.get("name") or "").strip()
@@ -1870,14 +1920,6 @@ def fold(
             # #6688: what the computer runs today, read with the finding of its replaced record.
             rows[key]["reading_at"] = rows[key]["_read_since"] = finding["reading_at"]
 
-    # #7276: the devices the pending evidence requests ask about, on a case whose issues and validations name none:
-    # beside the ones its findings sit on, and before the scope gate's matches, which only share a software name.
-    asked_more = 0
-    if asked_assets := (affected or {}).get("asked_assets") or []:
-        asked_more = max(0, int((affected or {}).get("more_asked") or 0))
-        for asset in asked_assets:
-            _name_row(asset)["asked"] = True
-
     # #6414: a case whose issues, validations and findings name no device (a software-subject signal) keeps the
     # devices the scope gate matched for its signals, each flagged inferred, never an empty table read as fixed.
     if not rows and not ids_only and not int((affected or {}).get("more_assets") or 0):
@@ -1885,7 +1927,21 @@ def fold(
             name = str(asset.get("name") or "").strip()
             if not name or ctem_case_products.is_raw_id(name):
                 continue
-            _name_row(asset)["inferred"] = True
+            asset_id = str(asset["asset_id"]) if asset.get("asset_id") else None
+            key = f"id:{asset_id}" if asset_id else f"name:{folded_text.fold(name)}"
+            if key in rows or folded_text.fold(name) in by_name:
+                continue
+            row = rows.setdefault(key, _new_row(name, asset_id))
+            row["in_inventory"] = asset_id is not None
+            row["inferred"] = True
+            if asset_id is None and asset.get("ambiguous"):
+                row["ambiguous"] = True
+                matches = _num(asset.get("inventory_matches"))
+                row["inventory_matches"] = int(matches) if matches else None
+                row["inventory_candidates"] = [str(c) for c in asset.get("inventory_candidates") or () if c][
+                    :AMBIGUOUS_IDS_CAP
+                ]
+            _index(key, [name])
 
     validated = _validated_by_asset(
         validations, product_names, fix, fix_keys if per_product else None, fix_product, package=package, flaw=flaw
@@ -1929,7 +1985,7 @@ def fold(
         # (an open finding's installed version), is compared with that product's fix. #6694: the version is the one
         # the source gave, never the displayed label.
         by_source = key not in inventory_read
-        closed_readings = row.pop("_closed_readings")
+        closed_readings = row["_closed_readings"]
         if by_source and row["sources"] and all(s["state"] in UNFIXED_STATES for s in row["sources"]):
             # #6858: beside a finding its source dropped, the version of one it closed is no reading of today either.
             row["_readings"] = [r for r in row["_readings"] if r[0] not in closed_readings]
@@ -1938,7 +1994,9 @@ def fold(
         row.pop("_readings", None)
         if per_product and not by_source and row["version_status"] == "below_fixed" and len(readings) > 1:
             # #6757: the reading below its own fix leads the row, which names it.
-            row["below_fix"] = [v for v, _v, _of in readings if _below_own_fix(v, fix_keys, flaw)]
+            row["below_fix"] = [
+                v for v, _v, _of in readings if v not in closed_readings and _below_own_fix(v, fix_keys, flaw)
+            ]
             readings = sorted(readings, key=lambda r: r[0] not in row["below_fix"])
             row["running_versions"] = [v for v, _v, _of in readings]
         given_readings = readings
@@ -1963,8 +2021,25 @@ def fold(
         elif row["fixed_version"]:
             target = row["fixed_version"]
         status, reason, line_fix = _status_of(product, [v for _label, v, _of in readings], target, flaw)
-        if by_source and row["version_status"] in {"not_read", "not_comparable"} and status:
+        served_status = row["version_status"]
+        if by_source and served_status in {"not_read", "not_comparable"} and status:
             row["version_status"] = status
+            if closed_readings:
+                # #7280: what the versions the row still shows say, those of closed findings apart.
+                still = {
+                    _status_of(
+                        of or label if per_product else product,
+                        [v],
+                        (fix_of_reading(label, fix_keys) or fix_of_reading(of, fix_keys)) if per_product else target,
+                        flaw,
+                    )[0]
+                    for label, v, of in given_readings
+                    if label not in closed_readings
+                }
+                served_status = next(
+                    (s for s in ("below_fixed", "not_comparable", "fixed") if s in still), served_status
+                )
+                row["_status_of_closed"] = served_status != status
         row["sources"].sort(key=lambda s: (_SOURCE_RANK[s["state"]], s["provider"]))
         # #6369: a case-wide acceptance covers the members the decision named, never a device joined from the
         # inventory (``joined``): a joined row is accepted only by a per-device acceptance that names it. #6724: nor any
@@ -2026,16 +2101,23 @@ def fold(
             # The fix of the version's own line; every line while no version is read, none on a line without a fix.
             row["fixed_version"] = line_fix or (None if status else _fix_text(target))
         row.pop("_closed_on")
+        current = [v for v in row["running_versions"] if v not in closed_readings]
+        reported_fixed = any(s["state"] == "fixed" for s in row["sources"])
+        if no_build := _builds_unread(current, built, fix_keys, flaw, reported_fixed=reported_fixed):
+            row["unconfirmed_fix"] = {"kind": "build", "systems": no_build}
+        elif past := _past_the_fix(
+            current,
+            lambda label: fix_of_reading(label, fix_keys) or (fix if len(product_names) <= 1 else None),
+            flaw,
+        ):
+            row["unconfirmed_fix"] = {"kind": "range", **past}
+        elif closed_readings and not current:
+            row["unconfirmed_fix"] = {"kind": "reading"}
         checked = None
         if led_by_checks:
             row["aliases"] = other_names
             row["check"] = evidence.check_of(
-                # #7276: a check that names no device says nothing of one the case only asks about.
-                validations if not _asked_only(row) else evidence.naming(validations, row, case_names=by_name),
-                row,
-                kind=remediation_kind,
-                total=case_total,
-                case_names=by_name,
+                validations, row, kind=remediation_kind, total=case_total, case_names=by_name
             )
             checked = check_state(row)
             row["by_check"] = checked is not None
@@ -2080,9 +2162,24 @@ def fold(
             row["second_copy"] = {"name": _copy_name(copy), "where": copy["where"]}
         # #6338 S3: ``affected`` follows the state, a reading newer than an open source's word included (a
         # conclusive retest at the fix): the row is not counted affected while its state says fixed.
-        # #7276: nor is a device the case only asks about, unless something proves it exposed.
-        if row["state"] in SETTLED_STATES or (_asked_only(row) and row["state"] != "exposed"):
+        if row["state"] in SETTLED_STATES:
             row["affected"] = False
+        row.pop("_closed_readings")
+        if row["state"] != "fix_unknown" or row["state_reason"] != _undecided_reason(row):
+            row["unconfirmed_fix"] = None
+        elif (row["unconfirmed_fix"] or {}).get("kind") == "build":
+            # #7280: the fix beside a system is its own, never the one of the product a source closed.
+            unread = row["unconfirmed_fix"]["systems"]
+            own = [f for p, fix_ in product_fixes if any(systems.same(p, s) for s in unread) for f in _fixes(fix_)]
+            row["fixed_version"] = " or ".join(dict.fromkeys(own)) or None
+        of_closed = row.pop("_status_of_closed")
+        # A state that rests on the closed version alone keeps it, so the row never contradicts itself.
+        rests_on_it = of_closed and row["state"] == "exposed" and row["state_reason"].endswith(_BELOW_FIX)
+        if of_closed and not rests_on_it:
+            row["version_status"] = served_status
+        if closed_readings and not rests_on_it:
+            # #7280: what a closed finding was found on is on its source entry, never what the device runs today.
+            row["running_versions"] = [v for v in row["running_versions"] if v not in closed_readings]
         # "Not read" alone never shows next to a version read: the version status follows the state.
         if row["version_status"] == "not_read" and row["running_versions"]:
             row["version_status"] = "not_comparable"
@@ -2115,27 +2212,21 @@ def fold(
     members = sum(1 for r in ordered if not r["joined"] and r["added_by"] is None) + not_listed
     ambiguous = sum(1 for r in of_case if _is_ambiguous(r))
     cap = case_versions.MAX_ASSETS if not_listed else None
-    total = len(of_case) + not_listed + asked_more
-    asked = sum(1 for r in of_case if r["asked"])
-    inferred = sum(1 for r in of_case if r["inferred"])
-    matched_at_least = int((affected or {}).get("matched_at_least") or 0) if inferred else 0
+    total = len(of_case) + not_listed
     listed = {r["key"] for r in (*of_case[:MAX_ROWS], *added[:MAX_ROWS])}
     case_closed = case_state in _CLOSED_STATES
     unsettled = sum(1 for r in of_case if _to_act_on(r, closed=case_closed))
     return {
         "rows": [r for r in ordered if r["key"] in listed],
         "total": total,
-        "more": max(0, total - asked_more - MAX_ROWS) + asked_more,
+        "more": max(0, total - MAX_ROWS),
         "not_listed": not_listed,
         "cap": cap,
         # #6724: the devices of the case nothing settles yet, the ones past the cap included unless a risk accepted on
         # the whole case covers them.
-        "to_act_on": unsettled + (0 if all_accepted else waiting + (0 if case_closed else asked_more)),
+        "to_act_on": unsettled + (0 if all_accepted else waiting),
         "affected_count": sum(1 for r in of_case if r["affected"]),
-        # #7276: a device the case only asks about is in neither count until something reads it.
-        "not_affected_count": sum(
-            1 for r in of_case if not r["affected"] and (r["state"] in SETTLED_STATES or not _asked_only(r))
-        ),
+        "not_affected_count": sum(1 for r in of_case if not r["affected"]),
         "ids_only": {
             "count": ids_count,
             "providers": sorted(p for p in ids_only if p != "inventory"),
@@ -2167,8 +2258,6 @@ def fold(
             cap=cap,
             led_by_checks=led_by_checks,
             joined_more=joined_more,
-            asked_more=asked_more,
-            matched_at_least=matched_at_least or None,
         ),
         # #6581: no version closes the case: its rows are read from its checks.
         "led_by_checks": led_by_checks,
@@ -2187,28 +2276,16 @@ def fold(
             joined=joined,
             on_findings=on_findings,
             on_validations=on_validations,
-            asked=sum(1 for r in ordered if _asked_only(r)),
         ),
         # #6386: the no-data rows whose name several inventory records carry (a person picks the device).
         "ambiguous_count": ambiguous,
         # #6414: the rows carried from the scope gate's name matches (not confirmed by an owner).
-        "inferred_count": inferred,
-        # #7276: at least how many devices the scope gate matched, when the inferred rows are a sample of them (never
-        # an exact number: the matches of two signals may be the same devices); null when every match is listed.
-        "matched_at_least": matched_at_least or None,
-        # #7276: the devices the pending evidence requests ask about, the ones past the cap (``asked_more``) included.
-        "asked_count": asked + asked_more,
-        "asked_more": asked_more,
+        "inferred_count": sum(1 for r in of_case if r.get("inferred")),
     }
 
 
-def count_note(
-    members: int, *, joined: int = 0, on_findings: int = 0, on_validations: int = 0, asked: int = 0
-) -> str | None:
-    """What the table lists beside the devices of the case, for the agents (#6596, #6724, pure); ``None``: nothing.
-
-    #7276: *asked* of the *members* are named by no issue: the pending evidence requests ask about them.
-    """
+def count_note(members: int, *, joined: int = 0, on_findings: int = 0, on_validations: int = 0) -> str | None:
+    """What the table lists beside the devices of the case, for the agents (#6596, #6724, pure); ``None``: nothing."""
     parts = [
         f"{count} {why}"
         for count, why in (
@@ -2220,8 +2297,7 @@ def count_note(
     ]
     if not parts:
         return None
-    by = "pending evidence requests" if asked else "issues"
-    head = f"{members} named by the {by} of the case (its device count)" if members else "no issue names a device"
+    head = f"{members} named by the issues of the case (its device count)" if members else "no issue names a device"
     return f"{head}, plus {', '.join(parts)}"
 
 
@@ -2520,25 +2596,13 @@ async def affected_for_case(
     await _mark_members(db, case, rendered.get("issues") or [], affected)
     rows = [*(also or []), *(affected.get("assets") or [])]
     if not affected.get("assets"):
-        # #7276: no issue and no validation names a device: the ones the case's pending evidence requests ask about
-        # come first, never as exposed: they hold the case open until the answer.
-        asked = [
-            {"name": a.get("name"), "provenance": case_assets.PROVENANCE_DECISION}
-            for a in rendered.get("assets") or []
-            if a.get("provenance") == case_assets.PROVENANCE_DECISION
-        ]
-        if asked:
-            affected["asked_assets"] = asked
-            affected["more_asked"] = int(rendered.get("more_assets_asked") or 0)
-            rows += asked
-        else:
-            # #6414: nothing names a device of the case: the devices the scope gate matched for its signals, resolved
-            # in the same lookups below; :func:`fold` carries them only when nothing else names a device. #6724: read
-            # off the table's own input, never off *also*, which the agents' read does not pass.
-            names, at_least = await _gate_assets_of(db, case)
-            if inferred := [{"name": name, "inferred": True} for name in names]:
-                affected["inferred_assets"], affected["matched_at_least"] = inferred, at_least
-                rows += inferred
+        # #6414: nothing names a device of the case: the devices the scope gate matched for its signals, resolved
+        # in the same lookups below; :func:`fold` carries them only when nothing else names a device. #6724: read off
+        # the table's own input, never off *also*, which the agents' read does not pass.
+        inferred = [{"name": name, "inferred": True} for name in await _gate_assets_of(db, case)]
+        if inferred:
+            affected["inferred_assets"] = inferred
+            rows += inferred
     # The module ids of each attached host, rows stored before #2448 included: asset_id is the inventory id.
     await case_assets.enrich_source_ids(db, rows)
     # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
@@ -2552,7 +2616,6 @@ async def affected_for_case(
     # An affected asset the inventory holds opens it, even when it does not run the case's product (#4039).
     case_assets.mark_inventory_rows(affected.get("assets"))
     case_assets.mark_inventory_rows(affected.get("inferred_assets"))
-    case_assets.mark_inventory_rows(affected.get("asked_assets"))
     if getattr(case, "remediation_kind", None) == "patch":
         # #4331: a member no affected product runs on is set apart, out of the exposed count;
         # a row with no product reading says when each source last saw the asset.
@@ -2601,40 +2664,17 @@ async def signal_issues(
     return [{**issue, "source": SIGNAL_SOURCE} for issue in named.issues(closed)], {str(s.id): s for s in signals}
 
 
-async def case_input(
-    db: AsyncSession, case: Any, *, sighted: uuid.UUID | None = None
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """What :func:`affected_for_case` reads of *case* with no viewer, and its signals by id (:func:`signal_issues`).
-
-    #7276: with the hosts its pending evidence requests ask about, as the case read gives them to the page's table.
-    """
-    from app.models.ctem_case import CtemCaseEvent
-    from app.services import ctem_case_assets as case_assets
-
-    issues, signals = await signal_issues(db, case, sighted=sighted)
-    asked = select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
-    events = (await db.execute(asked)).scalars().all()
-    attached = case_assets.attached_assets(case.validations)
-    rendered = {
-        "issues": issues,
-        "assets": case_assets.merged_assets(issues, attached, case_assets.decision_hosts(events)),
-        "more_assets_asked": case_assets.more_decision_hosts(events),
-    }
-    return rendered, signals
-
-
 async def device_rows(db: AsyncSession, case: Any, *, sighted: uuid.UUID | None = None) -> list[CaseDevice] | None:
     """The devices of *case* and which are still exposed (#7279), read off its table with no viewer; ``None``: unread.
 
-    An OpenCTI member names no device: OpenCTI may relate a flaw to a version nobody runs. A host an evidence request
-    asks about (#7276) is a device of the case too, exposed only when a source or a reading proves it.
+    An OpenCTI member names no device: OpenCTI may relate a flaw to a version nobody runs.
     """
     from app.services.ctem_case_devices import NAMES_NO_ASSET
 
     try:
         async with db.begin_nested():
-            rendered, signals = await case_input(db, case, sighted=sighted)
-            affected = await affected_for_case(db, case, rendered)
+            issues, signals = await signal_issues(db, case, sighted=sighted)
+            affected = await affected_for_case(db, case, {"issues": issues})
         answer = (await read(db, case, affected))["asset_table"]
     except Exception:  # the caller says the devices were not read, never that none is exposed
         logger.warning("CTEM case devices unread for case %s", getattr(case, "id", None), exc_info=True)
@@ -2643,7 +2683,7 @@ async def device_rows(db: AsyncSession, case: Any, *, sighted: uuid.UUID | None 
         return None
     listed: dict[str, str] = {}
     aliases: dict[str, set[str]] = {}
-    for issue in rendered["issues"]:
+    for issue in issues:
         signal = signals[issue["external_id"]]
         for name in issue["assets"]:
             key = folded_text.fold(name)
@@ -2748,33 +2788,8 @@ def gate_assets(decision: Any) -> list[str]:
     )
 
 
-def gate_matches(decision: Any) -> tuple[int, bool]:
-    """``(devices, cut)`` of *decision* (#7276, pure): at least how many devices it matched, and whether its links are cut.
-
-    A decision keeps its first links (``ctem_scope_gate.PRIMARY_ASSET_HOPS_KEPT``). ``primary_assets_total`` counts
-    links, not devices: one device linked to two primary assets counts twice, one link through a group stands for many.
-    ``primary_asset_totals`` counts the distinct devices behind each primary asset, so its highest row is a number of
-    devices the decision matched at least; two rows may hold the same devices and are never added.
-    """
-    reconcile = decision.get("reconcile") if isinstance(decision, Mapping) else None
-    if not isinstance(reconcile, Mapping):
-        return 0, False
-    kept, links = reconcile.get("primary_assets"), _num(reconcile.get("primary_assets_total"))
-    cut = links is not None and links > (len(kept) if isinstance(kept, list) else 0)
-    totals = reconcile.get("primary_asset_totals")
-    per_primary_asset = [
-        sum(int(_num(row.get(kind)) or 0) for kind in ("assets", "family_only", "not_affected"))
-        for row in (totals.values() if isinstance(totals, Mapping) else ())
-        if isinstance(row, Mapping)
-    ]
-    return max(per_primary_asset, default=0), cut
-
-
-async def _gate_assets_of(db: AsyncSession, case: Any) -> tuple[list[str], int | None]:
+async def _gate_assets_of(db: AsyncSession, case: Any) -> list[str]:
     """The assets the scope gate matched for *case*'s signals (#6414): one statement, names only, bounded.
-
-    With at least how many devices it matched when the names are a sample of them (#7276), ``None`` when they are all
-    listed: the highest number one decision gives, since two signals may match the same devices.
 
     A store that cannot be read answers none: the table then says no device is named, never "fixed".
     """
@@ -2782,7 +2797,7 @@ async def _gate_assets_of(db: AsyncSession, case: Any) -> tuple[list[str], int |
 
     organization_id, case_id = getattr(case, "organization_id", None), getattr(case, "id", None)
     if organization_id is None or case_id is None:
-        return [], None
+        return []
     try:
         async with db.begin_nested():
             found = await db.execute(
@@ -2793,13 +2808,11 @@ async def _gate_assets_of(db: AsyncSession, case: Any) -> tuple[list[str], int |
             decisions = [d for (d,) in found.all()]
     except Exception:  # an unread decision leaves the table empty, which closing() never reads as fixed
         logger.info("CTEM case asset table: gate assets unread for case %s", case_id, exc_info=True)
-        return [], None
-    names = list(dict.fromkeys(name for decision in decisions for name in gate_assets(decision)))
-    listed = names[:_GATE_ASSETS_CAP]
-    matches = [gate_matches(decision) for decision in decisions]
-    at_least = max([len(names), *(devices for devices, _cut in matches)])
-    cut = len(decisions) >= _GATE_SIGNALS_READ_LIMIT or any(links_cut for _devices, links_cut in matches)
-    return listed, at_least if cut or at_least > len(listed) else None
+        return []
+    names: list[str] = []
+    for decision in decisions:
+        names += gate_assets(decision)
+    return list(dict.fromkeys(names))[:_GATE_ASSETS_CAP]
 
 
 def with_head_counts(body: dict[str, Any]) -> dict[str, Any]:
@@ -2821,16 +2834,9 @@ def with_head_counts(body: dict[str, Any]) -> dict[str, Any]:
     # is the one of a case whose issues name no device, unless some are hidden from this reader.
     inferred = int(table.get("inferred_count") or 0) > 0
     known = int(table.get("total") or 0) > 0 and not body.get("aggregates_restricted")
-    # #7276: a table of the devices the case asks about alone is its count, over the devices the inventory runs the
-    # product on: the head, the assets and the table name the same ones, and none of them is proven exposed.
-    asked = known and int(table.get("asked_count") or 0) == int(table.get("total") or 0)
-    if (body.get("asset_count") is None and (inferred or known)) or asked:
+    if body.get("asset_count") is None and (inferred or known):
         body["asset_count"] = int(table.get("total") or 0)
-        body["asset_count_source"] = "gate_inferred" if inferred else "evidence_request" if asked else "asset_table"
-        body.pop("asset_count_as_of", None)
-        if inferred and table.get("matched_at_least"):
-            # #7276: the count is of the devices listed, a sample of the ones the scope gate matched.
-            body["asset_count_matched_at_least"] = int(table["matched_at_least"])
+        body["asset_count_source"] = "gate_inferred" if inferred else "asset_table"
         body.pop("asset_count_reason", None)
     return body
 

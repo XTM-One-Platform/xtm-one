@@ -975,6 +975,10 @@ interface CtemCaseAssetClosing {
   /** Those the close waits for whose state no fix alone settles, and among them the ones whose fix is not known. */
   added_unsettled?: number;
   added_fix_unknown?: number;
+  /** #7280: those later than the fix with no affected range stated, not counted in `added_fix_unknown`; absent on an older API. */
+  added_no_range?: number;
+  /** #7280: the Fix unknown devices whose fix the case holds, by what keeps it from being confirmed; absent on an older API. */
+  fix_unconfirmed?: { build: number; range: number; reading: number };
   /** The case is closed: it waits for nothing. `case_left` is how many of its own devices are still to act on all the same. */
   closed?: boolean;
   case_left?: number;
@@ -982,9 +986,6 @@ interface CtemCaseAssetClosing {
   case_dropped?: number;
   /** #6385: the devices of the case past the read's cap: no row lists them and nothing read them. */
   not_listed?: number;
-  /** #7276: the devices the case's pending evidence requests ask about, and those of them with no data. Absent on an older API. */
-  asked?: number;
-  asked_no_data?: number;
 }
 
 /** #6307: one asset of a case, the one row of the case page's asset table. */
@@ -1041,6 +1042,8 @@ export interface CtemCaseAssetRow {
   missing_fix_lines?: string[];
   /** #6757: the products of a Fix unknown row proven affected with no fix on the case (`Acme Agent 1.2`); absent on an older API. */
   affected_no_fix?: string[];
+  /** #7280: what keeps a Fix unknown row from being confirmed while the case holds its fix: a system's build, an affected range, a reading of today. */
+  unconfirmed_fix?: { kind: "build"; systems: string[] } | { kind: "range"; version: string; fix: string } | { kind: "reading" } | null;
   /** #6757: the products of an Exposed row below their own fix, when it runs several; absent on an older API. */
   below_fix?: string[];
   /** #6720: the older copy that keeps the device open beside one on the fix, and where it is; set only when it decides. */
@@ -1077,8 +1080,6 @@ export interface CtemCaseAssetTable {
   joined_count?: number;
   finding_only_count?: number;
   validation_only_count?: number;
-  /** #7276: at least how many devices the scope gate matched by software name, when the rows are a sample of them; else null. */
-  matched_at_least?: number | null;
 }
 
 export interface CtemCaseProvenance {

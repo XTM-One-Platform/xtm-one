@@ -315,21 +315,23 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   const c = closingCounts(table);
   // The server's counts cover the rows past its cap too.
   const fixUnknown = table.closing?.counts.fix_unknown ?? c.fixUnknown;
-  // #7276: the devices the case's evidence requests ask about wait for the answer, never counted again as "no data".
-  const asked = table.closing?.asked ?? 0;
-  const noData = table.closing ? (table.closing.counts.no_data ?? 0) - (table.closing.asked_no_data ?? 0) + (table.ids_only?.count ?? 0) : c.noData;
+  const noData = table.closing ? (table.closing.counts.no_data ?? 0) + (table.ids_only?.count ?? 0) : c.noData;
   const notProven = table.closing?.counts.not_proven ?? c.notProven;
   // #6723: the old readings that hold the close, and the ones nothing can read again, which do not.
   const oldReading = table.closing?.old_reading?.holding ?? c.oldReading;
   const released = table.closing?.old_reading?.released ?? 0;
   /** The devices of the case past the read's cap: they have no row, and nothing read them (#6385). */
   const notListed = table.closing?.not_listed ?? 0;
-  const holds = asked + fixUnknown + noData + notProven + oldReading + notListed > 0;
+  const holds = fixUnknown + noData + notProven + oldReading + notListed > 0;
   // #6724: the devices that are not on the case, named after the case's own: the ones the close waits for, or not.
   const waits = table.closing?.added_holding ?? 0;
   const free = table.closing?.added_free ?? 0;
   const addedUnsettled = table.closing?.added_unsettled ?? 0;
   const addedNoFix = table.closing?.added_fix_unknown ?? 0;
+  // #7280: the case holds the fix of these, which a build, a reading of today or an affected range would confirm.
+  const { build = 0, range: noRange = 0, reading = 0 } = table.closing?.fix_unconfirmed ?? {};
+  const unconfirmed = build + noRange + reading;
+  const noFixKnown = fixUnknown - unconfirmed;
   const withAdded = (n: Figure, closes: string): string => {
     let text = closes;
     if (waits > 0) {
@@ -368,15 +370,10 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
       for (const kind of Object.keys(CHECK_CONDITION) as (keyof typeof CHECK_CONDITION)[])
         if ((checks[kind] ?? 0) > 0) conditions.push(t_i18n(CHECK_CONDITION[kind], { count: checks[kind] ?? 0, shown: n(checks[kind] ?? 0) }));
     const blockers: string[] = [];
-    if (asked > 0)
-      blockers.push(
-        t_i18n("{count, plural, one {the case waits for an answer on {shown} device its evidence requests ask about} other {the case waits for an answer on {shown} devices its evidence requests ask about}}", {
-          count: asked,
-          shown: n(asked),
-        }),
-      );
-    if (fixUnknown > 0)
-      blockers.push(t_i18n("{count, plural, one {{shown} device has no known fix} other {{shown} devices have no known fix}}", { count: fixUnknown, shown: n(fixUnknown) }));
+    if (noFixKnown > 0)
+      blockers.push(t_i18n("{count, plural, one {{shown} device has no known fix} other {{shown} devices have no known fix}}", { count: noFixKnown, shown: n(noFixKnown) }));
+    if (unconfirmed > 0)
+      blockers.push(t_i18n("{count, plural, one {the fix is not confirmed on {shown} device} other {the fix is not confirmed on {shown} devices}}", { count: unconfirmed, shown: n(unconfirmed) }));
     if (noData > 0) blockers.push(t_i18n("{count, plural, one {{shown} device has no data} other {{shown} devices have no data}}", { count: noData, shown: n(noData) }));
     if (notProven > 0)
       blockers.push(t_i18n("{count, plural, one {{shown} device is not proven fixed} other {{shown} devices are not proven fixed}}", { count: notProven, shown: n(notProven) }));
@@ -416,7 +413,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
       // One catalog sentence joins the two, so each language sets its own spacing (#6338, UX round 2).
       if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
     } else if (unreadAlone) text = t_i18n("No device listed here is left to fix, but {blockers}: the case stays open.", { blockers: blockers[0] });
-    else if (checks || asked > 0) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
+    else if (checks) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
     else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
     if (released === 0) return withAdded(n, text);
     // The reason is true of these devices alone: a device the case waits for can be missing from its source too.
@@ -433,31 +430,39 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   };
   // #6721: the Windows releases the case holds no fix for, named by their build line.
   const missingLines = table.closing?.missing_fix_lines ?? [];
+  // Recording those fixes is the whole decision only when no other device waits for its fix to be confirmed (#7280).
+  const recordLines = missingLines.length > 0 && unconfirmed === 0;
   // The Fix unknown devices those fixes do not settle: the sentence never promises more than its action does.
-  const withoutLine = missingLines.length > 0 ? (table.closing?.fix_unknown_without_line ?? 0) : 0;
+  const withoutLine = recordLines ? (table.closing?.fix_unknown_without_line ?? 0) : 0;
   const decision =
     fixUnknown > 0
-      ? missingLines.length > 0
+      ? recordLines
         ? t_i18n(
             "{count, plural, one {Record the fix of Windows build line {lines}, or accept the risk on those devices.} other {Record the fixes of Windows build lines {lines}, or accept the risk on those devices.}}",
             { count: missingLines.length, lines: formatList(missingLines, intl.locale) },
           )
-        : t_i18n("Set the fixed version of the product, or accept the risk on those devices.")
-      : asked > 0
-        ? t_i18n("Answer the pending evidence requests of the case.")
-        : noData > 0
-          ? t_i18n("Read those devices (an inventory sync or a retest), or set them apart.")
-          : notProven > 0
-            ? t_i18n("Have those devices report again or retest them, else set them apart or accept the risk.")
-            : oldReading > 0
-              ? t_i18n("Read those devices again (an inventory sync or a retest), or set them apart.")
-              : addedUnsettled > 0
-                ? addedNoFix === 0
-                  ? t_i18n("Read the devices that are not on this case again.")
-                  : addedNoFix === addedUnsettled
-                    ? t_i18n("Set the fixed version of the product for the devices that are not on this case.")
-                    : t_i18n("Set the fixed version of the product for the devices that are not on this case and lack one, and read the others again.")
-                : null;
+        : unconfirmed === 0
+          ? t_i18n("Set the fixed version of the product, or accept the risk on those devices.")
+          : noFixKnown === 0 && noRange === 0
+            ? t_i18n("Read the current version of those devices (an inventory sync or a retest), or accept the risk on those devices.")
+            : noFixKnown === 0 && noRange === unconfirmed
+              ? t_i18n("Have a source state the affected range, or accept the risk on those devices.")
+              : t_i18n("Give what the state of each device says is missing, or accept the risk on those devices.")
+      : noData > 0
+        ? t_i18n("Read those devices (an inventory sync or a retest), or set them apart.")
+        : notProven > 0
+          ? t_i18n("Have those devices report again or retest them, else set them apart or accept the risk.")
+          : oldReading > 0
+            ? t_i18n("Read those devices again (an inventory sync or a retest), or set them apart.")
+            : addedUnsettled > 0
+              ? (table.closing?.added_no_range ?? 0) > 0
+                ? t_i18n("Give what the state of each device that is not on this case says is missing.")
+                : addedNoFix === 0
+                ? t_i18n("Read the devices that are not on this case again.")
+                : addedNoFix === addedUnsettled
+                  ? t_i18n("Set the fixed version of the product for the devices that are not on this case.")
+                  : t_i18n("Set the fixed version of the product for the devices that are not on this case and lack one, and read the others again.")
+              : null;
   const decide = decision
     ? (n: Figure) =>
         withoutLine > 0
@@ -746,20 +751,6 @@ export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAsse
                   count: table.total,
                   shown: n(table.total),
                   left: n(toActOn),
-                })
-              }
-            />
-          </p>
-        )}
-        {(table.matched_at_least ?? 0) > 0 && (
-          // #7276: the rows are a sample of the matches: said under the count, never left for the reader to guess.
-          <p data-testid="ctem-case-asset-table-sample" className="content-compact text-default-secondary">
-            <CountedText
-              write={(n) =>
-                t_i18n("{count, plural, one {At least {matched} device matched by software name, {shown} listed here} other {At least {matched} devices matched by software name, {shown} listed here}}", {
-                  count: table.matched_at_least ?? 0,
-                  matched: n(table.matched_at_least ?? 0),
-                  shown: n(own.rows.length),
                 })
               }
             />
