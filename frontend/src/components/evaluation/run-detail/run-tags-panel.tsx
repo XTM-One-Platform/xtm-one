@@ -33,7 +33,6 @@ import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled"
 
 // Run Tags panel: mutable run-level tags. Baseline is agent-scoped, so it shows
 // as a read-only indicator from the run's agent-derived `is_baseline`.
-// ---------------------------------------------------------------------------
 
 export function RunTagsPanel({
   runId,

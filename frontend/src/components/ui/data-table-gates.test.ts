@@ -69,7 +69,7 @@ const CONTENT = [
   "pages/EvaluationCompare.tsx",
   // ONE evaluation's configurations against its launches, each cell one run's figure (#2): a statistics grid; its ranked runs list is a DataTable.
   "components/evaluation/compare/leaderboard-tab.tsx",
-  // Inline per-case score grid inside one case, moved from the run detail page (#3288); confirmed or migrated by slice 5.
+  // ONE run's statistics per metric (`MetricRowsTable`, moved from the run detail page in #3288): a statistics grid; confirmed or migrated by slice 5.
   "components/evaluation/run-detail/run-metrics-panel.tsx",
   // A fleet's approval gates as a level matrix (#9769 S4, design round 2 A2): the grid is the content.
   "components/fleets/FleetAutonomyCatalog.tsx",
