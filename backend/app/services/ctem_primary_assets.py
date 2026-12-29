@@ -25,7 +25,7 @@ import hashlib
 import re
 import uuid
 import weakref
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache, partial
@@ -36,7 +36,6 @@ from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_version_verdict as versions_of
-from app.services.ctem.assets import device_versions
 from app.services.ctem_product_identity import DISTRIBUTION_PREFIXES
 from app.services.inventory import systems
 
@@ -99,6 +98,25 @@ def proven_hop(hop: Any) -> bool:
     return str(hop.get("source") or "") in PROVEN_SOURCES
 
 
+def without_misread_names(names: Iterable[Any], keys: Any) -> list[Any]:
+    """*names* without the devices a stored decision matched on a piece of their display name (#7272, pure).
+
+    A device named ``sam.doe_AndroidForWork_11/2/2026`` was imported with the hostname ``sam``, so a signal on the
+    computer ``Sam`` matched it too. Such a name is dropped when the *keys* the gate looked up hold what stands
+    before its first dot and not the name itself. Read at each view build, so the stored decisions need no backfill.
+    """
+    from app.services.inventory.asset_identity import split_host_name
+
+    looked_up = {str(k).strip().lower() for k in keys} if isinstance(keys, list) else set()
+
+    def misread(name: Any) -> bool:
+        text = str(name or "").strip().lower().rstrip(".")
+        label, dot, _rest = text.partition(".")
+        return bool(dot) and label in looked_up and text not in looked_up and not split_host_name(text)[1]
+
+    return [n for n in names if not misread(n)]
+
+
 def decision_assets(decision: Any) -> list[str]:
     """The inventory assets a gate decision matched, each name once, in order (#2635).
 
@@ -127,6 +145,7 @@ def decision_assets(decision: Any) -> list[str]:
     # workstations) is a possible exposure in the record, never one of the case's assets. Read at
     # each view build, so the cases built before this change are cleaned with no backfill.
     names += [hop.get("asset") for hop in hops if proven_hop(hop)]
+    names = without_misread_names(names, reconcile.get("keys"))
     from app.services.ctem_object_references import object_reference
 
     # #4418, #6699: an OpenAEV reference (``openaev finding <id>``) an older decision matched as an inventory
@@ -2959,144 +2978,6 @@ def _add_installed(by_asset: dict[Any, Reacher], installed: list[Any]) -> None:
             if str(version or "").strip().lower() not in _UNKNOWN_VERSIONS:
                 owner.versioned.add(str(product))
                 owner.versions.setdefault(str(product), set()).add(str(version).strip())
-
-
-#: What an inventory runs, by name: the installed products, the declared ones and the operating systems.
-type NameIndexes = tuple[ProductIndex, ProductIndex, ProductIndex]
-
-
-def _name_indexes(names: tuple[list[str], list[str], list[str]]) -> NameIndexes:
-    installed, declared, reported = names
-    return ProductIndex(installed), ProductIndex(declared), ProductIndex(reported)
-
-
-def inventory_labels(indexes: NameIndexes, refs: Iterable[str]) -> device_versions.Labels:
-    """The names of the inventory *refs* may name, by where they are read (#7269, pure)."""
-    installed, declared, reported = indexes
-    products: dict[str, None] = {}
-    listed: dict[str, None] = {}
-    families: dict[str, None] = {}
-    by_ref: dict[str, frozenset[str]] = {}
-    system = False
-    for ref in dict.fromkeys(r for r in refs if str(r or "").strip()):
-        family = is_family_word(ref)
-        system = system or family or systems.named(ref) is not None
-        own: list[str] = []
-        for index, into in ((installed, products), (declared, listed)):
-            # A bare system runs by what the device reports of it, never by a product whose name holds its word.
-            kept = [label for label in index.matching(ref) if not family or systems.named(label) is not None]
-            into.update(dict.fromkeys(kept))
-            own += kept
-        found = reported.matching(ref)
-        families.update(dict.fromkeys(found))
-        if own or found:
-            by_ref[ref] = frozenset([*own, *found])
-    return device_versions.Labels(
-        tuple(sorted(products)), tuple(sorted(listed)), tuple(sorted(families)), system, by_ref
-    )
-
-
-def _group_reacher(number: int, group: device_versions.DeviceGroup) -> Reacher:
-    """*group* as one device of the index, so the rule of a linked device judges it."""
-    out = Reacher(name=str(number), repository=group.repository)
-    installed = [(number, label, label, v) for kind, label, v in group.rows if kind == device_versions.INSTALLED]
-    _add_installed({number: out}, installed)
-    if not group.repository:
-        for kind, label, _version in group.rows:
-            if kind == device_versions.DECLARED:
-                out.products.setdefault(_key(label), label)
-        if group.os_family:
-            out.os_family = group.os_family
-            out.products.setdefault(_key(group.os_family), group.os_family)
-        out.os_builds = os_builds_of(
-            {"os_family": group.os_family, "os_version": group.os_version, "os_build": group.os_build}
-        )
-    out.links = [(Link("device", "manual"), "asset", str(number))]
-    return out
-
-
-type _Groups = list[device_versions.DeviceGroup]
-
-
-def judge_groups(
-    groups: Sequence[device_versions.DeviceGroup], refs: list[str], flaw: Fixes, by_ref: Mapping[str, frozenset[str]]
-) -> tuple[_Groups, _Groups, _Groups]:
-    """``(below the fix, not proven, fixed)``: the *groups* that run what *refs* name (#7269, pure).
-
-    A device is judged on the first product of the CVE it runs, as :meth:`PrimaryAssetIndex.reach` judges a linked one;
-    one below the fix of any other product of the CVE is below the fix too.
-    """
-    index = PrimaryAssetIndex(loaded=True, reachers=[_group_reacher(n, g) for n, g in enumerate(groups)])
-    first = {int(hop["through"]): hop for hop in index.reach(refs, fixed_version=flaw)}
-    below = {n for n, hop in first.items() if hop["version_verified"]}
-    if len(by_ref) > 1:
-        read, os_only = flaw_versions(flaw), os_only_refs(refs)
-        longer = longer_names(refs, read)
-        silent = generic_refs(refs) | _other_products(refs, read, longer)
-        # One reference per set of inventory names: the others name the same installed rows.
-        for ref in {labels: ref for ref, labels in reversed(list(by_ref.items())) if ref not in silent}.values():
-            for reacher, _matched in index._matching([ref], None):
-                n = int(reacher.name)
-                if n in below or (os_only and reacher.repository):
-                    continue
-                if proven_rows(reacher, ref, fixed_version=read, longer=longer.get(ref, ()))[0]:
-                    below.add(n)
-    fixed = {n for n, hop in first.items() if n not in below and hop["version_not_affected"]}
-    return (
-        [groups[n] for n in sorted(below)],
-        [groups[n] for n in sorted(first.keys() - below - fixed)],
-        [groups[n] for n in sorted(fixed)],
-    )
-
-
-async def compare_devices(
-    db: AsyncSession,
-    organization_id: uuid.UUID,
-    held: device_versions.InventoryDevices,
-    refs: list[str],
-    flaw: Fixes,
-    *,
-    only: dict[uuid.UUID, str] | None = None,
-) -> tuple[device_versions.DeviceCheck, tuple[Any, ...]]:
-    """The check of every inventory device running what *refs* name, and the profile rows of those below the fix (#7269).
-
-    *only*: the devices the signal names, by asset id: they alone are compared, and one whose product the inventory
-    does not list is not proven.
-    """
-    from app.services.ctem.core.cpu_lanes import run_in_cpu_lane
-
-    if held.cut:
-        return device_versions.DeviceCheck(unread=f"more than {device_versions.MAX_NAMES} product names"), ()
-    if held.indexes is None:
-        held.indexes = await run_in_cpu_lane(partial(_name_indexes, held.names_read), lane="bulk")
-    labels = await run_in_cpu_lane(partial(inventory_labels, held.indexes, refs), lane="bulk")
-    groups = await device_versions.read_groups(
-        db, organization_id, held, labels, tuple(only) if only is not None else None
-    )
-    most = device_versions.MAX_GROUPS
-    below, unproven, fixed = await run_in_cpu_lane(
-        partial(judge_groups, groups[:most], refs, flaw, labels.by_ref), lane="bulk"
-    )
-    total = sum(g.count for g in unproven)
-    names = await device_versions.names_of(
-        db, held, device_versions.first_devices(unproven, device_versions.NAMES_KEPT)
-    )
-    if only is not None:
-        judged = {asset_id for g in (*below, *unproven, *fixed) for _rank, asset_id in g.devices}
-        silent = [name for asset_id, name in only.items() if asset_id not in judged]
-        names, total = [*names, *silent], total + len(silent)
-    entries = await device_versions.entries_of(
-        db, organization_id, held, device_versions.first_devices(below, device_versions.DEVICES_KEPT)
-    )
-    check = device_versions.DeviceCheck(
-        exposed=tuple(dict.fromkeys(str(entry.name) for entry in entries)),
-        exposed_total=sum(g.count for g in below),
-        unproven=tuple(names),
-        unproven_total=total,
-        unread=f"more than {most} groups of devices" if len(groups) > most else "",
-        compared=sum(g.count for g in (*below, *unproven, *fixed)),
-    )
-    return check, entries
 
 
 #: #5700: the endpoint finding versions :func:`load_index` reads at most (open CVE findings with a version).
