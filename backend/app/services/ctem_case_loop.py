@@ -34,7 +34,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -52,13 +52,12 @@ from app.models.ctem_case import (
     CtemCaseIssue,
 )
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_case_check_evidence as case_checks
 from app.services import ctem_case_due as case_due
 from app.services import ctem_case_status as case_status
 from app.services import ctem_cases as rules
 from app.services.ctem.assets import signal_facts
 from app.services.ctem.assets.signal_facts import CVE_ID, MAX_FIX_LINES, PRODUCT_KEYS
-from app.services.ctem.cases import pass_coverage
+from app.services.ctem.core import evidence_scores
 from app.services.ctem.core.case_tickets import keep_listed
 from app.services.ctem.core.check_results import (
     ACTIVE_SOURCE,
@@ -2941,9 +2940,6 @@ def _upsert_validation(validations: list[dict[str, Any]], entry: dict[str, Any])
     )
     if last.get("result") != "pending" and not repeat:
         return [*validations, entry], False
-    if repeat and pass_coverage.is_held(last) and pass_coverage.adds_names(entry, last):
-        # #7279: the two answers prove other devices, each at its own date: both are kept.
-        return [*validations, entry], True
     rest = [v for i, v in enumerate(validations) if i != same[-1]]
     return [*rest, entry], repeat
 
@@ -3156,129 +3152,6 @@ def _not_executed_row(raw: Any) -> dict[str, Any] | None:
     }
 
 
-def _judged_again(before: Mapping[str, Any], entry: Mapping[str, Any], *, held: bool) -> bool:
-    """Whether a pass repeated on its reference moves the case (pure, #7279).
-
-    It does when it names a device the first answer did not, or when the first one closed nothing and this one does.
-    """
-    return pass_coverage.adds_names(before, entry) or (pass_coverage.is_held(before) and not held)
-
-
-async def _left_open(db: AsyncSession, case: CtemCase, entry: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The devices of *case* still exposed that the pass *entry* leaves out (#7279); ``None`` when there is none.
-
-    ``held``: the case stays open for them. A pass that names no device closes as before, and only says which are left.
-    Read before *entry* is on the case, so it never clears a device it does not name. An earlier pass covers a device
-    until a source lists it again or a later check proves it exposed.
-    """
-    from app.services import ctem_case_asset_table as table
-
-    devices = await table.device_rows(db, case)
-    sure = pass_coverage.names_a_device(entry)
-    if devices is None:
-        return {**pass_coverage.left_open((), held=sure), "unread": True}
-    left = {d.name: d for d in devices if d.exposed}
-    if not left:
-        return None
-    organization_id = case.organization_id
-    named = await table.named_by(db, organization_id, devices, entry)
-    if not named and not sure:
-        return pass_coverage.left_open(left, held=False)
-    left = {name: d for name, d in left.items() if name not in named}
-    for past in reversed(case.validations or []):
-        if not left:
-            return None
-        failed = isinstance(past, Mapping) and case_checks.proves_exposure(past)
-        if not failed and not pass_coverage.proves(past, mitigation=bool(entry.get("mitigation_only"))):
-            continue
-        about = await table.named_by(db, organization_id, devices, past)
-        at = case_checks.own_date(past)
-        if failed:
-            # Nothing older clears a device this check found exposed.
-            left = {
-                name: replace(d, seen=max(d.seen or "", str(at))) if name in about else d for name, d in left.items()
-            }
-        else:
-            left = {n: d for n, d in left.items() if n not in about or case_checks.is_before(at, d.seen)}
-    return pass_coverage.left_open(left, held=True) if left else None
-
-
-async def reopen_on_sighting(db: AsyncSession, signal: CtemSignal, *, events: PendingEvents | None = None) -> bool:
-    """Reopen the case of *signal* when the pass that closed it left out a device a source lists since (#7279).
-
-    Only a case closed by a check that names devices, and by no person: the devices it names stay covered. Each case
-    takes one token of the per-minute opening budget, so a sync that lists many of them starts no burst of runs; the
-    next sighting reopens the others. Once open, a case has nothing more to reopen. The caller commits.
-    """
-    from app.services import ctem_case_opening as case_opening
-
-    if signal.state != "case_opened" or signal.case_id is None:
-        return False
-    try:
-        case = await db.get(CtemCase, signal.case_id)
-        # Most sightings stop here: their case is open, or no pass closed it.
-        if case is None or case.demo or case.state not in ("resolved", "mitigated_watching"):
-            return False
-        if not any(pass_coverage.proves(v, mitigation=True) for v in case.validations or []):
-            return False
-        async with db.begin_nested():
-            left = await _listed_since_close(db, case, signal)
-            if not left or not await case_opening.take_opening_token(case.vertical):
-                return False
-            closed_at = case.state_since
-            if await locked_case(db, case.id) is None or case.state in OPEN_STATES or case.state_since != closed_at:
-                return False
-            now = datetime.now(UTC)
-            why = f"listed again since the check that closed the case, which did not name it: {pass_coverage.device_list(left)}"
-            db.add(_transition(case, case_status.reopen_target(case), now, reason=why[:500]))
-            case.resolution_kind = None
-            await db.flush()
-    except Exception:  # a sighting is recorded whatever happens here; the next one is read again
-        logger.warning("CTEM #7279: sighting %s not read against its closed case", signal.id, exc_info=True)
-        return False
-    logger.info("CTEM case %s reopened: %s", case.id, why)
-    if events is not None:
-        events.add(CASE_REOPENED, case_data(case), _event_id(CASE_REOPENED, case, now.isoformat()))
-        events.verticals.add(case.vertical)
-        events.frame(case, "state", now)
-    return True
-
-
-async def _listed_since_close(db: AsyncSession, case: CtemCase, signal: CtemSignal) -> dict[str, Any] | None:
-    """The devices the pass that closed *case* left out and a source lists since, ``None`` when there is none."""
-    from app.models.user import User
-    from app.services import ctem_case_asset_table as table
-    from app.services.ctem_accepted_risks import person_id
-    from app.services.ctem_case_devices import NAMES_NO_ASSET
-
-    if str(signal.source_provider or "").lower() in NAMES_NO_ASSET:
-        return None
-    newest = (
-        select(CtemCaseEvent)
-        .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "state")
-        .order_by(CtemCaseEvent.at.desc())
-        .limit(1)
-    )
-    close = (await db.execute(newest)).scalars().first()
-    entry = (
-        pass_coverage.closing_pass(case.validations, close.evidence) if close and close.to_value == case.state else None
-    )
-    if close is None or entry is None or not any(pass_coverage.names_of(entry)):
-        return None
-    since = str(entry["at"])
-    if not case_checks.is_before(since, (signal.observed_at or signal.last_seen_at).isoformat()):
-        return None
-    actor = person_id(close.actor)
-    if actor is not None and await db.scalar(select(User.id).where(User.id == actor)) is not None:
-        return None
-    devices = await table.device_rows(db, case, sighted=signal.id)
-    named = await table.named_by(db, case.organization_id, devices or [], entry)
-    if not named and not pass_coverage.names_a_device(entry):
-        return None
-    left = [d.name for d in devices or [] if d.exposed and d.name not in named and case_checks.is_before(since, d.seen)]
-    return pass_coverage.left_open(left, held=False) if left else None
-
-
 async def record_validation(
     db: AsyncSession,
     case: CtemCase,
@@ -3380,11 +3253,7 @@ async def record_validation(
     untested ids, its steps that did not execute and summary) and ``protocol_mismatch`` (#4623, the reason
     a check proves nothing about the exposed port), kept in their own fields so the note keeps the caller's verdict whole;
     the note is cut at ``VALIDATION_NOTE_MAX`` at a whitespace, never inside a token. ``open_ports`` (#6700): the ports
-    a ``failed`` check read open; the title of a new-asset case then names them.
-
-    A pass that names devices closes nothing while it leaves out one that is still exposed (#7279): it is recorded with
-    them (``left_open``), named in the history, and the case keeps its state. Several passes add up, and a repeat of
-    such a pass is judged again. The caller commits.
+    a ``failed`` check read open; the title of a new-asset case then names them. The caller commits.
     """
     if result not in VALIDATION_RESULTS:
         raise rules.CaseRuleError(f"unknown validation result {result!r}")
@@ -3524,31 +3393,14 @@ async def record_validation(
         entry["result"] = INCONCLUSIVE_RESULT
         entry["reported_result"] = result
     stored = entry["result"]
-    if dropped := pass_coverage.dropped_names(running_versions, run_order, entry):
-        entry[case_checks.CHECKED_ASSETS] = dropped
-    before = pass_coverage.same_reference(case.validations, entry)
-    # A pass that would close the case, or move it to mitigated (#7279).
-    closes = pass_coverage.proves(entry, mitigation=True) and (
-        case.state in OPEN_STATES or (case.state == "mitigated_watching" and not mitigation_only)
-    )
-    left: dict[str, Any] | None = None
-    if closes:
-        pass_coverage.keep_names(before, entry)
-        left = await _left_open(db, case, entry)
-        if left:
-            entry[pass_coverage.LEFT_OPEN] = left
-    held = bool(left and left["held"])
     kept, repeat = _upsert_validation(case.validations or [], entry)
     case.validations = kept[-50:]
     case.validation_plan = True
-    if repeat and not (closes and before is not None and _judged_again(before, entry, held=held)):
+    if repeat:
         # The same outcome on the same reference again: the entry is refreshed, nothing moves (#1692).
         return case
     read = "; ".join(" ".join(p for p in (v["asset"], v["product"], v["version"]) if p) for v in versions)
-    reasons = [
-        pass_coverage.history_line(left) if left and held else "",
-        f"running versions read: {read}" if read else "",
-    ]
+    reasons = [f"running versions read: {read}" if read else ""]
     if mode or observed is not None:
         # The source of the evidence, named in the history with its validation (#4303).
         seen = f", observed {entry['observed_at']}" if observed is not None else ", no observation date"
@@ -3572,7 +3424,7 @@ async def record_validation(
             reason=reason_text[:500] or None,
         )
     )
-    evidence = pass_coverage.close_evidence(entry)
+    evidence = f"validation {entry['provider']} {entry['ref']}: {stored}"
     state_before = case.state
     accepted_fixed = False
     if case.state == "accepted_risk" and result in PASSING_RESULTS and conclusive is not False:
@@ -3580,8 +3432,6 @@ async def record_validation(
         accepted_fixed = not mitigation_only and await _accepted_risk_fixed(db, case, observed=observed, now=now)
     if result in PASSING_RESULTS and conclusive is False:
         pass  # inconclusive: recorded, the case keeps its state and its remediation (#1458)
-    elif held:
-        pass  # #7279: a device this pass leaves out is still exposed: recorded, the case keeps its state
     elif result in PASSING_RESULTS:
         if mitigation_only and case.state in (*OPEN_STATES, "resolved"):
             if case.state != "mitigated_watching":
@@ -9182,7 +9032,7 @@ async def device_related_reads(
     for case_id, evidence, ref, label in rows:
         signal = SimpleNamespace(evidence=evidence, subject_ref=ref, subject_label=label, subject_kind="asset")
         named = signal_cves(signal) or text_cves(evidence)
-        if isinstance(evidence, dict) and (evidence.get("kev") is True or evidence.get("cisa_kev") is True):
+        if evidence_scores.known_exploited(evidence):
             kev.update(named)
         if case_id is None or case_id in ids:
             continue
