@@ -21,9 +21,9 @@ from sqlalchemy import cast as sql_cast
 from sqlalchemy.dialects import postgresql
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_run_start as run_start
-from app.services import ctem_case_stall as stall
+from app.services.ctem.cases import case_run_start as run_start
+from app.services.ctem.cases import case_stall as stall
+from app.services.ctem.scoping import pending_events
 from tests.test_ctem_case_stall import _case, _session
 
 NOW = datetime(2026, 12, 11, 8, 0, tzinfo=UTC)
@@ -40,7 +40,7 @@ def _compiled(clause: Any) -> tuple[str, list[Any]]:
 @pytest.mark.asyncio
 async def test_the_sweep_excludes_a_case_with_a_loop_run_or_background_task_before_the_limit() -> None:
     db, session = _session([])
-    await stall.sweep_stalled(session, events=loop.PendingEvents(), now=NOW)
+    await stall.sweep_stalled(session, events=pending_events.PendingEvents(), now=NOW)
     sql, params = _compiled(cast(Any, db.statements[0]))
     where, _, tail = sql.partition(" ORDER BY ")
     assert "assignment_runs" in where and "orchestration_executions" in where
@@ -104,7 +104,7 @@ async def test_a_validating_case_with_no_event_is_still_raised_after_the_grace()
     """#4879: the stall is the only wake-up of a case whose validation finished with no event."""
     case = _case(state="validating", state_since=NOW - timedelta(days=1), updated_at=NOW - timedelta(days=1))
     db, session = _session([case])
-    assert await stall.sweep_stalled(session, events=loop.PendingEvents(), now=NOW) == 1
+    assert await stall.sweep_stalled(session, events=pending_events.PendingEvents(), now=NOW) == 1
     assert "no open re-test item" in (cast(Any, db.added[0]).reason or "")
 
 

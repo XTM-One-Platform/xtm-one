@@ -11,8 +11,8 @@ import pytest
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_gate_order
-from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
+from app.services.ctem.cases import open_gates
+from app.services.ctem.scoping.stale_decisions import GROUPED_REASON_LEAD
 
 pytestmark = pytest.mark.integration
 
@@ -39,7 +39,7 @@ async def test_a_decision_ends_with_its_answer_and_waits_again_when_asked_again(
 
         async def ended(row: WorkItem) -> bool:
             await db.flush()
-            return await ctem_gate_order.gate_item_ended(db, CASE, row.id)
+            return await open_gates.gate_item_ended(db, CASE, row.id)
 
         asked = await item(status="blocked", needs_human=True)
         assert not await ended(asked)
@@ -54,5 +54,5 @@ async def test_a_decision_ends_with_its_answer_and_waits_again_when_asked_again(
         grouped = await item(status="blocked", needs_human=False, blocked_reason=f"{GROUPED_REASON_LEAD} card")
         assert not await ended(grouped)
         assert not await ended(await item(key=f"ctem:validation:{uuid.uuid4()}", status="done", needs_human=False))
-        assert not await ctem_gate_order.gate_item_ended(db, CASE, uuid.uuid4())
-        assert await ctem_gate_order.open_gate_item_keys(db, CASE) == {KEY}
+        assert not await open_gates.gate_item_ended(db, CASE, uuid.uuid4())
+        assert await open_gates.open_gate_item_keys(db, CASE) == {KEY}

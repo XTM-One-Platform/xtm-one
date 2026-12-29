@@ -106,15 +106,16 @@ def _open_ids(rows: Iterable[Mapping[str, Any]]) -> list[uuid.UUID]:
 async def _linked_cards(db: AsyncSession, wanted: set[str]) -> dict[str, datetime | None]:
     """The cases of *wanted* named by an open card whose key does not end in the case id (#5740).
 
-    The families the case page lists (``ctem_gate_order.case_decisions``), each by its own rule: an execution
+    The families the case page lists (``gate_order.case_decisions``), each by its own rule: an execution
     fault, a detection gap card, a production change and a PIR desk hunt card, never a filing one (#5875).
     One statement, plus the bounded reads of ``DerivedBatch`` when a hunt card names no case.
     """
     from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX, REMEDIATION_PREFIX
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services import ctem_gate_order as order
-    from app.services.ctem_case_stall import person_is_asked
-    from app.services.ctem_execution_failure_link import failure_cases
+    from app.services.ctem.cases.case_stall import person_is_asked
+    from app.services.ctem.cases.open_gates import PIR_HUNT_SCOPE
+    from app.services.ctem.decisions import gate_order as order
+    from app.services.ctem.decisions.execution_failure_cases import failure_cases
     from app.services.work_item_ctem_case import DerivedBatch, derived_cases, payload_case_ids
 
     changes = (order.PRODUCTION_CHANGE_RULE_PREFIX, order.PRODUCTION_CHANGE_CONTROL_PREFIX)
@@ -134,7 +135,7 @@ async def _linked_cards(db: AsyncSession, wanted: set[str]) -> dict[str, datetim
         item
         for item in items
         if str(item["correlation_key"]).startswith(order.PIR_DESK_PREFIX)
-        and order.pir_card_scope(item["payload"], item["correlation_key"]) == order.PIR_HUNT_SCOPE
+        and order.pir_card_scope(item["payload"], item["correlation_key"]) == PIR_HUNT_SCOPE
     ]
     batch = DerivedBatch(hunts)
     found: dict[str, datetime | None] = {}
@@ -171,8 +172,8 @@ async def read(
     In a savepoint and never raising: a failed read leaves the caller's transaction usable and the rows say
     what they know without it.
     """
-    from app.services import ctem_case_stall as stall
-    from app.services import ctem_ticket_behaviors as tb
+    from app.services.ctem.cases import case_stall as stall
+    from app.services.ctem.ticketing import ticket_behaviors as tb
 
     ids = list(case_ids)
     if not ids:
@@ -213,7 +214,7 @@ def _decision(row: Mapping[str, Any], reads: WaitReads) -> dict[str, Any] | None
 
 
 def _ticket(row: Mapping[str, Any], reads: WaitReads, now: datetime) -> dict[str, Any] | None:
-    from app.services.ctem_ticketing import ticket_follow_up
+    from app.services.ctem.ticketing.ticketing import ticket_follow_up
 
     if not isinstance(row.get("tickets"), list):
         return None
@@ -268,7 +269,7 @@ async def with_waits(
     The rows carry their position (``waiting_on``, ``evidence_read``, ``stalled_since``) and ``next_check``.
     *catch_up_read* false: the catch-up place is read here, for the New cases nothing else answers for.
     """
-    from app.services import ctem_case_routing as routing
+    from app.services.ctem.cases import case_routing as routing
 
     asked = [row for row in rows if "waits_on" not in row]
     if not asked:
