@@ -56,7 +56,7 @@ _SOURCE = "builtin:organization_context"
 
 
 def build_organization_context_tool(
-    *, user_id: object = None, is_admin: bool = False, agent: object = None
+    *, user_id: object = None, is_admin: bool = False, agent: object = None, builtin_tool_ids: object = None
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The one read tool of the organization profiles (no caller scope: platform-wide data).
 
@@ -69,8 +69,11 @@ def build_organization_context_tool(
     person, no passage. *agent* (the turn's agent) decides whether the reading
     names the CTEM-only fields and asks for the brief notice: only a run that
     is CTEM work does (``organization_context.ctem_work_for``, #1384).
+    *builtin_tool_ids*, when given, are the groups the turn wires instead of the
+    agent's stored ones (an evaluation variant's removals applied).
     """
     caller = _uuid(user_id)
+    groups = builtin_tool_ids if builtin_tool_ids is not None else getattr(agent, "builtin_tool_ids", None)
     # A snapshot of the columns the CTEM signal reads: the tool runs in its own session.
     run_agent = (
         None
@@ -79,7 +82,7 @@ def build_organization_context_tool(
             id=getattr(agent, "id", None),
             slug=getattr(agent, "slug", None),
             is_builtin=bool(getattr(agent, "is_builtin", False)),
-            builtin_tool_ids=list(getattr(agent, "builtin_tool_ids", None) or []),
+            builtin_tool_ids=[str(group) for group in groups or ()],
         )
     )
 

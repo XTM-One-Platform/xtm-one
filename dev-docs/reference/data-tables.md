@@ -261,7 +261,7 @@ These render a table that IS the content (a document, a slide, a chart), not a l
 | `components/custom-dashboard/charts/DataTable.tsx` | A dashboard widget of type table, sized by the widget |
 | `pages/xtm-one/ctem/CoverageMatrixCard.tsx` | A coverage matrix (stages x controls), a chart drawn as cells |
 | `pages/agent-detail/MemoryTab.tsx` line 122 | Markdown table inside a memory's rendered content (the tab's records list is migrated) |
-| `pages/EvaluationRunDetail.tsx` line 1520 | Inline per-case score grid inside one case, to confirm in slice 5 |
+| `components/evaluation/run-detail/run-metrics-panel.tsx` | Inline per-case score grid inside one case, to confirm in slice 5 |
 
 ## Gates (slice 2)
 

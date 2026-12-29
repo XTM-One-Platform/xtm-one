@@ -316,11 +316,9 @@ impl Tunnel {
         if let Ok(agent) = HeaderValue::from_str(&user_agent()) {
             request.headers_mut().insert(USER_AGENT, agent);
         }
-        let ws_config = WebSocketConfig {
-            max_message_size: Some(16 * 1024 * 1024),
-            max_frame_size: Some(16 * 1024 * 1024),
-            ..WebSocketConfig::default()
-        };
+        let ws_config = WebSocketConfig::default()
+            .max_message_size(Some(16 * 1024 * 1024))
+            .max_frame_size(Some(16 * 1024 * 1024));
         let connect = tokio_tungstenite::connect_async_tls_with_config(
             request,
             Some(ws_config),
@@ -346,7 +344,7 @@ impl Tunnel {
             Ok(bytes) => bytes,
             Err(e) => return End::Failed(e),
         };
-        if let Err(e) = sink.send(Message::Binary(hello)).await {
+        if let Err(e) = sink.send(Message::Binary(hello.into())).await {
             return End::Closed(format!("sending the hello: {e}"));
         }
         let ack = match tokio::time::timeout(Duration::from_secs(20), stream.next()).await {
@@ -645,7 +643,7 @@ async fn websocket_writer<S>(
                 }
                 let bytes = if batch.len() == 1 { batch[0].encode() } else { encode_frames(&batch) };
                 let Ok(bytes) = bytes else { break };
-                if sink.send(Message::Binary(bytes)).await.is_err() {
+                if sink.send(Message::Binary(bytes.into())).await.is_err() {
                     break;
                 }
             }
@@ -658,10 +656,10 @@ async fn websocket_writer<S>(
             }
             _ = tick.tick() => {
                 let Ok(beat) = Frame::new(json!({"type": "heartbeat"}), vec![]).encode() else { break };
-                if sink.send(Message::Binary(beat)).await.is_err() {
+                if sink.send(Message::Binary(beat.into())).await.is_err() {
                     break;
                 }
-                if sink.send(Message::Ping(Vec::new())).await.is_err() {
+                if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
                     break;
                 }
             }
@@ -746,7 +744,7 @@ mod tests {
     }
 
     fn binary(frame: Frame) -> Message {
-        Message::Binary(frame.encode().unwrap())
+        Message::Binary(frame.encode().unwrap().into())
     }
 
     // The handshake callback's error type is tungstenite's.

@@ -209,7 +209,7 @@ async fn serve_websocket(
         agent_version: AGENT_VERSION.to_string(),
     };
     if out_tx
-        .send(Message::Text(serde_json::to_string(&hello)?))
+        .send(Message::Text(serde_json::to_string(&hello)?.into()))
         .await
         .is_err()
     {
@@ -231,7 +231,7 @@ async fn serve_websocket(
             };
             match serde_json::to_string(&frame) {
                 Ok(text) => {
-                    if hb_tx.send(Message::Text(text)).await.is_err() {
+                    if hb_tx.send(Message::Text(text.into())).await.is_err() {
                         break;
                     }
                 }
@@ -352,7 +352,7 @@ fn spawn_command(
         }
         let ack = ClientFrame::Ack { command_id };
         if let Ok(text) = serde_json::to_string(&ack) {
-            let _ = out_tx.send(Message::Text(text)).await;
+            let _ = out_tx.send(Message::Text(text.into())).await;
         }
     });
 }

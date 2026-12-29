@@ -27,7 +27,10 @@ from app.api.v1 import evaluations as evaluations_api
 from app.core.database import get_db
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
+from app.models.custom_tool import CustomTool
 from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationVariant
+from app.models.knowledge_base import KnowledgeBase
+from app.models.mcp_server import MCPServer
 from app.models.prompt import Prompt
 from app.models.prompt_version import PromptVersion
 from app.models.skill_version import SkillVersion
@@ -186,6 +189,84 @@ async def test_a_change_the_agent_refuses_answers_422_and_writes_nothing(changes
         assert response.status_code == 422, response.text
         assert message in response.json()["detail"]
         assert listed.json() == []
+
+
+async def _bind_elements(sessions, seed) -> SimpleNamespace:
+    """The seeded agent with one element of each removable kind, a pipeline step and a group with sub-suites."""
+    async with sessions() as db:
+        tool = CustomTool(user_id=seed.admin.id, name="Enricher")
+        step = CustomTool(user_id=seed.admin.id, name="Normaliser")
+        server = MCPServer(user_id=seed.admin.id, name="Intel feed")
+        base = KnowledgeBase(user_id=seed.admin.id, name="Playbooks")
+        peer = Agent(name="Reviewer", slug=f"reviewer-{uuid.uuid4().hex[:8]}", user_id=seed.admin.id)
+        db.add_all([tool, step, server, base, peer])
+        await db.flush()
+        deleted = str(uuid.uuid4())
+        agent = await db.get(Agent, uuid.UUID(seed.agent_id))
+        agent.builtin_tool_ids = ["web", "generate_presentation", "coordination"]
+        agent.custom_tool_ids = [str(tool.id), str(step.id), deleted]
+        agent.mcp_server_ids = [str(server.id)]
+        agent.knowledge_base_ids = [str(base.id)]
+        agent.handover_agent_ids = [str(peer.id)]
+        agent.integration_bindings = {"opencti": str(uuid.uuid4())}
+        agent.integration_template_bindings = ["slack"]
+        agent.prepare_tool_ref = {"source": "custom_tool", "tool_id": str(step.id), "tool_name": "normalise"}
+        agent.finalize_tool_ref = {"source": "integration", "provider": "slack", "tool_name": "post"}
+        await db.commit()
+        return SimpleNamespace(
+            tool=f"custom_tool:{tool.id}",
+            step=f"custom_tool:{step.id}",
+            deleted=f"custom_tool:{deleted}",
+            server=f"mcp_server:{server.id}",
+            base=f"knowledge_base:{base.id}",
+            peer=f"handover:{peer.id}",
+        )
+
+
+async def test_a_variant_removes_an_element_of_each_kind_and_names_the_rows():
+    async with _scratch("variants_removals") as scratch:
+        seed = await _seed(scratch.sessions)
+        bound = await _bind_elements(scratch.sessions, seed)
+        targets = ["builtin_tool:web", bound.tool, bound.server, bound.base, "integration:opencti", bound.peer]
+        changes = [{"op": "remove", "target": target} for target in targets]
+        async with _client(scratch.sessions, seed.admin) as client:
+            response = await client.post(_url(seed), json=_body(seed, "Bare", changes))
+
+        assert response.status_code == 201, response.text
+        assert [(c["target"], c["target_name"]) for c in response.json()["changes"]] == [
+            ("builtin_tool:web", None),
+            (bound.tool, "Enricher"),
+            (bound.server, "Intel feed"),
+            (bound.base, "Playbooks"),
+            ("integration:opencti", None),
+            (bound.peer, "Reviewer"),
+        ]
+
+
+@pytest.mark.parametrize(
+    ("target", "message"),
+    [
+        ("builtin_tool:code_interpreter", "does not bind built-in tool group 'code_interpreter'"),
+        ("integration:jira", "does not bind integration 'jira'"),
+        (f"handover:{UNKNOWN_PROMPT}", "does not bind handover agent"),
+        ("{deleted}", "Custom tool {id} no longer exists"),
+        ("{step}", "pipeline runs custom tool"),
+        ("integration:slack", "pipeline runs integration 'slack'"),
+        # Sub-suites the turn wires from ``coordination`` and ``generate_presentation``: never bound.
+        ("builtin_tool:shared_state", "does not bind built-in tool group 'shared_state'"),
+        ("builtin_tool:template_search", "does not bind built-in tool group 'template_search'"),
+    ],
+)
+async def test_a_removal_no_run_would_measure_is_refused(target, message):
+    async with _scratch("variants_removal_refused") as scratch:
+        seed = await _seed(scratch.sessions)
+        bound = await _bind_elements(scratch.sessions, seed)
+        target = target.format(deleted=bound.deleted, step=bound.step)
+        async with _client(scratch.sessions, seed.admin) as client:
+            response = await client.post(_url(seed), json=_body(seed, changes=[{"op": "remove", "target": target}]))
+
+        assert response.status_code == 422, response.text
+        assert message.format(id=target.partition(":")[2]) in response.json()["detail"]
 
 
 async def test_a_cap_above_the_chat_floor_is_a_change():

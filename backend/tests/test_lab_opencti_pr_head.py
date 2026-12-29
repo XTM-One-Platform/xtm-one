@@ -40,7 +40,9 @@ def test_the_service_runs_the_script_on_the_opencti_stores_without_the_tag_backe
     ports = [spec.port for spec in chain]
     assert len(set(ports)) == len(ports)
     # Its own backend and Vite ports collide with no service of the chain, nor with the release-tag OpenCTI.
-    assert {module.VITE_PORT, module.BACKEND_PORT}.isdisjoint({*ports, _services()["lab-opencti"]["port"]})
+    own = {module.PORT, module.VITE_PORT, module.BACKEND_PORT, module.XTM_STUB_PORT}
+    assert len(own) == 4
+    assert (own - {module.PORT}).isdisjoint({*ports, _services()["lab-opencti"]["port"]})
 
 
 def test_native_modules_build_against_the_pinned_node_headers_offline(tmp_path):
@@ -73,12 +75,87 @@ def test_the_backend_reaches_the_declared_stores_under_its_own_prefixes():
     assert module.HEALTH_URL.endswith(env["APP__HEALTH_ACCESS_KEY"])
 
 
+def test_opencti_is_connected_to_the_stub_unless_the_switch_is_off(monkeypatch):
+    module = _module()
+    monkeypatch.delenv("LAB_OPENCTI_XTM", raising=False)
+    env = module.backend_env("k" * 44)
+    assert env["XTM__OPENAEV_URL"] == env["XTM__OPENCRQ_URL"] == f"http://127.0.0.1:{module.XTM_STUB_PORT}"
+    assert env["XTM__OPENCRQ_TOKEN"] == module.XTM_STUB_TOKEN
+    # XTM One's own connection drives other OpenCTI features: the lab leaves it alone.
+    assert not [key for key in env if key.startswith("XTM__XTM_ONE")]
+    monkeypatch.setenv("LAB_OPENCTI_XTM", "off")
+    assert not [key for key in module.backend_env("k" * 44) if key.startswith("XTM__")]
+    monkeypatch.setattr(module.http.server, "ThreadingHTTPServer", lambda *_a: pytest.fail("the stub started"))
+    monkeypatch.setattr(module.lab, "log", lambda _line: None)
+    module.start_xtm_stub()
+
+
+def _openaev(module, path, keys):
+    return module.xtm_answer("POST", f"/api/tenants/any-tenant/xtm/objects/{path}", {"counterpart_keys": keys})
+
+
+def _opencrq(module, kind, keys):
+    query = module.urllib.parse.quote(json.dumps({"kind": kind, "keys": keys}))
+    return module.xtm_answer("GET", f"/trpc/xtm.lookup?input={query}")["result"]["data"]
+
+
+def test_the_stub_answers_each_product_in_its_own_shape():
+    """The requests and answers of OpenCTI's openaev-client.ts and opencrq-client.ts."""
+    module = _module()
+    [aev] = _openaev(module, "vulnerabilities", ["CVE-2024-3400", "CVE-2023-4966"])
+    [crq] = _opencrq(module, "VULNERABILITY", ["CVE-2024-3400", "CVE-2023-4966"])
+    for found in (aev, crq):
+        assert found["object_key"] == "CVE-2024-3400" and found["object_type"] == "vulnerability"
+        assert found["object_id"] and found["object_name"] and found["object_url"].startswith("http://")
+    assert {"fact_key": "findings", "fact_value": "12345"} in aev["object_facts"]
+    assert {"key": "annual_loss", "value": "128400000"} in crq["object_facts"]
+    # A route the product does not have is a 404, a malformed query an empty answer.
+    assert _openaev(module, "reports", ["x"]) is None and module.xtm_answer("GET", "/api/me") is None
+    assert module.xtm_answer("GET", "/trpc/xtm.lookup?input=oops") == {"result": {"data": []}}
+
+
+def test_the_stub_covers_every_raw_type_an_unknown_one_and_the_number_boundaries():
+    module = _module()
+    types = {p: {row[3] for row in module.COUNTERPARTS if row[0] == p} for p in ("openaev", "opencrq")}
+    assert types["openaev"] == {"asset", "attack_pattern", "vulnerability", "scenario", "inject", module.UNKNOWN_TYPE}
+    assert types["opencrq"] == {"asset", "vulnerability", "intrusion-set", "threat-actor", "campaign"}
+    facts = [facts for *_row, facts in module.COUNTERPARTS]
+    assert all(isinstance(value, str) for row in facts for value in row.values())
+    counts = {int(v) for row in facts for k, v in row.items() if k != "last_simulation"}
+    assert {999, 1000, 1234} <= counts and max(counts) > 100_000_000
+
+
+def test_the_seeded_objects_reach_their_counterparts():
+    module = _module()
+    seeded = {entry["kind"]: entry["variables"]["input"] for entry in module.seed_plan(None)}
+    assert _openaev(module, "assets", [seeded["system-filled"]["name"].lower()])
+    assert _openaev(module, "attack-patterns", [seeded["attack-pattern-filled"]["x_mitre_id"]])
+    threat = module.stix_id("intrusion-set", seeded["intrusion-set-filled"]["name"])
+    # The id OpenCTI itself gives that name, read on a started lab.
+    assert threat == "intrusion-set--05baaf1f-332b-55b1-9aa9-190801bacda4"
+    assert _openaev(module, "threats", [threat])[0]["object_type"] == "scenario"
+    assert _opencrq(module, "THREAT", [threat])[0]["object_type"] == "intrusion-set"
+    malware = module.stix_id("malware", seeded["malware-filled"]["name"])
+    assert _openaev(module, "threats", [malware])[0]["object_type"] == module.UNKNOWN_TYPE
+    for state in ("filled", "empty"):
+        key = seeded[f"vulnerability-{state}"]["name"]
+        held = [_openaev(module, "vulnerabilities", [key]), _opencrq(module, "VULNERABILITY", [key])]
+        assert all(held) if state == "filled" else not any(held)
+
+
 def test_the_seed_holds_a_filled_and_an_empty_entity_of_every_main_type():
     module = _module()
     plan = module.seed_plan("label-1")
     labels = [entry["label"] for entry in plan]
-    for kind in ("Organization", "Individual", "Sector", "System", "Report", "Indicator", "Malware"):
+    main_types = ("Organization", "Individual", "Sector", "System", "Report", "Indicator", "Malware", "Vulnerability")
+    for kind in main_types:
         assert f"{kind} filled" in labels and f"{kind} empty" in labels
+    assert "Attack pattern filled" in labels and "Intrusion set filled" in labels
+    # The start answer lists the last 12 pages, the playbook's included: every type with a counterpart is among them.
+    listed = labels[-11:]
+    for label in ("System", "Malware", "Vulnerability", "Attack pattern", "Intrusion set"):
+        assert f"{label} filled" in listed
+    assert "Vulnerability empty" in listed
     for entry in plan:
         data = entry["variables"]["input"]
         assert data["name"] and "{id}" in entry["path"] and entry["query"].startswith("mutation")
@@ -107,7 +184,7 @@ def test_the_run_links_the_report_to_the_seeded_entities_and_logs_each_page(monk
     pages = module.run_seed(module.seed_plan(None), "http://localhost:3500")
     report = next(v for v in sent if v["input"]["name"] == "Lab Report (filled)")
     assert len(report["input"]["objects"]) == 2
-    assert len(pages) == len(module.TYPES) * 2 - 1
+    assert len(pages) == len(module.seed_plan(None)) - 1
     assert any("System empty failed" in line for line in logged)
     assert all(url.startswith("http://localhost:3500/dashboard/") for _label, url in pages)
     assert sum(line.startswith(module.SESSION_PREFIX) for line in logged) == len(pages)

@@ -1957,16 +1957,26 @@ def log_parent_consult(run_id: str | None, parent_agent_id: str, question: str, 
 
 
 def owned_target_resolver(
-    builtin_tool_ids: Iterable[str] | None, user_id: str | None
+    builtin_tool_ids: Iterable[str] | None, user_id: str | None, *, excluded_ids: Iterable[str] = ()
 ) -> Callable[[str], Awaitable[Agent | None]] | None:
     """The owned-agent target resolver of ``build_sub_agent_tools``.
 
     Only for an agent holding the agent-builder tools, acting for a known user:
     any other agent reaches its configured delegate peers and nothing else.
+    *excluded_ids* resolve to nothing, by id or slug: the handover peers an
+    evaluation variant removes, which the owned path would otherwise reach.
     """
     if "agent_builder" not in set(builtin_tool_ids or ()) or safe_uuid(user_id) is None:
         return None
-    return functools.partial(resolve_owned_delegation_target, user_id=str(user_id))
+    excluded = frozenset(str(agent_id) for agent_id in excluded_ids)
+    if not excluded:
+        return functools.partial(resolve_owned_delegation_target, user_id=str(user_id))
+
+    async def _resolve(agent_id_or_slug: str) -> Agent | None:
+        target = await resolve_owned_delegation_target(agent_id_or_slug, user_id=str(user_id))
+        return None if target is None or str(target.id) in excluded else target
+
+    return _resolve
 
 
 async def resolve_owned_delegation_target(agent_id_or_slug: str, *, user_id: str) -> Agent | None:

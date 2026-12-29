@@ -8,7 +8,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
 import type { EvaluationRun, RunMetricsAggregate } from "@/types";
-import { RunMetricsPanel } from "./EvaluationRunDetail";
+import { RunMetricsPanel } from "@/components/evaluation/run-detail/run-metrics-panel";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),

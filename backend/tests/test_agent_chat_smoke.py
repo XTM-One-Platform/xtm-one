@@ -587,6 +587,11 @@ def _traced_agent(**overrides) -> SimpleNamespace:
         is_company_managed=False,
         knowledge_base_ids=[],
         mcp_server_ids=[],
+        # Read with the two above, before the trace opens: an evaluation
+        # variant's removals filter them (dev-docs/evaluation-variants.md, 6.3).
+        custom_tool_ids=None,
+        builtin_tool_ids=None,
+        handover_agent_ids=[],
         llm_model=None,
         llm_provider=None,
         llm_provider_id=None,
