@@ -1243,7 +1243,8 @@ explained. A single-platform answer draws the card as before.
   inventory; nothing is refused when it lists no device or could not all be read.
   The answer of an accepted title says what the case holds (`case_devices`).
 - Manual merge: the surviving case lists the merged keys; recompute maps all
-  of them to it. An accepted survivor takes only what its acceptance covers
+  of them to it. Merges that share a case run one after the other (section 5,
+  #7243). An accepted survivor takes only what its acceptance covers
   (`ctem-accepted-risks.md`, #6726). The merged-away case's work ends with it (#4379): its open
   work items (decision cards included), the items waiting on them and its
   armed timers are cancelled through `ctem_case_delete.cancel_case_work`
@@ -1321,6 +1322,28 @@ explained. A single-platform answer draws the card as before.
 
 No source content is stored (#11613): priority, counts, scores, assets, primary
 assets and names are computed per viewer at read time (principle 8).
+
+Merges are serialised (#7243). `keys`, `pinned_issues` and `tickets` are written
+back whole, so a writer that read them before another one committed would erase
+what that one added. `merge_cases` therefore locks the survivor and the merged
+cases first and reads them under the lock (`ctem_cases_store.locked_cases`:
+`FOR UPDATE` in id order, so two merges never wait for each other in a circle):
+
+- two merges into one survivor: the second waits, then adds to what the first
+  committed; both sets of keys, tickets and pinned issues are kept;
+- one case merged into two survivors: the first takes it, the second is refused
+  (the case is unknown by then);
+- a lock not obtained within `CASE_LOCK_TIMEOUT` changes nothing: the tool and
+  `POST /ctem-cases/merge` (409) answer the same `Busy ... Retry` as any other
+  case write. A sweep's fold is skipped, in its savepoint, and taken by the next
+  sweep. The bound covers that read alone: the later waits of the transaction
+  keep the limit they had.
+
+The other writes of `keys` follow the same rule: a signal joining a case
+(`ctem_case_loop._add_keys`), a sweep re-keying a case with nothing folded into it
+(`_held_for_rekey`) and a split, which locks its source cases. A signal whose case
+was merged away while it waited joins the survivor; one whose case was closed
+meanwhile is looked up again and never linked to the closed case.
 
 The downgrade drops the three tables; nothing else changes.
 
