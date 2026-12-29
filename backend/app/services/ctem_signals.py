@@ -35,6 +35,8 @@ from sqlalchemy.orm import defer
 from app.models.ctem_signal import INTAKES, LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
 from app.services.ctem.core import evidence_scores
 from app.services.ctem.signals import listed_assets
+from app.services.ctem.signals.case_link import SIGNAL_HELD_CLOSED
+from app.services.ctem.signals.rollback import seen_since_rollback
 
 #: Largest page one list answers.
 MAX_PAGE = 200
@@ -1205,6 +1207,9 @@ async def record_signal(
     #6728: a sighting of a member of a closed case that names a device the case did not hold is recorded as a
     signal of its own, which is the row answered (:mod:`app.services.ctem_member_devices`). #6739: so is one of a
     member of an open case, unless the source sent its whole list (:mod:`app.services.ctem_open_devices`).
+
+    #7277: a sighting of a signal the rollback of a provider-added pass discarded sends it back to the gate
+    (:func:`_rolled_back_to_gate`).
     """
     if recorded_via not in INTAKES:
         raise SignalError(f"recorded_via must be one of: {', '.join(INTAKES)}")
@@ -1375,14 +1380,17 @@ async def record_signal(
     # Transient too, reset: one session may answer the same row twice (a bulk record).
     setattr(stored, "joined_case", None)  # noqa: B010
     back_to_gate = False
+    rolled_back = seen != 1 and seen_since_rollback(stored)
     if seen != 1 and stored.case_id is not None:
         from app.services.ctem_decision_devices import note_covered
 
         # #6703: the closed case keeps the devices its decision covered, not those this sighting names.
-        await note_covered(db, stored, before, at=at, leaves=claim is not None)
+        await note_covered(db, stored, before, at=at, leaves=claim is not None or rolled_back)
     if claim is not None and seen != 1 and stored.case_id is not None:
         earlier, fresh = claim
         back_to_gate = await _note_changed_evidence(db, stored, earlier=earlier, fresh=fresh, actor=recorder, at=at)
+    if rolled_back:
+        await _rolled_back_to_gate(db, stored, at=at)
     # #4282: transient, read by evaluate_after_record; never a column.
     setattr(stored, "gate_fields_changed", (changed or back_to_gate) and seen != 1)  # noqa: B010
     return stored, seen == 1
@@ -1509,9 +1517,44 @@ async def _note_changed_evidence(
         row, "joined_case", {"case_id": str(case_row.id), "case_state": case_row.state, "back_to_gate": closed}
     )
     if closed:
-        row.state = "new"
-        row.case_id = None
+        _leave_closed_case(row)
     return closed
+
+
+def _leave_closed_case(row: Any) -> None:
+    """*row* goes back to the gate with no case; the closed case keeps its history and its member row."""
+    row.state = "new"
+    row.case_id = None
+
+
+#: #7277: the reason of the ``signal`` event a closed case gets when a pass sees its rolled-back signal again.
+ROLLED_BACK_SEEN_REASON = "signal seen again after the rollback closed this case: it goes back to the scope gate"
+
+
+async def _rolled_back_to_gate(db: AsyncSession, row: Any, *, at: datetime) -> None:
+    """#7277: a signal a rollback discarded, seen again, is judged like a new one.
+
+    It leaves its case when that case is closed. On a case another member keeps open it stays named there: the
+    gate's decision comes first, and a confirmed signal then joins it again (``ctem_case_loop.open_from_signal``).
+    """
+    from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
+
+    case_row = await db.get(CtemCase, row.case_id) if row.case_id is not None else None
+    if case_row is None or case_row.state in OPEN_STATES:
+        row.state = "new"
+        return
+    db.add(
+        CtemCaseEvent(
+            case_id=case_row.id,
+            actor=SYSTEM_ACTOR,
+            kind="signal",
+            at=at,
+            issue=f"signal:{row.id}",
+            to_value=SIGNAL_HELD_CLOSED,
+            reason=ROLLED_BACK_SEEN_REASON,
+        )
+    )
+    _leave_closed_case(row)
 
 
 #: A whole CVE id: 4 to 19 digits after the year, as the CVE record format bounds it.

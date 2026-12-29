@@ -447,6 +447,22 @@ out of every recheck an inventory sync or a profile save runs
 (`ctem_scope_gate_store.not_rolled_back`), so a sync never decides it again;
 only a new sighting, whose evidence replaces the tombstone, does.
 
+Seen again (#7277): the baseline still holds the ports of the rolled-back pass, so
+a pass that finds nothing new leaves its signals discarded. When a later pass finds
+one of these ports new again (it had closed since), its signal goes back to the gate
+and gets a decision of its own:
+
+- its case was closed: the signal leaves it, and a confirmed signal opens a new case.
+  The closed case keeps its member row and its history;
+- another member keeps its case open: a confirmed signal joins that case again, its
+  member row open again. Any other verdict leaves the member closed;
+- the pass is over its cap: the signal is held for review like a new one;
+- a person dismissed it since the rollback: it stays dismissed.
+
+A signal seen again before #7277 lost the tombstone and kept the reason code
+`provider_added_pass`. Its next sighting decides it, or an administrator's
+`recheck` on the Signals page.
+
 Per-pass cap (#3950): one pass sends at most `CTEM_SURFACE_PASS_SIGNAL_CAP`
 (default 100; 0 or less: no cap) drift and new-exposure findings to the gate,
 ranked declared assets' new exposure first, then new hosts, then ports and crypto

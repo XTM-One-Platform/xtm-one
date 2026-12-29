@@ -70,6 +70,7 @@ from app.services.ctem.core.check_results import (
 from app.services.ctem.core.folded_text import fold
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
+from app.services.ctem.signals.rollback import member_closed_by_rollback, waits_for_case
 
 if TYPE_CHECKING:
     from app.services.ctem_case_devices import CaseDevices, CaseSignal
@@ -2152,10 +2153,17 @@ async def open_from_signal(
     the signal stays confirmed with ``case_id`` null. The switch is read here, fresh, whatever the
     caller checked before (#2536): the single choke point no automatic path can pass.
 
+    A signal that already names a case opens none, unless a rollback closed its member there (#7277): it joins that
+    case again while another member keeps it open, and leaves it for a new one once it is closed.
+
     The caller commits, then calls :func:`publish_pending` with *events*.
     """
     decision = signal.decision or {}
-    if signal.state != "confirmed" or decision.get("outcome") != "case" or signal.case_id is not None:
+    if signal.state != "confirmed" or decision.get("outcome") != "case":
+        return None
+    if signal.case_id is not None and not await db.scalar(
+        select(member_closed_by_rollback()).where(CtemSignal.id == signal.id)
+    ):
         return None
     from app.services import ctem_case_opening as case_opening
 
@@ -2195,7 +2203,10 @@ async def open_from_signal(
 
     if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
         return None
-    while True:
+    case = await locked_case(db, signal.case_id) if signal.case_id is not None else None
+    if case is not None and case.state not in OPEN_STATES:
+        signal.case_id = case = None
+    while case is None or case.id != signal.case_id:
         case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
         if case is not None and await upgrade_join_refused(db, signal, case):
             # #6328: an upgrade case is joined only by a signal whose assets run its product.
@@ -2708,8 +2719,15 @@ async def _link(
     """
     from app.services import ctem_case_issue_fold as issue_fold
 
-    member = None if created else await issue_fold.open_member_like(db, signal, case.id)
-    if member is not None:
+    # #7277: the signal joins again the case where a rollback closed its member: the same row opens again.
+    own = await issue_fold.member_of(db, signal) if signal.case_id == case.id else None
+    member = None if created or own is not None else await issue_fold.open_member_like(db, signal, case.id)
+    if own is not None:
+        own.open = True
+        reason = "seen again after the rollback, confirmed by the scope gate"
+        issue = f"{SIGNAL_SOURCE}:{own.external_id}"
+        db.add(_event(case.id, SYSTEM_ACTOR, "issue_reopened", now, issue=issue, reason=reason))
+    elif member is not None:
         issue_fold.fold_into_member(member, signal, now=now)
     else:
         db.add(CtemCaseIssue(case_id=case.id, source=SIGNAL_SOURCE, external_id=str(signal.id), open=True))
@@ -7105,10 +7123,7 @@ async def open_waiting(
     waiting = (
         (
             await db.execute(
-                select(CtemSignal)
-                .where(CtemSignal.state == "confirmed", CtemSignal.case_id.is_(None))
-                .order_by(CtemSignal.last_seen_at.asc())
-                .limit(SWEEP_BATCH)
+                select(CtemSignal).where(waits_for_case()).order_by(CtemSignal.last_seen_at.asc()).limit(SWEEP_BATCH)
             )
         )
         .scalars()
