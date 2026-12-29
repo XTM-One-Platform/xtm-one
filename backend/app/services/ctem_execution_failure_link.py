@@ -81,6 +81,16 @@ from app.agents.openaev_detection_desk import (
 from app.core.config import settings
 from app.core.json_sql import when_json_parseable
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+from app.services.ctem.core.card_leads import (
+    ACCEPT_UNAVAILABLE_LINE,
+    CASES_LINE_LEAD,
+    DRAFTED_CHANGE_LEAD,
+    NARROWED_LEAD,
+    REPAIR_ENDED_LEAD,
+    RESTORED_CARD_LINE,
+    ROUTE_UNAVAILABLE_LINE,
+    WAITS_REPAIR_LEAD,
+)
 from app.services.decision_ask import normalize_ask, unreadable_reasons
 
 logger = logging.getLogger(__name__)
@@ -112,11 +122,6 @@ UNRESOLVED_INJECTS_KEY = "unresolved_failed_inject_ids"
 #: The payload keys naming the simulation the failure was read in and the case scenario it copies (#5670).
 SIMULATION_ID_KEY = "simulation_id"
 SCENARIO_ID_KEY = "scenario_id"
-#: The context line of a card whose failed step was not found in the case scenario (#5670).
-ACCEPT_UNAVAILABLE_LINE = (
-    "Leaving out the failed step alone is not offered: failed step not found in the scenario, so it would "
-    "remove nothing from the re-run."
-)
 #: At most this many failed simulation injects are read in OpenAEV per filing (#5670).
 _MAX_RESOLVED_READS = 20
 #: The payload key of a re-run gate approving its injects (mirrors ctem_validation_scenario, #5431).
@@ -155,11 +160,8 @@ ROUTED_ANSWER_KEY = "routed_answer"
 #: Where a fault keeps the question and the recommendation it was filed with while its card asks whether
 #: the injector runs again (#7183); a new ``route`` puts them back, so the next repair names the fault.
 FILED_ASK_KEY = "ask_before_repaired"
-#: The blocked reason of a fault card waiting on its repair item (read by the dependency sweep), and the
-#: lead of the id-free line its card shows (#5487).
-WAITS_REPAIR_LEAD = "Waits for the repair "
 #: The leads of the lines a card carries about its repair, replaced as one when the card changes (#5487).
-_REPAIR_ENDED_LEADS: tuple[str, ...] = ("The repair this fault waited on ended", "The repair of the ")
+_REPAIR_ENDED_LEADS: tuple[str, ...] = (REPAIR_ENDED_LEAD, "The repair of the ")
 #: The payload key the desk may fill with the injector's name as OpenAEV shows it (#5487).
 INJECTOR_NAME_KEY = "injector_name"
 FALLBACK_INJECTOR = "the injector"
@@ -351,10 +353,6 @@ def same_asset(correlation_key: object, payload: object, existing_key: object, e
     return wanted is not None and asset_key(existing_key, existing_payload) == wanted
 
 
-#: The lead of the line a fault's card context carries once it covers several cases (#5558).
-CASES_LINE_LEAD = "One fault for "
-
-
 def cases_line(count: int) -> str:
     """The card line of a fault covering *count* cases (#5558). Pure."""
     return (
@@ -364,7 +362,7 @@ def cases_line(count: int) -> str:
 
 
 def with_cases_line(ask: Any, count: int) -> Any:
-    """*ask* whose context opens with :func:`cases_line` for *count* cases, replacing a former one. Pure.
+    """*ask* whose context carries :func:`cases_line` for *count* cases, replacing a former one. Pure.
 
     A fault of one case keeps its ask as written.
     """
@@ -396,25 +394,20 @@ def _prepend(item: Any, line: str) -> None:
     item.description = f"{line}\n\n{item.description}" if item.description else line
 
 
-def _with_context_line(ask: object, line: str) -> object:
-    """*ask* with *line* first in its context (the card shows it), capped as an ask context is.
+def _with_context_line(ask: object, line: str, *, detail: str = "") -> object:
+    """*ask* with the platform's *line* after the agent's subject, capped as an ask context is.
 
-    The line stays whole and the context after it keeps whole sentences in the room left, never a
-    raw slice (#6099); the context as it was stays under the full context when the card cuts it.
+    The card keeps whole sentences, never a raw slice (#6099); the context as it was stays under the full
+    context when the card cuts it, with *detail*, what the line leaves out.
     """
     if not isinstance(ask, Mapping):
         return ask
-    from app.services.decision_ask import FULL_CONTEXT_FIELD, lead_then_fit, with_full_context
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, compose_context, with_full_context
 
-    context = str(ask.get("context") or "").strip()
-    shown = lead_then_fit(line, context, _CONTEXT_CHARS)
-    before = str(ask.get(FULL_CONTEXT_FIELD) or context).strip()
-    whole = f"{line}\n{before}" if before else line
+    context = str(ask.get("context") or "")
+    shown, _ = compose_context(line, context, _CONTEXT_CHARS)
+    _, whole = compose_context(line, str(ask.get(FULL_CONTEXT_FIELD) or context), _CONTEXT_CHARS, detail=detail)
     return with_full_context({**ask, "context": shown}, whole)
-
-
-#: The card line of a re-run gate given back by the dependency sweep: the sweep's note stays in the description (#6099).
-RESTORED_CARD_LINE = "The execution fault this re-run waited on ended: the re-run is asked again."
 
 
 def _park(gate: Any, failure_id: str, now: datetime) -> None:
@@ -496,15 +489,10 @@ def recommendation_at_create(correlation_key: object, ask: object) -> tuple[obje
     return {**ask, "recommendation": chosen}, warning
 
 
-#: The lead of the context line carrying a payload fault's drafted change (#5724).
-DRAFTED_CHANGE_LEAD = "Drafted fix, applied if you choose to apply it: "
 #: The lead of the line a route option gains when it names no target (#5724).
 ROUTE_TARGET_LEAD = "Repair target: "
-#: The context line of an executor fault whose route was dropped: nothing names who repairs it (#5724).
-ROUTE_UNAVAILABLE_LINE = (
-    "Sending the repair to an owner is not offered: the card names no injector or integration to send it to."
-)
-_CHANGE_CHARS = 560
+#: A longer change is cut on the card, which leaves room for the agent's subject, and read whole under Full context.
+_CHANGE_CHARS = 400
 
 
 def _option_key(option: object) -> str:
@@ -548,7 +536,7 @@ def fault_card_at_create(correlation_key: object, ask: Any, payload: object) -> 
 
     The payload gains ``fault_kind``. A ``payload`` fault carrying its drafted change
     is repaired by the loop: the card offers ``repair_payload`` (added when the desk
-    left it out) and recommends it, its context opens with the change word for word,
+    left it out) and recommends it, its context carries the change word for word,
     and ``route`` (a repair with no owner) is dropped. Any other fault keeps ``route``
     only when it names a target in words: the injector as OpenAEV shows it is added to
     its effect when neither its label nor its effect names it, and with no readable
@@ -589,12 +577,13 @@ def fault_card_at_create(correlation_key: object, ask: Any, payload: object) -> 
             out["recommendation"] = next(
                 o.get("key") for o in kept if _option_key(o) == EXECUTION_FAILURE_REPAIR_PAYLOAD
             )
-        cut = change if len(change) <= _CHANGE_CHARS else f"{change[:_CHANGE_CHARS].rstrip()}... (whole in the payload)"
+        long = len(change) > _CHANGE_CHARS
+        cut = f"{change[:_CHANGE_CHARS].rstrip()}... (whole under Full context)" if long else change
         context = str(out.get("context") or "")
         context = context.replace("Drafted payload change, applied on repair_payload: ", DRAFTED_CHANGE_LEAD)
         out["context"] = context
         if change[:80] not in context:
-            led = _with_context_line(out, f"{DRAFTED_CHANGE_LEAD}{cut}")
+            led = _with_context_line(out, f"{DRAFTED_CHANGE_LEAD}{cut}", detail=change if long else "")
             out = dict(led) if isinstance(led, Mapping) else out
         return out, data, warnings
     fault = type("_Fault", (), {"payload": data, "correlation_key": correlation_key})()
@@ -1207,7 +1196,7 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
             if counts is None:
                 removed_part = f" ({_injects_word(len(excluded))} removed)" if excluded else ""
                 line = (
-                    f"Re-run narrowed: the failure of {name} was accepted on {failure_id}; the re-run excludes "
+                    f"{NARROWED_LEAD} the failure of {name} was accepted on {failure_id}; the re-run excludes "
                     f"{what}{removed_part}."
                 )
             else:
@@ -1215,7 +1204,7 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
                 empty = left <= 0
                 tail = f"{NOTHING_LEFT_LEAD.lower()}" if empty else f"{left} left to run"
                 line = (
-                    f"Re-run narrowed: the failure of {name} was accepted on {failure_id}; the re-run excludes "
+                    f"{NARROWED_LEAD} the failure of {name} was accepted on {failure_id}; the re-run excludes "
                     f"{what}: {_injects_word(removed)} removed, {tail}."
                 )
         else:
@@ -1343,7 +1332,7 @@ def _is_repair_line(line: str) -> bool:
 
 
 def _with_repair_context(ask: object, line: str) -> object:
-    """*ask* with *line* first in its context, every former repair line of the card dropped (#5487)."""
+    """*ask* with *line* in its context, every former repair line of the card dropped (#5487)."""
     if not isinstance(ask, Mapping):
         return ask
     kept = [x for x in str(ask.get("context") or "").split("\n") if not _is_repair_line(x.strip())]
@@ -2034,13 +2023,11 @@ async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now
 
 __all__ = [
     "ACCEPT_ANSWERS",
-    "ACCEPT_UNAVAILABLE_LINE",
     "APPROVED_INJECTS_KEY",
     "ASSET_ID_KEY",
     "ASSET_SCOPE",
     "CANNOT_REPAIR",
     "CASE_IDS_KEY",
-    "DRAFTED_CHANGE_LEAD",
     "EXCLUDED_INJECTORS_KEY",
     "EXCLUDED_INJECTS_KEY",
     "FAILED_INJECTS_KEY",
@@ -2061,13 +2048,11 @@ __all__ = [
     "REPAIR_KEY_PREFIX",
     "REPAIR_WAITS_LEAD",
     "ROUTE_TARGET_LEAD",
-    "ROUTE_UNAVAILABLE_LINE",
     "SCENARIO_ID_KEY",
     "SCENARIO_INJECTS_KEY",
     "SIMULATION_ID_KEY",
     "UNRESOLVED_INJECTS_KEY",
     "VALIDATION_GATE_PREFIX",
-    "WAITS_REPAIR_LEAD",
     "CreateLink",
     "accept_effect",
     "accept_effects_at_create",

@@ -1855,9 +1855,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 return _dump({"created": created, "inheritance": inherited.answer()})
         except rules.CaseRuleError as exc:
             return f"Refused: {exc}."
-        except Exception:
+        except Exception as exc:
             logger.warning("CTEM case create failed", exc_info=True)
-            return "Error: the case could not be created right now. Say so; nothing was changed."
+            return await _write_failed(exc, store.SPLIT_SOURCE, "the case could not be created")
 
     async def _update(
         case_id: str = "",

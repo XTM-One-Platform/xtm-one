@@ -88,6 +88,9 @@ class _Session:
     def add(self, row: object) -> None:
         self.added.append(row)
 
+    async def get(self, _model: object, case_id: object, **_options: object) -> CtemCase | None:
+        return next((c for c in self.cases if c.id == case_id), None)
+
     async def flush(self) -> None:
         return None
 

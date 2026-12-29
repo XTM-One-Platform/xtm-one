@@ -49,6 +49,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.core.card_leads import NOT_PLAYABLE_LEAD, OTHER_SCENARIO_LEAD, PARTIAL_LEAD, has_lead
+
 logger = logging.getLogger(__name__)
 
 #: The case history kind of the scenario record.
@@ -79,10 +81,6 @@ SAFETY_FINGERPRINTS_KEY = "safety_disabled_fingerprints"
 #: The payload key of a validation gate naming the OpenAEV scenario it re-tests (#5639): on a merged case the newest
 #: ``scenario`` event may belong to another threat, so the card, its links and its healthcheck read this one.
 SCENARIO_ID_KEY = "validation_scenario_id"
-#: The first words of the card line saying the gate re-tests a scenario other than the case's newest (#5639).
-OTHER_SCENARIO_LEAD = "This gate re-tests"
-#: The first words of the card of a scenario that is not playable.
-NOT_PLAYABLE_LEAD = "Scenario not playable:"
 #: The question of a card whose scenario is not playable: none of its options launches it (#2468).
 NOT_PLAYABLE_QUESTION = "The scenario cannot test this threat: how should the case be validated?"
 _MAX_CONTEXT_CHARS = 800
@@ -220,8 +218,6 @@ _TECHNIQUE_IN_TEXT = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 _CVE = re.compile(r"^CVE-\d{4}-\d+$", re.I)
 #: The ``from`` column of a case event holds at most this many characters.
 _MAX_FIGURES_CHARS = 300
-#: The first words of the card of a scenario that is playable in part (#4817).
-PARTIAL_LEAD = "Partial scenario:"
 #: The question of a card whose scenario is playable in part: the launch of the playable part is kept (#4817).
 PARTIAL_QUESTION = "The scenario tests part of the threat: how should the case be validated?"
 #: What a partial launch says it is (#4817): never a full validation of the threat.
@@ -765,7 +761,7 @@ def _tests_phrase(items: list[str]) -> str:
 def not_playable_line(
     found: Mapping[str, Any], threat: str | None, *, checks_ran: int = 0, package: bool = True
 ) -> str:
-    """The first line of the card of a scenario that is not playable, in plain words (pure, #2683).
+    """The card line of a scenario that is not playable, in plain words (pure, #2683).
 
     *checks_ran*: the checks the case records as executed (:func:`case_checks`). When one ran, the line
     never says that no inject can run: it names the checks that ran outside the scenario (#4590).
@@ -842,7 +838,34 @@ def untested(found: Mapping[str, Any]) -> dict[str, Any]:
         "disabled": disabled,
         "incompatible": incompatible,
         "text": "; ".join(parts),
+        "brief": "; ".join(_without_reasons(found, emulable, disabled, incompatible)),
     }
+
+
+def _without_reasons(found: Mapping[str, Any], emulable: int, disabled: int, incompatible: int) -> list[str]:
+    """The phrases of :func:`untested` with the counts and the ids only (pure, #6185).
+
+    A recorded reason is free text and a scenario can hold one per technique: the card counts and names the
+    techniques, the reasons are read under Full context (:func:`untested_detail`).
+    """
+    explained = bool(_incompatible_groups(found, list(found.get("incompatible_ids") or [])))
+    groups = (
+        (emulable, "without a payload", "missing_ids"),
+        (disabled, "disabled for safety", "disabled_ids"),
+        (incompatible, "not runnable" if explained else "not runnable on the scoped platforms", "incompatible_ids"),
+    )
+    parts: list[str] = []
+    for count, words, field in groups:
+        named = _ids_text(list(found.get(field) or []), count)
+        if count:
+            parts.append(f"{count} {words}" + (f" ({named})" if named else ""))
+    return parts
+
+
+def untested_detail(found: Mapping[str, Any]) -> str:
+    """Why each technique is not tested, for Full context, ``""`` when the card line says it all (pure, #6185)."""
+    gap = untested(found)
+    return f"not tested: {gap['text']}." if gap["text"] != gap["brief"] else ""
 
 
 def _disabled_parts(found: Mapping[str, Any], count: int, ids: list[str]) -> list[str]:
@@ -991,7 +1014,7 @@ def _incompatible_parts(found: Mapping[str, Any], count: int, ids: list[str]) ->
 
 
 def partial_line(found: Mapping[str, Any]) -> str:
-    """The first line of the card of a scenario playable in part, from its figures (pure, #4817).
+    """The card line of a scenario playable in part, from its figures (pure, #4817).
 
     #6211: the line states the figures once; :data:`PARTIAL_RUN` closes each launch effect only, never this line
     too, so the card does not repeat it.
@@ -1001,7 +1024,7 @@ def partial_line(found: Mapping[str, Any]) -> str:
     gap = untested(found)
     line = f"{PARTIAL_LEAD} {playable} of {total} techniques are playable"
     if gap["count"]:
-        line += f"; {gap['count']} will not be tested: {gap['text']}"
+        line += f"; {gap['count']} will not be tested: {gap['brief']}"
     return f"{line}."
 
 
@@ -2257,7 +2280,7 @@ def other_scenario_line(found: Mapping[str, Any], latest: Mapping[str, Any]) -> 
 def _with_other_scenario(
     ask: dict[str, Any], found: Mapping[str, Any] | None, latest: Mapping[str, Any] | None
 ) -> dict[str, Any]:
-    """*ask* led by :func:`other_scenario_line` when the gate re-tests another scenario, once (pure, #5639)."""
+    """*ask* with :func:`other_scenario_line` when the gate re-tests another scenario, once (pure, #5639)."""
     from app.services.decision_ask import full_context, lead_full_context
 
     if not found or not latest:
@@ -2461,15 +2484,6 @@ async def with_filed_activations(
     return {**given, FILED_ACTIVATIONS_KEY: activations, **({SAFETY_FINGERPRINTS_KEY: safety} if safety else {})}
 
 
-def has_lead(context: str, lead: str) -> bool:
-    """Whether a line of *context* starts with the platform *lead* (pure, #5302).
-
-    A card can carry several platform lines (not playable or partial, then the healthcheck error), in
-    either order: a lead is found on any line, never on the first alone, so a re-completed card is unchanged.
-    """
-    return any(line.strip().startswith(lead) for line in str(context or "").splitlines())
-
-
 def _with_agent_question(ask: Mapping[str, Any], context: str) -> str:
     """*context* with the agent's own question first, when the platform replaces it on the card (pure, #5507).
 
@@ -2499,7 +2513,7 @@ def complete_ask(
     approved: int = 0,
 ) -> dict[str, Any]:
     """*ask* with the scenario and the threat package in ``links`` and, when the scenario is not
-    playable, the not-playable line first and the options of :func:`_threat_options` (pure).
+    playable, the not-playable line and the options of :func:`_threat_options` (pure).
 
     On a patch case (*patch_case*), every agent option is kept and the read-only version check added when
     none closes the case (:func:`_patch_options`, #2683, #2749, #2970). The agent's context keeps its figures and requests first
@@ -2548,7 +2562,9 @@ def complete_ask(
         else:
             out["options"], out["recommendation"] = _threat_options(ask, found)
         if not has_lead(rest, PARTIAL_LEAD):
-            out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
+            out = lead_full_context(
+                out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence, detail=untested_detail(found)
+            )
     elif found and found.get("techniques_total") is not None and not found.get("playable"):
         named_package = bool(package and package.get("name") and package.get("name") == threat)
         head = not_playable_line(found, threat, checks_ran=checks_ran, package=named_package)
@@ -2578,9 +2594,9 @@ def _scoped_card(
     package: Mapping[str, Any] | None = None,
     approved: int = 0,
 ) -> dict[str, Any]:
-    """*out* of a scoped gate with the scenario line first in its context (pure, #6101).
+    """*out* of a scoped gate with the scenario line in its context (pure, #6101).
 
-    #6110: a launch of *approved* injects leads with :func:`scoped_partial_line`, and an agent count of untested
+    #6110: a launch of *approved* injects gets :func:`scoped_partial_line`, and an agent count of untested
     techniques that differs from the scenario record is followed by the record's count.
 
     A step re-test or a build step is no whole-threat decision: the agent's question, options, keys and
@@ -2592,7 +2608,9 @@ def _scoped_card(
 
     if found is not None and isinstance(out.get("options"), list):
         out["options"] = [_guard_unsafe(dict(o), o, found) if isinstance(o, Mapping) else o for o in out["options"]]
+    detail = ""
     if found is not None and is_partial(found):
+        detail = untested_detail(found)
         head = scoped_partial_line(found, approved) if approved else partial_line(found)
         lead = PARTIAL_LEAD
         # #6110: an agent count of untested techniques that differs from the scenario record names it.
@@ -2606,7 +2624,7 @@ def _scoped_card(
     rest = full_context(out)
     if has_lead(rest, lead):
         return out
-    return lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
+    return lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence, detail=detail)
 
 
 #: #6110: the number words an agent writes a technique count with, up to twenty.
@@ -2681,7 +2699,7 @@ def _reconciled_counts(out: dict[str, Any], platform: int) -> dict[str, Any]:
 
 
 def scoped_partial_line(found: Mapping[str, Any], approved: int) -> str:
-    """The first line of a launch of *approved* injects of a scenario playable in part (pure, #6110).
+    """The card line of a launch of *approved* injects of a scenario playable in part (pure, #6110).
 
     The scenario record holds no technique per inject: the line names the approved steps the launch plays and
     says plainly that the technique figures after them are the whole scenario's, never the launch's.
@@ -2695,7 +2713,7 @@ def scoped_partial_line(found: Mapping[str, Any], approved: int) -> str:
         f"{playable} of {total} techniques are playable"
     )
     if gap["count"]:
-        line += f"; {gap['count']} will not be tested by any launch: {gap['text']}"
+        line += f"; {gap['count']} will not be tested by any launch: {gap['brief']}"
     return f"{line}. {SCOPED_PARTIAL_RUN}"
 
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services.ctem.core import card_leads
 
 _COLLECTOR = ["security_system_collector"]
 _PAYLOAD = {"verdict_source_by_option": {"B": "edr_direct"}}
@@ -75,7 +76,7 @@ def test_the_lab_card_keeps_the_agent_recommendation_and_shows_the_check() -> No
         healthcheck.take_warnings()
         out = healthcheck.apply_errors(_card(), _COLLECTOR, payload=payload)
         assert out["recommendation"] == "A"
-        assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
+        assert card_leads.HEALTHCHECK_LEAD in str(out["context"])
         assert healthcheck.run_warning("A", _COLLECTOR) in healthcheck.take_warnings()
         assert healthcheck.apply_errors(out, _COLLECTOR, payload=payload) == out
 

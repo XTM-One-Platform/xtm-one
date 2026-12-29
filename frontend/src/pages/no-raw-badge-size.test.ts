@@ -20,8 +20,8 @@ const FILES = [
   "pages/agent-detail/config/SkillsCard.tsx",
   // Shared badges rendered in the same card rows.
   "components/ui/builtin-badge.tsx",
-  "components/ui/family-badge.tsx",
-  "components/ui/needs-family-badge.tsx",
+  "components/evaluation/family-badge.tsx",
+  "components/evaluation/needs-family-badge.tsx",
   "components/ui/company-managed-badge.tsx",
   "components/ui/tag-list.tsx",
 ];

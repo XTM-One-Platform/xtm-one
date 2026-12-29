@@ -174,12 +174,16 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def retitle(*_a: object, **_k: object) -> None:
         state["retitled"] += 1
 
+    async def locked(*_a: object) -> CtemCase:
+        return open_case
+
     from app.services import ctem_case_drift_declared as drift
     from app.services import ctem_patch_case_title as title
 
     monkeypatch.setattr(case_opening, "is_on", is_on)
     monkeypatch.setattr(case_opening, "take_opening_token", take)
     monkeypatch.setattr(loop, "hold_key_lock", no_lock)
+    monkeypatch.setattr(loop, "locked_case", locked)
     monkeypatch.setattr(loop, "_open_case_for_key", open_for_key)
     monkeypatch.setattr(loop, "_device_patch_case_reads", reads)
     monkeypatch.setattr(loop, "flag_decisions_on_join", no_flag)

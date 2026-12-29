@@ -41,6 +41,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_version_missing as version_missing
+from app.services.ctem.core.card_leads import VERSION_LEAD
 from app.services.ctem.core.one_line import one_line
 
 logger = logging.getLogger(__name__)
@@ -52,17 +53,8 @@ GATE_KEY_PREFIXES: tuple[str, ...] = (
     "ctem:f1:case-mobilize:",
     "ctem:f2:mobilize:",
 )
-#: The line every completed card carries, first in its context.
-LINE_LEAD = "Version match:"
-BLIND_LEAD = "Proposed without version matching:"
-#: Never prescribes an upgrade: the card's recommended option may be another treatment (#2174).
-BLIND_ACTION = "Verify the running version before acting: the hosts are not known to be vulnerable."
 NO_AFFECTED = "unknown: OpenCTI holds no affected versions"
 UNKNOWN = "unknown"
-#: The proof lines of a card that is not blind for want of an affected range (#3245).
-BELOW_FIXED_LEAD = "Vulnerable by version:"
-NONE_BELOW_FIXED_LEAD = "Not below the fixed version:"
-EXPOSURE_LEAD = "Exposure proven:"
 #: The most running versions named on the line; the rest are counted.
 MAX_LINE_VERSIONS = 3
 
@@ -611,7 +603,7 @@ def blind_reasons(match: Mapping[str, Any]) -> list[str]:
 
 def has_line(ask: Mapping[str, Any] | None) -> bool:
     """Whether an ask already states a version match (its context names it)."""
-    return LINE_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
+    return VERSION_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
 
 
 def case_id_of(correlation_key: object) -> uuid.UUID | None:

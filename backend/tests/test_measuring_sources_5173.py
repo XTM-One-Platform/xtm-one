@@ -55,7 +55,7 @@ def test_the_never_measured_line_names_the_connected_sources() -> None:
 def test_complete_ask_carries_the_sources_on_a_never_measured_card() -> None:
     ask: dict[str, Any] = {"question": "Q?", "context": "ctx", "options": []}
     out = measurement.complete_ask(ask, 10, never_measured=True, sources=["github:listener"])
-    assert "github:listener" in str(out["context"]).splitlines()[0]
+    assert "github:listener" in str(out["context"]).splitlines()[1]
 
 
 async def test_complete_gate_ask_reads_the_measuring_sources(monkeypatch: pytest.MonkeyPatch) -> None:

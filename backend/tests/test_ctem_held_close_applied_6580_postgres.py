@@ -372,7 +372,9 @@ async def test_the_new_card_shows_the_previous_answer_and_what_changed() -> None
             owner_agent_id=case.agent_id,
             ask=asked,
         )
-        line = created["ask"]["context"].splitlines()[0]
+        # #6185: the agent's subject opens the card, the platform's line follows it.
+        subject, line = created["ask"]["context"].splitlines()[:2]
+        assert str(asked["context"]).startswith(subject)
         assert line.startswith('Previous answer: "Close not relevant" by Ada, not applied: 2 signals joined')
         assert f"branch {BRANCH_B}, not covered by the last score" in line
         assert "Nothing exploits it." in created["ask"]["context"]

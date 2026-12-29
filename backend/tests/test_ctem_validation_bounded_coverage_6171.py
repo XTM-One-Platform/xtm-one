@@ -17,6 +17,7 @@ from typing import Any
 
 from app.integrations.providers.openaev import expectation_coverage as cov
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services.ctem.core import card_leads
 
 _COLLECTOR = ["security_system_collector"]
 
@@ -115,7 +116,7 @@ def test_uncovered_skips_a_disabled_inject_and_names_each_type_once() -> None:
 def test_a_launch_bounded_to_covered_injects_has_no_error_lead() -> None:
     out = healthcheck.apply_errors(_ask(["i-1", "i-2"]), _COLLECTOR, coverage=_coverage())
     assert _effect(out, "A") == "Shows whether the EDR blocks."
-    assert healthcheck.HEALTHCHECK_LEAD not in _context(out)
+    assert card_leads.HEALTHCHECK_LEAD not in _context(out)
     assert "Results unscored:" not in _effect(out, "A")
 
 
@@ -123,7 +124,7 @@ def test_a_launch_that_plays_the_uncovered_inject_is_led_and_named() -> None:
     out = healthcheck.apply_errors(_ask(["i-1", "i-3"]), _COLLECTOR, coverage=_coverage())
     assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
     line = _context(out)
-    assert healthcheck.HEALTHCHECK_LEAD in line
+    assert card_leads.HEALTHCHECK_LEAD in line
     assert "Detection and Logging on 1 inject (Nuclei CVE)" in line
     assert "registered: EDR" in line
     assert healthcheck.apply_errors(out, _COLLECTOR, coverage=_coverage()) == out
@@ -154,7 +155,7 @@ def test_another_failing_check_keeps_every_option_led() -> None:
     types = ["security_system_collector", "destructive_without_cleanup"]
     out = healthcheck.apply_errors(_ask(["i-1", "i-2"]), types, coverage=_coverage())
     assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
-    assert healthcheck.HEALTHCHECK_LEAD in _context(out)
+    assert card_leads.HEALTHCHECK_LEAD in _context(out)
 
 
 def test_without_coverage_the_card_is_the_6091_one() -> None:

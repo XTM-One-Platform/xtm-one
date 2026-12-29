@@ -132,7 +132,7 @@ import {
 import { Icon, Spinner } from "@filigran/design-system";
 import { HEADLINE_LABELS, HEADLINE_NOTES, aggregateNaReason, judgeHeadline, judgeNaNote, naReason, performanceHeadline, qualityHeadline } from "@/lib/evaluation-headlines";
 import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
-import { NeedsFamilyBadge } from "@/components/ui/needs-family-badge";
+import { NeedsFamilyBadge } from "@/components/evaluation/needs-family-badge";
 import { ForTrainingBadge } from "@/components/evaluation/training/ForTrainingBadge";
 import { headlineTip } from "@/components/evaluation/headline-tip";
 import { cn, formatShortDate, formatModelLabel, formatShortDateTime } from "@/lib/utils";

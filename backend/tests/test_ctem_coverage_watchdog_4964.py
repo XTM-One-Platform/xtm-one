@@ -86,9 +86,9 @@ def test_a_launch_card_without_a_scenario_is_rewritten_to_scenario_missing() -> 
     assert package is not None
     out = watchdog.scenario_missing_ask(_LAUNCH, package)
     assert out["question"] == watchdog.MISSING_QUESTION
-    assert str(out["context"]).startswith(watchdog.MISSING_LEAD)
-    # The agent's own context is kept after the platform line.
-    assert "Nothing is built yet" in str(out["context"])
+    assert watchdog.is_missing_ask(out)
+    # The agent's own context opens the card, before the platform line.
+    assert str(out["context"]).startswith("Nothing is built yet")
     assert [o["label"] for o in out["options"]] == ["Retry the coverage", "Validate manually", "Reject and clean up"]
     assert out["recommendation"] == "A"
     _no_launch(out)
@@ -123,7 +123,7 @@ async def _gate_ask(monkeypatch: pytest.MonkeyPatch, events: list[Any], payload:
 
 async def test_the_gate_write_never_files_a_launch_card_without_a_scenario(monkeypatch: pytest.MonkeyPatch) -> None:
     out = await _gate_ask(monkeypatch, [_package()])
-    assert str(out["context"]).startswith(watchdog.MISSING_LEAD)
+    assert watchdog.is_missing_ask(out)
     _no_launch(out)
     # The threat package stays linked.
     assert any("/groupings/" in link["url"] for link in out["links"])
@@ -400,7 +400,7 @@ async def test_a_withdrawn_case_never_waits_with_no_open_decision(monkeypatch: p
     assert any(name == loop.CASE_RESCOPE_REQUESTED for name, _d, _e in pending.items)
     # The gate the run files again: never a launch card without a scenario, a "Scenario missing" card instead.
     refiled = await _gate_ask(monkeypatch, [_package()])
-    assert str(refiled["context"]).startswith(watchdog.MISSING_LEAD)
+    assert watchdog.is_missing_ask(refiled)
     # With the fallback scenario recorded by that run, the card carries its link.
     linked = await _gate_ask(monkeypatch, [_package(), _scenario()])
     assert linked["links"][0]["url"].endswith(f"/scenarios/{_SCENARIO_ID}")

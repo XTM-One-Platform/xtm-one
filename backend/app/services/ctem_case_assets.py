@@ -56,6 +56,8 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.core.card_leads import ASSETS_LEAD
+
 logger = logging.getLogger(__name__)
 
 #: Where a case asset comes from.
@@ -71,8 +73,6 @@ ID_SPACE = "inventory"
 ATTACHED_SOURCE = "attached"
 #: The most attached assets a case read serves.
 MAX_ATTACHED = 50
-#: The line a completed gate card carries.
-LINE_LEAD = "Assets:"
 _WORDS: dict[str, str] = {
     PROVENANCE_ISSUE: "named by an issue",
     PROVENANCE_INVENTORY: "running the product in the inventory",
@@ -1432,18 +1432,18 @@ def card_line(attached: Iterable[Mapping[str, Any]]) -> str | None:
     ]
     more = len(shown) - _MAX_LINE_ASSETS
     tail = f", and {more} more" if more > 0 else ""
-    return f"{LINE_LEAD} {', '.join(parts)}{tail}."
+    return f"{ASSETS_LEAD} {', '.join(parts)}{tail}."
 
 
 def has_line(ask: Mapping[str, Any] | None) -> bool:
     """Whether an ask already states the assets line (its context names it)."""
-    return LINE_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
+    return ASSETS_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
 
 
 async def complete_gate_ask(
     db: AsyncSession, correlation_key: object, ask: Mapping[str, Any] | None
 ) -> Mapping[str, Any] | None:
-    """*ask* with the ``Assets:`` line first in its context when its case has attached assets.
+    """*ask* with the ``Assets:`` line after the agent's subject when its case has attached assets.
 
     Only the remediation and mobilize gates of a case (``ctem_version_match.GATE_KEY_PREFIXES``).
     Never fails a work item write: a case that cannot be read leaves the ask as given.
@@ -1467,5 +1467,4 @@ async def complete_gate_ask(
         return ask
     from app.services.decision_ask import full_context, lead_full_context
 
-    # The agent's whole context follows the line, kept reachable when the card cuts it (#2800).
     return lead_full_context(dict(ask), line, full_context(ask), _MAX_CONTEXT_CHARS)
