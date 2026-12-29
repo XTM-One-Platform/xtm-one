@@ -16,16 +16,16 @@ Each pass named in :data:`PASS_NAMES` now goes through :func:`track`:
   (it stopped itself at its limit and kept what it committed, #4293) or ``failed``
   (an error, or a cancellation past its budget), and its ``outcome`` (the counts).
 
-:func:`read` answers a ``running`` record whose heartbeat expired as ``interrupted``: its
+``pass_records.read`` answers a ``running`` record whose heartbeat expired as ``interrupted``: its
 process ended before the pass did (a restart, a lost pod), and what it did is rolled back
 to its last committed batch. The latest record lives in Redis for 30 days; without Redis
 nothing is kept and the reads answer ``None``.
 
 The latest record is overwritten by each run, so each finished run is also appended to a
 bounded history (#4236): a sorted set per pass scored by ``started_at``, trimmed to the
-last :data:`HISTORY_MAX` runs and to :data:`KEEP_SECONDS`. A run cut by a restart has no
+last ``pass_records.HISTORY_MAX`` runs and to ``pass_records.KEEP_SECONDS``. A run cut by a restart has no
 end: it enters the history as ``interrupted`` when the next run of the same pass starts.
-:func:`history` reads a window of it, newest first.
+``pass_records.history`` reads a window of it, newest first.
 """
 
 from __future__ import annotations
@@ -39,6 +39,8 @@ from collections.abc import Awaitable, Iterator
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
+
+from app.services.ctem.core import pass_records, redis_connection
 
 logger = logging.getLogger(__name__)
 
@@ -63,19 +65,7 @@ PASS_NAMES: tuple[str, ...] = (
 )
 #: What started a pass.
 TRIGGERS: tuple[str, ...] = ("schedule", "run_ctem_pass", "purge_resync")
-#: The end states; ``running`` while it works, ``interrupted`` when read after its process died.
-RUNNING, COMPLETED, SKIPPED, FAILED, INTERRUPTED = "running", "completed", "skipped", "failed", "interrupted"
-#: #4293 reopen: a pass that stopped itself at its limit, what it committed kept (its outcome says ``stopped``).
-PARTIAL = "partial"
-INTERRUPTED_NOTE = "cut by a restart: its process ended mid-pass, rolled back to the last committed batch"
 
-_KEY = "ctem:pass-run:{name}"
-_ALIVE_KEY = "ctem:pass-run:{name}:alive"
-_HISTORY_KEY = "ctem:pass-run:{name}:history"
-#: How long a record is kept (the outcomes' own window).
-KEEP_SECONDS = 30 * 24 * 3600
-#: How many finished runs the history of one pass keeps.
-HISTORY_MAX = 500
 #: The fields of a run the history answers (the settings stay on the latest record).
 HISTORY_FIELDS: tuple[str, ...] = (
     "started_at",
@@ -138,15 +128,11 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-async def _redis() -> Any:
-    from app.core.redis import redis_client
-
-    return await redis_client()
-
-
 async def _write(name: str, record: dict[str, Any]) -> None:
     try:
-        await (await _redis()).set(_KEY.format(name=name), json.dumps(record, default=str), ex=KEEP_SECONDS)
+        await (await redis_connection.connect()).set(
+            pass_records.RECORD_KEY.format(name=name), json.dumps(record, default=str), ex=pass_records.KEEP_SECONDS
+        )
     except Exception:  # no Redis: the read says the pass has no run kept
         logger.debug("CTEM pass run of %s not kept: Redis unavailable", name)
 
@@ -164,28 +150,30 @@ async def _append_history(name: str, record: dict[str, Any]) -> None:
     score = _epoch(record.get("started_at"))
     if score is None:
         return
-    key = _HISTORY_KEY.format(name=name)
+    key = pass_records.HISTORY_KEY.format(name=name)
     entry = {field: record[field] for field in HISTORY_FIELDS if record.get(field) is not None}
     try:
-        client = await _redis()
+        client = await redis_connection.connect()
         await client.zadd(key, {json.dumps(entry, default=str, sort_keys=True): score})
-        await client.zremrangebyscore(key, "-inf", time.time() - KEEP_SECONDS)
-        await client.zremrangebyrank(key, 0, -(HISTORY_MAX + 1))
-        await client.expire(key, KEEP_SECONDS)
+        await client.zremrangebyscore(key, "-inf", time.time() - pass_records.KEEP_SECONDS)
+        await client.zremrangebyrank(key, 0, -(pass_records.HISTORY_MAX + 1))
+        await client.expire(key, pass_records.KEEP_SECONDS)
     except Exception:  # no Redis: the history says the pass has no run kept
         logger.debug("CTEM pass run history of %s not kept: Redis unavailable", name)
 
 
 async def _beat(name: str, started_at: str) -> None:
     try:
-        await (await _redis()).set(_ALIVE_KEY.format(name=name), started_at, ex=HEARTBEAT_SECONDS)
+        await (await redis_connection.connect()).set(
+            pass_records.ALIVE_KEY.format(name=name), started_at, ex=HEARTBEAT_SECONDS
+        )
     except Exception:
         logger.debug("CTEM pass heartbeat of %s not kept: Redis unavailable", name)
 
 
 async def _stop_beat(name: str) -> None:
     try:
-        await (await _redis()).delete(_ALIVE_KEY.format(name=name))
+        await (await redis_connection.connect()).delete(pass_records.ALIVE_KEY.format(name=name))
     except Exception:
         logger.debug("CTEM pass heartbeat of %s not cleared: Redis unavailable", name)
 
@@ -200,10 +188,10 @@ def state_of(outcome: Any) -> str:
     """``skipped`` for an outcome that says why the pass raised nothing (``None`` or ``skipped``), ``partial``
     for one that stopped itself at its limit (``stopped``, #4293 reopen), else ``completed``."""
     if outcome is None or (isinstance(outcome, dict) and outcome.get("skipped")):
-        return SKIPPED
+        return pass_records.SKIPPED
     if isinstance(outcome, dict) and outcome.get("stopped"):
-        return PARTIAL
-    return COMPLETED
+        return pass_records.PARTIAL
+    return pass_records.COMPLETED
 
 
 def _counts(outcome: Any) -> Any:
@@ -222,14 +210,14 @@ async def track[T](
     work keeps current of where it is, kept as the ``outcome`` of a cancelled run.
     """
     started = time.monotonic()
-    previous = await read(name)
+    previous = await pass_records.read(name)
     # A run read ``interrupted`` because its process died was never finished: kept in the history now.
     # One cancelled in this process (#4687) was finished and kept at its end.
-    if previous is not None and previous.get("state") == INTERRUPTED and not previous.get("finished_at"):
+    if previous is not None and previous.get("state") == pass_records.INTERRUPTED and not previous.get("finished_at"):
         await _append_history(name, previous)
     record: dict[str, Any] = {
         "pass": name,
-        "state": RUNNING,
+        "state": pass_records.RUNNING,
         "trigger": _trigger.get(),
         "started_at": _now().isoformat(),
         "settings": settings,
@@ -256,62 +244,18 @@ async def track[T](
         # #4687: a cancellation (past the budget, at a shutdown) is no failure of the pass: its open batch
         # was rolled back and what it did not reach waits for its next run.
         kept = {} if progress is None else {"outcome": _counts(dict(progress))}
-        await _end(INTERRUPTED, error=cancel_error(), **kept)
+        await _end(pass_records.INTERRUPTED, error=cancel_error(), **kept)
         raise
     except Exception as exc:
-        await _end(FAILED, error=f"{type(exc).__name__}: {exc}"[:300])
+        await _end(pass_records.FAILED, error=f"{type(exc).__name__}: {exc}"[:300])
         raise
     await _end(state_of(result), outcome=_counts(result))
     return result
 
 
-async def read(name: str) -> dict[str, Any] | None:
-    """Pass *name*'s last run as kept, a ``running`` one without heartbeat read ``interrupted``; ``None`` if none."""
-    try:
-        client = await _redis()
-        raw = await client.get(_KEY.format(name=name))
-        record = json.loads(raw) if raw else None
-        if not isinstance(record, dict):
-            return None
-        if record.get("state") == RUNNING and not await client.get(_ALIVE_KEY.format(name=name)):
-            record = {**record, "state": INTERRUPTED, "note": INTERRUPTED_NOTE}
-    except Exception:
-        return None
-    return record
-
-
 async def read_all() -> dict[str, dict[str, Any] | None]:
     """The last run of every pass of :data:`PASS_NAMES`."""
-    return {name: await read(name) for name in PASS_NAMES}
-
-
-async def history(
-    name: str,
-    since: datetime | None = None,
-    until: datetime | None = None,
-    limit: int = 50,
-) -> tuple[list[dict[str, Any]], bool]:
-    """Pass *name*'s finished runs started in [*since*, *until*], newest first, at most *limit*.
-
-    Answers the runs and whether the window holds more than *limit*; ``([], False)`` without Redis.
-    """
-    floor = time.time() - KEEP_SECONDS
-    low = max(floor, since.timestamp()) if since else floor
-    high: float | str = until.timestamp() if until else "+inf"
-    limit = max(1, int(limit))
-    try:
-        raw = await (await _redis()).zrevrangebyscore(_HISTORY_KEY.format(name=name), high, low, start=0, num=limit + 1)
-    except Exception:
-        return [], False
-    runs: list[dict[str, Any]] = []
-    for item in raw or ():
-        try:
-            run = json.loads(item)
-        except (TypeError, ValueError):
-            continue
-        if isinstance(run, dict):
-            runs.append(run)
-    return runs[:limit], len(runs) > limit
+    return {name: await pass_records.read(name) for name in PASS_NAMES}
 
 
 #: #4349: the decide passes whose consecutive empty runs are a fleet-health finding (``ctem_pass_stalled``).
@@ -343,7 +287,7 @@ def decided_rows(run: dict[str, Any]) -> int:
 
 def _left_waiting(run: dict[str, Any]) -> bool:
     """#4349: a run that left rows for the next one: cancelled or failed, rows deferred, or its reads not ready."""
-    if run.get("state") in (FAILED, INTERRUPTED):
+    if run.get("state") in (pass_records.FAILED, pass_records.INTERRUPTED):
         return True
     outcome = run.get("outcome")
     return isinstance(outcome, dict) and any(outcome.get(key) for key in (*_ROWS_LEFT, "gate_reads_pending"))
@@ -358,7 +302,7 @@ async def stalled_passes(names: tuple[str, ...] = DECIDE_PASSES, runs: int = STA
     """
     out: dict[str, dict[str, Any]] = {}
     for name in names:
-        kept, _more = await history(name, limit=runs)
+        kept, _more = await pass_records.history(name, limit=runs)
         if len(kept) < runs or any(decided_rows(run) or not _left_waiting(run) for run in kept):
             continue
         outcome = kept[0].get("outcome")
@@ -517,7 +461,7 @@ def signal_inbox_settings() -> dict[str, Any]:
 
 async def pass_settings(db: Any, name: str) -> dict[str, Any]:
     """The settings pass *name* would run with now, read from the primary organization's profile."""
-    from app.services import ctem_evidence_health
+    from app.services.ctem.signals import evidence_pass
     from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
@@ -550,25 +494,16 @@ async def pass_settings(db: Any, name: str) -> dict[str, Any]:
     settings = profile.evidence_health
     out = evidence_health_settings(settings)
     if not (settings.integration or "").strip():
-        state, picked = ctem_evidence_health.resolve_pass(
-            settings, await ctem_evidence_health.connected_integration_ids(db)
-        )
+        state, picked = evidence_pass.resolve_pass(settings, await evidence_pass.connected_integration_ids(db))
         out.update(integration=picked or None, resolved=state)
     return out
 
 
 __all__ = [
-    "COMPLETED",
-    "FAILED",
-    "INTERRUPTED",
-    "PARTIAL",
     "PASS_NAMES",
-    "RUNNING",
-    "SKIPPED",
     "TRIGGERS",
     "case_sweep_settings",
     "pass_settings",
-    "read",
     "read_all",
     "stalled_passes",
     "state_of",

@@ -34,13 +34,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from app.services.ctem.signals import source_status
+
 logger = logging.getLogger(__name__)
 
 #: The name a platform source gives its objects in the source platform.
 OBJECT_FLEET = "Signals"
 
-#: The state of an enabled source whose paths are all off: no object held, rechecked at every pass.
-IDLE = "idle"
 
 #: The run-as a source needs when it has none (a row enabled before the run-as was required).
 NO_RUN_AS = "no run-as user: enable the source again and pick the user it provisions as"
@@ -265,42 +265,6 @@ def receiver_url(base_url: str, integration_id: str, source_id: str) -> str:
     return f"{base_url.rstrip('/')}/api/hooks/integrations/{integration_id}/signal-sources/{source_id}"
 
 
-def is_connected(state: Any) -> bool:
-    """Connected: the objects exist in the source platform and the last check passed."""
-    return (
-        isinstance(state, dict)
-        and state.get("status") == "provisioned"
-        and bool(
-            state.get("trigger_ids") or state.get("trigger_id") or state.get("playbook_id") or state.get("playbook_ids")
-        )
-    )
-
-
-def status_of(row: Any) -> tuple[str, str | None]:
-    """``(status, reason)`` of a row: ``connected``, ``off``, ``not_configured`` or ``error`` with its reason.
-
-    A source switched off after a refused enable for a missing setting (``CONFIGURATION_CODES``) reads
-    ``not_configured``, never ``error``: nothing failed, a setting is missing (#2637).
-    """
-    state = row.state if isinstance(getattr(row, "state", None), dict) else {}
-    if row.enabled and state.get("status") == IDLE:
-        # Switched on, every path it feeds off: it holds nothing and is never an error (#2583 point 7).
-        # A path with objects of its own still delivers (#2583 point 5): connected through it.
-        subs = [s for s in (state.get("paths") or {}).values() if isinstance(s, dict)]
-        if any(is_connected(s) for s in subs):
-            return "connected", None
-        return "off", state.get("error")
-    if not row.enabled:
-        if state.get("status") != "error":
-            return "off", None
-        if reason_code(state.get("error"))[0] in CONFIGURATION_CODES:
-            return "not_configured", state.get("error")
-        return "error", state.get("error")
-    if is_connected(state):
-        return "connected", None
-    return "error", state.get("error") or "not provisioned yet"
-
-
 def _held(state: Any) -> bool:
     return isinstance(state, dict) and bool(
         state.get("notifier_id")
@@ -442,7 +406,7 @@ async def _reconcile_pir_paths(db: Any, row: Any, conn: tuple[Any, str, str], no
         sub = await module.reconcile(client, spec, sub, url=url, secret=secret, now=now)
         sub["pir_ids"] = list(pir_ids)
         paths[path] = sub
-        if not is_connected(sub):
+        if not source_status.is_connected(sub):
             errors.append(f"{path}: {sub.get('error') or 'not provisioned'}")
     for gone in previous.values():  # a path no longer fed by a PIR playbook
         if _held(gone):
@@ -500,7 +464,7 @@ async def _reconcile(db: Any, row: Any, now: datetime) -> dict[str, Any]:
                 "error": f"{exc}; objects not removed: {leftover}",
                 "checked_at": stamp,
             }
-        out = {"status": IDLE, "error": str(exc), "checked_at": stamp, "integration_id": integration_id}
+        out = {"status": source_status.IDLE, "error": str(exc), "checked_at": stamp, "integration_id": integration_id}
         return {**out, "paths": paths} if paths else out
     except SourceRefusedError as exc:
         return {**state, "status": "error", "error": str(exc), "checked_at": stamp}
@@ -651,7 +615,7 @@ async def enable(
     row.run_as_user_id = run_as_user_id
     state = await _reconcile(db, row, now)
     replaced = {k: held_before[k] for k in _LEFTOVER_KEYS if held_before.get(k) and held_before.get(k) != state.get(k)}
-    if not is_connected(state):
+    if not source_status.is_connected(state):
         reason = state.get("error") or "not provisioned"
         row.state = state
         leftover = await _remove(db, row)
@@ -689,7 +653,7 @@ def _due(state: Any, now: datetime) -> bool:
 
     from app.services.openaev_trigger_provisioning import RECHECK_SECONDS
 
-    if not is_connected(state):
+    if not source_status.is_connected(state):
         return True
     try:
         checked = datetime.fromisoformat(str(state.get("checked_at")))
@@ -747,7 +711,7 @@ HOLDER_ASSIGNMENTS: frozenset[tuple[str, str]] = frozenset(
 
 def held_source(provider: Any, state: Any) -> tuple[str, str] | None:
     """The platform source a holder's connected provisioning *state* stands for, else ``None``."""
-    if not is_connected(state):
+    if not source_status.is_connected(state):
         return None
     if provider == "opencti":
         return ("opencti", "pir_playbook" if state.get("playbook_id") else "listener")
@@ -862,103 +826,7 @@ async def source_connected(db: Any, provider: str, kind: str, integration_id: An
             )
         )
     ).scalar_one_or_none()
-    return row is not None and bool(row.enabled) and is_connected(row.state)
-
-
-#: How a reason reads as data (code, params), so the UI renders it in the reader's language and
-#: never shows the platform's English line as is; first match wins, the rest is the source
-#: platform's own answer (``provider_error``, its text a parameter).
-_REASON_CODES: tuple[tuple[str, str], ...] = (
-    (r"^no run-as user", "no_run_as"),
-    (r"^the run-as user is deactivated", "run_as_inactive"),
-    (r"^The run-as user has no connected (?P<provider>.+?) integration", "run_as_no_integration"),
-    (r"webhook_secret", "no_webhook_secret"),
-    (r"^no .+ token could be resolved", "no_token"),
-    (r"(integration .+ not found$|^no .+ integration )", "integration_not_found"),
-    (r"^organization context: (?P<fields>.+?) not filled", "organization_context_missing"),
-    (r"^objects not removed: (?P<detail>.+)$", "objects_not_removed"),
-    (r"^not provisioned", "not_provisioned_yet"),
-)
-
-
-def reason_code(reason: str | None) -> tuple[str | None, dict[str, str]]:
-    """``(code, params)`` of a refusal or error reason; ``(None, {})`` when there is none."""
-    import re
-
-    if not reason:
-        return None, {}
-    for pattern, code in _REASON_CODES:
-        found = re.search(pattern, reason)
-        if found:
-            return code, {k: v for k, v in found.groupdict().items() if v}
-    return "provider_error", {"detail": reason[:500]}
-
-
-#: The reasons that say a setting is missing, never that the source platform failed (#2637): a source
-#: switched off after a refused enable for one of them reads Not configured, never Error.
-CONFIGURATION_CODES: frozenset[str] = frozenset(
-    {"no_run_as", "run_as_no_integration", "no_webhook_secret", "organization_context_missing"}
-)
-
-#: What fixes each reason, in one line, and where (#2637): the UI's action and an agent's next step.
-FIX_ACTIONS: dict[str, dict[str, str]] = {
-    "no_run_as": {"action": "Turn the source on again and pick the user it provisions as.", "route": "/ctem/signals"},
-    "run_as_inactive": {"action": "Pick another run-as user.", "route": "/ctem/signals"},
-    "run_as_no_integration": {
-        "action": "Connect the integration for the run-as user, or pick a user who has it.",
-        "route": "/integrations",
-    },
-    "no_webhook_secret": {"action": "Set a webhook secret on the integration.", "route": "/integrations"},
-    "no_token": {"action": "Authorize the integration again as the run-as user.", "route": "/integrations"},
-    "integration_not_found": {
-        "action": "Turn the source on again on an existing integration.",
-        "route": "/ctem/signals",
-    },
-    "organization_context_missing": {
-        "action": "Fill the missing fields: the PIRs in CTEM > Cases > Configuration, the others in Settings > Organization.",
-        "route": "/settings/organization?card=identity",
-    },
-    "objects_not_removed": {
-        "action": "The next check removes them again; remove them by hand in the source platform if it keeps failing.",
-        "route": "/ctem/signals",
-    },
-    "not_provisioned_yet": {
-        "action": "Wait for the next check, or turn the source off and on again.",
-        "route": "/ctem/signals",
-    },
-    "provider_error": {
-        "action": "Check the integration's connection and the run-as user's rights in the source platform.",
-        "route": "/integrations",
-    },
-}
-
-
-#: The page that chooses the PIRs the platform follows (frontend ``profileFieldHref("pir_ids")``).
-_PIRS_ROUTE = "/ctem/cases/configuration?card=intelligence_policy"
-
-
-def fix_of(code: str | None, params: dict[str, str]) -> dict[str, str]:
-    """What fixes a reason and where: a missing context field opens the page that edits it (#6843)."""
-    fix = FIX_ACTIONS.get(code or "provider_error", FIX_ACTIONS["provider_error"])
-    if code == "organization_context_missing" and "pir_ids" in params.get("fields", ""):
-        return {**fix, "route": _PIRS_ROUTE}
-    return fix
-
-
-def error_detail(integration_id: str, reason: str | None, state: Any, *, enabled: bool) -> dict[str, Any]:
-    """One source in error on one integration, as data (#2637): its reason, code, last attempt and fix."""
-    code, params = reason_code(reason)
-    fix = fix_of(code, params)
-    return {
-        "integration_id": integration_id,
-        "enabled": enabled,
-        "reason": reason,
-        "reason_code": code,
-        "reason_params": params,
-        "last_attempt_at": (state or {}).get("checked_at") if isinstance(state, dict) else None,
-        "fix": fix["action"],
-        "fix_route": fix["route"],
-    }
+    return row is not None and bool(row.enabled) and source_status.is_connected(row.state)
 
 
 def provisioned_objects(state: Any) -> list[dict[str, str]]:
@@ -1083,8 +951,8 @@ def fed_paths(provider: str, kind: str) -> list[dict[str, str]]:
 
 
 def to_dict(row: Any) -> dict[str, Any]:
-    status, reason = status_of(row)
-    code, params = reason_code(reason)
+    status, reason = source_status.status_of(row)
+    code, params = source_status.reason_code(reason)
     return {
         "id": str(row.id),
         "provider": row.provider,
@@ -1098,8 +966,8 @@ def to_dict(row: Any) -> dict[str, Any]:
         "reason_params": params,
         "checked_at": (row.state or {}).get("checked_at"),
         # What fixes the reason (#2637), null when there is none.
-        "fix": fix_of(code, params)["action"] if code else None,
-        "fix_route": fix_of(code, params)["route"] if code else None,
+        "fix": source_status.fix_of(code, params)["action"] if code else None,
+        "fix_route": source_status.fix_of(code, params)["route"] if code else None,
         "objects": owned_objects(row.state, OBJECT_FLEET),
         "feeds": fed_paths(row.provider, row.kind),
     }

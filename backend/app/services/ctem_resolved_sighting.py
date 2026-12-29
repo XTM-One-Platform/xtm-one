@@ -199,8 +199,8 @@ async def hold_on_resolved(
     Reads only when *signal* is passive. The caller holds the key lock and commits.
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_HELD_CLOSED, SIGNAL_SOURCE
 
     if not is_passive(signal):
         return None
@@ -234,8 +234,8 @@ async def hold_on_resolved(
             SYSTEM_ACTOR,
             "signal",
             now,
-            issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
-            to_value=rules.SIGNAL_HELD_CLOSED,
+            issue=f"{SIGNAL_SOURCE}:{signal.id}",
+            to_value=SIGNAL_HELD_CLOSED,
             reason="passive sighting, no new fact: case kept resolved (#5618)",
         )
     )

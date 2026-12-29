@@ -38,6 +38,7 @@ from app.services import ctem_cases as rules
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.core import check_results
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.signals.case_link import SIGNAL_HELD
 from app.services.ctem_case_scoping_origin import mark_merged_scoping, not_affected_cases
 from app.services.ctem_fixed_version import fold_by_platform
 
@@ -1297,6 +1298,7 @@ async def set_priority(
     caller holds the case and commits.
     """
     from app.services import ctem_case_loop as loop
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.organization import profile as org_context
 
     if priority not in loop.DEFAULT_SLA_HOURS:
@@ -1309,7 +1311,7 @@ async def set_priority(
         return False
     if loop.severity_rank(priority) > loop.severity_rank(case.severity):
         reported = select(CtemCaseIssue.id).where(
-            CtemCaseIssue.case_id == case.id, CtemCaseIssue.source != loop.SIGNAL_SOURCE, CtemCaseIssue.open.is_(True)
+            CtemCaseIssue.case_id == case.id, CtemCaseIssue.source != SIGNAL_SOURCE, CtemCaseIssue.open.is_(True)
         )
         if (await db.execute(reported.limit(1))).first() is not None:
             raise rules.CaseRuleError("the priority follows the findings a source still reports on this case")
@@ -1853,7 +1855,7 @@ async def _moved_signals(
     reader recorded on that case (``source_provider`` / ``source_external_id``).
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_case_loop import SIGNAL_SOURCE
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     clauses: list[Any] = []
     for row in moved:
@@ -2261,18 +2263,18 @@ def _utc(value: datetime | None) -> datetime:
 def signal_joined_clause() -> Any:
     """SQL: the ``signal`` events of a signal that joined its case, never of one it only held (#6729).
 
-    The same reading as ``ctem_cases.signal_joined``. A join leaves ``to_value`` empty, which ``NOT IN``
+    The same reading as ``case_link.signal_joined``. A join leaves ``to_value`` empty, which ``NOT IN``
     alone would drop.
     """
     return and_(
         CtemCaseEvent.kind == "signal",
-        or_(CtemCaseEvent.to_value.is_(None), CtemCaseEvent.to_value.not_in(rules.SIGNAL_HELD)),
+        or_(CtemCaseEvent.to_value.is_(None), CtemCaseEvent.to_value.not_in(SIGNAL_HELD)),
     )
 
 
 async def _all_joined_after(db: AsyncSession, case_id: uuid.UUID, rows: list[CtemCaseIssue], after: datetime) -> bool:
     """Whether every row is a ``signal:<id>`` member that joined *case_id* after *after* (#5672)."""
-    from app.services.ctem_case_loop import SIGNAL_SOURCE
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     if any(r.source != SIGNAL_SOURCE for r in rows):
         return False
@@ -2647,9 +2649,9 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     from sqlalchemy import case as sql_case
     from sqlalchemy import func
 
+    from app.services.ctem.signals.case_link import COVERED_KIND
     from app.services.ctem_accepted_presence import KIND as LISTED_KIND
     from app.services.ctem_case_version_history import KIND as VERSIONS_KIND
-    from app.services.ctem_decision_devices import COVERED_KIND
 
     event = CtemCaseEvent
     reason = sql_case(

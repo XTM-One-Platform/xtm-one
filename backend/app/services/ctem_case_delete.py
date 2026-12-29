@@ -94,7 +94,7 @@ def origin(events: Iterable[Any]) -> str:
     case a signal opened or joined names it (one it only held did neither, #6729);
     a case with neither was built by a source read before the readers recorded signals.
     """
-    from app.services.ctem_cases import signal_joined
+    from app.services.ctem.signals.case_link import signal_joined
 
     rows = list(events)
     if any(getattr(e, "kind", None) == "created" and getattr(e, "to_value", None) == "manual" for e in rows):

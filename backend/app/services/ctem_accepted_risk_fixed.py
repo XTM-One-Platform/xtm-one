@@ -121,8 +121,8 @@ async def left_open(
     *checked*: a conclusive check proves the members no source reports on (a control, an exposure), but never one its
     source still lists. *inventory*: the inventory proves the source issues, open at source for a version nobody runs.
     """
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_accepted_risks import source_issue_of
-    from app.services.ctem_case_loop import SIGNAL_SOURCE
     from app.services.ctem_scoped_join_repair import other_fix
 
     row = await newest_entry(db, case.id)
@@ -213,7 +213,7 @@ def is_proof(event: Any, signal: Any = None) -> bool:
 async def unproven_closes(db: AsyncSession, case: CtemCase) -> str | None:
     """Why the closed members of *case* prove nothing, ``None`` when each was closed on a proof."""
     from app.services import ctem_cases as rules
-    from app.services.ctem_case_loop import SIGNAL_SOURCE
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     members = list((await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalars())
     closed = [f"{m.source}:{m.external_id}" for m in members if not m.open]
@@ -388,7 +388,7 @@ async def restore(db: AsyncSession, case: CtemCase, *, now: datetime, events: An
     caller reopens the case as any other. The members are already set open; the caller holds the row and commits.
     """
     from app.services import ctem_accepted_risks as ledger
-    from app.services.ctem_case_loop import SIGNAL_SOURCE
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     row = await newest_entry(db, case.id)
     if row is None or not _restorable(row, case, now):

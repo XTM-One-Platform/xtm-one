@@ -55,7 +55,7 @@ from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
 
 logger = logging.getLogger(__name__)
 
-#: The member source of a signal (``ctem_case_loop.SIGNAL_SOURCE``).
+#: The member source of a signal (``case_link.SIGNAL_SOURCE``).
 SIGNAL_SOURCE = "signal"
 #: Open members a join compares against; a case past it joins the signal as its own row (never a wrong fold).
 MEMBER_SCAN_LIMIT = 2000

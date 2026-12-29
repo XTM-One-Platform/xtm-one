@@ -60,7 +60,7 @@ class ProviderSignals:
     #: ``evaluate(db, organization_id)`` never raises and leaves the commit to the caller.
     after_asset_writes: str = ""
     #: The module that reads the provider's webhook deliveries (#7208): its ``DELIVERIES`` is a
-    #: ``services.ctem.sources.deliveries.SourceDeliveries``. Imported at the first delivery.
+    #: ``services.ctem.signals.deliveries.SourceDeliveries``. Imported at the first delivery.
     deliveries: str = ""
     #: The module reading the cryptography the provider inventories, once a day (#7208): its
     #: ``read_crypto(token)`` answers a ``services.ctem_crypto_sync.CryptoRead`` and never raises.

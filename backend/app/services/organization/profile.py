@@ -988,7 +988,7 @@ class EvidenceHealthPass(BaseModel):
 
     ``enabled`` unset (``None``) means no administrator chose: the pass runs on
     the declared integration, else on the single connected OpenCRQ integration
-    (#1344, ``ctem_evidence_health.resolve_pass``). ``False`` keeps it off,
+    (#1344, ``evidence_pass.resolve_pass``). ``False`` keeps it off,
     except the legacy stored default (``False`` with no integration), read as unset.
     """
 

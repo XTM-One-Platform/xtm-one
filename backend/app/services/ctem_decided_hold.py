@@ -271,11 +271,11 @@ def sighting_event(case: Any, signal: Any, note: str, now: datetime, *, accepted
     *accepted*: the case is accepted as a risk, else a person closed it (#6714: the History says which).
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_HELD_ACCEPTED, SIGNAL_HELD_CLOSED, SIGNAL_SOURCE
 
-    issue = f"{loop.SIGNAL_SOURCE}:{signal.id}"
-    held = rules.SIGNAL_HELD_ACCEPTED if accepted else rules.SIGNAL_HELD_CLOSED
+    issue = f"{SIGNAL_SOURCE}:{signal.id}"
+    held = SIGNAL_HELD_ACCEPTED if accepted else SIGNAL_HELD_CLOSED
     return loop._event(case.id, SYSTEM_ACTOR, "signal", now, issue=issue, to_value=held, reason=note)
 
 

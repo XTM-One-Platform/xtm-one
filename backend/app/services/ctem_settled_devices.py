@@ -97,9 +97,9 @@ def _at_or_above_fix(running: Any, fixed: Any) -> bool:
 def states_affected_version(evidence: Any) -> bool:
     """Whether *evidence* states a version somebody read, not one at or above the fix beside it (pure).
 
-    The version fact is the gate's own (``ctem_scope_gate.has_version_fact``), so what confirms a signal counts.
+    The version fact is the gate's own (``stated_versions.has_version_fact``), so what confirms a signal counts.
     """
-    from app.services.ctem_scope_gate import has_version_fact, states_version, version_inferred
+    from app.services.ctem.assets.stated_versions import has_version_fact, states_version, version_inferred
 
     ev = _dict(evidence)
     if not has_version_fact(ev) or version_inferred(ev):

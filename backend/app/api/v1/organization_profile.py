@@ -288,8 +288,8 @@ async def _evidence_health_run_as_problem(
     Only when the run-as or the integration changes: a save of another section never
     fails on a run-as that lost its connection since (the pass shows that error).
     """
-    from app.services import ctem_evidence_health as evidence_health
     from app.services import module_run_as
+    from app.services.ctem.signals import evidence_pass
 
     settings = profile.evidence_health
     run_as = (settings.run_as_user_id or "").strip()
@@ -304,8 +304,8 @@ async def _evidence_health_run_as_problem(
         return None
     integration = (settings.integration or "").strip()
     if not integration:
-        _state, integration = evidence_health.resolve_pass(
-            settings.model_copy(update={"enabled": None}), await evidence_health.connected_integration_ids(db)
+        _state, integration = evidence_pass.resolve_pass(
+            settings.model_copy(update={"enabled": None}), await evidence_pass.connected_integration_ids(db)
         )
     if integration:
         refusal = await module_run_as.integration_refusal(db, run_as, integration)

@@ -48,12 +48,6 @@ from app.services.ctem_fixed_version import (
 )
 from app.services.ctem_version_verdict import FIXED, build_line, case_verdict
 
-#: The ``to`` of a ``signal`` event whose signal joined nothing: the case held it and stays closed (#6714).
-SIGNAL_HELD_CLOSED = "held_closed"
-#: The same on a case accepted as a risk: the risk stays accepted (#6714).
-SIGNAL_HELD_ACCEPTED = "held_accepted"
-#: Every ``to`` of a ``signal`` event that is no join: a new hold value goes here, so no reader counts it (#6729).
-SIGNAL_HELD: tuple[str, ...] = (SIGNAL_HELD_CLOSED, SIGNAL_HELD_ACCEPTED)
 #: How long an accepted risk lasts when the person named no date; a later date, or none, is theirs to give (#6744).
 DEFAULT_MAX_ACCEPTANCE = timedelta(days=90)
 #: The refusal of an agent's ``accepted_risk`` with no person's answered accept behind it (#6001).
@@ -90,14 +84,6 @@ CLOSE_NOT_EXPOSED_OPTION = "close_not_exposed"
 CLOSE_WITHOUT_RETEST_GATE = "ctem.close_without_retest"
 #: What the history says when the person who closed the case gave no reason (#2252).
 NO_REASON_GIVEN = "no reason given"
-
-
-def signal_joined(event: Any) -> bool:
-    """Whether a history *event* says a signal joined the case; one the case only held did not (#6729).
-
-    ``ctem_cases_store.signal_joined_clause`` is the same reading in SQL.
-    """
-    return getattr(event, "kind", None) == "signal" and getattr(event, "to_value", None) not in SIGNAL_HELD
 
 
 _SPACES = re.compile(r"\s+")

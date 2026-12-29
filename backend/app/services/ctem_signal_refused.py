@@ -40,6 +40,8 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
 
+from app.services.ctem.core import redis_connection
+
 logger = logging.getLogger(__name__)
 
 #: The Redis hash of the refused signals, one field per organization, recorder and dedupe key.
@@ -53,12 +55,6 @@ MAX_KEPT = 5000
 TTL_SECONDS = 7 * 24 * 3600
 #: How long one kept signal's recording may take before it is cut and kept for the next replay (#2959).
 ENTRY_TIMEOUT_SECONDS = 30.0
-
-
-async def _redis() -> Any:
-    from app.services import ctem_signal_purge as purge
-
-    return await purge._redis()
 
 
 def _field(organization_id: uuid.UUID, recorded_by: str, dedupe_key: str) -> str:
@@ -118,7 +114,7 @@ async def keep(
     """
     field = _field(organization_id, recorded_by, signal.dedupe_key or "")
     try:
-        client = await _redis()
+        client = await redis_connection.connect()
         if not await client.hexists(key, field) and int(await client.hlen(key)) >= MAX_KEPT:
             logger.warning("CTEM refused signals: %d already kept in %s, this one is not kept", MAX_KEPT, key)
             return False
@@ -137,7 +133,7 @@ async def keep(
 async def kept_count(key: str = KEY) -> int:
     """How many refused signals wait for a replay; 0 when the store cannot be read."""
     try:
-        client = await _redis()
+        client = await redis_connection.connect()
         return int(await client.hlen(key))
     except Exception:
         return 0
@@ -210,7 +206,7 @@ async def replay(
         if await purge.intake_paused():
             counts["left"] = await kept_count(key)
             return counts
-        client = await _redis()
+        client = await redis_connection.connect()
         kept = await client.hgetall(key)
     except Exception:
         logger.warning("CTEM refused signals: the kept signals could not be read", exc_info=True)

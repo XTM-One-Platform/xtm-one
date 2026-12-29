@@ -39,6 +39,8 @@ from app.models.ctem_case import OPEN_STATES
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_exposure_read as facts
+from app.services.ctem.signals import listed_assets
+from app.services.ctem.signals.listed_assets import LISTED_EVENT, OPEN_PORT_UNNAMED
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +97,7 @@ def _listed() -> Any:
         CtemSignal.organization_id.in_(select(Organization.id)),
         CtemSignal.source_provider == facts.PROVIDER,
         CtemSignal.trigger_path == facts.LISTED_PATH,
-        CtemSignal.evidence["event"].astext == facts.LISTED_EVENT,
+        CtemSignal.evidence["event"].astext == LISTED_EVENT,
     )
 
 
@@ -126,7 +128,7 @@ def _write_ports(row: CtemSignal, found: list[dict[str, Any]]) -> bool:
     if evidence is None:
         return False
     if row.subject_label:
-        suffix = ", open on " + ", ".join(evidence[facts.PORTS][:5])
+        suffix = ", open on " + ", ".join(evidence[listed_assets.PORTS][:5])
         label = label_without_ports(str(row.subject_label))[: 300 - len(suffix)] + suffix
         row.subject_label = label
         evidence["message"] = label
@@ -549,10 +551,10 @@ def apply_look(evidence: Mapping[str, Any], look: _Look, now: datetime) -> dict[
         out = facts.without_due(out, inject_id)
     for inject_id in look.unnamed:
         if inject_id in before:
-            out[facts.OPEN_PORT_UNNAMED] = True
+            out[OPEN_PORT_UNNAMED] = True
         else:
-            out[facts.SCANS_DUE] = [*facts.due_scans(out), inject_id]
-    out[facts.SCANS_LOOKED_AT] = now.isoformat()
+            out[listed_assets.SCANS_DUE] = [*facts.due_scans(out), inject_id]
+    out[listed_assets.SCANS_LOOKED_AT] = now.isoformat()
     return out
 
 
@@ -570,7 +572,7 @@ async def _apply(db: AsyncSession, signal_id: uuid.UUID, look: _Look, now: datet
     row.evidence = apply_look(_evidence(row), look, now)
     if look.ports and _write_ports(row, look.ports):
         return await _decide(db, row), "open"
-    if row.evidence.get(facts.OPEN_PORT_UNNAMED) is True:
+    if row.evidence.get(OPEN_PORT_UNNAMED) is True:
         return await _decide(db, row), "open"
     unnamed = facts.awaits_port_name(row.evidence)
     if unnamed != unnamed_before:
@@ -594,8 +596,8 @@ async def settle_held(
 
     reader = reader or _read
     at = now or datetime.now(UTC)
-    looked = func.coalesce(CtemSignal.evidence[facts.SCANS_LOOKED_AT].astext, "")
-    due = CtemSignal.evidence[facts.SCANS_DUE].astext.is_not(None)
+    looked = func.coalesce(CtemSignal.evidence[listed_assets.SCANS_LOOKED_AT].astext, "")
+    due = CtemSignal.evidence[listed_assets.SCANS_DUE].astext.is_not(None)
     statement = (
         select(CtemSignal.id, CtemSignal.source_external_id, CtemSignal.evidence)
         .where(

@@ -196,8 +196,8 @@ async def repair_case(
     then publishes *events*.
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals import case_link
     from app.services.ctem_case_scoping_origin import event_time
 
     now = now or datetime.now(UTC)
@@ -259,7 +259,7 @@ async def repair_case(
             db.add(_note(target_id, MOVED_IN.format(count=len(members), case_id=case_id), members, now))
     if is_open and all(member.startswith("signal:") for member in issues):
         # An issue a source listed gives the case an urgency no signal explains: such a case keeps its own.
-        joined_at = {str(e.issue): event_time(e) for e in sorted(history, key=event_time) if rules.signal_joined(e)}
+        joined_at = {str(e.issue): event_time(e) for e in sorted(history, key=event_time) if case_link.signal_joined(e)}
         lines = put_back(
             case,
             [asks[m] for m in moved],

@@ -40,7 +40,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from app.services.ctem.sources import deliveries
+from app.services.ctem.signals import deliveries
 
 if TYPE_CHECKING:
     from app.services.exposure_findings import FindingRow

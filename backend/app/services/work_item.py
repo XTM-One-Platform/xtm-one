@@ -9561,7 +9561,7 @@ async def _complete_case_ask(
     if not ask or (isinstance(payload, dict) and payload.get(LAUNCH_KEY)):
         return ask
     from app.services import ctem_case_assets, ctem_control_measurement, ctem_gate_options, ctem_validation_scenario
-    from app.services.ctem_version_match import complete_gate_ask
+    from app.services.ctem.signals.version_card import complete_gate_ask
 
     if not ctem_gate_options.is_gate_key(correlation_key):
         return ask

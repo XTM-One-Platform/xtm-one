@@ -875,6 +875,7 @@ async def _close_members(
     """
     from app.services import ctem_case_loop as loop
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     for member, (retirement, member_subject) in zip(members, found, strict=True):
         member.open = False
@@ -884,7 +885,7 @@ async def _close_members(
                 SYSTEM_ACTOR,
                 "issue_closed",
                 now,
-                issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                 evidence=retirement.evidence,
                 reason=_reason(retirement, member_subject, now),
             )
@@ -978,6 +979,7 @@ async def _close_batch(
     """
     from app.services import ctem_case_loop as loop
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     by_org: dict[uuid.UUID, list[CtemSignal]] = {}
     for signal in signals:
@@ -1013,7 +1015,7 @@ async def _close_batch(
             .scalars()
             .all()
         )
-        retired_members = [m for m in members if m.source == loop.SIGNAL_SOURCE and m.external_id in retired_signal]
+        retired_members = [m for m in members if m.source == SIGNAL_SOURCE and m.external_id in retired_signal]
         if not retired_members:
             continue
         case = await loop.locked_case(db, case_id)
@@ -1051,7 +1053,7 @@ async def _close_batch(
                     SYSTEM_ACTOR,
                     "issue_closed",
                     now,
-                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                     evidence=retirement.evidence,
                     reason=_reason(retirement, member_subject),
                 )
@@ -1100,6 +1102,7 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
     from app.services import ctem_case_loop as loop
     from app.services import ctem_case_status as case_status
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     now = now or datetime.now(UTC)
     ids = [
@@ -1168,7 +1171,7 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
                 await db.execute(
                     select(CtemCaseIssue).where(
                         CtemCaseIssue.case_id == case_id,
-                        CtemCaseIssue.source == loop.SIGNAL_SOURCE,
+                        CtemCaseIssue.source == SIGNAL_SOURCE,
                         CtemCaseIssue.external_id.in_(wanted),
                         CtemCaseIssue.open.is_(False),
                     )
@@ -1185,7 +1188,7 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
                     SYSTEM_ACTOR,
                     "issue_reopened",
                     now,
-                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                     reason=HEAL_REASON[:300],
                 )
             )

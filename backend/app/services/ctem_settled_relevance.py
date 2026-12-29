@@ -527,8 +527,8 @@ async def hold_on_settled(db: AsyncSession, signal: Any, *, vertical: str, keys:
     key lock and commits.
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_HELD_CLOSED, SIGNAL_SOURCE
 
     reading = await read_hold(db, signal, vertical=vertical, keys=keys)
     if not reading.held:
@@ -548,8 +548,8 @@ async def hold_on_settled(db: AsyncSession, signal: Any, *, vertical: str, keys:
                 SYSTEM_ACTOR,
                 "signal",
                 now,
-                issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
-                to_value=rules.SIGNAL_HELD_CLOSED,
+                issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                to_value=SIGNAL_HELD_CLOSED,
                 reason=f"{why}, no new fact: case kept resolved (#5902)",
             )
         )

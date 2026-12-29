@@ -38,7 +38,7 @@ from app.models.ctem_signal import CtemSignal
 
 logger = logging.getLogger(__name__)
 
-#: The member source of a signal (``ctem_case_loop.SIGNAL_SOURCE``).
+#: The member source of a signal (``case_link.SIGNAL_SOURCE``).
 SIGNAL_SOURCE = "signal"
 #: The history kinds about one member that go with a moved member.
 MEMBER_EVENT_KINDS: tuple[str, ...] = ("signal", "issue_closed", "issue_reopened")

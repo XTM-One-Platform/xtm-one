@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES
-from app.services.ctem_cases import signal_joined
+from app.services.ctem.signals.case_link import signal_joined
 
 #: History kinds that bring new evidence to a case: a reopen after a person's close needs one.
 NEW_EVIDENCE_KINDS: frozenset[str] = frozenset({"signal", "validation", "issue_added", "issue_reopened"})

@@ -105,7 +105,7 @@ async def integration_refusal(db: AsyncSession, raw: Any, integration_id: Any) -
     The same rules as :func:`resolve`, held to one integration: an active user
     for whom that integration resolves (``template_candidate_filter``) and is
     connected (``connected_for_clause``). The text starts as the reasons
-    ``ctem_platform_sources.reason_code`` reads (``run_as_inactive``,
+    ``source_status.reason_code`` reads (``run_as_inactive``,
     ``run_as_no_integration``), so a source shows it in the reader's language.
     """
     from app.models.integration import Integration

@@ -30,10 +30,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.signals.case_link import COVERED_KIND
 from app.services.ctem_settled_devices import Devices, devices_covered, named_devices
 
-#: The case event holding what a signal said when its case closed: ``issue`` the signal, ``evidence`` the record.
-COVERED_KIND = "covered_devices"
 #: Its ``to_value`` once no device of the signal is left to compare (#6728); empty while a comparison is owed.
 COMPARED = "compared"
 
@@ -280,7 +279,6 @@ async def coverage(db: AsyncSession, signal: Any, decisions: Sequence[Decision],
 
 __all__ = [
     "COMPARED",
-    "COVERED_KIND",
     "Decision",
     "Member",
     "Reading",

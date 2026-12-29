@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.models.ctem_signal import INTAKES, LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
-from app.services import ctem_exposure_read
+from app.services.ctem.signals import listed_assets
 
 #: Largest page one list answers.
 MAX_PAGE = 200
@@ -1031,7 +1031,7 @@ FIXED_VERSION_KEYS: tuple[str, ...] = ("fixed_version", "fixed_versions")
 
 def _version_reading(evidence: dict[str, Any]) -> int:
     """#6622: what *evidence* says of the running version: 2 it was read, 1 it is inferred, 0 nothing. Pure."""
-    from app.services.ctem_scope_gate import (
+    from app.services.ctem.assets.stated_versions import (
         evidence_running_versions,
         has_version_fact,
         states_version,
@@ -1060,7 +1060,7 @@ def keep_version_facts(before: dict[str, Any], merged: dict[str, Any]) -> dict[s
     never erases a version read, and a version read never keeps an old ``inferred``. A fix the sighting does not
     name stays, without the running versions of a claim that was replaced.
     """
-    from app.services.ctem_scope_gate import evidence_running_versions, states_version
+    from app.services.ctem.assets.stated_versions import evidence_running_versions, states_version
 
     said, held = _version_reading(merged), _version_reading(before)
     keep = held > said
@@ -1134,7 +1134,7 @@ def merge_evidence(
         # #6301: other signals keep the latest sighting's ``software`` (latest wins).
         _merge_products(before, incoming, merged)
     # #6698: the ports and scan results read on a listed asset outlive a new delivery of it, which names none.
-    ctem_exposure_read.carry(before, merged)
+    listed_assets.carry(before, merged)
     integrations = _seen_values(before, incoming, INTEGRATIONS_EVIDENCE, INTEGRATION_EVIDENCE)
     if len(integrations) > 1:
         merged[INTEGRATIONS_EVIDENCE] = integrations
@@ -1155,7 +1155,7 @@ def merge_evidence(
         merged[PIR_EVIDENCE] = kept
     if len(repr(merged)) > MAX_EVIDENCE_CHARS:
         merged = dict(incoming)
-        ctem_exposure_read.carry(before, merged)
+        listed_assets.carry(before, merged)
         if PIR_FLOOR_EVIDENCE in before or PIR_FLOOR_EVIDENCE in incoming:
             merged[PIR_FLOOR_EVIDENCE] = (
                 before.get(PIR_FLOOR_EVIDENCE) is True or incoming.get(PIR_FLOOR_EVIDENCE) is True
@@ -1664,7 +1664,7 @@ def case_progress(case: Any, events: list[Any], *, member: str | None = None) ->
     Both are ``None`` when unknown (no member named, no join event kept for it).
     """
     from app.models.ctem_case import CLOSED_STATES
-    from app.services.ctem_cases import signal_joined
+    from app.services.ctem.signals.case_link import signal_joined
 
     state = case.state
     reached: dict[str, str | None] = {"prioritize": _iso(getattr(case, "created_at", None))}
@@ -1710,7 +1710,7 @@ async def signal_case_progress(db: AsyncSession, signal: CtemSignal, *, admin: b
     if signal.case_id is None:
         return None
     from app.models.ctem_case import CtemCase, CtemCaseEvent
-    from app.services.ctem_case_loop import SIGNAL_SOURCE
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     found = (await db.execute(select(CtemCase).where(CtemCase.id == signal.case_id))).scalar_one_or_none()
     if found is None or (getattr(found, "demo", False) and not admin):

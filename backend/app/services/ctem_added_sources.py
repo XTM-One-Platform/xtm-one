@@ -26,7 +26,6 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -36,7 +35,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_added_source import ADDED_SOURCE_ORIGINS, CtemAddedSource
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, CtemSignalRoute
-from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS
+from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
+from app.services.ctem.signals.stored_routes import SourceRef
 from app.services.ctem_signal_sources import INVENTORY_PASS, OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
 
 #: The provider of a custom webhook source (``ctem_webhook_sources.PROVIDER``).
@@ -51,14 +51,6 @@ SIGNALS_WINDOW_DAYS = 30
 
 class AddedSourceError(ValueError):
     """A source that cannot be added or changed, with the reason in words."""
-
-
-@dataclass(frozen=True, order=True)
-class SourceRef:
-    """One added source: *integration_id* of *provider* (``""`` for a provider that needs none)."""
-
-    provider: str
-    integration_id: str = ""
 
 
 #: The product name a source with no integration reads by, never its provider key (B6 on #4736).
@@ -283,18 +275,6 @@ async def remove_sources(db: AsyncSession, organization_id: uuid.UUID, refs: Ite
     return {"sources": removed, "routes": routes}
 
 
-async def load_sources(db: AsyncSession, organization_id: uuid.UUID) -> dict[SourceRef, bool]:
-    """Every added source of *organization_id* with its paused flag."""
-    rows = (
-        await db.execute(
-            select(CtemAddedSource.provider, CtemAddedSource.integration_id, CtemAddedSource.paused).where(
-                CtemAddedSource.organization_id == organization_id
-            )
-        )
-    ).all()
-    return {SourceRef(r[0], r[1] or ""): bool(r[2]) for r in rows}
-
-
 #: The states a row of the Sources tab shows, in the order they sort.
 SOURCE_STATES = ("reading", "paused", "error", "not_connected", "pass_not_set_up", "unrouted")
 #: The columns :func:`list_sources` sorts on.
@@ -357,7 +337,7 @@ def pass_runs_on(
     ``ctem_signal_sources.bound_sources`` (the attack surface pass on its declared integrations when on, the
     evidence health pass on the one ``resolve_pass`` picks). Pure.
     """
-    from app.services import ctem_evidence_health as evidence_health
+    from app.services.ctem.signals import evidence_pass
     from app.services.ctem_signal_sources import EVIDENCE_HEALTH_PROVIDERS, attack_surface_providers
 
     out: dict[str, set[str]] = {}
@@ -365,15 +345,15 @@ def pass_runs_on(
     declared = {str(i) for i in [surface.integration, *surface.integrations] if i}
     for provider in attack_surface_providers():
         out[provider] = declared & set(platform.get(provider, set())) if surface.enabled else set()
-    state, picked = evidence_health.resolve_pass(profile.evidence_health, list(evidence_connected))
+    state, picked = evidence_pass.resolve_pass(profile.evidence_health, list(evidence_connected))
     for provider in EVIDENCE_HEALTH_PROVIDERS:
-        on = state == evidence_health.PASS_ON and picked in platform.get(provider, set())
+        on = state == evidence_pass.PASS_ON and picked in platform.get(provider, set())
         out[provider] = {picked} if on else set()
     return out
 
 
 async def _pass_runs_on(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, set[str]]:
-    from app.services import ctem_evidence_health as evidence_health
+    from app.services.ctem.signals import evidence_pass
     from app.services.ctem_signal_sources import (
         EVIDENCE_HEALTH_PROVIDERS,
         attack_surface_providers,
@@ -384,7 +364,7 @@ async def _pass_runs_on(db: AsyncSession, organization_id: uuid.UUID) -> dict[st
     platform = await platform_connected_ids(db, attack_surface_providers() + EVIDENCE_HEALTH_PROVIDERS)
     version = await org_context.current_version(db, organization_id)
     profile = await org_context.settings_profile(db, version)
-    return pass_runs_on(profile, platform, await evidence_health.connected_integration_ids(db))
+    return pass_runs_on(profile, platform, await evidence_pass.connected_integration_ids(db))
 
 
 def used_paths(
@@ -656,12 +636,10 @@ __all__ = [
     "SOURCE_STATES",
     "WEBHOOK_PROVIDER",
     "AddedSourceError",
-    "SourceRef",
     "add_sources",
     "catalog",
     "catalog_providers",
     "list_sources",
-    "load_sources",
     "parse_sort",
     "pass_runs_on",
     "pass_set_up",

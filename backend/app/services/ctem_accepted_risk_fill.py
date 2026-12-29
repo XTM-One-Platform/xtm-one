@@ -234,6 +234,7 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> _Held:
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.signals.case_link import SIGNAL_HELD, SIGNAL_SOURCE
     from app.services.ctem_accepted_risk_edit import within
     from app.services.ctem_decision_devices import member_of, recorded_members
 
@@ -251,7 +252,7 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> _Held:
 
     first: dict[str, bool] = {}
     for row in events:
-        if row.kind in ("issue_added", "signal") and row.issue and row.to_value not in rules.SIGNAL_HELD:
+        if row.kind in ("issue_added", "signal") and row.issue and row.to_value not in SIGNAL_HELD:
             first.setdefault(row.issue, later(row))
     merged = {
         key for row in events if row.kind == "merge" and later(row) for key in (row.to_value or "").split(", ") if key
@@ -302,7 +303,7 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> _Held:
         [item] = ledger.group_items([(member_of(signal), "")])
         if not within(item, covered):
             doubtful += item.devices.names or (str(signal.subject_label or signal.subject_ref),)
-    issues = [ref for ref in refs if not ref.startswith(f"{loop.SIGNAL_SOURCE}:") and not first.get(ref, False)]
+    issues = [ref for ref in refs if not ref.startswith(f"{SIGNAL_SOURCE}:") and not first.get(ref, False)]
     if merged:
         # Neither an issue nor a recorded CVE says which case held it: only those a kept signal carries are known.
         known = {issue for _, issue in members}

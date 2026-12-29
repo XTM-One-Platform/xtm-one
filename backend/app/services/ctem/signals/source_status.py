@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""The state of a provisioned source, why it is in error and what fixes it (#2637)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+#: The state of an enabled source whose paths are all off: no object held, rechecked at every pass.
+IDLE = "idle"
+
+
+def is_connected(state: Any) -> bool:
+    """Connected: the objects exist in the source platform and the last check passed."""
+    return (
+        isinstance(state, dict)
+        and state.get("status") == "provisioned"
+        and bool(
+            state.get("trigger_ids") or state.get("trigger_id") or state.get("playbook_id") or state.get("playbook_ids")
+        )
+    )
+
+
+def status_of(row: Any) -> tuple[str, str | None]:
+    """``(status, reason)`` of a row: ``connected``, ``off``, ``not_configured`` or ``error`` with its reason.
+
+    A source switched off after a refused enable for a missing setting (``CONFIGURATION_CODES``) reads
+    ``not_configured``, never ``error``: nothing failed, a setting is missing (#2637).
+    """
+    state = row.state if isinstance(getattr(row, "state", None), dict) else {}
+    if row.enabled and state.get("status") == IDLE:
+        # Switched on, every path it feeds off: it holds nothing and is never an error (#2583 point 7).
+        # A path with objects of its own still delivers (#2583 point 5): connected through it.
+        subs = [s for s in (state.get("paths") or {}).values() if isinstance(s, dict)]
+        if any(is_connected(s) for s in subs):
+            return "connected", None
+        return "off", state.get("error")
+    if not row.enabled:
+        if state.get("status") != "error":
+            return "off", None
+        if reason_code(state.get("error"))[0] in CONFIGURATION_CODES:
+            return "not_configured", state.get("error")
+        return "error", state.get("error")
+    if is_connected(state):
+        return "connected", None
+    return "error", state.get("error") or "not provisioned yet"
+
+
+#: How a reason reads as data (code, params), so the UI renders it in the reader's language and
+#: never shows the platform's English line as is; first match wins, the rest is the source
+#: platform's own answer (``provider_error``, its text a parameter).
+_REASON_CODES: tuple[tuple[str, str], ...] = (
+    (r"^no run-as user", "no_run_as"),
+    (r"^the run-as user is deactivated", "run_as_inactive"),
+    (r"^The run-as user has no connected (?P<provider>.+?) integration", "run_as_no_integration"),
+    (r"webhook_secret", "no_webhook_secret"),
+    (r"^no .+ token could be resolved", "no_token"),
+    (r"(integration .+ not found$|^no .+ integration )", "integration_not_found"),
+    (r"^organization context: (?P<fields>.+?) not filled", "organization_context_missing"),
+    (r"^objects not removed: (?P<detail>.+)$", "objects_not_removed"),
+    (r"^not provisioned", "not_provisioned_yet"),
+)
+
+
+def reason_code(reason: str | None) -> tuple[str | None, dict[str, str]]:
+    """``(code, params)`` of a refusal or error reason; ``(None, {})`` when there is none."""
+    import re
+
+    if not reason:
+        return None, {}
+    for pattern, code in _REASON_CODES:
+        found = re.search(pattern, reason)
+        if found:
+            return code, {k: v for k, v in found.groupdict().items() if v}
+    return "provider_error", {"detail": reason[:500]}
+
+
+#: The reasons that say a setting is missing, never that the source platform failed (#2637): a source
+#: switched off after a refused enable for one of them reads Not configured, never Error.
+CONFIGURATION_CODES: frozenset[str] = frozenset(
+    {"no_run_as", "run_as_no_integration", "no_webhook_secret", "organization_context_missing"}
+)
+#: What fixes each reason, in one line, and where (#2637): the UI's action and an agent's next step.
+FIX_ACTIONS: dict[str, dict[str, str]] = {
+    "no_run_as": {"action": "Turn the source on again and pick the user it provisions as.", "route": "/ctem/signals"},
+    "run_as_inactive": {"action": "Pick another run-as user.", "route": "/ctem/signals"},
+    "run_as_no_integration": {
+        "action": "Connect the integration for the run-as user, or pick a user who has it.",
+        "route": "/integrations",
+    },
+    "no_webhook_secret": {"action": "Set a webhook secret on the integration.", "route": "/integrations"},
+    "no_token": {"action": "Authorize the integration again as the run-as user.", "route": "/integrations"},
+    "integration_not_found": {
+        "action": "Turn the source on again on an existing integration.",
+        "route": "/ctem/signals",
+    },
+    "organization_context_missing": {
+        "action": "Fill the missing fields: the PIRs in CTEM > Cases > Configuration, the others in Settings > Organization.",
+        "route": "/settings/organization?card=identity",
+    },
+    "objects_not_removed": {
+        "action": "The next check removes them again; remove them by hand in the source platform if it keeps failing.",
+        "route": "/ctem/signals",
+    },
+    "not_provisioned_yet": {
+        "action": "Wait for the next check, or turn the source off and on again.",
+        "route": "/ctem/signals",
+    },
+    "provider_error": {
+        "action": "Check the integration's connection and the run-as user's rights in the source platform.",
+        "route": "/integrations",
+    },
+}
+#: The page that chooses the PIRs the platform follows (frontend ``profileFieldHref("pir_ids")``).
+_PIRS_ROUTE = "/ctem/cases/configuration?card=intelligence_policy"
+
+
+def fix_of(code: str | None, params: dict[str, str]) -> dict[str, str]:
+    """What fixes a reason and where: a missing context field opens the page that edits it (#6843)."""
+    fix = FIX_ACTIONS.get(code or "provider_error", FIX_ACTIONS["provider_error"])
+    if code == "organization_context_missing" and "pir_ids" in params.get("fields", ""):
+        return {**fix, "route": _PIRS_ROUTE}
+    return fix
+
+
+def error_detail(integration_id: str, reason: str | None, state: Any, *, enabled: bool) -> dict[str, Any]:
+    """One source in error on one integration, as data (#2637): its reason, code, last attempt and fix."""
+    code, params = reason_code(reason)
+    fix = fix_of(code, params)
+    return {
+        "integration_id": integration_id,
+        "enabled": enabled,
+        "reason": reason,
+        "reason_code": code,
+        "reason_params": params,
+        "last_attempt_at": (state or {}).get("checked_at") if isinstance(state, dict) else None,
+        "fix": fix["action"],
+        "fix_route": fix["route"],
+    }

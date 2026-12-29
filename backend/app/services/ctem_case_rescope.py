@@ -1769,6 +1769,7 @@ async def rescope(
     from app.services import ctem_case_loop as loop
     from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_case_delete import cancel_case_work
     from app.services.ctem_cases_store import answer_open_evidence_requests
     from app.services.organization import profile as org_context
@@ -1803,7 +1804,7 @@ async def rescope(
     signal_ids: list[uuid.UUID] = []
     for rows in members.values():
         for m in rows:
-            if m.source == loop.SIGNAL_SOURCE:
+            if m.source == SIGNAL_SOURCE:
                 try:
                     signal_ids.append(uuid.UUID(m.external_id))
                 except ValueError:
@@ -1836,7 +1837,7 @@ async def rescope(
             break
         read += 1
         rows = members.get(case.id, [])
-        mine = [signals[m.external_id] for m in rows if m.source == loop.SIGNAL_SOURCE and m.external_id in signals]
+        mine = [signals[m.external_id] for m in rows if m.source == SIGNAL_SOURCE and m.external_id in signals]
         others = len(rows) - len(mine)
         verdicts = [
             decide_member(
@@ -1944,7 +1945,7 @@ async def rescope(
                     actor or SYSTEM_ACTOR,
                     "issue_closed",
                     at,
-                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                     evidence=EVIDENCE_LEAD,
                     reason=member_reason,
                 )
@@ -2141,13 +2142,14 @@ async def _close_ended_members(
     decisions are neither answered nor cancelled.
     """
     from app.services import ctem_case_loop as loop
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_case_title_count import follow_devices
 
     locked = await loop.locked_case(db, case_id)
     if locked is None or locked.state not in OPEN_STATES or locked.validation_plan:
         return 0
     current = (await _open_members(db, [case_id])).get(case_id, [])
-    held = {m.external_id: m for m in current if m.source == loop.SIGNAL_SOURCE}
+    held = {m.external_id: m for m in current if m.source == SIGNAL_SOURCE}
     closing = [(held[str(s.id)], s, v) for s, v in ended if str(s.id) in held]
     if not closing or len(closing) == len(current):
         return 0
@@ -2161,7 +2163,7 @@ async def _close_ended_members(
                 actor,
                 "issue_closed",
                 at,
-                issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                 evidence=clip_at_word(f"{EVIDENCE_LEAD}: {verdict.evidence}", 1000),
                 reason=f"no longer holds: {verdict.reason}",
             )

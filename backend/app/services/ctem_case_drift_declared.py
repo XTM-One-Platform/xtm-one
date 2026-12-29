@@ -690,6 +690,7 @@ async def _close_declared_batch(
     from app.services import ctem_case_asset_retire as retire
     from app.services import ctem_case_loop as loop
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     declared_signal: dict[str, tuple[dict[str, str], str]] = {}
     by_id = {str(s.id): s for s in signals}
@@ -729,7 +730,7 @@ async def _close_declared_batch(
             .scalars()
             .all()
         )
-        if not members or any(m.source != loop.SIGNAL_SOURCE or m.external_id not in declared_signal for m in members):
+        if not members or any(m.source != SIGNAL_SOURCE or m.external_id not in declared_signal for m in members):
             continue
         case = await _skip_locked_case(db, case_id)
         if case is None:
@@ -796,7 +797,7 @@ async def _close_declared_batch(
                     SYSTEM_ACTOR,
                     "issue_closed",
                     now,
-                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                     evidence=evidence,
                     reason=f"{evidence}: {line}"[:300],
                 )
@@ -952,6 +953,7 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
     from app.services import ctem_case_loop as loop
     from app.services import ctem_case_status as case_status
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     now = now or datetime.now(UTC)
     # Only the cases with a closed signal member whose evidence carries an exposure key are read: a
@@ -961,7 +963,7 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
         .join(CtemSignal, cast(CtemSignal.id, String) == CtemCaseIssue.external_id)
         .where(
             CtemCaseIssue.case_id == CtemCase.id,
-            CtemCaseIssue.source == loop.SIGNAL_SOURCE,
+            CtemCaseIssue.source == SIGNAL_SOURCE,
             CtemCaseIssue.open.is_(False),
             _records_exposure(),
         )
@@ -1054,7 +1056,7 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
                 await db.execute(
                     select(CtemCaseIssue).where(
                         CtemCaseIssue.case_id == case_id,
-                        CtemCaseIssue.source == loop.SIGNAL_SOURCE,
+                        CtemCaseIssue.source == SIGNAL_SOURCE,
                         CtemCaseIssue.external_id.in_(wanted),
                         CtemCaseIssue.open.is_(False),
                     )
@@ -1071,7 +1073,7 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
                     SYSTEM_ACTOR,
                     "issue_reopened",
                     now,
-                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                     reason=REOPEN_REASON[:300],
                 )
             )

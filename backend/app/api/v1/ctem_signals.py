@@ -331,12 +331,13 @@ async def enable_ctem_signal_source(
 ) -> dict[str, Any]:
     """Switch a source on as the run-as user and provision it at once; 400 with the exact reason when it cannot.
 
-    The 400 ``detail`` is ``{code, params, message}`` (``ctem_platform_sources.reason_code``):
+    The 400 ``detail`` is ``{code, params, message}`` (``source_status.reason_code``):
     the UI renders the code in the reader's language, ``message`` is the English line.
     """
     _require_xtm_one()
     from app.services import ctem_platform_sources as platform_sources
     from app.services import module_run_as
+    from app.services.ctem.signals import source_status
 
     # #2650: the user chosen in the "Act in <module> as" dialog, checked before any object is made.
     try:
@@ -353,7 +354,7 @@ async def enable_ctem_signal_source(
         )
     except platform_sources.SourceRefusedError as exc:
         await db.commit()
-        code, params = platform_sources.reason_code(str(exc))
+        code, params = source_status.reason_code(str(exc))
         raise HTTPException(status_code=400, detail={"code": code, "params": params, "message": str(exc)}) from exc
     await db.commit()
     return platform_sources.to_dict(row)
@@ -573,7 +574,7 @@ class SignalRoutesChange(BaseModel):
 
 
 def _routes_of(body: SignalRoutesChange) -> list[Any]:
-    from app.services.ctem_signal_routes import Route
+    from app.services.ctem.signals.stored_routes import Route
 
     return [Route(r.trigger_path, r.source_key, r.integration_id) for r in body.routes]
 
@@ -721,7 +722,7 @@ class AddedSourcesChange(BaseModel):
 
 
 def _refs_of(body: AddedSourcesChange) -> list[Any]:
-    from app.services.ctem_added_sources import SourceRef
+    from app.services.ctem.signals.stored_routes import SourceRef
 
     return [SourceRef(s.provider, s.integration_id) for s in body.sources]
 

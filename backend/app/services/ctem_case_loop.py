@@ -67,6 +67,7 @@ from app.services.ctem.core.check_results import (
 )
 from app.services.ctem.core.folded_text import fold
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 if TYPE_CHECKING:
     from app.services.ctem_case_devices import CaseDevices, CaseSignal
@@ -197,8 +198,6 @@ FIRST_MEASUREMENT_MERGE_BATCH = 500
 
 #: Most signals the sweep opens cases for in one pass.
 SWEEP_BATCH = 500
-#: The member source of a signal attached to a case.
-SIGNAL_SOURCE = "signal"
 #: Most never-announced cases one sweep announces.
 ANNOUNCE_BATCH = 200
 #: Width of ``CtemCase.title`` and ``CtemCaseEvent.to_value`` (the opening event carries the key).
