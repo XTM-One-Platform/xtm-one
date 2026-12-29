@@ -5715,9 +5715,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="record_ctem_case_validation",
             effects=Effects.ASKS,
             description=(
-                "Record a validation or retest: passed or not_exposed resolves "
-                "(mitigation_only: mitigated) unless conclusive is false or it leaves out an exposed device; "
-                "failed reopens."
+                "Record a check: passed or not_exposed resolves (mitigation_only: mitigated) "
+                "unless inconclusive or it omits an exposed device; failed reopens."
             ),
             input_schema={
                 "type": "object",
@@ -5751,7 +5750,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "running_versions": {
                         "type": "array",
                         "items": {"type": "object"},
-                        "description": "[{asset, product, version}]",
+                        "description": "[{asset,product,version}]",
                     },
                     "scope": {
                         "type": "object",
