@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_decision_executor as executor
 from app.services.ctem.cases import agent_decisions, risk_facts
+from app.services.ctem.decisions import decision_executor as executor
 from app.services.ctem.scoping import pending_events
 
 if TYPE_CHECKING:
@@ -85,7 +85,7 @@ async def test_a_persons_cancel_still_holds() -> None:
 def test_the_stall_clause_leaves_out_a_cancel_of_a_flagged_decision() -> None:
     from sqlalchemy import String, select
 
-    from app.services import ctem_case_stall as stall
+    from app.services.ctem.cases import case_stall as stall
 
     clause = stall._cancel_holds(CtemCase.id.cast(String))
     assert agent_decisions.FLAG_KEY in _sql(select(CtemCase.id).where(clause))

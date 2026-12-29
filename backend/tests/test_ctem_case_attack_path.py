@@ -16,9 +16,9 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import exposure_paths
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime(2026, 11, 22, 21, 0, tzinfo=UTC)
 

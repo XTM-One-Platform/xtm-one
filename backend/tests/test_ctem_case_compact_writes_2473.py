@@ -15,10 +15,10 @@ from types import SimpleNamespace
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_publish
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import case_history, pending_events
 from tests.test_ctem_case_tools import env  # noqa: F401  (the shared fixture)
 

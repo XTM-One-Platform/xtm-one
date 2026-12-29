@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_accepted_risk_facts as figures
-from app.services.ctem_accepted_risk_facts import LATER_FACTS, Said
-from app.services.ctem_accepted_risk_fill import merged_all_newer
+from app.services.ctem.risks import accepted_risk_facts as figures
+from app.services.ctem.risks.accepted_risk_facts import LATER_FACTS, Said
+from app.services.ctem.risks.accepted_risk_fill import merged_all_newer
 
 NOW = datetime(2026, 12, 26, 10, 0, tzinfo=UTC)
 

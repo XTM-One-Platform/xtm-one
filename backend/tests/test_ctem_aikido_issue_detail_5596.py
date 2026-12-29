@@ -15,9 +15,9 @@ import pytest
 
 from app.integrations.providers.aikido import issue_details as details
 from app.integrations.providers.aikido import repo_names as names
-from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_findings
 from app.services.ctem.cases import source_events
+from app.services.ctem.signals import signal_listeners as listeners
 
 
 @pytest.fixture(autouse=True)

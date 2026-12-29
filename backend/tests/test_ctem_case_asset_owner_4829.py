@@ -20,7 +20,7 @@ from typing import Any, cast
 import pytest
 
 from app.agents import builtin_agents as ba
-from app.services import ctem_case_assets as case_assets
+from app.services.ctem.assets import case_assets
 
 _PERSONA = Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"
 

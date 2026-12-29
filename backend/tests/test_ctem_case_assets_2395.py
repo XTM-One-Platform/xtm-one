@@ -17,8 +17,8 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_version_history as version_history
+from app.services.ctem.assets import case_assets
+from app.services.ctem.assets import case_version_history as version_history
 from app.services.ctem.cases import validation_record
 
 NOW = datetime(2026, 11, 25, 22, 0, tzinfo=UTC)

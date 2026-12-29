@@ -15,9 +15,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_gate_order as order
 from app.services.ctem.cases import evidence_requests
+from app.services.ctem.decisions import gate_order as order
+from app.services.ctem.reporting import cases_view as view_of
 
 _T0 = datetime(2026, 12, 23, 7, 0, tzinfo=UTC)
 _READ = "Defender Advanced Hunting hits for the threat's indicators over 30 days"

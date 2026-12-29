@@ -9,9 +9,9 @@ older answered or cancelled ``decisions`` row, a missing row (the SLA re-file be
 
 from typing import Any
 
-from app.services import ctem_case_audit as audit
-from app.services import ctem_case_gate_records as gates
+from app.services.ctem.cases import case_audit as audit
 from app.services.ctem.cases import gate_keys
+from app.services.ctem.decisions import case_gate_records as gates
 
 CASE = "33333333-3333-3333-3333-333333333333"
 PERSON = "11111111-1111-1111-1111-111111111111"

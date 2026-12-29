@@ -19,9 +19,9 @@ import pytest
 
 from app.integrations.providers.github.code_host import github_repo_row
 from app.integrations.providers.gitlab.code_host import gitlab_project_row
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_inventory_staleness as staleness
+from app.services.ctem.cases import case_rescope as rescope
 from app.services.ctem.cases import case_rescope_run, device_lifecycle
+from app.services.ctem.cases import inventory_staleness as staleness
 from app.services.inventory import asset_identity as identity
 from app.services.inventory.connectors import code
 from app.services.organization.profile import AssetEntry

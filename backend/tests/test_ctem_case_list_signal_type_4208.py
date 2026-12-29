@@ -20,10 +20,10 @@ import pytest
 from app.core.config import settings
 from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import TRIGGER_PATHS
-from app.services import ctem_access
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools.ctem import ctem_mcp_read_tools
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.core import access as ctem_access
+from app.services.ctem.reporting import cases_view as view_of
 from tests.test_ctem_case_tools import _case, env  # noqa: F401 - fixture
 
 #: Title of each seeded case -> the trigger paths of its visible signals.

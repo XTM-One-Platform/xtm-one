@@ -10,8 +10,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.shodan.surface import _SHODAN_SEARCH_PAGES, ShodanSurfaceReader
-from app.services import ctem_attack_surface as surface
 from app.services.ctem.cases import observed_hosts
+from app.services.ctem.surface import attack_surface as surface
 
 NOW = datetime(2026, 11, 29, 6, 0, tzinfo=UTC)
 KEY = "surface_drift:attack_surface:old.corp.example:new_host"

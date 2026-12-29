@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from app.services import ctem_case_delete as case_delete
+from app.services.ctem.cases import case_delete
 
 
 def test_released_signals_are_scheduled_and_only_their_count_is_answered(monkeypatch: pytest.MonkeyPatch) -> None:

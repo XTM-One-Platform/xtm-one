@@ -9,8 +9,8 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_gate_records_view as view
 from app.services.ctem.cases import gate_keys
+from app.services.ctem.decisions import case_gate_records_view as view
 
 _CASE = str(uuid.UUID(int=3164))
 _VIEWER = uuid.UUID(int=1)

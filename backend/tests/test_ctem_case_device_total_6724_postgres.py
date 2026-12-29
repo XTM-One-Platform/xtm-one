@@ -12,8 +12,8 @@ import pytest
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
-from app.services import ctem_case_owner as owner_of
-from app.services import ctem_case_unaffected_close as close
+from app.services.ctem.cases import case_owner as owner_of
+from app.services.ctem.cases import case_unaffected_close as close
 from tests.test_asset_identity_replaced_edr_record_6627_postgres import _organization
 from tests.test_ctem_old_reading_6723_postgres import BELOW, NOW, ON_FIX, WINDOWS, _at, _host, _sync, _table
 from tests.test_ctem_unaffected_close_hold_6661_postgres import _case, _settle

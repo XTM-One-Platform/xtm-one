@@ -15,8 +15,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_assets as case_assets
-from app.services.ctem.assets import ambiguous_names
+from app.services.ctem.assets import ambiguous_names, case_assets
 from app.services.ctem.assets.source_issue import SourceIssue
 
 LAPTOP = "5f0a1c2e-0000-4000-8000-000000000001"

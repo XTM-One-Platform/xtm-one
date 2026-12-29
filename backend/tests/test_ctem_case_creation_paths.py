@@ -19,10 +19,10 @@ APP = Path(__file__).resolve().parents[1] / "app"
 #: The only functions allowed to construct a ``CtemCase`` row.
 ALLOWED = {
     ("services/ctem/cases/case_open.py", "open_from_signal"),
-    ("services/ctem_cases_store.py", "create_manual_case"),
+    ("services/ctem/cases/cases_store.py", "create_manual_case"),
     # A demo copy (#3475): an administrator clones a case to stage a walkthrough;
     # the copy carries demo=True and stays outside the loop.
-    ("services/ctem_case_demo.py", "clone_case"),
+    ("services/ctem/cases/case_demo.py", "clone_case"),
 }
 
 

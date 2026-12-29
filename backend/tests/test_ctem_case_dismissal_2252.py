@@ -16,8 +16,8 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import RESOLUTION_KINDS
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases import review_gate
 
 NOW = datetime(2026, 11, 25, 16, 0, tzinfo=UTC)

@@ -13,9 +13,9 @@ import pytest
 from sqlalchemy import select
 
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_accepted_presence as presence
-from app.services import ctem_case_unaffected_close as close
+from app.services.ctem.cases import case_unaffected_close as close
 from app.services.ctem.cases import scoping_verdicts, validation_record
+from app.services.ctem.risks import accepted_presence as presence
 from app.services.ctem.scoping import open_cases
 from tests import test_ctem_accepted_presence_6862_postgres as inventory
 from tests import test_ctem_unaffected_close_hold_6661_postgres as base

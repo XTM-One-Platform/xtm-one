@@ -14,7 +14,7 @@ import pytest
 
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS, CTEM_MOBILIZE_GATE
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import threat_package
 
 NOW = datetime(2026, 11, 21, 19, 40, tzinfo=UTC)

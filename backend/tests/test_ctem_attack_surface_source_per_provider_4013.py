@@ -4,8 +4,8 @@
 
 from __future__ import annotations
 
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_signals
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.surface import attack_surface as surface
 
 
 def test_a_host_one_provider_saw_names_that_provider_alone() -> None:

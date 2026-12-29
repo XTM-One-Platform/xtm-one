@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_drift_declared as drift
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_scope_gate_store as gate_store
+from app.services.ctem.cases import case_drift_declared as drift
+from app.services.ctem.cases import case_rescope as rescope
 from app.services.ctem.cases.observed_hosts import declared_hosts
+from app.services.ctem.scoping import scope_gate_store as gate_store
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
 

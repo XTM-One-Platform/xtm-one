@@ -19,12 +19,12 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_versions as versions
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_validation_scopes as scopes
+from app.services.ctem.assets import case_assets
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_facts
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.validation import validation_scopes as scopes
 
 NOW = datetime.now(UTC)
 HOST = "3b328d59-d131-4de2-8ad8-e04f2a0402ee"

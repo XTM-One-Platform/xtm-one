@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_assets as case_assets
+from app.services.ctem.assets import case_assets
 from app.services.ctem.cases import asset_alias_repair, view_generation
 
 HOST = "3b328d59-d131-4de2-8ad8-e04f2a0402ee"

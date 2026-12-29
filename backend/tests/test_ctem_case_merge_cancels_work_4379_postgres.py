@@ -25,8 +25,8 @@ from app.models.organization import Organization
 from app.models.platform_timer import PlatformTimer
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_cases_store as store
 from app.services.ctem.cases import case_merge
+from app.services.ctem.cases import cases_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

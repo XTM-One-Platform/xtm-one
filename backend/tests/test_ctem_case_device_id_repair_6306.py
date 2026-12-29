@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_device_id_repair as repair
-from app.services import ctem_case_unaffected_close as close
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.repairs import case_device_id_repair as repair
 
 NOW = datetime(2026, 12, 20, 9, 30, tzinfo=UTC)
 # The case 4bab235d shape: an Entra device id recorded as a host next to the inventoried laptop's name.

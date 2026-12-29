@@ -20,10 +20,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_case_audit_view as audit_view
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import case_audit_view as audit_view
 from app.services.ctem.risks import close_reasons
 from app.services.ctem.scoping.pending_events import PendingEvents
 

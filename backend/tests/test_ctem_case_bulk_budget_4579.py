@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_store as store
 from app.services.builtin_tools import ctem_cases as tools_module
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases import close_cancel
 from tests.test_ctem_case_tools import _case, env  # noqa: F401 - fixture
 

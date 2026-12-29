@@ -17,10 +17,10 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CASE_PRIORITIES, CtemCaseIssue
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools.ctem_cases import UNKNOWN_ASSET_ID
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.inventory import asset_store
 from tests.test_ctem_case_tools import _case, env  # noqa: F401 - fixture
 

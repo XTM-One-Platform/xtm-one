@@ -15,9 +15,9 @@ from typing import Any
 import pytest
 
 from app.agents import builtin_agents as ba
-from app.services import ctem_openaev_events as aev
-from app.services import ctem_platform_sources as sources
 from app.services import openaev_trigger_provisioning as prov
+from app.services.ctem.cases import openaev_events as aev
+from app.services.ctem.sources import platform_sources as sources
 
 
 def _delivery(event: str, resource_type: str, resource_id: str, message: str = "m") -> dict[str, Any]:

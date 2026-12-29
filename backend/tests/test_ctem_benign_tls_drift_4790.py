@@ -20,12 +20,12 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_cases as rules
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_surface_crypto as crypto
 from app.services.builtin_tools import ctem_cases as ctem_tools
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import validation_record
-from app.services.ctem_surface_crypto import TlsPosture
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.surface import surface_crypto as crypto
+from app.services.ctem.surface.surface_crypto import TlsPosture
 from app.services.organization import profile as oc
 from tests.ctem_related import echo
 

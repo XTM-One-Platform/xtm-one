@@ -6,8 +6,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_unaffected_close as close
+from app.services.ctem.assets import case_assets
+from app.services.ctem.cases import case_unaffected_close as close
 from app.services.ctem.risks import close_reasons
 
 T0 = datetime(2026, 12, 20, 8, 0, tzinfo=UTC)

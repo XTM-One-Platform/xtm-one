@@ -9,8 +9,7 @@ import pytest
 
 from app.integrations.providers.opencti import _common as opencti
 from app.integrations.providers.opencti import cve_reads
-from app.services import ctem_case_versions as case_versions
-from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets import case_versions, signal_facts
 
 
 def _page(*rows: tuple[str, str], after: str | None = None) -> dict[str, Any]:

@@ -16,8 +16,8 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_cases as rules
 from app.services.ctem.cases import case_facts, exposure_read_record, scoping_verdicts
+from app.services.ctem.cases import cases as rules
 
 _T0 = datetime(2026, 12, 13, 9, 0, tzinfo=UTC)
 
@@ -119,8 +119,8 @@ def test_no_verdict_serves_nothing_and_a_broken_record_reads_not_recorded() -> N
 
 
 async def test_the_tool_takes_the_record_and_the_store_needs_the_verdict_note() -> None:
-    from app.services import ctem_cases_store as store
     from app.services.builtin_tools import ctem_cases as tool
+    from app.services.ctem.cases import cases_store as store
 
     assert '"exposure_read": {"type": "object"}' in inspect.getsource(tool)
     assert "exposure_read" in inspect.signature(store.update_case).parameters

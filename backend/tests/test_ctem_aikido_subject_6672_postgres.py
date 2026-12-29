@@ -12,9 +12,9 @@ import pytest
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
 from app.models.organization_profile import OrganizationProfileRecord
-from app.services import ctem_case_versions as versions
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.cases import member_close
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.inventory import asset_records as records
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_held_close_6580_postgres import NOW, _case, _signal

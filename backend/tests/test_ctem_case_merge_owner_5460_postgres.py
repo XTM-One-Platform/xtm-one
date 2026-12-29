@@ -22,10 +22,10 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import ctem_case_owner
-from app.services import ctem_cases_store as store
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_merge
+from app.services.ctem.cases import case_owner as ctem_case_owner
+from app.services.ctem.cases import cases_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -44,7 +44,7 @@ async def _database() -> AsyncIterator[async_sessionmaker]:
 @pytest.fixture(autouse=True)
 def _gate_opens_a_case(monkeypatch: pytest.MonkeyPatch) -> None:
     """The scope gate decides ``case`` on every source signal: these tests are about the merge."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def evaluate(db: Any, row: CtemSignal, **_: Any) -> None:
         row.state = "confirmed"
