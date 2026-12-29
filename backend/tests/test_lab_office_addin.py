@@ -193,8 +193,13 @@ def test_the_static_files_answer_the_page(tmp_path):
     )
     sent: list[dict] = []
 
+    requests = [{"type": "http.request", "body": b"", "more_body": False}]
+
     async def receive():
-        return {"type": "http.request", "body": b"", "more_body": False}
+        # A server hands the request out once, then waits for the client to leave.
+        if requests:
+            return requests.pop()
+        await asyncio.Event().wait()
 
     async def send(message):
         sent.append(message)
