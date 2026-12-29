@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { ok, withAdmin } from './helpers';
+import { ok, trackPageRequests, withAdmin } from './helpers';
 
 // ---------------------------------------------------------------------------
 // One vertical scrollbar per list page (issue #11233, data-tables.md "One
@@ -99,10 +99,11 @@ test.describe.serial('Records table single scrollbar', () => {
       test(`${path} never shows a page scrollbar beside its table at ${viewport.width}x${viewport.height}`, async ({ page }) => {
         await page.setViewportSize(viewport);
         if (view) await page.addInitScript((key) => localStorage.setItem(`copilot-view:${key}`, 'list'), view);
+        const requestsSettled = trackPageRequests(page);
         await page.goto(path);
         await expect(page.locator('#app-content')).toBeVisible({ timeout: 15_000 });
         // Wait for the table (or its empty state) to settle, then measure.
-        await page.waitForLoadState('networkidle');
+        await requestsSettled();
         const tables = page.getByTestId('data-table-scroll');
         if ((await tables.count()) === 1) {
           await expect(tables.first()).not.toHaveAttribute('data-scroll-fit', 'capped');

@@ -599,28 +599,43 @@ def catalog_write_hint(root: str, paths: list[str]) -> str:
     )
 
 
-def source_write_hint(root: str, paths: list[str]) -> str:
-    """The line that names the in-place edit tools when code_interpreter wrote files of checkout *root* (#11483)."""
+def source_write_hint(root: str, paths: list[str], codemods: str = "") -> str:
+    """The line that names the in-place edit tools when code_interpreter wrote files of checkout *root* (#11483).
+
+    *codemods*: the checkout's codemod checks that fit these files (``codemod.fitting_checks``), empty when none does.
+    """
     if not paths:
         return ""
+    sweep = (
+        f" A sweep over many files is one transform module run by sandbox_codemod ({codemods}): "
+        "every changed file is parsed, and all are written or none."
+        if codemods
+        else ""
+    )
     return (
         f"This wrote {len(paths)} file(s) of checkout {root}: a source file is edited in place with "
         "sandbox_edit_file, written whole with sandbox_write_file, changed across files with "
         "sandbox_replace_in_files; a nested JSON value with sandbox_json_keys and a /pointer key; "
-        "a generated file by the checkout's check that runs its generator."
+        f"a generated file by the checkout's check that runs its generator.{sweep}"
     )
 
 
-def code_interpreter_write_hints(groups: dict[str, list[str]]) -> list[str]:
-    """Per checkout of *groups* (:func:`checkout_source_writes`): its catalog hint, else its source-write hint."""
+def code_interpreter_write_hints(groups: dict[str, list[str]], codemods: dict[str, str] | None = None) -> list[str]:
+    """Per checkout of *groups* (:func:`checkout_source_writes`): its catalog hint, else its source-write hint.
+
+    *codemods*: per checkout, the codemod checks :func:`source_write_hint` names.
+    """
+    fitting = codemods or {}
     return [
         hint
         for root, paths in groups.items()
-        if (hint := catalog_write_hint(root, paths) or source_write_hint(root, paths))
+        if (hint := catalog_write_hint(root, paths) or source_write_hint(root, paths, fitting.get(root, "")))
     ]
 
 
-def note_code_interpreter_source_writes(written: Any, workspace_paths: Any) -> None:
+def note_code_interpreter_source_writes(
+    written: Any, workspace_paths: Any, codemods: dict[str, str] | None = None
+) -> None:
     """code_interpreter changed files of a checkout: one friction per checkout, under the bound scope.
 
     A source file is edited with sandbox_edit_file / sandbox_write_file; a
@@ -632,7 +647,7 @@ def note_code_interpreter_source_writes(written: Any, workspace_paths: Any) -> N
         return
     for root, paths in checkout_source_writes(written, workspace_paths).items():
         shown = ", ".join(paths[:5]) + (f", +{len(paths) - 5} more" if len(paths) > 5 else "")
-        hint = catalog_write_hint(root, paths) or source_write_hint(root, paths)
+        hint = catalog_write_hint(root, paths) or source_write_hint(root, paths, (codemods or {}).get(root, ""))
         note_friction(
             "code_interpreter_source_write",
             "code_interpreter",

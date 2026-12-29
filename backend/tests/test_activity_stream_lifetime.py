@@ -5,8 +5,8 @@ graceful drain open forever during MAX_REQUESTS worker recycling (the
 recycling worker stopped accepting connections but waited on open dashboard
 streams indefinitely, eventually failing the pod's liveness probes) and let a
 stream authenticated once at connect time outlive its JWT. The endpoint must
-end each response cleanly after ``SSE_MAX_LIFETIME_SECONDS`` — EventSource
-clients reconnect transparently.
+end each response cleanly after ``SSE_MAX_LIFETIME_SECONDS`` — the web app's
+stream reader reconnects transparently.
 """
 
 import uuid
@@ -56,9 +56,10 @@ async def test_activity_stream_ends_after_max_lifetime(
     db.execute = AsyncMock(return_value=db_result)
 
     request = MagicMock()
+    request.headers = {"authorization": "Bearer tok"}
     request.is_disconnected = AsyncMock(return_value=False)
 
-    response = await activity_module.activity_stream(request, token="tok", db=db)
+    response = await activity_module.activity_stream(request, db=db)
     chunks = [chunk async for chunk in response.body_iterator]
 
     # Expired immediately: no events/heartbeats were emitted, the response

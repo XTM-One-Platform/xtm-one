@@ -19,7 +19,9 @@ context: the enclosing element, an import list, a ternary rewritten as two
 siblings). The transform is a module the workspace holds; it runs in the
 checkout's declared codemod check (``[check.<name>codemod]`` in
 ``.xtm-one/checks.toml``: the repository's own runner, in its own image, with
-its installed parser), never as a command of the agent's own.
+its installed parser), never as a command of the agent's own. A repository with
+several runners says in each check which transform extensions it takes
+(``codemod = { transforms = [".py"] }``), and :func:`pick_check` reads that.
 
 The exchange with the runner goes through a staging directory at the workspace
 root (:data:`STAGING_DIR`, outside every checkout and read back, unlike
@@ -38,11 +40,12 @@ from __future__ import annotations
 
 import json
 import posixpath
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.services.sandbox_workspace import replacing
+from app.services.sandbox_workspace import reading, replacing
+from app.services.sandbox_workspace.checks import CODEMOD_SUFFIX, CheckSpec
 
 #: Files one call may change; a sweep past it runs in parts.
 MAX_FILES = 500
@@ -56,6 +59,8 @@ OUTPUT_DIR = "out"
 #: Errors named per refused file, and characters of one error.
 MAX_ERRORS_SHOWN = 20
 MAX_ERROR_CHARS = 300
+#: Files of one kind a code_interpreter call writes in a checkout before its hint names ``sandbox_codemod``.
+MANY_FILES = 5
 
 
 class CodemodError(ValueError):
@@ -68,6 +73,50 @@ class Plan:
     files_scanned: int = 0
     #: (path, error) of each file the transform threw on or whose new text does not parse.
     refused: list[tuple[str, str]] = field(default_factory=list)
+
+
+def pick_check(specs: Mapping[str, CheckSpec], transform: str, checkout: str) -> str:
+    """The codemod check of *specs* that runs *transform*, by the extension each check declares.
+
+    The only codemod check of a checkout needs no declaration. Otherwise exactly
+    one must declare the extension: :class:`CodemodError` names the checks when
+    several do or none does.
+    """
+    names = sorted(n for n in specs if n.endswith(CODEMOD_SUFFIX))
+    if not names:
+        raise CodemodError(
+            f"checkout {checkout} declares no codemod check (a check whose name ends with {CODEMOD_SUFFIX}, "
+            "such as [check.frontend-codemod], in .xtm-one/checks.toml, "
+            "running the repository's codemod runner): the tool runs only a check the checkout declares."
+        )
+    if len(names) == 1 and not specs[names[0]].codemod_transforms:
+        return names[0]
+    extension = posixpath.splitext(transform)[1].lower()
+    kind = f"a {extension} transform" if extension else "a transform without an extension"
+    matching = [n for n in names if extension in specs[n].codemod_transforms]
+    if len(matching) == 1:
+        return matching[0]
+    if matching:
+        raise CodemodError(
+            f"several codemod checks of checkout {checkout} take {kind}: {', '.join(matching)}. "
+            "Name one with check. Nothing was run or written."
+        )
+    declared = "; ".join(
+        f"{n} ({', '.join(specs[n].codemod_transforms) or 'declares no transform extension'})" for n in names
+    )
+    raise CodemodError(
+        f"no codemod check of checkout {checkout} declares that it takes {kind}: {declared}. "
+        "Write the transform for one of them, or name the check with check. Nothing was run or written."
+    )
+
+
+def fitting_checks(specs: Mapping[str, CheckSpec], root: str, paths: list[str]) -> str:
+    """The codemod checks that parse at least :data:`MANY_FILES` of *paths* (under *root*), as a hint names them."""
+    return ", ".join(
+        f"{name} takes a {' or '.join(spec.codemod_transforms)} transform"
+        for name, spec in sorted(specs.items())
+        if spec.codemod_files and sum(reading.selected(p, root, list(spec.codemod_files)) for p in paths) >= MANY_FILES
+    )
 
 
 def staging_dir(run: str) -> str:
