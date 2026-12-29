@@ -587,26 +587,52 @@ async def open_gate_item_keys(db: Any, case_id: str) -> set[str]:
     exists (a key, never its content), the same read as the stall sweep
     (``ctem_case_stall._waits_on_someone``).
     """
-    from sqlalchemy import or_, select
+    from sqlalchemy import select
+
+    from app.models.work_item import WorkItem
+
+    rows = await db.execute(
+        select(WorkItem.correlation_key).where(_waits_for_answer(), WorkItem.correlation_key.like("ctem:%" + case_id))
+    )
+    return {str(key) for key in rows.scalars().all() if key}
+
+
+def _waits_for_answer() -> Any:
+    """The SQL condition of a work item a person still has to answer."""
+    from sqlalchemy import and_, or_
 
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
     from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
 
-    rows = await db.execute(
-        select(WorkItem.correlation_key).where(
-            # A grouped decision waits on its group's card (#2451), a re-run parked behind its injector
-            # fault waits on that card (#4334): each is filed all the same.
-            or_(
-                WorkItem.needs_human.is_(True),
-                WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
-                WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
-            ),
-            WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
-            WorkItem.correlation_key.like("ctem:%" + case_id),
-        )
+    return and_(
+        # A grouped decision waits on its group's card (#2451), a re-run parked behind its injector
+        # fault waits on that card (#4334): each is filed all the same.
+        or_(
+            WorkItem.needs_human.is_(True),
+            WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
+            WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
+        ),
+        WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
     )
-    return {str(key) for key in rows.scalars().all() if key}
+
+
+async def gate_item_ended(db: Any, case_id: str, item_id: uuid.UUID) -> bool:
+    """Whether *item_id* is a decision of *case_id* nobody has to answer any more (#7249).
+
+    Read on the item, never on the case history: a decision asked again (a new ask on the same item)
+    waits again after its first answer. An item that is not a decision of this case answers ``False``.
+    """
+    from sqlalchemy import select
+
+    from app.models.work_item import WorkItem
+
+    row = (
+        await db.execute(
+            select(_waits_for_answer()).where(WorkItem.id == item_id, WorkItem.correlation_key.like("ctem:%" + case_id))
+        )
+    ).first()
+    return row is not None and not row[0]
 
 
 async def waits_on_gate(db: Any, case: Any) -> bool:
