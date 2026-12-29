@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_aikido_repo_names as names
+from app.integrations.providers.aikido import repo_names as names
 from app.services import ctem_case_versions as versions
 from app.services import ctem_scope_gate as gate
 from app.services.ctem_primary_assets import (

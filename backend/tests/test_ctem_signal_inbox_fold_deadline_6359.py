@@ -17,8 +17,8 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
+from app.integrations.providers.opencti import deliveries as opencti
 from app.services import ctem_signal_inbox as inbox
-from app.services import ctem_signal_listeners as listeners
 
 CVE = "CVE-2026-635901"
 
@@ -32,7 +32,7 @@ def _has(n: int, source: str) -> dict[str, Any]:
             "id": f"relationship--{n:08d}",
             "target_ref": "vulnerability--0001",
             "extensions": {
-                listeners.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": source, "target_value": CVE}
+                opencti.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": source, "target_value": CVE}
             },
         },
     }

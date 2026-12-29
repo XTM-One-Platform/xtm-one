@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.integrations.providers.opencti import vulnerability_reads
 from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
 from app.services import ctem_dependency_matches as dm
 
@@ -107,7 +108,7 @@ def test_no_fix_known_is_never_guessed() -> None:
 
 
 def test_the_remediates_query_selects_the_purl() -> None:
-    assert "x_opencti_purl" in dm._OCTI_SOFTWARE_REMEDIATES_PURL
+    assert "x_opencti_purl" in vulnerability_reads._OCTI_SOFTWARE_REMEDIATES_PURL
 
 
 def test_a_fix_of_another_package_is_never_the_fixed_version() -> None:

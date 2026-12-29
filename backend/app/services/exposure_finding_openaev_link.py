@@ -22,9 +22,10 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.providers.openaev import cve_findings
+
 logger = logging.getLogger(__name__)
 
-SEARCH_PATH = "/api/findings/search"
 #: Seconds an answer (a link or none) is kept per user and finding, and the most answers kept.
 CACHE_SECONDS = 300
 CACHE_SIZE = 512
@@ -39,36 +40,6 @@ def cve_of(finding: dict[str, Any]) -> str:
         if _CVE.match(text):
             return text
     return ""
-
-
-def search_body(cve: str) -> dict[str, Any]:
-    """The search of every CVE finding of value *cve* (pure)."""
-    from app.integrations.providers.openaev._common import _search_body
-
-    group = {
-        "mode": "and",
-        "filters": [
-            {"key": "finding_type", "mode": "or", "operator": "eq", "values": ["cve"]},
-            {"key": "finding_value", "mode": "or", "operator": "eq", "values": [cve]},
-        ],
-    }
-    return _search_body(page=0, size=100, filter_group=group)
-
-
-def matching_id(rows: Any, cve: str, asset_name: str) -> str | None:
-    """The id of the finding of *cve* whose assets name *asset_name* (case-insensitive), else ``None`` (pure)."""
-    from app.integrations.providers.openaev._common import parse_finding
-
-    wanted = asset_name.strip().lower()
-    if not wanted:
-        return None
-    for raw in rows if isinstance(rows, list) else []:
-        found = parse_finding(raw)
-        if found is None or found.value.upper() != cve:
-            continue
-        if any(label.strip().lower() == wanted for label in found.asset_labels):
-            return found.id
-    return None
 
 
 def _remember(key: tuple[str, str], url: str | None) -> str | None:
@@ -98,7 +69,7 @@ async def openaev_finding_url(db: AsyncSession, finding: dict[str, Any], user_id
 
 
 async def _lookup(db: AsyncSession, user_id: str, cve: str, asset_name: str) -> str | None:
-    from app.integrations.providers.openaev._common import _api, aev_ui_url
+    from app.integrations.providers.openaev._common import aev_ui_url
     from app.services.ctem_metrics_collector import _user_creds
     from app.services.inventory.asset_links import safe_http_url
 
@@ -107,9 +78,9 @@ async def _lookup(db: AsyncSession, user_id: str, cve: str, asset_name: str) -> 
     if creds is None:
         return None
     base_url, headers = creds
-    resp, err = await _api(base_url, headers, "post", SEARCH_PATH, "search CVE findings", json=search_body(cve))
+    resp, err = await cve_findings.search(base_url, headers, cve_findings.search_body(cve))
     if err or resp is None:
         return None
     body = resp.json() or {}
-    found = matching_id(body.get("content") if isinstance(body, dict) else None, cve, asset_name)
+    found = cve_findings.matching_id(body.get("content") if isinstance(body, dict) else None, cve, asset_name)
     return safe_http_url(aev_ui_url(base_url, "finding", found)) if found else None

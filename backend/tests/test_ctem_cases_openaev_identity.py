@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import _common as openaev_common
 from app.services import ctem_cases_source as source
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
@@ -36,7 +37,7 @@ async def test_the_open_read_takes_open_findings_last_seen_in_the_window(monkeyp
         bodies.append(json or {})
         return _Resp({"content": [], "totalPages": 0}), None
 
-    monkeypatch.setattr(source, "_api", api)
+    monkeypatch.setattr(openaev_common, "_api", api)
     assert await source._read_openaev(None, "https://aev", {}, NOW) == []
     filters = bodies[0]["filterGroup"]["filters"]
     by_key = {f["key"]: f for f in filters}
@@ -64,7 +65,7 @@ async def test_a_member_closes_only_on_not_reproduced_or_resolved(monkeypatch):
     async def api(base_url, headers, method, path, what, **kw):
         return answers[path.rsplit("/", 1)[-1]]
 
-    monkeypatch.setattr(source, "_api", api)
+    monkeypatch.setattr(openaev_common, "_api", api)
     out = source.SourceRead()
     members = [f"openaev:{k}" for k in answers]
     await source._read_closed_members(out, {"openaev": ("https://aev", {})}, members)
@@ -114,7 +115,7 @@ async def test_a_gone_member_is_remapped_to_the_same_cve_on_the_same_asset(monke
         }[cve]
         return _Resp({"content": content, "totalPages": 1}), None
 
-    monkeypatch.setattr(source, "_api", api)
+    monkeypatch.setattr(openaev_common, "_api", api)
     db = _Db(
         [
             ("o1", {"cve": "CVE-1", "assets": ["db-1"]}),

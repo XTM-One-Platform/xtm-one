@@ -32,8 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
-from app.integrations.providers.opencti._common import _DRAFT_HEADER, _graphql
-from app.integrations.providers.opencti.capabilities import attach_probe
+from app.integrations.providers.opencti import package_reads
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
 from app.services.ctem_metrics_collector import _user_creds
@@ -50,14 +49,6 @@ DRAFT_SEARCH_CAP = 25
 #: Most stored packages one repair call re-reads.
 REPAIR_CAP = 500
 
-_GROUPING = "query CtemGroupingPlacement($id: String!) { grouping(id: $id) { id } }"
-_GROUPING_STANDARD_ID = "query CtemGroupingStandardId($id: String!) { grouping(id: $id) { id standard_id } }"
-_DRAFT_STATUS = "query CtemPackageDraftStatus($id: String!) { draftWorkspace(id: $id) { id draft_status } }"
-_OPEN_DRAFTS = (
-    "query CtemOpenDrafts { draftWorkspaces(filters: { mode: and, filters: "
-    '[{ key: "draft_status", values: ["open"] }], filterGroups: [] }) { edges { node { id } } } }'
-)
-
 
 @dataclass(frozen=True)
 class Placement:
@@ -71,25 +62,6 @@ class Placement:
     @property
     def draft_page(self) -> str:
         return f"{self.base_url.rstrip('/')}/dashboard/data/import/draft/{self.draft_id}" if self.draft_id else ""
-
-
-async def _resolves(
-    client: Any, base_url: str, headers: dict[str, str], grouping_id: str, *, draft_id: str = ""
-) -> bool | None:
-    """Whether *grouping_id* resolves in the live graph (no *draft_id*) or inside that draft; ``None`` unread.
-
-    The headers carry the capability probe (``attach_probe``) as every background
-    CTEM read does: a read the user's role cannot pass is never sent.
-    """
-    sent = {k: v for k, v in headers.items() if k != _DRAFT_HEADER}
-    if draft_id:
-        sent[_DRAFT_HEADER] = draft_id
-    probed = attach_probe(sent, base_url)
-    data, err = await _graphql(client, base_url, probed, _GROUPING, {"id": grouping_id}, live=not draft_id)
-    if err:
-        logger.info("CTEM threat package: Grouping read failed (draft %s): %s", draft_id or "live", err)
-        return None
-    return bool(((data or {}).get("grouping") or {}).get("id"))
 
 
 async def grouping_placement(
@@ -115,20 +87,17 @@ async def grouping_placement(
     base_url, headers = cred
     try:
         async with httpx.AsyncClient(timeout=30) as client:
-            live = await _resolves(client, base_url, headers, grouping_id)
+            live = await package_reads.grouping_resolves(client, base_url, headers, grouping_id)
             if live and not draft_first:
                 return Placement(LIVE, base_url)
             if live is None:
                 return Placement(UNKNOWN, base_url, detail="OpenCTI did not answer the live graph read")
-            data, err = await _graphql(
-                client, base_url, attach_probe(dict(headers), base_url), _OPEN_DRAFTS, {}, live=True
-            )
-            if err:
+            listed = await package_reads.open_draft_ids(client, base_url, headers)
+            if listed is None:
                 return Placement(UNKNOWN, base_url, detail="OpenCTI did not list its open drafts")
-            edges = ((data or {}).get("draftWorkspaces") or {}).get("edges") or []
-            drafts = [str((e or {}).get("node", {}).get("id") or "") for e in edges][:DRAFT_SEARCH_CAP]
+            drafts = listed[:DRAFT_SEARCH_CAP]
             for draft_id in filter(None, drafts):
-                if await _resolves(client, base_url, headers, grouping_id, draft_id=draft_id):
+                if await package_reads.grouping_resolves(client, base_url, headers, grouping_id, draft_id=draft_id):
                     return Placement(DRAFT, base_url, draft_id=draft_id)
     except Exception as exc:
         logger.warning("CTEM threat package: OpenCTI read failed: %s", format_exception_message(exc))
@@ -183,32 +152,6 @@ def _refuse_unapproved_grouping(
     raise rules.CaseRuleError(NOT_THE_APPROVED_PACKAGE.format(current=current_name, approved=approved_name))
 
 
-async def _standard_id_of(
-    client: Any, base_url: str, headers: dict[str, str], grouping_id: str, *, draft_id: str = ""
-) -> str:
-    """The ``standard_id`` (``grouping--<uuid5>``) of *grouping_id*, live or inside *draft_id*; ``''`` unread."""
-    sent = {k: v for k, v in headers.items() if k != _DRAFT_HEADER}
-    if draft_id:
-        sent[_DRAFT_HEADER] = draft_id
-    data, err = await _graphql(
-        client, base_url, attach_probe(sent, base_url), _GROUPING_STANDARD_ID, {"id": grouping_id}, live=not draft_id
-    )
-    if err:
-        return ""
-    return str(((data or {}).get("grouping") or {}).get("standard_id") or "").strip().lower()
-
-
-async def _draft_status_of(client: Any, base_url: str, headers: dict[str, str], draft_id: str) -> str:
-    """The ``draft_status`` of *draft_id* (``open``, ``validated``...), ``''`` when unread or gone."""
-    sent = {k: v for k, v in headers.items() if k != _DRAFT_HEADER}
-    data, err = await _graphql(
-        client, base_url, attach_probe(sent, base_url), _DRAFT_STATUS, {"id": draft_id}, live=True
-    )
-    if err:
-        return ""
-    return str(((data or {}).get("draftWorkspace") or {}).get("draft_status") or "").strip().lower()
-
-
 async def _validated_from_approved_draft(
     db: AsyncSession,
     user_id: str,
@@ -248,17 +191,19 @@ async def _validated_from_approved_draft(
     base_url, headers = cred
     try:
         async with httpx.AsyncClient(timeout=30) as client:
-            live_standard = await _standard_id_of(client, base_url, headers, current[0])
+            live_standard = await package_reads.grouping_standard_id(client, base_url, headers, current[0])
             approved_standard = ""
             if bound[1]:
-                approved_standard = await _standard_id_of(client, base_url, headers, bound[0], draft_id=bound[1])
+                approved_standard = await package_reads.grouping_standard_id(
+                    client, base_url, headers, bound[0], draft_id=bound[1]
+                )
             if not approved_standard:
-                approved_standard = await _standard_id_of(client, base_url, headers, bound[0])
+                approved_standard = await package_reads.grouping_standard_id(client, base_url, headers, bound[0])
             if live_standard and approved_standard:
                 return live_standard == approved_standard
             if not bound[1] or before is None or before[0] != bound[0] or before[1] != bound[1]:
                 return False
-            status = await _draft_status_of(client, base_url, headers, bound[1])
+            status = await package_reads.draft_status(client, base_url, headers, bound[1])
             return bool(status) and status != "open"
     except Exception as exc:
         logger.warning("CTEM threat package: OpenCTI read failed: %s", format_exception_message(exc))

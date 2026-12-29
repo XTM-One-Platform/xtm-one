@@ -7,12 +7,14 @@ Recorded fixtures only (the ``/machines`` and ``SoftwareVulnerabilitiesByMachine
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from app.integrations.providers.defender import findings as defender_findings
 from app.services import (
     ctem_added_sources,
     ctem_code_findings,
@@ -21,6 +23,7 @@ from app.services import (
     exposure_findings,
 )
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.sources import scanner_findings
 from app.services.inventory.connectors import microsoft
 
 ORG = uuid.uuid4()
@@ -79,14 +82,14 @@ def _client(vulns: _Resp, machines: _Resp | None = None) -> _Client:
 
 
 def test_defender_is_a_reader_of_the_daily_scanner_pass() -> None:
-    assert ctem_scanner_findings.READERS["defender"] is ctem_scanner_findings.read_defender
+    assert ctem_scanner_findings.reading_of("defender").read is defender_findings.read_defender
     assert ctem_scanner_findings.spec_of("defender") is ctem_code_findings.DEFENDER_TVM
     assert ctem_scanner_findings.spec_of("tenable").provider == "tenable"
 
 
 async def test_every_device_of_the_export_is_kept_imported_or_not_under_the_asset_sync_keys() -> None:
     client = _client(_Resp(200, {"value": [_vuln(MACHINE["id"]), _vuln(UNLISTED, name="kiosk-7")]}))
-    read = await ctem_scanner_findings.read_defender("bearer", client=client)
+    read = await defender_findings.read_defender("bearer", client=client)
     assert read.error == "" and read.rows == 2
     assert set(read.records) == {MACHINE["id"], UNLISTED}
     (known,) = read.records[MACHINE["id"]]
@@ -99,12 +102,12 @@ async def test_every_device_of_the_export_is_kept_imported_or_not_under_the_asse
 
 
 async def test_a_refused_or_cut_export_records_and_closes_nothing() -> None:
-    read = await ctem_scanner_findings.read_defender("bearer", client=_client(_Resp(403, {})))
+    read = await defender_findings.read_defender("bearer", client=_client(_Resp(403, {})))
     assert read.records == {} and "Vulnerability.Read" in read.error
 
 
 async def test_unreadable_machines_stop_the_read_with_the_reason() -> None:
-    read = await ctem_scanner_findings.read_defender(
+    read = await defender_findings.read_defender(
         "bearer", client=_client(_Resp(200, {"value": []}), machines=_Resp(401, {}))
     )
     assert read.records == {} and read.error
@@ -197,7 +200,9 @@ def _wire(monkeypatch: pytest.MonkeyPatch, runs: list[dict[str, Any]], recorded:
     monkeypatch.setattr(exposure_findings, "intake_states", _intake)
     monkeypatch.setattr(exposure_findings, "record_run", _run)
     monkeypatch.setattr(integration_tools, "_get_token", _token)
-    monkeypatch.setitem(ctem_scanner_findings.TOKEN_EXCHANGES, "defender", _exchange)
+    monkeypatch.setattr(
+        defender_findings, "FINDINGS", dataclasses.replace(defender_findings.FINDINGS, exchange=_exchange)
+    )
     monkeypatch.setattr(ctem_code_findings, "record_findings", _record)
     monkeypatch.setattr(ctem_scanner_findings, "_store_crypto", _store)
     monkeypatch.setattr(exposure_finding_inventory, "reconcile", _reconcile)
@@ -209,16 +214,16 @@ async def test_the_pass_reads_defender_with_no_asset_sync_and_keeps_its_run(monk
     recorded: list[Any] = []
     _wire(monkeypatch, runs, recorded, "bearer")
 
-    async def _reader(token: str) -> ctem_scanner_findings.ScannerRead:
+    async def _reader(token: str) -> scanner_findings.ScannerRead:
         assert token == "bearer"  # the exchanged bearer, never the stored marker
         records = {
             UNLISTED: [
                 microsoft.defender_vulnerabilities_by_machine([_vuln(UNLISTED)], {}, keep_unlisted=True)[UNLISTED][0]
             ]
         }
-        return ctem_scanner_findings.ScannerRead(records=records, rows=3)
+        return scanner_findings.ScannerRead(records=records, rows=3)
 
-    monkeypatch.setitem(ctem_scanner_findings.READERS, "defender", _reader)
+    monkeypatch.setattr(defender_findings, "FINDINGS", dataclasses.replace(defender_findings.FINDINGS, read=_reader))
     counts = await ctem_scanner_findings.sync_provider(_SyncDb(), "defender", ORG)  # type: ignore[arg-type]
     assert counts == {"recorded": 1, "closed": 0, "failed": 0}
     ((findings, kw),) = recorded
@@ -241,10 +246,10 @@ async def test_a_credential_that_gives_no_bearer_is_said_on_the_run(monkeypatch:
     recorded: list[Any] = []
     _wire(monkeypatch, runs, recorded, None)
 
-    async def _reader(_token: str) -> ctem_scanner_findings.ScannerRead:
+    async def _reader(_token: str) -> scanner_findings.ScannerRead:
         raise AssertionError("no bearer: never read")
 
-    monkeypatch.setitem(ctem_scanner_findings.READERS, "defender", _reader)
+    monkeypatch.setattr(defender_findings, "FINDINGS", dataclasses.replace(defender_findings.FINDINGS, read=_reader))
     counts = await ctem_scanner_findings.sync_provider(_SyncDb(), "defender", ORG)  # type: ignore[arg-type]
     assert counts["failed"] == 1 and recorded == []
     (run,) = runs

@@ -14,8 +14,9 @@ from collections.abc import Mapping, Sequence
 
 import pytest
 
+from app.integrations.providers.github.code_host import github_repo_row
+from app.integrations.providers.gitlab.code_host import gitlab_project_row
 from app.services.inventory import asset_identity as ident
-from app.services.inventory.connectors.code import github_repo_row, gitlab_project_row
 from app.services.organization.profile import AssetEntry, AssetIdentity
 
 

@@ -16,6 +16,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import _common as openaev_common
+from app.integrations.providers.opencti import _common as opencti_common
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
@@ -225,7 +227,7 @@ async def test_openaev_lookups_by_id_run_concurrently_and_bounded(monkeypatch: p
     def names(found: list[dict[str, Any]]) -> list[Any]:
         return [f["finding_id"] for f in found]
 
-    monkeypatch.setattr(source, "_api", api)
+    monkeypatch.setattr(openaev_common, "_api", api)
     monkeypatch.setattr(source, "openaev_issues", names)
     ids = [f"f{i}" for i in range(20)] + ["gone"]
     found: Any = await source._read_openaev_by_id(NO_CLIENT, "https://openaev", {}, ids)
@@ -240,7 +242,7 @@ async def test_an_openaev_outage_during_the_lookups_answers_none(monkeypatch: py
     async def api(base_url: str, headers: Any, method: str, path: str, what: str, **kw: Any) -> tuple[Any, Any]:
         return None, "503 Service Unavailable"
 
-    monkeypatch.setattr(source, "_api", api)
+    monkeypatch.setattr(openaev_common, "_api", api)
     assert await source._read_openaev_by_id(NO_CLIENT, "https://openaev", {}, ["f1", "f2"]) is None
 
 
@@ -339,7 +341,7 @@ async def test_the_scoped_opencti_read_filters_the_relations_by_the_cases_vulner
     async def software(client: Any, base_url: str, headers: Any, query: str, stack: Any, **kw: Any) -> Any:
         return [{"id": "sw1", "name": "Tomcat", "vendor": "Apache"}], True, None
 
-    monkeypatch.setattr(source, "_graphql", graphql)
+    monkeypatch.setattr(opencti_common, "_graphql", graphql)
     monkeypatch.setattr(source, "_read_stack_software", software)
     monkeypatch.setattr(source, "StackMatcher", lambda stack: lambda node: "Tomcat")
     monkeypatch.setattr(

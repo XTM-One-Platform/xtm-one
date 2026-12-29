@@ -16,9 +16,9 @@ from typing import Any, cast
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
-from app.services import ctem_cve_software
 from app.services import ctem_scope_gate_backfill as backfill
 
 NOW = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)
@@ -129,11 +129,11 @@ def test_the_opencti_fallback_reads_v4_then_v3_then_v2() -> None:
         {"x_opencti_cvss_v4_base_score": 6.3, "x_opencti_cvss_base_score": 7.5, "x_opencti_cvss_v2_base_score": 9.3},
         {"x_opencti_cvss_v4_base_score": 6.9, "x_opencti_cvss_base_score": None},
     ]
-    assert ctem_cve_software.highest_scores(nodes)[0] == 6.9
-    assert ctem_cve_software.node_cvss({"x_opencti_cvss_v4_base_score": 0, "x_opencti_cvss_base_score": 5.0}) == 5.0
-    assert ctem_cve_software.node_cvss({"x_opencti_cvss_v2_base_score": "4.3"}) == 4.3
-    assert ctem_cve_software.node_cvss({}) is None
-    assert ctem_cve_software.highest_scores([{"x_opencti_cvss_v4_base_score": 7.1}])[0] == 7.1
+    assert cve_reads.highest_scores(nodes)[0] == 6.9
+    assert cve_reads.node_cvss({"x_opencti_cvss_v4_base_score": 0, "x_opencti_cvss_base_score": 5.0}) == 5.0
+    assert cve_reads.node_cvss({"x_opencti_cvss_v2_base_score": "4.3"}) == 4.3
+    assert cve_reads.node_cvss({}) is None
+    assert cve_reads.highest_scores([{"x_opencti_cvss_v4_base_score": 7.1}])[0] == 7.1
 
 
 def test_the_boot_pass_runs_again_for_this_rule() -> None:

@@ -12,6 +12,8 @@ import pytest
 
 from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
+from app.integrations.providers.openaev import signal_resync as openaev_resync
+from app.integrations.providers.opencti import signal_resync as opencti_resync
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
 
@@ -19,7 +21,7 @@ NOW = datetime(2026, 11, 26, 17, 0, tzinfo=UTC)
 
 
 def test_a_vulnerability_becomes_the_live_listeners_delivery() -> None:
-    payload = resync.delivery(
+    payload = opencti_resync.delivery(
         {
             "id": "internal-1",
             "standard_id": "vulnerability--aaa",
@@ -50,14 +52,14 @@ def test_a_vulnerability_becomes_the_live_listeners_delivery() -> None:
     ],
 )
 def test_each_world_type_lands_on_its_path(entity_type: str, node: dict[str, Any], path: str) -> None:
-    payload = resync.delivery({"id": "i", "standard_id": "x--1", "entity_type": entity_type, **node})
+    payload = opencti_resync.delivery({"id": "i", "standard_id": "x--1", "entity_type": entity_type, **node})
     found = listeners.match("opencti", "update", payload or {})
     assert found is not None and found[0].trigger_path == path
 
 
 def test_a_pir_match_rides_as_the_playbook_delivers_it() -> None:
     """#2578: a PIR-flagged threat carries its PIR score, so the relevance floor is computed as live."""
-    payload = resync.delivery(
+    payload = opencti_resync.delivery(
         {
             "id": "i",
             "standard_id": "intrusion-set--1",
@@ -73,7 +75,7 @@ def test_a_pir_match_rides_as_the_playbook_delivers_it() -> None:
 
 
 def test_a_type_the_listener_does_not_read_is_left_out() -> None:
-    assert resync.delivery({"id": "i", "entity_type": "Report", "name": "r"}) is None
+    assert opencti_resync.delivery({"id": "i", "entity_type": "Report", "name": "r"}) is None
 
 
 # ── windows ─────────────────────────────────────────────────────────────
@@ -140,7 +142,7 @@ def _one_source(monkeypatch: pytest.MonkeyPatch, gql: Any) -> None:
     async def _conn(db: Any, integration_id: str, user_id: Any) -> Any:
         return gql, integration_id, "secret"
 
-    monkeypatch.setattr(resync, "_opencti_sources", _sources)
+    monkeypatch.setattr(opencti_resync, "_opencti_sources", _sources)
     monkeypatch.setattr("app.services.opencti_trigger_provisioning.integration_connection", _conn)
 
 
@@ -168,7 +170,7 @@ async def test_no_type_is_cut_by_another_types_volume(monkeypatch: pytest.Monkey
         return True
 
     _one_source(monkeypatch, _gql)
-    routes = await resync.resync_world(lambda: _Session(), now=NOW, note=_note)
+    routes = await opencti_resync.resync_world(lambda: _Session(), now=NOW, note=_note)
     assert routes["intrusion_set"]["read"] == 50 and routes["intrusion_set"]["recorded"] == 50
     # Vulnerabilities stop at their own cap, and say so.
     assert routes["vulnerability"]["read"] == resync.MAX_PER_ROUTE and routes["vulnerability"].get("capped")
@@ -193,7 +195,7 @@ async def test_the_world_routes_take_the_chosen_windows(monkeypatch: pytest.Monk
 
     _one_source(monkeypatch, _gql)
     windows = resync.spans_from_days(resync.validate_windows({"vulnerability": 1}))
-    await resync.resync_world(lambda: _Session(), windows=windows, now=NOW, note=_note)
+    await opencti_resync.resync_world(lambda: _Session(), windows=windows, now=NOW, note=_note)
     vulns = next(v for v in asked if v["types"] == ["Vulnerability"])
     assert vulns["filters"]["filters"][0]["values"] == ["2026-11-25T17:00:00+00:00"]
 
@@ -222,8 +224,8 @@ async def test_pir_matches_are_read_per_pir_with_their_score(monkeypatch: pytest
         return {"pir-1": 50}
 
     _one_source(monkeypatch, _gql)
-    monkeypatch.setattr(resync, "_pir_scope", _scope)
-    out = await resync.resync_pir(lambda: _Session(), now=NOW, note=_note)
+    monkeypatch.setattr(opencti_resync, "_pir_scope", _scope)
+    out = await opencti_resync.resync_pir(lambda: _Session(), now=NOW, note=_note)
     assert out["read"] == 1 and out["recorded"] == 1 and out["window_days"] == 30
     assert seen[0]["xtm_source"] == "pir_playbook"
 
@@ -262,8 +264,8 @@ async def test_a_pir_the_playbooks_do_not_listen_to_and_a_match_below_its_minimu
         return {"pir-on": 60}
 
     _one_source(monkeypatch, _gql)
-    monkeypatch.setattr(resync, "_pir_scope", _scope)
-    out = await resync.resync_pir(lambda: _Session(), now=NOW, note=_note)
+    monkeypatch.setattr(opencti_resync, "_pir_scope", _scope)
+    out = await opencti_resync.resync_pir(lambda: _Session(), now=NOW, note=_note)
     assert asked == ["pir-on"]  # the PIR no playbook listens to is never read
     assert out["read"] == 1 and out["recorded"] == 1 and out["below_minimum"] == 1
     assert seen[0]["data"]["name"] == "APT75"
@@ -274,8 +276,8 @@ async def test_no_selected_pir_skips_the_route_with_its_reason(monkeypatch: pyte
     async def _scope(sessions: Any) -> dict[str, int]:
         return {}
 
-    monkeypatch.setattr(resync, "_pir_scope", _scope)
-    out = await resync.resync_pir(lambda: _Session(), now=NOW, note=None)
+    monkeypatch.setattr(opencti_resync, "_pir_scope", _scope)
+    out = await opencti_resync.resync_pir(lambda: _Session(), now=NOW, note=None)
     assert out["read"] == 0 and "no enabled PIR" in out["skipped"]
 
 
@@ -374,12 +376,12 @@ async def test_the_step_reports_every_route_and_survives_a_failed_one(monkeypatc
     async def _by_path(sessions: Any) -> dict[str, Any]:
         return {"relevant_threat": {"signals": 1, "cases": 0}}
 
-    monkeypatch.setattr(resync, "resync_world", _world)
-    monkeypatch.setattr(resync, "resync_pir", _route("pir", 1))
-    monkeypatch.setattr(resync, "resync_third_party", _route("third_party", 0))
+    monkeypatch.setattr(opencti_resync, "resync_world", _world)
+    monkeypatch.setattr(opencti_resync, "resync_pir", _route("pir", 1))
+    monkeypatch.setattr(opencti_resync, "resync_third_party", _route("third_party", 0))
     monkeypatch.setattr(aikido_resync, "resync_signals", _boom)
     monkeypatch.setattr(github_resync, "resync_signals", _route("github", 5))
-    monkeypatch.setattr(resync, "resync_openaev_findings", _route("openaev_findings", 3))
+    monkeypatch.setattr(openaev_resync, "resync_signals", _route("openaev_findings", 3))
     monkeypatch.setattr(resync, "resync_passes", _passes)
     monkeypatch.setattr(resync, "by_trigger_path", _by_path)
     progress: dict[str, int] = {}

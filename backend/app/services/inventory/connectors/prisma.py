@@ -15,6 +15,7 @@ pure (no I/O) and tested on recorded answers.
 from __future__ import annotations
 
 import logging
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from app.core.failures import failure
@@ -160,8 +161,8 @@ def scan_params(filters: dict[str, Any], page_token: str = "") -> dict[str, str]
     clouds = [CLOUD_TYPES[c] for c in _values(filters, "cloud_platform") if c in CLOUD_TYPES]
     if len(clouds) == 1:
         params["cloud.type"] = clouds[0]
-    if page_token:
-        params["pageToken"] = page_token
+    if token := _text(page_token, 4000):
+        params["pageToken"] = token
     return params
 
 
@@ -253,20 +254,19 @@ async def read_assets(
     *raw*, when given, receives the resource of each kept row, in the order of ``rows``.
     """
     from app.core.egress import egress_client
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
-    from app.integrations.providers.prisma_cloud import build_prisma_headers, prisma_api_url, request_prisma_token
+    from app.integrations.providers.prisma_cloud import client as prisma
 
     result = EndpointRead()
-    raw_url, access_key_id, secret_key = (p.strip() for p in parse_compound_token(token or "", 3, greedy_last=True))
+    raw_url, access_key_id, secret_key = prisma.split_token(token)
     if not (access_key_id and secret_key):
         result.error = no_token_message()
         return result
-    api = prisma_api_url(raw_url)
+    api = prisma.prisma_api_url(raw_url)
     clouds = {CLOUD_TYPES[c] for c in _values(filters, "cloud_platform") if c in CLOUD_TYPES}
     accounts = {a.lower() for a in _values(filters, "subscription")}
     count = 0
     try:
-        jwt, login_error = await request_prisma_token(api, access_key_id, secret_key)
+        jwt, login_error = await prisma.request_prisma_token(api, access_key_id, secret_key)
         if not jwt:
             result.error = failure(f"{LABEL}: login failed ({login_error})", login_error)
             return result
@@ -275,27 +275,17 @@ async def read_assets(
         if own:
             http = await http.__aenter__()
         try:
-            page_token = ""
-            for _page in range(MAX_PAGES):
-                resp, err = await safe_request(
-                    http,
-                    "get",
-                    f"{api}/v2/resource/scan_info",
-                    LABEL,
-                    "read the asset inventory",
-                    headers=build_prisma_headers(jwt),
-                    params=scan_params(filters, page_token),
-                    expected_statuses={401, 403},
-                    retry_statuses=TRANSIENT_RETRY_STATUSES,
-                )
-                if resp is not None and resp.status_code in (401, 403):
-                    result.error = missing_scope_message(resp.status_code)
-                    return result
-                if err or resp is None:
-                    result.error = err or f"{PRISMA}: no answer"
-                    return result
-                body = resp.json()
-                body = body if isinstance(body, dict) else {}
+            async for body in prisma.pages(
+                http,
+                api,
+                jwt,
+                "get",
+                prisma.RESOURCES,
+                "read the asset inventory",
+                partial(scan_params, filters),
+                max_pages=MAX_PAGES,
+                refusals=True,
+            ):
                 for resource in body.get("resources") or []:
                     if not isinstance(resource, dict) or not kept(resource, clouds, accounts):
                         continue
@@ -307,12 +297,15 @@ async def read_assets(
                         result.rows.append(row)
                         if raw is not None:
                             raw.append(resource)
-                page_token = _text(body.get("nextPageToken"), 4000)
-                if not page_token:
-                    break
+        except prisma.UnreadError as unread:
+            if unread.status is not None:
+                result.error = missing_scope_message(unread.status)
             else:
-                result.error = f"{LABEL}: the inventory is cut at {MAX_PAGES} pages"
-                return result
+                result.error = unread.error or f"{PRISMA}: no answer"
+            return result
+        except prisma.CutReadError:
+            result.error = f"{LABEL}: the inventory is cut at {MAX_PAGES} pages"
+            return result
         finally:
             if own:
                 await http.__aexit__(None, None, None)

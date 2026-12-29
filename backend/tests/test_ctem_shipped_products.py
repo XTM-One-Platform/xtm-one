@@ -9,6 +9,7 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
+from app.integrations.providers.opencti import deliveries as opencti
 from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
@@ -177,7 +178,7 @@ def test_opencti_vulnerability_carries_its_cpes_as_evidence() -> None:
             "x_opencti_cpe": ["cpe:2.3:a:acme:acme_server:6.4.2"],
         },
     }
-    signal = listeners._opencti_signal(row, payload)
+    signal = opencti.signal(row, payload)
     assert signal is not None and signal["evidence"]["cpe"] == ["cpe:2.3:a:acme:acme_server:6.4.2"]
 
 

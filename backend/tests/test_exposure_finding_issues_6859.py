@@ -6,6 +6,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github.code_findings import github_signal_fields
+from app.integrations.providers.gitlab.code_findings import signal_fields
 from app.integrations.providers.snyk import signals as snyk
 from app.services import ctem_code_findings
 from app.services import exposure_finding_issues as issues
@@ -35,13 +37,13 @@ def _dependabot(number: int, severity: str, ghsa: str) -> dict[str, Any]:
         "security_advisory": {"ghsa_id": ghsa, "severity": severity},
         "security_vulnerability": {"severity": severity},
     }
-    fields = ctem_code_findings.github_signal_fields({"kind": "dependabot", "alert": alert, "repository": REPO})
+    fields = github_signal_fields({"kind": "dependabot", "alert": alert, "repository": REPO})
     assert fields is not None
     return fields
 
 
 def _gitlab(vuln: int, severity: str) -> dict[str, Any] | None:
-    return ctem_code_findings.signal_fields(
+    return signal_fields(
         {"external_id": f"7:{vuln}", "package": "lodash", "manifest_path": "yarn.lock", "severity": severity}
     )
 

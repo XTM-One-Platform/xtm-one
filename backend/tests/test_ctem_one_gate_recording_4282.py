@@ -17,6 +17,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from app.integrations.providers.opencti import deliveries as opencti
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
@@ -60,7 +61,7 @@ def _relationship(source: str, n: int) -> dict[str, Any]:
             "id": f"relationship--{n:08d}",
             "target_ref": "vulnerability--0001",
             "extensions": {
-                listeners.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": source, "target_value": CVE}
+                opencti.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": source, "target_value": CVE}
             },
         },
     }
@@ -90,13 +91,11 @@ def test_seventeen_windows_builds_of_one_cve_are_one_signal_per_release_family()
     row = _has_row()
     keys = set()
     for n in range(17):
-        fields = listeners._opencti_signal(
-            row, _relationship(f"Windows Server 2019 10.0.17763.{n} (<10.0.17763.9487)", n)
-        )
+        fields = opencti.signal(row, _relationship(f"Windows Server 2019 10.0.17763.{n} (<10.0.17763.9487)", n))
         assert fields is not None
         keys.add(fields["dedupe_key"])
     assert keys == {f"new_vulnerability:opencti:{CVE}"}
-    other = listeners._opencti_signal(row, _relationship("Windows Server 2022 10.0.20348.1 (<10.0.20348.5870)", 99))
+    other = opencti.signal(row, _relationship("Windows Server 2022 10.0.20348.1 (<10.0.20348.5870)", 99))
     # #6301: another release family is a sighting of the CVE's one signal, its family in the evidence.
     assert other is not None and other["dedupe_key"] == f"new_vulnerability:opencti:{CVE}"
     assert other["evidence"]["software"] == ["windows server 2022"]
@@ -187,10 +186,10 @@ def test_an_update_delivery_keeps_the_key_of_the_recorded_object() -> None:
         "type": "vulnerability",
         "id": "vulnerability--0001",
         "name": CVE,
-        "extensions": {listeners.OPENCTI_EXTENSION: {"id": "internal-cve"}},
+        "extensions": {opencti.OPENCTI_EXTENSION: {"id": "internal-cve"}},
     }
-    first = listeners._opencti_signal(row, {"type": "create", "data": data})
-    again = listeners._opencti_signal(row, {"type": "update", "data": {**data, "x_opencti_cvss_base_score": 9.8}})
+    first = opencti.signal(row, {"type": "create", "data": data})
+    again = opencti.signal(row, {"type": "update", "data": {**data, "x_opencti_cvss_base_score": 9.8}})
     assert first is not None and again is not None
     assert first["external_id"] == again["external_id"] == "internal-cve"
     key = signals.default_dedupe_key(row.trigger_path, "opencti", first["external_id"], row.subject_kind, first["ref"])

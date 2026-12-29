@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_cve_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
@@ -108,7 +109,7 @@ async def test_a_slow_opencti_answer_is_a_failed_lookup_never_a_hang(monkeypatch
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
     monkeypatch.setattr(capabilities, "attach_probe", lambda headers, _url: headers)
-    monkeypatch.setattr(ctem_cve_software, "read_cve_software", _slow)
+    monkeypatch.setattr(cve_reads, "read_cve_software", _slow)
     monkeypatch.setattr(ctem_cve_software, "LOOKUP_TIMEOUT_SECONDS", 0.05)
     found = await ctem_cve_software.cve_software(object(), "00000000-0000-0000-0000-000000000001", ["CVE-2015-5123"])
     assert found == ((), ctem_cve_software.LOOKUP_FAILED)

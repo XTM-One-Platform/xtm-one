@@ -5,7 +5,7 @@
 OpenAEV posts its instance base URL as ``platform_url`` in every webhook delivery, and before
 #4566 the listener stored it as is in ``evidence.platform_url``: the Loop trace and the case rows
 linked every OpenAEV finding, asset, scenario and simulation to the OpenAEV home. The listener
-now stores the object's own page (:func:`~app.services.ctem_signal_listeners.openaev_object_url`);
+now stores the object's own page (:func:`~app.integrations.providers.openaev.deliveries.openaev_object_url`);
 this repair rewrites the stored signals the same way, from their ``resource_type`` and
 ``source_external_id``. A signal of a type with no OpenAEV detail route loses the link (never the
 home). Nothing else of the signal changes.
@@ -47,7 +47,7 @@ def repaired_evidence(evidence: dict[str, Any], external_id: str | None) -> dict
     A stored ``platform_url`` that names no object (the instance base) becomes the object's page,
     or is dropped when the signal's type has no detail route.
     """
-    from app.services.ctem_signal_listeners import openaev_object_url
+    from app.integrations.providers.openaev.deliveries import openaev_object_url
 
     stored = evidence.get("platform_url")
     if not isinstance(stored, str) or not stored.strip():

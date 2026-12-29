@@ -1097,7 +1097,7 @@ async def _read_scenario_side(
     """(scenario inject rows, simulation inject rows, failed simulation inject reads) in OpenAEV (#5670)."""
     if not user_id:
         return [], [], []
-    from app.integrations.providers.openaev._common import _api
+    from app.integrations.providers.openaev import scenario_reads
     from app.services.ctem_metrics_collector import _user_creds
 
     scenario_id = str(payload.get(SCENARIO_ID_KEY) or "").strip() or await _case_scenario(db, payload)
@@ -1109,31 +1109,31 @@ async def _read_scenario_side(
         return [], [], []
     base_url, headers = cred
 
-    async def rows_of(path: str, action: str) -> list[dict[str, Any]]:
-        resp, err = await _api(base_url, headers, "get", path, action)
-        if err or resp is None or not resp.content:
-            return []
-        data = resp.json()
-        items = data.get("content") if isinstance(data, dict) and "content" in data else data
-        if isinstance(items, dict):
-            items = [items]
-        return [r for r in items if isinstance(r, dict) and r.get("inject_id")] if isinstance(items, list) else []
-
-    rows = await rows_of(f"/api/scenarios/{scenario_id}/injects", "scenario injects at execution fault filing")
+    rows = scenario_reads.inject_rows(
+        *await scenario_reads.scenario_injects(
+            base_url, headers, scenario_id, "scenario injects at execution fault filing"
+        )
+    )
     if not rows:
         return [], [], []
     known = {str(r["inject_id"]) for r in rows}
     reads: list[dict[str, Any]] = []
     for inject_id in [i for i in unknown if i not in known][:_MAX_RESOLVED_READS]:
-        reads += await rows_of(f"/api/injects/{inject_id}", "failed simulation inject at execution fault filing")
+        reads += scenario_reads.inject_rows(
+            *await scenario_reads.inject(
+                base_url, headers, inject_id, "failed simulation inject at execution fault filing"
+            )
+        )
     simulation_id = str(payload.get(SIMULATION_ID_KEY) or "").strip() or next(
         (_exercise_id(r) for r in reads if _exercise_id(r)), ""
     )
     sim_rows: list[dict[str, Any]] = []
     signatures = [_signature(r) for r in rows]
     if simulation_id and any(signatures.count(_signature(r)) > 1 for r in reads):
-        sim_rows = await rows_of(
-            f"/api/exercises/{simulation_id}/injects", "simulation injects at execution fault filing"
+        sim_rows = scenario_reads.inject_rows(
+            *await scenario_reads.simulation_injects(
+                base_url, headers, simulation_id, "simulation injects at execution fault filing"
+            )
         )
     return rows, sim_rows, reads
 

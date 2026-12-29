@@ -13,6 +13,7 @@ import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token, build_provider_tools
 from app.integrations.providers import snyk
+from app.integrations.providers.snyk import client
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -175,6 +176,7 @@ class _Router:
 
 def _build(monkeypatch, router: _Router, token: str = _TOKEN) -> CallableToolExecutor:
     monkeypatch.setattr(snyk, "safe_request", router)
+    monkeypatch.setattr(client, "safe_request", router)
     executor = CallableToolExecutor()
     snyk.build_tools(token, executor)
     return executor
@@ -248,7 +250,7 @@ def test_the_catalog_entry_asks_for_the_token_and_an_optional_regional_url():
     ],
 )
 def test_the_base_url_defaults_and_drops_any_path(raw, expected):
-    assert snyk.snyk_base_url(raw) == expected
+    assert client.snyk_base_url(raw) == expected
 
 
 def test_the_headers_use_the_token_scheme():

@@ -34,6 +34,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.json_sql import when_json_parseable
+from app.integrations.providers.openaev import paths
 from app.models.ctem_case import OPEN_STATES
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
@@ -370,21 +371,10 @@ async def publish(db: AsyncSession, woken: Woken) -> None:
 
 async def _pages(reader: Reader, integration_id: str, path: str, filters: dict[str, Any] | None = None) -> Any:
     """The rows of an OpenAEV search, :data:`MAX_PAGES` pages at most; ``GONE`` or ``None`` when unread."""
-    from app.integrations.providers.openaev._common import _search_body
+    from app.integrations.providers.openaev import asset_reads
     from app.services.ctem_openaev_events import GONE
 
-    rows: list[dict[str, Any]] = []
-    for page in range(MAX_PAGES):
-        body = await reader(integration_id, "post", path, _search_body(page=page, size=PAGE, filter_group=filters))
-        if body is GONE:
-            return GONE
-        if not isinstance(body, dict):
-            return None
-        content = body.get("content")
-        rows += [r for r in content if isinstance(r, dict)] if isinstance(content, list) else []
-        if body.get("last") is not False:
-            break
-    return rows
+    return await asset_reads.pages(reader, integration_id, path, filters, size=PAGE, most=MAX_PAGES, gone=GONE)
 
 
 async def note_finished_scan(
@@ -419,12 +409,11 @@ async def note_finished_scan(
             ]
         if not waiting:
             return 0
-        target = quote(resource_id, safe="")
         if event == "atomic_test_finished":
-            row = await reader(integration_id, "get", f"/api/injects/{target}", None)
+            row = await reader(integration_id, "get", paths.inject(resource_id), None)
             injects = [{**row, "inject_id": resource_id}] if isinstance(row, dict) else []
         else:
-            found = await _pages(reader, integration_id, f"/api/exercises/{target}/injects/search")
+            found = await _pages(reader, integration_id, paths.simulation_injects_search(resource_id))
             injects = found if isinstance(found, list) else []
         scans = [str(r["inject_id"]) for r in injects if r.get("inject_id") and is_exposure_scan(r)]
         if not scans:
@@ -465,16 +454,11 @@ class _Look:
 
 async def _latest_scans(reader: Reader, integration_id: str, asset_id: str) -> list[str]:
     """The finished port scans OpenAEV lists on an asset, newest first (the read behind a missed delivery)."""
-    from app.integrations.providers.openaev._common import _search_body
+    from app.integrations.providers.openaev import asset_reads
     from app.services.ctem_exposure_rescan import is_exposure_scan
     from app.services.ctem_openaev_events import CLOSED_INJECT_STATUSES, atomic_test_end
 
-    body = await reader(
-        integration_id,
-        "post",
-        f"/api/assets/{quote(asset_id, safe='')}/injects/search",
-        _search_body(page=0, size=PAGE),
-    )
+    body = await asset_reads.asset_injects(reader, integration_id, quote(asset_id, safe=""), size=PAGE)
     rows = body.get("content") if isinstance(body, dict) else None
     ended: list[tuple[str, str]] = []
     for row in rows if isinstance(rows, list) else []:
@@ -496,7 +480,7 @@ async def _open_ports(
     rows = await _pages(
         reader,
         integration_id,
-        f"/api/findings/injects/{quote(inject_id, safe='')}/search",
+        paths.inject_findings_search(inject_id),
         {"mode": "and", "filters": [types]},
     )
     if not isinstance(rows, list):
@@ -523,15 +507,14 @@ async def _look(reader: Reader, integration_id: str, asset_id: str, evidence: Ma
         look.due = [i for i in await _latest_scans(reader, integration_id, asset_id) if i not in done]
         due = look.due
     for inject_id in due[:SCANS_PER_SIGNAL]:
-        inject = await reader(integration_id, "get", f"/api/injects/{quote(inject_id, safe='')}", None)
+        inject = await reader(integration_id, "get", paths.inject(inject_id), None)
         if inject is GONE:
             look.dropped.append(inject_id)
             continue
         traces = await reader(
             integration_id,
             "get",
-            f"/api/injects/execution-traces?injectId={quote(inject_id, safe='')}"
-            f"&targetId={quote(asset_id, safe='')}&targetType=ASSETS",
+            paths.asset_execution_traces(inject_id, asset_id),
             None,
         )
         if not isinstance(inject, dict) or not isinstance(traces, list):

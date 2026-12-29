@@ -215,56 +215,45 @@ def project_names(rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, str]
 async def read_issues(token: str, *, client: Any = None) -> SnykRead:
     """The open issues of every org the token reaches (``base_url||api_token``); never raises."""
     from app.core.egress import egress_client
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
-    from app.integrations.providers.snyk import REST_VERSION, build_snyk_headers, next_cursor, snyk_base_url
+
+    from . import client as snyk
 
     result = SnykRead()
-    if "||" in (token or ""):
-        base_url, api_token = (p.strip() for p in parse_compound_token(token or "", 2, greedy_last=True))
-    else:
-        base_url, api_token = "", (token or "").strip()
+    host, api_token = snyk.split_token(token)
     if not api_token:
         result.errors.append("Snyk: no API token")
         return result
-    rest = f"{snyk_base_url(base_url)}/rest"
-    headers = build_snyk_headers(api_token, json_api=True)
     own = client is None
     http = client or egress_client(timeout=60)
 
     async def _pages(url: str, action: str, params: dict[str, Any]) -> list[Mapping[str, Any]] | None:
-        rows: list[Mapping[str, Any]] = []
-        query = {**params, "version": REST_VERSION, "limit": PAGE_SIZE}
-        for _page in range(MAX_PAGES):
-            resp, err = await safe_request(
-                http, "get", url, "Snyk", action, headers=headers, params=query, retry_statuses=TRANSIENT_RETRY_STATUSES
+        try:
+            rows, cut = await snyk.read_all(
+                http, api_token, url, action, params, page_size=PAGE_SIZE, max_pages=MAX_PAGES
             )
-            if err or resp is None:
-                result.errors.append(err or f"Snyk: {action} unread")
-                return None
-            body = resp.json()
-            rows.extend(_rows(body))
-            cursor = next_cursor(body)
-            if not cursor:
-                return rows
-            query = {**query, "starting_after": cursor}
-        result.errors.append(f"Snyk: {action} cut at {MAX_PAGES} pages")
-        return None
+        except snyk.UnreadError as exc:
+            result.errors.append(exc.error or f"Snyk: {action} unread")
+            return None
+        if cut:
+            result.errors.append(f"Snyk: {action} cut at {MAX_PAGES} pages")
+            return None
+        return rows
 
     try:
         if own:
             http = await http.__aenter__()
-        orgs = await _pages(f"{rest}/orgs", "list orgs", {})
+        orgs = await _pages(snyk.orgs_url(host), "list orgs", {})
         if orgs is None:
             return result
         for org in orgs[:MAX_ORGS]:
             org_id = _text(org.get("id"))
             if not org_id:
                 continue
-            projects = await _pages(f"{rest}/orgs/{org_id}/projects", f"list projects of org {org_id}", {})
+            projects = await _pages(snyk.projects_url(host, org_id), f"list projects of org {org_id}", {})
             if projects is None:
                 continue
             issues = await _pages(
-                f"{rest}/orgs/{org_id}/issues",
+                snyk.issues_url(host, org_id),
                 f"list issues of org {org_id}",
                 {"status": "open", "ignored": "false", "type": ",".join(ISSUE_TYPES)},
             )
@@ -289,29 +278,17 @@ Reader = Callable[[str], Awaitable[SnykRead]]
 
 async def sync(db: AsyncSession, organization_id: uuid.UUID, *, reader: Reader = read_issues) -> dict[str, int]:
     """Read every connected Snyk integration the source keeps and record its open issues. Commits."""
-    from app.models.integration import Integration
     from app.services import ctem_code_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
-    from app.services.integration_tools import _get_token
+    from app.services.ctem.sources import connected
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
-    connected = await platform_connected_ids(db, (PROVIDER,))
-    # #2736: an integration taken off ``snyk:sync`` in the drawer is never read nor recorded.
-    taken_off = await excluded_integrations(db, organization_id)
-    for integration_id in sorted(connected.get(PROVIDER) or set()):
-        if integration_excluded(taken_off, PROVIDER, SOURCE_KIND, "", integration_id):
-            continue
-        integration = await db.get(Integration, uuid.UUID(integration_id))
-        if integration is None:
-            continue
-        owner = str(integration.user_id) if integration.user_id else None
-        token = await _get_token(db, integration_id, PROVIDER, user_id=owner, integ=integration)
-        if not token:
+    async for source in connected.walk(db, PROVIDER, organization_id):
+        if not source.token:
             counts["failed"] += 1
             continue
-        read = await reader(str(token).strip())
+        read = await reader(source.token)
         if read.errors:
-            logger.info("CTEM Snyk issues partly unread on %s: %s", integration_id, read.errors[:3])
+            logger.info("CTEM Snyk issues partly unread on %s: %s", source.integration_id, read.errors[:3])
             counts["failed"] += 1
         if not read.findings:
             continue

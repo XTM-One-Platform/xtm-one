@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.integrations.providers.github.deliveries import dependabot_signal_name
 from app.services import ctem_scope_gate
 from app.services import ctem_signal_listeners as listeners
-from app.services.ctem_signal_listeners import dependabot_signal_name
 
 
 def _alert(**advisory: str) -> dict[str, Any]:

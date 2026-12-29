@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 from app.core.config import settings
-from app.integrations.providers import wiz_webhooks
+from app.integrations.providers.wiz import webhooks as wiz_webhooks
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_sources as sources
 
@@ -126,7 +126,7 @@ async def test_a_resolved_finding_closes_its_members_and_records_nothing(monkeyp
         closed.append((provider, external_id))
         return 1
 
-    monkeypatch.setattr(listeners, "_close_at_source", _close)
+    monkeypatch.setattr(listeners, "close_at_source", _close)
     payload = _vuln(trigger=trigger)
     key = wiz_webhooks.event_key(payload)
     assert await listeners.note_event("wiz", key, payload, verified=False) is False

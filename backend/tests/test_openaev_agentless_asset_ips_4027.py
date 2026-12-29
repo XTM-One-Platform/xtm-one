@@ -14,9 +14,9 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import inventory_reads
 from app.services import ctem_scope_gate as gate
 from app.services.inventory import platform_import as imp
-from app.services.inventory.connectors import openaev
 from app.services.organization import profile as oc
 
 IP = "207.148.96.56"
@@ -37,7 +37,7 @@ def _search_stub(monkeypatch: pytest.MonkeyPatch, rows: dict[str, list[dict[str,
     async def fake_search(base_url, headers, path, filter_group, text=""):
         return imp.ReadResult(rows=[dict(r) for r in rows[path]], total=len(rows[path]))
 
-    monkeypatch.setattr(openaev, "_openaev_search", fake_search)
+    monkeypatch.setattr(inventory_reads, "_openaev_search", fake_search)
 
 
 @pytest.mark.parametrize(
@@ -54,9 +54,9 @@ async def test_an_agentless_web_application_keeps_its_ips_from_both_searches(
     monkeypatch: pytest.MonkeyPatch, endpoint_rows: list[dict[str, Any]], asset_rows: list[dict[str, Any]]
 ) -> None:
     _search_stub(monkeypatch, {"/api/endpoints/search": endpoint_rows, "/api/assets/search": asset_rows})
-    read = await openaev._openaev_inventory("https://aev", {}, None)
+    read = await inventory_reads._openaev_inventory("https://aev", {}, None)
     assert [r["asset_id"] for r in read.rows] == ["w-4027"]
-    entry = openaev.openaev_asset(read.rows[0])
+    entry = inventory_reads.openaev_asset(read.rows[0])
     assert entry is not None
     assert entry.ip == [IP]
     assert entry.category == "web_application"
@@ -64,12 +64,12 @@ async def test_an_agentless_web_application_keeps_its_ips_from_both_searches(
 
 
 def test_the_seen_ip_stands_in_when_the_ip_list_is_empty() -> None:
-    entry = openaev.openaev_asset({**WEB_APP, "asset_ips": [], "asset_seen_ip": IP})
+    entry = inventory_reads.openaev_asset({**WEB_APP, "asset_ips": [], "asset_seen_ip": IP})
     assert entry is not None and entry.ip == [IP]
     # The list wins when both are set.
-    both = openaev.openaev_asset({**WEB_APP, "asset_ips": ["10.0.0.1"], "asset_seen_ip": IP})
+    both = inventory_reads.openaev_asset({**WEB_APP, "asset_ips": ["10.0.0.1"], "asset_seen_ip": IP})
     assert both is not None and both.ip == ["10.0.0.1"]
-    none = openaev.openaev_asset({**WEB_APP, "asset_ips": [], "asset_seen_ip": ""})
+    none = inventory_reads.openaev_asset({**WEB_APP, "asset_ips": [], "asset_seen_ip": ""})
     assert none is not None and none.ip == []
 
 
@@ -86,7 +86,7 @@ def _facts(evidence: dict[str, Any]) -> gate.SignalFacts:
 
 
 def test_a_case_naming_the_ip_of_an_inventory_record_does_not_list_it_as_not_in_inventory() -> None:
-    entry = openaev.openaev_asset({**WEB_APP, "asset_type": "asset"})
+    entry = inventory_reads.openaev_asset({**WEB_APP, "asset_type": "asset"})
     assert entry is not None
     before = oc.OrganizationProfile(assets_exposure=[entry.model_copy(update={"ip": []})])
     after = oc.OrganizationProfile(assets_exposure=[entry])

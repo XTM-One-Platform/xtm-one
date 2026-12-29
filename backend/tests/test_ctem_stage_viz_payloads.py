@@ -11,6 +11,8 @@ identical with or without them.
 from __future__ import annotations
 
 from app.api.v1.ctem_metrics import _stage_viz
+from app.integrations.providers.openaev import _common as openaev_common
+from app.integrations.providers.openaev import posture_reads as aev_posture
 from app.services import ctem_metrics_collector as collector
 from app.services.ctem_scoring import compute_posture
 
@@ -104,10 +106,10 @@ async def test_domain_coverage_breakdown_lists_every_core_domain(monkeypatch):
             return _FakeResp([{"domain": "u-end", "count": 12}, {"domain": "u-cloud", "count": 0}]), None
         raise AssertionError(path)
 
-    monkeypatch.setattr(collector, "_api", fake_api)
-    covered, total, breakdown = await collector._aev_domain_coverage("http://fake", {}, None)
+    monkeypatch.setattr(openaev_common, "_api", fake_api)
+    covered, total, breakdown = await aev_posture._aev_domain_coverage("http://fake", {}, None)  # type: ignore[arg-type]
     assert (covered, total) == (1, 7)
-    assert [d["name"] for d in breakdown] == list(collector._AEV_CORE_DOMAINS)
+    assert [d["name"] for d in breakdown] == list(aev_posture._AEV_CORE_DOMAINS)  # type: ignore[union-attr]
     assert sum(1 for d in breakdown if d["covered"]) == covered
     endpoint = next(d for d in breakdown if d["name"] == "Endpoint")
     assert endpoint == {"name": "Endpoint", "covered": True, "contracts": 12}
@@ -119,8 +121,8 @@ async def test_domain_coverage_breakdown_none_when_unresolved(monkeypatch):
             return None, "unavailable"
         return _FakeResp([{"domain": "uuid-x", "count": 3}]), None
 
-    monkeypatch.setattr(collector, "_api", fake_api)
-    covered, _total, breakdown = await collector._aev_domain_coverage("http://fake", {}, None)
+    monkeypatch.setattr(openaev_common, "_api", fake_api)
+    covered, _total, breakdown = await aev_posture._aev_domain_coverage("http://fake", {}, None)  # type: ignore[arg-type]
     assert covered is None and breakdown is None
 
 

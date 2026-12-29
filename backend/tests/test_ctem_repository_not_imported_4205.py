@@ -18,6 +18,7 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.providers.github import deliveries as github
 from app.services import ctem_repository_scope_repair as repair
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
@@ -74,11 +75,11 @@ def test_the_dependabot_listener_flags_a_fork_and_an_archived_repository() -> No
 
 def test_the_other_repository_listeners_flag_a_fork() -> None:
     repository = {"id": 77, "full_name": FORK, "fork": True}
-    assert listeners.repository_scope(repository) == {gate.REPOSITORY_FORK: True}
-    secret = listeners._secret_scanning_signal(
+    assert github.repository_scope(repository) == {gate.REPOSITORY_FORK: True}
+    secret = github.secret_scanning_signal(
         {"alert": {"number": 1, "secret_type": "github_pat"}, "repository": repository}
     )
-    code = listeners._code_scanning_signal({"alert": {"number": 2, "rule": {"id": "py/sql"}}, "repository": repository})
+    code = github.code_scanning_signal({"alert": {"number": 2, "rule": {"id": "py/sql"}}, "repository": repository})
     for signal in (secret, code):
         assert signal is not None
         assert signal["evidence"][gate.REPOSITORY_FORK] is True

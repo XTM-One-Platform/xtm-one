@@ -534,8 +534,12 @@ jobs:
           df -h /
           docker system df || true
 
+      # The next two steps keep evidence for a person to read. In a merge group a
+      # storage or network error there must not eject a pull request whose tests
+      # passed. The nightly run keeps the error: its shard weights read the results.
       - name: Upload Playwright report
         if: always()
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report-${{ matrix.project }}-${{ strategy.job-index }}
@@ -544,6 +548,7 @@ jobs:
 
       - name: Upload test results (screenshots / videos)
         if: always()
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: actions/upload-artifact@v7
         with:
           name: test-results-${{ matrix.project }}-${{ strategy.job-index }}

@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_background_passes as passes
 from app.services import ctem_cve_software, ctem_threat_software
 from app.services import ctem_scope_gate as gate
@@ -225,7 +226,7 @@ async def test_hanging_reads_never_carry_the_pass_past_its_deadline(
         await ctem_cve_software.cve_software(db, uuid.uuid4(), ["CVE-2023-38646"])
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
-    monkeypatch.setattr(ctem_cve_software, "read_cve_software", _hang)
+    monkeypatch.setattr(cve_reads, "read_cve_software", _hang)
     monkeypatch.setattr(store, "_with_remote_software", _remote)
     monkeypatch.setattr(store, "DECIDE_RESERVE_SECONDS", 0.2)
     rows = [_row(n) for n in range(50)]

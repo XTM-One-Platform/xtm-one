@@ -236,7 +236,7 @@ OpenAEV taxonomy: `x_opencti_system_category` (vocabulary `system_category_ov`),
 `x_opencti_internet_facing` (yes, no, unknown), `x_opencti_environment`, `x_opencti_owner` and
 `x_opencti_platform`. It still has no group, no network or cloud facts and no endpoint facts.
 
-The import of Settings > Organization (`backend/app/services/inventory/connectors/opencti.py`,
+The import of Settings > Organization (`backend/app/integrations/providers/opencti/systems.py`,
 `opencti_system`) maps a System as follows:
 
 | Profile field | OpenCTI attribute | Fallback |
@@ -857,7 +857,7 @@ repository): an inventory asset, never a primary asset.
   (`primaryAssets.getPrimaryAssets` per organization), criticality = the highest rated need, `min_criticality`
   empty by default (every primary asset). Rows an older build imported from supporting assets are superseded at
   the next sync (`ReadResult.superseded`); a row a person typed is kept.
-- Assets import (`organization_context_opencrq_assets`, `_read_opencrq_assets`): OpenCRQ is an `assets` source.
+- Assets import (`providers/opencrq/supporting_assets.py`, `_read_opencrq_assets`): OpenCRQ is an `assets` source.
   `supportingAssets.listSupportingAssets` is read page by page (500 a page), filtered on category, subcategory and
   `min_criticality` (empty: every asset, `unknown` included); `supportingAssets.getSupportingAsset` is read for at
   most 500 assets per run, the most critical first, for the identity keys of `properties` (typed

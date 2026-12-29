@@ -24,13 +24,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+from app.integrations.providers.github import dependabot_gone as gone
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_loop as loop
-from app.services import ctem_dependabot_gone as gone
 
 NOW = datetime(2026, 12, 8, 17, 0, tzinfo=UTC)
 REPO = "FiligranHQ/scred-project"

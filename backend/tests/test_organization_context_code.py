@@ -9,6 +9,13 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github import GITHUB_API
+from app.integrations.providers.github.code_host import github_repo_row, github_sbom_software
+from app.integrations.providers.gitlab.code_host import (
+    gitlab_dependency_findings,
+    gitlab_dependency_software,
+    gitlab_project_row,
+)
 from app.services.inventory import asset_identity as ident
 from app.services.inventory.connectors import code
 from app.services.organization.profile import AssetEntry
@@ -68,7 +75,7 @@ GITHUB_SBOM = {
 
 
 def test_github_repository_row_is_a_code_repository_keyed_on_host_and_id() -> None:
-    row = code.github_repo_row(GITHUB_REPO)
+    row = github_repo_row(GITHUB_REPO)
     assert row["category"] == "source_code" and row["subcategory"] == "code_repository"
     assert row["source"] == "github" and row["external_id"] == "4242"
     assert row["cloud_resource_id"] == "github.com:repository:4242"
@@ -82,7 +89,7 @@ def test_github_repository_row_is_a_code_repository_keyed_on_host_and_id() -> No
 
 
 def test_gitlab_project_row_internal_is_not_internet_facing_and_archived_is_inactive() -> None:
-    row = code.gitlab_project_row(GITLAB_PROJECT, host="gitlab.acme.io")
+    row = gitlab_project_row(GITLAB_PROJECT, host="gitlab.acme.io")
     assert row["name"] == "acme/platform/web"
     assert row["cloud_resource_id"] == "gitlab.acme.io:repository:77"
     assert row["internet_facing"] == "no"
@@ -93,7 +100,7 @@ def test_gitlab_project_row_internal_is_not_internet_facing_and_archived_is_inac
 def test_filters_leave_out_archived_and_forks_unless_asked() -> None:
     archived = {**GITHUB_REPO, "archived": True}
     fork = {**GITHUB_REPO, "fork": True}
-    row = code.github_repo_row(GITHUB_REPO)
+    row = github_repo_row(GITHUB_REPO)
     assert code.keep_repository(row, GITHUB_REPO, {})
     assert not code.keep_repository(row, archived, {})
     assert code.keep_repository(row, archived, {"include_archived": "true"})
@@ -102,7 +109,7 @@ def test_filters_leave_out_archived_and_forks_unless_asked() -> None:
 
 
 def test_github_sbom_lists_dependencies_with_purl_and_drops_the_repository_itself() -> None:
-    software = code.github_sbom_software(GITHUB_SBOM, repository="acme/api")
+    software = github_sbom_software(GITHUB_SBOM, repository="acme/api")
     products = {s["product"]: s for s in software}
     assert "com.github.acme/api" not in products
     assert products["pip:jinja2"]["version"] == "3.1.2"
@@ -111,7 +118,7 @@ def test_github_sbom_lists_dependencies_with_purl_and_drops_the_repository_itsel
 
 
 def test_gitlab_dependencies_get_a_purl_from_their_package_manager() -> None:
-    software = code.gitlab_dependency_software(
+    software = gitlab_dependency_software(
         [
             {"name": "lodash", "version": "4.17.20", "package_manager": "yarn"},
             {"name": "org.apache.logging.log4j:log4j-core", "version": "2.14.1", "package_manager": "maven"},
@@ -131,7 +138,7 @@ def test_next_link_reads_the_rel_next_url() -> None:
 
 
 def test_the_same_repository_from_two_sources_merges_on_its_resource_id() -> None:
-    github_row = code.github_repo_row(GITHUB_REPO)
+    github_row = github_repo_row(GITHUB_REPO)
     other = {"source": "openaev", "external_id": "aev-1", "cloud_resource_id": "GitHub.com:repository:4242"}
     records = [
         ident.SourceRecord(source=r["source"], external_id=r["external_id"], identifiers=ident._asset_ids(r))
@@ -143,8 +150,8 @@ def test_the_same_repository_from_two_sources_merges_on_its_resource_id() -> Non
 
 
 def test_a_renamed_repository_keeps_its_identity() -> None:
-    before = code.github_repo_row(GITHUB_REPO)
-    after = code.github_repo_row({**GITHUB_REPO, "full_name": "acme/api-v2", "name": "api-v2"})
+    before = github_repo_row(GITHUB_REPO)
+    after = github_repo_row({**GITHUB_REPO, "full_name": "acme/api-v2", "name": "api-v2"})
     assert before["cloud_resource_id"] == after["cloud_resource_id"]
 
 
@@ -176,7 +183,7 @@ class _Client:
 
 
 def test_github_read_pages_repositories_and_reads_each_sbom() -> None:
-    api = code.GITHUB_API
+    api = GITHUB_API
     client = _Client(
         {
             f"{api}/orgs/acme/repos?per_page=100&type=all&page=2": _Resp(200, []),
@@ -197,7 +204,7 @@ def test_github_read_pages_repositories_and_reads_each_sbom() -> None:
 
 
 def test_github_without_dependency_graph_still_syncs_the_repository() -> None:
-    api = code.GITHUB_API
+    api = GITHUB_API
     client = _Client({f"{api}/orgs/acme/repos": _Resp(200, [GITHUB_REPO])})
     read = asyncio.run(code.read_repositories("github", "t", api, {"organizations": "acme"}, limit=100, client=client))
     assert [r["external_id"] for r in read.rows] == ["4242"]
@@ -239,8 +246,8 @@ GITLAB_DEPS = [
 
 
 def test_gitlab_dependency_vulnerabilities_become_findings_on_the_repository() -> None:
-    row = code.gitlab_project_row({**GITLAB_PROJECT, "archived": False}, host="gitlab.acme.io")
-    findings = code.gitlab_dependency_findings(GITLAB_DEPS, project=row, host="gitlab.acme.io")
+    row = gitlab_project_row({**GITLAB_PROJECT, "archived": False}, host="gitlab.acme.io")
+    findings = gitlab_dependency_findings(GITLAB_DEPS, project=row, host="gitlab.acme.io")
     assert len(findings) == 1  # one per vulnerability id, an id-less one skipped
     f = findings[0]
     assert f["external_id"] == "77:9001" and f["package"] == "lodash" and f["version"] == "4.17.20"
@@ -289,14 +296,14 @@ def test_gitlab_repository_sync_reads_no_finding() -> None:
 
 
 def test_a_refused_listing_names_the_scope_to_grant() -> None:
-    api = code.GITHUB_API
+    api = GITHUB_API
     client = _Client({f"{api}/user/repos": _Resp(403, {})})
     read = asyncio.run(code.read_repositories("github", "t", api, {}, limit=100, client=client))
     assert read.error and "read:org" in read.error and not read.rows
 
 
 def test_dependencies_can_be_switched_off() -> None:
-    api = code.GITHUB_API
+    api = GITHUB_API
     client = _Client({f"{api}/orgs/acme/repos": _Resp(200, [GITHUB_REPO])})
     read = asyncio.run(
         code.read_repositories(

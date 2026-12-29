@@ -38,13 +38,14 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
 from app.core.egress import egress_client
-from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
+
+from .client import PROVIDER, SOFTWARE_EXPORT, VULNERABILITIES_EXPORT, api_root, call, split_token
 
 logger = logging.getLogger(__name__)
 
@@ -61,41 +62,12 @@ register_signal_sources(
     after_asset_writes=f"{__name__}.signals",
 )
 
-_PROVIDER = "runZero"
 _SOURCE = "integration:runzero"
-DEFAULT_BASE_URL = "https://console.runzero.com"
-_API_PATH = "/api/v1.0"
 _DEFAULT_TIMEOUT = 60
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 200
 
 TASK_STATUSES = ("processed", "failed", "stopped", "active", "new", "waiting")
-
-
-def runzero_base_url(base_url: str) -> str:
-    """The console host with no path: empty gives ``https://console.runzero.com``.
-
-    Shared by the tools and the connectivity test. An ``http://`` URL keeps its
-    scheme so the call fails visibly instead of being upgraded silently.
-    """
-    raw = (base_url or "").strip()
-    if not raw:
-        return DEFAULT_BASE_URL
-    if "://" not in raw:
-        raw = f"https://{raw}"
-    parsed = urlparse(raw)
-    if not parsed.netloc:
-        return DEFAULT_BASE_URL
-    return f"{parsed.scheme}://{parsed.netloc}"
-
-
-def build_runzero_headers(api_token: str) -> dict[str, str]:
-    """The one header builder, shared with the connectivity test."""
-    return {
-        "Authorization": f"Bearer {api_token}",
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-    }
 
 
 def _seg(value: Any) -> str:
@@ -188,12 +160,8 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     Missing credentials still build the full tool surface: the call-time guard
     then answers a clear configuration error.
     """
-    if "||" in (token or ""):
-        base_url, api_token = parse_compound_token(token or "", 2, greedy_last=True)
-    else:
-        base_url, api_token = "", token
-    api = f"{runzero_base_url(base_url or '')}{_API_PATH}"
-    api_token = (api_token or "").strip()
+    base_url, api_token = split_token(token)
+    api = api_root(base_url)
 
     def _missing() -> str | None:
         if not api_token:
@@ -214,17 +182,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         """One API call: ``(json or None, error)``. A read retries transient 5xx; a write never does."""
         if err := _missing():
             return None, err
-        kwargs: dict[str, Any] = {"headers": build_runzero_headers(api_token)}
-        if params:
-            kwargs["params"] = {k: v for k, v in params.items() if v not in (None, "")}
-        if body is not None:
-            kwargs["json"] = body
-        if read:
-            kwargs["retry_statuses"] = TRANSIENT_RETRY_STATUSES
+        query = {k: v for k, v in params.items() if v not in (None, "")} if params else None
         async with egress_client(timeout=_DEFAULT_TIMEOUT) as client:
-            resp, err = await safe_request(client, method, f"{api}{path}", _PROVIDER, action, **kwargs)
+            resp, err = await call(client, api, api_token, method, path, action, params=query, body=body, retry=read)
         if err or resp is None:
-            return None, err or f"Error: {_PROVIDER} {action} returned no response."
+            return None, err or f"Error: {PROVIDER} {action} returned no response."
         try:
             return resp.json(), None
         except Exception:
@@ -307,7 +269,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     async def list_runzero_vulnerabilities(search: str = "", count: int = _DEFAULT_LIMIT) -> str:
         """Vulnerabilities found on the assets, from the export API."""
         data, err = await _call(
-            "get", "/export/org/vulnerabilities.json", "export vulnerabilities", params={"search": search.strip()}
+            "get", VULNERABILITIES_EXPORT, "export vulnerabilities", params={"search": search.strip()}
         )
         if err:
             return err
@@ -333,9 +295,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
 
     async def list_runzero_software(search: str = "", count: int = _DEFAULT_LIMIT) -> str:
         """Software found on the assets, from the export API."""
-        data, err = await _call(
-            "get", "/export/org/software.json", "export software", params={"search": search.strip()}
-        )
+        data, err = await _call("get", SOFTWARE_EXPORT, "export software", params={"search": search.strip()})
         if err:
             return err
         rows = _rows(data)

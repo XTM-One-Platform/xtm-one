@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.integrations.providers.opencti import cve_reads
 from app.integrations.providers.opencti import cvss as shared
 from app.integrations.providers.opencti._common import _ENTITY_FIELDS, _format_entity
-from app.services import ctem_cve_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 
@@ -36,10 +36,10 @@ def test_the_gate_score_read_takes_a_v4_only_cve_with_its_version() -> None:
         {"name": "CVE-2026-0101", "x_opencti_cvss_v4_base_score": 8.2, "x_opencti_cvss_base_score": 0},
         {"name": "CVE-2026-0102", "x_opencti_cvss_v4_base_score": 8.4, "x_opencti_epss_score": 0.0052},
     ]
-    assert ctem_cve_software.highest_scores(nodes) == (8.4, 0.0052, False)
-    assert ctem_cve_software.highest_cvss_of(nodes) == shared.Cvss(8.4, "4", "opencti")
-    assert "x_opencti_cvss_v4_base_score" in ctem_cve_software._OCTI_VULN_SCORES
-    assert "x_opencti_cvss_v2_base_score" in ctem_cve_software._OCTI_VULN_SCORES
+    assert cve_reads.highest_scores(nodes) == (8.4, 0.0052, False)
+    assert cve_reads.highest_cvss_of(nodes) == shared.Cvss(8.4, "4", "opencti")
+    assert "x_opencti_cvss_v4_base_score" in cve_reads._OCTI_VULN_SCORES
+    assert "x_opencti_cvss_v2_base_score" in cve_reads._OCTI_VULN_SCORES
 
 
 def test_cvss_min_weighs_a_v4_only_cve_on_its_v4_score_and_records_the_version() -> None:

@@ -17,10 +17,11 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
-from app.services import ctem_cve_software, ctem_ticketing
+from app.services import ctem_ticketing
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 CVE = "CVE-2026-13579"
@@ -70,7 +71,7 @@ def test_opencti_remediating_software_is_read_per_cve_and_product() -> None:
         {"from": {"name": "Google Chrome", "version": CHROME_FIX}, "to": {"name": CVE}},
         {"from": {"name": "No version", "version": ""}, "to": {"name": CVE}},
     ]
-    assert ctem_cve_software.product_fixes(relations) == OPENCTI
+    assert cve_reads.product_fixes(relations) == OPENCTI
 
 
 def test_acceptance_1_the_case_takes_every_product_opencti_fixes_and_reads_b_below_its_fix() -> None:

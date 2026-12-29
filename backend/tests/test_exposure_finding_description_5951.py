@@ -10,10 +10,11 @@ import json
 from types import SimpleNamespace
 from typing import Any
 
+from app.integrations.providers.github import deliveries as github
 from app.integrations.providers.opencrq.procedure_manifest import parse_manifest
 from app.integrations.providers.snyk import signals as snyk
+from app.integrations.providers.wiz import deliveries as wiz
 from app.integrations.providers.wiz import signals as wiz_findings
-from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_distribution_opencrq as ev
 from app.services import exposure_findings as ef
 from app.services.inventory import outbound_opencrq as out
@@ -90,13 +91,13 @@ def _body(row: dict[str, Any], inputs: frozenset[str]) -> dict[str, Any]:
 
 
 def test_code_scanning_keeps_the_rule_help_as_its_description() -> None:
-    fields = listeners._code_scanning_signal(_code_scanning_payload(full_description=RULE_HELP))
+    fields = github.code_scanning_signal(_code_scanning_payload(full_description=RULE_HELP))
     assert fields is not None and fields["description"] == RULE_HELP
     assert "description" not in fields["evidence"]  # the case evidence is unchanged
     row = ef.from_signal_fields(fields, asset_key=REPO_KEY, trigger_path="new_vulnerability")
     assert row is not None and row.description == RULE_HELP and row.values()["description"] == RULE_HELP
     # Without a long help, the rule's short description is the description.
-    short = listeners._code_scanning_signal(_code_scanning_payload())
+    short = github.code_scanning_signal(_code_scanning_payload())
     assert short is not None and short["description"] == RULE_TEXT
 
 
@@ -114,13 +115,13 @@ def test_wiz_issue_and_vulnerability_keep_their_description() -> None:
         "resource": {"id": "arn:aws:s3:::acme", "name": "acme"},
         "trigger": {"type": "Created"},
     }
-    fields = listeners._wiz_signal(row, issue)  # type: ignore[arg-type]
+    fields = wiz.signal(row, issue)  # type: ignore[arg-type]
     assert fields is not None and fields["description"] == "The bucket grants read access to everyone."
     # The rule's description stands in when the issue carries none.
     body.pop("description")
     rule["description"] = "Public S3 buckets expose their objects."
-    assert listeners.wiz_description(body) == "Public S3 buckets expose their objects."
-    assert listeners.wiz_description({"name": "x"}) == ""
+    assert wiz.description(body) == "Public S3 buckets expose their objects."
+    assert wiz.description({"name": "x"}) == ""
     # A Wiz vulnerability finding read by the sync keeps its CVE description.
     node = {
         "id": "vf-1",
@@ -134,7 +135,7 @@ def test_wiz_issue_and_vulnerability_keep_their_description() -> None:
 
 def test_dependabot_and_snyk_keep_their_description() -> None:
     row = SimpleNamespace(trigger_path="new_vulnerability")
-    fields = listeners._dependabot_signal(
+    fields = github.dependabot_signal(
         row,  # type: ignore[arg-type]
         {
             "action": "created",
@@ -178,7 +179,7 @@ def test_a_source_without_description_keeps_none() -> None:
 
 
 def _weakness_finding() -> dict[str, Any]:
-    fields = listeners._code_scanning_signal(_code_scanning_payload(full_description=RULE_HELP))
+    fields = github.code_scanning_signal(_code_scanning_payload(full_description=RULE_HELP))
     assert fields is not None
     row = ef.from_signal_fields(fields, asset_key=REPO_KEY, trigger_path="new_vulnerability")
     assert row is not None
@@ -247,7 +248,7 @@ def test_a_manifest_naming_neither_keeps_the_body_of_today() -> None:
 def test_a_renamed_rule_sends_the_same_external_id_with_the_new_name() -> None:
     inputs = ev.evidence_inputs(_manifest("weakness", "name", "description"))
     first = _body(_weakness_finding(), inputs)
-    fields = listeners._code_scanning_signal(_code_scanning_payload("SQL query built from user input"))
+    fields = github.code_scanning_signal(_code_scanning_payload("SQL query built from user input"))
     assert fields is not None
     row = ef.from_signal_fields(fields, asset_key=REPO_KEY, trigger_path="new_vulnerability")
     assert row is not None

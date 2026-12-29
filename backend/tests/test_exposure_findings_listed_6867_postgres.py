@@ -18,6 +18,7 @@ from alembic.operations import Operations
 from sqlalchemy import func, select, update
 
 from app.integrations.finding_states import PUSHED, HeldFinding, ListedFinding, StateRead
+from app.integrations.providers.openaev.signal_resync import finding_delivery
 from app.models.ctem_added_source import CtemAddedSource
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
@@ -28,7 +29,6 @@ from app.services import exposure_finding_assets as links
 from app.services import exposure_finding_counts as counts
 from app.services import exposure_finding_states as states
 from app.services import exposure_findings as ef
-from app.services.ctem_signal_resync import finding_delivery
 from tests import test_ctem_held_close_6580_postgres as cases
 from tests.scratch_database import ALL_TABLES, scratch_database
 

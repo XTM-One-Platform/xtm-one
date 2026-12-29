@@ -28,6 +28,7 @@ from app.services import exposure_findings as ef
 from app.services import exposure_findings_push as push
 from app.services.inventory import opencrq_primary_assets, outbound_opencrq, outbound_opencti
 from app.services.inventory import sync as osync
+from tests.opencrq_stub import stub_trpc
 from tests.scratch_database import ScratchDatabase, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -107,7 +108,7 @@ async def opencrq(db: ScratchDatabase, monkeypatch: pytest.MonkeyPatch) -> _Open
 
         return stub
 
-    monkeypatch.setattr(crq_api, "_trpc", module.trpc)
+    stub_trpc(monkeypatch, module.trpc)
     monkeypatch.setattr(crq_api, "_resolve_tenant", answers(("t", None)))
     monkeypatch.setattr(opencrq_primary_assets, "_opencrq_connection", answers(("https://crq", {})))
     monkeypatch.setattr(outbound_opencrq, "served_features", answers((True, True, frozenset(), frozenset())))

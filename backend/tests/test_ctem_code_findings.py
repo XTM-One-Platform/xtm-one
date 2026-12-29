@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.core.config import settings
+from app.integrations.providers.gitlab.code_findings import GITLAB, signal_fields
 from app.services import ctem_case_loop, ctem_code_findings, ctem_scope_gate_store, ctem_signals, ctem_source_reopen
 
 ORG = uuid.uuid4()
@@ -33,7 +34,7 @@ FINDING = {
 
 
 def test_a_finding_is_a_signal_on_its_repository() -> None:
-    fields = ctem_code_findings.signal_fields(FINDING)
+    fields = signal_fields(FINDING)
     assert fields is not None
     assert (fields["external_id"], fields["ref"]) == ("77:9001", "lodash")
     evidence = fields["evidence"]
@@ -44,9 +45,9 @@ def test_a_finding_is_a_signal_on_its_repository() -> None:
 
 
 def test_an_unknown_version_is_not_written_and_a_keyless_finding_is_nothing() -> None:
-    fields = ctem_code_findings.signal_fields({**FINDING, "version": "unknown"})
+    fields = signal_fields({**FINDING, "version": "unknown"})
     assert fields is not None and "installed_version" not in fields["evidence"]
-    assert ctem_code_findings.signal_fields({**FINDING, "external_id": ""}) is None
+    assert signal_fields({**FINDING, "external_id": ""}) is None
 
 
 def test_only_the_projects_read_whole_close_their_gone_findings() -> None:
@@ -96,7 +97,7 @@ async def test_record_findings_records_through_the_intake_and_closes_the_gone(mo
     monkeypatch.setattr(ctem_source_reopen, "reopen_listed", AsyncMock(return_value=0))
     monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
 
-    counts = await ctem_code_findings.record_findings(_Db(), {"77": [FINDING]}, organization_id=ORG)
+    counts = await ctem_code_findings.record_findings(_Db(), {"77": [FINDING]}, organization_id=ORG, spec=GITLAB)
     assert counts == {"recorded": 1, "closed": 1}
     signal = recorded[0]["signal"]
     assert (signal.trigger_path, signal.lens, signal.subject_kind) == ("code_flaw", "inside", "code")
@@ -107,7 +108,7 @@ async def test_record_findings_records_through_the_intake_and_closes_the_gone(mo
 
 async def test_record_findings_is_off_in_copilot_and_never_raises(monkeypatch) -> None:
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: True), raising=False)
-    assert await ctem_code_findings.record_findings(_Db(), {"77": [FINDING]}, organization_id=ORG) == {
+    assert await ctem_code_findings.record_findings(_Db(), {"77": [FINDING]}, organization_id=ORG, spec=GITLAB) == {
         "recorded": 0,
         "closed": 0,
     }
@@ -117,6 +118,6 @@ async def test_record_findings_is_off_in_copilot_and_never_raises(monkeypatch) -
         raise RuntimeError("database down")
 
     monkeypatch.setattr(ctem_signals, "record_signal", _boom)
-    counts = await ctem_code_findings.record_findings(_Db(), {"77": [FINDING]}, organization_id=ORG)
+    counts = await ctem_code_findings.record_findings(_Db(), {"77": [FINDING]}, organization_id=ORG, spec=GITLAB)
     # #5136: the failure is carried to the caller with its reason, never only logged.
     assert (counts["recorded"], counts["closed"]) == (0, 0) and "database down" in counts["error"]

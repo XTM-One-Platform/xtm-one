@@ -10,17 +10,18 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import deliveries as openaev
+from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_view as view
 from app.services import ctem_finding_subject_repair as repair
 from app.services import ctem_primary_assets as primary
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
 from app.services.ctem_signals import finding_ref_id
 
 
 def _fields(raw: dict[str, Any]) -> dict[str, Any]:
-    payload = resync.finding_delivery(raw, "https://aev.example/")
+    payload = openaev_resync.finding_delivery(raw, "https://aev.example/")
     assert payload is not None
     found = listeners.match("openaev", "finding_created", payload)
     assert found is not None
@@ -117,7 +118,7 @@ def test_the_repair_takes_the_named_asset_before_the_host_the_value_names() -> N
     fields = _fields(raw)
     assert fields["ref"] == "mac-endpoint-1"
     named = repair.stored_asset_names(fields["evidence"])
-    assert listeners.finding_subject(fields["evidence"], named) == fields["ref"]
+    assert openaev.finding_subject(fields["evidence"], named) == fields["ref"]
 
 
 @pytest.mark.parametrize("finding_type", ["computer", "asset"])
@@ -133,7 +134,7 @@ def test_the_repair_leaves_a_computer_value_out_of_the_named_assets(finding_type
     assert fields["ref"] == "dc01-endpoint"
     named = repair.stored_asset_names(fields["evidence"])
     assert named == ["dc01-endpoint"]
-    assert listeners.finding_subject(fields["evidence"], named) == fields["ref"]
+    assert openaev.finding_subject(fields["evidence"], named) == fields["ref"]
 
 
 def test_the_stored_asset_names_leave_an_unnamed_asset_id_out() -> None:

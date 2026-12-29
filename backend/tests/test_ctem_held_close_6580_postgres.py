@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 import app.services.work_item as wi_service
+from app.integrations.providers.aikido.deliveries import signal as _aikido_signal
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
@@ -33,7 +34,6 @@ from app.services import ctem_decision_retarget as retarget
 from app.services import decision_router
 from app.services.channel_notices import notice
 from app.services.company_managed_writes import person_writer
-from app.services.ctem_signal_listeners import _aikido_signal
 from app.services.decision_cards import held_answer_key
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_waiting_for_person_postgres import _row

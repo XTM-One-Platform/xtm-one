@@ -4,7 +4,7 @@
 
 An opt-in, scheduled pass reads the outside view of the organization's owned
 domains and address ranges from every connected attack-surface provider the
-profile declares (``READERS``: Shodan, Censys, Google Threat Intelligence ASM), merges
+profile declares (``SURFACE_READERS``: each reader is in its vendor's package), merges
 them into one observation per public host
 (``models/ctem_surface_observation.py``) and diffs it, in code, against the
 previous pass and against the profile. Each difference is a signal of the
@@ -41,9 +41,10 @@ import ipaddress
 import logging
 import uuid
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from importlib import import_module
 from typing import Any, Protocol
 
 from sqlalchemy import Text, cast, func, select
@@ -52,12 +53,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_surface_observation import CtemSurfaceObservation
 from app.models.ctem_surface_pass import CtemSurfacePass
 from app.services import ctem_surface_crypto as crypto
+from app.services.ctem_signal_sources import SURFACE_READERS
 from app.services.ctem_surface_crypto import TlsPosture
 
 logger = logging.getLogger(__name__)
 
-#: The providers the pass can read today, by integration provider name (``READERS`` builds them).
-SUPPORTED_PROVIDERS: tuple[str, ...] = ("shodan", "censys", "gti")
+#: The providers the pass can read today, by integration provider name: those declaring a ``surface_read``.
+SUPPORTED_PROVIDERS: Collection[str] = SURFACE_READERS
 #: Providers XTM One connects that cannot fill an observation, with the reason (``dev-docs/ctem-attack-surface.md``).
 NOT_SUPPORTED: dict[str, str] = {
     "securityscorecard": "the API answers scores and findings per issue type, not a host inventory with its open ports",
@@ -2235,235 +2237,15 @@ async def repair_rolled_back_case_opened(
     }
 
 
-# ── the provider reader: Shodan ─────────────────────────────────────────
-
-_SHODAN_URL = "https://api.shodan.io"
-#: Pages read per query (#1498): ``/dns/domain`` answers ``more`` while records remain, the host
-#: search answers ``total`` at 100 matches a page. A pass costs at most
-#: ``_SHODAN_DNS_PAGES + _SHODAN_SEARCH_PAGES`` query credits per owned domain and
-#: ``_SHODAN_SEARCH_PAGES`` per range; a query that hits its bound is a truncated read.
-_SHODAN_DNS_PAGES = 5
-_SHODAN_SEARCH_PAGES = 3
+# ── the provider readers ────────────────────────────────────────────────
 
 
-class ShodanSurfaceReader:
-    """The outside view from Shodan: DNS records of each owned domain, banners of each range and domain.
-
-    Each query is paged up to its bound and recorded in ``coverage`` (pages, records,
-    truncated), so the pass knows what it read.
-    """
-
-    provider = "shodan"
-
-    def __init__(self, api_key: str):
-        self._key = api_key
-        self.coverage: list[ReadCoverage] = []
-
-    async def _get(self, path: str, action: str, params: dict[str, Any] | None = None) -> Any:
-        from app.core.egress import egress_client
-        from app.integrations.http import DEFAULT_TIMEOUT, safe_request
-
-        query = {**(params or {}), "key": self._key}
-        async with egress_client(timeout=DEFAULT_TIMEOUT) as client:
-            # 404 expected: Shodan answers it for a domain it holds no DNS data for.
-            resp, err = await safe_request(
-                client, "get", f"{_SHODAN_URL}{path}", "Shodan", action, params=query, expected_statuses={404}
-            )
-        if resp is not None and resp.status_code == 404:
-            return None  # "No information available for that domain": an empty read, not a failure
-        if resp is not None and resp.status_code in (401, 403):
-            raise SurfaceCredentialError(err or f"Shodan refused the credential to {action}")
-        if err or resp is None or not resp.is_success:
-            raise SurfaceReadError(err or f"Shodan did not answer to {action}")
-        try:
-            return resp.json()
-        except ValueError as exc:
-            raise SurfaceReadError(f"Shodan answered a non-JSON body to {action}") from exc
-
-    async def observe(self, domains: list[str], ranges: list[str]) -> list[Observation]:
-        hosts: dict[str, Observation] = {}
-        self.coverage = []
-
-        def _host(name: str, scope: str) -> Observation:
-            key = host_key(name)
-            if key not in hosts:
-                hosts[key] = Observation(host=key)
-            read = read_key(self.provider, scope)
-            if read not in hosts[key].reads:
-                hosts[key].reads.append(read)
-            return hosts[key]
-
-        # Each query fails alone (#2613): a 5xx or a rate limit on one domain or range leaves
-        # that scope unread (``failed`` coverage) and the others are still read. A refused
-        # credential stops the read, and a read where every query failed fails the pass.
-        for domain in domains:
-            try:
-                await self._dns(domain, _host)
-            except SurfaceCredentialError:
-                raise
-            except SurfaceReadError as exc:
-                self._failed(domain, "dns", exc)
-            try:
-                matches = await self._search(f"hostname:{domain}", domain)
-            except SurfaceCredentialError:
-                raise
-            except SurfaceReadError as exc:
-                self._failed(domain, "search", exc)
-                matches = []
-            self._banners(matches, lambda name, d=domain: _host(name, d))
-        for block in ranges:
-            try:
-                matches = await self._search(f"net:{block}", block)
-            except SurfaceCredentialError:
-                raise
-            except SurfaceReadError as exc:
-                self._failed(block, "search", exc)
-                matches = []
-            self._banners(matches, lambda name, b=block: _host(name, b))
-        if self.coverage and all(c.failed for c in self.coverage):
-            raise SurfaceReadError(self.coverage[0].error or "every Shodan query of the pass failed")
-        return list(hosts.values())
-
-    def _failed(self, scope: str, kind: str, exc: Exception) -> None:
-        logger.warning("CTEM attack surface pass: the Shodan %s read of %s failed: %s", kind, scope, exc)
-        self.coverage.append(ReadCoverage(self.provider, scope, kind, 0, 0, failed=True, error=str(exc)))
-
-    async def _dns(self, domain: str, host: Any) -> None:
-        """Every page of ``/dns/domain`` up to the bound: records and listed subdomains."""
-        from urllib.parse import quote
-
-        records: list[dict[str, Any]] = []
-        subdomains: list[str] = []
-        pages = 0
-        more = False
-        for page in range(1, _SHODAN_DNS_PAGES + 1):
-            data = (
-                await self._get(
-                    f"/dns/domain/{quote(domain, safe='')}",
-                    f"read the DNS records of {domain}",
-                    {"page": page} if page > 1 else None,
-                )
-                or {}
-            )
-            pages += 1
-            records.extend(r for r in data.get("data") or [] if isinstance(r, dict))
-            subdomains.extend(str(s) for s in data.get("subdomains") or [])
-            more = bool(data.get("more"))
-            if not more:
-                break
-        self.coverage.append(
-            ReadCoverage(
-                self.provider,
-                domain,
-                "dns",
-                pages,
-                len(records) + len(set(subdomains)),
-                truncated=more,
-                stop="bound" if more else "provider_end",
-            )
-        )
-        named: set[str] = set()
-        for record in records:
-            sub = str(record.get("subdomain") or "").strip()
-            name = f"{sub}.{domain}" if sub else domain
-            kind = str(record.get("type") or "").upper()
-            value = str(record.get("value") or "").strip().rstrip(".").lower()
-            # A record of any type (MX, TXT, NS included) backs the name: only a
-            # listed name that no record backs resolves to nothing (path 6).
-            named.add(host_key(name))
-            if kind in {"A", "AAAA", "CNAME"}:
-                obs = host(name, domain)
-                obs.known_since = _earliest(obs.known_since, record.get("last_seen"))
-                if value:
-                    obs.dns_target = obs.dns_target or value
-                    if kind in {"A", "AAAA"}:
-                        obs.ip = obs.ip or value
-                else:
-                    obs.resolves = False
-        for sub in dict.fromkeys(subdomains):
-            name = f"{sub}.{domain}"
-            if host_key(name) not in named:
-                host(name, domain).resolves = False
-
-    async def _search(self, query: str, scope: str) -> list[dict[str, Any]]:
-        """Every page of the host search while matches remain, up to the bound (#2969).
-
-        A short page does not end the read: Shodan answers fewer than a full page while its
-        ``total`` says more remain, so the next page is read until ``total`` is reached, a page
-        comes back empty or the bound stops it. Only a read the bound stopped with matches left
-        is truncated.
-        """
-        matches: list[dict[str, Any]] = []
-        total = 0
-        pages = 0
-        stopped_by_bound = False
-        for page in range(1, _SHODAN_SEARCH_PAGES + 1):
-            params: dict[str, Any] = {"query": query, "minify": "false"}
-            if page > 1:
-                params["page"] = page
-            data = await self._get("/shodan/host/search", f"search {query}", params) or {}
-            pages += 1
-            batch = [m for m in data.get("matches") or [] if isinstance(m, dict)]
-            matches.extend(batch)
-            try:
-                total = max(total, int(data.get("total") or 0))
-            except (TypeError, ValueError):
-                total = max(total, len(matches))
-            if not batch or len(matches) >= total:
-                break
-        else:
-            stopped_by_bound = True
-        truncated = stopped_by_bound and len(matches) < total
-        # #3079: what ended the read is named, so a short read says whether Shodan or the bound stopped it.
-        if len(matches) >= total:
-            stop = "provider_end"
-        elif truncated:
-            stop = "bound"
-        else:
-            stop = "empty_page"
-        self.coverage.append(
-            ReadCoverage(
-                self.provider, scope, "search", pages, len(matches), truncated=truncated, total=total, stop=stop
-            )
-        )
-        return matches
-
-    @staticmethod
-    def _banners(matches: list[dict[str, Any]], host: Any) -> None:
-        for match in matches:
-            ip = str(match.get("ip_str") or "")
-            names = [str(h) for h in match.get("hostnames") or []] or ([ip] if ip else [])
-            cert = ((match.get("ssl") or {}).get("cert") or {}) if isinstance(match.get("ssl"), dict) else {}
-            cert_names = [str(cert.get("subject", {}).get("CN") or "")] if isinstance(cert.get("subject"), dict) else []
-            try:
-                port = Port(
-                    int(str(match.get("port"))),
-                    str(match.get("transport") or "tcp"),
-                    str(match.get("product") or ""),
-                    # #3832: the TLS posture the banner states (versions, leaf key, signature, chain),
-                    # #3956: read on the address, so counted once per address and port.
-                    _located(crypto.from_shodan(match.get("ssl")), ip, "shodan", names, cert),
-                )
-            except (TypeError, ValueError):
-                continue
-            for name in names:
-                obs = host(name)
-                obs.ip = obs.ip or ip
-                obs.resolves = True
-                obs.known_since = _earliest(obs.known_since, match.get("timestamp"))
-                _add_port(obs.ports, port)
-                obs.cert_names = list(dict.fromkeys([*obs.cert_names, *[c for c in cert_names if c]]))
+class SurfaceReadError(RuntimeError):
+    """The provider could not be read; the pass records nothing and keeps the baseline."""
 
 
-# ── the provider reader: Censys ──────────────────────────────────────────────
-
-#: Pages read per query (#3832): the Platform search answers ``total_hits`` and a
-#: ``next_page_token`` at 100 hosts a page. A pass costs at most this many searches per owned
-#: domain and per range; a query the bound stops with hosts left is a truncated read.
-_CENSYS_SEARCH_PAGES = 3
-_CENSYS_PAGE_SIZE = 100
-#: Certificates of the presented chains read per pass, in one bulk call (the API's own cap).
-_CENSYS_CHAIN_MAX = 1000
+class SurfaceCredentialError(SurfaceReadError):
+    """The provider refused the credential (401, 403): no other query of the pass can succeed."""
 
 
 def _located(
@@ -2483,350 +2265,6 @@ def _located(
     if crypto.is_default_certificate(commons, listed if isinstance(listed, list) else [], names):
         posture = crypto.without_certificate(posture)
     return None if posture.empty else posture
-
-
-def _censys_port(
-    service: dict[str, Any], chain_keys: dict[str, str], ip: str = "", names: list[str] | None = None
-) -> Port | None:
-    try:
-        number = int(str(service.get("port")))
-    except (TypeError, ValueError):
-        return None
-    transport = str(service.get("transport_protocol") or "tcp").lower()
-    raw_software = service.get("software")
-    software: list[Any] = raw_software if isinstance(raw_software, list) else []
-    product = next(
-        (str(s.get("product")) for s in software if isinstance(s, dict) and s.get("product")),
-        str(service.get("protocol") or ""),
-    )
-    posture = _located(
-        crypto.from_censys(service, chain_keys), ip, "censys", names or [], crypto.obj(service.get("cert"))
-    )
-    return Port(number, transport, product[:100], posture)
-
-
-class CensysSurfaceReader:
-    """The outside view from the Censys Platform API v3 (#3832): the hosts a CenQL search finds
-    under each owned domain (DNS and certificate names) and in each range, with their services
-    and the TLS posture each one presents.
-
-    Same completeness rules as :class:`ShodanSurfaceReader`: each query is paged up to its bound
-    and recorded in ``coverage``; a failed query leaves its scope unread and the others are still
-    read; a refused credential stops the read; a read where every query failed fails the pass.
-    Censys lists no unresolved name, so path 6 "resolves to nothing" comes from DNS-reading
-    providers only. The chain authorities' keys come from one bulk certificate read; when it
-    fails the chains stay unknown (no change is raised on an unknown).
-    """
-
-    provider = "censys"
-
-    def __init__(self, token: str):
-        from app.integrations.providers.censys import parse_censys_token
-
-        self._organization, self._secret = parse_censys_token(token)
-        self.coverage: list[ReadCoverage] = []
-
-    async def _call(self, method: str, path: str, action: str, body: Any = None, accept: str = "") -> Any:
-        from app.core.egress import egress_client
-        from app.integrations.http import DEFAULT_TIMEOUT, TRANSIENT_RETRY_STATUSES, safe_request
-        from app.integrations.providers.censys import CENSYS_API, build_censys_headers, censys_params
-
-        kwargs: dict[str, Any] = {
-            "headers": build_censys_headers(self._secret, accept or "application/json"),
-            "params": censys_params(self._organization),
-        }
-        if body is not None:
-            kwargs["json"] = body
-        async with egress_client(timeout=DEFAULT_TIMEOUT) as client:
-            resp, err = await safe_request(
-                client,
-                method,
-                f"{CENSYS_API}{path}",
-                "Censys",
-                action,
-                expected_statuses={401, 403},
-                retry_statuses=TRANSIENT_RETRY_STATUSES,
-                **kwargs,
-            )
-        if resp is not None and resp.status_code in (401, 403):
-            raise SurfaceCredentialError(err or f"Censys refused the credential to {action}")
-        if err or resp is None or not resp.is_success:
-            raise SurfaceReadError(err or f"Censys did not answer to {action}")
-        try:
-            data = resp.json()
-        except ValueError as exc:
-            raise SurfaceReadError(f"Censys answered a non-JSON body to {action}") from exc
-        return data.get("result") if isinstance(data, dict) else None
-
-    async def observe(self, domains: list[str], ranges: list[str]) -> list[Observation]:
-        self.coverage = []
-        found: list[tuple[str, dict[str, Any]]] = []
-        queries = [(d, f'host.dns.names: "{d}" or host.services.cert.names: "{d}"') for d in domains]
-        queries += [(b, f'host.ip: "{b}"') for b in ranges]
-        for scope, query in queries:
-            try:
-                found.extend((scope, host) for host in await self._search(query, scope))
-            except SurfaceCredentialError:
-                raise
-            except SurfaceReadError as exc:
-                logger.warning("CTEM attack surface pass: the Censys read of %s failed: %s", scope, exc)
-                self.coverage.append(ReadCoverage(self.provider, scope, "search", 0, 0, failed=True, error=str(exc)))
-        if self.coverage and all(c.failed for c in self.coverage):
-            raise SurfaceReadError(self.coverage[0].error or "every Censys query of the pass failed")
-        chain_keys = await self._chain_keys([s for _, h in found for s in h.get("services") or []])
-        hosts: dict[str, Observation] = {}
-        for scope, host in found:
-            self._host(host, scope, domains, ranges, chain_keys, hosts)
-        return list(hosts.values())
-
-    async def _search(self, query: str, scope: str) -> list[dict[str, Any]]:
-        """Every page of the search while hosts remain, up to the bound."""
-        hosts: list[dict[str, Any]] = []
-        total = 0
-        pages = 0
-        token = ""
-        stopped_by_bound = False
-        for _ in range(_CENSYS_SEARCH_PAGES):
-            body: dict[str, Any] = {"query": query, "page_size": _CENSYS_PAGE_SIZE}
-            if token:
-                body["page_token"] = token
-            result = await self._call("post", "/v3/global/search/query", f"search {query}", body) or {}
-            pages += 1
-            batch = [
-                h["host_v1"]["resource"]
-                for h in result.get("hits") or []
-                if isinstance(h, dict)
-                and isinstance(h.get("host_v1"), dict)
-                and isinstance(h["host_v1"].get("resource"), dict)
-            ]
-            hosts.extend(batch)
-            try:
-                total = max(total, int(float(result.get("total_hits") or 0)))
-            except (TypeError, ValueError):
-                total = max(total, len(hosts))
-            token = str(result.get("next_page_token") or "")
-            if not batch or not token or len(hosts) >= total:
-                break
-        else:
-            stopped_by_bound = True
-        truncated = stopped_by_bound and len(hosts) < total
-        if len(hosts) >= total:
-            stop = "provider_end"
-        elif truncated:
-            stop = "bound"
-        else:
-            stop = "empty_page"
-        self.coverage.append(
-            ReadCoverage(self.provider, scope, "search", pages, len(hosts), truncated=truncated, total=total, stop=stop)
-        )
-        return hosts
-
-    async def _chain_keys(self, services: list[Any]) -> dict[str, str]:
-        """The key label of every CA certificate the services presented, in one bulk read."""
-        from app.integrations.providers.censys import ACCEPT_CERTIFICATE
-
-        fingerprints = list(dict.fromkeys(f for s in services for f in crypto.censys_chain_fingerprints(s)))
-        if not fingerprints:
-            return {}
-        try:
-            result = await self._call(
-                "post",
-                "/v3/global/asset/certificate",
-                "read the presented chains",
-                {"certificate_ids": fingerprints[:_CENSYS_CHAIN_MAX]},
-                ACCEPT_CERTIFICATE,
-            )
-        except SurfaceReadError as exc:  # a refused credential included: the hosts are read, the chains stay unknown
-            logger.warning("CTEM attack surface pass: the Censys chain read failed: %s", exc)
-            return {}
-        out: dict[str, str] = {}
-        for asset in result or []:
-            cert = asset.get("resource") if isinstance(asset, dict) else None
-            if isinstance(cert, dict):
-                label = crypto.censys_key(cert)
-                if label and cert.get("fingerprint_sha256"):
-                    out[str(cert["fingerprint_sha256"]).lower()] = label
-        return out
-
-    def _host(
-        self,
-        host: dict[str, Any],
-        scope: str,
-        domains: list[str],
-        ranges: list[str],
-        chain_keys: dict[str, str],
-        hosts: dict[str, Observation],
-    ) -> None:
-        ip = str(host.get("ip") or "").strip()
-        dns = crypto.obj(host.get("dns"))
-        services = [s for s in host.get("services") or [] if isinstance(s, dict)]
-        cert_names = [str(n) for s in services for n in crypto.obj(s.get("cert")).get("names") or []]
-        names = [host_key(n) for n in [*(dns.get("names") or []), *cert_names] if isinstance(n, str)]
-        names = list(dict.fromkeys(n for n in names if n and "*" not in n and _owned_domain(n, domains)))
-        if not names:
-            if not ip or not _in_ranges(ip, ranges):
-                return
-            names = [ip]
-        ports = [p for p in (_censys_port(s, chain_keys, ip, names) for s in services) if p is not None]
-        read = read_key(self.provider, scope)
-        for name in names:
-            obs = hosts.setdefault(name, Observation(host=name))
-            obs.ip = obs.ip or ip
-            obs.resolves = True
-            if read not in obs.reads:
-                obs.reads.append(read)
-            for service in services:
-                obs.known_since = _earliest(obs.known_since, service.get("scan_time"))
-            for port in ports:
-                _add_port(obs.ports, port)
-            obs.cert_names = list(dict.fromkeys([*obs.cert_names, *[c for c in cert_names if c]]))[:50]
-
-
-# ── the provider reader: Google Threat Intelligence ASM ────────────────
-
-#: Pages read per project and projects read per pass: a bounded cost per pass.
-_GTI_MAX_PAGES = 10
-_GTI_MAX_PROJECTS = 5
-_GTI_IP_ENTITY = "Intrigue::Entity::IpAddress"
-
-
-def _gti_ports(summary: dict[str, Any]) -> list[Port]:
-    """The open ports of an ASM IP entity (``summary.ports.tcp`` / ``udp``: a list, or null)."""
-    raw_ports = summary.get("ports")
-    ports: dict[str, Any] = raw_ports if isinstance(raw_ports, dict) else {}
-    out: list[Port] = []
-    for transport in ("tcp", "udp"):
-        for item in ports.get(transport) or []:
-            raw = item.get("port") if isinstance(item, dict) else item
-            try:
-                port = Port(int(str(raw)), transport)
-            except (TypeError, ValueError):
-                continue
-            if port.key not in {p.key for p in out}:
-                out.append(port)
-    return out
-
-
-class GtiAsmSurfaceReader:
-    """The outside view from Google Threat Intelligence ASM: the in-scope IP entities of the
-    account's ASM projects, each with its open ports and the names that resolve to it.
-
-    ASM discovers the surface from its own seeds; the reader keeps what falls under the
-    profile's owned domains or address ranges. ASM lists no unresolved name, so path 6
-    "resolves to nothing" comes from DNS-reading providers only.
-    """
-
-    provider = "gti"
-
-    def __init__(self, api_key: str):
-        from app.integrations.providers.gti._common import build_gti_headers
-
-        self._headers = build_gti_headers(api_key)
-        self.coverage: list[ReadCoverage] = []
-
-    async def _get(self, path: str, action: str, params: dict[str, Any] | None = None, project: str = "") -> Any:
-        from app.core.egress import egress_client
-        from app.integrations.http import DEFAULT_TIMEOUT, safe_request
-        from app.integrations.providers.gti._common import GTI_ASM_API
-
-        headers = {**self._headers, "PROJECT-ID": project} if project else self._headers
-        async with egress_client(timeout=DEFAULT_TIMEOUT) as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{GTI_ASM_API}{path}",
-                "Google Threat Intelligence",
-                action,
-                headers=headers,
-                params=params,
-            )
-        if err or resp is None:
-            raise SurfaceReadError(err or f"Google Threat Intelligence did not answer to {action}")
-        try:
-            return resp.json()
-        except ValueError as exc:
-            raise SurfaceReadError(f"Google Threat Intelligence answered a non-JSON body to {action}") from exc
-
-    async def observe(self, domains: list[str], ranges: list[str]) -> list[Observation]:
-        from urllib.parse import quote
-
-        from app.integrations.providers.gti.asm import _next_token, _result_list
-
-        projects = _result_list(await self._get("/projects", "list the ASM projects"))
-        hosts: dict[str, Observation] = {}
-        self.coverage = []
-        path = f"/search/entities/{quote(f'type:{_GTI_IP_ENTITY}', safe=':')}"
-        # ASM is read per project, not per owned domain: its one read covers every
-        # scope of the pass (``*``), truncated when a bound left entities unread.
-        pages = records = 0
-        truncated = len(projects) > _GTI_MAX_PROJECTS
-        for project in projects[:_GTI_MAX_PROJECTS]:
-            project_id = str(project.get("id") or "").strip()
-            if not project_id.isdigit():
-                continue
-            token = ""
-            for _ in range(_GTI_MAX_PAGES):
-                params: dict[str, Any] = {"page_size": 100}
-                if token:
-                    params["page_token"] = token
-                payload = await self._get(
-                    path, f"search the IP entities of ASM project {project_id}", params, project_id
-                )
-                pages += 1
-                for entity in _result_list(payload):
-                    records += 1
-                    self._entity(entity, domains, ranges, hosts)
-                token = _next_token(payload) or ""
-                if not token:
-                    break
-            if token:
-                truncated = True
-        self.coverage.append(ReadCoverage(self.provider, "*", "asm", pages, records, truncated=truncated))
-        return list(hosts.values())
-
-    @staticmethod
-    def _entity(entity: dict[str, Any], domains: list[str], ranges: list[str], hosts: dict[str, Observation]) -> None:
-        raw_summary = entity.get("summary")
-        summary: dict[str, Any] = raw_summary if isinstance(raw_summary, dict) else {}
-        if summary.get("scoped") is False:
-            return
-        ip = str(entity.get("name") or "").strip()
-        try:
-            ipaddress.ip_address(ip)
-        except ValueError:
-            return
-        names = [host_key(n) for n in summary.get("resolutions") or [] if _owned_domain(host_key(n), domains)]
-        if not names:
-            if not _in_ranges(ip, ranges):
-                return
-            names = [ip]
-        ports = _gti_ports(summary)
-        read = read_key(GtiAsmSurfaceReader.provider, "*")
-        for name in names:
-            obs = hosts.setdefault(name, Observation(host=name))
-            obs.ip = obs.ip or ip
-            obs.known_since = _earliest(obs.known_since, entity.get("first_seen") or summary.get("first_seen"))
-            if read not in obs.reads:
-                obs.reads.append(read)
-            for port in ports:
-                if port.key not in {p.key for p in obs.ports}:
-                    obs.ports.append(port)
-
-
-class SurfaceReadError(RuntimeError):
-    """The provider could not be read; the pass records nothing and keeps the baseline."""
-
-
-class SurfaceCredentialError(SurfaceReadError):
-    """The provider refused the credential (401, 403): no other query of the pass can succeed."""
-
-
-#: The reader of each supported provider, built from the integration's credential.
-READERS: dict[str, Any] = {
-    "shodan": ShodanSurfaceReader,
-    "censys": CensysSurfaceReader,
-    "gti": GtiAsmSurfaceReader,
-}
 
 
 def merge_observations(per_reader: list[tuple[str, list[Observation]]]) -> list[Observation]:
@@ -2915,15 +2353,15 @@ async def _reader_of(db: AsyncSession, integration_id: str) -> SurfaceReader | s
         return f"the attack surface provider {integration_id!r} is not an integration id"
     if integration is None:
         return f"the attack surface integration {integration_id} no longer exists"
-    build = READERS.get(integration.provider)
-    if build is None:
+    module = SURFACE_READERS.get(integration.provider)
+    if module is None:
         why = NOT_SUPPORTED.get(integration.provider)
         return f"{integration.provider} has no attack surface pass" + (f": {why}" if why else " yet")
     owner = str(integration.user_id) if integration.user_id else None
     token = await _get_token(db, integration_id, integration.provider, user_id=owner, integ=integration)
     if not token:
         return f"no credential could be resolved for the {integration.provider} attack surface integration"
-    reader: SurfaceReader = build(str(token).strip())
+    reader: SurfaceReader = import_module(module).READER(str(token).strip())
     return reader
 
 

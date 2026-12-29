@@ -13,9 +13,9 @@ from typing import Any
 import httpx
 import pytest
 
+from app.integrations.providers.wiz import client as wiz_client
 from app.integrations.providers.wiz import signals as findings
 from app.services import ctem_signal_sources as sources
-from app.services.inventory.connectors import wiz as org_wiz
 
 _TOKEN = "https://api.eu1.app.wiz.io/graphql||client-id||client-secret"
 _ASSET = {
@@ -152,7 +152,7 @@ def _bearer(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _token(self: Any) -> str:
         return "bearer"
 
-    monkeypatch.setattr(org_wiz._Graph, "_bearer", _token)
+    monkeypatch.setattr(wiz_client._Graph, "_bearer", _token)
 
 
 def test_an_open_finding_is_a_path_1_signal_keyed_like_the_listener() -> None:

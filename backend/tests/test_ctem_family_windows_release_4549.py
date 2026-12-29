@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+from app.integrations.providers.opencti import deliveries as opencti
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_family_key_repair as repair
@@ -104,14 +105,14 @@ def _delivery(software: str, n: int) -> dict[str, Any]:
             "id": f"relationship--{n:08d}",
             "target_ref": "vulnerability--0001",
             "extensions": {
-                listeners.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": software, "target_value": CVE}
+                opencti.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": software, "target_value": CVE}
             },
         },
     }
 
 
 def test_one_patch_tuesday_cve_gives_one_inside_signal_with_every_windows_product() -> None:
-    recorded = [listeners._opencti_signal(_row(), _delivery(name, n)) for n, name in enumerate(PATCH_TUESDAY)]
+    recorded = [opencti.signal(_row(), _delivery(name, n)) for n, name in enumerate(PATCH_TUESDAY)]
     assert all(r is not None for r in recorded)
     # #6301: one signal per CVE; each release family is a product of its evidence.
     assert {r["dedupe_key"] for r in recorded if r} == {f"new_vulnerability:opencti:{CVE}"}

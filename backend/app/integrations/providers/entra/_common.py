@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -65,6 +65,7 @@ logger = logging.getLogger(__name__)
 PROVIDER = "Microsoft Entra"
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 GRAPH_SCOPE = "https://graph.microsoft.com/.default"
+_GRAPH_HOST = "https://graph.microsoft.com/"
 
 # Well-known id of the single password authentication method on every user -
 # the target for the password-reset action (see Microsoft Graph docs).
@@ -278,6 +279,47 @@ def safe_json(resp: Any) -> dict[str, Any]:
     except (ValueError, AttributeError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+#: The GET of a Graph client: ``(path or next link, action, params=)`` to ``(json, error)``.
+GetJson = Callable[..., Awaitable[tuple[dict[str, Any] | None, str | None]]]
+
+
+class CutReadError(Exception):
+    """A paged read that failed or was cut: the whole read fails, nothing is guessed."""
+
+
+async def read_collection(
+    get_json: GetJson,
+    path: str,
+    action: str,
+    params: Mapping[str, Any],
+    *,
+    page_size: int,
+    max_pages: int,
+    label: str,
+    refused: Callable[[str], str] | None = None,
+) -> list[Mapping[str, Any]]:
+    """Every row of a Graph collection, else :class:`CutReadError`; *refused*: what is said of a refused *action*."""
+    items: list[Mapping[str, Any]] = []
+    url, query = path, {"$top": page_size, **params}
+    for _page in range(max_pages):
+        data, err = await get_json(url, action, params=query)
+        if err or data is None:
+            text = err or f"{label}: {action} unread"
+            if refused is not None and ("403" in text or "Authorization_RequestDenied" in text):
+                raise CutReadError(refused(action))
+            raise CutReadError(text)
+        rows = data.get("value") if isinstance(data, Mapping) else None
+        items.extend(r for r in (rows if isinstance(rows, list) else []) if isinstance(r, Mapping))
+        next_link = str(data.get("@odata.nextLink") or "").strip() if isinstance(data, Mapping) else ""
+        if not next_link:
+            return items
+        # The next page is followed on Microsoft Graph only, never on a host the answer names.
+        if not next_link.startswith(_GRAPH_HOST):
+            raise CutReadError(f"{label}: {action} next page outside Microsoft Graph")
+        url, query = next_link, {}
+    raise CutReadError(f"{label}: {action} cut at {max_pages} pages")
 
 
 def next_skiptoken(data: dict[str, Any]) -> str:

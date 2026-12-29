@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+from app.integrations.providers.opencti import deliveries as opencti
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_family_key_repair as repair
@@ -79,15 +80,15 @@ def _delivery(software: str, n: int) -> dict[str, Any]:
             "id": f"relationship--{n:08d}",
             "target_ref": "vulnerability--0001",
             "extensions": {
-                listeners.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": software, "target_value": CVE}
+                opencti.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": software, "target_value": CVE}
             },
         },
     }
 
 
 def test_two_linux_commits_of_one_cve_are_one_signal_with_both_versions() -> None:
-    first = listeners._opencti_signal(_row(), _delivery("linux bbe7bd722bfaea36aab3da6cc60fb4a05c644643", 1))
-    second = listeners._opencti_signal(_row(), _delivery("linux 6931d21f4c (<aa69918b2e)", 2))
+    first = opencti.signal(_row(), _delivery("linux bbe7bd722bfaea36aab3da6cc60fb4a05c644643", 1))
+    second = opencti.signal(_row(), _delivery("linux 6931d21f4c (<aa69918b2e)", 2))
     assert first is not None and second is not None
     assert first["dedupe_key"] == second["dedupe_key"]
     assert first["evidence"]["software"] == ["linux"]

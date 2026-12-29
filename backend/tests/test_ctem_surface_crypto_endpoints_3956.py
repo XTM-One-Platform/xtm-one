@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.integrations.providers.censys.surface import CensysSurfaceReader
+from app.integrations.providers.shodan.surface import ShodanSurfaceReader
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_surface_crypto as crypto
 from app.services.organization import profile as oc
@@ -56,7 +58,7 @@ def _censys_record(group: str = HYBRID_GROUP) -> dict[str, Any]:
 
 
 def _censys_observations(group: str = HYBRID_GROUP) -> list[surface.Observation]:
-    reader = surface.CensysSurfaceReader.__new__(surface.CensysSurfaceReader)
+    reader = CensysSurfaceReader.__new__(CensysSurfaceReader)
     hosts: dict[str, surface.Observation] = {}
     reader._host(_censys_record(group), "corp.example", ["corp.example"], [], {}, hosts)
     return list(hosts.values())
@@ -78,7 +80,7 @@ def _shodan_observations() -> list[surface.Observation]:
             "cert": {"subject": {"CN": FAKE_CN}, "pubkey": {"type": "rsa", "bits": 2048}, "sig_alg": "sha256"},
         },
     }
-    surface.ShodanSurfaceReader._banners([match], _host)
+    ShodanSurfaceReader._banners([match], _host)
     return list(hosts.values())
 
 
@@ -154,7 +156,7 @@ def test_a_shodan_certificate_whose_cn_covers_no_name_is_not_lent() -> None:
             "hostnames": NAMES[:3],
             "ssl": {"versions": ["TLSv1.3"], "cert": {"subject": {"CN": cn}, "pubkey": {"type": "rsa", "bits": 2048}}},
         }
-        surface.ShodanSurfaceReader._banners([match], lambda n: hosts.setdefault(n, surface.Observation(host=n)))
+        ShodanSurfaceReader._banners([match], lambda n: hosts.setdefault(n, surface.Observation(host=n)))
         return hosts[NAMES[0]].ports[0].tls
 
     foreign = _banner("edge.other.example")

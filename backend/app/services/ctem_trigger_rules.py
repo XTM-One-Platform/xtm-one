@@ -120,11 +120,11 @@ def pir_kind(payload: object) -> str:
 
 def delivered_pir_ids(payload: object) -> list[str]:
     """The PIRs a PIR playbook delivery says the entity is flagged in (ids only; the score is read live)."""
-    from app.services.ctem_signal_listeners import _pir_matches
+    from app.integrations.providers.opencti.deliveries import pir_matches
 
     if not isinstance(payload, Mapping) or not isinstance(payload.get("data"), Mapping):
         return []
-    return [p["pir_id"] for p in _pir_matches(payload["data"], payload)]
+    return [p["pir_id"] for p in pir_matches(payload["data"], payload)]
 
 
 def type_drop_reason(trigger_config: object, payload: object) -> str | None:
@@ -165,7 +165,7 @@ def pir_floor_met(pirs: object, threshold: int, own: Mapping[str, int] | None = 
 
     Each PIR is held to its own minimum in *own* (the Intelligence policy,
     #2435), else to *threshold*. The score is the one at delivery, possibly the
-    previous one (see ``ctem_signal_listeners._pir_matches``): the run it
+    previous one (see ``app.integrations.providers.opencti.deliveries.pir_matches``): the run it
     starts reads the live score before acting. No PIR match is below the floor.
     """
     own = own or {}

@@ -32,9 +32,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import release_db_connection_before_loop
 from app.core.utils import format_exception_message
-from app.integrations.providers.openaev._common import _api, _search_body, parse_finding
-from app.integrations.providers.opencti._common import _graphql
+from app.integrations.numbers import to_int
+from app.integrations.providers.openaev import cve_findings, paths
+from app.integrations.providers.openaev import posture_reads as aev_posture
+from app.integrations.providers.openaev._common import _search_body, parse_finding
+from app.integrations.providers.opencti import posture_reads as octi_posture
+from app.integrations.providers.opencti import stack_reads
 from app.integrations.providers.opencti.capabilities import attach_probe
+from app.integrations.providers.opencti.filters import filter_group
 from app.models.integration import Integration
 from app.services.ctem_funnel import EPSS_THRESHOLD as FUNNEL_EPSS_THRESHOLD
 from app.services.ctem_funnel import build_funnel
@@ -49,7 +54,6 @@ from app.services.integration_tools import _get_token, run_as_headers
 
 logger = logging.getLogger(__name__)
 
-_SIM_SAMPLE = 100
 _ATTACK_SCAN_SIMS = 20
 # Expectations-drift is one request per simulation, so only the most recent
 # finished simulations of the window are probed. Drift is a slow-moving
@@ -60,11 +64,6 @@ _AEV_DRIFT_SAMPLE = 10
 # Prevention / Detection / Vulnerability / Human-response success rates and
 # donuts line up with what the home shows for its default range.
 _AEV_VALIDATION_WINDOW_DAYS = 90
-# Safety bound on threat T-code pagination (500 Attack-Patterns/page): ATT&CK has
-# well under 10000 techniques, so 20 pages can never truncate a real dataset while
-# still preventing a pathological unbounded loop.
-_OCTI_TCODE_PAGE_CAP = 20
-_CASE_CLOSED_TOKENS = ("clos", "resolv", "done", "complete", "remediat")
 
 # A live posture build is dominated by ~13 OpenCTI / ~12 OpenAEV round-trips that
 # used to run strictly one-after-another (~20-30s on a large instance). They are
@@ -91,14 +90,6 @@ async def _gather_bounded(limit: int, *coros: Any) -> list[Any]:
             return await coro
 
     return await asyncio.gather(*(_run(c) for c in coros))
-
-
-def _to_int(value: Any, default: int = 0) -> int:
-    """Coerce a possibly-None / non-numeric value to ``int``."""
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _closure_pct(closed: int, total: int) -> float:
@@ -198,17 +189,11 @@ async def _user_creds(
 # be a valid Stix Core Object type (entity OR a concrete observable type like
 # "Domain-Name") - the resolver silently drops unknown types and counts ALL.
 
-
-def _fg(filters: list[dict], mode: str = "and") -> dict:
-    """Build a FilterGroup input (passed to OpenCTI as a GraphQL variable)."""
-    return {"mode": mode, "filters": filters, "filterGroups": []}
-
-
 # Cyber vulnerability / indicator count refinements (FilterGroup variables).
-_F_KEV = _fg([{"key": ["x_opencti_cisa_kev"], "values": ["true"]}])
-_F_CRITICAL = _fg([{"key": ["x_opencti_cvss_base_score"], "values": ["9"], "operator": "gte"}])
-_F_HIGH_EPSS = _fg([{"key": ["x_opencti_epss_score"], "values": ["0.5"], "operator": "gt"}])
-_F_CRIT_OR_KEV = _fg(
+_F_KEV = filter_group([{"key": ["x_opencti_cisa_kev"], "values": ["true"]}])
+_F_CRITICAL = filter_group([{"key": ["x_opencti_cvss_base_score"], "values": ["9"], "operator": "gte"}])
+_F_HIGH_EPSS = filter_group([{"key": ["x_opencti_epss_score"], "values": ["0.5"], "operator": "gt"}])
+_F_CRIT_OR_KEV = filter_group(
     [
         {"key": ["x_opencti_cisa_kev"], "values": ["true"]},
         {"key": ["x_opencti_cvss_base_score"], "values": ["9"], "operator": "gte"},
@@ -216,14 +201,13 @@ _F_CRIT_OR_KEV = _fg(
     mode="or",
 )
 # Funnel "exploitable" layer (#11546): known-exploited or EPSS above the threshold.
-_F_EXPLOITABLE_FILTERS = [
+_F_EXPLOITABLE_FILTERS: list[dict[str, Any]] = [
     {"key": ["x_opencti_cisa_kev"], "values": ["true"]},
     {"key": ["x_opencti_epss_score"], "values": [str(FUNNEL_EPSS_THRESHOLD)], "operator": "gt"},
 ]
-_F_EXPLOITABLE = _fg(_F_EXPLOITABLE_FILTERS, mode="or")
-_F_VALID_IND = _fg([{"key": ["revoked"], "values": ["false"]}])
-_F_DETECTION_IND = _fg([{"key": ["x_opencti_detection"], "values": ["true"]}])
-_F_PHISHING_INFRA = _fg([{"key": ["infrastructure_types"], "values": ["phishing"]}])
+_F_EXPLOITABLE = filter_group(_F_EXPLOITABLE_FILTERS, mode="or")
+_F_DETECTION_IND = filter_group([{"key": ["x_opencti_detection"], "values": ["true"]}])
+_F_PHISHING_INFRA = filter_group([{"key": ["infrastructure_types"], "values": ["phishing"]}])
 
 # Ordered count specs -> one `stixCoreObjectsMultiNumber` call (key, types, filter).
 _CYBER_COUNT_SPECS: list[tuple[str, list[str], dict | None]] = [
@@ -242,7 +226,7 @@ _CYBER_COUNT_SPECS: list[tuple[str, list[str], dict | None]] = [
     ("critical", ["Vulnerability"], _F_CRITICAL),
     ("high_epss", ["Vulnerability"], _F_HIGH_EPSS),
     ("critical_or_kev", ["Vulnerability"], _F_CRIT_OR_KEV),
-    ("indicators_valid", ["Indicator"], _F_VALID_IND),
+    ("indicators_valid", ["Indicator"], octi_posture._F_VALID_IND),
     ("indicators_detection", ["Indicator"], _F_DETECTION_IND),
     # Last, so every count above keeps its place in the multi-number answer.
     ("exploitable", ["Vulnerability"], _F_EXPLOITABLE),
@@ -269,7 +253,7 @@ _FRAUD_COUNT_SPECS: list[tuple[str, list[str], dict | None]] = [
     ("user_accounts", ["User-Account"], None),
     ("personas", ["Persona"], None),
     ("indicators", ["Indicator"], None),
-    ("indicators_valid", ["Indicator"], _F_VALID_IND),
+    ("indicators_valid", ["Indicator"], octi_posture._F_VALID_IND),
     ("indicators_detection", ["Indicator"], _F_DETECTION_IND),
     ("infrastructure", ["Infrastructure"], None),
     ("phishing_infra", ["Infrastructure"], _F_PHISHING_INFRA),
@@ -277,474 +261,8 @@ _FRAUD_COUNT_SPECS: list[tuple[str, list[str], dict | None]] = [
     ("takedown_cases", ["Case-Rft"], None),
 ]
 
-# ── Generic OpenCTI query primitives ─────────────────────────────────────────
-_OCTI_MULTI = """
-query CtemMulti($params: [StixCoreObjectsNumberParameters]) {
-  entities: stixCoreObjectsMultiNumber(numberParameters: $params) { total }
-}
-"""
-
-_OCTI_OBS_TOTAL = """
-query CtemObs { observables: stixCyberObservablesNumber { total } }
-"""
-
-_OCTI_REL_NUMBER = """
-query CtemRel($rel: [String], $from: [String], $to: [String]) {
-  stixRelationshipsNumber(relationship_type: $rel, fromTypes: $from, toTypes: $to) { total }
-}
-"""
-
-_OCTI_ATTR_DIST = """
-query CtemAttrDist($types: [String], $field: String!) {
-  dist: stixCoreObjectsDistribution(types: $types, field: $field, operation: count, limit: 50) { label value }
-}
-"""
-
-_OCTI_CASE_STATUS = """
-query CtemCaseStatus($types: [String]) {
-  caseStatus: stixCoreObjectsDistribution(types: $types, field: "x_opencti_workflow_id", operation: count, limit: 50) {
-    label value entity { ... on Status { template { name } } }
-  }
-}
-"""
-
-# Cyber-only queries (ATT&CK coverage, top CVSS vulns). Severity distribution is
-# collected via the generic ``_octi_attr_dist`` helper, not a dedicated query.
-# Detection coverage counts only techniques pointed at by a still-live indicator
-# (``revoked = false``): a revoked indicator no longer provides active detection,
-# so its technique must not be credited as covered. Reuses the shared
-# ``_F_VALID_IND`` filter (defined above), applied to the source side of the
-# ``indicates`` relationship via ``dynamicFrom``.
-_OCTI_COVERAGE = """
-query CtemCoverage($activeIndicator: FilterGroup) {
-  indicates: stixRelationshipsDistribution(relationship_type: ["indicates"], toTypes: ["Attack-Pattern"], field: "internal_id", isTo: true, operation: count, limit: 5000, dynamicFrom: $activeIndicator) { label }
-  detects: stixRelationshipsDistribution(relationship_type: ["detects"], toTypes: ["Attack-Pattern"], field: "internal_id", isTo: true, operation: count, limit: 5000) { label }
-}
-"""
-
-_OCTI_COVERAGE_FALLBACK = """
-query CtemCoverageFallback($activeIndicator: FilterGroup) {
-  indicates: stixRelationshipsDistribution(relationship_type: ["indicates"], toTypes: ["Attack-Pattern"], field: "internal_id", isTo: true, operation: count, limit: 5000, dynamicFrom: $activeIndicator) { label }
-}
-"""
-
-# Unfiltered ``indicates`` + ``detects`` for builds that support ``detects`` but
-# reject the ``dynamicFrom`` (non-revoked) argument: keeps detection-rule coverage
-# (the ``detects`` half) and a best-effort all-indicator ``indicates`` count
-# instead of dropping ``detects`` outright.
-_OCTI_COVERAGE_UNFILTERED_DETECTS = """
-query CtemCoverageUnfilteredDetects {
-  indicates: stixRelationshipsDistribution(relationship_type: ["indicates"], toTypes: ["Attack-Pattern"], field: "internal_id", isTo: true, operation: count, limit: 5000) { label }
-  detects: stixRelationshipsDistribution(relationship_type: ["detects"], toTypes: ["Attack-Pattern"], field: "internal_id", isTo: true, operation: count, limit: 5000) { label }
-}
-"""
-
-# Final last-resort coverage query: ``indicates`` only, unfiltered. Used when even
-# the unfiltered ``indicates`` + ``detects`` query fails (the build rejects the
-# ``detects`` relationship type too), so detection coverage still degrades to a
-# best-effort indicator-only value instead of silently zeroing out.
-_OCTI_COVERAGE_UNFILTERED = """
-query CtemCoverageUnfiltered {
-  indicates: stixRelationshipsDistribution(relationship_type: ["indicates"], toTypes: ["Attack-Pattern"], field: "internal_id", isTo: true, operation: count, limit: 5000) { label }
-}
-"""
-
-# FALLBACK source for the threat-technique T-code set: ATT&CK techniques USED by
-# the threats OpenCTI tracks (intrusion sets, malware, campaigns, threat actors),
-# keyed by MITRE external id (T-code). This is a ``stixRelationshipsDistribution``
-# and is therefore hard-capped at 100 buckets (``MAX_AGGREGATION_SIZE`` in
-# engine.ts), so it is used ONLY when the uncapped paginated
-# ``_OCTI_THREAT_TECH_CODES`` fetch fails - otherwise the capped set would
-# truncate the cross-product threat-informed coverage on threat-rich tenants.
-_OCTI_THREAT_TECH = """
-query CtemThreatTech {
-  threatTech: stixRelationshipsDistribution(relationship_type: ["uses"], fromTypes: ["Intrusion-Set", "Malware", "Campaign", "Threat-Actor-Group"], toTypes: ["Attack-Pattern"], field: "internal_id", isTo: true, operation: count, limit: 1000) {
-    label entity { ... on AttackPattern { x_mitre_id } }
-  }
-}
-"""
-
-# Distinct ATT&CK techniques used by tracked threats - an UNCAPPED count via a
-# ``regardingOf`` "uses" filter on the Attack-Pattern count. NOT a distribution:
-# OpenCTI hard-caps every distribution aggregation at 100 buckets
-# (``MAX_AGGREGATION_SIZE`` in engine.ts), which silently saturated the old
-# distribution-based count at 100. ``stixCoreObjectsNumber.total`` is unbounded.
-_F_THREAT_USES = _fg([{"key": ["regardingOf"], "values": [{"key": "relationship_type", "values": ["uses"]}]}])
-_OCTI_THREAT_TECH_COUNT = """
-query CtemThreatTechCount($filters: FilterGroup) {
-  count: stixCoreObjectsNumber(types: ["Attack-Pattern"], filters: $filters) { total }
-}
-"""
-
-# Full (uncapped) set of ATT&CK technique T-codes used by tracked threats. Pages
-# the ``stixCoreObjects`` connection for Attack-Patterns matching the SAME
-# ``regardingOf`` "uses" filter as ``_OCTI_THREAT_TECH_COUNT`` and reads each one's
-# MITRE ``x_mitre_id``. A connection query (not a distribution) is required so the
-# set is NOT truncated at 100 buckets and stays consistent with the uncapped
-# ``threat_techniques`` count that drives Discovery's threat-informed coverage.
-_OCTI_THREAT_TECH_CODES = """
-query CtemThreatTechCodes($filters: FilterGroup, $cursor: ID) {
-  stixCoreObjects(types: ["Attack-Pattern"], filters: $filters, first: 500, after: $cursor) {
-    pageInfo { endCursor hasNextPage }
-    edges { node { ... on AttackPattern { id x_mitre_id killChainPhases { kill_chain_name phase_name x_opencti_order } } } }
-  }
-}
-"""
-
-# The Discovery stage page (#11998): the threats using the most techniques, and the
-# sectors and countries those threats target. Distributions capped by ``limit``
-# (a top-N list, never a total), so the 100-bucket aggregation cap does not bite.
-_THREAT_TYPES = ["Intrusion-Set", "Malware", "Campaign", "Threat-Actor-Group"]
-_OCTI_DISCOVERY_TOPS = """
-query CtemDiscoveryTops($threats: [String]) {
-  topThreats: stixRelationshipsDistribution(relationship_type: ["uses"], fromTypes: $threats, toTypes: ["Attack-Pattern"], field: "internal_id", isTo: false, operation: count, limit: 8) {
-    label value entity { ... on StixDomainObject { entity_type } ... on IntrusionSet { name } ... on Malware { name } ... on Campaign { name } ... on ThreatActorGroup { name } }
-  }
-  sectors: stixRelationshipsDistribution(relationship_type: ["targets"], fromTypes: $threats, toTypes: ["Sector"], field: "internal_id", isTo: true, operation: count, limit: 5) {
-    label value entity { ... on Sector { name } }
-  }
-  countries: stixRelationshipsDistribution(relationship_type: ["targets"], fromTypes: $threats, toTypes: ["Country"], field: "internal_id", isTo: true, operation: count, limit: 5) {
-    label value entity { ... on Country { name } }
-  }
-}
-"""
-
-# Sightings = how often tracked indicators were actually OBSERVED in the
-# environment - real activity vs theoretical intel (Prioritization signal).
-_OCTI_SIGHTINGS = """
-query CtemSightings {
-  stixSightingRelationshipsNumber(fromTypes: ["Indicator"]) { total }
-}
-"""
-
-# Priority Intelligence Requirements (PIR) - Enterprise Edition. Counts the
-# active intelligence requirements that focus collection/prioritization. Errors
-# (no EE / no PIRAPI capability) are tolerated and the fact is simply omitted.
-_OCTI_PIRS = """
-query CtemPirs { pirs(first: 1) { pageInfo { globalCount } } }
-"""
-
-# PIR-flagged threats: intrusion sets + campaigns within a PIR's scope. There is
-# no global cross-PIR query, so we fetch the active PIR ids then count flagged
-# threats per PIR and sum (entities in several PIRs may be counted more than once).
-_OCTI_PIR_IDS = """
-query CtemPirIds { pirs(first: 10) { edges { node { id } } } }
-"""
-_OCTI_PIR_REL = """
-query CtemPirRel($pirId: ID!, $types: [String]) {
-  pirRelationships(pirId: $pirId, fromTypes: $types, first: 1) {
-    pageInfo { globalCount }
-  }
-}
-"""
-
-# Automation playbooks (response automation). ``running`` = enabled playbooks.
-# Errors (no AUTOMATION capability) are tolerated and the facts are omitted.
-_OCTI_PLAYBOOKS = """
-query CtemPlaybooks {
-  all: playbooks(first: 1) { pageInfo { globalCount } }
-  running: playbooks(first: 1, filters: {mode: and, filters: [{key: ["playbook_running"], values: ["true"]}], filterGroups: []}) { pageInfo { globalCount } }
-}
-"""
-
-_OCTI_TOP_VULNS = """
-query CtemTopVulns {
-  vulnerabilities(first: 10, orderBy: x_opencti_cvss_base_score, orderMode: desc) {
-    edges { node {
-      id name x_opencti_cvss_base_score x_opencti_cvss_base_severity
-      x_opencti_epss_score x_opencti_cisa_kev
-    } }
-  }
-}
-"""
-
-# Software observables matching the organization profile's software inventory (by CPE or
-# product name), the anchor of the tailored KEV count (Software -has-> Vulnerability).
-_OCTI_STACK_SOFTWARE = """
-query CtemStackSoftware($filters: FilterGroup, $first: Int, $after: ID) {
-  stixCyberObservables(types: ["Software"], filters: $filters, first: $first, after: $after) {
-    pageInfo { hasNextPage endCursor }
-    edges { node { id ... on Software { name vendor cpe x_opencti_purl } } }
-  }
-}
-"""
-#: Most Software observables one stack lookup keeps (past it the read is incomplete, never failed).
-_STACK_SOFTWARE_CAP = 500
-#: Names or CPEs per OR filter of a stack lookup (#1811): Elasticsearch refuses a
-#: query past its maxClauseCount (7182 on a production tenant), which one filter
-#: carrying a whole synced software inventory exceeds.
-_STACK_FILTER_CHUNK = 200
-#: Stack lookup batches sent to OpenCTI at once.
-_STACK_LOOKUP_CONCURRENCY = 4
 # Most matched software ids a funnel layer link carries in its OpenCTI filter.
 _FUNNEL_LINK_IDS_CAP = 50
-
-# Diagnostic: resolve the acting identity behind the per-user JWT (a user with no
-# allowed markings only sees unmarked data, so counts collapse to 0).
-_OCTI_ME = """
-query CtemMe {
-  me {
-    user_email name external
-    allowed_marking { definition }
-    capabilities { name }
-    objectOrganization { edges { node { name } } }
-  }
-}
-"""
-
-
-# ── Generic OpenCTI helpers ──────────────────────────────────────────────────
-async def _log_octi_identity(client: httpx.AsyncClient, base_url: str, headers: dict[str, str], user_id: str) -> None:
-    me_data, me_err = await _graphql(client, base_url, headers, _OCTI_ME)
-    if me_err:
-        logger.info("CTEM OpenCTI 'me' unavailable for user %s: %s", user_id, me_err)
-        return
-    me = (me_data or {}).get("me") or {}
-    markings = [m.get("definition") for m in (me.get("allowed_marking") or []) if m.get("definition")]
-    caps = [c.get("name") for c in (me.get("capabilities") or []) if c.get("name")]
-    orgs = [
-        (e.get("node") or {}).get("name")
-        for e in ((me.get("objectOrganization") or {}).get("edges") or [])
-        if e.get("node")
-    ]
-    logger.info(
-        "CTEM OpenCTI identity for user %s: resolved=%s external=%s bypass=%s "
-        "orgs=%s allowed_markings=%d capabilities=%d",
-        user_id,
-        me.get("user_email"),
-        me.get("external"),
-        "BYPASS" in caps,
-        orgs or "none",
-        len(markings),
-        len(caps),
-    )
-
-
-async def _octi_multi_counts(
-    client: httpx.AsyncClient,
-    base_url: str,
-    headers: dict[str, str],
-    specs: list[tuple[str, list[str], dict | None]],
-    user_id: str,
-) -> dict[str, int]:
-    """Run one multi-number call for *specs* and return ``{key: total}``."""
-    params = [{"types": types, **({"filters": filt} if filt else {})} for (_key, types, filt) in specs]
-    data, err = await _graphql(client, base_url, headers, _OCTI_MULTI, {"params": params})
-    if err:
-        logger.info("CTEM OpenCTI counts unavailable for user %s: %s", user_id, err)
-        return {}
-    numbers = (data or {}).get("entities") or []
-    return {key: _to_int((number or {}).get("total")) for (key, _t, _f), number in zip(specs, numbers, strict=False)}
-
-
-async def _octi_obs_total(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> int:
-    data, err = await _graphql(client, base_url, headers, _OCTI_OBS_TOTAL)
-    if err:
-        return 0
-    return _to_int(((data or {}).get("observables") or {}).get("total"))
-
-
-async def _octi_rel_count(
-    client: httpx.AsyncClient,
-    base_url: str,
-    headers: dict[str, str],
-    *,
-    rel: list[str] | None = None,
-    frm: list[str] | None = None,
-    to: list[str] | None = None,
-) -> int:
-    data, err = await _graphql(client, base_url, headers, _OCTI_REL_NUMBER, {"rel": rel, "from": frm, "to": to})
-    if err:
-        return 0
-    return _to_int(((data or {}).get("stixRelationshipsNumber") or {}).get("total"))
-
-
-async def _octi_attr_dist(
-    client: httpx.AsyncClient,
-    base_url: str,
-    headers: dict[str, str],
-    types: list[str],
-    field: str,
-) -> list[tuple[str, int]]:
-    data, err = await _graphql(client, base_url, headers, _OCTI_ATTR_DIST, {"types": types, "field": field})
-    if err:
-        return []
-    return [(d.get("label"), _to_int(d.get("value"))) for d in ((data or {}).get("dist") or []) if d.get("label")]
-
-
-async def _octi_case_closure(
-    client: httpx.AsyncClient,
-    base_url: str,
-    headers: dict[str, str],
-    types: list[str],
-) -> tuple[int, int]:
-    """Return ``(cases_total, cases_closed)`` from a case-status distribution."""
-    data, err = await _graphql(client, base_url, headers, _OCTI_CASE_STATUS, {"types": types})
-    if err:
-        return 0, 0
-    total = 0
-    closed = 0
-    for item in (data or {}).get("caseStatus") or []:
-        value = _to_int(item.get("value"))
-        total += value
-        name = ((item.get("entity") or {}).get("template") or {}).get("name") or ""
-        if any(token in name.lower() for token in _CASE_CLOSED_TOKENS):
-            closed += value
-    return total, closed
-
-
-async def _octi_sightings(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> int | None:
-    """Total indicator sightings (observed activity), or ``None`` if unavailable."""
-    data, err = await _graphql(client, base_url, headers, _OCTI_SIGHTINGS)
-    if err:
-        return None
-    return _to_int(((data or {}).get("stixSightingRelationshipsNumber") or {}).get("total"))
-
-
-async def _octi_pirs(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> int | None:
-    """Count Priority Intelligence Requirements (EE). ``None`` when unavailable."""
-    data, err = await _graphql(client, base_url, headers, _OCTI_PIRS)
-    if err:
-        return None
-    return _to_int((((data or {}).get("pirs") or {}).get("pageInfo") or {}).get("globalCount"))
-
-
-async def _octi_pir_threats(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> int | None:
-    """Threat entities (intrusion sets, campaigns, threat-actor groups &
-    individuals) flagged by PIRs (EE) - the adversaries inside the active
-    intelligence-requirement scope. Sums per-PIR counts over up to 10 PIRs (an
-    entity in several PIRs may count more than once); ``None`` when PIRs are
-    unavailable (no EE / PIRAPI capability)."""
-    data, err = await _graphql(client, base_url, headers, _OCTI_PIR_IDS)
-    if err:
-        return None
-    edges = (((data or {}).get("pirs") or {}).get("edges")) or []
-    pir_ids = [e["node"]["id"] for e in edges if e.get("node") and e["node"].get("id")]
-    if not pir_ids:
-        return 0
-    total = 0
-    for pid in pir_ids:
-        d, e = await _graphql(
-            client,
-            base_url,
-            headers,
-            _OCTI_PIR_REL,
-            {
-                "pirId": pid,
-                "types": [
-                    "Intrusion-Set",
-                    "Campaign",
-                    "Threat-Actor-Group",
-                    "Threat-Actor-Individual",
-                ],
-            },
-        )
-        if e:
-            continue
-        total += _to_int((((d or {}).get("pirRelationships") or {}).get("pageInfo") or {}).get("globalCount")) or 0
-    return total
-
-
-async def _octi_threat_tech_count(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> int | None:
-    """Distinct ATT&CK techniques used by tracked threats (UNCAPPED).
-
-    Counts Attack-Pattern entities that are the target of a "uses" relationship
-    via ``stixCoreObjectsNumber.total`` (unbounded). The old
-    ``stixRelationshipsDistribution`` approach saturated at 100 because OpenCTI
-    caps every distribution aggregation at 100 buckets (``MAX_AGGREGATION_SIZE``).
-    ``None`` when unavailable, so the caller falls back to the (capped) tcode set.
-    """
-    data, err = await _graphql(client, base_url, headers, _OCTI_THREAT_TECH_COUNT, {"filters": _F_THREAT_USES})
-    if err:
-        return None
-    return _to_int((((data or {}).get("count")) or {}).get("total"))
-
-
-async def _octi_threat_tcodes(
-    client: httpx.AsyncClient,
-    base_url: str,
-    headers: dict[str, str],
-    tactics: dict[str, int] | None = None,
-    tactic_order: dict[str, int] | None = None,
-    tactic_ids: dict[str, set[str]] | None = None,
-) -> list[str] | None:
-    """Full set of ATT&CK T-codes used by tracked threats (UNCAPPED, paginated).
-
-    Walks the ``stixCoreObjects`` connection for Attack-Patterns matching the
-    same ``regardingOf`` "uses" filter as ``_octi_threat_tech_count`` and collects
-    their MITRE ``x_mitre_id``. Uses a connection query rather than
-    ``stixRelationshipsDistribution`` because the latter is hard-capped at 100
-    buckets (``MAX_AGGREGATION_SIZE``), which would truncate the set feeding the
-    cross-product threat-informed coverage. Returns the sorted T-codes (possibly
-    empty), or ``None`` when the FIRST page fails so the caller can fall back to
-    the capped distribution query; a later-page failure keeps the partial set
-    (still strictly better than the 100-bucket cap).
-
-    *tactics*, when given, is filled with the number of distinct techniques per
-    ATT&CK tactic (``mitre-attack`` kill chain phase name) read on the same pages:
-    the Discovery heat strip (#11998), no extra query; *tactic_order*, when given,
-    with each tactic's kill chain order as OpenCTI stores it (``x_opencti_order``),
-    so no client holds a tactic list; *tactic_ids*, when given, with the internal ids
-    of each tactic's techniques, so the Validation page can say which of them carry
-    an indicator or a detection rule (#11998), no extra query.
-    """
-    tcodes: set[str] = set()
-    seen: set[str] = set()
-    cursor: str | None = None
-    for _ in range(_OCTI_TCODE_PAGE_CAP):
-        data, err = await _graphql(
-            client,
-            base_url,
-            headers,
-            _OCTI_THREAT_TECH_CODES,
-            {"filters": _F_THREAT_USES, "cursor": cursor},
-        )
-        if err:
-            return sorted(tcodes) if tcodes else None
-        conn = (data or {}).get("stixCoreObjects") or {}
-        for edge in conn.get("edges") or []:
-            node = (edge or {}).get("node") or {}
-            code = node.get("x_mitre_id")
-            if code:
-                tcodes.add(code)
-            if tactics is not None and code and code not in seen:
-                seen.add(code)
-                for phase in node.get("killChainPhases") or []:
-                    if (phase or {}).get("kill_chain_name") == "mitre-attack" and phase.get("phase_name"):
-                        tactics[phase["phase_name"]] = tactics.get(phase["phase_name"], 0) + 1
-                        if tactic_ids is not None and node.get("id"):
-                            tactic_ids.setdefault(phase["phase_name"], set()).add(str(node["id"]))
-                        if tactic_order is not None and isinstance(phase.get("x_opencti_order"), int):
-                            tactic_order.setdefault(phase["phase_name"], phase["x_opencti_order"])
-        page = conn.get("pageInfo") or {}
-        if not page.get("hasNextPage"):
-            break
-        cursor = page.get("endCursor")
-        if not cursor:
-            break
-    else:
-        # Loop exhausted the page cap while a next page was still advertised (the
-        # only way to skip every ``break``) - the T-code set may be truncated.
-        # Practically unreachable (ATT&CK has well under the cap's reach), but log
-        # it so any future truncation surfaces instead of failing silently.
-        logger.warning(
-            "CTEM threat T-code pagination hit the %d-page cap with more pages "
-            "available; the technique set may be truncated (collected %d).",
-            _OCTI_TCODE_PAGE_CAP,
-            len(tcodes),
-        )
-    return sorted(tcodes)
-
-
-def _dist_rows(rows: list | None) -> list[dict]:
-    """``[{name, value}]`` of a distribution, named by its entity, empty names dropped."""
-    out: list[dict] = []
-    for row in rows or []:
-        name = ((row or {}).get("entity") or {}).get("name")
-        value = _to_int((row or {}).get("value"))
-        if name and value:
-            out.append({"name": str(name), "value": value})
-    return out
 
 
 def _named_rows(rows: list[tuple[str, int]], *, limit: int | None = None) -> list[dict[str, str | int]]:
@@ -752,25 +270,6 @@ def _named_rows(rows: list[tuple[str, int]], *, limit: int | None = None) -> lis
     ranked = sorted(((str(label), value) for (label, value) in rows if label and value), key=lambda r: -r[1])
     out: list[dict[str, str | int]] = [{"name": name, "value": value} for (name, value) in ranked]
     return out[:limit] if limit else out
-
-
-async def _octi_discovery_tops(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
-) -> dict[str, list[dict]]:
-    """Top threats by technique count, and the sectors and countries they target.
-
-    Each list is a top-N (never a total); an unreadable answer is an empty dict, so
-    the page shows the cards it can and never a zero presented as a measure.
-    """
-    data, err = await _graphql(client, base_url, headers, _OCTI_DISCOVERY_TOPS, {"threats": _THREAT_TYPES})
-    if err:
-        return {}
-    data = data or {}
-    return {
-        "top_threats": _dist_rows(data.get("topThreats")),
-        "target_sectors": _dist_rows(data.get("sectors")),
-        "target_countries": _dist_rows(data.get("countries")),
-    }
 
 
 def _named_counts(*pairs: tuple[str, Any]) -> list[dict[str, Any]]:
@@ -811,55 +310,6 @@ def _rule_coverage_by_tactic(
     those with an indicator or a detection rule (*covered*, internal ids), empty tactics dropped."""
     rows = sorted(tactic_ids.items(), key=lambda kv: (tactic_order.get(kv[0], 10**6), kv[0]))
     return [{"tactic": tactic, "total": len(ids), "covered": len(ids & covered)} for (tactic, ids) in rows if ids]
-
-
-async def _octi_playbooks(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> tuple[int, int] | None:
-    """Return ``(playbooks_total, playbooks_running)`` or ``None`` if unavailable."""
-    data, err = await _graphql(client, base_url, headers, _OCTI_PLAYBOOKS)
-    if err:
-        return None
-    all_count = _to_int((((data or {}).get("all") or {}).get("pageInfo") or {}).get("globalCount"))
-    running = _to_int((((data or {}).get("running") or {}).get("pageInfo") or {}).get("globalCount"))
-    return all_count, running
-
-
-async def _octi_detection_coverage(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
-) -> tuple[dict, bool]:
-    """ATT&CK detection coverage distribution, degrading gracefully across builds.
-
-    Returns ``(cov_data, detects_available)``. Preferred query: non-revoked
-    ``indicates`` + ``detects``. On error, retry with the variants that drop the
-    least data, in order:
-      1. unfiltered ``indicates`` + ``detects`` - build rejects ``dynamicFrom``
-         but supports ``detects``; keeps detection-rule coverage (loses the
-         non-revoked filter);
-      2. non-revoked ``indicates`` only - build rejects ``detects`` but supports
-         ``dynamicFrom``; keeps the filter (loses ``detects``);
-      3. unfiltered ``indicates`` only - last resort.
-    ``detects_available`` tracks whether the surviving query carried ``detects``
-    so Validation emits detection-rule coverage only when real.
-
-    Wrapped as one coroutine so the whole fallback chain can be fanned out
-    concurrently with the other OpenCTI queries.
-    """
-    cov_vars = {"activeIndicator": _F_VALID_IND}
-    cov_data, cov_err = await _graphql(client, base_url, headers, _OCTI_COVERAGE, cov_vars)
-    detects_available = not cov_err
-    if cov_err:
-        cov_data, cov_err = await _graphql(client, base_url, headers, _OCTI_COVERAGE_UNFILTERED_DETECTS)
-        detects_available = not cov_err
-    if cov_err:
-        cov_data, cov_err = await _graphql(client, base_url, headers, _OCTI_COVERAGE_FALLBACK, cov_vars)
-    if cov_err:
-        cov_data, _ = await _graphql(client, base_url, headers, _OCTI_COVERAGE_UNFILTERED)
-    return cov_data or {}, detects_available
-
-
-async def _octi_top_vulns(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> dict:
-    """Top vulnerabilities by CVSS (display payload), ``{}`` when unavailable."""
-    data, _ = await _graphql(client, base_url, headers, _OCTI_TOP_VULNS)
-    return data or {}
 
 
 def _stack_matches(node: dict[str, Any], stack: list[dict[str, Any]]) -> str | None:
@@ -922,87 +372,6 @@ class StackMatcher:
         return None
 
 
-def _stack_filter_batches(stack: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The OR filter groups a stack lookup sends: names then CPEs, :data:`_STACK_FILTER_CHUNK` values each."""
-    names = sorted({e["product"] for e in stack if e.get("product")})
-    cpes = sorted({e["cpe"] for e in stack if e.get("cpe")})
-    batches: list[dict[str, Any]] = []
-    for key, values in ((["name"], names), (["cpe"], cpes)):
-        for start in range(0, len(values), _STACK_FILTER_CHUNK):
-            batches.append(_fg([{"key": key, "values": values[start : start + _STACK_FILTER_CHUNK]}], mode="or"))
-    return batches
-
-
-async def _read_stack_software(
-    client: httpx.AsyncClient,
-    base_url: str,
-    headers: dict[str, str],
-    query: str,
-    stack: list[dict[str, Any]],
-    *,
-    cap: int = _STACK_SOFTWARE_CAP,
-    graphql: Any = None,
-    concurrency: int = _STACK_LOOKUP_CONCURRENCY,
-) -> tuple[list[dict[str, Any]], bool, str | None]:
-    """The Software observables *query* finds for *stack*, read in batches under the clause limit.
-
-    Answers ``(nodes, complete, error)``: the nodes deduplicated by id in batch
-    order, at most *cap*; ``complete`` False when the cap stopped the read (the
-    caller then resolves nothing from it); ``error`` the first failure, with no
-    node. *query* takes ``$filters``, ``$first`` and ``$after`` and answers
-    ``stixCyberObservables`` with its ``pageInfo``. *graphql* is the caller's
-    GraphQL sender (its module's ``_graphql``), this module's by default.
-
-    At most *concurrency* batches are in flight, a finished one starting the next (#4152): in
-    fixed waves one slow batch held the whole wave, and an 8,189-row stack (82 batches) read
-    3 to 6 s on ctem.one. The answers are still taken in batch order, and the batches left are
-    cancelled once the cap or an error decides the read.
-    """
-    send = graphql or _graphql
-    gate = asyncio.Semaphore(max(1, concurrency))
-
-    async def one(filters: dict[str, Any]) -> tuple[list[dict[str, Any]], str | None, bool]:
-        nodes: list[dict[str, Any]] = []
-        after: str | None = None
-        async with gate:
-            while len(nodes) < cap:
-                variables = {"filters": filters, "first": cap, "after": after}
-                data, err = await send(client, base_url, headers, query, variables)
-                if err:
-                    return [], err, False
-                conn = (data or {}).get("stixCyberObservables") or {}
-                nodes.extend((e or {}).get("node") or {} for e in conn.get("edges") or [])
-                info = conn.get("pageInfo") or {}
-                after = info.get("endCursor")
-                if not info.get("hasNextPage") or not after:
-                    return nodes, None, True
-        return nodes, None, False
-
-    batches = _stack_filter_batches(stack)
-    found: dict[str, dict[str, Any]] = {}
-    complete = True
-    tasks = [asyncio.ensure_future(one(f)) for f in batches]
-    try:
-        for index, task in enumerate(tasks):
-            nodes, err, done = await task
-            if err:
-                return [], False, err
-            complete = complete and done
-            for node in nodes:
-                node_id = node.get("id")
-                if node_id and node_id not in found:
-                    found[node_id] = node
-            if len(found) >= cap:
-                more = len(found) > cap or index + 1 < len(tasks)
-                return list(found.values())[:cap], complete and not more, None
-        return list(found.values()), complete, None
-    finally:
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-
-
 async def _octi_kev_tailored(
     client: httpx.AsyncClient,
     base_url: str,
@@ -1017,7 +386,9 @@ async def _octi_kev_tailored(
     (the card then stays generic), ``{"kev_tailored_count": 0, ...}`` when the
     stack matches no software or no known-exploited vulnerability.
     """
-    software, _complete, err = await _read_stack_software(client, base_url, headers, _OCTI_STACK_SOFTWARE, stack)
+    software, _complete, err = await stack_reads._read_stack_software(
+        client, base_url, headers, stack_reads._OCTI_STACK_SOFTWARE, stack
+    )
     if err:
         logger.info("CTEM OpenCTI stack software unavailable for user %s: %s", user_id, err)
         return None
@@ -1043,19 +414,23 @@ async def _octi_kev_tailored(
             {"key": "id", "values": ids},
         ],
     }
-    spec = [
-        ("kev_tailored", ["Vulnerability"], _fg([{"key": ["x_opencti_cisa_kev"], "values": ["true"]}, regarding])),
+    spec: list[tuple[str, list[str], dict[str, Any] | None]] = [
+        (
+            "kev_tailored",
+            ["Vulnerability"],
+            filter_group([{"key": ["x_opencti_cisa_kev"], "values": ["true"]}, regarding]),
+        ),
         # The funnel's tailored layers (#11546): every vulnerability of the
         # matched software, then the exploitable ones (KEV or EPSS above the
         # threshold) among them.
-        ("relevant", ["Vulnerability"], _fg([regarding])),
+        ("relevant", ["Vulnerability"], filter_group([regarding])),
         (
             "exploitable_relevant",
             ["Vulnerability"],
             {"mode": "and", "filters": [regarding], "filterGroups": [_F_EXPLOITABLE]},
         ),
     ]
-    counts = await _octi_multi_counts(client, base_url, headers, spec, user_id)
+    counts = await octi_posture._octi_multi_counts(client, base_url, headers, spec, user_id)
     if "kev_tailored" not in counts:
         return None
     # Stack order (the profile's), so the why line names what the reader listed first.
@@ -1130,7 +505,9 @@ async def _octi_scope_counts(
         return {}
     labels = {label for part in wanted.values() for label in part["labels"]}
     sub = [e for e in stack if e.get("label") in labels]
-    software, _complete, err = await _read_stack_software(client, base_url, headers, _OCTI_STACK_SOFTWARE, sub)
+    software, _complete, err = await stack_reads._read_stack_software(
+        client, base_url, headers, stack_reads._OCTI_STACK_SOFTWARE, sub
+    )
     if err:
         logger.info("CTEM funnel scope software unavailable for user %s: %s", user_id, err)
         return {}
@@ -1154,7 +531,7 @@ async def _octi_scope_counts(
         groups = [_F_EXPLOITABLE, *(part.get("filter_groups") or [])]
         spec.append((name, ["Vulnerability"], {"mode": "and", "filters": [regarding], "filterGroups": groups}))
     if spec:
-        counts = await _octi_multi_counts(client, base_url, headers, spec, user_id)
+        counts = await octi_posture._octi_multi_counts(client, base_url, headers, spec, user_id)
         if not counts:
             return {}
         out.update(counts)
@@ -1319,13 +696,10 @@ async def _aev_cve_assets(
     read = 0
     page = 0
     while True:
-        resp, err = await _api(
+        resp, err = await cve_findings.search(
             base_url,
             headers,
-            "post",
-            "/api/findings/search",
-            "search CVE findings",
-            json=_search_body(page=page, size=_EXPOSED_PAGE, filter_group=_AEV_OPEN_CVE_FILTER),
+            _search_body(page=page, size=_EXPOSED_PAGE, filter_group=cve_findings._AEV_OPEN_CVE_FILTER),
             client=client,
         )
         if err or resp is None:
@@ -1364,7 +738,9 @@ async def _inventory_software_ids(
     sub = [e for e in stack if e.get("label") in set(labels)]
     if not sub:
         return []
-    software, _complete, err = await _read_stack_software(client, base_url, headers, _OCTI_STACK_SOFTWARE, sub)
+    software, _complete, err = await stack_reads._read_stack_software(
+        client, base_url, headers, stack_reads._OCTI_STACK_SOFTWARE, sub
+    )
     if err:
         logger.info("CTEM exposed inventory software unavailable for user %s: %s", user_id, err)
         return None
@@ -1472,7 +848,7 @@ async def _exposed_join(
                 group = _exposed_filter(layer_filter, names, with_ids)
                 if group is not None:
                     spec.append((key, ["Vulnerability"], group))
-            counts = await _octi_multi_counts(client, octi[0], octi[1], spec, user_id) if spec else {}
+            counts = await octi_posture._octi_multi_counts(client, octi[0], octi[1], spec, user_id) if spec else {}
     except Exception as exc:  # the join is best-effort: Exposed then stays not available
         logger.warning("CTEM exposed join error (user %s): %s", user_id, format_exception_message(exc))
         return None
@@ -1522,23 +898,23 @@ async def _collect_opencti_cyber(
         observable_type_rows,
     ) = await _gather_bounded(
         _OCTI_MAX_CONCURRENCY,
-        _log_octi_identity(client, base_url, headers, user_id),
-        _octi_multi_counts(client, base_url, headers, _CYBER_COUNT_SPECS, user_id),
-        _octi_obs_total(client, base_url, headers),
-        _octi_attr_dist(client, base_url, headers, ["Vulnerability"], "x_opencti_cvss_base_severity"),
+        octi_posture._log_octi_identity(client, base_url, headers, user_id),
+        octi_posture._octi_multi_counts(client, base_url, headers, _CYBER_COUNT_SPECS, user_id),
+        octi_posture._octi_obs_total(client, base_url, headers),
+        octi_posture._octi_attr_dist(client, base_url, headers, ["Vulnerability"], "x_opencti_cvss_base_severity"),
         # Response workflow = incident-response + request-for-information cases.
-        _octi_case_closure(client, base_url, headers, ["Case-Incident", "Case-Rfi"]),
-        _octi_sightings(client, base_url, headers),
-        _octi_pirs(client, base_url, headers),
-        _octi_pir_threats(client, base_url, headers),
-        _octi_playbooks(client, base_url, headers),
-        _octi_detection_coverage(client, base_url, headers),
-        _octi_threat_tech_count(client, base_url, headers),
-        _octi_threat_tcodes(client, base_url, headers, tactic_counts, tactic_order, tactic_ids),
-        _octi_top_vulns(client, base_url, headers),
-        _octi_discovery_tops(client, base_url, headers),
+        octi_posture._octi_case_closure(client, base_url, headers, ["Case-Incident", "Case-Rfi"]),
+        octi_posture._octi_sightings(client, base_url, headers),
+        octi_posture._octi_pirs(client, base_url, headers),
+        octi_posture._octi_pir_threats(client, base_url, headers),
+        octi_posture._octi_playbooks(client, base_url, headers),
+        octi_posture._octi_detection_coverage(client, base_url, headers),
+        octi_posture._octi_threat_tech_count(client, base_url, headers),
+        octi_posture._octi_threat_tcodes(client, base_url, headers, tactic_counts, tactic_order, tactic_ids),
+        octi_posture._octi_top_vulns(client, base_url, headers),
+        octi_posture._octi_discovery_tops(client, base_url, headers),
         # The Scoping page's mixed views (#11998): the observables in scope by type.
-        _octi_attr_dist(client, base_url, headers, ["Stix-Cyber-Observable"], "entity_type"),
+        octi_posture._octi_attr_dist(client, base_url, headers, ["Stix-Cyber-Observable"], "entity_type"),
     )
     counts["observables"] = observables_total
     cases_total, cases_closed = case_closure
@@ -1548,14 +924,7 @@ async def _collect_opencti_cyber(
     # cross-product threat-informed coverage stays best-effort but is no longer
     # silently truncated at 100 on threat-rich tenants.
     if threat_tcodes is None:
-        threat_tech_data, _ = await _graphql(client, base_url, headers, _OCTI_THREAT_TECH)
-        threat_tcodes = sorted(
-            {
-                (r.get("entity") or {}).get("x_mitre_id")
-                for r in (threat_tech_data or {}).get("threatTech") or []
-                if (r.get("entity") or {}).get("x_mitre_id")
-            }
-        )
+        threat_tcodes = await octi_posture._octi_threat_tcodes_capped(client, base_url, headers)
 
     vulns_total = counts.get("vulnerabilities", 0)
     observables_total = counts.get("observables", 0)
@@ -1739,12 +1108,12 @@ async def _collect_opencti_fimi(
         case_closure,
     ) = await _gather_bounded(
         _OCTI_MAX_CONCURRENCY,
-        _log_octi_identity(client, base_url, headers, user_id),
-        _octi_multi_counts(client, base_url, headers, _FIMI_COUNT_SPECS, user_id),
-        _octi_attr_dist(client, base_url, headers, ["Channel"], "channel_types"),
-        _octi_attr_dist(client, base_url, headers, ["Event"], "event_types"),
-        _octi_rel_count(client, base_url, headers, rel=["belongs-to"], frm=["Channel"]),
-        _octi_rel_count(
+        octi_posture._log_octi_identity(client, base_url, headers, user_id),
+        octi_posture._octi_multi_counts(client, base_url, headers, _FIMI_COUNT_SPECS, user_id),
+        octi_posture._octi_attr_dist(client, base_url, headers, ["Channel"], "channel_types"),
+        octi_posture._octi_attr_dist(client, base_url, headers, ["Event"], "event_types"),
+        octi_posture._octi_rel_count(client, base_url, headers, rel=["belongs-to"], frm=["Channel"]),
+        octi_posture._octi_rel_count(
             client,
             base_url,
             headers,
@@ -1752,7 +1121,7 @@ async def _collect_opencti_fimi(
             frm=["Channel"],
             to=["Domain-Name", "Url", "Hostname"],
         ),
-        _octi_case_closure(client, base_url, headers, ["Case-Incident", "Case-Rfi"]),
+        octi_posture._octi_case_closure(client, base_url, headers, ["Case-Incident", "Case-Rfi"]),
     )
     cases_total, cases_closed = case_closure
 
@@ -1822,9 +1191,9 @@ async def _collect_opencti_fraud(
 
     _identity, counts, takedowns = await _gather_bounded(
         _OCTI_MAX_CONCURRENCY,
-        _log_octi_identity(client, base_url, headers, user_id),
-        _octi_multi_counts(client, base_url, headers, _FRAUD_COUNT_SPECS, user_id),
-        _octi_case_closure(client, base_url, headers, ["Case-Rft"]),
+        octi_posture._log_octi_identity(client, base_url, headers, user_id),
+        octi_posture._octi_multi_counts(client, base_url, headers, _FRAUD_COUNT_SPECS, user_id),
+        octi_posture._octi_case_closure(client, base_url, headers, ["Case-Rft"]),
     )
     takedowns_total, takedowns_closed = takedowns
 
@@ -1893,83 +1262,6 @@ async def _collect_opencti_fraud(
 # ── OpenAEV (REST) ───────────────────────────────────────────────────────────
 
 
-def _aev_finished_filter(since_iso: str | None = None) -> dict:
-    """FINISHED-simulation search filter, optionally windowed to a start-date floor.
-
-    The date floor (``exercise_start_date >= since_iso``) mirrors the OpenAEV home
-    dashboard's time filter for its expectation-result donuts, so the aggregated
-    success rates match what the home shows.
-    """
-    filters: list[dict] = [{"key": "exercise_status", "mode": "or", "operator": "eq", "values": ["FINISHED"]}]
-    if since_iso:
-        filters.append(
-            {
-                "key": "exercise_start_date",
-                "mode": "and",
-                "operator": "gte",
-                "values": [since_iso],
-            }
-        )
-    return {"mode": "and", "filters": filters}
-
-
-_AEV_CVE_FILTER = {
-    "mode": "and",
-    "filters": [{"key": "finding_type", "mode": "or", "operator": "eq", "values": ["cve"]}],
-}
-#: The CVE findings still open at source (OpenAEV #9233: ``finding_status`` is filterable).
-_AEV_OPEN_CVE_FILTER = {
-    "mode": "and",
-    "filters": [
-        *_AEV_CVE_FILTER["filters"],
-        {"key": "finding_status", "mode": "or", "operator": "eq", "values": ["OPEN"]},
-    ],
-}
-
-
-async def _aev_total(
-    base_url: str,
-    headers: dict[str, str],
-    path: str,
-    body: dict | None = None,
-    *,
-    client: httpx.AsyncClient | None = None,
-) -> int | None:
-    """Return ``totalElements`` for a search endpoint (the correct total)."""
-    resp, err = await _api(
-        base_url,
-        headers,
-        "post",
-        path,
-        f"count {path}",
-        json=body or _search_body(size=1),
-        client=client,
-    )
-    if err or resp is None:
-        return None
-    return (resp.json() or {}).get("totalElements")
-
-
-async def _aev_asset_groups_total(base_url: str, headers: dict[str, str], client: httpx.AsyncClient) -> int | None:
-    """Count asset groups, resilient to the paginated ``/search`` path failing.
-
-    Prefer ``POST /api/asset_groups/search`` (``totalElements``). On some OpenAEV
-    instances that criteria-builder/pagination path errors (or is absent) while
-    the plain ``GET /api/asset_groups`` list still works - and both require the
-    SAME ``ACCESS_ASSETS`` capability as ``/api/endpoints/search``, so this is NOT
-    a permission difference. Without the fallback "Asset groups" stayed on its
-    grey sample even though OpenAEV was connected and endpoints resolved live.
-    """
-    total = await _aev_total(base_url, headers, "/api/asset_groups/search", client=client)
-    if total is not None:
-        return total
-    resp, err = await _api(base_url, headers, "get", "/api/asset_groups", "list asset groups", client=client)
-    if err or resp is None:
-        return None
-    rows = resp.json()
-    return len(rows) if isinstance(rows, list) else None
-
-
 def _aev_success_pct(buckets: dict[str, int]) -> float | None:
     total = sum(buckets.values())
     return pct(buckets.get("SUCCESS", 0), total) if total else None
@@ -2017,17 +1309,7 @@ async def _aev_expectations_drift(
         return None
     results = await _gather_bounded(
         _AEV_MAX_CONCURRENCY,
-        *(
-            _api(
-                base_url,
-                headers,
-                "get",
-                f"/api/exercises/{eid}/expectations-drift",
-                "expectations drift",
-                client=client,
-            )
-            for eid in ids
-        ),
+        *(aev_posture.simulation_drift(base_url, headers, client, eid) for eid in ids),
     )
     drifted = 0
     seen = False
@@ -2041,169 +1323,6 @@ async def _aev_expectations_drift(
         if payload.get("drift_detected"):
             drifted += 1
     return drifted if seen else None
-
-
-async def _aev_collectors_active(base_url: str, headers: dict[str, str], client: httpx.AsyncClient) -> int | None:
-    """Count detection collectors that are running / recently executed."""
-    resp, err = await _api(
-        base_url,
-        headers,
-        "get",
-        "/api/collectors?include_next=true",
-        "list collectors",
-        client=client,
-    )
-    if err or resp is None:
-        return None
-    rows = resp.json() or []
-    if not isinstance(rows, list):
-        return None
-    active = 0
-    for collector in rows:
-        instance = collector.get("connector_instance") or {}
-        if instance.get("connector_instance_current_status") == "started" or collector.get("collector_last_execution"):
-            active += 1
-    return active
-
-
-async def _aev_attack_coverage(base_url: str, headers: dict[str, str], client: httpx.AsyncClient) -> list[dict] | None:
-    """Global ATT&CK coverage matrix across the latest finished simulations.
-
-    Uses the dedicated ``GET /api/attack_patterns/coverage`` endpoint (per-technique
-    prevention/detection across simulations). Returns ``None`` on older OpenAEV
-    versions that lack the endpoint, so the caller falls back to the per-exercise
-    ``results-by-attack-patterns`` scan.
-    """
-    # No ?latest filter: aggregate across ALL simulations so the numbers match
-    # exactly what the OpenAEV home security-coverage matrix shows (ES-backed).
-    resp, err = await _api(
-        base_url,
-        headers,
-        "get",
-        "/api/attack_patterns/coverage",
-        "att&ck coverage matrix",
-        client=client,
-    )
-    if err or resp is None:
-        return None
-    rows = resp.json()
-    return rows if isinstance(rows, list) else None
-
-
-# Core OpenAEV attack-surface domains - the validation "security domain power"
-# the OpenAEV home highlights. ``Tabletop`` and ``To classify`` are intentionally
-# excluded: they are not attack-surface vectors.
-_AEV_CORE_DOMAINS = (
-    "Endpoint",
-    "Network",
-    "Web App",
-    "E-mail Infiltration",
-    "Data Exfiltration",
-    "URL Filtering",
-    "Cloud",
-)
-
-
-async def _aev_domains(base_url: str, headers: dict[str, str], client: httpx.AsyncClient) -> dict[str, str] | None:
-    """Map ``{domain_id: domain_name}`` from OpenAEV, or ``None`` on failure.
-
-    Required because ``/api/injector_contracts/domain-counts`` groups by the
-    Domain entity *id* - a random, per-instance UUID (OpenAEV seeds domains with
-    ``gen_random_uuid()`` in migration V4_58), NOT the display name the count
-    endpoint's ``@Schema`` example misleadingly suggests. So the id -> name map is
-    needed to resolve which counts belong to the core attack-surface domains.
-    """
-    resp, err = await _api(base_url, headers, "get", "/api/domains", "list domains", client=client)
-    if err or resp is None:
-        return None
-    rows = resp.json()
-    if not isinstance(rows, list):
-        return None
-    return {d["domain_id"]: str(d.get("domain_name", "")) for d in rows if isinstance(d, dict) and d.get("domain_id")}
-
-
-async def _aev_domain_coverage(
-    base_url: str, headers: dict[str, str], client: httpx.AsyncClient
-) -> tuple[int | None, int, list[dict[str, Any]] | None]:
-    """How many core attack-surface domains have at least one injector contract.
-
-    The third value is the per-domain breakdown the Scoping ring draws
-    (``[{name, covered, contracts}]`` in the core-domain order), or ``None``
-    whenever ``covered`` is ``None``: no segment is drawn from unresolved rows.
-
-    Agent-agnostic breadth of the validated attack surface (the same domains the
-    OpenAEV home "security domain power" panel shows). ``domain-counts`` groups by
-    the Domain *id* (a random per-instance UUID - see ``_aev_domains``), so we
-    resolve id -> name via ``/api/domains`` (fetched concurrently) and count the
-    core domains BY NAME that have content. Returns ``(covered, total)`` where
-    ``total`` is the fixed core-domain count and ``covered`` is ``None`` when the
-    data cannot be resolved (so the derived fact degrades to its sample
-    placeholder instead of a misleading 0).
-    """
-    total = len(_AEV_CORE_DOMAINS)
-    core = {d.casefold() for d in _AEV_CORE_DOMAINS}
-    id_to_name, counts_result = await asyncio.gather(
-        _aev_domains(base_url, headers, client),
-        _api(
-            base_url,
-            headers,
-            "post",
-            "/api/injector_contracts/domain-counts",
-            "injector contract domain counts",
-            json=_search_body(size=1),
-            client=client,
-        ),
-    )
-    resp, err = counts_result
-    if err or resp is None:
-        return None, total, None
-    rows = resp.json() or []
-    if not isinstance(rows, list):
-        return None, total, None
-
-    resolved = bool(id_to_name)  # a usable id -> name map is available
-    covered: set[str] = set()
-    contracts: dict[str, int] = {}
-    saw_unresolved = False
-    for row in rows:
-        if not isinstance(row, dict) or _to_int(row.get("count")) <= 0:
-            continue
-        # ``domain`` is the grouped Domain id; map it to its display name. Tolerate
-        # a build that returns the name directly by falling back to the raw value.
-        raw = str(row.get("domain", ""))
-        name = id_to_name.get(raw, "") if resolved else raw
-        if name.casefold() in core:
-            covered.add(name.casefold())
-            contracts[name.casefold()] = contracts.get(name.casefold(), 0) + _to_int(row.get("count"))
-        elif not resolved:
-            # No id -> name map and this value is not itself a core domain name:
-            # it is almost certainly an unresolved domain UUID.
-            saw_unresolved = True
-    # Never report a misleading 0 from rows we could not resolve to names.
-    if not resolved and not covered and saw_unresolved:
-        return None, total, None
-    breakdown = [
-        {"name": d, "covered": d.casefold() in covered, "contracts": contracts.get(d.casefold(), 0)}
-        for d in _AEV_CORE_DOMAINS
-    ]
-    return len(covered), total, breakdown
-
-
-async def _aev_kill_chain_phases(
-    base_url: str, headers: dict[str, str], client: httpx.AsyncClient
-) -> list[dict[str, Any]] | None:
-    """OpenAEV's kill chain phases (``phase_id``, ``phase_name``, ``phase_order``,
-    ``phase_kill_chain_name``), or ``None`` when they cannot be read.
-
-    The coverage rows name each technique's phases but not the kill chain a
-    phase belongs to: this list names the frameworks the tenant's data carries
-    (MITRE ATT&CK, ATLAS, DISARM, a custom one), so no framework is a constant.
-    """
-    resp, err = await _api(base_url, headers, "get", "/api/kill_chain_phases", "kill chain phases", client=client)
-    if err or resp is None:
-        return None
-    rows = resp.json()
-    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else None
 
 
 # Bounds of the Validation outcome matrix payload, the same as the custom
@@ -2244,7 +1363,7 @@ def _outcome_matrix(rows: list[dict] | None, phases: list[dict[str, Any]] | None
             phase_by_id[str(pid)] = {
                 "chain": str(p.get("phase_kill_chain_name") or ""),
                 "label": str(p.get("phase_name") or pid),
-                "order": _to_int(p.get("phase_order")),
+                "order": to_int(p.get("phase_order")),
             }
     items: list[dict[str, Any]] = []
     for row in rows:
@@ -2262,10 +1381,10 @@ def _outcome_matrix(rows: list[dict] | None, phases: list[dict[str, Any]] | None
             # A phase the list did not return is still drawn, under an unnamed chain.
             phase_by_id.setdefault(
                 pid,
-                {"chain": "", "label": str(kp.get("phase_name") or pid), "order": _to_int(kp.get("phase_order"))},
+                {"chain": "", "label": str(kp.get("phase_name") or pid), "order": to_int(kp.get("phase_order"))},
             )
-        ps, pt = _to_int(row.get("prevention_success")), _to_int(row.get("prevention_total"))
-        ds, dt = _to_int(row.get("detection_success")), _to_int(row.get("detection_total"))
+        ps, pt = to_int(row.get("prevention_success")), to_int(row.get("prevention_total"))
+        ds, dt = to_int(row.get("detection_success")), to_int(row.get("detection_total"))
         items.append(
             {
                 "id": str(tid),
@@ -2302,47 +1421,6 @@ def _outcome_matrix(rows: list[dict] | None, phases: list[dict[str, Any]] | None
     if chains:
         chains[0]["default"] = True
     return {"chains": chains, "items": items}
-
-
-async def _aev_finished_exercises(
-    base_url: str,
-    headers: dict[str, str],
-    client: httpx.AsyncClient,
-    *,
-    since_iso: str | None = None,
-) -> tuple[list[dict[str, Any]], int | None]:
-    """Finished simulations in the validation window (sampled) + total count.
-
-    Windowed to ``since_iso`` (a start-date floor) so the aggregated expectation
-    results match the OpenAEV home donuts' time filter. Returns ``(sims,
-    sims_total)``; ``([], None)`` when the search fails. If the WINDOWED query
-    errors (e.g. an older build that rejects the date filter) we retry WITHOUT the
-    window so validation still gets data rather than nothing; a successful-but-
-    empty window is kept as a real "no finished sims in the window".
-    """
-    resp, err = await _api(
-        base_url,
-        headers,
-        "post",
-        "/api/exercises/search",
-        "list finished exercises",
-        json=_search_body(size=_SIM_SAMPLE, filter_group=_aev_finished_filter(since_iso)),
-        client=client,
-    )
-    if err and since_iso:
-        resp, err = await _api(
-            base_url,
-            headers,
-            "post",
-            "/api/exercises/search",
-            "list finished exercises",
-            json=_search_body(size=_SIM_SAMPLE, filter_group=_aev_finished_filter(None)),
-            client=client,
-        )
-    if err or resp is None:
-        return [], None
-    payload = resp.json() or {}
-    return (payload.get("content") or []), payload.get("totalElements")
 
 
 async def _collect_openaev(
@@ -2391,26 +1469,26 @@ async def _collect_openaev(
         kill_chain_phases,
     ) = await _gather_bounded(
         _AEV_MAX_CONCURRENCY,
-        _aev_total(base_url, headers, "/api/endpoints/search", client=client),
-        _aev_asset_groups_total(base_url, headers, client),
-        _aev_total(base_url, headers, "/api/security_platforms/search", client=client),
-        _aev_domain_coverage(base_url, headers, client),
-        _aev_total(base_url, headers, "/api/findings/search", client=client),
-        _aev_total(
+        aev_posture._aev_total(base_url, headers, paths.ENDPOINTS_SEARCH, client=client),
+        aev_posture._aev_asset_groups_total(base_url, headers, client),
+        aev_posture._aev_total(base_url, headers, paths.SECURITY_PLATFORMS_SEARCH, client=client),
+        aev_posture._aev_domain_coverage(base_url, headers, client),
+        aev_posture._aev_total(base_url, headers, paths.FINDINGS_SEARCH, client=client),
+        aev_posture._aev_total(
             base_url,
             headers,
-            "/api/findings/search",
-            _search_body(size=1, filter_group=_AEV_CVE_FILTER),
+            paths.FINDINGS_SEARCH,
+            _search_body(size=1, filter_group=cve_findings._AEV_CVE_FINDINGS_FILTER),
             client=client,
         ),
-        _aev_total(base_url, headers, "/api/scenarios/search", client=client),
-        _aev_total(base_url, headers, "/api/payloads/search", client=client),
-        _aev_total(base_url, headers, "/api/atomic-testings/search", client=client),
-        _aev_finished_exercises(base_url, headers, client, since_iso=validation_since),
-        _aev_total(base_url, headers, "/api/attack_patterns/search", client=client),
-        _aev_collectors_active(base_url, headers, client),
-        _aev_attack_coverage(base_url, headers, client),
-        _aev_kill_chain_phases(base_url, headers, client),
+        aev_posture._aev_total(base_url, headers, paths.SCENARIOS_SEARCH, client=client),
+        aev_posture._aev_total(base_url, headers, paths.PAYLOADS_SEARCH, client=client),
+        aev_posture._aev_total(base_url, headers, paths.ATOMIC_TESTS_SEARCH, client=client),
+        aev_posture._aev_finished_exercises(base_url, headers, client, since_iso=validation_since),
+        aev_posture._aev_total(base_url, headers, paths.ATTACK_PATTERNS_SEARCH, client=client),
+        aev_posture._aev_collectors_active(base_url, headers, client),
+        aev_posture._aev_attack_coverage(base_url, headers, client),
+        aev_posture._aev_kill_chain_phases(base_url, headers, client),
     )
     domains_covered, domains_total, domains_breakdown = domain_coverage
     sims, sims_total = finished_exercises
@@ -2495,12 +1573,12 @@ async def _collect_openaev(
             ext = row.get("attack_pattern_external_id")
             if ext:
                 exercised_tcodes.add(str(ext).upper())
-            prev_success_sum += _to_int(row.get("prevention_success"))
-            prev_total_sum += _to_int(row.get("prevention_total"))
-            det_success_sum += _to_int(row.get("detection_success"))
-            det_total_sum += _to_int(row.get("detection_total"))
-            det_ok = _to_int(row.get("detection_success")) > 0
-            prev_ok = _to_int(row.get("prevention_success")) > 0
+            prev_success_sum += to_int(row.get("prevention_success"))
+            prev_total_sum += to_int(row.get("prevention_total"))
+            det_success_sum += to_int(row.get("detection_success"))
+            det_total_sum += to_int(row.get("detection_total"))
+            det_ok = to_int(row.get("detection_success")) > 0
+            prev_ok = to_int(row.get("prevention_success")) > 0
             if det_ok or prev_ok:
                 techniques_validated += 1
             if det_ok:
@@ -2510,14 +1588,7 @@ async def _collect_openaev(
             eid = sim.get("exercise_id")
             if not eid:
                 continue
-            ap_resp, ap_err = await _api(
-                base_url,
-                headers,
-                "get",
-                f"/api/exercises/{eid}/injects/results-by-attack-patterns",
-                "att&ck results",
-                client=client,
-            )
+            ap_resp, ap_err = await aev_posture.simulation_attack_results(base_url, headers, client, eid)
             if ap_err or ap_resp is None:
                 continue
             for row in ap_resp.json() or []:

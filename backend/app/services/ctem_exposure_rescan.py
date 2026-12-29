@@ -34,13 +34,14 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.providers.openaev import asset_reads, paths
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 
 logger = logging.getLogger(__name__)
@@ -81,9 +82,6 @@ RECHECK_AFTER = 6 * 3600.0
 #: ``case id -> monotonic time`` of the last read that found no covering scan (per process:
 #: a restart reads each uncovered case once more, then skips it again).
 _checked_without_scan: dict[str, float] = {}
-
-#: ``(integration_id, method, path, json) -> body | None``: one OpenAEV read (injected in tests).
-Reader = Callable[[str, str, str, Any], Awaitable[Any]]
 
 
 def scenario_ref(scenario_id: str) -> str:
@@ -276,31 +274,8 @@ def plan_case(case: CtemCase, scenario_ids: Iterable[str], now: datetime) -> lis
     return added
 
 
-async def _assets_of_host(reader: Reader, integration_id: str, host: str) -> list[str]:
-    """The OpenAEV assets whose hostname, name or address is *host*."""
-    from app.integrations.providers.openaev._common import _multi_contains_filter, _search_body
-
-    body = _search_body(
-        size=10, filter_group=_multi_contains_filter(["asset_name", "asset_hostname", "asset_ips"], host)
-    )
-    found = await reader(integration_id, "post", "/api/endpoints/search", body)
-    content = found.get("content", []) if isinstance(found, Mapping) else found
-    wanted = host.lower()
-    return [
-        str(a.get("asset_id"))
-        for a in (content if isinstance(content, list) else [])
-        if isinstance(a, Mapping)
-        and a.get("asset_id")
-        and (
-            str(a.get("asset_hostname") or "").lower() == wanted
-            or str(a.get("asset_name") or "").lower() == wanted
-            or wanted in [str(ip).lower() for ip in a.get("asset_ips") or []]
-        )
-    ]
-
-
 async def covering_scenarios(
-    reader: Reader,
+    reader: asset_reads.Reader,
     integration_id: str,
     host: str | None,
     protocols: set[str] | None = None,
@@ -315,18 +290,11 @@ async def covering_scenarios(
     *protocols* (#4623): the protocols the case's ports carry; a scan counts only when it reads
     every one of them (a TCP-only scan never covers a UDP port). ``None``: any port scan.
     """
-    from app.integrations.providers.openaev._common import _search_body
-
     try:
-        assets = [asset_id] if asset_id else await _assets_of_host(reader, integration_id, host or "")
+        assets = [asset_id] if asset_id else await asset_reads.assets_of_host(reader, integration_id, host or "")
         exercise_ids: list[str] = []
         for held in assets[:3]:
-            page = await reader(
-                integration_id,
-                "post",
-                f"/api/assets/{held}/injects/search",
-                _search_body(page=0, size=INJECT_PAGE),
-            )
+            page = await asset_reads.asset_injects(reader, integration_id, held, size=INJECT_PAGE)
             rows = page.get("content", []) if isinstance(page, Mapping) else page
             for row in rows if isinstance(rows, list) else []:
                 if (
@@ -338,11 +306,11 @@ async def covering_scenarios(
                     exercise_ids.append(str(row["inject_exercise"]))
         exercise_ids = list(dict.fromkeys(exercise_ids))[:MAX_PARENTS]
         exercises = await asyncio.gather(
-            *(reader(integration_id, "get", f"/api/exercises/{e}", None) for e in exercise_ids)
+            *(reader(integration_id, "get", paths.simulation(e, quoted=False), None) for e in exercise_ids)
         )
         scenario_ids = list(dict.fromkeys(s for s in (_scenario_of(e) for e in exercises) if s))[:MAX_PARENTS]
         scenarios = await asyncio.gather(
-            *(reader(integration_id, "get", f"/api/scenarios/{s}", None) for s in scenario_ids)
+            *(reader(integration_id, "get", paths.scenario(s, quoted=False), None) for s in scenario_ids)
         )
     except Exception:
         logger.warning("OpenAEV coverage of %s not read for its exposure case", asset_id or host, exc_info=True)
@@ -381,7 +349,7 @@ async def attach_rescan_plans(
     now: datetime | None = None,
     deadline: float | None = None,
     batch: int = BATCH,
-    reader: Reader | None = None,
+    reader: asset_reads.Reader | None = None,
     integration_ids: list[str] | None = None,
 ) -> int:
     """Link the open exposure cases with no scenario reference to the OpenAEV scan covering their host.
@@ -442,7 +410,7 @@ def _forget_aged_checks() -> None:
 
 
 async def _plan_one(
-    db: AsyncSession, case: CtemCase, integrations: list[str], reader: Reader, now: datetime
+    db: AsyncSession, case: CtemCase, integrations: list[str], reader: asset_reads.Reader, now: datetime
 ) -> bool | None:
     """Read OpenAEV for one case and write its plan.
 

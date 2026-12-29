@@ -15,6 +15,7 @@ import pytest
 
 from app.core import database
 from app.integrations.providers.jira import ticketing as jira_tk
+from app.integrations.providers.shodan.surface import ShodanSurfaceReader
 from app.services import (
     ctem_attack_surface,
     ctem_case_loop,
@@ -328,7 +329,7 @@ def _search(monkeypatch: pytest.MonkeyPatch, pages: dict[int, int], total: int) 
             "matches": [{"ip_str": f"198.51.100.{page}", "port": 1000 + i, "hostnames": []} for i in range(size)],
         }
 
-    monkeypatch.setattr(surface.ShodanSurfaceReader, "_get", _get)
+    monkeypatch.setattr(ShodanSurfaceReader, "_get", _get)
 
 
 @pytest.mark.parametrize(
@@ -345,7 +346,7 @@ async def test_each_search_read_names_the_provider_total_and_what_stopped_it(
     monkeypatch: pytest.MonkeyPatch, pages: dict[int, int], total: int, stop: str, truncated: bool
 ) -> None:
     _search(monkeypatch, pages, total)
-    reader = surface.ShodanSurfaceReader("k")
+    reader = ShodanSurfaceReader("k")
     await reader.observe(["corp.example"], [])
     (search,) = [c.as_dict() for c in reader.coverage if c.kind == "search"]
     (dns,) = [c.as_dict() for c in reader.coverage if c.kind == "dns"]

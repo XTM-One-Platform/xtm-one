@@ -96,7 +96,7 @@ def _asset_name(asset: dict) -> str:
 
 def count_by_criticality(assets: list[dict[str, Any]]) -> dict[str, int]:
     """The supporting assets per OpenCRQ criticality, lowest first; any other value counts as ``unknown`` (#1558)."""
-    from app.services.inventory.connectors.opencrq import OPENCRQ_LEVELS
+    from app.integrations.providers.opencrq.primary_assets import OPENCRQ_LEVELS
 
     counts: dict[str, int] = {}
     for asset in assets:
@@ -121,7 +121,11 @@ def plan_sync(
     a linked row OpenCRQ no longer holds is reported. Nothing is pushed: a
     primary asset's rating is its four security needs, owned by OpenCRQ.
     """
-    from app.services.inventory.connectors.opencrq import OPENCRQ_LEVELS, opencrq_primary_asset, primary_asset_level
+    from app.integrations.providers.opencrq.primary_assets import (
+        OPENCRQ_LEVELS,
+        opencrq_primary_asset,
+        primary_asset_level,
+    )
 
     if min_criticality and min_criticality not in OPENCRQ_LEVELS:
         min_criticality = DEFAULT_MIN_CRITICALITY

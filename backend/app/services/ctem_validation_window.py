@@ -32,6 +32,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.integrations.providers.openaev import paths
+
 logger = logging.getLogger(__name__)
 
 #: The platform event raised when a validation or re-test simulation starts.
@@ -103,7 +105,7 @@ async def ran_injects(read: Read, simulation_id: str) -> list[dict[str, Any]] | 
     disabled injects for the launch and re-enabled them after is recorded as it ran, never as the
     scenario stands now. A contract given by id is read once per contract.
     """
-    body = await read(f"/api/exercises/{simulation_id}/injects")
+    body = await read(paths.simulation_injects(simulation_id, quoted=False))
     listed = body.get("content") if isinstance(body, Mapping) else body
     if not isinstance(listed, list):
         return None
@@ -168,7 +170,7 @@ async def inject_executions(read: Read, simulation_id: str) -> dict[str, dict[st
     """
     if not simulation_id:
         return None
-    body = await read(f"/api/exercises/{simulation_id}/injects/results")
+    body = await read(paths.simulation_inject_results(simulation_id, quoted=False))
     listed = body.get("content") if isinstance(body, Mapping) else body
     if not isinstance(listed, list):
         return None
@@ -219,7 +221,7 @@ async def control_measurability(user_id: str, inject_id: str) -> tuple[set[str],
         from urllib.parse import quote
 
         from app.core.database import async_session
-        from app.integrations.providers.openaev._common import _api
+        from app.integrations.providers.openaev import scenario_reads
         from app.integrations.providers.openaev.expectation_coverage import read_registered_types, split_measurable
         from app.services.ctem_metrics_collector import _user_creds
         from app.services.ctem_validation_healthcheck import _scope_like_the_tools
@@ -230,8 +232,9 @@ async def control_measurability(user_id: str, inject_id: str) -> tuple[set[str],
                 return set(), set()
             base_url, headers = cred
             await _scope_like_the_tools(db, str(user_id), base_url, headers)
-        path = f"/api/injects/{quote(inject_id, safe='')}"
-        resp, err = await _api(base_url, headers, "get", path, "read a gap's expectations")
+        resp, err = await scenario_reads.inject(
+            base_url, headers, quote(inject_id, safe=""), "read a gap's expectations"
+        )
         row = resp.json() if not err and resp is not None and resp.content else None
         if not split_measurable(row, ())[1]:
             return set(), set()  # no expectation names a platform type: nothing to tell apart
@@ -279,7 +282,7 @@ async def _inject_facts(read: Read, rows: list[dict[str, Any]]) -> list[dict[str
         contract = None
         if isinstance(raw, str) and raw and not inject_technique_ids(row):
             if raw not in contracts:
-                contracts[raw] = await read(f"/api/injector_contracts/{raw}")
+                contracts[raw] = await read(paths.injector_contract(raw, quoted=False))
             contract = contracts[raw]
         techniques = [t.upper() for t in inject_technique_ids(row, contract)]
         out.append({"id": str(row["inject_id"]), "techniques": list(dict.fromkeys(techniques))})
@@ -480,8 +483,10 @@ async def declare(
         return 0
     try:
         started = now or datetime.now(UTC)
-        injects = _rows(await read(f"/api/scenarios/{launched_scenario_id}/injects"))
-        assets = [asset_fact(a, await read(f"/api/endpoints/{a}")) for a in target_ids(sample_asset_ids, injects)]
+        injects = _rows(await read(paths.scenario_injects(launched_scenario_id, quoted=False)))
+        assets = [
+            asset_fact(a, await read(paths.endpoint(a, quoted=False))) for a in target_ids(sample_asset_ids, injects)
+        ]
         try:
             ran = await ran_injects(read, simulation_id)
         except Exception:

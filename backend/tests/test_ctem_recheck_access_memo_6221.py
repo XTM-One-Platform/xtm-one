@@ -18,9 +18,11 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import threat_reads
 from app.services import ctem_cve_software as cve
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_threat_software
+from tests.opencrq_stub import stub_trpc
 
 
 class _Session:
@@ -111,7 +113,7 @@ async def test_the_threat_read_takes_the_kept_access(monkeypatch: pytest.MonkeyP
     async def _read(_client: Any, _url: str, _headers: Any, _threat: str) -> list[str]:
         return ["nginx"]
 
-    monkeypatch.setattr(ctem_threat_software, "read_threat_software", _read)
+    monkeypatch.setattr(threat_reads, "read_threat_software", _read)
     monkeypatch.setattr("app.integrations.providers.opencti.capabilities.attach_probe", lambda h, _u: h)
     reader = uuid.uuid4()
     for threat in ("t1", "t2", "t3"):
@@ -144,7 +146,7 @@ def _wire_opencrq(monkeypatch: pytest.MonkeyPatch, *, fail: set[str] | None = No
 
     monkeypatch.setattr(opencrq_primary_assets, "_opencrq_connection", _connection)
     monkeypatch.setattr(_common, "_resolve_tenant", _tenant)
-    monkeypatch.setattr(_common, "_trpc", _trpc)
+    stub_trpc(monkeypatch, _trpc)
     return counts
 
 

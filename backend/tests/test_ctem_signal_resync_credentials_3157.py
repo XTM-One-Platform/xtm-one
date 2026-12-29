@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.github import signal_resync as github_resync
+from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_resync as resync
 
@@ -196,9 +197,9 @@ def _openaev(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _names(_s: Any, ids: Any) -> dict[str, str]:
         return {"22222222-2222-2222-2222-222222222222": "Lab OpenAEV"}
 
-    monkeypatch.setattr(resync, "_enabled_sources", _enabled)
-    monkeypatch.setattr(resync, "_openaev_findings_excluded", _excluded)
-    monkeypatch.setattr(resync, "_integration_names", _names)
+    monkeypatch.setattr(resync, "enabled_sources", _enabled)
+    monkeypatch.setattr(openaev_resync, "_openaev_findings_excluded", _excluded)
+    monkeypatch.setattr(openaev_resync, "_integration_names", _names)
 
 
 async def test_a_refused_owner_token_names_the_integration_and_the_owner(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -210,7 +211,7 @@ async def test_a_refused_owner_token_names_the_integration_and_the_owner(monkeyp
     async def _api(*_a: Any, **_k: Any) -> Any:
         return None, "Error: OpenAEV authentication failed — the token may be expired or revoked."
 
-    out = await resync.resync_openaev_findings(lambda: _Session(), now=NOW, connect=_connect, api=_api)
+    out = await openaev_resync.resync_signals(lambda: _Session(), now=NOW, connect=_connect, api=_api)
     (error,) = out["errors"]
     assert error.startswith("OpenAEV Lab OpenAEV: ") and "the purge starter's credential" in error
     # #3196: a platform-managed integration has nothing to re-authorize.
@@ -226,13 +227,15 @@ async def test_the_preflight_names_each_route_and_never_raises(monkeypatch: pyte
 
     monkeypatch.setattr(resync, "visible_integrations", _no_aikido)
 
-    async def _connect(_iid: str) -> Any:
+    async def _connection(_s: Any, _iid: str, _actor: Any) -> Any:
         return "https://aev.example", {}
 
     async def _api(*_a: Any, **_k: Any) -> Any:
         return None, "OpenAEV refused the request (401 Unauthorized)"
 
-    found = await resync.preflight(lambda: _Session(), actor_id="a", connect=_connect, api=_api)
+    monkeypatch.setattr(openaev_resync, "openaev_connection", _connection)
+    monkeypatch.setattr(openaev_resync, "_api", _api)
+    found = await resync.preflight(lambda: _Session(), actor_id="a")
     assert set(found) == {"github", "openaev_findings"}
     assert "token reaches no organization" in found["github"]
     assert "the purge starter's credential" in found["openaev_findings"]

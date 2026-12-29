@@ -159,6 +159,10 @@ register_signal_sources(
         default_on=False,
     ),
     order=20,
+    # The Dependabot alerts GitHub deleted: no webhook says so.
+    pass_read=f"{__name__}.dependabot_gone",
+    deliveries=f"{__name__}.deliveries",
+    code_host=f"{__name__}.code_host",
 )
 
 __all__ = ["GITHUB_API", "GitHubIntegration", "build_tools", "gh_graphql"]

@@ -803,6 +803,7 @@ ce:
   - backend/app/integrations/providers/drata  # a connector
   - backend/app/integrations/providers/entra  # a connector
   - backend/app/integrations/providers/github  # a connector
+  - backend/app/integrations/providers/gitlab  # a connector
   - backend/app/integrations/providers/gti  # a connector
   - backend/app/integrations/providers/horizon3  # a connector
   - backend/app/integrations/providers/intel471  # a connector
@@ -827,6 +828,15 @@ ce:
   - backend/app/integrations/providers/splunk  # a connector
   - backend/app/integrations/providers/virustotal  # a connector
   - backend/app/integrations/providers/wiz  # a connector
+  - backend/app/integrations/providers/tenable  # a connector
+  - backend/app/integrations/providers/qualys  # a connector
+  - backend/app/integrations/providers/rapid7  # a connector
+  - backend/app/integrations/providers/crowdstrike  # a connector
+  - backend/app/integrations/providers/sentinelone  # a connector
+  - backend/app/integrations/providers/defender  # a connector
+  - backend/app/integrations/providers/cloudflare  # a connector
+  - backend/app/integrations/providers/shodan  # a connector
+  - backend/app/integrations/providers/censys  # a connector
   - backend/app/integrations/providers/wordsmith  # a connector
   - backend/app/integrations/providers/legora  # a connector
   - backend/app/integrations/providers/workramp  # a connector

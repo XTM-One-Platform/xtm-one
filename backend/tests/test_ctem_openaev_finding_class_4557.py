@@ -17,10 +17,11 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import deliveries as openaev
+from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.providers.openaev._common import parse_finding
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
 from app.services.organization import profile as oc
 from tests.ctem_related import echo
 
@@ -40,7 +41,7 @@ def _profile() -> oc.OrganizationProfile:
 
 
 def _fields(raw: dict[str, Any]) -> dict[str, Any]:
-    payload = resync.finding_delivery({"finding_assets": [{"asset_id": "a-1", "asset_name": HOST}], **raw}, "")
+    payload = openaev_resync.finding_delivery({"finding_assets": [{"asset_id": "a-1", "asset_name": HOST}], **raw}, "")
     assert payload is not None
     found = listeners.match("openaev", "finding_created", payload)
     assert found is not None
@@ -137,7 +138,7 @@ def test_a_finding_linked_to_nothing_is_watched() -> None:
     }
     finding = parse_finding(raw)
     assert finding is not None and finding.orphan
-    meta = listeners.finding_meta(finding)
+    meta = openaev.finding_meta(finding)
     assert meta["finding_orphan"] is True
     evidence = {"resource_type": "finding", "finding_type": "vulnerability", "finding_orphan": True}
     decision = _decide(evidence)
@@ -155,7 +156,7 @@ def test_a_censys_finding_with_no_asset_and_a_live_inject_is_a_host_to_review() 
     }
     finding = parse_finding(raw)
     assert finding is not None and finding.unlinked and not finding.orphan
-    assert listeners.finding_meta(finding)["finding_unlinked"] is True
+    assert openaev.finding_meta(finding)["finding_unlinked"] is True
     # A host the inventory does not hold: watched as a host to review, no case.
     facts = gate.SignalFacts(
         trigger_path="new_exposure",
@@ -248,7 +249,7 @@ def test_observation_tags_location_and_severity_reach_the_evidence() -> None:
     assert finding is not None
     assert finding.asset_labels == (HOST,)
     assert finding.tags == ("t-1", "pqc") and finding.severity == "medium"
-    payload = resync.finding_delivery(raw, "")
+    payload = openaev_resync.finding_delivery(raw, "")
     assert payload is not None
     found = listeners.match("openaev", "finding_created", payload)
     assert found is not None
@@ -264,14 +265,16 @@ def test_observation_tags_location_and_severity_reach_the_evidence() -> None:
 def test_an_older_openaev_with_no_observation_reads_active() -> None:
     finding = parse_finding({"finding_id": "f-10", "finding_type": "cve", "finding_value": "CVE-1"})
     assert finding is not None and finding.observation == "ACTIVE"
-    assert listeners.finding_meta(finding)["finding_observation"] == "ACTIVE"
+    assert openaev.finding_meta(finding)["finding_observation"] == "ACTIVE"
 
 
 # Sam, 10 Dec 2026: passive by source contract (Censys, Shodan) when OpenAEV stamped no observation.
 
 
 def _from_source(raw: dict[str, Any], source: str) -> dict[str, Any]:
-    payload = resync.finding_delivery({"finding_assets": [{"asset_id": "a-1", "asset_name": HOST}], **raw}, "", source)
+    payload = openaev_resync.finding_delivery(
+        {"finding_assets": [{"asset_id": "a-1", "asset_name": HOST}], **raw}, "", source
+    )
     assert payload is not None
     found = listeners.match("openaev", "finding_created", payload)
     assert found is not None

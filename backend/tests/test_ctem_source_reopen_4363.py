@@ -22,9 +22,10 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github import deliveries as github
+from app.integrations.providers.github import dependabot_gone as gone
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_case_loop as loop
-from app.services import ctem_dependabot_gone as gone
 from app.services import ctem_signal_listeners as listeners
 from tests.test_ctem_case_loop import CloseSession, FakeSession, _Rows, _signal
 
@@ -203,7 +204,7 @@ async def test_the_listener_reopens_before_the_re_sighting(
     monkeypatch.setattr(listeners, "_reopen_at_source", _reopen)
     monkeypatch.setattr(listeners, "match", _no_match)
     await listeners.note_event("github", event_key, payload, verified=True)
-    expected = external_id or listeners.scanning_alert_id(payload)
+    expected = external_id or github.scanning_alert_id(payload)
     assert expected and asked == [("github", expected, f"reopened at source: {event_key} {expected}")]
     asked.clear()
     await listeners.note_event("github", event_key, payload, verified=True, replay=True)

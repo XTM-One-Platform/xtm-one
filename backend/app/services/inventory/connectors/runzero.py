@@ -261,33 +261,12 @@ async def connection_status(db: Any, user_id: str) -> tuple[bool, str, str]:
 # ── Reading (I/O) ─────────────────────────────────────────────────────
 
 
-def _split_token(token: str) -> tuple[str, str]:
-    """The console URL (empty: the cloud console) and the API token of the compound credential."""
-    from app.integrations.http import parse_compound_token
-
-    if "||" in (token or ""):
-        base_url, api_token = parse_compound_token(token or "", 2, greedy_last=True)
-    else:
-        base_url, api_token = "", token
-    return (base_url or "").strip(), (api_token or "").strip()
-
-
-async def _export(
-    http_client: Any, base_url: str, api_token: str, path: str, params: dict[str, str]
-) -> tuple[Any, str]:
+async def _export(http_client: Any, api: str, api_token: str, path: str, params: dict[str, str]) -> tuple[Any, str]:
     """One export call: its JSON body, or the error that stopped it (a refusal names the scope)."""
-    from app.integrations.http import safe_request
-    from app.integrations.providers.runzero import build_runzero_headers, runzero_base_url
+    from app.integrations.providers.runzero import client as console
 
-    resp, err = await safe_request(
-        http_client,
-        "get",
-        f"{runzero_base_url(base_url)}/api/v1.0/export/org/{path}",
-        LABEL,
-        "read the runZero inventory",
-        headers=build_runzero_headers(api_token),
-        params=params,
-        expected_statuses={401, 403},
+    resp, err = await console.call(
+        http_client, api, api_token, "get", path, "read the runZero inventory", params=params, refusals=True
     )
     if resp is not None and resp.status_code in (401, 403):
         return None, missing_scope_message(resp.status_code)
@@ -309,8 +288,10 @@ async def read_assets(
     A refused asset read fails the read whole; a failed software read keeps the assets and marks their
     software unread, so the stored software stays. *raw*, when given, receives the export row of each kept row.
     """
+    from app.integrations.providers.runzero import client as console
+
     result = EndpointRead()
-    base_url, api_token = _split_token(token)
+    base_url, api_token = console.split_token(token)
     if not api_token:
         result.error = no_token_message()
         return result
@@ -320,8 +301,9 @@ async def read_assets(
     cutoff = last_seen_cutoff(filters)
     software_wanted = not bool(filters.get("skip_software"))
     try:
+        api = console.api_root(base_url)
         async with _client(client) as http_client:
-            body, error = await _export(http_client, base_url, api_token, "assets.json", params)
+            body, error = await _export(http_client, api, api_token, console.ASSETS_EXPORT, params)
             if error:
                 result.error = error
                 return result
@@ -347,7 +329,7 @@ async def read_assets(
             if software_wanted and result.rows:
                 ids = {r["external_id"] for r in result.rows}
                 soft, soft_error = await _export(
-                    http_client, base_url, api_token, "software.json", {"fields": SOFTWARE_FIELDS}
+                    http_client, api, api_token, console.SOFTWARE_EXPORT, {"fields": SOFTWARE_FIELDS}
                 )
                 if soft_error:
                     result.software_unread = ids

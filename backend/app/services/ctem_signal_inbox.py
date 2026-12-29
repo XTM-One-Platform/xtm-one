@@ -301,7 +301,7 @@ def _object_key(provider: str, integration_id: str, event_key: str, payload: Any
     """The key repeated updates of one OpenCTI object share; ``None`` for a delivery never folded."""
     if provider != "opencti" or "delete" in (event_key or "").casefold() or not isinstance(payload, Mapping):
         return None
-    from app.services.ctem_signal_listeners import opencti_internal_id
+    from app.integrations.providers.opencti.deliveries import opencti_internal_id
 
     data = payload.get("data")
     object_id = opencti_internal_id(data) if isinstance(data, Mapping) else ""
@@ -323,7 +323,7 @@ def _software_fold(provider: str, event_key: str, payload: Any) -> tuple[str, st
     named = payload.get(TRACKED_KEY)
     if isinstance(named, list) and named:
         return None
-    from app.services.ctem_signal_listeners import software_fold
+    from app.integrations.providers.opencti.deliveries import software_fold
 
     try:
         return software_fold(event_key, payload)

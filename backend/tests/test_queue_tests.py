@@ -316,13 +316,13 @@ def test_the_closest_files_are_the_changed_ones_then_those_naming_then_importing
 
 
 def test_the_files_the_queue_ejected_a_change_on_are_close_to_it() -> None:
-    """#6798: the first three went red in the merge queue first; the tests of ``defender.py`` never write its path."""
+    """#6798: the first three went red in the merge queue first; the tests of ``defender`` never write its path."""
     graph = selection.Graph.read()
     for changed, expected in (
         ("app/services/agent_chat.py", "tests/test_email_signature_settings.py"),
         ("app/integrations/providers/jira/ticketing.py", "tests/test_vault_secret_readers.py"),
         ("app/integrations/providers/opencti/_common.py", "tests/test_opencti_draft_context_errors.py"),
-        ("app/integrations/providers/defender.py", "tests/test_defender_detection_rules.py"),
+        ("app/integrations/providers/defender/__init__.py", "tests/test_defender_detection_rules.py"),
     ):
         assert expected in queue_tests.closest([changed], graph, [expected]), changed
 

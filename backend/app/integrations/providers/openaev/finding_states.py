@@ -86,7 +86,8 @@ async def _is_finding(finding: HeldFinding) -> bool:
 def _delivery(raw: Any, base_url: str) -> tuple[dict[str, Any], bool]:
     """The delivery of one finding OpenAEV answers, and whether XTM One pushed it there and OpenAEV never proved it."""
     from app.services.ctem_signal_listeners import delivery_is_xtm_one_authored
-    from app.services.ctem_signal_resync import finding_delivery
+
+    from .signal_resync import finding_delivery
 
     payload = finding_delivery(raw, base_url) or {}
     return payload, delivery_is_xtm_one_authored("openaev", payload)

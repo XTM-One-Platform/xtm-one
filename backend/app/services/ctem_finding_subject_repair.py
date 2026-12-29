@@ -6,7 +6,7 @@ Before #4418 the OpenAEV listener recorded a ``finding_created`` signal with the
 ``openaev finding <id>`` on the asset axis, so a case it joined showed the finding id as an
 affected asset and held a second exposure key ``<kind>:asset/openaev finding <id>`` next to the
 real host's. This repair gives each such signal the asset its own evidence names
-(:func:`~app.services.ctem_signal_listeners.finding_subject`: the finding's location, else the
+(:func:`~app.integrations.providers.openaev.deliveries.finding_subject`: the finding's location, else the
 host, IP or URL of its value) and, on the case it belongs to, replaces the pseudo key with the key
 the signal now opens (dropped when the case already holds it). A signal whose evidence names no
 asset keeps the finding id as its reference, which the case views never show as an asset; its
@@ -100,7 +100,7 @@ def stored_asset_names(evidence: dict[str, Any]) -> list[str]:
     """The asset names of a stored finding evidence, the ones the live path passes as named (pure).
 
     The live listener takes the named assets of the finding's location before the host its value
-    names (:func:`~app.services.ctem_signal_listeners.finding_subject`). The stored evidence keeps
+    names (:func:`~app.integrations.providers.openaev.deliveries.finding_subject`). The stored evidence keeps
     them in ``assets``, where an asset OpenAEV answered no name for is its id: an id is left out, so
     the repair picks the subject the live path picks. A ``computer`` or ``asset`` finding whose value
     is no host name also has that value in ``assets``, before the location's; the live path never
@@ -176,9 +176,9 @@ async def repair_finding_subjects(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Give the OpenAEV finding signals of *organization_id* their asset subject (#4418). The caller commits."""
+    from app.integrations.providers.openaev.deliveries import finding_subject
     from app.services.ctem_case_loop import fix_of
     from app.services.ctem_openaev_finding_relabel import _integration_of
-    from app.services.ctem_signal_listeners import finding_subject
     from app.services.ctem_signals import FINDING_REF_PREFIX, finding_ref_id
 
     out: dict[str, Any] = {

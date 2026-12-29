@@ -27,6 +27,7 @@ from typing import Any
 
 from app.core.failures import failure
 from app.core.utils import format_exception_message
+from app.integrations.providers.wiz.client import _Graph
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
     REASON_NOT_CONNECTED,
@@ -43,8 +44,6 @@ logger = logging.getLogger(__name__)
 
 WIZ = "wiz"
 LABEL = "Wiz"
-#: What the service account needs, named in the error when Wiz refuses.
-REQUIRED_SCOPES = "a service account with the read:resources and read:projects scopes"
 #: The Wiz graph entity types read as assets -> (category, subcategory) of the asset taxonomy.
 ENTITY_TAXONOMY: dict[str, tuple[str, str]] = {
     "VIRTUAL_MACHINE": ("host", "virtual_machine"),
@@ -238,10 +237,6 @@ def group_row(project: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def missing_scope_message(status: int) -> str:
-    return f"{LABEL} refused the read (HTTP {status}): the connected integration needs {REQUIRED_SCOPES}"
-
-
 def not_connected_message() -> str:
     return f"no {LABEL} integration is connected"
 
@@ -279,97 +274,6 @@ async def connection_status(db: Any, user_id: str) -> tuple[bool, str, str]:
     return True, "", ""
 
 
-class _Graph:
-    """One Wiz GraphQL session: the tenant endpoint, the bearer token and the client (a test passes its own)."""
-
-    def __init__(self, token: str, client: Any = None) -> None:
-        from app.integrations.http import parse_compound_token
-        from app.integrations.providers.wiz import resolve_api_endpoint
-
-        endpoint, self.client_id, self.client_secret = (
-            part.strip() for part in parse_compound_token(token, 3, greedy_last=True)
-        )
-        self.endpoint = resolve_api_endpoint(endpoint)
-        self._given = client
-        self._own: Any = None
-        self.client: Any = None
-        self.bearer = ""
-
-    def configured(self) -> bool:
-        return bool(self.endpoint and self.client_id and self.client_secret)
-
-    async def __aenter__(self) -> _Graph:
-        if self._given is not None:
-            self.client = self._given
-        else:
-            from app.core.egress import egress_client
-
-            self._own = egress_client(timeout=60)
-            self.client = await self._own.__aenter__()
-        return self
-
-    async def __aexit__(self, *exc: Any) -> None:
-        if self._own is not None:
-            await self._own.__aexit__(*exc)
-
-    async def _bearer(self) -> str:
-        if self.bearer:
-            return self.bearer
-        from app.integrations.http import app_token_cache_key, get_cached_app_token, set_cached_app_token
-        from app.integrations.providers.wiz import _request_access_token
-
-        key = app_token_cache_key("wiz", self.endpoint, self.client_id, self.client_secret)
-        cached = get_cached_app_token(key)
-        if cached:
-            self.bearer = cached
-            return cached
-        access, ttl = await _request_access_token(self.client_id, self.client_secret)
-        if access:
-            set_cached_app_token(key, access, ttl)
-            self.bearer = access
-        return self.bearer
-
-    async def query(self, query: str, variables: dict[str, Any]) -> tuple[dict[str, Any], str]:
-        """POST one GraphQL query: ``(data, "")`` or ``({}, the error)``, a refusal worded with the scopes."""
-        bearer = await self._bearer()
-        if not bearer:
-            return {}, f"{LABEL}: authentication failed, check the service account client id and secret"
-        from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
-
-        # The shared retry: a 429 (about 3 requests per second per service account) and a
-        # 502/503/504 are retried with jitter; a GraphQL query is a read, safe to repeat.
-        resp, err = await safe_request(
-            self.client,
-            "post",
-            f"{self.endpoint}/graphql",
-            LABEL,
-            "read the Wiz inventory",
-            json={"query": query, "variables": variables},
-            headers={"Authorization": f"Bearer {bearer}", "Content-Type": "application/json"},
-            expected_statuses={401, 403},
-            retry_statuses=TRANSIENT_RETRY_STATUSES,
-        )
-        if resp is not None and resp.status_code in (401, 403):
-            return {}, missing_scope_message(resp.status_code)
-        if err or resp is None:
-            return {}, err or f"{WIZ}: no answer"
-        try:
-            body = resp.json()
-        except ValueError:
-            return {}, f"{WIZ}: the API endpoint did not answer GraphQL"
-        errors = body.get("errors") if isinstance(body, dict) else None
-        if errors:
-            first = errors[0] if isinstance(errors, list) and errors else {}
-            message = _text(first.get("message") if isinstance(first, dict) else first, 200)
-            if "permission" in message.lower() or "unauthorized" in message.lower():
-                return {}, f"{missing_scope_message(403)} ({message})"
-            return {}, f"{WIZ}: {message or 'GraphQL error'}"
-        data = body.get("data") if isinstance(body, dict) else None
-        if not isinstance(data, dict):
-            return {}, f"{WIZ}: no GraphQL data in the answer"
-        return data, ""
-
-
 # ── Reading (I/O) ─────────────────────────────────────────────────────
 
 
@@ -390,13 +294,10 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
                     "first": min(_PAGE, limit - len(result.rows)),
                     "tech": not skip_software,
                 }
-                if after:
-                    variables["after"] = after
-                data, err = await graph.query(ASSETS_QUERY, variables)
+                conn, after, err = await graph.page(ASSETS_QUERY, variables, "graphSearch", after)
                 if err:
                     result.error = err
                     return result
-                conn = data.get("graphSearch") or {}
                 if result.total is None and isinstance(conn.get("totalCount"), int):
                     result.total = conn["totalCount"]
                 for node in conn.get("nodes") or []:
@@ -410,8 +311,6 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
                     result.rows.append(row)
                     if not skip_software:
                         result.software[row["external_id"]] = technologies(entity)
-                page = conn.get("pageInfo") or {}
-                after = page.get("endCursor") if page.get("hasNextPage") else None
                 if not after:
                     break
             if result.total is None:
@@ -437,17 +336,11 @@ async def read_groups(token: str, filters: dict[str, Any], *, limit: int, client
             projects: list[dict[str, Any]] = []
             after: str | None = None
             while True:
-                variables: dict[str, Any] = {"first": _PAGE}
-                if after:
-                    variables["after"] = after
-                data, err = await graph.query(PROJECTS_QUERY, variables)
+                conn, after, err = await graph.page(PROJECTS_QUERY, {"first": _PAGE}, "projects", after)
                 if err:
                     result.error = err
                     return result
-                conn = data.get("projects") or {}
                 projects.extend(p for p in conn.get("nodes") or [] if isinstance(p, dict))
-                page = conn.get("pageInfo") or {}
-                after = page.get("endCursor") if page.get("hasNextPage") else None
                 if not after:
                     break
             rows = [r for r in (group_row(p) for p in projects) if r and (not search or search in r["name"].lower())]
@@ -476,12 +369,9 @@ async def _members(graph: _Graph, project: str) -> tuple[list[str], bool]:
             "projectId": project,
             "first": _PAGE,
         }
-        if after:
-            variables["after"] = after
-        data, err = await graph.query(MEMBERS_QUERY, variables)
+        conn, after, err = await graph.page(MEMBERS_QUERY, variables, "graphSearch", after)
         if err:
             return members, False
-        conn = data.get("graphSearch") or {}
         for node in conn.get("nodes") or []:
             entities = node.get("entities") if isinstance(node, dict) else None
             entity = entities[0] if isinstance(entities, list) and entities else None
@@ -490,8 +380,6 @@ async def _members(graph: _Graph, project: str) -> tuple[list[str], bool]:
                 members.append(gid)
         if len(members) > MAX_MEMBERS_PER_GROUP:
             return members[:MAX_MEMBERS_PER_GROUP], False
-        page = conn.get("pageInfo") or {}
-        after = page.get("endCursor") if page.get("hasNextPage") else None
         if not after:
             return list(dict.fromkeys(members)), True
 

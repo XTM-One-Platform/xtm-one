@@ -119,12 +119,13 @@ import lab_locale  # beside this file
 import whatsapp_decision_preview  # beside this file
 
 from app.api.v1 import ctem_metrics
+from app.integrations.providers.openaev import inventory_reads as openaev_inventory
+from app.integrations.providers.opencti import systems as opencti_inventory
 from app.main import application as backend
 from app.services import trigger_provisioning
 from app.services.inventory import platform_import as organization_context_import
-from app.services.inventory.connectors import openaev as openaev_inventory
-from app.services.inventory.connectors import opencti as opencti_inventory
 from app.services.organization import opencti as organization_opencti
+from app.services.organization.profile import SoftwareEntry
 
 #: The one repository the lab's GitHub integration lists, in the shape ``integration_elements`` answers.
 LAB_REPOSITORY = {
@@ -746,7 +747,7 @@ def lab_org_import_read(section: str, source: str, batch_type: str = ""):
         rows = [openaev_inventory.openaev_asset_group(group) for group in LAB_ORG_IMPORT_OPENAEV_GROUPS]
     elif (section, source) == ("software", "openaev"):
         names = [str(p.get("asset_name") or p.get("security_platform_name")) for p in LAB_ORG_IMPORT_OPENAEV_PLATFORMS]
-        rows = [openaev_inventory.SoftwareEntry(product=name) for name in names]
+        rows = [SoftwareEntry(product=name) for name in names]
     else:
         return None
     rows = [row for row in rows if row]

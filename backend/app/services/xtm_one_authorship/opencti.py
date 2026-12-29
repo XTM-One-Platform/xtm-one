@@ -9,7 +9,7 @@ from typing import Any
 
 from app.services.xtm_one_authorship.destination import Destination, fold
 
-#: The OpenCTI extension of a stream event (``ctem_signal_listeners.OPENCTI_EXTENSION``).
+#: The OpenCTI extension of a stream event (``app.integrations.providers.opencti.deliveries.OPENCTI_EXTENSION``).
 _EXTENSION = "extension-definition--ea279b3e-5c71-4632-ac08-831c66a786ba"
 
 

@@ -12,11 +12,11 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_case_versions as versions
-from app.services import ctem_cve_software as cve_software
 from app.services import ctem_version_verdict as verdicts
 from app.services.ctem_settled_devices import _at_or_above_fix
 
@@ -297,7 +297,7 @@ async def test_every_page_of_the_opencti_fixes_is_read(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(_common, "_graphql", graphql)
     client: Any = None
-    found = await cve_software.read_cve_product_fixes(client, "http://o", {}, [CVE])
+    found = await cve_reads.read_cve_product_fixes(client, "http://o", {}, [CVE])
     assert pages == [None, "c1"]
     assert found == {CVE: [{"product": p, "fixed_version": f} for p, f in products]}
 

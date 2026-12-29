@@ -22,6 +22,7 @@ from app.api.deps import get_current_user
 from app.api.v1 import ctem_signals as api_module
 from app.core.config import settings
 from app.core.database import get_db
+from app.integrations.providers.opencti import deliveries as opencti
 from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS, CtemSignal
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
@@ -250,7 +251,7 @@ def _has_relationship(*, target_value: str | None = None, message: str | None = 
     }
     if target_value is not None:
         data["extensions"] = {
-            listeners.OPENCTI_EXTENSION: {
+            opencti.OPENCTI_EXTENSION: {
                 "id": "rel-internal",
                 "source_value": "Veeam Plug-In for AWS",
                 "target_value": target_value,
@@ -325,7 +326,7 @@ def test_an_opencti_actor_is_a_path_2_signal_and_a_report_is_nothing():
 def _malware(stix_id: str, name: str, *, internal: str | None = "5b7f1c2e-internal") -> dict[str, Any]:
     data: dict[str, Any] = {"type": "malware", "id": stix_id, "name": name}
     if internal is not None:
-        data["extensions"] = {listeners.OPENCTI_EXTENSION: {"id": internal}}
+        data["extensions"] = {opencti.OPENCTI_EXTENSION: {"id": internal}}
         data["x_opencti_stix_ids"] = ["malware--older"]
     return {"type": "update", "data": data}
 
@@ -378,7 +379,7 @@ def test_an_opencti_delivery_without_the_extension_keeps_the_stix_id_as_key() ->
 
 
 def test_opencti_relationships_sightings_and_identities_are_keyed_on_the_internal_id() -> None:
-    ext = {listeners.OPENCTI_EXTENSION: {"id": "rel-internal"}}
+    ext = {opencti.OPENCTI_EXTENSION: {"id": "rel-internal"}}
     relationship: dict[str, Any] = {
         "type": "create",
         "data": {
@@ -435,7 +436,7 @@ async def test_a_close_at_source_on_the_internal_id_reaches_the_signal_from_befo
     monkeypatch.setattr("app.services.organizations.get_primary", _primary)
     monkeypatch.setattr("app.services.ctem_case_loop.close_signal_members", _close)
     monkeypatch.setattr("app.services.ctem_case_loop.publish_pending", _publish)
-    assert await listeners._close_at_source("opencti", after["external_id"]) == 1
+    assert await listeners.close_at_source("opencti", after["external_id"]) == 1
     assert asked == [("opencti", "5b7f1c2e-internal")]
 
 
@@ -518,7 +519,7 @@ async def test_an_aikido_closed_issue_closes_its_members_and_records_nothing(mon
         closed.append((provider, external_id))
         return 1
 
-    monkeypatch.setattr(listeners, "_close_at_source", _close)
+    monkeypatch.setattr(listeners, "close_at_source", _close)
     payload = _aikido("issue.closed", issue_id=42)
     assert await listeners.note_event("aikido", "issue_closed", payload, verified=False) is False
     assert closed == []
@@ -574,10 +575,10 @@ async def test_a_fixed_or_dismissed_dependabot_alert_closes_its_members(monkeypa
     async def _gone(_repository, _branch, _manifest):
         return "abc123", None  # #4207: the manifest left the default branch, the fix is read
 
-    from app.services import ctem_dependabot_close_guard
+    from app.integrations.providers.github import dependabot_close_guard
 
-    monkeypatch.setattr(ctem_dependabot_close_guard, "_fetcher", lambda _integration_id: _gone)
-    monkeypatch.setattr(listeners, "_close_at_source", _close)
+    monkeypatch.setattr(dependabot_close_guard, "_fetcher", lambda _integration_id: _gone)
+    monkeypatch.setattr(listeners, "close_at_source", _close)
     for action in ("fixed", "dismissed"):
         assert (
             await listeners.note_event("github", f"dependabot_alert.{action}", _dependabot(action), verified=True)

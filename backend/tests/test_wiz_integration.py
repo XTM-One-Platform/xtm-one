@@ -22,9 +22,10 @@ import pytest
 from app.integrations.providers import wiz
 from app.integrations.providers.wiz import (
     build_tools,
-    resolve_api_endpoint,
+    client,
     validate_connection,
 )
+from app.integrations.providers.wiz.client import resolve_api_endpoint
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _TOKEN = "https://api.us1.app.wiz.io||client-id-123||s3cret-value"
@@ -59,16 +60,15 @@ class _Recorder:
 
 def _build(monkeypatch, payloads: list[Any], token: str = _TOKEN) -> tuple[CallableToolExecutor, _Recorder]:
     recorder = _Recorder(payloads)
-    monkeypatch.setattr(wiz, "safe_request", recorder)
+    monkeypatch.setattr(client, "safe_request", recorder)
 
-    # The provider's _token closure is defined inside build_tools; patch the
-    # underlying mint so the closure returns a token without a network call.
+    # Patch the login of the client, so a call gets a token without a network call.
     async def _mint(*_a: Any):
         return "bearer-token", 3000
 
-    monkeypatch.setattr(wiz, "_request_access_token", _mint)
-    monkeypatch.setattr(wiz, "get_cached_app_token", lambda _k: None)
-    monkeypatch.setattr(wiz, "set_cached_app_token", lambda *_a: None)
+    monkeypatch.setattr(client, "request_access_token", _mint)
+    monkeypatch.setattr(client, "get_cached_app_token", lambda _k: None)
+    monkeypatch.setattr(client, "set_cached_app_token", lambda *_a: None)
     executor = CallableToolExecutor()
     build_tools(token=token, executor=executor)
     return executor, recorder
@@ -138,7 +138,7 @@ async def test_missing_credentials_surface_call_time_error(monkeypatch):
         minted = True
         return None, 0
 
-    monkeypatch.setattr(wiz, "_request_access_token", _fail_mint)
+    monkeypatch.setattr(client, "request_access_token", _fail_mint)
     executor = CallableToolExecutor()
     build_tools(token="https://api.us1.app.wiz.io||||", executor=executor)
     result = await executor.execute_tool(ToolCall(id="c1", name="list_wiz_issues", arguments={}))
@@ -155,8 +155,8 @@ async def test_client_secret_may_contain_delimiter(monkeypatch):
         captured.update(client_id=client_id, client_secret=client_secret)
         return None, 0
 
-    monkeypatch.setattr(wiz, "_request_access_token", _capture)
-    monkeypatch.setattr(wiz, "get_cached_app_token", lambda _k: None)
+    monkeypatch.setattr(client, "request_access_token", _capture)
+    monkeypatch.setattr(client, "get_cached_app_token", lambda _k: None)
     executor = CallableToolExecutor()
     build_tools(
         token="https://api.eu1.app.wiz.io||cid||pa||ss||word",
@@ -166,6 +166,20 @@ async def test_client_secret_may_contain_delimiter(monkeypatch):
     assert captured["client_secret"] == "pa||ss||word"
     assert captured["client_id"] == "cid"
     assert "Failed to authenticate" in str(result.content)
+
+
+@pytest.mark.asyncio
+async def test_a_tool_call_is_not_retried_and_a_background_read_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The one GraphQL call keeps what differs between its callers: the retry, the refusal and the Accept header."""
+    executor, recorder = _build(monkeypatch, [])
+    await executor.execute_tool(ToolCall(id="c1", name="list_wiz_issues", arguments={}))
+    async with client._Graph(_TOKEN, object()) as graph:
+        await graph.query("query { x }", {})
+    tool, read = recorder.calls
+    assert tool["url"] == read["url"] == "https://api.us1.app.wiz.io/graphql"
+    assert tool["headers"]["Accept"] == "application/json" and "Accept" not in read["headers"]
+    assert "retry_statuses" not in tool and "expected_statuses" not in tool
+    assert read["retry_statuses"] == {502, 503, 504} and read["expected_statuses"] == {401, 403}
 
 
 def test_resolve_api_endpoint_normalises_and_has_no_default():
@@ -381,14 +395,14 @@ async def test_non_json_tool_response_surfaces_error(monkeypatch):
     async def _html_request(_client, _method, _url, _provider, _action, **_kw):
         return _HtmlResponse(), None
 
-    monkeypatch.setattr(wiz, "safe_request", _html_request)
+    monkeypatch.setattr(client, "safe_request", _html_request)
 
     async def _mint(*_a: Any):
         return "bearer-token", 3000
 
-    monkeypatch.setattr(wiz, "_request_access_token", _mint)
-    monkeypatch.setattr(wiz, "get_cached_app_token", lambda _k: None)
-    monkeypatch.setattr(wiz, "set_cached_app_token", lambda *_a: None)
+    monkeypatch.setattr(client, "request_access_token", _mint)
+    monkeypatch.setattr(client, "get_cached_app_token", lambda _k: None)
+    monkeypatch.setattr(client, "set_cached_app_token", lambda *_a: None)
     executor = CallableToolExecutor()
     build_tools(token=_TOKEN, executor=executor)
     result = await executor.execute_tool(ToolCall(id="c1", name="list_wiz_issues", arguments={}))
@@ -1168,7 +1182,7 @@ async def test_request_access_token_falls_back_to_auth0(monkeypatch):
         }
     )
     monkeypatch.setattr(wiz.httpx, "AsyncClient", client_cls)
-    token, ttl = await wiz._request_access_token("cid", "secret")
+    token, ttl = await client.request_access_token("cid", "secret")
     assert token == "auth0-token"
     assert ttl == 86400
     assert [p["url"] for p in posts] == [
@@ -1191,8 +1205,8 @@ async def test_request_access_token_missing_creds_short_circuits(monkeypatch):
             called = True
 
     monkeypatch.setattr(wiz.httpx, "AsyncClient", _Boom)
-    assert await wiz._request_access_token("", "secret") == (None, 0)
-    assert await wiz._request_access_token("cid", "") == (None, 0)
+    assert await client.request_access_token("", "secret") == (None, 0)
+    assert await client.request_access_token("cid", "") == (None, 0)
     assert called is False
 
 
@@ -1211,7 +1225,7 @@ async def test_validate_connection_token_failure(monkeypatch):
     async def _fail(*_a: Any):
         return None, 0
 
-    monkeypatch.setattr(wiz, "_request_access_token", _fail)
+    monkeypatch.setattr(wiz, "request_access_token", _fail)
     ok, message = await validate_connection("https://api.us1.app.wiz.io", "cid", "bad")
     assert ok is False
     assert "Authentication failed" in message
@@ -1222,7 +1236,7 @@ async def test_validate_connection_probe_success(monkeypatch):
     async def _mint(*_a: Any):
         return "bearer-token", 3000
 
-    monkeypatch.setattr(wiz, "_request_access_token", _mint)
+    monkeypatch.setattr(wiz, "request_access_token", _mint)
     client_cls, posts = _fake_client(
         {"https://api.us1.app.wiz.io/graphql": _FakeResponse({"data": {"__typename": "Query"}})}
     )
@@ -1238,7 +1252,7 @@ async def test_validate_connection_probe_http_error(monkeypatch):
     async def _mint(*_a: Any):
         return "bearer-token", 3000
 
-    monkeypatch.setattr(wiz, "_request_access_token", _mint)
+    monkeypatch.setattr(wiz, "request_access_token", _mint)
     client_cls, _ = _fake_client({"https://api.us9.app.wiz.io/graphql": _FakeResponse({}, status_code=404)})
     monkeypatch.setattr(wiz.httpx, "AsyncClient", client_cls)
     ok, message = await validate_connection("https://api.us9.app.wiz.io", "cid", "secret")
@@ -1253,7 +1267,7 @@ async def test_validate_connection_probe_non_json_body(monkeypatch):
     async def _mint(*_a: Any):
         return "bearer-token", 3000
 
-    monkeypatch.setattr(wiz, "_request_access_token", _mint)
+    monkeypatch.setattr(wiz, "request_access_token", _mint)
     client_cls, _ = _fake_client({"https://api.us1.app.wiz.io/graphql": _FakeResponse(ValueError("not JSON"))})
     monkeypatch.setattr(wiz.httpx, "AsyncClient", client_cls)
     ok, message = await validate_connection("https://api.us1.app.wiz.io", "cid", "secret")
@@ -1268,7 +1282,7 @@ async def test_validate_connection_probe_graphql_errors(monkeypatch):
     async def _mint(*_a: Any):
         return "bearer-token", 3000
 
-    monkeypatch.setattr(wiz, "_request_access_token", _mint)
+    monkeypatch.setattr(wiz, "request_access_token", _mint)
     client_cls, _ = _fake_client(
         {"https://api.us1.app.wiz.io/graphql": _FakeResponse({"errors": [{"message": "unauthorized"}]})}
     )
@@ -1285,7 +1299,7 @@ async def test_validate_connection_probe_missing_data_envelope(monkeypatch):
     async def _mint(*_a: Any):
         return "bearer-token", 3000
 
-    monkeypatch.setattr(wiz, "_request_access_token", _mint)
+    monkeypatch.setattr(wiz, "request_access_token", _mint)
     client_cls, _ = _fake_client({"https://api.us1.app.wiz.io/graphql": _FakeResponse({"status": "ok"})})
     monkeypatch.setattr(wiz.httpx, "AsyncClient", client_cls)
     ok, message = await validate_connection("https://api.us1.app.wiz.io", "cid", "secret")

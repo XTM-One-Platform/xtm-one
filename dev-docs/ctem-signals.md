@@ -166,7 +166,7 @@ Dependabot, code scanning or secret scanning alert) is retired on the repository
 its evidence names (`repository`), and an asset a repository owns (a CI workflow,
 named `<owner>/<repo>: <workflow>`, whose own records, if any, are `source_code`)
 is retired with its archived or removed repository. The daily Dependabot pass
-(`ctem_dependabot_gone`) reads GitHub's 403 "not available for archived
+(`providers/github/dependabot_gone.py`) reads GitHub's 403 "not available for archived
 repositories" as an archive: when the repository's record carries the
 `archived` tag it closes each member `asset archived` (record, source, read
 time), else it counts an error as before. The same pass first
@@ -219,7 +219,7 @@ signal sources, then the active administrators, the owner last
 (`organization_pirs.ordered_identities`); the identity accepted is tried first next
 time, and a read no identity could make logs a warning naming the integration. A
 stored credential is the owner's, as before. The label is per type
-(`ctem_signal_listeners.finding_label`): a host, IP or port shows its value; a `text`
+(`providers/openaev/deliveries.finding_label`): a host, IP or port shows its value; a `text`
 finding its `finding_name` and the first host of the value (`discovered_hosts
 chat.example.com`); a credential its type alone. The signals recorded before with
 OpenAEV's line are read again by an administrator's one-off
@@ -228,7 +228,7 @@ OpenAEV's line are read again by an administrator's one-off
 writes the live label and facts, decides each signal again and answers `next_cursor`.
 
 An OpenAEV `asset_created` delivery records `surface_drift` only for an exposed,
-network-reachable asset (#4307, `ctem_signal_listeners.asset_exposure`): OpenAEV's
+network-reachable asset (#4307, `providers/openaev/deliveries.asset_exposure`): OpenAEV's
 internet-facing flag, or a public address of its own on an asset of a reachable
 category no agent enrolled. A code-platform object (`SOURCE_CODE`), an identity, a
 container workload, an agent's endpoint or an asset whose kind was not read is a new
@@ -247,7 +247,7 @@ case before a port was read open on its asset (#6698, `ctem-scope-gate.md` secti
 GitHub sends no webhook when it deletes a Dependabot alert (an advisory revision
 replaces alert N by alert M for the same GHSA), so a deleted alert's member would
 stay open. The daily background pass "dependabot deleted alerts"
-(`ctem_dependabot_gone`, #4224) lists each repository's open alerts, then reads
+(`providers/github/dependabot_gone.py`, #4224) lists each repository's open alerts, then reads
 each open member's alert by number with the same credential: a 404 while the
 listing answered closes the member through `close_signal_members` with the note
 "alert deleted at GitHub", "(superseded by alert M)" when the repository holds an
@@ -256,7 +256,7 @@ open alert of the same GHSA and package. A by-number read answering 200 with
 that alert was missed) closes the member with the note "alert <state> at GitHub",
 with GitHub's `fixed_at` / `dismissed_at` time when present, counted as
 `closed_at_source`; a 200 `open` stays present. A `fixed` or `auto_dismissed` alert
-goes through the manifest guard of the webhook path first (`ctem_dependabot_close_guard.check`
+goes through the manifest guard of the webhook path first (`providers/github/dependabot_close_guard.py`, `check`
 on the REST alert body): a pin still in the vulnerable range records a
 `source_contradiction` and keeps the member open (counted `contradicted`), a patched
 pin closes with the guard's note, an unread manifest closes nothing and counts an
@@ -304,7 +304,9 @@ Defender integration is connected; taking it off the path stops the recording.
 Read-only: nothing is written to Defender.
 
 Vulnerability scanners on one shared finding model (#3927, slice 2,
-`ctem_scanner_findings`): each scanner reader answers `ScannerFinding`s per
+`ctem_scanner_findings`, the reader of each vendor in
+`integrations/providers/<vendor>/findings.py`, their shared model in
+`services/ctem/sources/scanner_findings.py`): each scanner reader answers `ScannerFinding`s per
 scanner asset id (asset name, identity keys: hostname, FQDN, IPs, the asset id;
 MACs; the CVE; the scanner's check id; severity; the installed and fixed
 versions the scanner wrote in its own output, never guessed; first and last
@@ -675,7 +677,7 @@ writes the repository to `evidence.assets` as for a Dependabot alert.
 A Wiz Automation Rule delivery (#3925 S3) reaches the integration webhook route
 with the custom header `X-Wiz-Webhook-Token`, compared in constant time with the
 Wiz integration's `webhook_secret`. Its event key is `wiz_<object>_<trigger>`
-(`integrations/providers/wiz_webhooks.event_key`: `wiz_issue_created`,
+(`integrations/providers/wiz/webhooks.event_key`: `wiz_issue_created`,
 `wiz_vulnerability_finding_resolved`). Four listener sources, each off by default
 (new after #2436, none mirrors a default-on source): `wiz:listener:vulnerability`
 (path 1, lens inside: a vulnerability finding with a CVE, subject the CVE so it
@@ -910,7 +912,7 @@ published advisories only, and `repository_advisory.reported` reaches no assignm
 selects no event (`webhooks._CONFIDENTIAL_EVENTS`).
 
 The open secret scanning alerts are also read daily and recorded as their deliveries are
-(`ctem_code_findings.GITHUB_SECRETS`): same source, path, id and switch, so an alert older
+(`GITHUB_SECRETS` of `providers/github/code_findings.py`): same source, path, id and switch, so an alert older
 than the webhook opens its case and a delivered one no second. They are routed in batches of
 100, and a run cut by an error is continued by the next one. A signal an agent recorded under
 another id is not matched to its alert.
@@ -1268,7 +1270,7 @@ XTM One distributes findings and inventory to OpenCTI, OpenAEV and OpenCRQ (#463
 Where it applies:
 
 - `ctem_signal_listeners.match`: an OpenCTI delivery (`data`, PIR playbook events and the resync's replays included) or an OpenAEV delivery (`_openaev_event`, the finding and asset facts stamped on it) about an object XTM One wrote matches no listener and records nothing;
-- `organization_context_import.opencti_system` and `openaev_asset`: a System or asset XTM One pushed is never imported back as an inventory row (the Systems query reads `description` and `externalReferences`);
+- `opencti_system` (`providers/opencti/systems.py`) and `openaev_asset` (`providers/openaev/inventory_reads.py`): a System or asset XTM One pushed is never imported back as an inventory row (the Systems query reads `description` and `externalReferences`);
 - `ctem_evidence_health.gaps_of`: an OpenCRQ asset XTM One wrote, or whose every evidence source is XTM One, raises no evidence or coverage gap; an asset with no source keeps its `no_source` gap.
 
 Tests: `tests/test_xtm_one_authorship_4641.py`.
@@ -1686,12 +1688,12 @@ order:
      integration (the provider once when the name is the provider's) and "the
      purge starter's credential";
    - path 5 (#2641, #2643): the open findings of every enabled OpenAEV listener
-     source (`openaev_findings`, no age limit by default), read through
+     source (`openaev_findings`, declared by its package, no age limit by default), read through
      `POST /api/findings/search` with the purge starter's credential and fed
      to `note_event` as the provisioned `finding_created` trigger delivers them
      (`finding_delivery`: same `_openaev_event` shape, keyed on the finding id, so
      a second resync adds nothing; #3208: it also carries `finding_type`,
-     `finding_value` and `finding_assets`, which `_openaev_signal` turns into the
+     `finding_value` and `finding_assets`, which `providers/openaev/deliveries.signal` turns into the
      `hostnames` / `ips` / `urls` / `assets` evidence the scope gate resolves on;
      #4418: the signal's `subject_ref` is the asset the finding is on
      (`finding_subject`: a named asset of its location, else the host, IP or URL
@@ -1727,7 +1729,7 @@ order:
      a live `asset_created` delivery (path 7) gets the asset's `asset_name`, `asset_hostname`,
      `asset_mac_addresses` and `asset_external_reference` from one `GET /api/endpoints/{id}`
      read (else `/api/assets/{id}`), `ctem_openaev_events.stamp_asset_facts`, which
-     `_openaev_signal` carries as `assets` / `hostnames` / `macs` / `external_references`
+     `providers/openaev/deliveries.signal` carries as `assets` / `hostnames` / `macs` / `external_references`
      evidence, never the IPs); skipped with its reason when that source is
      off on path 5, a refused read is one error line naming the integration and
      "the purge starter's credential" (#3157) and the other routes go on; like
@@ -1851,7 +1853,7 @@ not in `steps.resync.counts.paths` (finished) nor in the job's `skip`
 finished (#3157): it is resumed, also from a job whose resync ended `done`, so a
 source fixed after the job (a credential re-authorized) is replayed without a new
 purge. Before the delete step a job with a resync writes `preflight`
-`{at, routes: {<a declared source> | openaev_findings: ok | the error}}`
+`{at, routes: {<a declared route>: ok | the error}}`
 (`ctem_signal_resync.preflight`, 30 s per route at most): the credential-bound
 routes checked as they will read; it never refuses nor stops the purge. `POST /api/v1/ctem-signals/purge/resume-resync` `{job_id, confirm}`
 (administrators; the tool `resume_ctem_signal_resync`, `always_ask`) checks the

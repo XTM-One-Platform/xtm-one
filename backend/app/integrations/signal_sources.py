@@ -59,6 +59,24 @@ class ProviderSignals:
     #: The module run after each write of inventory assets, whatever their source (#7208): its
     #: ``evaluate(db, organization_id)`` never raises and leaves the commit to the caller.
     after_asset_writes: str = ""
+    #: The module that reads the provider's webhook deliveries (#7208): its ``DELIVERIES`` is a
+    #: ``services.ctem.sources.deliveries.SourceDeliveries``. Imported at the first delivery.
+    deliveries: str = ""
+    #: The module reading the cryptography the provider inventories, once a day (#7208): its
+    #: ``read_crypto(token)`` answers a ``services.ctem_crypto_sync.CryptoRead`` and never raises.
+    crypto_read: str = ""
+    #: The module reading the findings the provider lists per asset it scans (#7208): its ``FINDINGS`` is a
+    #: ``services.ctem.sources.scanner_findings.ScannerReading``. Imported at the first sync.
+    scanner_read: str = ""
+    #: The module reading the provider's outside view for the attack-surface pass (#7208): its ``READER(credential)``
+    #: is a ``services.ctem_attack_surface.SurfaceReader``. Imported at the first pass.
+    surface_read: str = ""
+    #: The module reading the provider's repositories and their findings (#7208): its ``HOST`` is a
+    #: ``services.inventory.connectors.code.CodeHost``. Imported at the first read.
+    code_host: str = ""
+    #: The module reading the devices that fail a control (#7208): its ``CONTROL`` is a
+    #: ``services.ctem_control_source_members.ControlReading``. Imported at the first control case that asks.
+    control_members: str = ""
 
 
 #: Replaced, never changed in place: a reader keeps what it built while this object is the same.
@@ -75,11 +93,30 @@ def register_signal_sources(
     scheduled_read: str = "",
     pass_read: str = "",
     after_asset_writes: str = "",
+    deliveries: str = "",
+    crypto_read: str = "",
+    scanner_read: str = "",
+    surface_read: str = "",
+    code_host: str = "",
+    control_members: str = "",
 ) -> None:
     """Declare the *sources* of *provider*. Idempotent (last wins)."""
     global _PROVIDERS
     signals = ProviderSignals(
-        sources, aliases, order, one_device_events, finding_subject, scheduled_read, pass_read, after_asset_writes
+        sources,
+        aliases,
+        order,
+        one_device_events,
+        finding_subject,
+        scheduled_read,
+        pass_read,
+        after_asset_writes,
+        deliveries,
+        crypto_read,
+        scanner_read,
+        surface_read,
+        code_host,
+        control_members,
     )
     _PROVIDERS = {**_PROVIDERS, provider: signals}
 

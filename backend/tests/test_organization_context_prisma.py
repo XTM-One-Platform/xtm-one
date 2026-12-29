@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import pytest
 
-from app.integrations.providers import prisma_cloud as provider
+from app.integrations.providers.prisma_cloud import client as provider
 from app.services.inventory import platform_import as imp
 from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
 from app.services.inventory.connectors import prisma

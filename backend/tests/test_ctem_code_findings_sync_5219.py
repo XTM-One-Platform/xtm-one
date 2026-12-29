@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github.code_findings import GITHUB
+from app.integrations.providers.gitlab.code_findings import GITLAB
 from app.services import ctem_code_findings as ccf
 from app.services import ctem_code_findings_sync as sync
 from app.services import ctem_signal_sources as sources
@@ -80,7 +82,7 @@ async def test_gitlab_findings_are_recorded_per_integration_with_their_software(
     assert calls == [("gitlab", "glpat-x", "https://gitlab.acme.io/api/v4")]
     findings, kw = wired["recorded"][0]
     assert findings == {"77": [{"external_id": "77:9001"}]}
-    assert kw["spec"] is ccf.GITLAB and kw["integration_id"] == IID and kw["layer_committed"]
+    assert kw["spec"] is GITLAB and kw["integration_id"] == IID and kw["layer_committed"]
     assert kw["software"] == {"77": [{"product": "x"}]}
     ((iid, provider, status),) = wired["runs"]
     assert (iid, provider) == (IID, "gitlab") and status["read"] == 1 and status["written"] == 1
@@ -107,7 +109,7 @@ async def test_unread_repositories_are_said_on_the_run(wired: dict[str, Any], mo
     monkeypatch.setitem(sync.READER, "read", _reader)
     await sync.sync_provider(_Db(), "github", ORG)  # type: ignore[arg-type]
     _findings, kw = wired["recorded"][0]
-    assert kw["spec"] is ccf.GITHUB and kw["software"] is None
+    assert kw["spec"] is GITHUB and kw["software"] is None
     assert "1 repository(ies)" in wired["runs"][0][2]["error"]
 
 

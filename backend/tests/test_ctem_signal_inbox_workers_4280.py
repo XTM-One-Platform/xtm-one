@@ -20,8 +20,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti.deliveries import OPENCTI_EXTENSION
 from app.services import ctem_signal_inbox as inbox
-from app.services.ctem_signal_listeners import OPENCTI_EXTENSION
 
 
 class _Table:

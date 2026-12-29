@@ -13,15 +13,16 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
+from app.integrations.providers.openaev import inventory_reads
+from app.integrations.providers.opencrq import primary_assets
 from app.services.inventory import platform_import as imp
 from app.services.inventory import sync as osync
-from app.services.inventory.connectors import openaev, opencrq
 from app.services.organization import profile as oc
 
 
 def _pa_row(asset_id: str, name: str, level: str = "high") -> oc.PrimaryAsset:
     # An OpenCRQ primary asset rated by its integrity need (#1591).
-    pa_row = opencrq.opencrq_primary_asset({"id": asset_id, "name": name, "integrity": level}, "low")
+    pa_row = primary_assets.opencrq_primary_asset({"id": asset_id, "name": name, "integrity": level}, "low")
     assert pa_row is not None
     return pa_row
 
@@ -108,7 +109,7 @@ def test_an_excluded_id_is_never_imported_and_its_stored_row_goes() -> None:
 
 
 def test_a_sync_stamps_its_id_on_the_rows_it_writes() -> None:
-    read = imp.ReadResult(rows=[openaev.openaev_ai_target({"asset_id": "e-1", "asset_name": "Bot"})], total=1)
+    read = imp.ReadResult(rows=[inventory_reads.openaev_ai_target({"asset_id": "e-1", "asset_name": "Bot"})], total=1)
     plan = imp.plan_import(oc.OrganizationProfile(), "assets", "openaev", read, sync_id="s-9")
     systems = oc.ai_target_assets(_result(plan))
     assert [(s.source, s.external_id, s.sync_id) for s in systems] == [("openaev", "e-1", "s-9")]
@@ -116,7 +117,7 @@ def test_a_sync_stamps_its_id_on_the_rows_it_writes() -> None:
 
 def test_an_openaev_ai_target_keeps_its_subcategory_and_fields_never_its_secrets() -> None:
     """#1501: no forced kind; provider, endpoint, model and modality kept; token and prompt never read."""
-    row = openaev.openaev_ai_target(
+    row = inventory_reads.openaev_ai_target(
         {
             "asset_id": "t-1",
             "asset_name": "Support agent",

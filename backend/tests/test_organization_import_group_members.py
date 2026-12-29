@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import inventory_reads
 from app.services.inventory import platform_import as imp
 from app.services.inventory.connectors import openaev
 
@@ -40,7 +41,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, *, failing: str = "") -> None:
         return SimpleNamespace(json=lambda: DETAILS[group_id]), None
 
     monkeypatch.setattr("app.services.ctem_metrics_collector._user_creds", fake_creds)
-    monkeypatch.setattr(openaev, "_openaev_search", fake_search)
+    monkeypatch.setattr(inventory_reads, "_openaev_search", fake_search)
     monkeypatch.setattr("app.integrations.providers.openaev._common._api", fake_api)
 
 
@@ -89,7 +90,7 @@ async def test_an_assets_read_carries_the_group_members_too(monkeypatch: pytest.
             return imp.ReadResult(rows=[{"asset_id": "a1", "asset_name": "host-1"}], total=1)
         return imp.ReadResult(rows=[], total=0)
 
-    monkeypatch.setattr(openaev, "_openaev_search", fake_search)
+    monkeypatch.setattr(inventory_reads, "_openaev_search", fake_search)
     read = await openaev._read_openaev(None, "u", "assets", {"platform": ["Linux"]}, "")  # type: ignore[arg-type]
     assert read.error is None
     assert [r.external_id for r in read.rows] == ["a1"]
@@ -107,7 +108,7 @@ async def test_a_failed_member_read_never_fails_the_assets_read(monkeypatch: pyt
             return imp.ReadResult(rows=list(GROUPS), total=len(GROUPS))
         return imp.ReadResult(rows=[{"asset_id": "a1", "asset_name": "host-1"}], total=1)
 
-    monkeypatch.setattr(openaev, "_openaev_search", fake_search)
+    monkeypatch.setattr(inventory_reads, "_openaev_search", fake_search)
     read = await openaev._read_openaev(None, "u", "assets", {"platform": ["Linux"]}, "")  # type: ignore[arg-type]
     assert read.error is None
     assert [r.external_id for r in read.rows] == ["a1"]

@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads, threat_reads
 from app.services import ctem_cve_software, ctem_threat_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
@@ -148,7 +149,7 @@ async def test_read_threat_software_follows_targets_uses_and_targeted_vulnerabil
         return {"stixCoreRelationships": {"edges": [{"node": {"from": {"name": "Ivanti Policy Secure"}}}]}}, None
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", fake_graphql)
-    found = await ctem_threat_software.read_threat_software(_NO_CLIENT, "https://octi", {}, THREAT_ID)
+    found = await threat_reads.read_threat_software(_NO_CLIENT, "https://octi", {}, THREAT_ID)
     assert found == ["Ivanti Connect Secure", "cpe:2.3:a:ivanti:connect_secure", "Ivanti Policy Secure"]
     assert len(calls) == 2
 
@@ -166,9 +167,9 @@ def _response_keys(selection: str) -> set[str]:
 @pytest.mark.parametrize(
     "query",
     [
-        ctem_threat_software._OCTI_THREAT_TARGETS,
-        ctem_cve_software._OCTI_CVE_SOFTWARE,
-        ctem_cve_software._OCTI_VULNS,
+        threat_reads._OCTI_THREAT_TARGETS,
+        cve_reads._OCTI_CVE_SOFTWARE,
+        cve_reads._OCTI_VULNS,
     ],
 )
 def test_sibling_inline_fragments_share_no_response_key(query: str) -> None:
@@ -196,7 +197,7 @@ async def test_read_threat_software_without_relations_answers_empty(monkeypatch:
         return {"stixCoreRelationships": {"edges": []}}, None
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", fake_graphql)
-    assert await ctem_threat_software.read_threat_software(_NO_CLIENT, "https://octi", {}, THREAT_ID) == []
+    assert await threat_reads.read_threat_software(_NO_CLIENT, "https://octi", {}, THREAT_ID) == []
 
 
 @pytest.mark.asyncio
@@ -205,7 +206,7 @@ async def test_read_threat_software_answers_none_when_opencti_fails(monkeypatch:
         return {}, "boom"
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", fake_graphql)
-    assert await ctem_threat_software.read_threat_software(_NO_CLIENT, "https://octi", {}, THREAT_ID) is None
+    assert await threat_reads.read_threat_software(_NO_CLIENT, "https://octi", {}, THREAT_ID) is None
 
 
 @pytest.mark.asyncio
@@ -244,7 +245,7 @@ async def test_threat_software_times_out_and_records_it(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
     monkeypatch.setattr(capabilities, "attach_probe", lambda headers, _url: headers)
-    monkeypatch.setattr(ctem_threat_software, "read_threat_software", _slow)
+    monkeypatch.setattr(threat_reads, "read_threat_software", _slow)
     monkeypatch.setattr(ctem_threat_software, "LOOKUP_TIMEOUT_SECONDS", 0.05)
     found = await ctem_threat_software.threat_software(_db(), uuid.uuid4(), THREAT_ID)
     assert found == ((), ctem_cve_software.LOOKUP_FAILED)

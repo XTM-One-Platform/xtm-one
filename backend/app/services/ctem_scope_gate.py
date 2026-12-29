@@ -272,7 +272,7 @@ IDENTITY_EVIDENCE_KEYS: tuple[str, ...] = ("macs", "external_references")
 #: #5318: the reason code of an OpenAEV scenario regression (path 8) whose inject targets resolve nowhere.
 REGRESSION_TARGETS_UNRESOLVED_CODE = "regression_targets_unresolved"
 #: #5318: the evidence flag the receiver writes once it tried to read a degraded scenario's injects
-#: (``ctem_signal_listeners.SCENARIO_TARGETS_READ``, the same key).
+#: (``app.integrations.providers.openaev.deliveries.SCENARIO_TARGETS_READ``, the same key).
 SCENARIO_TARGETS_READ = "scenario_targets_read"
 
 
@@ -1909,7 +1909,7 @@ def _unmatched_evidence_assets(
 
 
 #: #6136: the evidence key the Aikido listener lists its unresolved bare repository names under
-#: (``ctem_aikido_repo_names.BARE_REPOSITORY_EVIDENCE``).
+#: (``providers/aikido/repo_names.py``, ``BARE_REPOSITORY_EVIDENCE``).
 BARE_REPOSITORY_EVIDENCE = "bare_repository_names"
 
 

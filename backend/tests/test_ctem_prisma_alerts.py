@@ -191,13 +191,13 @@ class _Client:
 
 @pytest.fixture
 def _login(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.integrations.providers import prisma_cloud
+    from app.integrations.providers.prisma_cloud import client
 
     async def _token(api: str, key: str, secret: str) -> tuple[str, str]:
         assert (api, key, secret) == (API, "access-key", "secret-key")
         return "jwt", ""
 
-    monkeypatch.setattr(prisma_cloud, "request_prisma_token", _token)
+    monkeypatch.setattr(client, "request_prisma_token", _token)
 
 
 @pytest.mark.usefixtures("_login")

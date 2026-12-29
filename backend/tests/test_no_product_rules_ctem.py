@@ -5,8 +5,8 @@
 A rule written for one product - a table of its releases, a regular expression on
 its name, ``names_macos`` - fixes the incident that revealed it and sends every
 other product down another path. This guard reads every ``ctem_*.py`` and
-``exposure_*.py`` module of ``app/``, the ``services/ctem/`` package and the
-``signals.py`` and ``retest.py`` of each provider package, and refuses the name of a
+``exposure_*.py`` module of ``app/``, the ``services/ctem/`` package and the CTEM
+modules of each provider package (``product_rules.is_guarded``), and refuses the name of a
 product, an operating system, a framework or a vendor in a module table, a regular
 expression, a comparison, a text test, or the name of a function, a class or a
 constant. A provider package may name its own source.
@@ -39,20 +39,12 @@ OWN_PLATFORMS = frozenset({"filigran ai", "openaev", "opencrq", "opencti"})
 #: Modules that read one source, or hold one reader per source: they may name the sources, never a product.
 SOURCE_ADAPTERS: dict[str, str] = {
     "services/ctem_aikido_bare_name_repair.py": "repairs the signals Aikido sent",
-    "services/ctem_aikido_repo_names.py": "reads Aikido's repository names",
-    "services/ctem_attack_surface.py": "one reader per attack surface source",
+    "services/ctem_attack_surface.py": "why each connected source it cannot read has no pass",
     "services/ctem_background_passes.py": "the registry of the source passes",
-    "services/ctem_code_findings.py": "one reader per code host",
-    "services/ctem_code_findings_sync.py": "one pass per code host",
+    "services/ctem_code_findings.py": "the spec of Defender's findings",
     "services/ctem_control_source_members.py": "reads Defender's members",
-    "services/ctem_crypto_inventory.py": "maps each source's cryptography fields",
-    "services/ctem_crypto_sync.py": "reads each source's cryptography",
-    "services/ctem_dependabot_close_guard.py": "reads the manifests GitHub and GitLab hold",
-    "services/ctem_dependabot_gone.py": "reads GitHub's Dependabot alerts",
     "services/ctem_repository_scope_repair.py": "repairs the signals GitHub sent before #4205",
-    "services/ctem_scanner_findings.py": "one reader per scanner",
     "services/ctem_signal_listeners.py": "one extractor per webhook source",
-    "services/ctem_surface_crypto.py": "maps Shodan and Censys certificates",
     "services/ctem_upgrade_repairs.py": "the registry of the one-time repairs, each named after what it repairs",
 }
 
@@ -62,11 +54,22 @@ VOCABULARIES: dict[tuple[str, str], str] = {
     ("services/ctem_cases_view.py", "_RULE_EXTENSIONS"): "file extension of each rule language, as agents write it",
     ("services/ctem_case_versions.py", "_ECOSYSTEM_ALIASES"): "package ecosystem names, mapped to their purl type",
     ("services/ctem_control_source_members.py", "SOURCE_LABEL"): "display name of the source",
-    ("services/ctem_dependabot_close_guard.py", "_CARGO_SECTIONS"): "sections of an ecosystem's manifest format",
-    ("services/ctem_dependabot_close_guard.py", "_cargo_tables"): "reader of an ecosystem's manifest format",
-    ("services/ctem_dependabot_close_guard.py", "declared_ranges"): "picks the manifest reader of an ecosystem",
-    ("services/ctem_dependabot_close_guard.py", "is_declaration_manifest"): "manifest file names of each ecosystem",
-    ("integrations/providers/entra/signals.py", "_GRAPH"): "address of the source's API",
+    (
+        "integrations/providers/github/dependabot_close_guard.py",
+        "_CARGO_SECTIONS",
+    ): "sections of an ecosystem's manifest format",
+    (
+        "integrations/providers/github/dependabot_close_guard.py",
+        "_cargo_tables",
+    ): "reader of an ecosystem's manifest format",
+    (
+        "integrations/providers/github/dependabot_close_guard.py",
+        "declared_ranges",
+    ): "picks the manifest reader of an ecosystem",
+    (
+        "integrations/providers/github/dependabot_close_guard.py",
+        "is_declaration_manifest",
+    ): "manifest file names of each ecosystem",
     ("services/ctem_pqc_compliance.py", "REQUIREMENTS"): "the published requirements and their text",
     ("services/ctem_product_identity.py", "DISTRIBUTION_PREFIXES"): "package name prefixes of the distributions",
     ("services/ctem_product_identity.py", "ECOSYSTEM_TARGETS"): "purl types and the CPE target_sw words of each",
@@ -87,7 +90,6 @@ OTHER_MEANINGS: dict[tuple[str, str], str] = {
     ("services/ctem_case_stall.py", "someone"): "the pronoun, a vendor in a fixture",
     ("services/ctem_detection_platform.py", "flow"): "the common word, never a platform by itself",
     ("services/ctem_detection_platform.py", "xdr"): "a class of tool (EDR, XDR, SIEM), not one product",
-    ("services/ctem_metrics_collector.py", "mitre attack"): "the public knowledge base of attack techniques",
     ("services/ctem_pass_runs.py", "slack"): "spare time before a limit",
     ("services/ctem_primary_assets.py", "installer"): "the common noun",
     ("services/ctem_signal_inbox_metrics.py", "windows"): _TIME,
@@ -218,7 +220,7 @@ def test_generic_code_passes(source: str) -> None:
 
 def test_an_adapter_names_its_source_but_no_product() -> None:
     rows = product_rules.findings(ast.parse("def read(x):\n    return x == 'wiz' or x == 'macos'"))
-    assert {r.name for r in rows if not _kept("services/ctem_scanner_findings.py", r)} == {"macos"}
+    assert {r.name for r in rows if not _kept("services/ctem_upgrade_repairs.py", r)} == {"macos"}
     assert {r.name for r in rows if not _kept("services/ctem_new.py", r)} == {"wiz", "macos"}
 
 

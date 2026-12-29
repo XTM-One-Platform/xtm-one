@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import signal_resync as opencti_resync
 from app.services import ctem_signal_resync as resync
 from app.services import opencti_trigger_provisioning as prov
 
@@ -83,11 +84,11 @@ async def test_a_jwt_about_to_expire_is_reminted_before_the_route_reads(monkeypa
     connection = await prov.integration_gql(None, _INTEGRATION, "admin-1")
     assert not isinstance(connection, str)
     gql, _ = connection
-    data, err = await gql(resync._QUERY, {"types": ["Intrusion-Set"], "first": 200, "after": None})
+    data, err = await gql(opencti_resync._QUERY, {"types": ["Intrusion-Set"], "first": 200, "after": None})
     assert err is None and data == {"stixCoreObjects": {"edges": []}}
     assert sent == [f"Bearer {fresh}"] and minted == ["admin-1"]
     # The fresh token stays on the shared headers: the following routes reuse it, no second mint.
-    await gql(resync._QUERY, {"types": ["Malware"], "first": 200, "after": None})
+    await gql(opencti_resync._QUERY, {"types": ["Malware"], "first": 200, "after": None})
     assert sent[-1] == f"Bearer {fresh}" and minted == ["admin-1"]
 
 
@@ -98,7 +99,7 @@ async def test_an_auth_required_answer_is_reminted_once_and_replayed(monkeypatch
     sent = _platform_gql(monkeypatch, "expired-token", minted, "fresh-token")
     connection = await prov.integration_gql(None, _INTEGRATION, "admin-1")
     assert not isinstance(connection, str)
-    data, err = await connection[0](resync._QUERY, {"types": ["Campaign"], "first": 200, "after": None})
+    data, err = await connection[0](opencti_resync._QUERY, {"types": ["Campaign"], "first": 200, "after": None})
     assert err is None and data == {"stixCoreObjects": {"edges": []}}
     assert sent == ["Bearer expired-token", "Bearer fresh-token"] and minted == ["admin-1"]
 
@@ -109,7 +110,7 @@ async def test_a_static_key_integration_gets_no_reminter(monkeypatch: pytest.Mon
     _platform_gql(monkeypatch, "static-key", minted, "never")
     connection = await prov.integration_gql(None, SimpleNamespace(id=uuid.uuid4(), auth_type="api_key"), "u1")
     assert not isinstance(connection, str)
-    _, err = await connection[0](resync._QUERY, {"types": ["Malware"], "first": 200, "after": None})
+    _, err = await connection[0](opencti_resync._QUERY, {"types": ["Malware"], "first": 200, "after": None})
     assert err and minted == []
 
 
@@ -117,10 +118,10 @@ async def test_a_static_key_integration_gets_no_reminter(monkeypatch: pytest.Mon
 
 
 def test_each_world_type_names_the_path_its_listener_records_on() -> None:
-    assert resync.listener_path("Vulnerability") == "new_vulnerability"
-    assert resync.listener_path("Intrusion-Set") == "relevant_threat"
-    assert resync.listener_path("Threat-Actor-Individual") == "relevant_threat"
-    assert resync.listener_path("Email-Addr") == "credential_leak"
+    assert opencti_resync.listener_path("Vulnerability") == "new_vulnerability"
+    assert opencti_resync.listener_path("Intrusion-Set") == "relevant_threat"
+    assert opencti_resync.listener_path("Threat-Actor-Individual") == "relevant_threat"
+    assert opencti_resync.listener_path("Email-Addr") == "credential_leak"
 
 
 class _Session:
@@ -141,8 +142,8 @@ def _world(monkeypatch: pytest.MonkeyPatch, gql: Any, off: set[str]) -> None:
     async def _off(sessions: Any) -> set[str]:
         return off
 
-    monkeypatch.setattr(resync, "_opencti_sources", _sources)
-    monkeypatch.setattr(resync, "_excluded_listener_paths", _off)
+    monkeypatch.setattr(opencti_resync, "_opencti_sources", _sources)
+    monkeypatch.setattr(opencti_resync, "_excluded_listener_paths", _off)
     monkeypatch.setattr("app.services.opencti_trigger_provisioning.integration_connection", _conn)
 
 
@@ -162,8 +163,8 @@ async def test_a_route_whose_listener_source_is_off_is_skipped_with_the_reason(
         return True
 
     _world(monkeypatch, _gql, {"new_vulnerability"})
-    routes = await resync.resync_world(lambda: _Session(), now=NOW, note=_note)
-    assert routes["vulnerability"]["skipped"] == resync.LISTENER_OFF and routes["vulnerability"]["read"] == 0
+    routes = await opencti_resync.resync_world(lambda: _Session(), now=NOW, note=_note)
+    assert routes["vulnerability"]["skipped"] == opencti_resync.LISTENER_OFF and routes["vulnerability"]["read"] == 0
     assert "Vulnerability" not in asked
     assert routes["intrusion_set"]["read"] == 1 and routes["intrusion_set"]["recorded"] == 1
 
@@ -178,7 +179,7 @@ async def test_the_off_paths_are_read_from_the_profile(monkeypatch: pytest.Monke
 
     monkeypatch.setattr("app.services.organizations.get_primary", _primary)
     monkeypatch.setattr("app.services.ctem_signal_sources.excluded_sources", _excluded)
-    assert await resync._excluded_listener_paths(lambda: _Session()) == {"new_vulnerability"}
+    assert await opencti_resync._excluded_listener_paths(lambda: _Session()) == {"new_vulnerability"}
 
 
 @pytest.mark.asyncio
@@ -199,11 +200,11 @@ async def test_a_refused_token_is_one_short_line_per_route_and_not_asked_again(
         return True
 
     _world(monkeypatch, _gql, set())
-    routes = await resync.resync_world(lambda: _Session(), now=NOW, note=_note)
+    routes = await opencti_resync.resync_world(lambda: _Session(), now=NOW, note=_note)
     assert asked == ["Vulnerability"]
     for key in ("vulnerability", "intrusion_set", "malware", "email_addr"):
-        assert routes[key]["errors"] == [resync.AUTH_REFUSED]
-    assert len(resync.AUTH_REFUSED) < 120
+        assert routes[key]["errors"] == [opencti_resync.AUTH_REFUSED]
+    assert len(opencti_resync.AUTH_REFUSED) < 120
 
 
 @pytest.mark.asyncio
@@ -230,11 +231,11 @@ async def test_a_refused_connection_does_not_mark_a_healthy_one_refused(
     async def _note(*a: Any, **k: Any) -> bool:
         return True
 
-    monkeypatch.setattr(resync, "_opencti_connections", _connections)
-    monkeypatch.setattr(resync, "_excluded_listener_paths", _off)
-    routes = await resync.resync_world(lambda: _Session(), now=NOW, note=_note)
+    monkeypatch.setattr(opencti_resync, "_opencti_connections", _connections)
+    monkeypatch.setattr(opencti_resync, "_excluded_listener_paths", _off)
+    routes = await opencti_resync.resync_world(lambda: _Session(), now=NOW, note=_note)
     world = [w for w in resync.ENTITY_WINDOWS]
     assert healthy == [w.entity_type for w in world]
     for window in world:
         assert routes[window.key]["read"] == 1
-        assert routes[window.key]["errors"] == [resync.AUTH_REFUSED]
+        assert routes[window.key]["errors"] == [opencti_resync.AUTH_REFUSED]

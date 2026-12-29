@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_cve_software as cve
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
@@ -87,7 +88,7 @@ async def test_a_bulk_read_started_with_no_time_left_still_gets_its_own_budget(
         given.append(cve.read_timeout())
         return {c.upper(): ([f"soft-{c}"], []) for c in cves}
 
-    monkeypatch.setattr(cve, "read_cves_bulk", _bulk)
+    monkeypatch.setattr(cve_reads, "read_cves_bulk", _bulk)
     stats: dict[str, float] = {}
     # The pass deadline is now: before #6221 the read was never started ("the pass deadline has passed").
     seeded = await store._prefetch_cves_bulk(
@@ -118,11 +119,11 @@ async def test_a_full_bulk_answer_is_paged_with_no_per_cve_fallback(monkeypatch:
         info = {"hasNextPage": end < len(relations), "endCursor": str(end)}
         return {"stixCoreRelationships": {"pageInfo": info, "edges": page}}, None
 
-    monkeypatch.setattr(cve, "MAX_RELATIONS", 200)
-    monkeypatch.setattr(cve, "BULK_MAX_RELATIONS", 400)
-    monkeypatch.setattr(cve, "BULK_PAGE_RELATIONS", 1000)
+    monkeypatch.setattr(cve_reads, "MAX_RELATIONS", 200)
+    monkeypatch.setattr(cve_reads, "BULK_MAX_RELATIONS", 400)
+    monkeypatch.setattr(cve_reads, "BULK_PAGE_RELATIONS", 1000)
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", _graphql)
-    found = await cve.read_cves_bulk(None, "", {}, [heavy, light])  # type: ignore[arg-type]
+    found = await cve_reads.read_cves_bulk(None, "", {}, [heavy, light])  # type: ignore[arg-type]
     assert found is not None
     assert found[heavy][0] is not None and len(found[heavy][0]) == 3800
     assert found[light][0] == ["nginx"]
@@ -136,14 +137,14 @@ async def test_an_answer_without_page_information_keeps_the_per_cve_fallback(mon
     async def _graphql(_c: Any, _u: Any, _h: Any, query: str, variables: dict[str, Any]) -> Any:
         if "CtemGateCveBulk" in query:
             return {"vulnerabilities": {"edges": [{"node": {"id": "a", "name": "CVE-1"}}]}}, None
-        if variables["first"] > cve.MAX_RELATIONS + 1:
+        if variables["first"] > cve_reads.MAX_RELATIONS + 1:
             return {"stixCoreRelationships": {"edges": [{"node": {}}] * variables["first"]}}, None
         return {
             "stixCoreRelationships": {"edges": [{"node": {"from": {"name": "nginx"}, "to": {"name": "CVE-1"}}}]}
         }, None
 
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", _graphql)
-    found = await cve.read_cves_bulk(None, "", {}, ["CVE-1"])  # type: ignore[arg-type]
+    found = await cve_reads.read_cves_bulk(None, "", {}, ["CVE-1"])  # type: ignore[arg-type]
     assert found == {"CVE-1": (["nginx"], [{"id": "a", "name": "CVE-1"}])}
 
 
@@ -155,7 +156,7 @@ async def test_two_signals_of_one_cve_in_two_passes_cause_one_opencti_read(monke
         asked.append(list(cves))
         return {c.upper(): ([f"soft-{c}"], [{"x_opencti_cvss_base_score": 9.8}]) for c in cves}
 
-    monkeypatch.setattr(cve, "read_cves_bulk", _bulk)
+    monkeypatch.setattr(cve_reads, "read_cves_bulk", _bulk)
     first, second = _Session(), _Session()
     stats: dict[str, float] = {}
     for db in (first, second):
@@ -192,7 +193,7 @@ async def test_the_outcome_counts_deadline_and_timeout_separately(monkeypatch: p
         await asyncio.sleep(1.0)
         return {}
 
-    monkeypatch.setattr(cve, "read_cves_bulk", _slow)
+    monkeypatch.setattr(cve_reads, "read_cves_bulk", _slow)
     stats: dict[str, float] = {}
     # A deadline already passed: OpenCTI is never asked.
     with cve.read_deadline(time.monotonic() - 1):

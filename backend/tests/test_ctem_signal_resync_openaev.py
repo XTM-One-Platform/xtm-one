@@ -12,6 +12,8 @@ import pytest
 
 from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
+from app.integrations.providers.openaev import signal_resync as openaev_resync
+from app.integrations.providers.opencti import signal_resync as opencti_resync
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
 
@@ -51,12 +53,12 @@ def _sources(monkeypatch: pytest.MonkeyPatch, integration_ids: list[str], *, exc
     async def _excluded(sessions: Any) -> bool:
         return excluded
 
-    monkeypatch.setattr(resync, "_enabled_sources", _enabled)
-    monkeypatch.setattr(resync, "_openaev_findings_excluded", _excluded)
+    monkeypatch.setattr(resync, "enabled_sources", _enabled)
+    monkeypatch.setattr(openaev_resync, "_openaev_findings_excluded", _excluded)
 
 
 def test_a_search_row_becomes_the_provisioned_finding_created_delivery() -> None:
-    payload = resync.finding_delivery(_finding(1), "https://aev.example/")
+    payload = openaev_resync.finding_delivery(_finding(1), "https://aev.example/")
     assert payload is not None
     found = listeners.match("openaev", "finding_created", payload)
     assert found is not None
@@ -74,7 +76,7 @@ def test_a_search_row_becomes_the_provisioned_finding_created_delivery() -> None
 
 
 def test_a_row_without_an_id_is_left_out() -> None:
-    assert resync.finding_delivery({"finding_type": "cve"}, "") is None
+    assert openaev_resync.finding_delivery({"finding_type": "cve"}, "") is None
 
 
 @pytest.mark.asyncio
@@ -101,12 +103,12 @@ async def test_three_findings_over_two_pages_record_three_new_exposures(monkeypa
         recorded.append((found[0].trigger_path, found[0].lens, found[1]["external_id"]))
         return True
 
-    out = await resync.resync_openaev_findings(lambda: _Session(), now=NOW, note=_note, connect=_connect, api=_api)
+    out = await openaev_resync.resync_signals(lambda: _Session(), now=NOW, note=_note, connect=_connect, api=_api)
     assert out["read"] == 3 and out["recorded"] == 3 and out["errors"] == []
     assert recorded == [("new_exposure", "outside", f"f-{n}") for n in (1, 2, 3)]
     # Only the findings open at source, and no age limit by default.
     assert [a["page"] for a in asked] == [0, 1]
-    assert asked[0]["filterGroup"]["filters"] == [resync._OPEN_FINDING]
+    assert asked[0]["filterGroup"]["filters"] == [openaev_resync._OPEN_FINDING]
 
 
 @pytest.mark.asyncio
@@ -125,7 +127,7 @@ async def test_a_window_reads_the_findings_updated_since(monkeypatch: pytest.Mon
         return True
 
     windows = resync.spans_from_days(resync.validate_windows({"openaev_findings": 7}))
-    await resync.resync_openaev_findings(
+    await openaev_resync.resync_signals(
         lambda: _Session(), windows=windows, now=NOW, note=_note, connect=_connect, api=_api
     )
     since = asked[0]["filterGroup"]["filters"][1]
@@ -144,14 +146,14 @@ async def test_an_excluded_source_records_nothing_and_says_why(monkeypatch: pyte
     async def _api(*args: Any, **kw: Any) -> Any:
         raise AssertionError("an excluded source is never read")
 
-    out = await resync.resync_openaev_findings(lambda: _Session(), now=NOW, api=_api)
-    assert out["recorded"] == 0 and out["skipped"] == resync.OPENAEV_FINDINGS_OFF
+    out = await openaev_resync.resync_signals(lambda: _Session(), now=NOW, api=_api)
+    assert out["recorded"] == 0 and out["skipped"] == openaev_resync.OPENAEV_FINDINGS_OFF
 
 
 @pytest.mark.asyncio
 async def test_no_enabled_listener_source_skips_with_its_reason(monkeypatch: pytest.MonkeyPatch) -> None:
     _sources(monkeypatch, [])
-    out = await resync.resync_openaev_findings(lambda: _Session(), now=NOW)
+    out = await openaev_resync.resync_signals(lambda: _Session(), now=NOW)
     assert out["recorded"] == 0 and "no OpenAEV listener source" in out["skipped"]
 
 
@@ -170,7 +172,7 @@ async def test_a_refused_token_is_one_error_line_and_the_next_source_goes_on(mon
     async def _note(*args: Any, **kw: Any) -> bool:
         return True
 
-    out = await resync.resync_openaev_findings(lambda: _Session(), now=NOW, note=_note, connect=_connect, api=_api)
+    out = await openaev_resync.resync_signals(lambda: _Session(), now=NOW, note=_note, connect=_connect, api=_api)
     # #3157: the error names the integration (its id when its name is unread) and whose credential it used.
     (error,) = out["errors"]
     assert error.startswith("OpenAEV 11111111-1111-1111-1111-111111111111: ")
@@ -199,11 +201,11 @@ async def test_a_failed_findings_route_leaves_the_other_routes_going(monkeypatch
         "resync_pir",
         "resync_third_party",
     ):
-        monkeypatch.setattr(resync, name, _ok)
+        monkeypatch.setattr(opencti_resync, name, _ok)
     for source in (aikido_resync, github_resync):
         monkeypatch.setattr(source, "resync_signals", _ok)
-    monkeypatch.setattr(resync, "resync_world", _world)
-    monkeypatch.setattr(resync, "resync_openaev_findings", _boom)
+    monkeypatch.setattr(opencti_resync, "resync_world", _world)
+    monkeypatch.setattr(openaev_resync, "resync_signals", _boom)
     monkeypatch.setattr(resync, "resync_passes", _passes)
     monkeypatch.setattr(resync, "by_trigger_path", _by_path)
 

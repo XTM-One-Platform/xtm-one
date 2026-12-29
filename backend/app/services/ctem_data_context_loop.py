@@ -305,7 +305,8 @@ async def _opencrq_write(
     The write landed whatever follows: a simulation that fails, is slow or answers another
     run leaves the case unpriced (``{}``), never priced on the old figure.
     """
-    from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+    from app.integrations.providers.opencrq import risk_scenarios
+    from app.integrations.providers.opencrq._common import _resolve_tenant
     from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
     connection = await _opencrq_connection(db, user_id)
@@ -315,38 +316,23 @@ async def _opencrq_write(
     tenant, err = await _resolve_tenant(base_url, headers, tenant_id)
     if err:
         return None, str(err)
-    _, err = await _trpc(
+    _, err = await risk_scenarios.update_lifetimes(
         base_url,
         headers,
-        "riskScenarios.updateRiskScenario",
-        "update risk scenario",
-        input={
-            "id": scenario_id,
-            "sensitivityLifetimeYears": inputs["sensitivity_lifetime_years"],
-            "decryptionHorizonYears": inputs["decryption_horizon_years"],
-        },
-        mutation=True,
-        tenant_id=tenant or "",
+        tenant or "",
+        scenario_id,
+        sensitivity_lifetime_years=inputs["sensitivity_lifetime_years"],
+        decryption_horizon_years=inputs["decryption_horizon_years"],
     )
     if err:
         return None, str(err)
-    enqueued, err = await _trpc(
-        base_url,
-        headers,
-        "crqIndicators.enqueueSimulation",
-        "enqueue CRQ simulation",
-        input={"riskScenarioId": scenario_id},
-        mutation=True,
-        tenant_id=tenant or "",
-    )
+    enqueued, err = await risk_scenarios.enqueue_simulation(base_url, headers, tenant or "", scenario_id)
     job_id = (enqueued or {}).get("jobId") if isinstance(enqueued, dict) and not err else None
     if not job_id:
         return {}, None
     waited = 0.0
     while True:
-        job, err = await _trpc(
-            base_url, headers, "jobs.getJob", "get job", input={"id": job_id}, tenant_id=tenant or ""
-        )
+        job, err = await risk_scenarios.job(base_url, headers, tenant or "", job_id)
         status = (job or {}).get("status") if isinstance(job, dict) and not err else None
         if status in _JOB_DONE or waited >= PRICE_WAIT_SECONDS:
             break
@@ -354,14 +340,7 @@ async def _opencrq_write(
         waited += PRICE_POLL_SECONDS
     if status != "succeeded":
         return {}, None
-    run, err = await _trpc(
-        base_url,
-        headers,
-        "crqIndicators.getLatestRun",
-        "get latest CRQ run",
-        input={"riskScenarioId": scenario_id},
-        tenant_id=tenant or "",
-    )
+    run, err = await risk_scenarios.latest_run(base_url, headers, tenant or "", scenario_id)
     if err or not isinstance(run, dict) or run.get("jobId") != job_id:
         return {}, None
     return run, None

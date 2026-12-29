@@ -14,8 +14,9 @@ from typing import Any
 import pytest
 
 from app.integrations.http import PLATFORM_USER_AGENT
+from app.integrations.providers.defender import findings as defender_findings
 from app.integrations.providers.vuln_intel import EPSS_BASE, KEV_FEED_URL
-from app.services import ctem_code_findings, ctem_scanner_findings
+from app.services import ctem_code_findings
 from app.services import exposure_findings as ef
 from app.services.inventory.connectors import microsoft
 
@@ -146,7 +147,7 @@ async def test_the_defender_read_adds_kev_and_epss_to_each_finding() -> None:
             EPSS_BASE: _Resp(200, {"data": [{"cve": "CVE-2025-62727", "epss": "0.00412"}]}),
         }
     )
-    read = await ctem_scanner_findings.read_defender("bearer", client=client)
+    read = await defender_findings.read_defender("bearer", client=client)
     assert read.error == ""
     found = {r["cve_id"]: r for r in read.records[DEVICE]}
     kb, text = _row(found["CVE-2024-21338"]), _row(found["CVE-2025-62727"])
@@ -167,7 +168,7 @@ async def test_unreachable_score_sources_leave_kev_and_epss_unknown_and_keep_the
             "/machines": _Resp(200, {"value": [MACHINE]}),
         }
     )
-    read = await ctem_scanner_findings.read_defender("bearer", client=client)
+    read = await defender_findings.read_defender("bearer", client=client)
     assert read.error == "" and read.rows == 1
     row = _row(read.records[DEVICE][0])
     assert (row.kev, row.epss, row.cvss) == (None, None, 7.5)

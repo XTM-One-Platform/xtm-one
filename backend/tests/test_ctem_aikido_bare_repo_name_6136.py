@@ -17,8 +17,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.aikido import repo_names as names
 from app.services import ctem_aikido_bare_name_repair as repair
-from app.services import ctem_aikido_repo_names as names
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
 from app.services.organization import profile as oc

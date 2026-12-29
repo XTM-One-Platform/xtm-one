@@ -20,6 +20,8 @@ from typing import Any, cast
 import pytest
 
 from app.agents.builtin_fleet_docs import _ctem_gates
+from app.integrations.providers.opencti import _common as opencti_common
+from app.integrations.providers.opencti import package_reads
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
@@ -192,7 +194,7 @@ def _fake_opencti(
     async def graphql(
         client: Any, base_url: str, headers: Any, query: str, variables: Any = None, **_kw: Any
     ) -> tuple[dict[str, Any], str | None]:
-        draft = headers.get(package_live._DRAFT_HEADER, "")
+        draft = headers.get(opencti_common._DRAFT_HEADER, "")
         if fail:
             return {}, "OpenCTI unreachable"
         if "draftWorkspaces" in query:
@@ -204,8 +206,8 @@ def _fake_opencti(
         return {"grouping": {"id": gid} if found else None}, None
 
     monkeypatch.setattr(package_live, "_user_creds", creds)
-    monkeypatch.setattr(package_live, "_graphql", graphql)
-    monkeypatch.setattr(package_live, "attach_probe", lambda headers, base_url: headers)
+    monkeypatch.setattr(opencti_common, "_graphql", graphql)
+    monkeypatch.setattr(package_reads, "attach_probe", lambda headers, base_url: headers)
     return sent
 
 

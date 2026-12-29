@@ -42,24 +42,31 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
 import httpx
 
 from app.core.egress import egress_client
-from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
     app_token_cache_key,
     get_cached_app_token,
-    parse_compound_token,
-    safe_request,
     set_cached_app_token,
 )
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
+
+from .client import (
+    ACCOUNTS,
+    ALERTS,
+    PROVIDER,
+    build_prisma_headers,
+    call,
+    prisma_api_url,
+    request_prisma_token,
+    split_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -94,9 +101,7 @@ register_signal_sources(
     scheduled_read=f"{__name__}.signals",
 )
 
-_PROVIDER = "Prisma Cloud"
 _SOURCE = "integration:prisma_cloud"
-DEFAULT_API_URL = "https://api.prismacloud.io"
 _DEFAULT_TIMEOUT = 60
 # The login JWT lives 10 minutes; cache it 8 so a call never carries a token
 # about to expire (the shared cache applies its own skew on top).
@@ -118,66 +123,6 @@ _AUTH_ERROR = (
 )
 
 
-def prisma_api_url(api_url: str) -> str:
-    """The API host of the tenant's stack, no path: empty gives ``https://api.prismacloud.io``.
-
-    The console URL (``app.prismacloud.io``, ``app2.eu.prismacloud.io``) is
-    mapped to its API host (``api...``), the one the login answers on. Shared
-    by the tools and the connectivity test. An ``http://`` URL keeps its scheme
-    so the call fails visibly instead of being upgraded silently.
-    """
-    raw = (api_url or "").strip()
-    if not raw:
-        return DEFAULT_API_URL
-    if "://" not in raw:
-        raw = f"https://{raw}"
-    parsed = urlparse(raw)
-    host = parsed.netloc
-    if not host:
-        return DEFAULT_API_URL
-    if host.startswith("app.") or (host.startswith("app") and ".prismacloud." in host):
-        host = "api" + host[len("app") :]
-    return f"{parsed.scheme}://{host}"
-
-
-def build_prisma_headers(jwt: str = "") -> dict[str, str]:
-    """The one header builder, shared with the connectivity test."""
-    headers = {"Accept": "application/json", "Content-Type": "application/json"}
-    if jwt:
-        headers["x-redlock-auth"] = jwt
-    return headers
-
-
-async def request_prisma_token(api_url: str, access_key_id: str, secret_key: str) -> tuple[str | None, str]:
-    """Exchange the access key for a JWT on ``POST /login``: ``(token, error)``.
-
-    The login takes no prior authentication; its body never reaches a log.
-    """
-    if not (access_key_id and secret_key):
-        return None, "missing access key ID or secret key"
-    try:
-        async with egress_client(timeout=20) as client:
-            resp = await client.post(
-                f"{prisma_api_url(api_url)}/login",
-                json={"username": access_key_id, "password": secret_key},
-                headers=build_prisma_headers(),
-            )
-    except httpx.HTTPError as exc:
-        return None, failure(f"unreachable ({format_exception_message(exc)})", exc)
-    if resp.status_code in (401, 403):
-        return None, f"HTTP {resp.status_code}: the access key was refused"
-    if not resp.is_success:
-        return None, failure(f"HTTP {resp.status_code}", resp.status_code)
-    try:
-        body = resp.json()
-    except ValueError:
-        return None, "the login answered a non-JSON body (check the API URL: api.*, not app.*)"
-    token = body.get("token") if isinstance(body, dict) else None
-    if not isinstance(token, str) or not token:
-        return None, "the login answered no token"
-    return token, ""
-
-
 async def validate_connection(api_url: str, access_key_id: str, secret_key: str) -> tuple[bool, str]:
     """Log in, then list the cloud account names: proves the key, its role and the stack URL."""
     access_key_id = (access_key_id or "").strip()
@@ -192,7 +137,7 @@ async def validate_connection(api_url: str, access_key_id: str, secret_key: str)
         return False, f"Authentication failed: {err}. Check the access key and the API URL of the stack."
     try:
         async with egress_client(timeout=20) as client:
-            resp = await client.get(f"{prisma_api_url(api_url)}/cloud/name", headers=build_prisma_headers(token))
+            resp = await client.get(f"{prisma_api_url(api_url)}{ACCOUNTS}", headers=build_prisma_headers(token))
     except httpx.HTTPError as exc:
         return False, f"Authenticated, but the API is unreachable ({format_exception_message(exc)})."
     if resp.status_code == 403:
@@ -312,9 +257,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     Missing credentials still build the full tool surface: the call-time guard
     then answers a clear configuration error (mirrors Wiz).
     """
-    raw_url, access_key_id, secret_key = (
-        part.strip() for part in parse_compound_token(token or "", 3, greedy_last=True)
-    )
+    raw_url, access_key_id, secret_key = split_token(token)
     api = prisma_api_url(raw_url)
     cache_key = app_token_cache_key("prisma_cloud", api, access_key_id, secret_key)
 
@@ -356,17 +299,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         jwt = await _jwt()
         if not jwt:
             return None, _AUTH_ERROR
-        kwargs: dict[str, Any] = {"headers": build_prisma_headers(jwt)}
-        if params:
-            kwargs["params"] = {k: v for k, v in params.items() if v not in (None, "")}
-        if body is not None:
-            kwargs["json"] = body
-        if read:
-            kwargs["retry_statuses"] = TRANSIENT_RETRY_STATUSES
+        query = {k: v for k, v in params.items() if v not in (None, "")} if params else None
         async with egress_client(timeout=_DEFAULT_TIMEOUT) as client:
-            resp, err = await safe_request(client, method, f"{api}{path}", _PROVIDER, action, **kwargs)
+            resp, err = await call(client, api, jwt, method, path, action, params=query, body=body, read=read)
         if err or resp is None:
-            return None, err or f"Error: {_PROVIDER} {action} returned no response."
+            return None, err or f"Error: {PROVIDER} {action} returned no response."
         try:
             return resp.json(), None
         except Exception:
@@ -415,7 +352,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         params["cloud.account"] = cloud_account.strip()
         params["policy.id"] = policy_id.strip()
         params["resource.id"] = resource_id.strip()
-        data, err = await _call("get", "/v2/alert", "list alerts", params=params)
+        data, err = await _call("get", ALERTS, "list alerts", params=params)
         if err:
             return err
         items = data.get("items") if isinstance(data, dict) else None
@@ -526,7 +463,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if err:
             return err
         params = {"cloudType": checked, "onlyActive": "true" if only_active else "false"}
-        data, err = await _call("get", "/cloud/name", "list cloud accounts", params=params)
+        data, err = await _call("get", ACCOUNTS, "list cloud accounts", params=params)
         if err:
             return err
         rows = [a for a in data if isinstance(a, dict)] if isinstance(data, list) else []

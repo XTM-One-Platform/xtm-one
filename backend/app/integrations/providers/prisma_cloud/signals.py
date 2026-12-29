@@ -45,12 +45,15 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.sources.schedule import ScheduledRead
 from app.services.ctem_code_findings import FindingSpec
+
+from . import client as prisma
 
 logger = logging.getLogger(__name__)
 
@@ -247,8 +250,8 @@ def alert_query(policy_type: str, page_token: str = "") -> dict[str, Any]:
             {"name": "policy.type", "operator": "=", "value": policy_type},
         ],
     }
-    if page_token:
-        body["pageToken"] = page_token
+    if token := _text(page_token):
+        body["pageToken"] = token
     return body
 
 
@@ -260,43 +263,32 @@ def secrets_query(offset: int = 0) -> dict[str, Any]:
 async def read_alerts(token: str, paths: tuple[str, ...], *, client: Any = None) -> PrismaRead:
     """The open alerts of *paths* the integration reaches (``api_url||access_key_id||secret_key``); never raises."""
     from app.core.egress import egress_client
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
-    from app.integrations.providers.prisma_cloud import build_prisma_headers, prisma_api_url, request_prisma_token
 
     result = PrismaRead()
-    raw_url, access_key_id, secret_key = (p.strip() for p in parse_compound_token(token or "", 3, greedy_last=True))
+    raw_url, access_key_id, secret_key = prisma.split_token(token)
     if not (access_key_id and secret_key):
         result.errors.append("Prisma Cloud: no access key")
         return result
-    api = prisma_api_url(raw_url)
+    api = prisma.prisma_api_url(raw_url)
     try:
-        jwt, login_error = await request_prisma_token(api, access_key_id, secret_key)
+        jwt, login_error = await prisma.request_prisma_token(api, access_key_id, secret_key)
         if not jwt:
             result.errors.append(f"Prisma Cloud: login failed ({login_error})")
             return result
-        headers = build_prisma_headers(jwt)
         own = client is None
         http = client or egress_client(timeout=60)
         if own:
             http = await http.__aenter__()
         try:
             # The cloud accounts the key reaches: one read whole with no open alert left closes what it opened.
-            resp, err = await safe_request(
-                http,
-                "get",
-                f"{api}/cloud/name",
-                "Prisma Cloud",
-                "list cloud accounts",
-                headers=headers,
-                retry_statuses=TRANSIENT_RETRY_STATUSES,
-            )
+            resp, err = await prisma.call(http, api, jwt, "get", prisma.ACCOUNTS, "list cloud accounts")
             if err or resp is None:
                 result.errors.append(err or "Prisma Cloud: cloud accounts unread")
                 return result
             accounts = account_ids(resp.json())
             for path in paths:
                 if path == SECRETS_PATH:
-                    secrets, secrets_error = await _read_secrets(http, api, headers)
+                    secrets, secrets_error = await _read_secrets(http, api, jwt)
                     if secrets_error:
                         result.errors.append(secrets_error)
                     else:
@@ -304,34 +296,21 @@ async def read_alerts(token: str, paths: tuple[str, ...], *, client: Any = None)
                     continue
                 policy_type = PATH_POLICY_TYPES[path][0]
                 groups: dict[str, list[dict[str, Any]]] = {group_key(path, a): [] for a in accounts}
-                page_token, whole = "", False
-                for _page in range(MAX_PAGES):
-                    resp, err = await safe_request(
-                        http,
-                        "post",
-                        f"{api}/v2/alert",
-                        "Prisma Cloud",
-                        f"list {policy_type} alerts",
-                        headers=headers,
-                        json=alert_query(policy_type, page_token),
-                        retry_statuses=TRANSIENT_RETRY_STATUSES,
-                    )
-                    if err or resp is None:
-                        result.errors.append(err or f"Prisma Cloud: {policy_type} alerts unread")
-                        break
-                    body = _mapping(resp.json())
-                    for alert in body.get("items") or []:
-                        found = alert_finding(path, _mapping(alert))
-                        if found is not None:
-                            account = found["external_id"].split(":", 1)[0]
-                            groups.setdefault(account, []).append(found)
-                    page_token = _text(body.get("nextPageToken"))
-                    if not page_token:
-                        whole = True
-                        break
-                else:
+                asked = partial(alert_query, policy_type)
+                try:
+                    async for body in prisma.pages(
+                        http, api, jwt, "post", prisma.ALERTS, f"list {policy_type} alerts", asked, max_pages=MAX_PAGES
+                    ):
+                        for alert in body.get("items") or []:
+                            found = alert_finding(path, _mapping(alert))
+                            if found is not None:
+                                account = found["external_id"].split(":", 1)[0]
+                                groups.setdefault(account, []).append(found)
+                except prisma.UnreadError as unread:
+                    result.errors.append(unread.error or f"Prisma Cloud: {policy_type} alerts unread")
+                except prisma.CutReadError:
                     result.errors.append(f"Prisma Cloud: {policy_type} alerts cut at {MAX_PAGES} pages")
-                if whole:
+                else:
                     result.findings[path] = groups
         finally:
             if own:
@@ -344,22 +323,12 @@ async def read_alerts(token: str, paths: tuple[str, ...], *, client: Any = None)
         return result
 
 
-async def _read_secrets(http: Any, api: str, headers: dict[str, str]) -> tuple[list[dict[str, Any]], str]:
+async def _read_secrets(http: Any, api: str, jwt: str) -> tuple[list[dict[str, Any]], str]:
     """The open Code Security secrets, read whole, or the error that cut the read (nothing is kept then)."""
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
-
     found: list[dict[str, Any]] = []
     for page in range(MAX_PAGES):
-        resp, err = await safe_request(
-            http,
-            "post",
-            f"{api}/code/api/v2/code-issues/branch_scan",
-            "Prisma Cloud",
-            "list open secrets",
-            headers=headers,
-            json=secrets_query(page * PAGE_SIZE),
-            retry_statuses=TRANSIENT_RETRY_STATUSES,
-        )
+        query = secrets_query(page * PAGE_SIZE)
+        resp, err = await prisma.call(http, api, jwt, "post", prisma.CODE_ISSUES, "list open secrets", body=query)
         if err or resp is None:
             return [], err or "Prisma Cloud: secrets unread"
         body = _mapping(resp.json())
@@ -376,29 +345,18 @@ async def sync(
     db: AsyncSession, organization_id: uuid.UUID, paths: tuple[str, ...], *, reader: Reader = read_alerts
 ) -> dict[str, int]:
     """Read every connected Prisma Cloud integration the sources keep and record its open alerts. Commits."""
-    from app.models.integration import Integration
     from app.services import ctem_code_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
-    from app.services.integration_tools import _get_token
+    from app.services.ctem.sources import connected
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     if not paths:
         return counts
-    connected = await platform_connected_ids(db, (PROVIDER,))
-    # #2736: an integration taken off ``prisma_cloud:sync`` in the drawer is never read nor recorded.
-    taken_off = await excluded_integrations(db, organization_id)
-    for integration_id in sorted(connected.get(PROVIDER) or set()):
-        if integration_excluded(taken_off, PROVIDER, SOURCE_KIND, "", integration_id):
-            continue
-        integration = await db.get(Integration, uuid.UUID(integration_id))
-        if integration is None:
-            continue
-        owner = str(integration.user_id) if integration.user_id else None
-        token = await _get_token(db, integration_id, PROVIDER, user_id=owner, integ=integration)
-        if not token:
+    async for source in connected.walk(db, PROVIDER, organization_id):
+        integration_id = source.integration_id
+        if not source.token:
             counts["failed"] += 1
             continue
-        read = await reader(str(token).strip(), paths)
+        read = await reader(source.token, paths)
         if read.errors:
             logger.info("CTEM Prisma Cloud alerts partly unread on %s: %s", integration_id, read.errors[:3])
             counts["failed"] += 1

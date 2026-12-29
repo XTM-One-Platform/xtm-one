@@ -15,6 +15,7 @@ import pytest
 from app.services import ctem_cases as rules
 from app.services import ctem_data_context as dc
 from app.services import ctem_data_context_loop as loop
+from tests.opencrq_stub import stub_trpc
 
 NOW = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
 
@@ -217,7 +218,7 @@ def _opencrq(monkeypatch: pytest.MonkeyPatch, *, job_statuses: list[str], run_jo
 
     monkeypatch.setattr(organization_context_opencrq, "_opencrq_connection", connection)
     monkeypatch.setattr(_common, "_resolve_tenant", tenant)
-    monkeypatch.setattr(_common, "_trpc", trpc)
+    stub_trpc(monkeypatch, trpc)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
     return called
 

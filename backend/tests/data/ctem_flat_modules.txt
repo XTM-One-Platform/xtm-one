@@ -10,8 +10,6 @@ ctem_accepted_risks.py
 ctem_access.py
 ctem_added_sources.py
 ctem_aikido_bare_name_repair.py
-ctem_aikido_issue_details.py
-ctem_aikido_repo_names.py
 ctem_analyst_mark.py
 ctem_atomic_test_watch.py
 ctem_attack_surface.py
@@ -89,8 +87,6 @@ ctem_decision_groups.py
 ctem_decision_retarget.py
 ctem_decision_retitle.py
 ctem_decision_routing.py
-ctem_dependabot_close_guard.py
-ctem_dependabot_gone.py
 ctem_dependency_matches.py
 ctem_detection_gap_merge.py
 ctem_detection_platform.py

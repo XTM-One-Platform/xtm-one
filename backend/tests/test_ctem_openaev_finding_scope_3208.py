@@ -9,10 +9,11 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import deliveries as openaev
+from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.services import ctem_openaev_events as events
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 30)
@@ -33,7 +34,7 @@ def _profile() -> oc.OrganizationProfile:
 
 
 def _signal(raw: dict[str, Any]) -> dict[str, Any]:
-    payload = resync.finding_delivery(raw, "https://aev.example/")
+    payload = openaev_resync.finding_delivery(raw, "https://aev.example/")
     assert payload is not None
     found = listeners.match("openaev", "finding_created", payload)
     assert found is not None
@@ -102,14 +103,14 @@ def test_a_credential_value_is_never_stored_on_the_signal() -> None:
         "finding_value": "admin:secret",
         "finding_assets": [{"asset_id": "a-1", "asset_name": "build-runner"}],
     }
-    payload = resync.finding_delivery(raw, "https://aev.example/")
+    payload = openaev_resync.finding_delivery(raw, "https://aev.example/")
     assert payload is not None
     assert "secret" not in repr(payload)
     fields = _signal(raw)
     assert "finding_value" not in fields["evidence"]
     assert fields["evidence"]["finding_type"] == "credentials"
     assert "secret" not in repr(fields)
-    assert listeners.finding_label("credentials", "admin:secret", ["build-runner"]) == "CREDENTIALS on build-runner"
+    assert openaev.finding_label("credentials", "admin:secret", ["build-runner"]) == "CREDENTIALS on build-runner"
     # A value a delivery carried anyway never reaches the evidence for a non-host type.
     meta = {"event_type": "finding_created", "resource_type": "FINDING", "resource_id": "f-9"}
     meta |= {"finding_type": "credentials", "finding_value": "admin:secret"}
@@ -120,7 +121,7 @@ def test_a_credential_value_is_never_stored_on_the_signal() -> None:
 def test_a_cve_finding_names_the_cve_once() -> None:
     fields = _signal({"finding_id": "f-5", "finding_type": "cve", "finding_value": "CVE-2026-1234"})
     assert fields["label"] == "CVE-2026-1234"
-    assert listeners.finding_label("ipv4", "10.0.0.1", ["host-1"]) == "IPV4 10.0.0.1 on host-1"
+    assert openaev.finding_label("ipv4", "10.0.0.1", ["host-1"]) == "IPV4 10.0.0.1 on host-1"
 
 
 def test_the_dedupe_key_stays_the_finding_id_and_the_subject_is_its_host() -> None:

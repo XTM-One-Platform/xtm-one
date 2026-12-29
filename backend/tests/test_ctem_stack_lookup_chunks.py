@@ -15,8 +15,9 @@ from typing import Any, cast
 
 import pytest
 
+from app.integrations.providers.opencti import _common as opencti_common
+from app.integrations.providers.opencti import stack_reads, vulnerability_reads
 from app.services import ctem_cases_source as source
-from app.services import ctem_metrics_collector as collector
 
 #: The clause limit the fake OpenCTI enforces (a production tenant answered 7182).
 CLAUSE_LIMIT = 1024
@@ -80,7 +81,7 @@ class _ClauseLimitedOpenCti:
 
 
 def test_the_filter_batches_carry_one_key_under_the_chunk() -> None:
-    batches = collector._stack_filter_batches(_big_stack(450))
+    batches = stack_reads._stack_filter_batches(_big_stack(450))
     sizes = [(b["filters"][0]["key"], len(b["filters"][0]["values"])) for b in batches]
     assert sizes == [(["name"], 200), (["name"], 200), (["name"], 50), (["cpe"], 200), (["cpe"], 200), (["cpe"], 50)]
     assert all(b["mode"] == "or" for b in batches)
@@ -88,20 +89,20 @@ def test_the_filter_batches_carry_one_key_under_the_chunk() -> None:
 
 @pytest.mark.asyncio
 async def test_a_fifty_thousand_row_stack_never_sends_an_oversized_filter(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(collector, "_graphql", _ClauseLimitedOpenCti())
-    nodes, complete, err = await collector._read_stack_software(
-        NO_CLIENT, "http://octi", {}, collector._OCTI_STACK_SOFTWARE, _big_stack(50_000)
+    monkeypatch.setattr(opencti_common, "_graphql", _ClauseLimitedOpenCti())
+    nodes, complete, err = await stack_reads._read_stack_software(
+        NO_CLIENT, "http://octi", {}, stack_reads._OCTI_STACK_SOFTWARE, _big_stack(50_000)
     )
     assert err is None
     # The cap holds and says so: the read is incomplete, never failed.
-    assert len(nodes) == collector._STACK_SOFTWARE_CAP and complete is False
+    assert len(nodes) == stack_reads._STACK_SOFTWARE_CAP and complete is False
     assert len({n["id"] for n in nodes}) == len(nodes)
 
 
 @pytest.mark.asyncio
 async def test_a_stack_larger_than_one_chunk_returns_issues_from_every_chunk(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _ClauseLimitedOpenCti()
-    monkeypatch.setattr(source, "_graphql", fake)
+    monkeypatch.setattr(opencti_common, "_graphql", fake)
     read = await source._read_opencti(NO_CLIENT, "http://octi", {}, _big_stack(450))
     assert read is not None and read.complete is True
     products = {i.product for i in read.issues}
@@ -109,12 +110,12 @@ async def test_a_stack_larger_than_one_chunk_returns_issues_from_every_chunk(mon
     assert {"product-0", "product-250", "product-449"} <= products
     assert len(products) == 450
     # The fromId list went in chunks too.
-    assert fake.vuln_calls and max(fake.vuln_calls) <= source._STACK_IDS_CHUNK
+    assert fake.vuln_calls and max(fake.vuln_calls) <= vulnerability_reads._STACK_IDS_CHUNK
 
 
 @pytest.mark.asyncio
 async def test_the_cases_read_of_a_huge_stack_is_incomplete_not_failed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(source, "_graphql", _ClauseLimitedOpenCti())
+    monkeypatch.setattr(opencti_common, "_graphql", _ClauseLimitedOpenCti())
     read = await source._read_opencti(NO_CLIENT, "http://octi", {}, _big_stack(2_000))
     assert read is not None
     assert read.complete is False and read.issues
@@ -127,7 +128,7 @@ async def test_an_error_on_one_batch_fails_the_read(monkeypatch: pytest.MonkeyPa
     ) -> Answer:
         return None, "OpenCTI: 401"
 
-    monkeypatch.setattr(source, "_graphql", refuse)
+    monkeypatch.setattr(opencti_common, "_graphql", refuse)
     assert await source._read_opencti(NO_CLIENT, "http://octi", {}, _big_stack(3)) is None
 
 
@@ -159,13 +160,13 @@ async def test_the_stack_lookups_and_relation_chunks_run_concurrently_and_bounde
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _Tracked()
-    monkeypatch.setattr(source, "_graphql", fake)
+    monkeypatch.setattr(opencti_common, "_graphql", fake)
     read = await source._read_opencti(NO_CLIENT, "http://octi", {}, _big_stack(1_000))
     assert read is not None
     # 10 lookup batches (cut at the 500-software cap) and 3 fromId chunks: several in flight,
     # never past the bound (#4152).
     assert 1 < fake.peak["software"] <= source._STACK_READ_CONCURRENCY
-    assert 1 < fake.peak["vulns"] <= source._STACK_VULNS_CONCURRENCY
+    assert 1 < fake.peak["vulns"] <= vulnerability_reads._STACK_VULNS_CONCURRENCY
     assert fake.live == {"software": 0, "vulns": 0}
 
 
@@ -180,9 +181,9 @@ async def test_concurrent_relation_chunks_keep_the_chunk_order(monkeypatch: pyte
         rels = [{"from": {"id": i}, "to": {"id": f"v-{i}"}} for i in ids]
         return {"stixCoreRelationships": {"edges": [{"node": r} for r in rels], "pageInfo": {}}}, None
 
-    monkeypatch.setattr(source, "_graphql", graphql)
-    ids = [f"sw-{i}" for i in range(source._STACK_IDS_CHUNK * 3)]
-    relations, complete, err = await source._stack_relations(NO_CLIENT, "http://octi", {}, ids)
+    monkeypatch.setattr(opencti_common, "_graphql", graphql)
+    ids = [f"sw-{i}" for i in range(vulnerability_reads._STACK_IDS_CHUNK * 3)]
+    relations, complete, err = await vulnerability_reads._stack_relations(NO_CLIENT, "http://octi", {}, ids)
     assert err is None and complete is True
     assert [r["from"]["id"] for r in relations] == ids
 
@@ -203,9 +204,9 @@ async def test_an_error_on_one_relation_chunk_fails_and_cancels_the_rest(monkeyp
         finished.append(first)
         return {"stixCoreRelationships": {"edges": [], "pageInfo": {}}}, None
 
-    monkeypatch.setattr(source, "_graphql", graphql)
-    ids = [f"sw-{i}" for i in range(source._STACK_IDS_CHUNK * 6)]
-    relations, complete, err = await source._stack_relations(NO_CLIENT, "http://octi", {}, ids)
+    monkeypatch.setattr(opencti_common, "_graphql", graphql)
+    ids = [f"sw-{i}" for i in range(vulnerability_reads._STACK_IDS_CHUNK * 6)]
+    relations, complete, err = await vulnerability_reads._stack_relations(NO_CLIENT, "http://octi", {}, ids)
     assert (relations, complete, err) == ([], False, "OpenCTI: 500")
     assert finished == []
 
@@ -224,29 +225,31 @@ def test_the_relation_chunks_spread_a_small_stack_over_the_concurrency(count: in
     # ctem.one (#4152): 46 matched Software were one fromId chunk whose three pages followed one
     # another; they are now four chunks read at once, never past the clause-safe chunk.
     ids = [f"sw-{i}" for i in range(count)]
-    chunks = source._relation_chunks(ids)
+    chunks = vulnerability_reads._relation_chunks(ids)
     assert [len(c) for c in chunks] == sizes
     assert [i for c in chunks for i in c] == ids
-    assert len(chunks) <= max(source._STACK_VULNS_CONCURRENCY, -(-count // source._STACK_IDS_CHUNK))
+    assert len(chunks) <= max(
+        vulnerability_reads._STACK_VULNS_CONCURRENCY, -(-count // vulnerability_reads._STACK_IDS_CHUNK)
+    )
 
 
 @pytest.mark.asyncio
 async def test_a_small_stack_reads_its_relations_in_several_chunks_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _Tracked()
-    monkeypatch.setattr(source, "_graphql", fake)
+    monkeypatch.setattr(opencti_common, "_graphql", fake)
     ids = [f"sw-{i}" for i in range(46)]
-    relations, complete, err = await source._stack_relations(NO_CLIENT, "http://octi", {}, ids)
+    relations, complete, err = await vulnerability_reads._stack_relations(NO_CLIENT, "http://octi", {}, ids)
     assert err is None and complete is True
     assert [r["from"]["id"] for r in relations] == ids
-    assert fake.peak["vulns"] == source._STACK_VULNS_CONCURRENCY
+    assert fake.peak["vulns"] == vulnerability_reads._STACK_VULNS_CONCURRENCY
 
 
 @pytest.mark.asyncio
 async def test_the_relation_cap_marks_the_read_incomplete(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(source, "OCTI_ISSUE_CAP", 250)
-    monkeypatch.setattr(source, "_graphql", _ClauseLimitedOpenCti())
-    ids = [f"sw-{i}" for i in range(source._STACK_IDS_CHUNK * 2)]
-    relations, complete, err = await source._stack_relations(NO_CLIENT, "http://octi", {}, ids)
+    monkeypatch.setattr(vulnerability_reads, "OCTI_ISSUE_CAP", 250)
+    monkeypatch.setattr(opencti_common, "_graphql", _ClauseLimitedOpenCti())
+    ids = [f"sw-{i}" for i in range(vulnerability_reads._STACK_IDS_CHUNK * 2)]
+    relations, complete, err = await vulnerability_reads._stack_relations(NO_CLIENT, "http://octi", {}, ids)
     assert err is None and complete is False
     assert [r["from"]["id"] for r in relations] == ids[:250]
 
@@ -281,7 +284,7 @@ async def test_remediations_start_before_the_last_relation_chunk_answers(monkeyp
         asked.extend(variables["to"])
         return {"stixCoreRelationships": {"edges": []}}, None
 
-    monkeypatch.setattr(source, "_graphql", graphql)
+    monkeypatch.setattr(opencti_common, "_graphql", graphql)
     read = await source._read_opencti(NO_CLIENT, "http://octi", {}, _big_stack(8))
     assert read is not None and read.complete is True
     assert {i.product for i in read.issues} == {f"product-{n}" for n in range(8)}
@@ -341,7 +344,7 @@ async def test_a_cached_stack_lookup_is_served_and_a_stale_one_refreshed_in_the_
     async def stack_redis() -> _FakeRedis:
         return redis
 
-    monkeypatch.setattr(source, "_graphql", graphql)
+    monkeypatch.setattr(opencti_common, "_graphql", graphql)
     monkeypatch.setattr(source, "_stack_redis", stack_redis)
     stack = _big_stack(3)
     key = source.stack_software_key("u1", "http://octi", stack)
@@ -408,7 +411,7 @@ async def test_a_failed_stack_lookup_is_never_cached(monkeypatch: pytest.MonkeyP
     async def stack_redis() -> _FakeRedis:
         return redis
 
-    monkeypatch.setattr(source, "_graphql", graphql)
+    monkeypatch.setattr(opencti_common, "_graphql", graphql)
     monkeypatch.setattr(source, "_stack_redis", stack_redis)
     token = source._stack_viewer.set("u1")
     try:
@@ -425,7 +428,7 @@ async def test_a_read_outside_a_viewer_source_read_is_never_cached(monkeypatch: 
     async def stack_redis() -> _FakeRedis:
         return redis
 
-    monkeypatch.setattr(source, "_graphql", _ClauseLimitedOpenCti())
+    monkeypatch.setattr(opencti_common, "_graphql", _ClauseLimitedOpenCti())
     monkeypatch.setattr(source, "_stack_redis", stack_redis)
     read = await source._read_opencti(NO_CLIENT, "http://octi", {}, _big_stack(3))
     assert read is not None and len(read.issues) == 3

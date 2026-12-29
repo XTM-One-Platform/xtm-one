@@ -13,6 +13,7 @@ import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token, build_provider_tools
 from app.integrations.providers import okta
+from app.integrations.providers.okta import client
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -79,6 +80,7 @@ class _Router:
 
 def _build(monkeypatch, router: _Router, token: str = _TOKEN) -> CallableToolExecutor:
     monkeypatch.setattr(okta, "safe_request", router)
+    monkeypatch.setattr(client, "safe_request", router)
     executor = CallableToolExecutor()
     okta.build_tools(token, executor)
     return executor
@@ -483,6 +485,7 @@ async def test_a_write_with_a_missing_id_or_a_provider_error(monkeypatch):
 async def test_validate_connection_reads_the_token_user(monkeypatch):
     router = _Router({"/users/me": ({"profile": {"login": "svc-xtm@acme.example"}}, "")})
     monkeypatch.setattr(okta, "safe_request", router)
+    monkeypatch.setattr(client, "safe_request", router)
     ok, message = await okta.validate_connection("acme.okta.com", "t0k")
     assert ok and message == "Connected to https://acme.okta.com as svc-xtm@acme.example"
     assert router.calls[0]["url"] == "https://acme.okta.com/api/v1/users/me"

@@ -25,7 +25,7 @@ from tests.opencrq_trpc_resolution import (
     _definitions,
     _provider_imports,
     _provider_modules,
-    called_procedures,
+    resolved_calls,
     tool_input_keys,
     tool_procedures,
 )
@@ -96,9 +96,35 @@ def test_a_call_that_can_go_to_several_procedures_sends_each_field_to_all_of_the
     assert not mixed, f"give each procedure its own call where only some of them receive a conditional field: {mixed}"
 
 
-def test_every_procedure_the_provider_calls_belongs_to_a_tool():
+#: The provider modules whose calls the platform's services make: no tool sends them, so the map leaves them out.
+_SERVICE_READERS = frozenset({"primary_assets", "risk_scenarios", "supporting_assets"})
+
+
+def test_every_procedure_a_tool_module_calls_belongs_to_a_tool() -> None:
     sent = {procedure for procedures in tool_procedures().values() for procedure in procedures or []}
-    assert sorted(called_procedures() - sent) == [], "a call no tool reaches: the map would never name it"
+    called = {
+        procedure
+        for stem, module in _provider_modules().items()
+        if stem not in _SERVICE_READERS
+        for _, candidates in resolved_calls(module)
+        for procedure in candidates or []
+    }
+    assert called, "no _trpc call found: the provider moved, and this test checks nothing"
+    assert sorted(called - sent) == [], "a call no tool reaches: the map would never name it"
+
+
+def test_no_tool_module_imports_a_service_reader() -> None:
+    """What lets the test above leave the readers out: a tool calling one would send a procedure it does not check."""
+    modules = _provider_modules()
+    assert modules.keys() >= _SERVICE_READERS, "a service reader was renamed or removed: update _SERVICE_READERS"
+    importing = []
+    for stem, module in modules.items():
+        for node in app_sources.walk(module) if stem not in _SERVICE_READERS else ():
+            if isinstance(node, ast.ImportFrom | ast.Import):
+                named = {part for alias in node.names for part in alias.name.split(".")}
+                source = (getattr(node, "module", None) or "").split(".")
+                importing += [f"{stem}:{node.lineno} {name}" for name in _SERVICE_READERS & (named | set(source))]
+    assert importing == []
 
 
 def _senders(module: ast.Module) -> set[str]:

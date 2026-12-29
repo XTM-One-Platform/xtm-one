@@ -33,7 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.sources import schedule
-from app.services.ctem.sources.contract import SOURCE_KIND, SourceRead, SourceReading
+from app.services.ctem.sources.contract import SourceRead, SourceReading
 
 logger = logging.getLogger(__name__)
 
@@ -66,25 +66,15 @@ async def sync(
     db: AsyncSession, organization_id: uuid.UUID, reading: SourceReading, paths: tuple[str, ...]
 ) -> dict[str, int]:
     """Read every connected integration of the source and record what it answers. Commits per kind of finding."""
-    from app.models.integration import Integration
     from app.services import ctem_case_loop, ctem_code_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
-    from app.services.integration_tools import _get_token
+    from app.services.ctem.sources import connected
 
     counts = {"recorded": 0, "closed": 0, "observed": 0, "failed": 0}
     if not paths:
         return counts
-    connected = await platform_connected_ids(db, (reading.provider,))
-    taken_off = await excluded_integrations(db, organization_id)
-    for integration_id in sorted(connected.get(reading.provider) or set()):
-        if integration_excluded(taken_off, reading.provider, SOURCE_KIND, "", integration_id):
-            continue
-        integration = await db.get(Integration, uuid.UUID(integration_id))
-        if integration is None:
-            continue
-        owner = str(integration.user_id) if integration.user_id else None
-        token = await _get_token(db, integration_id, reading.provider, user_id=owner, integ=integration)
-        read = await _read(reading, str(token or "").strip(), paths, integration_id)
+    async for source in connected.walk(db, reading.provider, organization_id):
+        integration_id = source.integration_id
+        read = await _read(reading, source.token, paths, integration_id)
         if read.errors:
             logger.info("CTEM %s read not whole on %s: %s", reading.provider, integration_id, read.errors[:3])
             counts["failed"] += 1

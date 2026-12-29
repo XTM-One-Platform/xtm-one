@@ -12,6 +12,8 @@ import pytest
 from app.core.config import settings
 from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
+from app.integrations.providers.openaev import signal_resync as openaev_resync
+from app.integrations.providers.opencti import signal_resync as opencti_resync
 from app.services import ctem_signal_resync as resync
 from tests.test_ctem_signal_resync import NOW, _one_source, _Session
 
@@ -57,7 +59,7 @@ async def test_a_world_route_gates_its_entities_within_the_bound(monkeypatch: py
     monkeypatch.setattr(settings, "ctem_signal_resync_concurrency", 6)
     _one_source(monkeypatch, _many(450))
     note = _InFlight()
-    routes = await resync.resync_world(lambda: _Session(), now=NOW, note=note)
+    routes = await opencti_resync.resync_world(lambda: _Session(), now=NOW, note=note)
     assert routes["vulnerability"]["read"] == 450 and routes["vulnerability"]["recorded"] == 450
     assert note.calls == 450
     # Concurrent, never past the bound.
@@ -69,7 +71,7 @@ async def test_a_bound_of_one_gates_one_after_another(monkeypatch: pytest.Monkey
     monkeypatch.setattr(settings, "ctem_signal_resync_concurrency", 1)
     _one_source(monkeypatch, _many(30))
     note = _InFlight(delay=0)
-    routes = await resync.resync_world(lambda: _Session(), now=NOW, note=note)
+    routes = await opencti_resync.resync_world(lambda: _Session(), now=NOW, note=note)
     assert routes["vulnerability"]["recorded"] == 30 and note.most == 1
 
 
@@ -114,7 +116,7 @@ async def test_a_failed_entity_costs_itself_only(monkeypatch: pytest.MonkeyPatch
             raise RuntimeError("database gone")
         return True
 
-    routes = await resync.resync_world(lambda: _Session(), now=NOW, note=_note)
+    routes = await opencti_resync.resync_world(lambda: _Session(), now=NOW, note=_note)
     assert routes["vulnerability"]["read"] == 20 and routes["vulnerability"]["recorded"] == 19
 
 
@@ -134,7 +136,7 @@ async def test_a_cut_resync_cancels_the_entities_it_is_gating(monkeypatch: pytes
             raise
         return True
 
-    task = asyncio.create_task(resync.resync_world(lambda: _Session(), now=NOW, note=_note))
+    task = asyncio.create_task(opencti_resync.resync_world(lambda: _Session(), now=NOW, note=_note))
     await asyncio.wait_for(started.wait(), 2)
     await asyncio.sleep(0)
     task.cancel()
@@ -164,11 +166,10 @@ async def test_the_sources_are_read_at_the_same_time_and_each_reports_once(monke
     async def _empty(*_a: Any, **_k: Any) -> dict[str, Any]:
         return {}
 
-    monkeypatch.setattr(resync, "resync_world", _world)
-    monkeypatch.setattr(resync, "resync_pir", _pir)
-    for name in ("resync_third_party", "resync_openaev_findings"):
-        monkeypatch.setattr(resync, name, _nothing)
-    for source in (aikido_resync, github_resync):
+    monkeypatch.setattr(opencti_resync, "resync_world", _world)
+    monkeypatch.setattr(opencti_resync, "resync_pir", _pir)
+    monkeypatch.setattr(opencti_resync, "resync_third_party", _nothing)
+    for source in (aikido_resync, github_resync, openaev_resync):
         monkeypatch.setattr(source, "resync_signals", _nothing)
     monkeypatch.setattr(resync, "resync_passes", _empty)
     monkeypatch.setattr(resync, "by_trigger_path", _empty)

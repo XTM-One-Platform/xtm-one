@@ -30,7 +30,6 @@ import httpx
 
 from app.core.egress import egress_client
 from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
     clip_text,
     format_entity_list,
     safe_request,
@@ -39,7 +38,16 @@ from app.integrations.signal_sources import SignalSource, register_signal_source
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
 
-_PROVIDER = "SecurityScorecard"
+from .client import (
+    PORTFOLIO_ID_RE,
+    PORTFOLIOS,
+    PROVIDER,
+    SECURITYSCORECARD_API,
+    build_securityscorecard_headers,
+    get,
+    portfolio_companies,
+)
+
 _SOURCE = "integration:securityscorecard"
 
 # #3927 slice 5: new after #2436 and mirrors no default-on source: off until an administrator includes it.
@@ -55,8 +63,6 @@ register_signal_sources(
     scheduled_read=f"{__name__}.signals",
 )
 
-SECURITYSCORECARD_API = "https://api.securityscorecard.io"
-
 _TIMEOUT = 30
 _DEFAULT_LIMIT = 25
 _MAX_LIMIT = 100
@@ -64,7 +70,6 @@ _MAX_LIMIT = 100
 # A domain is a scorecard's identifier and is put in the path: hostname
 # labels only, so it can carry no ``/``, ``?``, ``#`` or ``..``.
 _DOMAIN_RE = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}")
-_PORTFOLIO_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SLUG_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,99}")
 
 #: Company report types ``POST /reports/{type}`` builds from a scorecard.
@@ -78,14 +83,6 @@ REPORT_TYPES = (
 )
 
 _PORTFOLIO_PRIVACY = ("private", "shared", "team")
-
-
-def build_securityscorecard_headers(api_token: str) -> dict[str, str]:
-    """The one header builder, shared with the connectivity test."""
-    return {
-        "Authorization": f"Token {(api_token or '').strip()}",
-        "Accept": "application/json",
-    }
 
 
 def normalize_domain(value: Any) -> str | None:
@@ -187,23 +184,13 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     api_token = (token or "").strip()
     if not api_token:
         return []
-    headers = build_securityscorecard_headers(api_token)
 
     def _client() -> httpx.AsyncClient:
         return egress_client(timeout=_TIMEOUT)
 
-    async def _get(path: str, action: str, params: dict | None = None):
+    async def _get(path: str, action: str) -> tuple[Any, str | None]:
         async with _client() as client:
-            return await safe_request(
-                client,
-                "get",
-                f"{SECURITYSCORECARD_API}{path}",
-                _PROVIDER,
-                action,
-                headers=headers,
-                params=params,
-                retry_statuses=TRANSIENT_RETRY_STATUSES,
-            )
+            return await get(client, api_token, path, action)
 
     async def _send(method: str, path: str, action: str, body: dict | None = None):
         async with _client() as client:
@@ -211,9 +198,9 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 client,
                 method,
                 f"{SECURITYSCORECARD_API}{path}",
-                _PROVIDER,
+                PROVIDER,
                 action,
-                headers=headers,
+                headers=build_securityscorecard_headers(api_token),
                 json=body,
             )
 
@@ -323,7 +310,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     # -- Portfolios -------------------------------------------------------
 
     async def list_securityscorecard_portfolios() -> str:
-        resp, err = await _get("/portfolios", "list portfolios")
+        resp, err = await _get(PORTFOLIOS, "list portfolios")
         if err:
             return err
         portfolios = _entries(_json(resp))
@@ -338,9 +325,9 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
 
     async def list_securityscorecard_portfolio_companies(portfolio_id: str, limit: int = _DEFAULT_LIMIT) -> str:
         pid = str(portfolio_id or "").strip()
-        if not _PORTFOLIO_ID_RE.fullmatch(pid):
+        if not PORTFOLIO_ID_RE.fullmatch(pid):
             return "Error: portfolio_id must be a portfolio id from list_securityscorecard_portfolios."
-        resp, err = await _get(f"/portfolios/{pid}/companies", f"list the companies of portfolio {pid}")
+        resp, err = await _get(portfolio_companies(pid), f"list the companies of portfolio {pid}")
         if err:
             return err
         companies = _entries(_json(resp))
@@ -367,7 +354,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         body: dict[str, Any] = {"name": title[:200], "privacy": privacy}
         if description:
             body["description"] = str(description)[:2000]
-        resp, err = await _send("post", "/portfolios", f"create portfolio {title[:60]!r}", body)
+        resp, err = await _send("post", PORTFOLIOS, f"create portfolio {title[:60]!r}", body)
         if err:
             return err
         data = _json(resp)
@@ -375,29 +362,29 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
 
     async def delete_securityscorecard_portfolio(portfolio_id: str) -> str:
         pid = str(portfolio_id or "").strip()
-        if not _PORTFOLIO_ID_RE.fullmatch(pid):
+        if not PORTFOLIO_ID_RE.fullmatch(pid):
             return "Error: portfolio_id must be a portfolio id from list_securityscorecard_portfolios."
-        _resp, err = await _send("delete", f"/portfolios/{pid}", f"delete portfolio {pid}")
+        _resp, err = await _send("delete", f"{PORTFOLIOS}/{pid}", f"delete portfolio {pid}")
         return err or f"Deleted portfolio {pid}."
 
     async def add_securityscorecard_portfolio_company(portfolio_id: str, domain: str) -> str:
         pid = str(portfolio_id or "").strip()
-        if not _PORTFOLIO_ID_RE.fullmatch(pid):
+        if not PORTFOLIO_ID_RE.fullmatch(pid):
             return "Error: portfolio_id must be a portfolio id from list_securityscorecard_portfolios."
         d = normalize_domain(domain)
         if not d:
             return _domain_error(domain)
-        _resp, err = await _send("put", f"/portfolios/{pid}/companies/{d}", f"add {d} to portfolio {pid}")
+        _resp, err = await _send("put", f"{portfolio_companies(pid)}/{d}", f"add {d} to portfolio {pid}")
         return err or f"Added {d} to portfolio {pid}."
 
     async def remove_securityscorecard_portfolio_company(portfolio_id: str, domain: str) -> str:
         pid = str(portfolio_id or "").strip()
-        if not _PORTFOLIO_ID_RE.fullmatch(pid):
+        if not PORTFOLIO_ID_RE.fullmatch(pid):
             return "Error: portfolio_id must be a portfolio id from list_securityscorecard_portfolios."
         d = normalize_domain(domain)
         if not d:
             return _domain_error(domain)
-        _resp, err = await _send("delete", f"/portfolios/{pid}/companies/{d}", f"remove {d} from portfolio {pid}")
+        _resp, err = await _send("delete", f"{portfolio_companies(pid)}/{d}", f"remove {d} from portfolio {pid}")
         return err or f"Removed {d} from portfolio {pid}."
 
     # -- Reports ----------------------------------------------------------

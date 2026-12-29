@@ -27,18 +27,19 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.sources import schedule
+from app.services.ctem_signal_sources import CODE_HOSTS
 
 logger = logging.getLogger(__name__)
 
-#: The code providers read here.
-PROVIDERS: tuple[str, ...] = ("github", "gitlab")
+#: The code providers read here: those declaring a ``code_host``, in their order.
+PROVIDERS: Collection[str] = CODE_HOSTS
 SOURCE_KIND = "sync"
 CADENCE_HOURS = 24
 BACKOFF_SECONDS = 3600
@@ -123,11 +124,12 @@ async def sync_provider(
     from app.services import ctem_code_findings, exposure_finding_inventory, exposure_findings
     from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
     from app.services.integration_tools import _get_token
-    from app.services.inventory.connectors.code import SECRET_SCANNING, SECRET_SCANNING_PERMISSION, token_api
+    from app.services.inventory.connectors.code import code_host, token_api
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     connected = await platform_connected_ids(db, (provider,))
     taken_off = await excluded_integrations(db, organization_id)
+    secrets = code_host(provider).secrets
     intake = await exposure_findings.intake_states(db)
     # #5219 S4: each integration's "Assets from findings" option (match only unless set to create).
     options = await exposure_finding_inventory.modes(db)
@@ -161,7 +163,7 @@ async def sync_provider(
                 db, integration_id, provider, exposure_findings.run_status(started, error=read.error)
             )
             continue
-        gaps = {SECRET_SCANNING: gap_items(read.secrets_unread, SECRET_SCANNING_PERMISSION)}
+        gaps = {secrets[0]: gap_items(read.secrets_unread, secrets[1])} if secrets else {}
         found = sum(len(items) for items in read.findings.values())
         resume = exposure_findings.resume_point(previous.get(str(integration_id).lower()))
         resume_from = resume.isoformat() if resume is not None else ""
@@ -193,8 +195,8 @@ async def sync_provider(
                 findings,
                 organization_id=organization_id,
                 spec=spec,
-                # #4207: a GitLab finding gone from the list while its package is still pinned is not closed.
-                software=read.software if spec is ctem_code_findings.GITLAB else None,
+                # #4207: a finding gone from a list read with its packages is not closed while its own is still pinned.
+                software=read.software or None,
                 integration_id=integration_id,
                 layer_committed=True,
                 batch_size=spec.batch_size,
