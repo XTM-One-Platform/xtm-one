@@ -23,16 +23,16 @@ from app.api.v1 import ctem_cases as cases_api
 from app.core.database import get_db
 from app.models.ctem_accepted_risk import REASON_PERSON, VIA_DIRECT, CtemAcceptedRisk
 from app.models.user import User
-from app.services import ctem_accepted_risk_edit as edits
-from app.services import ctem_accepted_risk_view as views
-from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_access
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
 from app.services.ctem.cases import acceptance_edit, case_publish
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.core import access as ctem_access
 from app.services.ctem.core import clock
+from app.services.ctem.core.verticals import normalize_vertical
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.risks import accepted_risk_edit as edits
+from app.services.ctem.risks import accepted_risk_view as views
+from app.services.ctem.risks import accepted_risks as ledger
 from app.services.ctem.scoping import acceptance_reach, pending_events
-from app.services.ctem_verticals import normalize_vertical
 
 router = APIRouter(dependencies=[Depends(cases_api._require_ctem_right)])
 

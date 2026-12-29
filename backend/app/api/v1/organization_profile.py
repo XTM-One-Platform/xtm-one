@@ -144,7 +144,7 @@ async def _with_threshold_rescope(
 ) -> OrganizationContextResponse:
     """#4283 point 3: *answer* with the re-scope dry run a ``stale_after_days`` change calls for."""
     from app.core.config import settings
-    from app.services import ctem_stale_signal_rescope as caseless
+    from app.services.ctem.cases import stale_signal_rescope as caseless
 
     change = caseless.threshold_changed(before, org_context.profile_json(row))
     organization_id = getattr(row, "organization_id", None)
@@ -1886,7 +1886,7 @@ async def get_primary_asset(
     are filtered on; ``sort`` is ``name`` or ``criticality``, ``direction``
     ``asc`` or ``desc``. 404 when no primary asset of the profile has that name.
     """
-    from app.services.ctem_primary_assets import SUPPORTERS_SORTS, primary_asset_supporters
+    from app.services.ctem.assets.primary_assets import SUPPORTERS_SORTS, primary_asset_supporters
 
     if sort not in SUPPORTERS_SORTS:
         raise HTTPException(status_code=422, detail=f"sort must be one of {', '.join(SUPPORTERS_SORTS)}")
@@ -2345,7 +2345,7 @@ async def get_canonical_asset(
     identity of the same name when one exists (free text otherwise). Informational: the CTEM owner
     (``/asset-owners``) is what routes a case.
     """
-    from app.services.ctem_crypto_store import components_for_asset
+    from app.services.ctem.surface.crypto_store import components_for_asset
     from app.services.inventory.asset_links import record_bases, with_record_urls
     from app.services.inventory.asset_people import linked_people
     from app.services.inventory.asset_store import get_asset
@@ -2996,7 +2996,7 @@ async def require_sync_reader(
     if user.is_admin:
         return user
     from app.core.config import settings
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     if not settings.is_copilot_like and await ctem_access.level(db, user) is not None:
         return user

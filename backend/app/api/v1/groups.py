@@ -20,8 +20,9 @@ from app.models.group import GROUP_KINDS, Group, GroupManager, GroupMember
 from app.models.role import GroupRole, Role
 from app.models.user import User
 from app.services import capabilities as caps
-from app.services import ctem_access, group_ai_access
+from app.services import group_ai_access
 from app.services.audit import log_audit
+from app.services.ctem.core import access as ctem_access
 from app.services.group_managers import managed_groups, team_member_clause
 from app.services.quota import read_override_config
 

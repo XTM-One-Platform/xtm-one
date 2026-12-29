@@ -3,7 +3,7 @@
 """The ticket behaviours of the CTEM cases (#5258): ``/api/v1/cases/ticket-behaviors``.
 
 One Default per organization (seeded empty, never deleted) and one behaviour per team
-(``services/ctem_ticket_behaviors.py``). Any signed-in user reads; administrators write.
+(``services/ctem/ticketing/ticket_behaviors.py``). Any signed-in user reads; administrators write.
 
 - ``GET ""``: every behaviour, the Default first, with its team's name;
 - ``POST ""``: a team behaviour (422 no team or no target, 409 ``team_taken``);
@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.models.user import User
-from app.services import ctem_ticket_behaviors as tb
+from app.services.ctem.ticketing import ticket_behaviors as tb
 from app.services.organizations import get_primary as get_primary_organization
 
 router = APIRouter()
@@ -94,7 +94,7 @@ async def _organization_id(db: AsyncSession) -> uuid.UUID:
 
 async def _answer(db: AsyncSession, organization_id: uuid.UUID) -> TicketBehaviorList:
     from app.models.group import Group
-    from app.services.ctem_ticketing import assignee_names
+    from app.services.ctem.ticketing.ticketing import assignee_names
 
     await tb.ensure_default(db, organization_id)
     rows = await tb.rows(db, organization_id)
@@ -122,7 +122,7 @@ async def _answer(db: AsyncSession, organization_id: uuid.UUID) -> TicketBehavio
 
 async def _after_write(db: AsyncSession, admin: User, organization_id: uuid.UUID, action: str, summary: str) -> None:
     from app.services.audit import log_audit
-    from app.services.ctem_ticketing_targets import rebind_ticketing_capability
+    from app.services.ctem.ticketing.ticketing_targets import rebind_ticketing_capability
 
     await rebind_ticketing_capability(db, tb.of_rows(await tb.rows(db, organization_id)))
     await log_audit(
@@ -137,7 +137,7 @@ async def _after_write(db: AsyncSession, admin: User, organization_id: uuid.UUID
 
 
 async def _checked(db: AsyncSession, fields: tb.TicketBehaviorFields) -> None:
-    from app.services.ctem_ticketing import target_problem
+    from app.services.ctem.ticketing.ticketing import target_problem
 
     problem = await target_problem(db, fields)
     if problem:
@@ -232,6 +232,6 @@ async def ticket_behavior_sync_options(
     _admin: User = Depends(require_admin),
 ) -> TicketingSyncOptions:
     """The Jira fields and assignable users the dialog offers for the behaviour it edits, before it is saved."""
-    from app.services.ctem_ticketing import sync_field_options
+    from app.services.ctem.ticketing.ticketing import sync_field_options
 
     return TicketingSyncOptions(**await sync_field_options(db, body, q))

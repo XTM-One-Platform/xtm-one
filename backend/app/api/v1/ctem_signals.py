@@ -7,7 +7,7 @@ idempotent on its dedupe key (the same key again answers ``created: false``
 with ``last_seen_at`` moved). An administrator reads every signal of the
 organization, as does a member of a group with a CTEM view or decide right;
 anyone else gets 403 on every route (#2441). The rules are
-``services/ctem_signals.py``; the design ``dev-docs/ctem-signals.md``.
+``services/ctem/signals/signals.py``; the design ``dev-docs/ctem-signals.md``.
 """
 
 from __future__ import annotations
@@ -26,12 +26,12 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models.ctem_signal import LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS
 from app.models.user import User
-from app.services import ctem_access
-from app.services import ctem_scope_gate_store as scope_gate
-from app.services import ctem_signals as signals
 from app.services.ctem.cases import case_publish, signal_admission, signal_record
+from app.services.ctem.core import access as ctem_access
+from app.services.ctem.core.loop_stream import publish_signal_update
 from app.services.ctem.scoping import pending_events
-from app.services.ctem_loop_stream import publish_signal_update
+from app.services.ctem.scoping import scope_gate_store as scope_gate
+from app.services.ctem.signals import signals
 from app.services.organizations import get_primary
 
 router = APIRouter()
@@ -174,8 +174,8 @@ async def list_ctem_signal_paths(
     its status, and its signals of the last 30 days (#1189, the signal sources dialog).
     """
     _require_xtm_one()
-    from app.services import ctem_webhook_sources as webhook_sources
-    from app.services.ctem_signal_sources import bound_sources, provider_integrations
+    from app.services.ctem.signals.signal_sources import bound_sources, provider_integrations
+    from app.services.ctem.sources import webhook_sources
 
     primary = await get_primary(db)
     counts: dict[str, dict[str, int]] = {}
@@ -183,7 +183,7 @@ async def list_ctem_signal_paths(
     by_source: dict[str, dict[str, dict[str, Any]]] = {}
     quiet: dict[str, dict[str, Any]] = {}
     if primary is not None:
-        from app.services.ctem_attack_surface import quiet_reasons
+        from app.services.ctem.surface.attack_surface import quiet_reasons
 
         reader = await _reader(db, user)
         counts = await signals.counts_by_path(db, organization_id=primary.id, recorded_by=reader)
@@ -192,7 +192,7 @@ async def list_ctem_signal_paths(
         by_source = await signals.cached_activity_by_source(
             db, organization_id=primary.id, recorded_by=reader, since=since
         )
-        from app.services import ctem_signal_purge
+        from app.services.ctem.scheduling import signal_purge as ctem_signal_purge
 
         job = await ctem_signal_purge.read_status() or {}
         replaying = job.get("state") == "running" and bool(job.get("resync"))
@@ -202,7 +202,7 @@ async def list_ctem_signal_paths(
     bound.integrations = await provider_integrations(db, user.id)
     webhooks = webhook_sources.path_sources_of(await webhook_sources.list_sources(db))
     # #2642: path 6's own inventory evaluation says why the path records nothing.
-    from app.services.ctem_inventory_staleness import last_outcome
+    from app.services.ctem.cases.inventory_staleness import last_outcome
 
     evaluations = {"stale_asset": await last_outcome()}
     return {
@@ -246,7 +246,7 @@ async def list_ctem_signal_sources(
     from app.models.assignment import Assignment
     from app.models.ctem_signal_source import CtemSignalSource
     from app.models.integration import Integration
-    from app.services import ctem_platform_sources as platform_sources
+    from app.services.ctem.sources import platform_sources
     from app.services.integration_tools import get_integration_public_url
 
     providers = sorted({p for p, _ in platform_sources.PROVISIONED})
@@ -336,9 +336,9 @@ async def enable_ctem_signal_source(
     the UI renders the code in the reader's language, ``message`` is the English line.
     """
     _require_xtm_one()
-    from app.services import ctem_platform_sources as platform_sources
     from app.services import module_run_as
     from app.services.ctem.signals import source_status
+    from app.services.ctem.sources import platform_sources
 
     # #2650: the user chosen in the "Act in <module> as" dialog, checked before any object is made.
     try:
@@ -370,7 +370,7 @@ async def disable_ctem_signal_source(
     """Switch a source off and remove what it provisioned in the source platform."""
     _require_xtm_one()
     from app.models.ctem_signal_source import CtemSignalSource
-    from app.services import ctem_platform_sources as platform_sources
+    from app.services.ctem.sources import platform_sources
 
     row = await db.get(CtemSignalSource, source_id)
     if row is None:
@@ -447,7 +447,7 @@ async def list_ctem_webhook_sources(
 ) -> dict[str, Any]:
     """The generic signed webhook sources of the trigger paths (#2506), never their secrets; every CTEM right (#5130)."""
     _require_xtm_one()
-    from app.services import ctem_webhook_sources as webhook_sources
+    from app.services.ctem.sources import webhook_sources
 
     return {"sources": [_with_url(webhook_sources.to_dict(r)) for r in await webhook_sources.list_sources(db)]}
 
@@ -460,7 +460,7 @@ async def create_ctem_webhook_source(
 ) -> dict[str, Any]:
     """Create a webhook source, off; the answer carries its ``secret`` once, never again."""
     _require_xtm_one()
-    from app.services import ctem_webhook_sources as webhook_sources
+    from app.services.ctem.sources import webhook_sources
 
     try:
         row, secret = await webhook_sources.create(
@@ -486,7 +486,7 @@ async def update_ctem_webhook_source(
 ) -> dict[str, Any]:
     """Switch a webhook source on or off, rename it or change its mapping."""
     _require_xtm_one()
-    from app.services import ctem_webhook_sources as webhook_sources
+    from app.services.ctem.sources import webhook_sources
 
     row = await _webhook_source(db, source_id)
     try:
@@ -513,7 +513,7 @@ async def rotate_ctem_webhook_source(
 ) -> dict[str, Any]:
     """A new secret for the source; the old one is refused from now on. The answer carries it once."""
     _require_xtm_one()
-    from app.services import ctem_webhook_sources as webhook_sources
+    from app.services.ctem.sources import webhook_sources
 
     row = await _webhook_source(db, source_id)
     secret = webhook_sources.rotate(row)
@@ -536,7 +536,7 @@ async def test_ctem_webhook_source(
 ) -> dict[str, Any]:
     """What the source's mapping reads in *sample*: the id, label and severity, or why it reads no id. Records nothing."""
     _require_xtm_one()
-    from app.services import ctem_webhook_sources as webhook_sources
+    from app.services.ctem.sources import webhook_sources
 
     row = await _webhook_source(db, source_id)
     try:
@@ -591,7 +591,7 @@ async def list_ctem_signal_routes(
     is the routing being built, not the one in force.
     """
     _require_xtm_one()
-    from app.services import ctem_signal_route_store as store
+    from app.services.ctem.sources import signal_route_store as store
 
     primary = await get_primary(db)
     if primary is None:
@@ -608,8 +608,8 @@ async def add_ctem_signal_routes(
 ) -> dict[str, Any]:
     """Add routes (#4686): each source must be able to feed its path; one refused route writes nothing (422)."""
     _require_xtm_one()
-    from app.services import ctem_signal_route_store as store
     from app.services.audit import log_audit
+    from app.services.ctem.sources import signal_route_store as store
 
     organization_id = await _organization_id(db)
     try:
@@ -637,8 +637,8 @@ async def remove_ctem_signal_routes(
 ) -> dict[str, Any]:
     """Remove routes (#4686); a route that does not exist is not an error."""
     _require_xtm_one()
-    from app.services import ctem_signal_route_store as store
     from app.services.audit import log_audit
+    from app.services.ctem.sources import signal_route_store as store
 
     organization_id = await _organization_id(db)
     try:
@@ -678,8 +678,8 @@ async def set_ctem_signal_source_use(
     organization profile was saved at the same time.
     """
     _require_xtm_one()
-    from app.services import ctem_signal_path_use as path_use
     from app.services.audit import log_audit
+    from app.services.ctem.sources import signal_path_use as path_use
     from app.services.organization.profile import StaleRevisionError
 
     organization_id = await _organization_id(db)
@@ -734,7 +734,7 @@ async def ctem_added_source_catalog(
 ) -> dict[str, Any]:
     """The providers that produce signals (#4686): their sources and the paths each can feed; every CTEM right (#5130)."""
     _require_xtm_one()
-    from app.services import ctem_added_sources as added
+    from app.services.ctem.sources import added_sources as added
 
     return {"providers": added.catalog()}
 
@@ -765,7 +765,7 @@ async def list_ctem_added_sources(
     findings, last_seen, state, created).
     """
     _require_xtm_one()
-    from app.services import ctem_added_sources as added
+    from app.services.ctem.sources import added_sources as added
 
     primary = await get_primary(db)
     if primary is None:
@@ -823,7 +823,7 @@ async def add_ctem_added_sources(
     source writes nothing (422). Adding one twice is not an error: ``sources`` names the ones this call added,
     so the caller routes those only and never writes back a path taken off a source already there (#6853)."""
     _require_xtm_one()
-    from app.services import ctem_added_sources as added
+    from app.services.ctem.sources import added_sources as added
 
     try:
         new = await added.add_sources(db, await _organization_id(db), _refs_of(body), created_by=str(user.id))
@@ -839,7 +839,7 @@ async def add_ctem_added_sources(
 
 
 async def _pause(body: AddedSourcesChange, db: AsyncSession, user: User, paused: bool) -> dict[str, Any]:
-    from app.services import ctem_added_sources as added
+    from app.services.ctem.sources import added_sources as added
 
     refs = _refs_of(body)
     try:
@@ -883,7 +883,7 @@ async def remove_ctem_added_sources(
 ) -> dict[str, Any]:
     """Remove signal sources and the routes that name them (#4686); a source not added is not an error."""
     _require_xtm_one()
-    from app.services import ctem_added_sources as added
+    from app.services.ctem.sources import added_sources as added
 
     refs = _refs_of(body)
     try:
@@ -1092,7 +1092,7 @@ async def preview_ctem_vulnerability_policy(
     one page per call (``next_cursor`` continues). No signal and no case is moved.
     """
     _require_xtm_one()
-    from app.services import ctem_scope_gate_backfill as backfill
+    from app.services.ctem.repairs import scope_gate_backfill as backfill
 
     return await backfill.preview(
         db,
@@ -1119,7 +1119,7 @@ async def apply_ctem_vulnerability_policy(
     ``validation_plans_ended`` and ``next_cursor``, one page per call within 60 s.
     """
     _require_xtm_one()
-    from app.services import ctem_scope_gate_backfill as backfill
+    from app.services.ctem.repairs import scope_gate_backfill as backfill
 
     try:
         answer = await backfill.apply(
@@ -1170,9 +1170,9 @@ async def get_ctem_signal_purge(
     windows (#2578), and the running or last job. The ``Server-Timing`` header names the time of
     each read (#3164)."""
     _require_xtm_one()
-    from app.services import ctem_cases_view as view_of
-    from app.services import ctem_signal_purge as purge
-    from app.services import ctem_signal_resync as resync
+    from app.services.ctem.reporting import cases_view as view_of
+    from app.services.ctem.scheduling import signal_purge as purge
+    from app.services.ctem.scheduling import signal_resync as resync
 
     phases = view_of.start_timing()
     async with view_of.timed("job"):
@@ -1208,11 +1208,11 @@ async def purge_ctem_signals(
     Answers the job's first status; ``GET /purge`` follows it.
     """
     _require_xtm_one()
-    from app.services import ctem_signal_purge as purge
+    from app.services.ctem.scheduling import signal_purge as purge
 
     if body.confirm.strip() != purge.CONFIRM_WORD:
         raise HTTPException(status_code=422, detail=f"Type {purge.CONFIRM_WORD} to confirm the purge")
-    from app.services import ctem_signal_resync
+    from app.services.ctem.scheduling import signal_resync as ctem_signal_resync
 
     windows: dict[str, int | None] | None = None
     planned: dict[str, Any] = {}
@@ -1258,7 +1258,7 @@ async def resume_ctem_signal_resync(
     job is done or had no resync, another job id). Answers the job's status; ``GET /purge`` follows it.
     """
     _require_xtm_one()
-    from app.services import ctem_signal_purge as purge
+    from app.services.ctem.scheduling import signal_purge as purge
 
     if body.confirm.strip() != purge.RESUME_CONFIRM_WORD:
         raise HTTPException(status_code=422, detail=f"Type {purge.RESUME_CONFIRM_WORD} to confirm the resume")
@@ -1291,8 +1291,8 @@ async def resync_ctem_signal_routes(
     an unknown route or window, 409 while a purge or a resync runs. ``GET /purge`` follows the job.
     """
     _require_xtm_one()
-    from app.services import ctem_signal_purge as purge
-    from app.services import ctem_signal_resync
+    from app.services.ctem.scheduling import signal_purge as purge
+    from app.services.ctem.scheduling import signal_resync as ctem_signal_resync
 
     if body.confirm.strip() != purge.RESYNC_CONFIRM_WORD:
         raise HTTPException(status_code=422, detail=f"Type {purge.RESYNC_CONFIRM_WORD} to confirm the resync")
@@ -1325,7 +1325,7 @@ async def clear_ctem_signal_purge_lock(
     interrupted and, when its resync was cut, resumable.
     """
     _require_xtm_one()
-    from app.services import ctem_signal_purge as purge
+    from app.services.ctem.scheduling import signal_purge as purge
 
     if body.confirm.strip() != purge.CLEAR_LOCK_CONFIRM_WORD:
         raise HTTPException(status_code=422, detail=f"Type {purge.CLEAR_LOCK_CONFIRM_WORD} to clear the lock")
@@ -1349,7 +1349,7 @@ async def list_attack_surface_passes(
     path, including a pass that found nothing. No pass at all answers ``why_empty``.
     """
     _require_xtm_one()
-    from app.services import ctem_attack_surface as surface
+    from app.services.ctem.surface import attack_surface as surface
 
     primary = await get_primary(db)
     if primary is None:
@@ -1380,7 +1380,7 @@ async def repair_attack_surface_new_hosts(
     that opened a case is left to the case step. ``dry_run`` answers the hosts.
     """
     _require_xtm_one()
-    from app.services import ctem_attack_surface as surface
+    from app.services.ctem.surface import attack_surface as surface
 
     result = await surface.repair_partial_read_new_hosts(db, await _organization_id(db), dry_run=body.dry_run)
     # A dry run writes nothing, so the commit is a no-op there; committing on every path
@@ -1409,7 +1409,7 @@ async def repair_ctem_repository_scope(
     """
     _require_xtm_one()
     from app.core.database import async_session
-    from app.services import ctem_repository_scope_repair as repair
+    from app.services.ctem.repairs import repository_scope_repair as repair
 
     result = await repair.run_repair(db, async_session, await _organization_id(db), admin.id, dry_run=body.dry_run)
     # A dry run writes nothing, so the commit is a no-op there.
@@ -1429,7 +1429,7 @@ async def list_ctem_signal_inbox_dead_letters(
     out of the drain, never deleted (OpenCTI never resends a webhook).
     """
     _require_xtm_one()
-    from app.services import ctem_signal_inbox
+    from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
     return await ctem_signal_inbox.dead_letters(db, limit=limit)
 
@@ -1452,7 +1452,7 @@ async def replay_ctem_signal_inbox_dead_letters(
     Administrators, ``dry_run`` by default: the answer counts the rows the replay takes.
     """
     _require_xtm_one()
-    from app.services import ctem_signal_inbox
+    from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
     ids = list(body.ids) or None
     if body.dry_run:
@@ -1484,7 +1484,7 @@ async def rollback_attack_surface_provider_added(
     closed as not relevant with their pending gates cancelled; the baseline is kept.
     """
     _require_xtm_one()
-    from app.services import ctem_attack_surface as surface
+    from app.services.ctem.surface import attack_surface as surface
 
     result = await surface.rollback_provider_added_pass(
         db, await _organization_id(db), pass_at=body.pass_at, dry_run=body.dry_run
@@ -1508,7 +1508,7 @@ async def repair_attack_surface_rolled_back_case_opened(
     rollback left in ``case_opened`` move to ``discarded``, their ``case_id`` kept.
     """
     _require_xtm_one()
-    from app.services import ctem_attack_surface as surface
+    from app.services.ctem.surface import attack_surface as surface
 
     result = await surface.repair_rolled_back_case_opened(db, await _organization_id(db), dry_run=body.dry_run)
     # A dry run writes nothing, so the commit is a no-op there; committing on every path
@@ -1529,7 +1529,7 @@ async def release_attack_surface_pass_held(
     scheduled drain; confirmed ones open their cases through the paced opener.
     """
     _require_xtm_one()
-    from app.services import ctem_attack_surface as surface
+    from app.services.ctem.surface import attack_surface as surface
 
     result = await surface.release_pass_held(db, await _organization_id(db), dry_run=body.dry_run)
     await db.commit()
@@ -1548,7 +1548,7 @@ async def reraise_attack_surface_baseline(
     whose signal an older purge deleted) comes back dated now. ``dry_run`` answers the hosts.
     """
     _require_xtm_one()
-    from app.services import ctem_attack_surface as surface
+    from app.services.ctem.surface import attack_surface as surface
 
     result = await surface.reraise_baseline(db, await _organization_id(db), dry_run=body.dry_run)
     await db.commit()
@@ -1575,7 +1575,7 @@ async def rename_dependabot_signals(
     reference, state, case and dates stay. Idempotent. ``dry_run`` answers the count and a sample.
     """
     _require_xtm_one()
-    from app.services.ctem_signal_listeners import rename_dependabot_signals as rename
+    from app.services.ctem.signals.signal_listeners import rename_dependabot_signals as rename
 
     result = await rename(db, await _organization_id(db), dry_run=body.dry_run)
     await db.commit()
@@ -1603,7 +1603,7 @@ async def relabel_openaev_finding_signals(
     call, resumed with ``cursor``.
     """
     _require_xtm_one()
-    from app.services.ctem_openaev_finding_relabel import relabel_openaev_finding_signals as relabel
+    from app.services.ctem.repairs.openaev_finding_relabel import relabel_openaev_finding_signals as relabel
 
     pending = pending_events.PendingEvents()
     try:
@@ -1643,7 +1643,7 @@ async def redecide_openaev_asset_created(
     here). ``next_cursor`` continues.
     """
     _require_xtm_one()
-    from app.services.ctem_openaev_asset_redecide import redecide
+    from app.services.ctem.repairs.openaev_asset_redecide import redecide
 
     try:
         result = await redecide(

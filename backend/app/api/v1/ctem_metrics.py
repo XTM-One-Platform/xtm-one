@@ -42,17 +42,17 @@ from app.models.assignment import Assignment, AssignmentRun
 from app.models.ctem_posture_snapshot import CtemPostureSnapshot
 from app.models.platform_registration import PlatformRegistration
 from app.models.user import User
-from app.services.ctem_context_scoring import with_context_scores
-from app.services.ctem_metrics_collector import build_posture_for_user
-from app.services.ctem_movers import DEFAULT_MOVERS, compute_movers, snapshot_objects
-from app.services.ctem_scoring import STAGE_KEYS, compute_posture, stage_label
-from app.services.ctem_verticals import (
+from app.services.ctem.core.context_scoring import with_context_scores
+from app.services.ctem.core.scoring import STAGE_KEYS, compute_posture, stage_label
+from app.services.ctem.core.verticals import (
     CTEM_STAGE_AGENT_SLUGS,
     CTEM_VERTICALS,
     STAGE_FACTS,
     STAGE_PRODUCTS,
     normalize_vertical,
 )
+from app.services.ctem.reporting.metrics_collector import build_posture_for_user
+from app.services.ctem.reporting.movers import DEFAULT_MOVERS, compute_movers, snapshot_objects
 from app.services.readable_ids import id_tokens, prose_damage, scrub_prose
 
 logger = logging.getLogger(__name__)
@@ -538,7 +538,7 @@ async def _profile_stamp(db: AsyncSession | None) -> str | None:
     leaves them as they were (a description, Owned domains, a PIR detail, a
     sync writing the same rows) keeps the cached posture fresh.
     """
-    from app.services.ctem_posture_inputs import posture_inputs_stamp
+    from app.services.ctem.reporting.posture_inputs import posture_inputs_stamp
 
     if db is None:
         return await posture_inputs_stamp(db)
@@ -576,7 +576,7 @@ def _schedule_profile_stamp_refresh() -> None:
 
 async def _refresh_profile_stamp() -> None:
     """Recompute the posture inputs stamp on its own session; a failure keeps the held stamp."""
-    from app.services.ctem_posture_inputs import posture_inputs_stamp
+    from app.services.ctem.reporting.posture_inputs import posture_inputs_stamp
 
     started = time.monotonic()
     try:
@@ -775,7 +775,7 @@ async def ctem_posture(
     the rebuild replaces it). ``/sync`` forces a rebuild. The ``Server-Timing``
     header names the time of each phase and whether the cache answered (#3164).
     """
-    from app.services import ctem_cases_view as timing
+    from app.services.ctem.reporting import cases_view as timing
 
     _require_xtm_one()
     vertical = _resolve_vertical(user, vertical)
@@ -1152,7 +1152,7 @@ async def _case_names(db: AsyncSession, data: dict[str, Any], user_id: Any) -> d
         from sqlalchemy import String, cast, or_
 
         from app.models.ctem_case import CtemCase
-        from app.services import ctem_access
+        from app.services.ctem.core import access as ctem_access
         from app.services.organizations import primary_organization_id
 
         if not await ctem_access.reads_organization(db, user_id):
@@ -1638,7 +1638,7 @@ async def _latest_run_no_module_account(
     answering ``pending``, which would start another skipped run on every
     landing (#2042).
     """
-    from app.services.ctem_module_preflight import NO_MODULE_ACCOUNT
+    from app.services.ctem.scheduling.module_preflight import NO_MODULE_ACCOUNT
 
     run = (
         await db.execute(

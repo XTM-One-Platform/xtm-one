@@ -3,13 +3,13 @@
 """CTEM Cases API (#11545): list, read and change the organization's shared cases.
 
 Cases are shared; their content is not (#11613). Every route renders a case
-for the caller through ``services/ctem_cases_view.py`` from the caller's own
+for the caller through ``services/ctem/reporting/cases_view.py`` from the caller's own
 source read: a case with no issue the caller sees is absent from the list and
 the counts and a 404 on read or change; an issue the caller cannot see is a
 "Restricted" row; priority, scores and counts cover what the caller sees.
 
 XTM One mode only. A case groups the open exposures one remediation closes;
-the rules are ``services/ctem_cases.py``, the writes ``services/ctem_cases_store.py``,
+the rules are ``services/ctem/cases/cases.py``, the writes ``services/ctem/cases/cases_store.py``,
 the design ``dev-docs/ctem-cases.md``. No model call: the routes stay open
 with AI off, like the posture they come from.
 """
@@ -37,35 +37,33 @@ from app.core.redis import redis_client
 from app.models.ctem_case import CASE_STATES
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.models.user import User
-from app.services import ctem_accepted_risks as accepted_risks
-from app.services import ctem_access
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_audit_view as case_audit_view
-from app.services import ctem_case_gate_records_view as case_gates_view
-from app.services import ctem_case_routing as case_routing
-from app.services import ctem_case_stall as case_stall
-from app.services import ctem_case_version_history as version_history
-from app.services import ctem_case_versions as case_versions
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_list_query as list_query_of
-from app.services import ctem_cases_overview as overview
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_loop_measures as measures
-from app.services import ctem_signals as signal_store
-from app.services import ctem_ticketing as ticketing
-from app.services import ctem_version_match as version_match
-from app.services import ctem_version_missing as version_missing
+from app.services.ctem.assets import case_assets, case_versions, version_match, version_missing
+from app.services.ctem.assets import case_version_history as version_history
 from app.services.ctem.cases import (
+    case_locks,
     case_merge,
     case_publish,
+    case_routing,
+    case_stall,
     recompute_answer,
     remediation_preconditions,
     validation_record,
 )
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.core import access as ctem_access
+from app.services.ctem.core.verticals import normalize_vertical
+from app.services.ctem.decisions import case_gate_records_view as case_gates_view
+from app.services.ctem.reporting import case_audit_view
+from app.services.ctem.reporting import cases_list_query as list_query_of
+from app.services.ctem.reporting import cases_overview as overview
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.reporting import loop_measures as measures
+from app.services.ctem.reporting.case_chat import CaseChatTarget
+from app.services.ctem.risks import accepted_risks
 from app.services.ctem.scoping import pending_events
-from app.services.ctem_case_chat import CaseChatTarget
-from app.services.ctem_verticals import normalize_vertical
+from app.services.ctem.signals import signals as signal_store
+from app.services.ctem.ticketing import ticketing
 from app.services.organizations import get_primary
 
 logger = logging.getLogger(__name__)
@@ -211,6 +209,17 @@ def demo_hidden_from(case: Any, user: Any) -> bool:
     return bool(getattr(case, "demo", False)) and not bool(getattr(user, "is_admin", False))
 
 
+async def _busy(db: AsyncSession, exc: DBAPIError, case_id: object) -> HTTPException:
+    """The 409 of a write whose case row another transaction held past the lock timeout (#2517): retryable.
+
+    Any other database error is raised again as it is.
+    """
+    if not case_locks.is_lock_wait(exc):
+        raise exc
+    await db.rollback()
+    return HTTPException(status_code=409, detail=await recompute_answer.busy_answer_now(case_id))
+
+
 async def visible_case(
     db: AsyncSession,
     case_id: uuid.UUID,
@@ -231,11 +240,7 @@ async def visible_case(
     try:
         found = await store.get_case(db, case_id, organization_id=organization_id, for_update=for_update)
     except DBAPIError as exc:
-        # Another transaction held the case row past the lock timeout (#2517): busy, retryable.
-        if not store.is_lock_wait(exc):
-            raise
-        await db.rollback()
-        raise HTTPException(status_code=409, detail=await recompute_answer.busy_answer_now(case_id)) from exc
+        raise await _busy(db, exc, case_id) from exc
     if found is None:
         return None
     case, rows, events = found
@@ -383,7 +388,7 @@ async def list_ctem_cases(
         assets = await _inventory_assets(db, primary.id, asset_id=asset_id, group_id=asset_group)
     # Cases stay current with no button (s.4.3): a viewer whose last recompute is
     # older than the interval gets one in the background; the list re-reads on its frame.
-    from app.services import ctem_cases_refresh as refresh
+    from app.services.ctem.cases import cases_refresh as refresh
 
     # Off the read (#3164): the check never changes this answer, the list re-reads on the frame.
     refresh.start_refresh_on_open(primary.id, str(user.id), vertical)
@@ -419,7 +424,7 @@ async def list_ctem_cases(
     rows = copy.deepcopy(ordered[max(0, offset) : max(0, offset) + max(1, limit)])
     # The CTEM phase of each case on the page and what it waits on (#1503): the list groups by
     # phase, the Kanban lays its columns out by it, a case waiting for decision says on whom.
-    from app.services import ctem_case_delete as case_delete
+    from app.services.ctem.cases import case_delete
 
     case_ids = [uuid.UUID(row["id"]) for row in rows]
     async with view_of.timed("history"):
@@ -538,7 +543,7 @@ def _list_query(
 
 
 async def _my_teams(db: AsyncSession, user_id: uuid.UUID) -> list[str]:
-    from app.services import ctem_case_owner as owner_of
+    from app.services.ctem.cases import case_owner as owner_of
 
     return await owner_of.teams_of_person(db, user_id)
 
@@ -563,7 +568,7 @@ async def _owner_names(db: AsyncSession, rows: list[dict[str, Any]]) -> dict[str
 
 async def _with_list_history(db: AsyncSession, rows: list[dict[str, Any]], view: Any) -> None:
     """Add the history fields the list filters, sorts and groups on (phase, opened by, waits on), in place."""
-    from app.services import ctem_case_delete as case_delete
+    from app.services.ctem.cases import case_delete
 
     history = await store.position_events_of(db, [uuid.UUID(r["id"]) for r in rows])
     for row in rows:
@@ -769,7 +774,7 @@ async def _list_read(db: AsyncSession, filters: _ListFilters) -> _ListRead:
     # The owner filter also keeps the cases of a team the person manages or belongs to (#2577, #5271).
     owner_groups: list[str] = []
     if filters.owner_user_id:
-        from app.services.ctem_case_owner import teams_of_person
+        from app.services.ctem.cases.case_owner import teams_of_person
 
         owner_groups = await teams_of_person(db, uuid.UUID(filters.owner_user_id))
     with view_of.timed_sync("rows"):
@@ -874,7 +879,7 @@ async def _owner_choice(db: AsyncSession, body: CaseUpdate) -> tuple[uuid.UUID |
     with no active manager or member is refused. A person (``owner_user_id``) owns it alone, the
     team cleared by the store. Any other change keeps the owner.
     """
-    from app.services import ctem_case_owner as owner_of
+    from app.services.ctem.cases import case_owner as owner_of
 
     if body.owner_group_id is not None:
         team = await owner_of.team_of(db, body.owner_group_id)
@@ -960,6 +965,8 @@ async def split_ctem_case(
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except DBAPIError as exc:
+        raise await _busy(db, exc, store.SPLIT_SOURCE) from exc
     await db.commit()
     await case_publish.publish_pending(pending)
     shown = await visible_case(db, case.id, str(user.id), vertical)
@@ -1005,6 +1012,8 @@ async def merge_ctem_cases(
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except DBAPIError as exc:
+        raise await _busy(db, exc, body.target_id) from exc
     await db.commit()
     shown = await visible_case(db, body.target_id, str(user.id), vertical)
     if shown is None:
@@ -1028,7 +1037,7 @@ class CaseBulkDelete(BaseModel):
 async def _delete(db: AsyncSession, admin: User, cases: list[Any], reason: str | None, dry_run: bool) -> dict[str, Any]:
     from sqlalchemy.exc import DBAPIError
 
-    from app.services import ctem_case_delete as case_delete
+    from app.services.ctem.cases import case_delete
 
     try:
         result = await case_delete.delete_cases(db, cases, actor=admin, reason=reason, dry_run=dry_run)
@@ -1057,7 +1066,7 @@ async def bulk_delete_ctem_cases(
     cases: [summary], unknown}``.
     """
     _require_xtm_one()
-    from app.services import ctem_case_delete as case_delete
+    from app.services.ctem.cases import case_delete
 
     if not body.case_ids and not (body.states or body.opened_by or body.vertical):
         raise HTTPException(
@@ -1112,9 +1121,9 @@ async def rescope_ctem_cases(
     ``next_cursor`` (sent back as ``signal_cursor``).
     """
     _require_xtm_one()
-    from app.services import ctem_case_rescope as rescope
-    from app.services import ctem_stale_signal_rescope as caseless
+    from app.services.ctem.cases import case_rescope as rescope
     from app.services.ctem.cases import case_rescope_run
+    from app.services.ctem.cases import stale_signal_rescope as caseless
 
     organization_id = await _organization_id(db)
     try:
@@ -1179,7 +1188,7 @@ async def repair_ctem_threat_packages(
     (both read ``drafted``). ``dry_run`` answers the count and the cases.
     """
     _require_xtm_one()
-    from app.services import ctem_threat_package_live as package_live
+    from app.services.ctem.validation import threat_package_live as package_live
 
     result = await package_live.repair_stored_packages(
         db, await _organization_id(db), str(admin.id), dry_run=body.dry_run
@@ -1217,8 +1226,7 @@ async def repair_ctem_first_measurements(
     from sqlalchemy import select
 
     from app.models.ctem_case import OPEN_STATES, CtemCase
-    from app.services import ctem_case_opening as case_opening
-    from app.services.ctem.cases import first_measurement, first_measurement_merge
+    from app.services.ctem.cases import case_opening, first_measurement, first_measurement_merge
 
     vertical = normalize_vertical(body.vertical or getattr(admin, "ctem_vertical", None))
 
@@ -1278,7 +1286,7 @@ async def recompute_ctem_cases(
     organization_id = await _organization_id(db)
     if not await recompute_slot(str(user.id), vertical):
         raise HTTPException(status_code=429, detail="One recompute per minute: try again shortly")
-    from app.services import ctem_cases_refresh as refresh
+    from app.services.ctem.cases import cases_refresh as refresh
 
     answer = await refresh.recompute_as(db, organization_id=organization_id, user_id=str(user.id), vertical=vertical)
     if answer.get("busy"):
@@ -1393,7 +1401,7 @@ async def get_ctem_case_opening(
     Answers ``{vertical, on, waiting}`` to anyone who reads CTEM cases.
     """
     _require_xtm_one()
-    from app.services import ctem_case_opening as case_opening
+    from app.services.ctem.cases import case_opening
 
     return await case_opening.state(db, normalize_vertical(vertical))
 
@@ -1412,7 +1420,7 @@ async def put_ctem_case_opening(
     Answers ``{vertical, on, waiting, changed, draining}``.
     """
     _require_xtm_one()
-    from app.services import ctem_case_opening as case_opening
+    from app.services.ctem.cases import case_opening
     from app.services.platform_events import publish
 
     vertical = normalize_vertical(body.vertical)
@@ -1444,7 +1452,7 @@ async def get_ctem_case_consistency(
     ids each; nothing is written. Run before and after a deploy to compare.
     """
     _require_xtm_one()
-    from app.services import ctem_case_consistency as consistency
+    from app.services.ctem.reporting import case_consistency as consistency
 
     primary = await get_primary(db)
     return await consistency.report(db, organization_id=primary.id if primary is not None else None, limit=limit)
@@ -1463,7 +1471,7 @@ async def get_ctem_case_routing(
     ``asset_group``, ``primary_asset``, ``default``, ``decider``, ``person`` and ``other``.
     """
     _require_xtm_one()
-    from app.services import ctem_case_owner as owner_of
+    from app.services.ctem.cases import case_owner as owner_of
 
     primary = await get_primary(db)
     return await owner_of.routing_overview(db, primary.id if primary is not None else None)
@@ -1480,7 +1488,7 @@ async def ctem_pqc_compliance(
     ``tls-pqc`` verdicts. A read: no model call, no write.
     """
     _require_xtm_one()
-    from app.services import ctem_pqc_compliance as compliance
+    from app.services.ctem.surface import pqc_compliance as compliance
 
     primary = await get_primary(db)
     if primary is None:
@@ -1504,7 +1512,7 @@ async def ctem_pqc_compliance_evidence(
     import json
 
     from app.core.utils import build_content_disposition
-    from app.services import ctem_pqc_compliance as compliance
+    from app.services.ctem.surface import pqc_compliance as compliance
 
     organization_id = await _organization_id(db)
     reader = await ctem_access.signal_reader(db, user)
@@ -1553,7 +1561,7 @@ async def get_ctem_case(
     body = {**rendered, **trail, **inventory, **settings_of, **route}
     # #6338: the head counts the devices a source still reports open from the table's rows, on every case,
     # so "open at source" says one number on the page; the member issues' own count stays served apart.
-    from app.services.ctem_case_asset_table import with_head_counts
+    from app.services.ctem.cases.case_asset_table import with_head_counts
 
     with_head_counts(body)
     # #4827, #6705: the inventory's and the findings' versions clear their devices, by the list's own function.
@@ -1573,7 +1581,7 @@ async def get_ctem_case(
     # desk card, a detection gap card, a rule's production change), the readers ``pending_decisions`` merges, with
     # the viewer's visibility; an answered card stays listed, being applied, until its item is done or cancelled.
     # With no gate waited, ``waiting_on`` names the cards still waiting for a person.
-    from app.services import ctem_gate_order
+    from app.services.ctem.decisions import gate_order as ctem_gate_order
 
     body["case_decisions"] = decisions
     body["waiting_on"] = ctem_gate_order.decisions_wait(body.get("waiting_on"), decisions, case.owner_user_id)
@@ -1605,7 +1613,7 @@ async def get_ctem_case_findings(
 
 async def _case_chat_target(db: AsyncSession, case_id: uuid.UUID, user: User) -> tuple[Any, CaseChatTarget]:
     """The case the caller sees (else the page's 404) and who a chat about it opens with (#4629)."""
-    from app.services import ctem_case_chat as case_chat
+    from app.services.ctem.reporting import case_chat
 
     _require_xtm_one()
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
@@ -1676,7 +1684,7 @@ detail_session = async_session
 
 async def _decisions_of(case: Any, viewer_id: uuid.UUID) -> list[dict[str, Any]]:
     """The case's open decision cards the viewer reads (#5740); each reader opens its own session."""
-    from app.services import ctem_gate_order
+    from app.services.ctem.decisions import gate_order as ctem_gate_order
 
     async with view_of.timed("decisions"):
         return await ctem_gate_order.case_decisions(
@@ -1686,8 +1694,8 @@ async def _decisions_of(case: Any, viewer_id: uuid.UUID) -> list[dict[str, Any]]
 
 async def _decision_route_of(case: Any, events: list[Any]) -> dict[str, Any]:
     """Who the case's decision cards go to, and whether its owner cannot decide (#5151), on a session of its own."""
-    from app.services import ctem_decision_routing as decision_routing
     from app.services.ctem.cases import decision_route
+    from app.services.ctem.decisions import decision_routing
 
     async with view_of.timed("decision-route"), detail_session() as db:
         route = await decision_route.route_decision(db, case)
@@ -1746,7 +1754,7 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         running_read = asyncio.create_task(_running_versions_of(case))
         # Copies (a cached view is never changed in place) of the issue-named assets, enriched in the
         # same lookups as the affected assets (#6307: the agents' case read builds the same input).
-        from app.services import ctem_case_asset_table
+        from app.services.ctem.cases import case_asset_table as ctem_case_asset_table
 
         assets = [dict(a) for a in rendered.get("assets") or []]
         try:
@@ -1803,7 +1811,7 @@ async def _crypto_of(
     """
     if getattr(case, "remediation_kind", None) != CRYPTO_CASE_KIND:
         return None
-    from app.services import ctem_crypto_store as crypto_store
+    from app.services.ctem.surface import crypto_store
 
     names = [a.get("name") for a in assets] + list(rendered.get("assets_not_in_inventory") or [])
     return await crypto_store.components_for_case(db, getattr(case, "organization_id", None), names)
@@ -1832,7 +1840,7 @@ async def _scopes_of(case: Any, rendered: dict[str, Any]) -> dict[str, Any] | No
     They read the case's own assets (``rendered``), never the copies the inventory read enriches:
     only their count matters, and the inventory read never adds or removes one.
     """
-    from app.services import ctem_validation_scopes
+    from app.services.ctem.validation import validation_scopes as ctem_validation_scopes
 
     async with view_of.timed("details-scopes"), detail_session() as db:
         return await ctem_validation_scopes.for_case(db, case, rendered)
@@ -1848,7 +1856,7 @@ async def delete_ctem_case(
 ) -> dict[str, Any]:
     """Delete one case, administrators only (#1723), as ``bulk-delete`` does; 404 when unknown."""
     _require_xtm_one()
-    from app.services import ctem_case_delete as case_delete
+    from app.services.ctem.cases import case_delete
 
     cases, _unknown = await case_delete.select_cases(db, organization_id=await _organization_id(db), case_ids=[case_id])
     if not cases:
@@ -1874,7 +1882,7 @@ async def clone_ctem_case(
 ) -> dict[str, Any]:
     """Copy one case into a demo case, administrators only (#3475); the source is not changed."""
     _require_xtm_one()
-    from app.services import ctem_case_demo
+    from app.services.ctem.cases import case_demo as ctem_case_demo
 
     if not body.demo:
         raise HTTPException(status_code=422, detail="Only a demo copy exists: demo must be true")
@@ -2017,7 +2025,7 @@ async def suggest_ctem_case_data_context(
     Read-only on the platform (Microsoft Purview); nothing is written to OpenCRQ. Without a
     connected platform the answer is ``no_provider`` and the case is unchanged.
     """
-    from app.services import ctem_data_context_loop as data_loop
+    from app.services.ctem.cases import data_context_loop as data_loop
 
     _require_xtm_one()
     case, _ = await _acted_case(db, case_id, user)
@@ -2034,7 +2042,7 @@ async def confirm_ctem_case_data_context(
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """The owner confirms the data context; only then is it written to the OpenCRQ scenario (#3879)."""
-    from app.services import ctem_data_context_loop as data_loop
+    from app.services.ctem.cases import data_context_loop as data_loop
 
     _require_xtm_one()
     case, _ = await _acted_case(db, case_id, user)

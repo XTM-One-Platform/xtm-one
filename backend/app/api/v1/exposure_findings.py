@@ -50,7 +50,7 @@ async def require_ctem_reader(
 
     The Destinations tab is shown read only to a CTEM viewer; every write of this API stays ``require_admin``.
     """
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     _require_xtm_one()
     reason = await ctem_access.refusal(db, user, write=False)
@@ -286,7 +286,7 @@ async def read_exposure_intake_now(
     not connected, 400 for a provider no findings reader reads, 404 for an unknown integration.
     """
     _require_xtm_one()
-    from app.services import ctem_code_findings_sync as code_sync
+    from app.services.ctem.sources import code_findings_sync as code_sync
 
     try:
         job = await code_sync.start_read_now(db, integration_id, trigger="read_now", actor=str(user.id))

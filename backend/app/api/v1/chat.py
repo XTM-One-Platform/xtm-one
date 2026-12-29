@@ -4878,7 +4878,7 @@ async def send_message(
         _studio = await load_fleet_studio_context(db, user_id=user.id, fleet_id=conv.fleet_id)
     # Case page Chat (#4629): the CTEM case this conversation is about, the same way.
     if _studio is None and getattr(conv, "ctem_case_id", None) is not None:
-        from app.services.ctem_case_chat import load_case_chat_context
+        from app.services.ctem.reporting.case_chat import load_case_chat_context
 
         # The variable is typed by its first binding (the deck); every binding above shares it.
         _studio = await load_case_chat_context(db, user_id=user.id, case_id=conv.ctem_case_id)  # type: ignore[assignment]
@@ -9045,7 +9045,7 @@ async def run_chat_connection(conn: ChatConnection, conversation_id: str, auth: 
                 # Case page Chat (#4629): the CTEM case this
                 # conversation is about, the same way.
                 if _turn_studio is None and getattr(conv, "ctem_case_id", None) is not None:
-                    from app.services.ctem_case_chat import load_case_chat_context
+                    from app.services.ctem.reporting.case_chat import load_case_chat_context
 
                     _turn_studio = await load_case_chat_context(  # type: ignore[assignment]
                         db, user_id=user_id, case_id=conv.ctem_case_id

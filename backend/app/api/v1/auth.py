@@ -39,9 +39,10 @@ from app.core.sso_helpers import (
 )
 from app.core.utils import format_exception_message
 from app.models.user import User
-from app.services import ctem_access, token_store
+from app.services import token_store
 from app.services.audit import log_audit
 from app.services.capabilities import capabilities_of, clean_capabilities
+from app.services.ctem.core import access as ctem_access
 from app.services.group_ai_access import disabling_group_names
 from app.services.group_managers import managed_groups
 from app.services.platform_access_notices import registered_destination
@@ -232,7 +233,7 @@ class UserResponse(BaseModel):
     # their groups' roles, else the platform default role; every one for an
     # administrator. The UI hides what is missing; the server enforces it.
     capabilities: list[str] = Field(default_factory=list)
-    # The person's CTEM level (`services/ctem_access.py`): `admin`, `decide`
+    # The person's CTEM level (`services/ctem/core/access.py`): `admin`, `decide`
     # (read and act on system signals and cases, answer their gates), `view`
     # (read only), or null (the signals they record and the cases they see).
     ctem_access: str | None = None
@@ -641,7 +642,7 @@ async def register(body: RegisterRequest, request: Request, db: AsyncSession = D
         await db.rollback()
         raise HTTPException(status_code=409, detail="Email already registered") from exc
     # Every new account joins "CTEM Viewers" once, at its creation (#2441).
-    from app.services.ctem_groups import join_viewers_at_creation
+    from app.services.ctem.core.groups import join_viewers_at_creation
 
     await join_viewers_at_creation(db, user)
     await log_audit(
@@ -751,7 +752,7 @@ async def register_with_invitation(
         await db.rollback()
         raise HTTPException(status_code=409, detail="Email already registered") from exc
     # Every new account joins "CTEM Viewers" once, at its creation (#2441).
-    from app.services.ctem_groups import join_viewers_at_creation
+    from app.services.ctem.core.groups import join_viewers_at_creation
 
     await join_viewers_at_creation(db, user)
 
