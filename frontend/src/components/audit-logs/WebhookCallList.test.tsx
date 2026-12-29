@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_AUDIT_LOG_RETENTION_DAYS } from "@/lib/audit-log-retention";
-import type { WebhookCall, WebhookCallsResponse } from "@/lib/webhook-calls";
+import type { WebhookCall, WebhookCallsResponse, WebhookReachedKind, WebhookReachedObject } from "@/lib/webhook-calls";
 import { renderWithProviders } from "@/testing/providers";
 
 const useWebhookCalls = vi.fn();
@@ -12,6 +12,19 @@ vi.mock("@/hooks/api/useMiscApi", () => ({ useWebhookCalls: (params: unknown) =>
 
 import { WebhookCallList } from "./WebhookCallList";
 import { WebhookSenderList } from "./WebhookSenderList";
+
+const reached = (kind: WebhookReachedKind, id: string, name: string, facts: Partial<WebhookReachedObject> = {}): WebhookReachedObject => ({
+  kind,
+  id,
+  name,
+  source_key: null,
+  deleted: false,
+  outcome: "runs_started",
+  reason_code: "",
+  runs: [],
+  calls: 1,
+  ...facts,
+});
 
 const CALL: WebhookCall = {
   id: "c1",
@@ -36,6 +49,20 @@ const CALL: WebhookCall = {
     { id: "r1", kind: "assignment", name: "Triage", flow_id: null },
     { id: "f1", kind: "flow", name: "Intake", flow_id: "flow1" },
   ],
+  method: "POST",
+  url: "https://platform.example.com/api/hooks/integrations/i1?token=***",
+  reached: {
+    objects: [
+      reached("assignment", "a1", "Triage", { runs: ["r1"] }),
+      reached("assignment", "a2", "On closing", { outcome: "filtered" }),
+      reached("assignment", "a3", "Old one", { outcome: "not_started", reason_code: "runs_busy", deleted: true }),
+      reached("flow", "flow1", "Intake", { runs: ["f1"] }),
+      reached("agent", "g1", "Reviewer", { runs: ["r1"] }),
+      reached("conversation", "v1", "Teams", { outcome: "handled" }),
+      reached("integration", "i1", "Our repositories"),
+    ],
+    cut: false,
+  },
   count: 1,
   window_seconds: null,
 };
@@ -51,6 +78,9 @@ const REFUSED: WebhookCall = {
   outcome: "not_processed",
   runs: [],
   run_links: [],
+  method: "",
+  url: "",
+  reached: null,
 };
 /** The calls past the counters of one hour, as the API groups them. */
 const TOGETHER: WebhookCall = {
@@ -81,6 +111,11 @@ const DATA: WebhookCallsResponse = {
   outcomes: { runs_started: 1, not_processed: 1 },
   providers: [{ provider: "github", name: "GitHub", count: 2 }],
   targets: [{ target: "integration:i1", name: "Our repositories", count: 2 }],
+  reached: [
+    { kind: "integration", id: "i1", name: "Our repositories", source_key: null, deleted: false, count: 2 },
+    { kind: "flow", id: "flow1", name: "Intake", source_key: null, deleted: false, count: 1 },
+    { kind: "assignment", id: "a3", name: "Old one", source_key: null, deleted: true, count: 1 },
+  ],
   senders: [
     { address: "203.0.113.7", others: false, total: 2, verified: 1, unverified: 0, refused: 1, url_check: 0 },
     { address: null, others: true, total: 1, verified: 0, unverified: 0, refused: 1, url_check: 0 },
@@ -112,6 +147,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -134,6 +171,128 @@ describe("the webhook calls of the audit logs", () => {
       "/flows/library/flow1?run=f1",
     ]);
     expect(detail).toHaveTextContent("1 run no longer exists");
+  });
+
+  it("links what a call reached to its page, and names in plain text what opens nothing", () => {
+    draw("/logs/webhook-calls");
+    fireEvent.click(screen.getAllByTestId("webhook-call-row")[0]);
+    const objects = within(screen.getByTestId("webhook-call-detail")).getAllByTestId("webhook-call-object");
+    expect(objects.map((object) => [object.textContent, object.getAttribute("href")])).toEqual([
+      ["Our repositories", "/integrations/i1"],
+      ["Reviewer", "/agents/g1"],
+      ["Triage", "/agents/assignments/a1"],
+      ["On closing", "/agents/assignments/a2"],
+      ["Old one (deleted)", null],
+      ["Intake", "/flows/library/flow1"],
+      // An administrator has no page to open another person's conversation on.
+      ["Teams", null],
+    ]);
+  });
+
+  it("says what became of the call at each object, and why", () => {
+    draw("/logs/webhook-calls");
+    fireEvent.click(screen.getAllByTestId("webhook-call-row")[0]);
+    const lines = screen.getAllByTestId("webhook-call-reached").map((line) => line.textContent);
+    expect(lines[1]).toContain("Run started");
+    expect(lines[2]).toContain("Filtered out");
+    expect(lines[3]).toContain("No run started: too many runs");
+  });
+
+  it("shows the URL called with its copy button, and says what was not recorded", () => {
+    draw("/logs/webhook-calls");
+    fireEvent.click(screen.getAllByTestId("webhook-call-row")[0]);
+    expect(screen.getByTestId("webhook-call-url")).toHaveTextContent(`POST ${CALL.url}`);
+    expect(screen.getByRole("button", { name: "Copy the webhook URL" })).toBeInTheDocument();
+    cleanup();
+    draw("/logs/webhook-calls");
+    fireEvent.click(screen.getAllByTestId("webhook-call-row")[1]);
+    expect(within(screen.getByTestId("webhook-call-detail")).getAllByText("Not recorded")).toHaveLength(3);
+    expect(screen.queryByTestId("webhook-call-url")).toBeNull();
+  });
+
+  it("names the first object of a kind in the list and counts the others", () => {
+    draw("/logs/webhook-calls");
+    const [first, second] = screen.getAllByTestId("webhook-call-row");
+    expect(first).toHaveTextContent("Triage+3");
+    expect(second).toHaveTextContent("Not recorded");
+  });
+
+  it("says how many calls of an hour reached each object", () => {
+    const hour: WebhookCall = {
+      ...CALL,
+      id: null,
+      outcome: "filtered",
+      runs: [],
+      run_links: [],
+      count: 12,
+      window_seconds: 3600,
+      reached: { objects: [reached("assignment", "a2", "On closing", { outcome: "filtered", calls: 7 })], cut: true },
+    };
+    useWebhookCalls.mockReturnValue({ data: { ...DATA, calls: [hour], total: 1 }, isLoading: false, isError: false, refetch: vi.fn() });
+    draw("/logs/webhook-calls");
+    fireEvent.click(screen.getByTestId("webhook-call-row"));
+    expect(screen.getByTestId("webhook-call-reached")).toHaveTextContent("Filtered out (7 calls)");
+    expect(screen.getByTestId("webhook-call-detail")).toHaveTextContent("More were reached");
+  });
+
+  it("writes the calls of an hour compact in the dialog, the exact number on keyboard focus", async () => {
+    const hour: WebhookCall = {
+      ...CALL,
+      id: null,
+      runs: [],
+      run_links: [],
+      count: 4394,
+      window_seconds: 3600,
+      reached: { objects: [reached("assignment", "a2", "On closing", { outcome: "filtered", calls: 4394 })], cut: false },
+    };
+    useWebhookCalls.mockReturnValue({ data: { ...DATA, calls: [hour], total: 1 }, isLoading: false, isError: false, refetch: vi.fn() });
+    draw("/logs/webhook-calls");
+    fireEvent.click(screen.getByTestId("webhook-call-row"));
+    const detail = screen.getByTestId("webhook-call-detail");
+    expect(detail).toHaveTextContent("Filtered out (4.4K calls)");
+    expect(detail).not.toHaveTextContent("4,394");
+    const [total, object] = within(detail).getAllByTestId("webhook-call-count");
+    expect(total).toHaveTextContent(/^4\.4K$/);
+    act(() => object.focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("4,394 calls");
+  });
+
+  it("moves the focus into the dialog, and back to the row when it closes", async () => {
+    draw("/logs/webhook-calls");
+    const [row] = screen.getAllByTestId("webhook-call-row");
+    row.focus();
+    fireEvent.click(row);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(row).toHaveFocus());
+  });
+
+  it("keeps room for the target whatever columns are turned on", () => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1492);
+    draw("/logs/webhook-calls");
+    const table = screen.getByRole("table");
+    const spare = () =>
+      parseFloat(table.style.minWidth) -
+      within(table)
+        .getAllByRole("columnheader")
+        .reduce((sum, header) => sum + (parseFloat(header.style.width) || 0), 0);
+    fireEvent.click(screen.getByRole("button", { name: /Columns/ }));
+    const picker = within(screen.getByRole("group", { name: "Shown columns" }));
+    for (const toggle of picker.getAllByRole("button")) if (toggle.getAttribute("aria-pressed") !== "true") fireEvent.click(toggle);
+    expect(picker.getAllByRole("button").every((toggle) => toggle.getAttribute("aria-pressed") === "true")).toBe(true);
+    expect(within(table).getByRole("columnheader", { name: "Webhook URL" })).toBeInTheDocument();
+    expect(spare()).toBeGreaterThanOrEqual(120);
+  });
+
+  it("asks for the calls that reached the objects picked in any of its filters", () => {
+    draw("/logs/webhook-calls?agent=agent:g1&assignment=flow:flow1");
+    expect(useWebhookCalls).toHaveBeenCalledWith(expect.objectContaining({ reached: "agent:g1,flow:flow1" }));
   });
 
   it("says that calls are counted together, never a mark in place of their senders and targets", () => {

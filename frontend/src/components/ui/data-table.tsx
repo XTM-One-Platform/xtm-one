@@ -125,6 +125,11 @@ export interface DataTableColumn<T> {
    */
   width?: number;
   /**
+   * Under `layout="fixed"`, the least width in px of a column without `width`: past it the table scrolls sideways
+   * inside its frame, where the columns the user turns on would otherwise squeeze this one to nothing.
+   */
+  minWidth?: number;
+  /**
    * The column stays at the left edge while the table scrolls sideways (a wide matrix): its
    * cells keep naming the row whatever column is in view (UX r1 B1 on #4756). The first column only.
    */
@@ -228,6 +233,8 @@ function isPickable(column: { hideable?: boolean; header: string }): boolean {
 }
 
 const PAGE_SIZES = [10, 25, 50, 100] as const;
+/** The `w-8` column of the selection boxes, in px. */
+const SELECTION_WIDTH = 32;
 /** The page size a table opens at when its caller names none and the user kept none: 25 across the platform (Sam, 23 Nov 2026). */
 const DEFAULT_PAGE_SIZE = 25;
 
@@ -997,6 +1004,13 @@ function DataTableView<T>({
   // with an ellipsis and the shared tooltip names it whole. A renderer that draws its own
   // markup keeps it within `max-w-full` (WorkItemAgent) to get its ellipsis too.
   const fixedLayout = layout === "fixed";
+  // The columns of a fixed table share its width: only the table itself can hold the floor of one that takes what is left.
+  const tableMinWidth =
+    fixedLayout && drawnColumns.some((column) => column.minWidth !== undefined)
+      ? drawnColumns
+          .filter((column) => !widthClass(column) || (boxWidth !== null && boxWidth >= HIDE_BELOW_PX[column.hideBelow!]))
+          .reduce((sum, column) => sum + (column.width ?? column.minWidth ?? 0), (selection ? SELECTION_WIDTH : 0) + (rowActions ? rowActionsWidth : 0))
+      : undefined;
   const cellClip = fixedLayout ? "overflow-x-clip" : undefined;
   const cellContent = (content: ReactNode) =>
     fixedLayout && (typeof content === "string" || typeof content === "number") && content !== "" ? (
@@ -1288,6 +1302,7 @@ function DataTableView<T>({
         >
           <table
             data-layout={layout}
+            style={tableMinWidth === undefined ? undefined : { minWidth: tableMinWidth }}
             className={cn("w-full", layout === "fixed" && "table-fixed", density === "comfortable" ? "content-base" : "content-compact")}
           >
             <thead ref={setTableHead} data-testid="data-table-head" className="sticky top-0 z-10 bg-elevation-hover text-default-secondary">
