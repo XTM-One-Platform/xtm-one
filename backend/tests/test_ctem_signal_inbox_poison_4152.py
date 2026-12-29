@@ -17,10 +17,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_scope_gate_store as gate_store
-from app.services import ctem_signal_inbox as inbox
 from app.services.ctem.cases import inbox_drain
 from app.services.ctem.scoping import gate_reads
+from app.services.ctem.scoping import scope_gate_store as gate_store
+from app.services.ctem.signals import signal_inbox as inbox
 
 
 def _rows(attempts: int, count: int = 1) -> list[Any]:

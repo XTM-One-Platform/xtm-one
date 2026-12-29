@@ -13,9 +13,9 @@ from typing import Any, SupportsIndex
 
 import pytest
 
-from app.services import ctem_cases_source as source
-from app.services import ctem_metrics_collector as collector
+from app.services.ctem.cases import cases_source as source
 from app.services.ctem.cases import stack_matcher
+from app.services.ctem.reporting import metrics_collector as collector
 from app.services.inventory import software_store as sw
 
 

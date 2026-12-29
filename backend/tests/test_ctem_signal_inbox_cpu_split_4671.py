@@ -19,11 +19,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_signal_inbox as inbox
 from app.services.ctem.cases import inbox_drain
 from app.services.ctem.core import cpu_lanes
 from app.services.ctem.core.cpu_lanes import LANE_CPU_PREFIX, PASS_PHASES
 from app.services.ctem.scoping import gate_reads
+from app.services.ctem.signals import signal_inbox as inbox
 
 
 def _spin(seconds: float) -> str:

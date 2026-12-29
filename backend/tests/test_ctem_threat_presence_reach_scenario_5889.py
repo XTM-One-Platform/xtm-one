@@ -14,8 +14,8 @@ from __future__ import annotations
 
 from datetime import date
 
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization import profile as oc
 
 THREAT = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"

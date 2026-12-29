@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_signal_sources as sources
-from app.services import ctem_signals
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals import source_paths
+from app.services.ctem.surface import attack_surface as surface
 from app.services.organization import profile as oc
 
 

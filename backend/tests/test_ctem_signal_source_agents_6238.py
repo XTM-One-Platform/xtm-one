@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import ctem_case_side_findings as side
-from app.services import ctem_signal_source_repair as repair
-from app.services import ctem_signals as signals
+from app.services.ctem.cases import case_side_findings as side
+from app.services.ctem.repairs import signal_source_repair as repair
+from app.services.ctem.signals import signals
 
 AGENT_WRITTEN = [
     ("threat relevance analyst run 07d90532-d4", "xtm_one"),

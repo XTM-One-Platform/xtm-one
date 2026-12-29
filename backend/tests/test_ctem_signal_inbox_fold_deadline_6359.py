@@ -18,8 +18,8 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.integrations.providers.opencti import deliveries as opencti
-from app.services import ctem_signal_inbox as inbox
 from app.services.ctem.cases import inbox_drain
+from app.services.ctem.signals import signal_inbox as inbox
 
 CVE = "CVE-2026-635901"
 

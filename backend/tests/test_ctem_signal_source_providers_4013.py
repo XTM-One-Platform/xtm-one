@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy.dialects import postgresql
 
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_signals as signals
+from app.services.ctem.signals import signals
 
 
 def _sql(condition: object) -> str:

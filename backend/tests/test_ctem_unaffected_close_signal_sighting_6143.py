@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_unaffected_close as close
+from app.services.ctem.cases import case_unaffected_close as close
 from app.services.ctem.risks import close_reasons
 
 NOW = datetime(2026, 12, 18, 9, 48, tzinfo=UTC)

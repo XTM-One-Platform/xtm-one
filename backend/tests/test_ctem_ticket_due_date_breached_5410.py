@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from app.integrations.providers.jira import ticketing as jira_tk
 from app.integrations.providers.servicenow import ticketing as sn_tk
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticketing as tk
+from app.services.ctem.ticketing import ticketing as tk
 from app.services.organization.profile import TicketingSync
 
 # A Monday at noon, read relative to itself: two business days on is the Wednesday.

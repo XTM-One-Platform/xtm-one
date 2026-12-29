@@ -16,10 +16,12 @@ from typing import Any, cast
 import pytest
 
 from app.integrations import signal_sources
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_code_findings, ctem_code_findings_sync, integration_tools
+from app.services import integration_tools
 from app.services.ctem.scoping import surface_source
-from app.services.ctem_signal_sources import CODE_HOSTS, SURFACE_READERS, attack_surface_providers
+from app.services.ctem.signals.signal_sources import CODE_HOSTS, SURFACE_READERS, attack_surface_providers
+from app.services.ctem.sources import code_findings as ctem_code_findings
+from app.services.ctem.sources import code_findings_sync as ctem_code_findings_sync
+from app.services.ctem.surface import attack_surface as surface
 from app.services.inventory.connectors import code
 
 INVENTED = "acme_forge"

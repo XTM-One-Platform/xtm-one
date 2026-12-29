@@ -17,14 +17,14 @@ from app.models.exposure_finding import ExposureIntake
 from app.models.integration import Integration
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import ctem_added_sources as added
-from app.services import ctem_signal_route_store as store
-from app.services import ctem_signal_sources as sources
 from app.services import exposure_findings
 from app.services.builtin_tools.ctem_signals import signal_sources_report
+from app.services.ctem.signals import signal_sources as sources
 from app.services.ctem.signals import source_paths
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.stored_routes import Route, SourceRef
+from app.services.ctem.sources import added_sources as added
+from app.services.ctem.sources import signal_route_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 TARGET = "secret-organization"

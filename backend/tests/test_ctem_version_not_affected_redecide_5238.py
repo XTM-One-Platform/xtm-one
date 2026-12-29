@@ -14,9 +14,9 @@ import inspect
 import pytest
 
 from app.models.ctem_signal import PARKED_WHERE, CtemSignal
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
 from app.services.ctem.cases import signal_admission
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 
 
 def _row(state: str, reason_code: str | None) -> CtemSignal:

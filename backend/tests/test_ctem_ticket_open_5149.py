@@ -15,8 +15,8 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.v1 import ctem_cases as api
-from app.services import ctem_ticketing as tk
 from app.services.ctem.cases import case_publish, remediation_preconditions
+from app.services.ctem.ticketing import ticketing as tk
 
 
 class _Db:

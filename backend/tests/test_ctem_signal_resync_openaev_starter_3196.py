@@ -15,7 +15,7 @@ from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
 from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.providers.opencti import signal_resync as opencti_resync
-from app.services import ctem_signal_resync as resync
+from app.services.ctem.scheduling import signal_resync as resync
 
 IID = "33333333-3333-3333-3333-333333333333"
 OWNER = "00000000-0000-0000-0000-00000000000b"

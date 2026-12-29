@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.jira import ticketing as jira_tk
-from app.services import ctem_ticketing as ct
+from app.services.ctem.ticketing import ticketing as ct
 from app.services.organization.profile import TicketingSync
 
 JIRA_ID = "712020:88dc0129-c403-4e25-9913-2cce069d7d1e"

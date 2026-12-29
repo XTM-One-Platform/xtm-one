@@ -8,10 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_case_title_count as title_count
+from app.services.ctem.assets.case_devices import CaseDevices
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_title_count as title_count
 from app.services.ctem.scoping import claimed_devices
-from app.services.ctem_case_devices import CaseDevices
 
 
 @pytest.mark.parametrize(

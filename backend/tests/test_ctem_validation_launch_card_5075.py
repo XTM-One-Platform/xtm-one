@@ -15,8 +15,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
-from app.services import ctem_validation_scenario as scenario_mod
 from app.services.ctem.cases import decision_notes
+from app.services.ctem.validation import validation_scenario as scenario_mod
 from app.services.decision_ask import CUT_MARK, MAX_EFFECT_CHARS
 
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"

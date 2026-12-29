@@ -17,9 +17,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
 from app.services.ctem.cases import signal_admission
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 8, 13, 0, tzinfo=UTC)
@@ -126,7 +126,7 @@ async def test_the_inventory_identifier_index_is_shared_across_delivery_sessions
 
 async def test_the_record_time_gate_of_a_cve_delivery_costs_no_remote_time(monkeypatch):
     """Perf guard: with a 1 s OpenCTI read stubbed in, a new CVE signal records in well under 20 ms."""
-    from app.services import ctem_cve_software
+    from app.services.ctem.assets import cve_software as ctem_cve_software
     from app.services.ctem.scoping import opening_pause
 
     async def _slow(*_a, **_k):

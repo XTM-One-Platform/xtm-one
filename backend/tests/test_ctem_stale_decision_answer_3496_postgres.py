@@ -13,9 +13,9 @@ import uuid
 import pytest
 
 import app.services.work_item as wi_service
-from app.services import ctem_decision_retarget as retarget
 from app.services.company_managed_writes import person_writer
 from app.services.ctem.cases import decision_notes, decision_recheck
+from app.services.ctem.decisions import decision_retarget as retarget
 from tests.test_work_item_waiting_for_person_postgres import _row
 from tests.test_work_item_workspace_scope_postgres import (
     _make_agent,

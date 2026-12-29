@@ -17,8 +17,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_version_match as matching
 from app.services import work_item
+from app.services.ctem.assets import version_match as matching
 from app.services.ctem.core import card_leads
 from app.services.ctem.signals import version_card
 
@@ -125,7 +125,7 @@ class _Db:
 
 
 async def test_the_platform_completed_gate_card_states_the_proof(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     async def _inventory(_db: Any, _case: Any) -> dict[str, Any]:
         return dict(_BELOW)

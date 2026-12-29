@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_unaffected_close_repair as repair
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.repairs import unaffected_close_repair as repair
 from app.services.ctem.risks import close_reasons
 
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)

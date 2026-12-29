@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_ticketing as tk
 from app.services.ctem.ticketing import ticket_sync
+from app.services.ctem.ticketing import ticketing as tk
 from tests.test_ctem_ticketing import NOW, FakeAdapter, _ticketed
 from tests.test_ctem_ticketing_sync_reach import _session, _TicketedSession, _world
 

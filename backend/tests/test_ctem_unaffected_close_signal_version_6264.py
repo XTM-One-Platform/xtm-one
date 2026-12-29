@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_unaffected_close as close
 from app.services.ctem.risks import close_reasons
 
 NOW = datetime(2026, 12, 19, 9, 0, tzinfo=UTC)
@@ -87,7 +87,7 @@ async def test_the_close_pass_keeps_open_a_case_whose_signal_contradicts_the_inv
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Integration of the read path: the inventory holds the device without the product, its signal reads it running."""
-    from app.services import ctem_case_assets as case_assets
+    from app.services.ctem.assets import case_assets
 
     async def assets_for_case(_db: Any, _case: Any, _issues: Any) -> dict[str, Any]:
         return _answer()

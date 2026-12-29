@@ -17,9 +17,9 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import deliveries as opencti
-from app.services import ctem_signal_inbox as inbox
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
+from app.services.ctem.signals import signal_inbox as inbox
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signals
 
 CVE = "CVE-2026-467101"
 

@@ -15,9 +15,8 @@ from types import SimpleNamespace
 from typing import cast
 
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_version_match as version_match
 from app.services.builtin_tools import ctem_signals as tools
-from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets import signal_facts, version_match
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.scoping import fix_resolution
 

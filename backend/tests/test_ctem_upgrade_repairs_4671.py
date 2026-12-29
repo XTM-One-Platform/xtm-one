@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from app.services import background_role
-from app.services import ctem_upgrade_repairs as repairs
+from app.services.ctem.repairs import upgrade_repairs as repairs
 
 
 def _fake_repairs(monkeypatch: Any, calls: list[str], *, failing: str | None = None) -> None:

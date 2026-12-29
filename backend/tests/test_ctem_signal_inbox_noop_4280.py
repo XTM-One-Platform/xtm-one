@@ -14,10 +14,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_signal_inbox as inbox
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_sources as sources
 from app.services.ctem.cases import inbox_drain
+from app.services.ctem.signals import signal_inbox as inbox
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signal_sources as sources
 
 
 class _Row:
@@ -145,6 +145,6 @@ async def test_the_drain_settles_noops_without_recording_them(monkeypatch: pytes
 
 
 def test_recorded_noop_counts_as_settled() -> None:
-    from app.services.ctem_signal_inbox_metrics import SETTLED_OUTCOMES
+    from app.services.ctem.reporting.signal_inbox_metrics import SETTLED_OUTCOMES
 
     assert "recorded_noop" in SETTLED_OUTCOMES

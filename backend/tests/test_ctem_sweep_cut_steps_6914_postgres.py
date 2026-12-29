@@ -13,10 +13,10 @@ import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_unaffected_close as unaffected
-from app.services import ctem_sweep_round as rounds
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_unaffected_close as unaffected
 from app.services.ctem.core import deadline as ctem_deadline
+from app.services.ctem.core import sweep_round as rounds
 from app.services.ctem.scheduling import case_sweep
 from app.services.ctem.scoping import pending_events
 from tests import test_ctem_accepted_risk_fixed_6841_postgres as accepted

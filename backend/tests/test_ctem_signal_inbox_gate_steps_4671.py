@@ -16,10 +16,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signal_inbox as inbox
 from app.services.ctem.cases import signal_admission
 from app.services.ctem.core.cpu_lanes import EVALUATE_TIMINGS, PASS_PHASES
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signal_inbox as inbox
 
 NOW = datetime(2026, 12, 11, 9, 0, tzinfo=UTC)
 

@@ -19,10 +19,10 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_cases_source as source
-from app.services import ctem_cases_view
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases_source as source
 from app.services.ctem.core import own_session
+from app.services.ctem.reporting import cases_view as ctem_cases_view
 
 ORG = uuid.uuid4()
 NO_DB = cast(Any, SimpleNamespace(name="request session"))

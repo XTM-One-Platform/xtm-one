@@ -19,7 +19,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_status as status
+from app.services.ctem.cases import case_status as status
 from app.services.ctem.cases import evidence_requests, evidence_waits
 
 _T0 = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)

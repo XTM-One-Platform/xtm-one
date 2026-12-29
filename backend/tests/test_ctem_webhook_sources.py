@@ -11,9 +11,9 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.security import encrypt_value
-from app.services import ctem_signals
-from app.services import ctem_webhook_sources as webhooks
 from app.services.ctem.cases import signal_record
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.sources import webhook_sources as webhooks
 
 SECRET = "s" * 43
 

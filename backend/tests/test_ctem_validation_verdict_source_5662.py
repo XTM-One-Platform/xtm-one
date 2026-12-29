@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_validation_healthcheck as healthcheck
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import validation_healthcheck as healthcheck
 
 _ERROR = ["security_system_collector"]
 _ASK: dict[str, Any] = {

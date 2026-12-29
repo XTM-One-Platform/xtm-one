@@ -19,10 +19,12 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_assets, ctem_cases_store, ctem_cases_view
-from app.services import ctem_cases_source as source
+from app.services.ctem.assets import case_assets as ctem_case_assets
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases_source as source
+from app.services.ctem.cases import cases_store as ctem_cases_store
 from app.services.ctem.core import own_session
+from app.services.ctem.reporting import cases_view as ctem_cases_view
 from app.services.inventory import asset_store
 
 ORG = uuid.uuid4()

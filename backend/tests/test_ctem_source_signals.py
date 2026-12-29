@@ -9,10 +9,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases as rules
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases.source_signals import signal_of
 from app.services.ctem.scoping import fix_resolution
-from app.services.ctem_source_signals import signal_of
 
 
 def _issue(source: str = "opencti", ext: str = "v1") -> SourceIssue:
@@ -67,10 +67,10 @@ class _Db:
 
 def _run_reader(monkeypatch: pytest.MonkeyPatch, excluded: dict[str, set[tuple[str, ...]]]) -> list[Any]:
     """One source issue through the cases recompute's reader; the signals it handed to record_signal."""
-    from app.services import ctem_cases_store as store
-    from app.services import ctem_scope_gate_store as gate_store
-    from app.services import ctem_signal_sources
+    from app.services.ctem.cases import cases_store as store
     from app.services.ctem.cases import signal_record
+    from app.services.ctem.scoping import scope_gate_store as gate_store
+    from app.services.ctem.signals import signal_sources as ctem_signal_sources
 
     recorded: list[Any] = []
 
@@ -102,7 +102,7 @@ def test_the_cases_reader_records_nothing_on_a_path_off_for_its_provider(monkeyp
 
 
 def test_the_cases_reader_records_as_its_own_source_when_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_signals
+    from app.services.ctem.signals import signals as ctem_signals
 
     recorded = _run_reader(monkeypatch, {})
     assert len(recorded) == 1

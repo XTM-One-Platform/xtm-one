@@ -12,11 +12,11 @@ import pytest
 import sqlalchemy as sa
 
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, CtemSignalRoute
-from app.services import ctem_signal_routes as routes_mod
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.signals import signal_sources as sources
 from app.services.ctem.signals import source_paths
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.stored_routes import Route
+from app.services.ctem.sources import signal_routes as routes_mod
 from app.services.organization import profile as oc
 
 _A = "11111111-1111-4111-8111-111111111111"

@@ -15,9 +15,9 @@ import pytest
 
 import app.services.coordination_retention as cr
 from app.core.config import Settings
-from app.services import ctem_signal_retention as retention
 from app.services.ctem.cases import intake_pause
 from app.services.ctem.core import redis_connection
+from app.services.ctem.scheduling import signal_retention as retention
 
 
 def test_the_defaults_are_30_and_90_days():

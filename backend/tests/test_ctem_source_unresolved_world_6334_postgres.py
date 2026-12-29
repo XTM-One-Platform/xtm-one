@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_has_lens_repair as lens_repair
+from app.services.ctem.repairs import has_lens_repair as lens_repair
 from app.services.health import platform_checks as checks
 from tests.scratch_database import ALL_TABLES, scratch_database
 

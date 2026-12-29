@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_signals as signals
+from app.services.ctem.signals import signals
 from app.services.ctem.signals.case_link import SIGNAL_HELD_ACCEPTED, SIGNAL_HELD_CLOSED
 
 OPENED = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)

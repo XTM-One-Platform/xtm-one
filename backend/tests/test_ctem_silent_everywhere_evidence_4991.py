@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_case_version_history as history
+from app.services.ctem.assets import case_version_history as history
+from app.services.ctem.cases import case_rescope as rescope
 from tests.test_ctem_blind_spot_silent_everywhere_4803 import (
     THRESHOLD,
     _agent_gap,

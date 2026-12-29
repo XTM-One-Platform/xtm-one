@@ -8,8 +8,8 @@ import pytest
 
 from app.core.config import settings
 from app.integrations.providers.wiz import webhooks as wiz_webhooks
-from app.services import ctem_signal_listeners as listeners
 from app.services.ctem.cases import source_events
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.ctem.signals import source_paths
 
 _RESOURCE = {

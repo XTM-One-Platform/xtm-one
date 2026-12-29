@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_signals as signals
+from app.services.ctem.signals import signals
 
 TYPE = "New vulnerability on a running version"
 STATE_WORDS = ("reconciled", "not verified", "inventory", "OpenCTI", "waiting", "retries")

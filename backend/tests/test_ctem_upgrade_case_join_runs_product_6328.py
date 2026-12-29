@@ -15,7 +15,7 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_versions
+from app.services.ctem.assets import case_versions as ctem_case_versions
 from app.services.ctem.cases import case_open
 from app.services.ctem.scoping import case_join, open_cases
 
@@ -113,7 +113,7 @@ async def test_open_from_signal_keeps_the_repository_out_of_the_windows_case(
     async def found(*_a: Any, **_k: Any) -> Any:
         return case
 
-    from app.services import ctem_case_drift_declared
+    from app.services.ctem.cases import case_drift_declared as ctem_case_drift_declared
     from app.services.ctem.scoping import accepted_sightings, opening_pause
 
     monkeypatch.setattr(opening_pause, "is_on", on)

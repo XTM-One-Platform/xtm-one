@@ -16,10 +16,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal_route import ALL_INTEGRATIONS
 from app.models.organization import Organization
-from app.services import ctem_signal_route_store as store
 from app.services.ctem.signals import source_paths, stored_routes
 from app.services.ctem.signals.stored_routes import Route
-from app.services.ctem_signal_routes import is_routed
+from app.services.ctem.sources import signal_route_store as store
+from app.services.ctem.sources.signal_routes import is_routed
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 

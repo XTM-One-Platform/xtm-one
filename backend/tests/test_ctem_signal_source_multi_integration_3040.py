@@ -13,10 +13,10 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.aikido import signal_resync as aikido_resync
-from app.services import ctem_signal_resync as resync
-from app.services import ctem_signal_sources as sources
-from app.services import ctem_signals
 from app.services.ctem.cases import signal_record, source_events
+from app.services.ctem.scheduling import signal_resync as resync
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.organization.profile import SignalSourcesSettings
 
 ORG_A = str(uuid.uuid4())
@@ -83,7 +83,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict[str, Any]]]:
         return None
 
     import app.core.database as database
-    import app.services.ctem_loop_stream as loop_stream
+    import app.services.ctem.core.loop_stream as loop_stream
     import app.services.organizations as organizations
     from app.services.ctem.cases import case_publish, signal_admission
 

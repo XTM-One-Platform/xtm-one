@@ -18,8 +18,8 @@ import pytest
 from app.integrations import signal_resync as registry
 from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.signal_resync import SignalResync
-from app.services import ctem_signal_purge as purge
-from app.services import ctem_signal_resync as resync
+from app.services.ctem.scheduling import signal_purge as purge
+from app.services.ctem.scheduling import signal_resync as resync
 
 MODULE = "tests.invented_scanner_signal_resync"
 

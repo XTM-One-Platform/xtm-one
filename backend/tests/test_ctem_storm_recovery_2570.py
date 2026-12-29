@@ -15,9 +15,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_opening as case_opening
 from app.services import platform_events as pe
-from app.services.ctem.cases import opening_budget
+from app.services.ctem.cases import case_opening, opening_budget
 
 TESTS_CASE_OPENING_BUDGET = True
 

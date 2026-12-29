@@ -17,10 +17,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_signal_inbox as inbox
 from app.services.ctem.cases import inbox_drain
 from app.services.ctem.core.cpu_lanes import PASS_PHASES
 from app.services.ctem.scoping import gate_reads
+from app.services.ctem.signals import signal_inbox as inbox
 
 
 def test_phase_line_names_every_phase_and_the_cost_of_a_recording() -> None:
@@ -120,8 +120,8 @@ def test_a_record_step_adds_to_the_pass_under_way_and_nothing_outside_one() -> N
 
 async def test_a_recording_names_its_listener_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core.config import settings
-    from app.services import ctem_signal_listeners as listeners
     from app.services.ctem.cases import source_events
+    from app.services.ctem.signals import signal_listeners as listeners
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda self: False), raising=False)
     monkeypatch.setattr(listeners, "match", lambda *args: None)

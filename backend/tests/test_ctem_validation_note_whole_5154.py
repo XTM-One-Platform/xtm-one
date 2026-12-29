@@ -17,9 +17,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_validation_scenario as scenario_mod
 from app.services.ctem.cases import case_publish, text_cut, validation_record
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.validation import validation_scenario as scenario_mod
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 UNTESTED = ["T1078.002", "T1021.002", "T1059.001", "T1003.001", "T1547.001", "T1070.004", "T1110.003"]

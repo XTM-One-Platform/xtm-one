@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_attack_surface as surface
 from app.services.ctem.cases import observed_hosts
+from app.services.ctem.surface import attack_surface as surface
 from app.services.organization import profile as organization_context
 from app.services.organization.profile import DEFAULT_EXCLUDED_HOSTS, AttackSurfacePass
 

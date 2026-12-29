@@ -17,9 +17,9 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_status as status
-from app.services import ctem_gate_order
+from app.services.ctem.cases import case_status as status
 from app.services.ctem.cases import ticket_record
+from app.services.ctem.decisions import gate_order as ctem_gate_order
 
 AGENT = str(uuid.uuid4())
 T0 = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
@@ -146,7 +146,7 @@ async def test_a_linked_reopen_under_an_open_gate_records_the_new_ticket_and_the
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``on_reopen: linked`` opens a new ticket for a failed re-test; under the open gate the case stays put."""
-    from app.services import ctem_ticketing as tk
+    from app.services.ctem.ticketing import ticketing as tk
     from app.services.organization.profile import TicketingSync
     from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession
     from tests.test_ctem_ticketing import _case as _ticketing_case

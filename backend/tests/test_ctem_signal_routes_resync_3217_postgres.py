@@ -10,9 +10,9 @@ import pytest
 from sqlalchemy import select
 
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_signals as signals
 from app.services.ctem.cases import signal_record
-from app.services.ctem_scope_gate_store import RE_DECIDED_ON_SIGHTING
+from app.services.ctem.scoping.scope_gate_store import RE_DECIDED_ON_SIGHTING
+from app.services.ctem.signals import signals
 from tests.test_ctem_signals_postgres import _database, _org
 
 pytestmark = pytest.mark.integration
