@@ -14,11 +14,26 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
-from app.services import ctem_case_loop
-from app.services import ctem_cases as rules
+from app.services.ctem.cases import (
+    case_open,
+    case_publish,
+    case_severity,
+    case_topics,
+    coverage_cases,
+    cve_case_repair,
+    duplicate_merge,
+    evidence_waits,
+    first_measurement_merge,
+    product_fix_repair,
+    product_labels,
+    sweep_pace,
+)
+from app.services.ctem.core import clock
 from app.services.ctem.core.database import is_postgres
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import pending_events
 from app.services.ctem_sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
@@ -34,7 +49,7 @@ async def sweep_due() -> bool:
         from app.core.redis import redis_client
 
         client = await redis_client()
-        return bool(await client.set(SWEEP_SLOT_KEY, "1", nx=True, ex=ctem_case_loop.sweep_seconds()))
+        return bool(await client.set(SWEEP_SLOT_KEY, "1", nx=True, ex=sweep_pace.sweep_seconds()))
     except Exception:  # no Redis: every tick sweeps; the sweep is idempotent
         return True
 
@@ -84,7 +99,7 @@ async def _write_sweep_step(index: int, state: str, vertical: str = "cyber") -> 
 
         client = await redis_client()
         await client.set(
-            SWEEP_STEP_KEY.format(vertical=vertical), f"{index}:{state}", ex=ctem_case_loop.SWEEP_STEP_SECONDS
+            SWEEP_STEP_KEY.format(vertical=vertical), f"{index}:{state}", ex=sweep_pace.SWEEP_STEP_SECONDS
         )
     except Exception:
         logger.debug("CTEM sweep cursor not kept: Redis unavailable", exc_info=True)
@@ -150,7 +165,7 @@ async def _sweep_order(vertical: str) -> tuple[list[int], int | None, int | None
 
 
 #: #4084: the time a step forced past the sweep's deadline (``min_steps``) may still spend, for the steps
-#: that read a deadline; well under the pass grace (ctem_background_passes.PASS_GRACE_SECONDS).
+#: that read a deadline; well under the pass grace (pass_budget.PASS_GRACE_SECONDS).
 FORCED_STEP_SECONDS = 5.0
 
 
@@ -179,11 +194,11 @@ async def _sweep_data_context(
         return 0
 
 
-async def _sweep_deadline_risks(db: AsyncSession, *, events: ctem_case_loop.PendingEvents | None, now: datetime) -> int:
+async def _sweep_deadline_risks(db: AsyncSession, *, events: pending_events.PendingEvents | None, now: datetime) -> int:
     """The post-quantum deadline pass (#3975) in a savepoint: a failure is logged, the rest of the sweep stands."""
     from app.services import ctem_pqc_compliance as compliance
 
-    pending = ctem_case_loop.PendingEvents() if events is not None else None
+    pending = pending_events.PendingEvents() if events is not None else None
     try:
         if is_postgres(db):
             async with db.begin_nested():
@@ -204,7 +219,7 @@ async def sweep(
     db: AsyncSession,
     *,
     vertical: str = "cyber",
-    events: ctem_case_loop.PendingEvents | None = None,
+    events: pending_events.PendingEvents | None = None,
     now: datetime | None = None,
     deadline: float | None = None,
     min_steps: int = 0,
@@ -290,7 +305,7 @@ async def sweep(
 
     async def _opening() -> None:
         if await _writer() and await case_opening.may_open_waiting(db, vertical):
-            await ctem_case_loop.open_waiting(
+            await case_open.open_waiting(
                 db, vertical=vertical, events=events, now=now, counts=counts, deadline=deadline
             )
 
@@ -328,7 +343,7 @@ async def sweep(
             cut.add("owners")
 
     async def _retired() -> None:
-        from app.services.ctem_accepted_risk_fixed import close_fixed_acceptances
+        from app.services.ctem.cases.acceptance_close import close_fixed_acceptances
         from app.services.ctem_case_unaffected_close import close_unaffected_patch_cases
 
         async def _assets(run: PassRun) -> None:
@@ -388,23 +403,23 @@ async def sweep(
             .all()
         )
         for case in rows:
-            if not ctem_case_loop.breached(case, now):
+            if not case_severity.breached(case, now):
                 continue
             case.sla_breached_at = now
             db.add(
-                ctem_case_loop._event(
+                case_events.case_event(
                     case.id, SYSTEM_ACTOR, "sla_breached", now, to_value=case.severity, reason="SLA breached"
                 )
             )
             counts["sla_breached"] += 1
             if events is not None:
                 # #6869: one id per SLA date, so the breach of a later SLA is never dropped as a repeat.
-                sla = rules.as_utc(case.sla_due_at)
+                sla = clock.as_utc(case.sla_due_at)
                 marker = f"sla:{sla.isoformat()}" if sla else "sla"
                 events.add(
-                    ctem_case_loop.CASE_SLA_BREACHED,
-                    ctem_case_loop.case_data(case),
-                    ctem_case_loop._event_id(ctem_case_loop.CASE_SLA_BREACHED, case, marker),
+                    case_topics.CASE_SLA_BREACHED,
+                    pending_events.case_data(case),
+                    pending_events.event_id_of(case_topics.CASE_SLA_BREACHED, case, marker),
                 )
                 events.frame(case, "sla_breached", now)
 
@@ -412,19 +427,19 @@ async def sweep(
         # #6914: a merged case leaves the list, so a cut pass needs no case to go on after.
         # #4094: the merges stop before the next group past the step's deadline.
         async def _duplicates(run: PassRun) -> None:
-            counts["merged"] = await ctem_case_loop.merge_open_duplicates(
+            counts["merged"] = await duplicate_merge.merge_open_duplicates(
                 db, vertical=vertical, events=events, now=now, deadline=step_deadline[0], run=run
             )
 
         async def _first_measurements(run: PassRun) -> None:
             # #3202: the per-asset first-measurement cases opened before the roll-up join their group's case.
-            counts["merged"] += await ctem_case_loop.merge_first_measurement_cases(
+            counts["merged"] += await first_measurement_merge.merge_first_measurement_cases(
                 db, vertical=vertical, events=events, now=now, deadline=step_deadline[0], run=run
             )
 
         async def _coverage(run: PassRun) -> None:
             # #5587: the per-device coverage cases opened before the roll-up join their cause's case.
-            counts["merged"] += await ctem_case_loop.merge_coverage_cases(
+            counts["merged"] += await coverage_cases.merge_coverage_cases(
                 db, vertical=vertical, events=events, now=now, deadline=step_deadline[0], run=run
             )
 
@@ -432,18 +447,18 @@ async def sweep(
             await _round("merge", _duplicates, _first_measurements, _coverage)
 
     async def _labels() -> None:
-        counts["labelled"] = await ctem_case_loop.backfill_product_labels(db)
+        counts["labelled"] = await product_labels.backfill_product_labels(db)
         # #4213: the open CVE cases stored before #3949 / #3954 take the label and per-line fixes of their signals.
-        counts["repaired"] = await ctem_case_loop.repair_cve_cases(db, vertical=vertical, now=now)
+        counts["repaired"] = await cve_case_repair.repair_cve_cases(db, vertical=vertical, now=now)
         # #4331: every open CVE patch case takes one fix per affected product (signals and OpenCTI).
-        counts["repaired"] += await ctem_case_loop.repair_product_fixes(db, vertical=vertical, now=now)
+        counts["repaired"] += await product_fix_repair.repair_product_fixes(db, vertical=vertical, now=now)
 
     async def _announce() -> None:
-        counts["announced"] = await ctem_case_loop.announce_unannounced(db, events=events, now=now)
+        counts["announced"] = await case_publish.announce_unannounced(db, events=events, now=now)
 
     async def _evidence_waits() -> None:
         # A case parked on an evidence request waits on a person, never in Analyzing; an answered one resumes.
-        counts["evidence_waits"] = await ctem_case_loop.sweep_evidence_waits(db, now=now)
+        counts["evidence_waits"] = await evidence_waits.sweep_evidence_waits(db, now=now)
 
     async def _stall() -> None:
         # #1736: an open case no gate and no reminder waits on is raised once per stall window.
@@ -466,8 +481,8 @@ async def sweep(
 
     async def _titles() -> None:
         # #6683: a title that ends with a device count follows the case, the inventory's later merges included.
+        from app.services.ctem.cases.drift_titles import retitle_open_drift_cases
         from app.services.ctem_case_title_count import recount_open_titles
-        from app.services.ctem_exposure_title import retitle_open_drift_cases
 
         async def _exposures(run: PassRun) -> None:
             # #6700: first, since it is a few reads and the recount may use the whole deadline.
@@ -514,13 +529,13 @@ async def sweep(
     # leaves, the next sweep folds first again).
     _at("control fold", 0)
     if await _writer():
-        folded = await ctem_case_loop.merge_device_control_cases(
+        folded = await duplicate_merge.merge_device_control_cases(
             db, vertical=vertical, events=events, now=now, deadline=time.monotonic() + CONTROL_FOLD_SECONDS
         )
         if folded:
             counts["merged"] += folded
             await db.commit()
-            await ctem_case_loop.publish_pending(events)
+            await case_publish.publish_pending(events)
     order, stale, skipped = await _sweep_order(vertical)
     if skipped is not None:
         counts["skipped_step"] = skipped
@@ -551,9 +566,9 @@ async def sweep(
         if (place := places.get(SWEEP_STEPS[index])) is not None:
             # #6914: only now, or a cancelled step would skip the cases whose close was rolled back. The mark of an
             # ended round lasts one cadence at most, so a sweep that never completes still runs the step again.
-            lasts = PLACE_SECONDS if SWEEP_STEPS[index] in cut else ctem_case_loop.sweep_seconds()
+            lasts = PLACE_SECONDS if SWEEP_STEPS[index] in cut else sweep_pace.sweep_seconds()
             await keep_place(vertical, SWEEP_STEPS[index], place, seconds=lasts)
-        await ctem_case_loop.publish_pending(events)
+        await case_publish.publish_pending(events)
     left = next((index for index in order if SWEEP_STEPS[index] in cut), None)
     if left is not None:
         # #6596, #6914: run last and out of time, a step has work left: the sweep is not complete, so the next

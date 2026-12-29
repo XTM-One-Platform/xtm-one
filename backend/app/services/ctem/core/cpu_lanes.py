@@ -38,7 +38,7 @@ _CPU_LANES: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Semaphore] = {}
 EVALUATE_TIMINGS: ContextVar[dict[str, float] | None] = ContextVar("ctem_gate_evaluate_timings", default=None)
 
 
-#: #4671: the phases of the pass under way: set by ``ctem_signal_inbox.drain_within``, shared by its workers (the
+#: #4671: the phases of the pass under way: set by ``inbox_drain.drain_within``, shared by its workers (the
 #: tasks copy the context, the dict is the same), read by its ``drain``; unset outside a pass.
 PASS_PHASES: contextvars.ContextVar[dict[str, float] | None] = contextvars.ContextVar(
     "ctem_signal_inbox_pass_phases", default=None

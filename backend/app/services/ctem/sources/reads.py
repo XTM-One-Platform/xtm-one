@@ -66,13 +66,14 @@ async def sync(
     db: AsyncSession, organization_id: uuid.UUID, reading: SourceReading, paths: tuple[str, ...]
 ) -> dict[str, int]:
     """Read every connected integration of the source and record what it answers. Commits per kind of finding."""
-    from app.services import ctem_case_loop, ctem_code_findings
-    from app.services.ctem.sources import connected
+    from app.services import ctem_code_findings
+    from app.services.ctem.cases import source_contradiction
+    from app.services.ctem.surface import connected as ctem_connected
 
     counts = {"recorded": 0, "closed": 0, "observed": 0, "failed": 0}
     if not paths:
         return counts
-    async for source in connected.walk(db, reading.provider, organization_id):
+    async for source in ctem_connected.walk(db, reading.provider, organization_id):
         integration_id = source.integration_id
         read = await _read(reading, source.token, paths, integration_id)
         if read.errors:
@@ -92,7 +93,7 @@ async def sync(
             counts["closed"] += done["closed"]
         for seen in read.observations:
             if seen.external_id in known:
-                counts["observed"] += await ctem_case_loop.record_source_contradiction(
+                counts["observed"] += await source_contradiction.record_source_contradiction(
                     db,
                     organization_id=organization_id,
                     provider=reading.provider,

@@ -61,12 +61,12 @@ def case_products(case: Any) -> list[tuple[str, Fix | None]]:
     """``(product, fix)`` pairs the case is about, its map of fixes first, else its label and fix (pure, #6338).
 
     #6694: a product fixed on several release lines keeps them as a tuple, and every name of a system is one product
-    (``ctem_fixed_version.product_fixes``), in the label too (``mac_os, macOS``). #6721: a label that only names
-    the products of the map, ``Windows`` standing for its releases (``ctem_case_loop.products_label``), adds none.
+    (``product_fixes.product_fixes``), in the label too (``mac_os, macOS``). #6721: a label that only names
+    the products of the map, ``Windows`` standing for its releases (``product_labels.products_label``), adds none.
     """
-    from app.services import ctem_fixed_version as fixed_versions
+    from app.services.ctem.assets import product_fixes
 
-    stored = fixed_versions.product_fixes(getattr(case, "fixed_versions", None))
+    stored = product_fixes.product_fixes(getattr(case, "fixed_versions", None))
     out: list[tuple[str, Fix | None]] = [(product, as_fix(fixes)) for product, fixes in stored.items()]
     label = str(getattr(case, "product_label", None) or "").strip()
     same = any(folded_text.fold(p) == folded_text.fold(label) for p in stored) or (
@@ -88,7 +88,7 @@ def names_system(finding: Mapping[str, Any]) -> str | None:
 def named_products(finding: Mapping[str, Any], labels: Iterable[str], *, package: bool) -> list[str]:
     """The *labels* a finding that names a software is about (pure): the one it names, else those it is a word of."""
     from app.services import ctem_version_verdict as verdicts
-    from app.services.ctem_case_versions import matches_case
+    from app.services.ctem.assets.inventory_rows import matches_case
 
     vendor, product = finding.get("software_vendor"), finding.get("software_product")
     package = package or names_package(finding)

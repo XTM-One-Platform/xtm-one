@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_version_match
+from app.services.ctem.assets import gate_case
 from app.services.ctem.core.one_line import one_line
 
 logger = logging.getLogger(__name__)
@@ -163,7 +164,7 @@ async def complete_gate_ask(
     """
     if not ask or ctem_version_match.has_line(ask):
         return ask
-    case_id = ctem_version_match.case_id_of(correlation_key)
+    case_id = gate_case.case_id_of(correlation_key)
     if case_id is None:
         return ask
     from app.models.ctem_case import CtemCase

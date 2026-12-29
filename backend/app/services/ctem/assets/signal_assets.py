@@ -27,7 +27,8 @@ def _scope_names(signal: Any, kinds: tuple[str, ...]) -> list[str]:
 
 def _every_asset_name(signal: Any) -> list[str]:
     """:func:`asset_names` before its bound (pure)."""
-    from app.services.ctem_object_references import object_reference, subject_assets
+    from app.services.ctem.assets.subject_assets import subject_assets
+    from app.services.ctem_object_references import object_reference
     from app.services.ctem_primary_assets import decision_assets
 
     kind, ref = getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None)
@@ -116,11 +117,11 @@ def affected_hosts(
     *assets_of_name* maps a name to the canonical inventory assets it matches. Names are one host only on
     a certain match: they match the same single asset (``host-a`` and ``host-a.corp.example``), or an
     ambiguous name has exactly one candidate the case names on its own
-    (:func:`~app.services.ctem_case_assets.settle_ambiguous`, the rule of the case page's fold). Any other
+    (:func:`~app.services.ctem.assets.ambiguous_names.settle_ambiguous`, the rule of the case page's fold). Any other
     ambiguous name is a host of its own: it never joins two assets, nor another ambiguous name. *unknown* are
     the names of a device whose id the inventory does not hold: an ambiguous one stays a host of its own (#6688).
     """
-    from app.services.ctem_case_assets import settle_ambiguous
+    from app.services.ctem.assets.ambiguous_names import settle_ambiguous
 
     ordered = list(dict.fromkeys(n for n in names if n))
     found = {n: tuple(dict.fromkeys(assets_of_name.get(n, ()))) for n in ordered}

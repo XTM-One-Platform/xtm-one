@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from app.services.ctem.decisions.validation_leads import LAUNCH_KEY
 from app.services.ctem.validation.contract import (
     INCONCLUSIVE,
     RetestError,
@@ -38,7 +39,7 @@ from app.services.ctem.validation.contract import (
     platform_of,
     platforms,
 )
-from app.services.ctem_copy_simulation import LAUNCH_KEY, CaseGate
+from app.services.ctem_copy_simulation import CaseGate
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -312,7 +313,7 @@ async def authorise(db: AsyncSession, case: CtemCase, wanted: Wanted) -> Decisio
 
 def claim(db: AsyncSession, case: CtemCase, wanted: Wanted, item: str, *, actor: str, now: datetime) -> str:
     """Write the launch on *case* before it is sent, its approval spent; the claim's reference. The caller commits."""
-    from app.services.ctem_case_loop import _event
+    from app.services.ctem.risks.case_events import case_event
 
     ref = f"launch-{uuid.uuid4()}"
     run = {
@@ -335,7 +336,7 @@ def claim(db: AsyncSession, case: CtemCase, wanted: Wanted, item: str, *, actor:
     case.validations = [*(case.validations or []), entry][-50:]
     evidence = f"{SPENT}{item}" if item else f"{wanted.provider}:{ref}"
     db.add(
-        _event(case.id, actor, "note", now, reason=f"Re-test started: {wanted.scope.target}"[:500], evidence=evidence)
+        case_event(case.id, actor, "note", now, reason=f"Re-test started: {wanted.scope.target}"[:500], evidence=evidence)
     )
     return ref
 
@@ -352,12 +353,13 @@ async def settle(
     events: Any = None,
 ) -> None:
     """Replace the claim by what the platform answered: a run, nothing, or a run nobody knows of."""
-    from app.services import ctem_case_loop as case_loop
+    from app.services.ctem.cases import validation_record
+    from app.services.ctem.risks import case_events as ctem_case_events
 
     entry = next((v for v in case.validations or [] if isinstance(v, dict) and v.get("ref") == claimed), None)
     case.validations = [v for v in case.validations or [] if v is not entry]
     if launch.error and not launch.unknown:
-        db.add(case_loop._event(case.id, actor, "note", now, reason=f"Re-test not started: {launch.error}"[:500]))
+        db.add(ctem_case_events.case_event(case.id, actor, "note", now, reason=f"Re-test not started: {launch.error}"[:500]))
         return
     run = {**((entry or {}).get("run") or {}), "state": "unknown" if launch.unknown else "running"}
     if launch.unknown:
@@ -365,7 +367,7 @@ async def settle(
     platform = platform_of(wanted.provider)
     label = platform.label if platform else wanted.provider
     assets = wanted.scope.assets
-    await case_loop.record_validation(
+    await validation_record.record_validation(
         db,
         case,
         provider=wanted.provider,
@@ -455,7 +457,8 @@ async def report(case_id: uuid.UUID, ref: str, provider: str, found: RetestResul
     from app.models.ctem_case import CtemCase
     from app.services import ctem_openaev_events as case_events
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem_case_loop import _event, case_data
+    from app.services.ctem.risks.case_events import case_event
+    from app.services.ctem.scoping.pending_events import case_data
     from app.services.ctem_case_routing import stamp_owners
     from app.services.ctem_loop_stream import publish_case_updates
     from app.services.platform_events import publish
@@ -472,7 +475,7 @@ async def report(case_id: uuid.UUID, ref: str, provider: str, found: RetestResul
         reason = f"Re-test finished, {found.result}: {found.detail}"[:500]
         evidence = f"{provider}:{ref}"[:300]
         db.add(
-            _event(
+            case_event(
                 case.id,
                 SYSTEM_ACTOR,
                 case_events.HISTORY_KIND,
