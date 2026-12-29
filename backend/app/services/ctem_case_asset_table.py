@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -134,10 +134,10 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         # #6858: the readings that are only the version of a finding its source closed. #7280: they are compared with
         # the fix and never served as running versions; dropped before the row is served.
         "_closed_readings": [],
-        # #7280: whether ``version_status`` rests on those alone, and the systems read with no build while the case
-        # holds a fix for them, when nothing else is missing; dropped before the row is served.
+        # #7280: whether ``version_status`` rests on those alone; dropped before the row is served.
         "_status_of_closed": False,
-        "_build_unread": [],
+        # #7280: what a "Fix unknown" row misses while the case holds its fix (``_UNCONFIRMED``).
+        "unconfirmed_fix": None,
         # #6721: every product of the case was read on the device at this time or later; ``None``: not known.
         "_read_since": None,
         # #6721: the Windows build lines of a "Fix unknown" row the case holds no fix for (``10.0.26300``).
@@ -804,10 +804,17 @@ def row_state(
 
 
 def _undecided_reason(row: Mapping[str, Any]) -> str:
-    """What a "Fix unknown" row on a version misses (pure, #7280): a reading of today, a system's build, or the fix."""
-    if unread := row.get("_build_unread"):
+    """What a "Fix unknown" row on a version misses (pure, #7280): what confirms its fix, else the fix itself."""
+    missing = row.get("unconfirmed_fix") or {}
+    if missing.get("kind") == "build":
+        unread = missing["systems"]
         return f"{', '.join(unread)}: build not read, so {'its' if len(unread) == 1 else 'their'} fix is not confirmed"
-    if set(row["running_versions"]) <= set(row.get("_closed_readings") or ()):
+    if missing.get("kind") == "range":
+        return (
+            f"{missing['version']} is later than the fix {missing['fix']}, but no affected range is stated, "
+            "so it is not confirmed"
+        )
+    if missing.get("kind") == "reading":
         return "no current version read on the device, so the fix its source reports is not confirmed"
     return "version read, no fixed version known for this product or platform"
 
@@ -1014,12 +1021,29 @@ def _added_sentence(
     return text, counts
 
 
-def _added_decision(no_fix: int, others: int) -> str:
+#: What a "Fix unknown" device misses when the case holds its fix (#7280, ``unconfirmed_fix``).
+_UNCONFIRMED = ("build", "range", "reading")
+
+
+def _fix_decision(no_fix: int, unconfirmed: Mapping[str, int]) -> str:
+    """What settles the "Fix unknown" devices of the case (pure, #7280): a fix already recorded is never asked for."""
+    if not any(unconfirmed.values()):
+        return "set the fixed version of the product"
+    if not no_fix and not unconfirmed["range"]:
+        return "read the current version of those devices (inventory sync or a retest)"
+    if not no_fix and unconfirmed["range"] == sum(unconfirmed.values()):
+        return "have a source state the affected range"
+    return "give what the state of each device says is missing"
+
+
+def _added_decision(no_fix: int, others: int, *, no_range: int = 0) -> str:
     """What a person can do for the devices beside the case no fix alone settles (pure, #6724).
 
     A new reading never settles a device whose fix is not known, and no screen accepts the risk on a device that is
     not on the case: neither is ever advised.
     """
+    if no_range:
+        return "give what the state of each device that is not on this case says is missing"
     if not no_fix:
         return "read the devices that are not on this case again"
     if not others:
@@ -1152,6 +1176,7 @@ def closing(
             **dict.fromkeys(_ADDED_COUNTS, 0),
             "added_unsettled": 0,
             "added_fix_unknown": 0,
+            "added_no_range": 0,
             "closed": False,
             "case_left": 0,
             "case_dropped": 0,
@@ -1190,14 +1215,20 @@ def closing(
         for r in rows
         if missing
         and r["state"] == "fix_unknown"
+        and not r.get("unconfirmed_fix")
         and (not r.get("missing_fix_lines") or r.get("affected_no_fix") or r.get("second_copy"))
     )
-    if counts["fix_unknown"]:
+    # #7280: the case holds the fix of these: what is missing is a build, a reading of today or an affected range.
+    unconfirmed = {
+        kind: sum(1 for r in rows if (r.get("unconfirmed_fix") or {}).get("kind") == kind) for kind in _UNCONFIRMED
+    }
+    no_fix_known = counts["fix_unknown"] - sum(unconfirmed.values())
+    if no_fix_known:
         others = f"; {_devices(no_line)} not settled by it" if no_line else ""
         what = f" ({no_line_reason(missing)}{others})" if missing else ""
-        blockers.append(
-            f"{counts['fix_unknown']} device{'s' if counts['fix_unknown'] != 1 else ''} with no known fix{what}"
-        )
+        blockers.append(f"{_devices(no_fix_known)} with no known fix{what}")
+    if any(unconfirmed.values()):
+        blockers.append(f"{_devices(sum(unconfirmed.values()))} whose fix is not confirmed")
     if ambiguous:
         blockers.append(f"{ambiguous} device{'s' if ambiguous != 1 else ''} with an ambiguous name")
     unlisted = sum(1 for r in rows if r["state"] == "no_data" and r.get("state_reason") == NO_SOFTWARE_REASON)
@@ -1278,7 +1309,7 @@ def closing(
     text += apart_text
     decision = None
     if counts["fix_unknown"]:
-        decision = "set the fixed version of the product, or accept the risk on those devices"
+        decision = f"{_fix_decision(no_fix_known, unconfirmed)}, or accept the risk on those devices"
     elif ambiguous or no_data or held or old["holding"]:
         decisions = []
         if ambiguous:
@@ -1301,18 +1332,21 @@ def closing(
     elif empty:
         decision = NO_DEVICE_DECISION
     # #6724: a device beside the case the close waits for, whose state no fix alone settles, needs a person too.
-    open_states = [
-        r["state"]
+    open_rows = [
+        r
         for r in added
         if case_state not in _CLOSED_STATES
         and r["state"] in ("fix_unknown", "no_data", "not_proven", "old_reading")
         and holds_close(r, led_by_checks=led_by_checks)
     ]
-    unsettled, no_fix = len(open_states), open_states.count("fix_unknown")
+    kinds = [(r.get("unconfirmed_fix") or {}).get("kind") for r in open_rows]
+    unsettled, no_range = len(open_rows), kinds.count("range")
+    # #7280: a new reading settles the ones whose build or version of today is missing.
+    no_fix = sum(1 for r, kind in zip(open_rows, kinds, strict=True) if r["state"] == "fix_unknown" and not kind)
     if unsettled:
         closable = False
         blockers.append(f"{_devices(unsettled)} not on this case to settle")
-        decision = decision or _added_decision(no_fix, unsettled - no_fix)
+        decision = decision or _added_decision(no_fix, unsettled - no_fix, no_range=no_range)
     return {
         "counts": counts,
         "closable": closable,
@@ -1328,6 +1362,8 @@ def closing(
         **added_counts,
         "added_unsettled": unsettled,
         "added_fix_unknown": no_fix,
+        "added_no_range": no_range,
+        "fix_unconfirmed": unconfirmed,
         "closed": closed,
         "case_left": case_left if closed else 0,
         "case_dropped": case_dropped,
@@ -1623,6 +1659,32 @@ def _builds_unread(
     ]
     others = [label for label in read if label not in unread]
     return unread if reported_fixed or _statuses(others, fix_keys, flaw) <= {"fixed"} else []
+
+
+def _past_the_fix(labels: Iterable[str], fix_of: Callable[[str], Fix | None], flaw: Any) -> dict[str, str] | None:
+    """The reading later than the one fix of its product that only an affected range can confirm (pure, #7280).
+
+    ``None`` when a range is stated, when another reading is not at its fix, or when the product has several fixes or
+    is an operating system: there the fix of the reading's own line is what is missing.
+    """
+    from app.services.ctem_case_versions import FIX_NOT_KNOWN_FOR_LINE
+    from app.services.ctem_fixed_version import compare_versions
+
+    if flaw is not None and flaw.ranges:
+        return None
+    past = None
+    for label in labels:
+        fix = fix_of(label)
+        status, reason, _own = _status_of(label, [label], fix, flaw)
+        if status == "fixed":
+            continue
+        fixes = _fixes(fix)
+        if reason != FIX_NOT_KNOWN_FOR_LINE or len(fixes) != 1 or ctem_case_products.is_system(label):
+            return None
+        if (compare_versions(_version_of(label, False), fixes[0]) or 0) <= 0:
+            return None
+        past = past or {"version": label, "fix": fixes[0]}
+    return past
 
 
 def fold(
@@ -2015,13 +2077,18 @@ def fold(
             # The fix of the version's own line; every line while no version is read, none on a line without a fix.
             row["fixed_version"] = line_fix or (None if status else _fix_text(target))
         row.pop("_closed_on")
-        row["_build_unread"] = _builds_unread(
-            [v for v in row["running_versions"] if v not in closed_readings],
-            built,
-            fix_keys,
+        current = [v for v in row["running_versions"] if v not in closed_readings]
+        reported_fixed = any(s["state"] == "fixed" for s in row["sources"])
+        if no_build := _builds_unread(current, built, fix_keys, flaw, reported_fixed=reported_fixed):
+            row["unconfirmed_fix"] = {"kind": "build", "systems": no_build}
+        elif past := _past_the_fix(
+            current,
+            lambda label: fix_of_reading(label, fix_keys) or (fix if len(product_names) <= 1 else None),
             flaw,
-            reported_fixed=any(s["state"] == "fixed" for s in row["sources"]),
-        )
+        ):
+            row["unconfirmed_fix"] = {"kind": "range", **past}
+        elif closed_readings and not current:
+            row["unconfirmed_fix"] = {"kind": "reading"}
         checked = None
         if led_by_checks:
             row["aliases"] = other_names
@@ -2074,7 +2141,8 @@ def fold(
         if row["state"] in SETTLED_STATES:
             row["affected"] = False
         row.pop("_closed_readings")
-        row.pop("_build_unread")
+        if row["state"] != "fix_unknown" or row["state_reason"] != _undecided_reason(row):
+            row["unconfirmed_fix"] = None
         of_closed = row.pop("_status_of_closed")
         # A state that rests on the closed version alone keeps it, so the row never contradicts itself.
         rests_on_it = of_closed and row["state"] == "exposed" and row["state_reason"].endswith(_BELOW_FIX)

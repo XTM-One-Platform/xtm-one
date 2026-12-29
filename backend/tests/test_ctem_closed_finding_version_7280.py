@@ -126,6 +126,62 @@ def test_the_missing_build_is_named_only_when_nothing_else_is_missing() -> None:
     assert reason(server, "Windows Server 2025") == ("Windows Server 2025: build not read, so its fix is not confirmed")
 
 
+def _closing(*versions: str, fix: str | None = "152.0.7977.82", flaw: Any = None) -> tuple[dict[str, Any], Any]:
+    """The first row and the closing block of a case on Chrome, one device per version."""
+    assets = [
+        {"name": f"pc-{n}", "asset_id": f"a{n}", "in_inventory": True, "status": "not_comparable", "versions": [v]}
+        for n, v in enumerate(versions)
+    ]
+    out = table.fold(
+        affected={"assets": assets},
+        findings=[],
+        products=[("Google Chrome", fix)],
+        remediation_kind="patch",
+        flaw=flaw,
+        now=NOW,
+    )
+    return out["rows"][0], out["closing"]
+
+
+def test_a_version_past_the_only_fix_asks_for_the_affected_range() -> None:
+    row, closing = _closing("Google Chrome 159.0.8154.113", "Google Chrome 159.0.8154.113")
+    assert row["state"] == "fix_unknown"
+    assert row["unconfirmed_fix"] == {
+        "kind": "range",
+        "version": "Google Chrome 159.0.8154.113",
+        "fix": "152.0.7977.82",
+    }
+    assert row["state_reason"] == (
+        "Google Chrome 159.0.8154.113 is later than the fix 152.0.7977.82, but no affected range is stated, "
+        "so it is not confirmed"
+    )
+    assert closing["decision"] == "have a source state the affected range, or accept the risk on those devices"
+    assert closing["text"] == "No device left to fix, but 2 devices whose fix is not confirmed: a person decides."
+    assert closing["fix_unconfirmed"] == {"build": 0, "range": 2, "reading": 0}
+
+
+def test_a_product_with_no_fix_keeps_its_sentence_and_its_decision() -> None:
+    row, closing = _closing("Google Chrome 159.0.8154.113", fix=None)
+    assert (row["state"], row["unconfirmed_fix"]) == ("fix_unknown", None)
+    assert row["state_reason"] == "version read, no fixed version known for this product or platform"
+    assert closing["decision"] == "set the fixed version of the product, or accept the risk on those devices"
+    assert "1 device with no known fix" in closing["text"]
+
+
+@pytest.mark.parametrize(
+    ("no_fix", "build", "stated", "said"),
+    [
+        (1, 0, 0, "set the fixed version of the product"),
+        (0, 2, 0, "read the current version of those devices (inventory sync or a retest)"),
+        (0, 0, 2, "have a source state the affected range"),
+        (0, 1, 1, "give what the state of each device says is missing"),
+        (1, 1, 0, "give what the state of each device says is missing"),
+    ],
+)
+def test_the_decision_asks_for_what_is_missing(no_fix: int, build: int, stated: int, said: str) -> None:
+    assert table._fix_decision(no_fix, {"build": build, "range": stated, "reading": 0}) == said
+
+
 def test_a_device_only_a_closed_finding_reads_never_says_a_version_was_read() -> None:
     """The system's closed build and a product with no fix: undecided, with nothing read today."""
     closed = _finding(
@@ -138,7 +194,7 @@ def test_a_device_only_a_closed_finding_reads_never_says_a_version_was_read() ->
     for products in (TWO, [(WINDOWS, BUILD_FIX)], [(WINDOWS, "10.0.26100.10251")]):
         row = _fold(closed, products=products)
         assert (row["running_versions"], row["version_status"]) == ([], "not_read")
-        assert "version read" not in row["state_reason"]
+        assert "version read," not in row["state_reason"]
 
 
 @pytest.mark.parametrize("today_first", [True, False])

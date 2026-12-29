@@ -25289,6 +25289,7 @@
   "{source} reports it fixed": "{source} reports it fixed",
   "The inventory reads the device and the product is not on it": "The inventory reads the device and the product is not on it",
   "Version read, no fixed version known for this product or platform": "Version read, no fixed version known for this product or platform",
+  "{count, plural, one {{systems}: build not read, so its fix is not confirmed} other {{systems}: builds not read, so their fixes are not confirmed}}": "{count, plural, one {{systems}: build not read, so its fix is not confirmed} other {{systems}: builds not read, so their fixes are not confirmed}}",
   "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}": "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}",
   "{count, plural, one {No fix recorded for Windows build line {lines}, nor for {versions}, also affected} other {No fix recorded for Windows build lines {lines}, nor for {versions}, also affected}}": "{count, plural, one {No fix recorded for Windows build line {lines}, nor for {versions}, also affected} other {No fix recorded for Windows build lines {lines}, nor for {versions}, also affected}}",
   "Not in the inventory, and no source reports it": "Not in the inventory, and no source reports it",
@@ -25321,6 +25322,7 @@
   "No device is left to fix, but {blockers}: a person decides.": "No device is left to fix, but {blockers}: a person decides.",
   "No device listed here is left to fix, but {blockers}: the case stays open.": "No device listed here is left to fix, but {blockers}: the case stays open.",
   "Set the fixed version of the product, or accept the risk on those devices.": "Set the fixed version of the product, or accept the risk on those devices.",
+  "Have a source state the affected range, or accept the risk on those devices.": "Have a source state the affected range, or accept the risk on those devices.",
   "{count, plural, one {Record the fix of Windows build line {lines}, or accept the risk on those devices.} other {Record the fixes of Windows build lines {lines}, or accept the risk on those devices.}}": "{count, plural, one {Record the fix of Windows build line {lines}, or accept the risk on those devices.} other {Record the fixes of Windows build lines {lines}, or accept the risk on those devices.}}",
   "Read those devices (an inventory sync or a retest), or set them apart.": "Read those devices (an inventory sync or a retest), or set them apart.",
   "Have those devices report again or retest them, else set them apart or accept the risk.": "Have those devices report again or retest them, else set them apart or accept the risk.",
@@ -25901,5 +25903,11 @@
   "No device of the case is left to act on.": "No device of the case is left to act on.",
   "Assets with nothing left to do: fixed, closed on the case, not exposed, not affected or accepted.": "Assets with nothing left to do: fixed, closed on the case, not exposed, not affected or accepted.",
   "{count, plural, one {{shown} device still open on this case, of {total}} other {{shown} devices still open on this case, of {total}}}": "{count, plural, one {{shown} device still open on this case, of {total}} other {{shown} devices still open on this case, of {total}}}",
-  "Assets still open": "Assets still open"
+  "Assets still open": "Assets still open",
+  "{version} is later than the fix {fix}, but no affected range is stated, so it is not confirmed": "{version} is later than the fix {fix}, but no affected range is stated, so it is not confirmed",
+  "No current version read on the device, so the fix its source reports is not confirmed": "No current version read on the device, so the fix its source reports is not confirmed",
+  "{count, plural, one {the fix is not confirmed on {shown} device} other {the fix is not confirmed on {shown} devices}}": "{count, plural, one {the fix is not confirmed on {shown} device} other {the fix is not confirmed on {shown} devices}}",
+  "Read the current version of those devices (an inventory sync or a retest), or accept the risk on those devices.": "Read the current version of those devices (an inventory sync or a retest), or accept the risk on those devices.",
+  "Give what the state of each device says is missing, or accept the risk on those devices.": "Give what the state of each device says is missing, or accept the risk on those devices.",
+  "Give what the state of each device that is not on this case says is missing.": "Give what the state of each device that is not on this case says is missing."
 }
