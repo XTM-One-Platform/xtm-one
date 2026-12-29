@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_consistency as consistency
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.reporting import case_consistency as consistency
 
 NOW = datetime(2027, 3, 9, 9, 0, tzinfo=UTC)
 READ, CLOSED = "2027-03-08T00:00:00+00:00", "2027-03-02T00:00:00+00:00"
