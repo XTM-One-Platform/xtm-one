@@ -320,7 +320,9 @@ export default function CtemCases() {
       sortValue: caseAssetsSort,
       csv: (c) => c.asset_count,
       firstSort: "desc",
-      hideBelow: "6xl",
+      // Steps aside at 1728 with KEV and Created: on a list of mixed priorities and statuses the default columns
+      // must fit in FR and ES (UX round 1 on #7242, B1; pinned in cases-columns.test.ts).
+      hideBelow: "9xl",
       hideable: true,
     },
     { key: "open_assets", header: "Assets still open", cell: () => null, csv: openCaseAssets, exportOnly: true },
