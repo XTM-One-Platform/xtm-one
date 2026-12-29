@@ -4630,6 +4630,10 @@ def test_capture_tool_attaches_the_pixels_of_the_slides_it_was_asked_for(monkeyp
     assert len(result.files) == 2
     assert [ref.content_type for ref in result.files] == ["image/png", "image/png"]
     assert "Captured slide(s) 1, 4" in result.content
+    # Each capture is named by its file id next to its slide, outside the claim
+    # the loop cuts with the pixels.
+    kept = result.content.replace(result.attachment_sentence, "")
+    assert f"slide 1 = file_id {result.files[0].file_id}, slide 4 = file_id {result.files[1].file_id}" in kept
     assert "(6 in the deck" in result.content
     # Each capture carries the pixels of the slide it claims, not of the nth
     # image the renderer happened to return.

@@ -1668,6 +1668,19 @@ class ChatMessage:
     # drops the files. Never sent apart from ``content``, never stored: neither
     # are a stored result's files.
     attachment_sentence: str = ""
+    # On a TOOL result showing images: the ask to save notes on them the loop
+    # ended ``content`` with (``agent_loop._image_notes_ask``). It holds only
+    # while the pixels are there: cut when they are dropped, and never stored.
+    image_notes_ask: str = ""
+
+    def without_image_notes_ask(self) -> str:
+        """``content`` without the ask the loop ended it with: what is true once the pixels are gone."""
+        content = self.content or ""
+        if not self.image_notes_ask or self.image_notes_ask not in content:
+            return content
+        # The last one: the loop's own, never a look-alike in the tool's text.
+        head, _, tail = content.rpartition(self.image_notes_ask)
+        return head.rstrip() + tail
 
 
 @dataclass

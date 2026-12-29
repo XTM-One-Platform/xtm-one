@@ -59,7 +59,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlparse
 
 from app.core.utils import format_exception_message
-from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, file_notes_offered, offered_tools
 from app.tools.effects import Effects
 
 from ._shared import format_file_size, logger, persist_tool_artifact
@@ -653,8 +653,12 @@ def build_fetch_image_asset_tool(
                 f"{summary_line}\n"
                 "Use the file_id where a block takes an image (image, logo_grid / logo_wall, a profiles "
                 "line's logo_file_id or photo_file_id) or bind it to a template with "
-                "attach_template_asset so it is reusable across decks. Save what it shows "
-                "with annotate_file if you will need to recall it."
+                "attach_template_asset so it is reusable across decks."
+                + (
+                    " Save what it shows with annotate_file if you will need to recall it."
+                    if file_notes_offered(offered_tools())
+                    else ""
+                )
             ),
         )
 

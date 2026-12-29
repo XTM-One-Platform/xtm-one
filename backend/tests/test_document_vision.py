@@ -327,6 +327,11 @@ async def test_rendered_pages_ride_back_as_images_the_model_can_see(monkeypatch)
     assert len(result.files) == 2
     assert all(file_ref.is_image for file_ref in result.files)
     assert len(saved) == 2
+    # Each page is named by its file id next to its number, outside the claim
+    # the loop cuts with the pixels.
+    kept = result.content.replace(result.attachment_sentence, "")
+    first, last = result.files
+    assert f"page 1 = file_id {first.file_id}, page 5 = file_id {last.file_id}" in kept
     # The agent is told the colours it names off a page are estimates, because
     # that is the one claim it must not make silently.
     assert "ESTIMATE" in result.content.upper()

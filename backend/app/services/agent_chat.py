@@ -603,6 +603,7 @@ def strip_file_content_from_history(
                 _provider_extra=msg._provider_extra,
                 tool_reveal=msg.tool_reveal,
                 attachment_sentence=msg.attachment_sentence,
+                image_notes_ask=msg.image_notes_ask,
             )
         )
     return cleaned

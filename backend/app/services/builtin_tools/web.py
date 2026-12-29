@@ -796,6 +796,7 @@ def build_browser_tool(
         url = f"/api/v1/chat/files/{file_ref.file_id}/download"
         if show_to_user:
             handover = (
+                f"file_id {file_ref.file_id}. "
                 "Also include this EXACT Markdown in your response "
                 "(use the relative path verbatim, do NOT prepend any domain "
                 f"or hostname) so the image renders for the human: "

@@ -474,6 +474,9 @@ def _entries(messages: list[ChatMessage]) -> list[dict]:
     entries: list[dict] = []
     for message in messages:
         entry: dict = {"role": message.role, "content": message.content}
+        if message.image_notes_ask:
+            # The files are not stored, so the ask to look at them is not either.
+            entry["content"] = message.without_image_notes_ask()
         if message.tool_calls:
             entry["tool_calls"] = [
                 {"id": call.id, "name": call.name, "arguments": _json_value(call.arguments)}
