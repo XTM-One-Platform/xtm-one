@@ -34,7 +34,7 @@ from app.api.deps import get_current_user, require_admin
 from app.core.config import settings
 from app.core.database import async_session, get_db
 from app.core.redis import redis_client
-from app.models.ctem_case import CASE_STATES
+from app.models.ctem_case import CASE_STATES, OPEN_STATES
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.models.user import User
 from app.services import ctem_accepted_risks as accepted_risks
@@ -47,6 +47,7 @@ from app.services import ctem_case_routing as case_routing
 from app.services import ctem_case_stall as case_stall
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions as case_versions
+from app.services import ctem_case_waits as case_waits
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_list_query as list_query_of
 from app.services import ctem_cases_overview as overview
@@ -403,7 +404,7 @@ async def list_ctem_cases(
     if list_query is not None:
         list_query = list_query_of.replace_viewer(list_query, str(user.id), await _my_teams(db, user.id))
         async with view_of.timed("list-query"):
-            matched, list_extra = await _list_mode(db, read, list_query)
+            matched, list_extra = await _list_mode(db, read, list_query, primary.id)
         ordered = matched
     else:
         matched = search_rows(read.rows, q)
@@ -446,6 +447,10 @@ async def list_ctem_cases(
     # When the loop looks again at a deferred case, and for what (#4309): its armed loop reminder.
     async with view_of.timed("next-check"):
         await case_stall.with_next_check(db, rows)
+    # What each open case waits on, one reading for the list, the Kanban, the filter and the case page (#7226);
+    # a row the list's own history read already answered keeps its answer.
+    async with view_of.timed("waits-on"):
+        await case_waits.with_waits(db, rows, primary.id, catch_up_read=True)
     visibility = read.visibility
     async with view_of.timed("extras"):
         target = await ticketing.ticketing_target(db)
@@ -554,7 +559,9 @@ async def _owner_names(db: AsyncSession, rows: list[dict[str, Any]]) -> dict[str
     return names
 
 
-async def _with_list_history(db: AsyncSession, rows: list[dict[str, Any]], view: Any) -> None:
+async def _with_list_history(
+    db: AsyncSession, rows: list[dict[str, Any]], view: Any, organization_id: uuid.UUID
+) -> None:
     """Add the history fields the list filters, sorts and groups on (phase, opened by, waits on), in place."""
     from app.services import ctem_case_delete as case_delete
 
@@ -564,10 +571,11 @@ async def _with_list_history(db: AsyncSession, rows: list[dict[str, Any]], view:
         row.update(view_of.case_position(events, view, row.get("owner_user_id"), state=row.get("state")))
         row["opened_by"] = case_delete.origin(events)
     await case_stall.with_next_check(db, rows)
+    await case_waits.with_waits(db, rows, organization_id)
 
 
 async def _list_mode(
-    db: AsyncSession, read: _ListRead, query: list_query_of.ListQuery
+    db: AsyncSession, read: _ListRead, query: list_query_of.ListQuery, organization_id: uuid.UUID
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The ordered matches of the Cases list's state and its counts (#6141).
 
@@ -583,7 +591,7 @@ async def _list_mode(
     if history_read:
         # Copies: the shared read stays as built for the other pages (#4166).
         scoped = copy.deepcopy(scoped)
-        await _with_list_history(db, scoped, read.view)
+        await _with_list_history(db, scoped, read.view, organization_id)
     names = await _owner_names(db, scoped) if query.sort == "owner" else {}
     found = list_query_of.answer(scoped, query, now, names, history_read=history_read, chips_from=read.rows)
     extra: dict[str, Any] = {"chip_counts": found.chip_counts, "facet_counts": found.facet_counts}
@@ -1534,13 +1542,13 @@ async def get_ctem_case(
         # #6303: the decision cards and the decision route need none of the details: read beside them, never
         # after them, one statement after the other (1.3 to 2.0 s of a cached open on ctem.one, where a
         # statement costs a pod about 20 ms).
-        trail, inventory, settings_of, scopes, decisions, route = await asyncio.gather(
+        trail, inventory, settings_of, scopes, decisions, (route, waits) = await asyncio.gather(
             _trail_of(db, case, rendered, user.id),
             _inventory_of(case, rendered, events),
             _settings_of(case),
             _scopes_of(case, rendered),
             _decisions_of(case, user.id),
-            _decision_route_of(case, events),
+            _route_and_waits_of(case, events),
         )
     body = {**rendered, **trail, **inventory, **settings_of, **route}
     # #6338: the head counts the devices a source still reports open from the table's rows, on every case,
@@ -1569,6 +1577,8 @@ async def get_ctem_case(
 
     body["case_decisions"] = decisions
     body["waiting_on"] = ctem_gate_order.decisions_wait(body.get("waiting_on"), decisions, case.owner_user_id)
+    # The list's own reading of what the case waits on (#7226): a card the viewer may not read is said, never named.
+    body["waits_on"] = case_waits.reading(body, waits, datetime.now(UTC))
     timing = view_of.server_timing(phases)
     response.headers["Server-Timing"] = timing
     # #6303: the same phases in the logs, as the list writes its own: a slow open names its phase.
@@ -1676,17 +1686,19 @@ async def _decisions_of(case: Any, viewer_id: uuid.UUID) -> list[dict[str, Any]]
         )
 
 
-async def _decision_route_of(case: Any, events: list[Any]) -> dict[str, Any]:
-    """Who the case's decision cards go to, and whether its owner cannot decide (#5151), on a session of its own."""
+async def _route_and_waits_of(case: Any, events: list[Any]) -> tuple[dict[str, Any], case_waits.WaitReads]:
+    """Who the case's decision cards go to, and whether its owner cannot decide (#5151), then the store's part
+    of what the case waits on (#7226), one after the other on one session of their own."""
     from app.services import ctem_decision_routing as decision_routing
 
     async with view_of.timed("decision-route"), detail_session() as db:
         route = await decision_routing.route_decision(db, case)
+        waits = await case_waits.read(db, [case.id] if case.state in OPEN_STATES else [], case.organization_id)
     return {
         "decision_route": {"via": route.via, "recipient": route.recipient},
         decision_routing.OWNER_CANNOT_DECIDE: route.owner_cannot_decide,
         "owner_pinned": decision_routing.owner_pinned(events),
-    }
+    }, waits
 
 
 async def _waits_of(db: AsyncSession, rendered: dict[str, Any]) -> dict[str, Any]:

@@ -63,6 +63,7 @@ import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
 import { CaseNextCheckLine } from "./ctem/case-next-check";
 import { CaseEvidenceReadLine } from "./ctem/case-evidence-read";
+import { CaseWaitsOnLine } from "./ctem/case-waits-on";
 import { CaseTicketChip, CaseTicketOpenButton, CaseTicketRelinkNotice } from "./ctem/case-ticket";
 import { acceptanceMaxDay } from "./ctem/case-acceptance";
 import { CaseAcceptedRiskCard } from "./ctem/CaseAcceptedRiskCard";
@@ -317,6 +318,8 @@ export default function CtemCaseDetail() {
         // The open cards keyed outside the gate catalog, named when no gate waits (#5740).
         caseDecisions: kase?.case_decisions,
         heldGates,
+        // The list's reading (#7226): a card this viewer may not read is still said to be waited on.
+        waitsOn: kase?.waits_on,
       }),
     [kase, heldGates],
   );
@@ -926,6 +929,10 @@ export default function CtemCaseDetail() {
             </span>
             <CaseOwnedBy owner={kase.owner_fleet} fleets={fleets.data} caseId={kase.id} />
             <CaseLoopLine c={kase} now={now} />
+            {/* The list's own reading (#7226); the status chip already says a case waiting for decision, the loop card a queued one. */}
+            {kase.state !== "waiting_decision" && kase.waits_on?.kind !== "queued" && kase.waits_on?.kind !== "spent" && (
+              <CaseWaitsOnLine c={kase} ownerName={personName} />
+            )}
             <CaseEvidenceReadLine c={kase} />
             <CaseNextCheckLine c={kase} wrap />
             <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected />

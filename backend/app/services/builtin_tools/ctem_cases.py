@@ -1211,7 +1211,9 @@ async def case_read_extra(
     per-asset table with its provenance (#6307).
     """
     from app.services import ctem_case_routing as routing
+    from app.services import ctem_case_stall as stall
     from app.services import ctem_case_versions as case_versions
+    from app.services import ctem_case_waits as case_waits
     from app.services import ctem_gate_order
     from app.services import ctem_version_match as matching
 
@@ -1279,6 +1281,13 @@ async def case_read_extra(
     follow_up = await _ticket_follow_up(db, case)
     if follow_up is not None:
         extra["ticket_follow_up"] = follow_up
+    # #7226: the armed reminder the case page shows, and the one reading of what the case waits on.
+    row = {**rendered, **extra, "id": str(case.id)}
+    await stall.with_next_check(db, [row])
+    if row.get("next_check"):
+        extra["next_check"] = row["next_check"]
+    await case_waits.with_waits(db, [row], getattr(case, "organization_id", None))
+    extra["waits_on"] = row["waits_on"]
     extra.update(folded)
     return extra
 

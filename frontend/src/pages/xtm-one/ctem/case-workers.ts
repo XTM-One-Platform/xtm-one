@@ -22,7 +22,7 @@
  * worker, so a case only an observer hears reads "off" or "none", never
  * "Worked by".
  */
-import { isCaseDecisionCard, type CtemCaseDecisionCard, type CtemCaseGateRecord, type CtemCaseRun, type CtemCaseState } from "@/hooks/api/useCtemCasesApi";
+import { isCaseDecisionCard, type CtemCaseDecisionCard, type CtemCaseGateRecord, type CtemCaseRun, type CtemCaseState, type CtemCaseWaitsOn } from "@/hooks/api/useCtemCasesApi";
 import type { CaseCatchUp } from "./case-catch-up";
 
 /** The fields of an assignment the reader needs. */
@@ -309,6 +309,8 @@ export function caseLoopWait(input: {
   caseDecisions?: readonly CtemCaseDecisionCard[];
   /** The work item ids of the gates whose recorded answer is held (`useHeldGates`, #6580). */
   heldGates?: ReadonlySet<string>;
+  /** The server's reading (#7226): a decision card the viewer may not read is waited on, never named. */
+  waitsOn?: CtemCaseWaitsOn | null;
 }): CaseLoopWait {
   const waiting = [...(input.gates ?? []), ...(input.otherDecisions ?? [])].filter((g) => g.status === "waiting");
   const isHeld = (g: CtemCaseGateRecord) => !!g.work_item_id && !!input.heldGates?.has(g.work_item_id);
@@ -323,6 +325,7 @@ export function caseLoopWait(input: {
   // The backend lists them oldest first: the row names that one (UX round 1 on #5834, B4).
   if (cards.length > 0) return { kind: "decisions", count: cards.length, workItemId: cards[0].work_item_id ?? null, title: cards[0].title ?? null };
   if (waiting.length > 0) return { ...newest(waiting), held: true };
+  if (input.waitsOn?.kind === "decision" && input.state !== "waiting_decision") return { kind: "decisions", count: 1, workItemId: null };
   if (input.catchUp && input.catchUp.kind !== "none") return { kind: "catch_up", reading: input.catchUp };
   return input.state ? { kind: "stage", state: input.state } : { kind: "unknown" };
 }

@@ -153,15 +153,15 @@ describe("the catch-up cell's tooltip", () => {
 });
 
 describe("the cases list's Waits on cell", () => {
-  it("names the queued place, warns on spent asks and keeps '-' and the decision wait", async () => {
+  it("draws the server's reading of every open case, and '-' on a closed one alone (#7226)", async () => {
     get.mockResolvedValue({
       vertical: "cyber",
       counts: { new: 3, waiting_decision: 1 },
       cases: [
-        row({ id: "c1", title: "Queued case", catch_up: PLACE }),
-        row({ id: "c2", title: "Spent case", catch_up_spent: true }),
-        row({ id: "c3", title: "Plain case" }),
-        row({ id: "c4", title: "Decision case", state: "waiting_decision", waiting_on: { gate: "g", by: null, since: null } }),
+        row({ id: "c1", title: "Queued case", catch_up: PLACE, waits_on: { kind: "queued", facet: "agent", at: null } }),
+        row({ id: "c2", title: "Spent case", catch_up_spent: true, waits_on: { kind: "spent", facet: "nobody", at: null } }),
+        row({ id: "c3", title: "Plain case", waits_on: { kind: "none", facet: "nobody", at: null } }),
+        row({ id: "c4", title: "Decision case", state: "remediating", waits_on: { kind: "decision", facet: "person", at: null, by: null, gate: null } }),
       ],
       details_unavailable: [],
     });
@@ -170,8 +170,8 @@ describe("the cases list's Waits on cell", () => {
     expect(queued).toHaveTextContent("CTEM loop: queued 260/294");
     expect(screen.getByTestId("ctem-case-waits-on-spent")).toHaveTextContent("Not queued: asks spent");
     const plain = screen.getByText("Plain case").closest("tr")!;
-    expect(within(plain).queryByTestId("ctem-case-waits-on-queued")).toBeNull();
-    expect(within(plain).getAllByText("-").length).toBeGreaterThan(0);
+    expect(within(plain).getByTestId("ctem-case-waits-on")).toHaveTextContent("No next check");
+    expect(within(plain).getByTestId("ctem-case-waits-on")).toHaveClass("text-feedback-warning-primary");
     const decision = screen.getByText("Decision case").closest("tr")!;
     expect(within(decision).getByText("A decision")).toBeInTheDocument();
   });
