@@ -87,6 +87,17 @@ def test_the_required_check_still_runs_on_a_cancelled_run(workflow: str) -> None
     assert _bare(_jobs(workflow)[REQUIRED[workflow]]["if"]).startswith("always()")
 
 
+def test_a_failed_evidence_upload_never_stops_a_merge_group() -> None:
+    steps = _jobs("e2e.yml")["shard"]["steps"]
+    uploads = [step for step in steps if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
+    assert len(uploads) == 2, "the Playwright report and the test results"
+    for step in uploads:
+        assert _bare(step.get("continue-on-error")) == "github.event_name == 'merge_group'", step["name"]
+    # The tests themselves still turn the shard red.
+    tests = next(step for step in steps if step.get("name") == "Run E2E tests")
+    assert "continue-on-error" not in tests
+
+
 @pytest.mark.parametrize("workflow", WORKFLOW_PARAMS)
 def test_the_required_check_names_the_job_whose_step_failed(workflow: str) -> None:
     job = _jobs(workflow)[REQUIRED[workflow]]
