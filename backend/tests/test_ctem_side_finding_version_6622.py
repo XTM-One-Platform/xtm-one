@@ -19,8 +19,9 @@ import pytest
 
 from app.services import ctem_case_side_findings as side
 from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store, ctem_signals
+from app.services import ctem_signals
 from app.services.ctem.assets import stated_versions
+from app.services.ctem.cases import side_finding_record, signal_admission, signal_record
 
 CVE = "CVE-2025-49457"
 
@@ -212,13 +213,13 @@ async def test_the_close_guard_reports_the_state_the_gate_left(monkeypatch: pyte
     async def history(*_a: Any, **_k: Any) -> list[Any]:
         return []
 
-    monkeypatch.setattr(ctem_signals, "record_signal", record_signal)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", decide)
+    monkeypatch.setattr(signal_record, "record_signal", record_signal)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", decide)
     monkeypatch.setattr(side, "history_of", history)
     monkeypatch.setattr(side, "_held", lambda _events: [(_parsed(), None)])
     case = SimpleNamespace(id="c-1", organization_id="org", keys=[])
     report: list[dict[str, Any]] = []
-    failed = await side.record_pending_before_close(Db(), case, actor="agent", now=_now(), report=report)  # type: ignore[arg-type]
+    failed = await side_finding_record.record_pending_before_close(Db(), case, actor="agent", now=_now(), report=report)  # type: ignore[arg-type]
     assert failed == []
     assert report[0]["state"] == "to_validate" and report[0]["reason_code"] == "version_not_verified"
 

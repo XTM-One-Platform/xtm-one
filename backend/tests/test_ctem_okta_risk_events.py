@@ -15,6 +15,7 @@ import pytest
 from app.integrations.providers.okta import signals as risk
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
+from app.services.ctem.signals import source_paths
 from app.services.ctem.sources import schedule
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000bb")
@@ -106,7 +107,7 @@ def test_the_spec_records_on_path_10_lens_world_subject_identity() -> None:
 
 
 def test_the_okta_source_is_on_path_10_off_by_default_and_bound_when_connected() -> None:
-    (source,) = [s for s in sources.PATH_SOURCES["credential_leak"] if s.provider == "okta"]
+    (source,) = [s for s in source_paths.PATH_SOURCES["credential_leak"] if s.provider == "okta"]
     assert source.kind == "sync" and source.default_on is False
     assert ("okta", "sync") in sources.sync_pairs({"okta": {"i-1"}})
     assert ctem_signals.provider_name("okta") == "Okta"

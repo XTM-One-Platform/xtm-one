@@ -30,6 +30,7 @@ from app.services import ctem_signals as signals
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import CTEM_ADMIN_TOOL_NAMES, PASS_OUTCOMES_TOOL, build_ctem_admin_tools
 from app.services.builtin_tools.ctem_signals import signal_sources_report
+from app.services.ctem.signals import source_paths
 from app.services.inventory import query as q
 
 ORG = uuid.uuid4()
@@ -50,7 +51,7 @@ def _handler(user_id: str, name: str) -> Any:
 
 def _bound_on(path: str) -> Any:
     bound = sources.BoundSources()
-    for s in sources.PATH_SOURCES[path]:
+    for s in source_paths.PATH_SOURCES[path]:
         bound.add((s.provider, s.kind))
     return bound
 
@@ -78,8 +79,8 @@ def test_a_silent_live_path_says_why_with_its_last_evaluation() -> None:
 
 
 def test_a_path_with_signals_carries_its_counts_and_no_silent_reason() -> None:
-    first = sources.PATH_SOURCES["third_party_event"][0]
-    key = sources.source_key(first.provider, first.kind, first.name)
+    first = source_paths.PATH_SOURCES["third_party_event"][0]
+    key = source_paths.source_key(first.provider, first.kind, first.name)
     seen = {"count_30d": 4, "last_signal_at": "2026-11-28T10:00:00+00:00"}
     (path,) = signal_sources_report(
         _bound_on("third_party_event"),

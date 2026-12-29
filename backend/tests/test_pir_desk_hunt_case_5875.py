@@ -27,6 +27,7 @@ from app.services import ctem_case_stall as stall
 from app.services import ctem_gate_order as order
 from app.services import pir_desk_case_fold as pir
 from app.services import work_item as work_item_service
+from app.services.ctem.cases import open_gates
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner
 
@@ -43,12 +44,12 @@ DRAFT_KEY = "opencti:pir-desk:approval:draft:d7a1b2c3-1111-4000-8000-ccccccccccc
 
 def test_a_hunt_card_is_a_decision_of_its_case() -> None:
     payload = {"draft_scope": "hunt", "threat_id": THREAT_T, "ctem_case_id": CASE_T}
-    assert order.pir_card_scope(payload, DRAFT_KEY) == order.PIR_HUNT_SCOPE
+    assert order.pir_card_scope(payload, DRAFT_KEY) == open_gates.PIR_HUNT_SCOPE
 
 
 def test_a_filing_card_is_outside_cases_even_with_a_case_link() -> None:
     payload = {"draft_scope": "filing", "ctem_case_ids": [CASE_A], "related_case_ids": [CASE_A]}
-    assert order.pir_card_scope(payload, DRAFT_KEY) == order.PIR_FILING_SCOPE
+    assert order.pir_card_scope(payload, DRAFT_KEY) == open_gates.PIR_FILING_SCOPE
 
 
 def test_a_legacy_draft_card_with_one_threat_and_its_one_case_stays_hunt() -> None:
@@ -63,7 +64,7 @@ def test_a_legacy_draft_card_serving_several_cases_or_threats_reads_as_filing() 
     many_threats = {"threat_ids": [THREAT_T, THREAT_U], "ctem_case_id": CASE_T}
     no_threat = {"ctem_case_ids": [CASE_T]}
     for payload in (many_cases, many_threats, no_threat, {}, None):
-        assert order.pir_card_scope(payload, DRAFT_KEY) == order.PIR_FILING_SCOPE
+        assert order.pir_card_scope(payload, DRAFT_KEY) == open_gates.PIR_FILING_SCOPE
 
 
 def test_a_legacy_hits_or_followup_card_is_about_one_threat() -> None:
@@ -89,8 +90,8 @@ async def test_pending_decisions_keeps_hunt_cards_and_drops_filing_cards(monkeyp
 
     async def pir_cards(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         return [
-            {"work_item_id": "hunt", "scope": order.PIR_HUNT_SCOPE, "_at": "1"},
-            {"work_item_id": "filing", "scope": order.PIR_FILING_SCOPE, "_at": "2"},
+            {"work_item_id": "hunt", "scope": open_gates.PIR_HUNT_SCOPE, "_at": "1"},
+            {"work_item_id": "filing", "scope": open_gates.PIR_FILING_SCOPE, "_at": "2"},
         ]
 
     monkeypatch.setattr(order, "_open_execution_faults", no_cards)

@@ -239,6 +239,7 @@ async def test_a_gap_reads_which_controls_nothing_can_score(monkeypatch: pytest.
     from app.core import database
     from app.services import ctem_validation_healthcheck as healthcheck
     from app.services import ctem_validation_window as window
+    from app.services.ctem.cases import validation_state
     from app.services.ctem.core import product_credentials
 
     class _Session:
@@ -268,5 +269,5 @@ async def test_a_gap_reads_which_controls_nothing_can_score(monkeypatch: pytest.
     monkeypatch.setattr(healthcheck, "_scope_like_the_tools", _scoped)
     monkeypatch.setattr(_common, "_api", api)
     assert await window.control_measurability("u-1", "i-1") == (set(), set())  # off in the unit suite
-    monkeypatch.setattr(window, "ACTIVE", True)
+    monkeypatch.setattr(validation_state, "ACTIVE", True)
     assert await window.control_measurability("u-1", "i-1") == ({"vulnerability"}, {"detection", "prevention"})

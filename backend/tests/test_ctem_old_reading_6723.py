@@ -15,6 +15,7 @@ from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_consistency as consistency
 from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_old_reading as old_reading
+from app.services.ctem.risks import close_reasons
 from app.services.ctem_old_reading import Contact
 from app.services.inventory import asset_records as records
 from app.services.inventory import platform_import as imp
@@ -151,9 +152,9 @@ def test_the_closing_line_and_the_close_pass_agree() -> None:
     beside = _fold(_asset("lap-1", _judge(GONE, named=True)), _asset("lap-2", gone))
     assert beside["closing"]["old_reading"] == COUNTS | {"holding": 1, "released": 1}
     assert {r["name"]: r["old_reading"]["holds_close"] for r in beside["rows"]} == {"lap-1": True, "lap-2": False}
-    aside = close.Verdict("lap-2", close.LEFT_ASIDE, "")
+    aside = close_reasons.Verdict("lap-2", close.LEFT_ASIDE, "")
     assert close.settles([aside]) is False
-    assert close.settles([aside, close.Verdict("ws-1", close.NOT_AFFECTED, "")]) is True
+    assert close.settles([aside, close_reasons.Verdict("ws-1", close_reasons.NOT_AFFECTED, "")]) is True
 
 
 def test_a_finding_still_open_at_a_source_is_exposed_whatever_the_reading() -> None:
@@ -173,7 +174,7 @@ def test_a_finding_still_open_at_a_source_is_exposed_whatever_the_reading() -> N
 # --- the close pass
 
 
-def _verdict(old: dict[str, Any] | None, **over: Any) -> close.Verdict:
+def _verdict(old: dict[str, Any] | None, **over: Any) -> close_reasons.Verdict:
     row = _asset("lap-2", old)
     seen = {row["asset_id"]: ("intune", _at(40))}
     return close.member_verdict({**row, **over}, now=NOW, stale_days=30, seen=seen)

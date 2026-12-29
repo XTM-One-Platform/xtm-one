@@ -31,6 +31,8 @@ from app.services import ctem_signal_inbox_metrics as metrics
 
 # The inbox imports it on its first fold (0.2 s): loaded here, the load test measures the drain alone.
 from app.services import ctem_signal_listeners as _listeners  # noqa: F401
+from app.services.ctem.cases import inbox_drain
+from app.services.ctem.scoping import gate_reads
 from app.services.inventory import asset_store as store
 
 
@@ -202,7 +204,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, table: _Table, record: Any) -> None:
     from app.core import database
 
     monkeypatch.setattr(database, "async_session", table.session)
-    monkeypatch.setattr(inbox, "record", record)
+    monkeypatch.setattr(inbox_drain, "record", record)
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete_many", table.delete_many)
     monkeypatch.setattr(inbox, "_give_back", table.give_back)
@@ -215,7 +217,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, table: _Table, record: Any) -> None:
 
 async def test_one_row_whose_settling_raises_fails_that_row_only(monkeypatch: pytest.MonkeyPatch) -> None:
     table = _Table(_rows(5))
-    real = inbox._record_row
+    real = inbox_drain._record_row
 
     async def record_row(row: Any, counts: dict[str, int]) -> bool:
         if row[0] == 2:
@@ -226,8 +228,8 @@ async def test_one_row_whose_settling_raises_fails_that_row_only(monkeypatch: py
         return True
 
     _patch(monkeypatch, table, record)
-    monkeypatch.setattr(inbox, "_record_row", record_row)
-    counts = await inbox.drain(5)
+    monkeypatch.setattr(inbox_drain, "_record_row", record_row)
+    counts = await inbox_drain.drain(5)
     assert counts["recorded"] == 4
     assert sorted(table.deleted) == [0, 1, 3, 4]
     # The failed row is never deleted: its lease is given back, its attempts untouched.
@@ -238,11 +240,11 @@ async def test_a_connect_timeout_in_one_worker_never_fails_the_others(monkeypatc
     async def drain(limit: int, *, deadline: float | None = None) -> dict[str, int]:
         raise TimeoutError("connect timeout")
 
-    monkeypatch.setattr(inbox, "drain", drain)
+    monkeypatch.setattr(inbox_drain, "drain", drain)
     totals: dict[str, int] = {}
     # A worker that meets the error returns instead of raising into the pass's TaskGroup.
     async with asyncio.TaskGroup() as group:
-        group.create_task(inbox._drain_worker(10, time.monotonic() + 5, totals))
+        group.create_task(inbox_drain._drain_worker(10, time.monotonic() + 5, totals))
         sibling = group.create_task(asyncio.sleep(0.01, result="kept"))
     assert sibling.result() == "kept"
     assert totals == {}
@@ -393,14 +395,14 @@ async def test_a_backlog_of_1500_drains_within_budget_without_blocking_the_loop(
 
     monkeypatch.setattr(database, "async_session", _Session)
     monkeypatch.setattr(inbox, "claim", claim)
-    monkeypatch.setattr(inbox, "record", record)
+    monkeypatch.setattr(inbox_drain, "record", record)
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete_many", delete_many)
     monkeypatch.setattr(inbox, "_give_back", give_back)
     monkeypatch.setattr(inbox, "_superseded", nothing)
     monkeypatch.setattr(inbox, "_fold_into_later", nothing)
     monkeypatch.setattr(inbox, "absorb_waiting", absorb)
-    monkeypatch.setattr(inbox, "_gate_reads_ready", ready)
+    monkeypatch.setattr(gate_reads, "cached_reads_ready", ready)
     monkeypatch.setattr(inbox, "DRAIN_WORKERS", 4)
 
     lags: list[float] = []
@@ -415,7 +417,7 @@ async def test_a_backlog_of_1500_drains_within_budget_without_blocking_the_loop(
 
     beat = asyncio.create_task(heartbeat())
     started = time.monotonic()
-    totals = await inbox.drain_within(deadline=started + LOAD_BUDGET_SECONDS + 5)
+    totals = await inbox_drain.drain_within(deadline=started + LOAD_BUDGET_SECONDS + 5)
     took = time.monotonic() - started
     done.set()
     await beat

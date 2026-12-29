@@ -22,6 +22,7 @@ from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
+from app.services.ctem.signals import listener
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 8)
@@ -67,7 +68,7 @@ def _relationship(source: str, n: int) -> dict[str, Any]:
     }
 
 
-def _has_row() -> listeners.Listener:
+def _has_row() -> listener.Listener:
     return next(
         r
         for r in listeners.LISTENERS

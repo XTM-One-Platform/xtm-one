@@ -24,8 +24,9 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_case_loop as loop
 from app.services import ctem_scoped_join as scoped
+from app.services.ctem.cases import case_open, case_topics
+from app.services.ctem.scoping import coverage_causes, pending_events
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 NOW = datetime(2026, 12, 21, 9, 0, tzinfo=UTC)
@@ -121,8 +122,9 @@ async def _database() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 
 @pytest.fixture
 def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_opening as case_opening
     from app.services import ctem_case_owner
+    from app.services.ctem.cases import opening_budget
+    from app.services.ctem.scoping import opening_pause
 
     async def no_owner(_db: Any, _signal: Any, _case: Any = None) -> ctem_case_owner.Route:
         return ctem_case_owner.Route()
@@ -131,8 +133,8 @@ def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
         return True
 
     monkeypatch.setattr(ctem_case_owner, "route_for_signal", no_owner)
-    monkeypatch.setattr(case_opening, "is_on", yes)
-    monkeypatch.setattr(case_opening, "take_opening_token", yes)
+    monkeypatch.setattr(opening_pause, "is_on", yes)
+    monkeypatch.setattr(opening_budget, "take_opening_token", yes)
 
 
 async def _org(session: AsyncSession) -> uuid.UUID:
@@ -228,8 +230,8 @@ async def _open(session: AsyncSession, org_id: uuid.UUID, signal: CtemSignal) ->
     signal.organization_id = org_id
     session.add(signal)
     await session.flush()
-    events = loop.PendingEvents()
-    case = await loop.open_from_signal(session, signal, events=events, now=NOW)
+    events = pending_events.PendingEvents()
+    case = await case_open.open_from_signal(session, signal, events=events, now=NOW)
     await session.flush()
     return case, [name for name, _data, _id in events.items]
 
@@ -243,7 +245,7 @@ async def test_a_blind_spot_joins_the_open_control_case_of_its_primary_asset() -
         signal = _blind_spot("eu-west-staging-worker-011")
         joined, raised = await _open(session, org_id, signal)
         assert joined is not None and joined.id == case.id
-        assert loop.CASE_OPENED not in raised
+        assert case_topics.CASE_OPENED not in raised
         assert [c.id for c in await _cases(session, org_id)] == [case.id]
         assert signal.case_id == case.id and signal.state == "case_opened"
         joined_case = _joined(signal)
@@ -301,7 +303,7 @@ def _coverage_finding(host: str, cause: str) -> CtemSignal:
         signal.source_provider = "opencrq"
     else:
         signal.source_provider = "xtm_one"
-        signal.evidence = {"event": loop.SENSOR_COVERAGE_EVENT, "detail": cause}
+        signal.evidence = {"event": coverage_causes.SENSOR_COVERAGE_EVENT, "detail": cause}
     signal.decision = {**_decision(PRIMARY), "severity": "P1", "sla_hours": 24}
     return signal
 
@@ -314,17 +316,17 @@ async def test_a_finding_of_a_known_cause_goes_to_its_roll_up_never_to_the_contr
         org_id = await _org(session)
         case = await _control_case(session, org_id, _control_signal("worker-a"))
         due = case.sla_due_at
-        for cause in loop.COVERAGE_CAUSES:
+        for cause in coverage_causes.COVERAGE_CAUSES:
             first, second = _coverage_finding(f"{cause}-1", cause), _coverage_finding(f"{cause}-2", cause)
             opened, raised = await _open(session, org_id, first)
             assert opened is not None and opened.id != case.id
-            assert opened.keys == [loop.coverage_cause_key(first.source_provider, cause)]
-            assert loop.CASE_OPENED in raised
+            assert opened.keys == [coverage_causes.coverage_cause_key(first.source_provider, cause)]
+            assert case_topics.CASE_OPENED in raised
             joined, raised = await _open(session, org_id, second)
             assert joined is not None and joined.id == opened.id
-            assert loop.CASE_OPENED not in raised
+            assert case_topics.CASE_OPENED not in raised
             assert _joined(first) is None and _joined(second) is None
-        assert len(await _cases(session, org_id)) == 1 + len(loop.COVERAGE_CAUSES)
+        assert len(await _cases(session, org_id)) == 1 + len(coverage_causes.COVERAGE_CAUSES)
         issues = (await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalars().all()
         assert len(issues) == 1
         await session.refresh(case)

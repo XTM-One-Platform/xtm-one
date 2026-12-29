@@ -23,6 +23,7 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_signals as signals
+from app.services.ctem.cases import signal_record
 from app.services.ctem.signals.case_link import COVERED_KIND
 from tests.scratch_database import scratch_database, with_referenced_tables
 
@@ -59,7 +60,7 @@ def _exposure(evidence: dict[str, Any], **extra: Any) -> signals.SignalInput:
 
 
 async def _record(session: Any, org: uuid.UUID, signal: signals.SignalInput, at: datetime) -> tuple[Any, bool]:
-    return await signals.record_signal(
+    return await signal_record.record_signal(
         session, organization_id=org, signal=signal, recorded_via="tool", recorded_by="u1", now=at
     )
 
@@ -179,7 +180,7 @@ async def test_a_listener_delivery_keeps_its_key_and_takes_the_latest_label() ->
     async with _database() as sessions, sessions() as session:
         org = await _org(session)
         for at, label in ((T0, PORT), (T0 + timedelta(days=1), TOOL)):
-            row, _ = await signals.record_signal(
+            row, _ = await signal_record.record_signal(
                 session,
                 organization_id=org,
                 signal=_exposure(FACTS, subject_label=label),

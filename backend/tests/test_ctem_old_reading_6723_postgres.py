@@ -19,7 +19,7 @@ from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.services import ctem_case_asset_table as asset_table
 from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import inventory_rows
 from app.services.inventory import asset_records as records
 from app.services.inventory import asset_store as store
 from app.services.inventory import platform_import as imp
@@ -129,7 +129,7 @@ async def test_the_date_of_a_build_is_its_own_record_s() -> None:
         await session.commit()
         asset = (await session.execute(select(OrganizationAsset))).scalar_one()
         given = asset.fields["os_version"]
-        read = await versions._read_os_assets(session, org, "Windows")
+        read = await inventory_rows.read_os_assets(session, org, "Windows")
         assert len(read) == 1 and read[0]["os_version"] == given["value"]
         assert read[0]["seen_at"] == (_at(3) if given["external_id"] == "new" else _at(50))
 

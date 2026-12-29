@@ -14,6 +14,7 @@ import pytest
 from app.integrations.providers.prisma_cloud import signals as prisma
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
+from app.services.ctem.signals import source_paths
 from app.services.ctem.sources import schedule
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000dd")
@@ -151,7 +152,7 @@ def test_the_prisma_sources_are_off_by_default_and_bound_when_connected() -> Non
     excluded = sources.parse_excluded(None)
     assert prisma.PATHS == ("new_exposure", "code_flaw", "new_vulnerability", "credential_leak")
     for path in prisma.PATHS:
-        (source,) = [s for s in sources.PATH_SOURCES[path] if s.provider == "prisma_cloud"]
+        (source,) = [s for s in source_paths.PATH_SOURCES[path] if s.provider == "prisma_cloud"]
         assert source.kind == "sync" and source.default_on is False
         assert sources.is_excluded(excluded, path, "prisma_cloud", "sync")
     assert ("prisma_cloud", "sync") in sources.sync_pairs({"prisma_cloud": {"i-1"}})

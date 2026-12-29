@@ -24,12 +24,12 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.work_item import WorkItem
 from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_openaev_finding_class_repair as repair
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_backfill as backfill
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scoping import pending_events
 
 NOW = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
 ASK = {
@@ -166,7 +166,7 @@ async def _assert_close_offered(
 async def _answer_closes(sessions: async_sessionmaker[AsyncSession], case_id: uuid.UUID, item_id: uuid.UUID) -> None:
     async with sessions() as session:
         item = await session.get(WorkItem, item_id)
-        events = loop.PendingEvents()
+        events = pending_events.PendingEvents()
         assert await retire.apply_proposed_close(session, item, answered_by="ana", now=NOW, events=events)
         await session.commit()
     async with sessions() as session:

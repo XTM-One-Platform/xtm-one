@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signals
+from app.services.ctem.cases import intake_pause, signal_record
 from app.services.ctem.core import redis_connection
 
 ADMIN = "00000000-0000-4000-8000-000000000001"
@@ -54,8 +55,8 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
         return fake
 
     monkeypatch.setattr(redis_connection, "connect", _client)
-    monkeypatch.setitem(purge._LOCAL, "paused", False)
-    monkeypatch.setitem(purge._LOCAL, "status", None)
+    monkeypatch.setitem(intake_pause.LOCAL, "paused", False)
+    monkeypatch.setitem(intake_pause.LOCAL, "status", None)
     return fake
 
 
@@ -65,14 +66,14 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
 @pytest.mark.asyncio
 async def test_a_paused_intake_records_nothing_from_any_source(redis: _Redis) -> None:
     await purge.pause_intake()
-    assert await purge.intake_paused()
+    assert await intake_pause.intake_paused()
     signal = ctem_signals.SignalInput(
         trigger_path="new_exposure", source_provider="manual", subject_kind="asset", subject_ref="a.example"
     )
     for via in ("api", "tool", "listener"):
         with pytest.raises(ctem_signals.SignalIntakePausedError):
             # Refused before any write: the session is never touched.
-            await ctem_signals.record_signal(
+            await signal_record.record_signal(
                 None,  # type: ignore[arg-type]
                 organization_id=uuid.uuid4(),
                 signal=signal,
@@ -80,13 +81,13 @@ async def test_a_paused_intake_records_nothing_from_any_source(redis: _Redis) ->
                 recorded_by="system",
             )
     await purge.resume_intake()
-    assert not await purge.intake_paused() and redis.data == {}
+    assert not await intake_pause.intake_paused() and redis.data == {}
 
 
 @pytest.mark.asyncio
 async def test_another_pod_sees_the_pause_through_redis(redis: _Redis) -> None:
-    redis.data[purge.PAUSE_KEY] = "1"
-    assert await purge.intake_paused()
+    redis.data[intake_pause.PAUSE_KEY] = "1"
+    assert await intake_pause.intake_paused()
 
 
 @pytest.mark.asyncio
@@ -95,8 +96,8 @@ async def test_the_pause_fails_open_when_redis_is_unreachable(monkeypatch: pytes
         raise ConnectionError("no redis")
 
     monkeypatch.setattr(redis_connection, "connect", _down)
-    monkeypatch.setitem(purge._LOCAL, "paused", False)
-    assert not await purge.intake_paused()
+    monkeypatch.setitem(intake_pause.LOCAL, "paused", False)
+    assert not await intake_pause.intake_paused()
 
 
 @pytest.mark.asyncio
@@ -107,7 +108,7 @@ async def test_the_refusal_is_neutral_and_retryable(redis: _Redis) -> None:
         trigger_path="new_exposure", source_provider="manual", subject_kind="asset", subject_ref="a.example"
     )
     with pytest.raises(ctem_signals.SignalIntakePausedError) as refused:
-        await ctem_signals.record_signal(
+        await signal_record.record_signal(
             None,  # type: ignore[arg-type]
             organization_id=uuid.uuid4(),
             signal=signal,
@@ -127,9 +128,9 @@ async def test_live_intake_runs_during_the_resync(redis: _Redis, monkeypatch: py
     seen: dict[str, bool] = {}
 
     async def _resync(**kw: Any) -> dict[str, Any]:
-        seen["paused"] = await purge.intake_paused()
-        seen["paused_elsewhere"] = purge.PAUSE_KEY in redis.data
-        seen["job_running"] = await purge.job_running()
+        seen["paused"] = await intake_pause.intake_paused()
+        seen["paused_elsewhere"] = intake_pause.PAUSE_KEY in redis.data
+        seen["job_running"] = await intake_pause.job_running()
         return {"routes": {}}
 
     assert await purge._take_job() is True
@@ -139,18 +140,18 @@ async def test_live_intake_runs_during_the_resync(redis: _Redis, monkeypatch: py
     # The delete step itself ran paused.
     assert calls[:2] == ["cases paused=True", "signals paused=True"]
     assert seen == {"paused": False, "paused_elsewhere": False, "job_running": True}
-    assert not await purge.job_running()
+    assert not await intake_pause.job_running()
 
 
 @pytest.mark.asyncio
 async def test_the_resync_step_records_through_the_pause(redis: _Redis) -> None:
     await purge.pause_intake()
-    token = purge.RESYNC_BYPASS.set(True)
+    token = intake_pause.RESYNC_BYPASS.set(True)
     try:
-        assert purge.RESYNC_BYPASS.get() is True
+        assert intake_pause.RESYNC_BYPASS.get() is True
     finally:
-        purge.RESYNC_BYPASS.reset(token)
-    assert purge.RESYNC_BYPASS.get() is False
+        intake_pause.RESYNC_BYPASS.reset(token)
+    assert intake_pause.RESYNC_BYPASS.get() is False
     await purge.resume_intake()
 
 
@@ -159,14 +160,14 @@ async def test_the_resync_step_records_through_the_pause(redis: _Redis) -> None:
 
 def _patch_steps(monkeypatch: pytest.MonkeyPatch, calls: list[str], *, fail: str = "") -> None:
     async def _cases(sessions: Any, actor_id: Any, *, progress: Any, **_kw: Any) -> int:
-        calls.append(f"cases paused={purge._LOCAL['paused']}")
+        calls.append(f"cases paused={intake_pause.LOCAL['paused']}")
         if fail == "cases":
             raise RuntimeError("database gone")
         await progress(3)
         return 3
 
     async def _signals(sessions: Any, *, progress: Any) -> int:
-        calls.append(f"signals paused={purge._LOCAL['paused']}")
+        calls.append(f"signals paused={intake_pause.LOCAL['paused']}")
         await progress(4400)
         return 4400
 
@@ -226,7 +227,7 @@ async def test_the_job_runs_pause_purge_resume_in_order(redis: _Redis, monkeypat
     assert done["state"] == "done" and done["error"] is None
     assert done["steps"]["purge"] == {"state": "done", "counts": {"cases": 3, "signals": 4400, "surface_hosts": 2}}
     assert done["steps"]["resync"]["state"] == "skipped" and done["steps"]["resume"]["state"] == "done"
-    assert not await purge.intake_paused()
+    assert not await intake_pause.intake_paused()
 
 
 @pytest.mark.asyncio
@@ -239,8 +240,8 @@ async def test_intake_resumes_after_a_forced_failure(redis: _Redis, monkeypatch:
     # #2959: the resync the job never reached reads skipped, never pending in an ended job.
     assert done["steps"]["purge"]["state"] == "failed" and done["steps"]["resync"]["state"] == "skipped"
     assert done["steps"]["resume"]["state"] == "done"
-    assert not await purge.intake_paused() and purge.PAUSE_KEY not in redis.data
-    assert "audit failed" in calls and purge.JOB_LOCK_KEY not in redis.data
+    assert not await intake_pause.intake_paused() and intake_pause.PAUSE_KEY not in redis.data
+    assert "audit failed" in calls and intake_pause.JOB_LOCK_KEY not in redis.data
 
 
 @pytest.mark.asyncio
@@ -251,7 +252,7 @@ async def test_a_running_status_whose_job_lock_expired_reads_back_interrupted(re
     status["steps"]["pause"]["state"] = "done"
     status["steps"]["purge"] = {"state": "running", "counts": {"cases": 12}}
     await purge._write_status(status)
-    assert purge.JOB_LOCK_KEY not in redis.data
+    assert intake_pause.JOB_LOCK_KEY not in redis.data
 
     read = await purge.read_status()
     assert read is not None and read["state"] == "failed" and read["interrupted"] is True
@@ -259,7 +260,7 @@ async def test_a_running_status_whose_job_lock_expired_reads_back_interrupted(re
     assert read["steps"]["purge"] == {"state": "failed", "counts": {"cases": 12}}
     assert read["steps"]["pause"]["state"] == "done"
     # The intake pause expired with the lock: intake runs again, so the resume step is true as done.
-    assert purge.PAUSE_KEY not in redis.data
+    assert intake_pause.PAUSE_KEY not in redis.data
     assert read["intake_paused"] is False
     assert read["steps"]["resume"]["state"] == "done"
 
@@ -287,7 +288,7 @@ async def test_an_interrupted_job_whose_pause_is_still_there_keeps_resume_pendin
     status["steps"]["pause"]["state"] = "done"
     status["steps"]["purge"]["state"] = "running"
     await purge._write_status(status)
-    redis.data[purge.PAUSE_KEY] = "1"
+    redis.data[intake_pause.PAUSE_KEY] = "1"
 
     read = await purge.read_status()
     assert read is not None and read["interrupted"] is True and read["intake_paused"] is True
@@ -300,7 +301,7 @@ async def test_an_interrupted_job_whose_pause_is_still_there_keeps_resume_pendin
 async def test_a_running_status_with_its_job_lock_stays_running(redis: _Redis) -> None:
     status = purge.new_status("j10", SimpleNamespace(id=uuid.UUID(ADMIN)), resync=False)
     await purge._write_status(status)
-    redis.data[purge.JOB_LOCK_KEY] = "1"
+    redis.data[intake_pause.JOB_LOCK_KEY] = "1"
     read = await purge.read_status()
     assert read is not None and read["state"] == "running" and "interrupted" not in read
 
@@ -312,8 +313,8 @@ async def test_a_failed_resync_still_resumes_intake(redis: _Redis, monkeypatch: 
 
     async def _resync(**kw: Any) -> dict[str, Any]:
         # #2820: the pause ends with the delete step; the job still runs, so the scheduled passes wait.
-        assert purge.RESYNC_BYPASS.get() is True and not await purge.intake_paused()
-        assert await purge.job_running()
+        assert intake_pause.RESYNC_BYPASS.get() is True and not await intake_pause.intake_paused()
+        assert await intake_pause.job_running()
         await kw["progress"]("new_vulnerability", 12)
         raise RuntimeError("OpenCTI answered 502")
 
@@ -322,7 +323,7 @@ async def test_a_failed_resync_still_resumes_intake(redis: _Redis, monkeypatch: 
     done = await purge.run_job(status, uuid.UUID(ADMIN), sessions=_sessions, resync=_resync)
     assert done["state"] == "failed" and done["error"] == "resync: OpenCTI answered 502"
     assert done["steps"]["resync"]["counts"]["paths"] == {"new_vulnerability": 12}
-    assert not await purge.intake_paused() and purge.RESYNC_BYPASS.get() is False
+    assert not await intake_pause.intake_paused() and intake_pause.RESYNC_BYPASS.get() is False
 
 
 @pytest.mark.asyncio

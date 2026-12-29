@@ -21,6 +21,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.cases import inbox_drain
 
 
 def _sql(statement: Any) -> str:
@@ -111,7 +112,7 @@ async def test_the_claim_is_sized_to_the_time_left(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(inbox, "claim", claim)
     monkeypatch.setattr(inbox, "_record_seconds", 2.0)
     monkeypatch.setattr(inbox, "RECORD_TIMEOUT_SECONDS", 1.0)
-    await inbox.drain(200, deadline=time.monotonic() + 10.0)
+    await inbox_drain.drain(200, deadline=time.monotonic() + 10.0)
     # About 10 s left at 2 s a recording: 4 or 5 rows, never the 200 a slow pace cannot record.
     assert asked and 1 <= asked[0] <= 5
 
@@ -213,7 +214,7 @@ async def test_the_signal_inbox_pass_calls_the_dead_letter_refresh(monkeypatch: 
         return 0
 
     monkeypatch.setattr(ctem_pass_runs, "track", track)
-    monkeypatch.setattr(inbox, "drain_within", drain_within)
+    monkeypatch.setattr(inbox_drain, "drain_within", drain_within)
     monkeypatch.setattr(ctem_signal_inbox_metrics, "refresh_oldest_age", nothing)
     monkeypatch.setattr(ctem_signal_inbox_metrics, "check_baseline", nothing)
     monkeypatch.setattr(inbox, "refresh_dead_letter_gauge", refresh)
@@ -285,7 +286,7 @@ def test_only_a_recorded_or_folded_row_is_ever_deleted() -> None:
         )
     }
     assert many == {"drain", "_settle_cut_batch"}
-    drain = inspect.getsource(inbox.drain)
+    drain = inspect.getsource(inbox_drain.drain)
     assert "await _delete_many(settled)" in drain
     # Only the folded, the recorded_noop and the recorded rows enter ``settled``.
     assert drain.count("settled.append(") == 3
@@ -293,7 +294,7 @@ def test_only_a_recorded_or_folded_row_is_ever_deleted() -> None:
     assert "recorded = await _record_row(row, counts)" in drain
     failed = drain.split("recorded = await _record_row(row, counts)", 1)[1].split("if recorded:", 1)[0]
     assert "continue" in failed and "settled.append(" not in failed
-    record_row = inspect.getsource(inbox._record_row)
+    record_row = inspect.getsource(inbox_drain._record_row)
     assert "_delete" not in record_row
     body = record_row.split("except Exception", 1)[1]
     assert body.count("return True") == 1 and body.rstrip().endswith("return True")
@@ -344,11 +345,11 @@ async def test_a_batch_deletes_its_settled_rows_in_one_statement(monkeypatch: py
 
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     monkeypatch.setattr(inbox, "claim", claim)
-    monkeypatch.setattr(inbox, "record", record)
+    monkeypatch.setattr(inbox_drain, "record", record)
     monkeypatch.setattr(inbox, "_superseded", nothing)
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete_many", delete_many)
-    counts = await inbox.drain(200)
+    counts = await inbox_drain.drain(200)
     assert counts["recorded"] == 200
     assert len(calls) == 1 and sorted(calls[0]) == list(range(200))
 

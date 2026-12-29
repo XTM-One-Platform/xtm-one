@@ -22,12 +22,13 @@ import pytest
 
 from app.integrations.providers.opencrq import _common as opencrq
 from app.services import ctem_background_passes as passes
-from app.services import ctem_case_loop as loop
 from app.services import ctem_pass_runs
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.cases import duplicate_merge
 from app.services.ctem.core import pass_records
 from app.services.ctem.scheduling import case_sweep
+from app.services.ctem.scoping import pending_events
 from tests.opencrq_stub import stub_trpc
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
 
@@ -223,7 +224,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
 async def _cancelled(progress: dict[str, Any], seconds: float = 0.2) -> dict[str, Any]:
     run = case_sweep.sweep(
         _Db(),  # type: ignore[arg-type]
-        events=loop.PendingEvents(),
+        events=pending_events.PendingEvents(),
         deadline=time.monotonic() + 60,
         progress=progress,
     )
@@ -272,6 +273,6 @@ async def test_a_sweep_cancelled_in_the_control_fold_counts_no_step(
         return 0
 
     _steps(monkeypatch, [])
-    monkeypatch.setattr(loop, "merge_device_control_cases", stuck)
+    monkeypatch.setattr(duplicate_merge, "merge_device_control_cases", stuck)
     progress = await _cancelled({"step": "catch-up", "steps_done": 0})
     assert progress == {"step": "control fold", "steps_done": 0}

@@ -10,10 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services import platform_events as pe
+from app.services.ctem.scoping import pending_events
 
 CASE_EVENTS = (
     "ctem_case.opened",
@@ -57,7 +57,7 @@ def test_case_events_are_no_longer_platform_wide_and_carry_routing_only():
     for name in CASE_EVENTS:
         assert name not in pe.PLATFORM_WIDE_EVENTS
         assert name in pe.VIEWER_CHECKED_EVENTS
-    payload = loop.case_data(_case())
+    payload = pending_events.case_data(_case())
     assert set(payload) == {
         "case_id",
         "vertical",
@@ -111,7 +111,7 @@ def world(monkeypatch):
 
 
 def _event(name="ctem_case.opened"):
-    return {**loop.case_data(_case()), "event": name, "event_id": "e1"}
+    return {**pending_events.case_data(_case()), "event": name, "event_id": "e1"}
 
 
 @pytest.mark.asyncio

@@ -26,6 +26,7 @@ from app.models.work_item import WorkItem
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signals
+from app.services.ctem.cases import intake_pause, signal_record
 from app.services.ctem.core import redis_connection
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -52,8 +53,8 @@ def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
         return None
 
     monkeypatch.setattr(redis_connection, "connect", _down)
-    monkeypatch.setitem(purge._LOCAL, "paused", False)
-    monkeypatch.setattr("app.services.ctem_scope_gate_store.evaluate_after_record", _no_gate)
+    monkeypatch.setitem(intake_pause.LOCAL, "paused", False)
+    monkeypatch.setattr("app.services.ctem.cases.signal_admission.evaluate_after_record", _no_gate)
 
 
 def _signal(org: uuid.UUID, n: int, **kw: Any) -> CtemSignal:
@@ -247,7 +248,7 @@ async def test_a_purge_resync_whose_pass_fails_raises_the_held_drift_again(monke
 
         monkeypatch.setattr(oc, "current_profile", _profile)
         monkeypatch.setattr("app.services.organizations.get_primary", _primary)
-        monkeypatch.setattr("app.services.ctem_case_loop.publish_pending", _no_publish)
+        monkeypatch.setattr("app.services.ctem.cases.case_publish.publish_pending", _no_publish)
 
         admin = await session.get(User, world["admin"])
         started = datetime.now(UTC)
@@ -263,9 +264,9 @@ async def test_a_purge_resync_whose_pass_fails_raises_the_held_drift_again(monke
                     )
                 )
                 # #2820: a live agent records while the routes replay, outside the job's bypass: recorded at once.
-                token = purge.RESYNC_BYPASS.set(False)
+                token = intake_pause.RESYNC_BYPASS.set(False)
                 try:
-                    await ctem_signals.record_signal(
+                    await signal_record.record_signal(
                         db,
                         organization_id=world["org"],
                         signal=ctem_signals.SignalInput(
@@ -279,7 +280,7 @@ async def test_a_purge_resync_whose_pass_fails_raises_the_held_drift_again(monke
                     )
                     await db.commit()
                 finally:
-                    purge.RESYNC_BYPASS.reset(token)
+                    intake_pause.RESYNC_BYPASS.reset(token)
             return {"routes": {}}
 
         done = await purge.run_job(status, world["admin"], sessions=sessions, resync=_routes)
@@ -342,7 +343,7 @@ async def test_a_purge_resync_raises_the_silent_baseline_hosts_as_drifts(monkeyp
 
         monkeypatch.setattr(oc, "current_profile", _profile)
         monkeypatch.setattr("app.services.organizations.get_primary", _primary)
-        monkeypatch.setattr("app.services.ctem_case_loop.publish_pending", _no_publish)
+        monkeypatch.setattr("app.services.ctem.cases.case_publish.publish_pending", _no_publish)
 
         admin = await session.get(User, world["admin"])
         status = purge.new_status(str(uuid.uuid4()), admin, resync=True)

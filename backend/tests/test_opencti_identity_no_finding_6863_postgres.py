@@ -32,6 +32,7 @@ from app.services import ctem_background_passes
 from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_finding_counts as counts
 from app.services import exposure_findings as ef
+from app.services.ctem.cases import source_events
 from app.services.inventory import asset_store as store
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 
@@ -109,7 +110,7 @@ async def _listed(session: AsyncSession, org: uuid.UUID) -> set[tuple[str, str]]
 async def test_a_delivery_records_its_signal_and_its_case_and_no_finding(kind: str) -> None:
     async with _database() as (db, org):
         for number, address in enumerate((OWNED, OUTSIDE)):
-            assert await listeners.note_event("opencti", "create", _observable(kind, address, number), verified=True)
+            assert await source_events.note_event("opencti", "create", _observable(kind, address, number), verified=True)
         async with db.sessions() as session:
             assert (await session.execute(select(func.count()).select_from(F))).scalar() == 0
             found = await session.execute(select(CtemSignal.subject_ref, CtemSignal.state, CtemSignal.case_id))

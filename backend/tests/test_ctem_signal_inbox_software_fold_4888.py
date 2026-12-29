@@ -22,6 +22,7 @@ from app.integrations.providers.opencti import deliveries as opencti
 from app.services import ctem_signal_inbox as inbox
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
+from app.services.ctem.cases import inbox_drain
 
 CVE = "CVE-2026-488801"
 
@@ -263,12 +264,12 @@ async def test_the_drain_records_one_signal_per_batch_and_counts_the_folds(monke
 
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     monkeypatch.setattr(inbox, "claim", claim)
-    monkeypatch.setattr(inbox, "record", record)
+    monkeypatch.setattr(inbox_drain, "record", record)
     monkeypatch.setattr(inbox, "_delete_many", delete_many)
     monkeypatch.setattr(inbox, "_superseded", nothing)
     monkeypatch.setattr(inbox, "_fold_into_later", nothing)
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
-    counts = await inbox.drain(400, deadline=time.monotonic() + 60.0)
+    counts = await inbox_drain.drain(400, deadline=time.monotonic() + 60.0)
     # #6301: one CVE, one signal: the 400 deliveries of two products record once.
     assert counts["recorded"] == 1 and counts["coalesced"] == 399
     assert sorted(deleted) == list(range(400))

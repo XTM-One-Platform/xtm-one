@@ -21,9 +21,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.integrations.providers.tenable import findings as tenable_findings
-from app.services import ctem_case_loop, ctem_code_findings, ctem_scanner_findings, ctem_signals
+from app.services import ctem_code_findings, ctem_scanner_findings
 from app.services import ctem_signal_sources as sources
 from app.services import exposure_findings as ef
+from app.services.ctem.cases import signal_record
+from app.services.ctem.scoping import pending_events
 from app.services.ctem.sources import schedule
 
 ORG = uuid.uuid4()
@@ -230,8 +232,8 @@ def _wire(monkeypatch: pytest.MonkeyPatch, excluded: dict[str, Any]) -> tuple[li
         recorded.append(kw)
         return SimpleNamespace(id=uuid.uuid4()), True
 
-    async def _gate(_db: Any, _signal: Any, *, created: bool) -> ctem_case_loop.PendingEvents:
-        return ctem_case_loop.PendingEvents()
+    async def _gate(_db: Any, _signal: Any, *, created: bool) -> pending_events.PendingEvents:
+        return pending_events.PendingEvents()
 
     async def _excluded(_db: Any, _org: Any) -> dict[str, Any]:
         return excluded
@@ -246,10 +248,10 @@ def _wire(monkeypatch: pytest.MonkeyPatch, excluded: dict[str, Any]) -> tuple[li
     async def _used(*_a: Any, **_k: Any) -> int:
         return 0
 
-    from app.services import ctem_scope_gate_store
+    from app.services.ctem.cases import signal_admission
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record_signal)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record_signal)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     monkeypatch.setattr(sources, "excluded_sources", _excluded)
     monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
     monkeypatch.setattr(ef, "record", _record)

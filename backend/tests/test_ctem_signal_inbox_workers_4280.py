@@ -22,6 +22,8 @@ import pytest
 
 from app.integrations.providers.opencti.deliveries import OPENCTI_EXTENSION
 from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.cases import inbox_drain
+from app.services.ctem.scoping import gate_reads
 
 
 class _Table:
@@ -98,12 +100,12 @@ def _patch(monkeypatch: pytest.MonkeyPatch, table: _Table, record: Any, workers:
 
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     monkeypatch.setattr(inbox, "claim", table.claim)
-    monkeypatch.setattr(inbox, "record", record)
+    monkeypatch.setattr(inbox_drain, "record", record)
     monkeypatch.setattr(inbox, "_delete_many", lambda ids, _one=table.delete: asyncio.gather(*(_one(i) for i in ids)))
     monkeypatch.setattr(inbox, "_give_back", table.give_back)
     monkeypatch.setattr(inbox, "_retry", table.retry)
     monkeypatch.setattr(inbox, "_dead_letter", table.dead_letter)
-    monkeypatch.setattr(inbox, "_gate_reads_ready", ready)
+    monkeypatch.setattr(gate_reads, "cached_reads_ready", ready)
     monkeypatch.setattr(inbox, "DRAIN_WORKERS", workers)
     monkeypatch.setattr(inbox, "_record_seconds", inbox.INITIAL_RECORD_SECONDS)
 
@@ -171,7 +173,7 @@ async def test_workers_record_side_by_side_and_never_the_same_row(monkeypatch: p
         return True
 
     _patch(monkeypatch, table, record, workers=4)
-    totals = await inbox.drain_within(limit=50, deadline=time.monotonic() + 30.0)
+    totals = await inbox_drain.drain_within(limit=50, deadline=time.monotonic() + 30.0)
     assert peak == 4
     assert totals["recorded"] == 400 and table.depth() == 0
     assert sorted(table.deleted) == list(range(400))
@@ -203,7 +205,7 @@ async def test_four_workers_drain_a_slow_backlog_faster_than_one(monkeypatch: py
         monkeypatch.setattr(inbox, "RECORD_TIMEOUT_SECONDS", 1.0)
         ticker = asyncio.create_task(clock.run())
         try:
-            totals = await inbox.drain_within(limit=50, deadline=clock.monotonic() + 1.5)
+            totals = await inbox_drain.drain_within(limit=50, deadline=clock.monotonic() + 1.5)
         finally:
             ticker.cancel()
         drained[workers] = totals["recorded"]
@@ -228,7 +230,7 @@ async def test_the_backlog_depth_falls_at_every_pass(monkeypatch: pytest.MonkeyP
     depths = [table.depth()]
     recorded = [0]
     while table.depth():
-        totals = await inbox.drain_within(limit=200, deadline=time.monotonic() + 0.2)
+        totals = await inbox_drain.drain_within(limit=200, deadline=time.monotonic() + 0.2)
         depths.append(table.depth())
         recorded.append(totals["recorded"])
         assert len(depths) < 200, "the backlog stopped falling"

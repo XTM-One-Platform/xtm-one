@@ -26,11 +26,11 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening as case_opening
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_settled_recheck as recheck
 from app.services.ctem.assets import identifier_index
+from app.services.ctem.cases import case_open, opening_budget
+from app.services.ctem.scoping import case_relevance, opening_pause
 from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -102,7 +102,7 @@ class _World:
             await session.flush()
             session.add(
                 CtemCaseEvent(
-                    case_id=case.id, actor="agent", kind=loop.RELEVANCE_KIND, at=at, evidence=json.dumps(record)
+                    case_id=case.id, actor="agent", kind=case_relevance.RELEVANCE_KIND, at=at, evidence=json.dumps(record)
                 )
             )
             session.add(self.signal(*hosts, kev=kev, cve=cve, case_id=case.id, **{"state": "case_opened", **member}))
@@ -113,7 +113,7 @@ class _World:
         async with self.sessions() as session:
             session.add(signal)
             await session.flush()
-            case = await loop.open_from_signal(session, signal, now=NOW)
+            case = await case_open.open_from_signal(session, signal, now=NOW)
             await session.commit()
             return case
 
@@ -171,8 +171,8 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_World]:
             return True
 
         monkeypatch.setattr(identifier_index, "held_identifier_index", index)
-        monkeypatch.setattr(case_opening, "is_on", yes)
-        monkeypatch.setattr(case_opening, "take_opening_token", yes)
+        monkeypatch.setattr(opening_pause, "is_on", yes)
+        monkeypatch.setattr(opening_budget, "take_opening_token", yes)
         monkeypatch.setattr(recheck, "_rest", [0.0])
         yield built
 
@@ -245,7 +245,7 @@ async def test_the_inventory_not_read_decides_nothing(world: _World) -> None:
     world.unreadable = False
     async with world.sessions() as session:
         again = await session.get(CtemSignal, signal.id)
-        assert again is not None and await loop.open_from_signal(session, again, now=NOW) is not None
+        assert again is not None and await case_open.open_from_signal(session, again, now=NOW) is not None
 
 
 async def test_several_new_devices_of_one_flaw_give_one_case(world: _World) -> None:

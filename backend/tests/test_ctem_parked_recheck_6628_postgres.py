@@ -32,6 +32,7 @@ from app.models.organization import Organization
 from app.models.organization_profile import OrganizationProfileRecord
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scoping import parked_recheck
 from app.services.inventory import opencrq_primary_assets
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -65,7 +66,7 @@ class _World:
         """One pass *after* seconds, in a session of its own, on the kept reads."""
         with store.shared_reads(self.shared):
             async with self.sessions() as session:
-                counts = await store.recheck_parked(
+                counts = await parked_recheck.recheck_parked(
                     session, now=self.now + timedelta(seconds=after), deadline=time.monotonic() + seconds
                 )
                 await session.commit()
@@ -145,7 +146,7 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_World]:
         monkeypatch.setattr(store, "default_scenario_reader", reader)
         monkeypatch.setattr(store, "_scenario_index", index)
         monkeypatch.setattr(opencrq_primary_assets, "_opencrq_connection", connection)
-        monkeypatch.setattr("app.services.ctem_signal_inbox.refresh_gate_reads", refresh)
+        monkeypatch.setattr("app.services.ctem.scoping.gate_reads.refresh_gate_reads", refresh)
         monkeypatch.setattr(store, "PARKED_SCENARIO_WAIT_SECONDS", 0.5)
         monkeypatch.setattr(store, "_parked_reached", [None])
         monkeypatch.setattr(store, "_parked_rest", [0.0, 0.0])

@@ -23,10 +23,11 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_title_count as title_count
 from app.services import ctem_scoped_join as scoped
 from app.services import ctem_scoped_join_repair as repair
+from app.services.ctem.cases import case_severity
+from app.services.ctem.scoping import coverage_causes
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -34,14 +35,15 @@ pytestmark = pytest.mark.integration
 NOW = datetime(2026, 12, 27, 9, 0, tzinfo=UTC)
 OPENED = NOW - timedelta(days=10)
 CONTROL_KEY = "restore_control:control/edr-tamper-protection"
-RECONCILE_KEY = loop.coverage_cause_key("xtm_one", "merge_candidate")
+RECONCILE_KEY = coverage_causes.coverage_cause_key("xtm_one", "merge_candidate")
 SOMEONE = "9f0c1a52-6a3e-4a0f-8a43-0d2c55a0b111"
 
 
 @pytest.fixture
 async def sessions(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    from app.services import ctem_case_opening as case_opening
     from app.services import ctem_case_owner
+    from app.services.ctem.cases import opening_budget
+    from app.services.ctem.scoping import opening_pause
 
     async def no_owner(_db: Any, _signal: Any, _case: Any = None) -> ctem_case_owner.Route:
         return ctem_case_owner.Route()
@@ -50,8 +52,8 @@ async def sessions(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[async_sessi
         return True
 
     monkeypatch.setattr(ctem_case_owner, "route_for_signal", no_owner)
-    monkeypatch.setattr(case_opening, "is_on", yes)
-    monkeypatch.setattr(case_opening, "take_opening_token", yes)
+    monkeypatch.setattr(opening_pause, "is_on", yes)
+    monkeypatch.setattr(opening_budget, "take_opening_token", yes)
     async with scratch_database("ctemscopedjoinrepair6828", tables=ALL_TABLES, extensions=("vector",)) as db:
         yield db.sessions
 
@@ -79,7 +81,7 @@ def _own(host: str) -> CtemSignal:
 
 
 def _duplicate(host: str, **urgency: Any) -> CtemSignal:
-    return _signal("blind_spot", host, {"event": loop.SENSOR_COVERAGE_EVENT, "detail": "merge_candidate"}, **urgency)
+    return _signal("blind_spot", host, {"event": coverage_causes.SENSOR_COVERAGE_EVENT, "detail": "merge_candidate"}, **urgency)
 
 
 def _unnamed(host: str) -> CtemSignal:
@@ -123,8 +125,8 @@ async def _hold(
     await db.flush()
     db.add(CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=open_))
     db.add(CtemCaseEvent(case_id=case.id, actor="system", kind="signal", at=at, issue=f"signal:{signal.id}"))
-    severity, hours, _ = loop.severity_of(signal.decision)
-    if case.severity is None or loop.severity_rank(severity) < loop.severity_rank(case.severity):
+    severity, hours, _ = case_severity.severity_of(signal.decision)
+    if case.severity is None or case_severity.severity_rank(severity) < case_severity.severity_rank(case.severity):
         case.severity = severity
     due = at + timedelta(hours=hours or 0)
     case.sla_due_at = due if case.sla_due_at is None else min(case.sla_due_at, due)
@@ -359,7 +361,7 @@ async def test_an_open_case_is_never_emptied(sessions: async_sessionmaker[AsyncS
 async def test_a_finding_whose_case_cannot_open_waits_on_the_case_it_is_on(
     sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_case_opening as case_opening
+    from app.services.ctem.cases import opening_budget
 
     async with sessions() as db:
         org_id = await _org(db)
@@ -379,7 +381,7 @@ async def test_a_finding_whose_case_cannot_open_waits_on_the_case_it_is_on(
     async def left(_vertical: str) -> bool:
         return True
 
-    monkeypatch.setattr(case_opening, "take_opening_token", spent)
+    monkeypatch.setattr(opening_budget, "take_opening_token", spent)
     done = await repair.repair_organization(org_id, sessions=sessions, dry_run=False, now=NOW)
     assert (done["moved"], done["waiting"]) == (0, 2)
     async with sessions() as db:
@@ -387,7 +389,7 @@ async def test_a_finding_whose_case_cannot_open_waits_on_the_case_it_is_on(
         assert not await _notes(db, case_id)
         stored = await db.get(CtemCase, case_id)
         assert stored is not None and stored.severity == "P1"
-    monkeypatch.setattr(case_opening, "take_opening_token", left)
+    monkeypatch.setattr(opening_budget, "take_opening_token", left)
     done = await repair.repair_organization(org_id, sessions=sessions, dry_run=False, now=NOW)
     assert (done["moved"], done["waiting"], done["put_back"]) == (2, 0, 1)
 

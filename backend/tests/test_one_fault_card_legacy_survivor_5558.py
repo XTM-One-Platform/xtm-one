@@ -24,6 +24,7 @@ from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services import ctem_execution_failure_link as link
 from app.services import work_item_case_decision_fold as fold
 from app.services.builtin_tools import ctem_cases
+from app.services.ctem.decisions import execution_failure_cases
 from tests.test_case_decision_catch_up_5558 import _database, _item, _world
 
 NOW = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
@@ -129,7 +130,7 @@ async def test_the_legacy_survivor_and_the_asset_card_merge_into_one_asset_keyed
             gone = await session.get(WorkItem, fresh_id)
             assert kept is not None and gone is not None
             assert kept.correlation_key == ASSET_KEY and kept.payload[link.ASSET_ID_KEY] == ASSET
-            assert kept.payload[link.CASE_IDS_KEY] == cases
+            assert kept.payload[execution_failure_cases.CASE_IDS_KEY] == cases
             assert kept.ask["context"].startswith(link.cases_line(2))
             assert kept.needs_human is True and not (kept.payload or {}).get("answer")
             assert gone.status == "cancelled"
@@ -180,7 +181,7 @@ async def test_a_filing_on_the_asset_folds_into_a_per_case_card_that_recorded_it
         async with sessions() as session:
             kept = await session.get(WorkItem, legacy_id)
             assert kept is not None and kept.correlation_key == ASSET_KEY
-            assert kept.payload[link.CASE_IDS_KEY] == cases
+            assert kept.payload[execution_failure_cases.CASE_IDS_KEY] == cases
 
 
 @pytest.mark.integration

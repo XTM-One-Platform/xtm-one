@@ -17,9 +17,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_sensor_coverage as coverage
+from app.services.ctem.cases import case_publish, sensor_pass
+from app.services.ctem.scoping import coverage_causes
 from app.services.inventory.asset_store import _key, name_possible_matches
 
 NOW = datetime(2026, 12, 21, 8, 11, tzinfo=UTC)
@@ -217,8 +218,8 @@ async def test_a_match_with_no_edr_record_is_no_match() -> None:
 
 
 async def test_the_pass_records_one_merge_candidate_and_no_no_sensor(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_scope_gate_store, ctem_signals
     from app.services import ctem_signal_sources as sources
+    from app.services.ctem.cases import signal_admission, signal_record
 
     a, b = uuid.uuid4(), uuid.uuid4()
     pages = [[_record("mac-01", asset_id=a)]]
@@ -259,12 +260,12 @@ async def test_the_pass_records_one_merge_candidate_and_no_no_sensor(monkeypatch
     monkeypatch.setattr(coverage, "_sensor_seen", _seen)
     monkeypatch.setattr(coverage, "match_sensors", _matches)
     monkeypatch.setattr(rescope, "refused_premises", _refused)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record_signal)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _none)
-    monkeypatch.setattr(loop, "publish_pending", _none)
+    monkeypatch.setattr(signal_record, "record_signal", _record_signal)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _none)
+    monkeypatch.setattr(case_publish, "publish_pending", _none)
     monkeypatch.setattr(sources, "is_excluded", lambda *_a: False)
     monkeypatch.setattr(sources, "excluded_for", _excluded)
-    out = await coverage.evaluate(
+    out = await sensor_pass.evaluate(
         _CommitDb(),  # type: ignore[arg-type]
         organization_id=uuid.uuid4(),
         profile=None,
@@ -276,7 +277,7 @@ async def test_the_pass_records_one_merge_candidate_and_no_no_sensor(monkeypatch
     assert signal.dedupe_key == f"blind_spot:xtm_one:merge_candidate:asset:{a}"
     assert signal.evidence["matched_asset_id"] == str(b)
     # With #6393: every merge candidate rolls up under one reconciliation case, never a per-device case.
-    fix = loop.coverage_cause_fix(signal)
+    fix = coverage_causes.coverage_cause_fix(signal)
     assert fix is not None and fix.key == "restore_coverage:cause/xtm_one/merge_candidate"
 
 
@@ -284,7 +285,7 @@ async def test_the_pass_records_one_merge_candidate_and_no_no_sensor(monkeypatch
 
 
 def test_merge_candidates_roll_up_in_one_case() -> None:
-    assert loop.coverage_cause_title("xtm_one", "merge_candidate", 8) == (
+    assert coverage_causes.coverage_cause_title("xtm_one", "merge_candidate", 8) == (
         "Restore EDR coverage: sensor on an unmerged duplicate asset on 8 devices"
     )
 

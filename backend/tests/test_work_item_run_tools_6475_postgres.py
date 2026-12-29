@@ -272,7 +272,8 @@ async def test_used_attempts_are_an_owner_finding_naming_the_item(started: list[
 async def test_a_change_recorded_for_the_decision_starts_no_further_run(started: list[dict[str, Any]]) -> None:
     from app.models.ctem_case import CtemCase
     from app.models.organization import Organization
-    from app.services import ctem_case_loop, ctem_case_status
+    from app.services import ctem_case_status
+    from app.services.ctem.cases import change_record
 
     async with _database() as db, db.sessions() as session:
         _agent, item = await _answered(session, 1)
@@ -288,7 +289,7 @@ async def test_a_change_recorded_for_the_decision_starts_no_further_run(started:
         metadata = {"origin": work_item_run.ANSWER_ORIGIN, "work_item_id": str(item.id)}
         with work_item_run.running_for_item(metadata), pytest.MonkeyPatch.context() as patch:
             patch.setattr(ctem_case_status, "after_applied_change", lambda *_a, **_k: None)
-            ctem_case_loop.record_applied_change(session, case, change)
+            change_record.record_applied_change(session, case, change)
         await session.commit()
         event = (
             await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.kind == "applied_change"))

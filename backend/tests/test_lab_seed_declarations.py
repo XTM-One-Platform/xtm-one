@@ -5163,7 +5163,7 @@ def test_lab_ctem_kev_tailored_narrows_the_cyber_kev_count_to_the_saved_stack(mo
     import asyncio
 
     from app.api.v1 import ctem_metrics
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.cases import stack_matcher
 
     original = ctem_metrics.build_posture_for_user
     module, _ = _lab_asgi_module(monkeypatch)
@@ -5182,7 +5182,7 @@ def test_lab_ctem_kev_tailored_narrows_the_cyber_kev_count_to_the_saved_stack(mo
         return stack
 
     monkeypatch.setattr(ctem_metrics, "build_posture_for_user", collect)
-    monkeypatch.setattr(ctem_metrics_collector, "_organization_software", read_stack)
+    monkeypatch.setattr(stack_matcher, "organization_software", read_stack)
     assert module.tailored_ctem_posture({"LAB_CTEM_KEV_TAILORED": "on"}) is True
     facts, present = asyncio.run(ctem_metrics.build_posture_for_user(None, "u", "cyber"))
     assert present == {"opencti", "openaev"}

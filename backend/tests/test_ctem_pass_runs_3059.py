@@ -22,6 +22,7 @@ from app.services import (
 )
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, RUN_PASS_TOOL, build_ctem_admin_tools
+from app.services.ctem.cases import intake_pause
 from app.services.ctem.core import pass_records
 from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
 from app.services.organization import profile as org_context
@@ -96,7 +97,7 @@ def admin(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(database, "async_session", lambda: _Db(user))
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(ctem_signal_purge, "read_status", _no_purge)
-    monkeypatch.setattr(ctem_signal_purge, "intake_paused", _not_paused)
+    monkeypatch.setattr(intake_pause, "intake_paused", _not_paused)
     return user
 
 

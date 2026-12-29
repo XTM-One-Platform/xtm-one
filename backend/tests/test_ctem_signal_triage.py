@@ -17,6 +17,8 @@ import pytest
 from app.models.ctem_signal import PARKED_PROOF
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.cases import signal_admission
+from app.services.ctem.scoping import parked_recheck
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
@@ -276,7 +278,7 @@ async def test_a_profile_change_checks_the_unmatched_signals_again(fake_io):
             return _Savepoint()
 
     fake_io.append("langfuse.example.com")
-    counts = await store.recheck_parked(_Db(), now=NOW, batch=50)
+    counts = await parked_recheck.recheck_parked(_Db(), now=NOW, batch=50)
     assert counts == {"confirmed": 1, "to_validate": 1}
     assert rows[0].state == "confirmed" and rows[1].gate_attempted_at == NOW
     sql = statements[0]
@@ -455,35 +457,35 @@ class _Nested:
 
 
 async def test_a_re_sighting_of_an_unmatched_signal_runs_the_gate_again(fake_io, monkeypatch):
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_open
 
     opened: list[str] = []
 
     async def _open(_db, row, *, events):
         opened.append(row.id)
 
-    monkeypatch.setattr(ctem_case_loop, "open_from_signal", _open)
+    monkeypatch.setattr(case_open, "open_from_signal", _open)
     db = SimpleNamespace(begin_nested=lambda: _Nested())
     fake_io.append("langfuse.example.com")
     parked = _row()
-    await store.evaluate_after_record(db, parked, created=False)
+    await signal_admission.evaluate_after_record(db, parked, created=False)
     assert parked.state == "confirmed" and opened == ["langfuse.example.com"]
     # A re-sighting of a discarded signal changes nothing.
     dropped = _row(state="discarded", ref="d.example.com", decision={"reason_code": "out_of_scope"})
-    await store.evaluate_after_record(db, dropped, created=False)
+    await signal_admission.evaluate_after_record(db, dropped, created=False)
     assert dropped.state == "discarded" and opened == ["langfuse.example.com"]
 
 
 async def test_a_re_sighting_of_a_watchlist_signal_runs_the_gate_again(fake_io, monkeypatch):
     """#2581: the gate decides a watchlist signal again on every new sighting; a confirm opens its case."""
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_open
 
     opened: list[str] = []
 
     async def _open(_db, row, *, events):
         opened.append(row.id)
 
-    monkeypatch.setattr(ctem_case_loop, "open_from_signal", _open)
+    monkeypatch.setattr(case_open, "open_from_signal", _open)
     decided: list[str] = []
 
     async def _evaluate(_db, row, **_kw):
@@ -493,7 +495,7 @@ async def test_a_re_sighting_of_a_watchlist_signal_runs_the_gate_again(fake_io, 
     monkeypatch.setattr(store, "evaluate", _evaluate)
     db = SimpleNamespace(begin_nested=lambda: _Nested())
     watched = _row(state="watchlist", ref="w.example.com", decision={"reason_code": "below_scope_threshold"})
-    await store.evaluate_after_record(db, watched, created=False)
+    await signal_admission.evaluate_after_record(db, watched, created=False)
     assert decided == ["w.example.com"]
     assert watched.state == "confirmed" and opened == ["w.example.com"]
 
@@ -507,5 +509,5 @@ async def test_a_re_sighting_of_a_dismissed_signal_is_not_decided_again(fake_io,
     monkeypatch.setattr(store, "evaluate", _evaluate)
     db = SimpleNamespace(begin_nested=lambda: _Nested())
     kept = _row(state="discarded", ref="k.example.com", decision={"reason_code": store.DISMISSED_CODE})
-    await store.evaluate_after_record(db, kept, created=False)
+    await signal_admission.evaluate_after_record(db, kept, created=False)
     assert decided == [] and kept.state == "discarded"

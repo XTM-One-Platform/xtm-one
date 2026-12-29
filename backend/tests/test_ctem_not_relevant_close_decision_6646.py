@@ -18,10 +18,10 @@ import pytest
 
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_check_evidence as checks
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
-from app.services import ctem_not_relevant_close as not_relevant
+from app.services.ctem.cases import not_relevant_hold, relevance_record
+from app.services.ctem.scoping import case_relevance
 from tests.test_ctem_case_tools import _Db, env  # noqa: F401
 
 NOW = datetime(2026, 12, 25, 14, 0, tzinfo=UTC)
@@ -77,7 +77,7 @@ class _CaseDb(_Db):
     def scope(self, verdict: str, hours: float, figures: dict[str, Any] | None = None) -> None:
         self.event("note", _ago(hours), reason=f"Verdict scoping: {verdict}.")
         if figures is not None:
-            self.event(loop.RELEVANCE_KIND, _ago(hours), evidence=json.dumps(loop.relevance_record(figures)))
+            self.event(case_relevance.RELEVANCE_KIND, _ago(hours), evidence=json.dumps(relevance_record.relevance_record(figures)))
 
     def answer(self, gate: str, said: dict[str, Any], hours: float, *, by: str | None = PERSON, **extra: Any) -> str:
         """A person's answer on *gate* as the platform records it: the decision, and the gate event naming it."""
@@ -208,7 +208,7 @@ def test_a_refusal_or_another_choice_is_never_the_close(option: str, label: str 
 
 
 def test_the_approval_is_read_on_the_scoping_card_alone() -> None:
-    from app.services.ctem_close_decision import reads_not_relevant
+    from app.services.ctem.cases.close_answers import reads_not_relevant
 
     assert reads_not_relevant(SCOPING, "a", "Approve: not relevant")
     assert not reads_not_relevant(REMEDIATION, "a", "Approve: not relevant")
@@ -480,8 +480,8 @@ def test_the_first_check_of_the_run_dates_the_exposure() -> None:
     first, second = _check(4, evidence_type="exposure"), _check(1, ref="check-2", kind="rescan")
     found = checks.open_exposure([_check(6, result="passed", ref="check-0"), first, second])
     assert found == [first, second]
-    assert not_relevant.exposure_since(found, []) == _ago(4)
+    assert not_relevant_hold.exposure_since(found, []) == _ago(4)
     # The first check written again now comes last; its event still says when it was first recorded.
     again = [second, {**first, "at": _ago(0.5).isoformat()}]
     event = SimpleNamespace(kind="validation", at=_ago(4), to_value="failed", evidence="openaev:check-1")
-    assert not_relevant.exposure_since(checks.open_exposure(again), [event]) == _ago(4)
+    assert not_relevant_hold.exposure_since(checks.open_exposure(again), [event]) == _ago(4)

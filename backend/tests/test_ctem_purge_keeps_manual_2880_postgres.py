@@ -22,11 +22,11 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
 from app.services import ctem_case_delete as case_delete
-from app.services import ctem_cases_store as store
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_refused as kept_store
 from app.services import ctem_signals
 from app.services.builtin_tools.ctem_cases import resolve_case_id
+from app.services.ctem.cases import case_merge, intake_pause
 from app.services.ctem.core import redis_connection
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -85,9 +85,9 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
         return []
 
     monkeypatch.setattr(redis_connection, "connect", _client)
-    monkeypatch.setitem(purge._LOCAL, "paused", False)
-    monkeypatch.setitem(purge._LOCAL, "status", None)
-    monkeypatch.setattr("app.services.ctem_case_loop.publish_pending", _nothing)
+    monkeypatch.setitem(intake_pause.LOCAL, "paused", False)
+    monkeypatch.setitem(intake_pause.LOCAL, "status", None)
+    monkeypatch.setattr("app.services.ctem.cases.case_publish.publish_pending", _nothing)
     monkeypatch.setattr("app.services.ctem_loop_stream.publish_signal_update", _nothing)
     return fake
 
@@ -182,7 +182,7 @@ async def test_the_manual_signal_is_recorded_again_and_its_case_audited(
         )
         return []
 
-    monkeypatch.setattr("app.services.ctem_scope_gate_store.evaluate_after_record", _gate)
+    monkeypatch.setattr("app.services.ctem.cases.signal_admission.evaluate_after_record", _gate)
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
         admin = await session.get(User, world["admin"])
@@ -236,7 +236,7 @@ async def test_a_snapshot_that_cannot_keep_stops_before_any_delete(monkeypatch: 
         raise ConnectionError("no redis in this test")
 
     monkeypatch.setattr(redis_connection, "connect", _down)
-    monkeypatch.setitem(purge._LOCAL, "paused", False)
+    monkeypatch.setitem(intake_pause.LOCAL, "paused", False)
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
         admin = await session.get(User, world["admin"])
@@ -282,7 +282,7 @@ async def test_a_merge_audits_each_merged_away_case() -> None:
         )
         session.add(other)
         await session.commit()
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session,
             organization_id=world["org"],
             vertical=other.vertical,

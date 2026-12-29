@@ -21,6 +21,7 @@ from app.models.work_item import WorkItem
 from app.models.workspace import Workspace
 from app.services import ctem_decision_routing as routing
 from app.services.company_managed_writes import agent_writer, person_writer
+from app.services.ctem.cases import decision_route
 from tests.test_work_item_handed_to_owner_postgres import _fleet, _hand, _private_agent
 from tests.test_work_item_workspace_scope_postgres import _make_user, _pointed_at_db, _temp_database
 
@@ -277,8 +278,8 @@ async def test_a_case_gate_still_follows_the_case_route(monkeypatch: pytest.Monk
     async with _temp_database() as sessions:
         o = await _offices(sessions)
 
-        async def _route(_db: object, _key: object) -> routing.DecisionRoute:
-            return routing.DecisionRoute(user_id=o.holder.id, via=routing.VIA_OWNER)
+        async def _route(_db: object, _key: object) -> decision_route.DecisionRoute:
+            return decision_route.DecisionRoute(user_id=o.holder.id, via=decision_route.VIA_OWNER)
 
         monkeypatch.setattr(routing, "gate_route", _route)
         async with sessions() as session:

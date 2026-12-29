@@ -16,9 +16,11 @@ from app.integrations.providers.opencrq._common import _fmt_supporting_asset
 from app.integrations.providers.opencrq.procedure_manifest import parse_manifest
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_case_loop as loop
 from app.services import ctem_evidence_health as health
 from app.services import exposure_findings_push as findings_push
+from app.services.ctem.cases import case_open, coverage_cases, member_close
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import coverage_causes, pending_events
 from app.services.inventory import asset_store
 from app.services.inventory import outbound_opencrq as crq
 from tests.test_ctem_coverage_rollup_5587 import (  # noqa: F401 - _quiet is a fixture
@@ -183,10 +185,10 @@ async def test_a_cut_pass_keeps_the_devices_whose_version_opencrq_reads(monkeypa
     _patch(monkeypatch, opens=False)
 
     async def close(_db: Any, **kw: Any) -> int:
-        closed[kw.get("reason", loop.COVERED_BY_INVENTORY)] = set(kw["covered_asset_ids"])
+        closed[kw.get("reason", case_events.COVERED_BY_INVENTORY)] = set(kw["covered_asset_ids"])
         return 0
 
-    monkeypatch.setattr(loop, "close_covered", close)
+    monkeypatch.setattr(member_close, "close_covered", close)
     reader = _Reader([_asset("a1", "current"), _asset("a2"), _asset("a3"), _asset("a4", "expired")])
     org, resume, cuts = uuid.uuid4(), None, 0
     while True:
@@ -207,7 +209,7 @@ async def test_a_cut_pass_keeps_the_devices_whose_version_opencrq_reads(monkeypa
         resume = result["cursor"]
     assert cuts
     # Neither a device still without a version nor one whose evidence expired reads as known.
-    assert closed[loop.VERSION_READ_BY_SOURCE] == {"a1"}
+    assert closed[case_events.VERSION_READ_BY_SOURCE] == {"a1"}
 
 
 # --- On PostgreSQL ---------------------------------------------------------------
@@ -234,7 +236,7 @@ async def _roll_up_of_signals(session: AsyncSession, org_id: uuid.UUID) -> tuple
     readings = [_reading("a0", 0), _reading("a0", 1), _reading("a0", 2), _reading("a1", 0)]
     case = await _per_device_case(session, org_id, readings[0], 0)
     case.keys = ["restore_coverage:cause/opencrq/version_unknown"]
-    case.title = loop.coverage_cause_title("opencrq", "version_unknown", 4)
+    case.title = coverage_causes.coverage_cause_title("opencrq", "version_unknown", 4)
     for signal in readings[1:]:
         signal.organization_id, signal.state, signal.case_id = org_id, "case_opened", case.id
         session.add(signal)
@@ -253,7 +255,7 @@ async def test_three_evidence_dates_of_one_device_hold_one_open_member() -> None
             signal.organization_id = org_id
             session.add(signal)
             await session.flush()
-            await loop.open_from_signal(session, signal, events=loop.PendingEvents(), now=NOW + timedelta(days=day))
+            await case_open.open_from_signal(session, signal, events=pending_events.PendingEvents(), now=NOW + timedelta(days=day))
             await session.flush()
         (case,) = await _open_cases(session, org_id)
         assert case.title == "Restore OpenCRQ coverage: OS version unreadable on 1 device"
@@ -266,7 +268,7 @@ async def test_a_case_that_counted_signals_is_corrected_once_with_its_history() 
     async with _database() as sessions, sessions() as session:
         org_id = await _org(session)
         case, readings = await _roll_up_of_signals(session, org_id)
-        closed = await loop.settle_coverage_members(session, organization_id=org_id, provider="opencrq", now=NOW)
+        closed = await coverage_cases.settle_coverage_members(session, organization_id=org_id, provider="opencrq", now=NOW)
         await session.flush()
         assert closed == 2 and case.state == "new"
         assert case.title == "Restore OpenCRQ coverage: OS version unreadable on 2 devices"
@@ -279,9 +281,9 @@ async def test_a_case_that_counted_signals_is_corrected_once_with_its_history() 
             select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "issue_closed")
         )
         assert len(events.scalars().all()) == 2
-        again = await loop.settle_coverage_members(session, organization_id=org_id, provider="opencrq", now=NOW)
+        again = await coverage_cases.settle_coverage_members(session, organization_id=org_id, provider="opencrq", now=NOW)
         assert again == 0
-        other = await loop.settle_coverage_members(session, organization_id=org_id, provider="xtm_one", now=NOW)
+        other = await coverage_cases.settle_coverage_members(session, organization_id=org_id, provider="xtm_one", now=NOW)
         assert other == 0
 
 

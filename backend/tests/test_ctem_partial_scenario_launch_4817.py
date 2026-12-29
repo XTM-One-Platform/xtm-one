@@ -18,6 +18,8 @@ import pytest
 
 from app.services import ctem_cases as rules
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.cases import decision_notes
+from app.services.ctem.decisions import validation_leads
 
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 _URL = f"https://aev.example.com/admin/scenarios/{_SCENARIO_ID}"
@@ -149,7 +151,7 @@ def test_zero_of_18_is_the_not_playable_card_with_the_agent_launches_kept() -> N
     assert out["question"] == scenario_mod.NOT_PLAYABLE_QUESTION
     assert "Launch on the target groups" in _labels(out) and "Launch on the Windows sample" in _labels(out)
     assert _recommended(out)["label"] == "Launch on the target groups"
-    assert str(out["context"]).startswith(scenario_mod.NOT_PLAYABLE_LEAD)
+    assert str(out["context"]).startswith(validation_leads.NOT_PLAYABLE_LEAD)
 
 
 def test_not_playable_fallback_never_recommends_the_cleanup() -> None:
@@ -253,7 +255,7 @@ def test_only_the_scenario_provider_reads_the_untested_part(provider: str | None
 
 def test_legacy_figures_still_read() -> None:
     row = SimpleNamespace(
-        kind=scenario_mod.SCENARIO_KIND,
+        kind=decision_notes.SCENARIO_KIND,
         at=datetime.now(UTC),
         to_value=_SCENARIO_ID,
         from_value="2/3|credential dumping",

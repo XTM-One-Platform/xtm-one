@@ -15,6 +15,8 @@ from app.integrations.providers.openaev import finding_states as openaev
 from app.services import ctem_openaev_events as events
 from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_finding_states as states
+from app.services.ctem.cases import openaev_deliveries, source_events
+from app.services.ctem.scoping import openaev_injects
 from app.services.exposure_finding_inventory import reader_providers
 
 CVE = "CVE-2026-1000"
@@ -243,8 +245,8 @@ def wrote(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
         done.append((provider, external_id, "open"))
         return 1
 
-    monkeypatch.setattr(listeners, "end_at_source", end)
-    monkeypatch.setattr(listeners, "reopen_at_source", reopen)
+    monkeypatch.setattr(source_events, "end_at_source", end)
+    monkeypatch.setattr(source_events, "reopen_at_source", reopen)
     return done
 
 
@@ -269,10 +271,10 @@ async def test_an_aikido_delivery_ends_or_reopens_its_issue(
     monkeypatch.setattr(ctem_signal_sources, "note_delivery", stamp)
     monkeypatch.setattr(settings, "platform_mode", "xtm_one")
     assert listeners.records_event("aikido", event) is bool(expected)
-    await listeners.note_event("aikido", event, {"payload": body}, verified=True, integration_id="i")
+    await source_events.note_event("aikido", event, {"payload": body}, verified=True, integration_id="i")
     assert wrote == expected
-    await listeners.note_event("aikido", event, {"payload": body}, verified=False, integration_id="i")
-    await listeners.note_event("aikido", event, {"payload": body}, verified=True, integration_id="i", replay=True)
+    await source_events.note_event("aikido", event, {"payload": body}, verified=False, integration_id="i")
+    await source_events.note_event("aikido", event, {"payload": body}, verified=True, integration_id="i", replay=True)
     assert wrote == expected
 
 
@@ -289,8 +291,8 @@ def test_only_an_issue_id_is_exact() -> None:
         ("finding_updated", _row("f", "RESOLVED"), "fixed"),
         ("finding_updated", _row("f", "OPEN"), "open"),
         ("finding_updated", _row("f"), None),
-        ("finding_updated", events.GONE, None),
-        ("finding_deleted", events.GONE, "deleted"),
+        ("finding_updated", openaev_injects.GONE, None),
+        ("finding_deleted", openaev_injects.GONE, "deleted"),
         ("finding_deleted", None, None),
         ("finding_deleted", _row("f", "OPEN"), "open"),
     ],
@@ -303,5 +305,5 @@ async def test_an_openaev_delivery_is_written_as_openaev_reads_it(
         return answer
 
     monkeypatch.setattr(events, "_read_object", read)
-    await events.note_finding_state(event, "f", "i")
+    await openaev_deliveries.note_finding_state(event, "f", "i")
     assert wrote == ([("openaev", "f", expected)] if expected else [])

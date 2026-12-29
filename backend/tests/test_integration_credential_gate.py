@@ -255,7 +255,7 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # The one walk of every scheduled CTEM read (#7208): each connected integration the signal
         # sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the token
         # goes to the provider's own reader, which only reads.
-        "services/ctem/sources/connected.py",
+        "services/ctem/surface/connected.py",
         # CTEM Wiz findings pass (#3925 S3b): the first connected Wiz integration not
         # taken off the source, for its owner (integration.user_id); the token only
         # reads the open and resolved vulnerability findings (read-only GraphQL).
@@ -299,7 +299,7 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # CTEM control members (#5584): each connected Defender integration of the platform whose
         # intake is on, for its owner (integration.user_id); the token only reads the devices failing
         # one control (the secure configuration assessment of a scid, the machines of a health state).
-        "services/ctem_control_source_members.py",
+        "services/ctem/cases/source_control_reads.py",
         "services/openaev_trigger_provisioning.py",
         "services/opencti_trigger_provisioning.py",
         "services/inventory/opencrq_primary_assets.py",

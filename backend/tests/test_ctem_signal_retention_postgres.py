@@ -196,6 +196,7 @@ async def test_a_profile_change_decides_again_every_parked_signal_whatever_its_a
 ) -> None:
     from app.models.organization_profile import OrganizationProfileRecord
     from app.services import ctem_scope_gate_store as store
+    from app.services.ctem.scoping import parked_recheck
 
     async with _database() as sessions:
         async with sessions() as session:
@@ -223,7 +224,7 @@ async def test_a_profile_change_decides_again_every_parked_signal_whatever_its_a
         monkeypatch.setattr(store, "_decide_again", _decide_again)
         async with sessions() as session:
             # #4282: the default every production caller passes.
-            await store.recheck_parked(session, now=NOW)
+            await parked_recheck.recheck_parked(session, now=NOW)
         assert set(picked) == {
             "unmatched-29",
             "unmatched-31",
@@ -248,6 +249,7 @@ def _sighting(signals: Any, **evidence: Any) -> Any:
 async def test_updates_of_a_kept_parked_signal_are_sightings_and_a_gate_field_change_is_flagged() -> None:
     """#4282 acceptance: ten update deliveries of one recorded object, one signal, ``seen_count`` 11."""
     from app.services import ctem_signals as signals
+    from app.services.ctem.cases import signal_record
 
     async with _database() as sessions:
         async with sessions() as session:
@@ -257,7 +259,7 @@ async def test_updates_of_a_kept_parked_signal_are_sightings_and_a_gate_field_ch
         changed: list[bool] = []
         async with sessions() as session:
             for _ in range(10):
-                row, created = await signals.record_signal(
+                row, created = await signal_record.record_signal(
                     session,
                     organization_id=ids["org"],
                     signal=_sighting(signals, event="update"),
@@ -267,7 +269,7 @@ async def test_updates_of_a_kept_parked_signal_are_sightings_and_a_gate_field_ch
                 )
                 assert created is False
                 changed.append(row.gate_fields_changed)
-            row, created = await signals.record_signal(
+            row, created = await signal_record.record_signal(
                 session,
                 organization_id=ids["org"],
                 signal=_sighting(signals, event="update", cvss_base_score=9.8),

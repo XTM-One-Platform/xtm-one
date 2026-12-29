@@ -36,6 +36,7 @@ from app.services.builtin_tools import (
 )
 from app.services.builtin_tools.ctem_read import NOT_UPGRADE_RUNNING_VERSIONS, empty_sections, opened_by
 from app.services.builtin_tools.ctem_signals import _since
+from app.services.ctem.assets import inventory_rows
 from app.services.ctem_signals import provider_name, to_dict
 from app.services.inventory.query import compact_asset
 from app.tools.base import ToolCall
@@ -266,7 +267,7 @@ async def test_get_carries_the_running_versions_per_platform(
     rows = {v["platform"]: v for v in body["running_versions"]["versions"]}
     assert set(rows) == {"Windows", "macOS"}
     assert rows["macOS"]["asset_ids"] == ["m1"]
-    assert rows["macOS"]["status_reason"] == ctem_case_versions.FIX_NOT_KNOWN_FOR_PLATFORM
+    assert rows["macOS"]["status_reason"] == inventory_rows.FIX_NOT_KNOWN_FOR_PLATFORM
     assert body["running_versions"]["platform_unverified"] is True
     assert "running_versions" not in body["empty_sections"]
 

@@ -28,6 +28,7 @@ import pytest
 
 from app.agents import builtin_agents
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.decisions import validation_leads
 
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 _URL = f"https://aev.example.com/admin/scenarios/{_SCENARIO_ID}"
@@ -129,7 +130,7 @@ def test_a_build_gate_keeps_the_agent_question_options_and_recommendation() -> N
     assert out["options"] == _BUILD_ASK["options"]
     assert out["recommendation"] == "A"
     assert not any(o["label"].startswith("Play the ") for o in out["options"])
-    assert str(out["context"]).startswith(scenario_mod.PARTIAL_LEAD)
+    assert str(out["context"]).startswith(validation_leads.PARTIAL_LEAD)
     assert "Five techniques were never tested" in _full(out)
     assert [link["url"] for link in out["links"]] == [_URL]
     assert _complete(out, _BUILD) == out
@@ -153,7 +154,7 @@ def test_a_scoped_re_test_keeps_question_and_options(payload: dict[str, Any]) ->
     labels = [o["label"] for o in out["options"]]
     assert "Complete the scenario, then validate" not in labels and "Validate manually" not in labels
     assert scenario_mod.PARTIAL_RUN not in " ".join(o["effect"] for o in out["options"])
-    assert str(out["context"]).startswith(scenario_mod.PARTIAL_LEAD)
+    assert str(out["context"]).startswith(validation_leads.PARTIAL_LEAD)
     assert _complete(out, payload) == out
 
 
@@ -219,7 +220,7 @@ def test_an_empty_approved_list_keeps_a_card_that_launches_nothing() -> None:
     out = _complete(_CLOSE_OR_BUILD_ASK, payload)
     for field in ("question", "options", "recommendation"):
         assert out[field] == _CLOSE_OR_BUILD_ASK[field]
-    assert str(out["context"]).startswith(scenario_mod.PARTIAL_LEAD)
+    assert str(out["context"]).startswith(validation_leads.PARTIAL_LEAD)
     assert "Two techniques were never tested" in _full(out)
     assert _complete(out, payload) == out
 
@@ -247,7 +248,7 @@ def test_an_empty_list_beside_a_run_option_reads_as_missing() -> None:
 async def test_the_sample_run_is_added_only_to_a_card_that_launches(
     monkeypatch: pytest.MonkeyPatch, ask: dict[str, Any], reads_scopes: bool
 ) -> None:
-    from app.services import ctem_validation_scope_card, ctem_validation_targets
+    from app.services.ctem.reporting import scope_card_ask, validation_target_checks
 
     read: list[Any] = []
 
@@ -255,9 +256,9 @@ async def test_the_sample_run_is_added_only_to_a_card_that_launches(
         read.append(case_id)
         return []
 
-    monkeypatch.setattr(ctem_validation_targets, "case_assets", case_assets)
+    monkeypatch.setattr(validation_target_checks, "case_assets", case_assets)
     key = "ctem:validation:3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5e"
-    out = await ctem_validation_scope_card.complete_gate_ask(
+    out = await scope_card_ask.complete_gate_ask(
         cast(Any, None), key, ask, payload={"approved_inject_ids": []}
     )
     assert out == ask and bool(read) is reads_scopes

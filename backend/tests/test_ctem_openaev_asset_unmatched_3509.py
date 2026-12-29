@@ -16,6 +16,8 @@ from app.services import ctem_openaev_events as events
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import source_events
+from app.services.ctem.scoping import openaev_injects
 from app.services.inventory import sync as osync
 from app.services.organization import profile as oc
 
@@ -159,7 +161,7 @@ async def test_a_live_delivery_reads_the_endpoint_once(monkeypatch: pytest.Monke
 async def test_a_queued_signal_source_delivery_is_stamped_with_the_asset_facts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_signal_inbox as inbox
+    from app.services.ctem.cases import inbox_drain
 
     calls: list[str] = []
 
@@ -172,8 +174,8 @@ async def test_a_queued_signal_source_delivery_is_stamped_with_the_asset_facts(
 
     for name in ("stamp_reachability_assertion", "stamp_finding_facts", "stamp_asset_facts", "note_event"):
         monkeypatch.setattr(events, name, _stub(f"events.{name}"))
-    monkeypatch.setattr(listeners, "note_event", _stub("listeners.note_event"))
-    await inbox.record("openaev", "i", "asset_created", _delivery(), verified=True)
+    monkeypatch.setattr(source_events, "note_event", _stub("listeners.note_event"))
+    await inbox_drain.record("openaev", "i", "asset_created", _delivery(), verified=True)
     # The asset facts are written before the listener reads the delivery, as on the assignment path.
     assert "events.stamp_asset_facts" in calls
     assert calls.index("events.stamp_asset_facts") < calls.index("listeners.note_event")
@@ -188,7 +190,7 @@ async def test_a_non_endpoint_asset_is_read_as_an_asset(monkeypatch: pytest.Monk
 
     async def _read(integration_id: str, path: str) -> Any:
         asked.append(path)
-        return events.GONE if "/endpoints/" in path else {"asset_name": "shop.example.com"}
+        return openaev_injects.GONE if "/endpoints/" in path else {"asset_name": "shop.example.com"}
 
     monkeypatch.setattr(events, "_read_object", _read)
     payload = _delivery()

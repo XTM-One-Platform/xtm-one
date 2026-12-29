@@ -23,6 +23,9 @@ from app.services import ctem_background_passes as passes
 from app.services import ctem_pass_runs
 from app.services import ctem_scope_gate_store as gate_store
 from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.cases import inbox_drain
+from app.services.ctem.scheduling import pass_budget
+from app.services.ctem.scoping import gate_reads, read_cache
 
 
 @pytest.fixture(autouse=True)
@@ -88,7 +91,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, table: _Inbox, record: Any) -> None:
     from app.core import database
 
     monkeypatch.setattr(database, "async_session", table.session)
-    monkeypatch.setattr(inbox, "record", record)
+    monkeypatch.setattr(inbox_drain, "record", record)
     # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete_many", lambda ids, _one=table.delete: asyncio.gather(*(_one(i) for i in ids)))
@@ -112,7 +115,7 @@ async def test_a_pass_cancelled_mid_batch_leaves_every_unreached_row_at_its_atte
         return True
 
     _patch(monkeypatch, table, record)
-    task = asyncio.ensure_future(inbox.drain(5))
+    task = asyncio.ensure_future(inbox_drain.drain(5))
     await asyncio.wait_for(started.wait(), 5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -136,13 +139,13 @@ async def test_a_slow_record_never_runs_the_pass_past_its_budget(monkeypatch: py
 
     _patch(monkeypatch, table, record)
     monkeypatch.setattr(inbox, "RECORD_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(inbox, "_gate_reads_ready", ready)
-    monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.2)
-    monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.1)
+    monkeypatch.setattr(gate_reads, "cached_reads_ready", ready)
+    monkeypatch.setattr(pass_budget, "PASS_BUDGET_SECONDS", 0.2)
+    monkeypatch.setattr(pass_budget, "PASS_GRACE_SECONDS", 0.1)
     outcome: dict[str, Any] = {}
 
     async def drain_pass(deadline: float) -> None:
-        outcome.update(await inbox.drain_within(deadline=deadline))
+        outcome.update(await inbox_drain.drain_within(deadline=deadline))
 
     started = time.monotonic()
     await passes.run_pass("signal inbox", drain_pass)
@@ -163,7 +166,7 @@ async def test_no_batch_is_claimed_without_time_to_record_one_delivery(monkeypat
         return True
 
     _patch(monkeypatch, table, record)
-    counts = await inbox.drain(3, deadline=time.monotonic() + inbox.RECORD_TIMEOUT_SECONDS / 2)
+    counts = await inbox_drain.drain(3, deadline=time.monotonic() + inbox.RECORD_TIMEOUT_SECONDS / 2)
     assert counts == {
         "recorded": 0,
         "recorded_noop": 0,
@@ -196,12 +199,12 @@ async def test_the_gate_reads_are_built_outside_the_recording_and_kept_across_pa
         return dict.fromkeys(("recorded", "retried", "dead_lettered", "coalesced", "deferred"), 0)
 
     monkeypatch.setattr(inbox, "_SHARED_GATE_READS", {})
-    monkeypatch.setattr(inbox, "_prepare_task", None)
+    monkeypatch.setattr(gate_reads, "_prepare_task", None)
     monkeypatch.setattr(inbox, "_primary_organization_id", primary)
-    monkeypatch.setattr(inbox, "_prepare", prepare)
-    monkeypatch.setattr(inbox, "drain", drain)
-    await inbox.drain_within(5.0)
-    await inbox.drain_within(5.0)
+    monkeypatch.setattr(gate_reads, "_prepare", prepare)
+    monkeypatch.setattr(inbox_drain, "drain", drain)
+    await inbox_drain.drain_within(5.0)
+    await inbox_drain.drain_within(5.0)
     # One build for two passes; both passes drained over the same kept reads, the profile in them.
     assert builds == [org]
     assert len(drained) == 2 and drained[0] is drained[1] is inbox._SHARED_GATE_READS
@@ -228,15 +231,15 @@ async def test_a_build_still_running_at_the_deadline_claims_nothing_and_keeps_ru
         return dict.fromkeys(("recorded", "retried", "dead_lettered", "coalesced", "deferred"), 0)
 
     monkeypatch.setattr(inbox, "_SHARED_GATE_READS", {})
-    monkeypatch.setattr(inbox, "_prepare_task", None)
+    monkeypatch.setattr(gate_reads, "_prepare_task", None)
     monkeypatch.setattr(inbox, "_primary_organization_id", primary)
-    monkeypatch.setattr(inbox, "_prepare", prepare)
-    monkeypatch.setattr(inbox, "drain", drain)
-    await inbox.drain_within(0.05)
-    assert drained == [] and inbox._prepare_task is not None and not inbox._prepare_task.done()
+    monkeypatch.setattr(gate_reads, "_prepare", prepare)
+    monkeypatch.setattr(inbox_drain, "drain", drain)
+    await inbox_drain.drain_within(0.05)
+    assert drained == [] and gate_reads._prepare_task is not None and not gate_reads._prepare_task.done()
     release.set()
-    await inbox.drain_within(1.0)
-    assert drained == [inbox.DRAIN_BATCH] and inbox._prepare_task is None
+    await inbox_drain.drain_within(1.0)
+    assert drained == [inbox.DRAIN_BATCH] and gate_reads._prepare_task is None
 
 
 async def test_a_refresh_never_blocks_the_pass_while_the_kept_copy_is_usable(
@@ -261,32 +264,32 @@ async def test_a_refresh_never_blocks_the_pass_while_the_kept_copy_is_usable(
         return dict.fromkeys(("recorded", "retried", "dead_lettered", "coalesced", "deferred"), 0)
 
     # Kept copy past the refresh margin but still inside READ_CACHE_SECONDS.
-    aged = time.monotonic() - (gate_store.READ_CACHE_SECONDS - inbox.PREPARE_MARGIN_SECONDS / 2)
+    aged = time.monotonic() - (read_cache.READ_CACHE_SECONDS - inbox.PREPARE_MARGIN_SECONDS / 2)
     monkeypatch.setattr(inbox, "_SHARED_GATE_READS", {("profile", org): (aged, "profile")})
-    monkeypatch.setattr(inbox, "_prepare_task", None)
+    monkeypatch.setattr(gate_reads, "_prepare_task", None)
     monkeypatch.setattr(inbox, "_primary_organization_id", primary)
-    monkeypatch.setattr(inbox, "_prepare", prepare)
-    monkeypatch.setattr(inbox, "drain", drain)
+    monkeypatch.setattr(gate_reads, "_prepare", prepare)
+    monkeypatch.setattr(inbox_drain, "drain", drain)
     started = time.monotonic()
-    await inbox.drain_within(5.0)
+    await inbox_drain.drain_within(5.0)
     # The pass recorded on the usable copy at once while the refresh runs in the background.
     assert time.monotonic() - started < 1.0
     assert drained == [inbox.DRAIN_BATCH]
-    assert inbox._prepare_task is not None and not inbox._prepare_task.done()
-    await inbox.drain_within(5.0)
+    assert gate_reads._prepare_task is not None and not gate_reads._prepare_task.done()
+    await inbox_drain.drain_within(5.0)
     await asyncio.sleep(0)  # let the background refresh start
     # A second pass during the same refresh joins it, never starts another, never waits.
     assert builds == [org] and drained == [inbox.DRAIN_BATCH, inbox.DRAIN_BATCH]
     release.set()
-    await inbox._prepare_task
-    await inbox.drain_within(5.0)
-    assert inbox._prepare_task is None
+    await gate_reads._prepare_task
+    await inbox_drain.drain_within(5.0)
+    assert gate_reads._prepare_task is None
     assert inbox._SHARED_GATE_READS[("profile", org)][1] == "refreshed"
 
 
 def test_a_kept_store_drops_its_stale_values_on_entry() -> None:
     kept: dict[tuple[Any, ...], tuple[float, Any]] = {
-        ("profile", "old"): (time.monotonic() - gate_store.READ_CACHE_SECONDS - 1, "stale"),
+        ("profile", "old"): (time.monotonic() - read_cache.READ_CACHE_SECONDS - 1, "stale"),
         ("profile", "new"): (time.monotonic(), "fresh"),
     }
     with gate_store.shared_reads(kept):
@@ -313,7 +316,7 @@ async def test_the_signal_inbox_pass_is_tracked_with_its_counts(monkeypatch: pyt
         return {"recorded": 300, "recorded_noop": 0, "retried": 1, "dead_lettered": 0, "coalesced": 4, "deferred": 0}
 
     monkeypatch.setattr(ctem_pass_runs, "track", track)
-    monkeypatch.setattr(inbox, "drain_within", drain_within)
+    monkeypatch.setattr(inbox_drain, "drain_within", drain_within)
     await passes._signal_inbox(time.monotonic() + 1)
     (name, settings, result) = tracked[0]
     assert name == "signal_inbox" and "signal_inbox" in ctem_pass_runs.PASS_NAMES

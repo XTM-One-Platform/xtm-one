@@ -32,8 +32,6 @@ from app.models.organization_asset_record import (
 )
 from app.models.user import User
 from app.services import ctem_case_issue_fold as fold
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening
 from app.services import ctem_case_owner as owner_of
 from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_cases_store as store
@@ -41,7 +39,10 @@ from app.services import ctem_cases_view as view_of
 from app.services import exposure_findings as ef
 from app.services.builtin_tools.ctem_cases import UNKNOWN_ASSET_ID, build_ctem_case_tools
 from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
-from app.services.ctem_accepted_risk_fill import fill_cases
+from app.services.ctem.cases import case_open, member_close
+from app.services.ctem.risks import close_reasons
+from app.services.ctem.scoping import advisory_members, case_join, opening_pause
+from app.services.ctem.scoping.acceptance_fill import fill_cases
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_case_host_join_6596_postgres import CVE, NOW, _alone, _case
@@ -130,7 +131,7 @@ class World:
     async def join(self, device: str, host: str = HOST, *, cve: str = CVE) -> CtemSignal:
         """The signal of *device*, joined to the case as the loop joins it."""
         signal = await self.signal(device, host, cve=cve)
-        assert await loop.join_case(self.session, signal, self.case, now=NOW)
+        assert await case_open.join_case(self.session, signal, self.case, now=NOW)
         await self.session.commit()
         return signal
 
@@ -222,8 +223,8 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
     async def nothing(*_a: Any, **_k: Any) -> None:
         return None
 
-    monkeypatch.setattr(ctem_case_opening, "is_on", yes)
-    monkeypatch.setattr(loop, "flag_decisions_on_join", nothing)
+    monkeypatch.setattr(opening_pause, "is_on", yes)
+    monkeypatch.setattr(case_join, "flag_decisions_on_join", nothing)
     async with (
         scratch_database("ctemsamename6688", tables=ALL_TABLES, extensions=("vector",)) as db,
         db.sessions() as session,
@@ -257,7 +258,7 @@ async def test_two_devices_of_one_name_are_two_issues_and_two_rows(world: World)
     fixed_id, exposed_id = str(fixed.id), str(exposed.id)
     assert await world.issues() == {fixed_id: True, exposed_id: True}
 
-    closed = await loop.close_signal_members(
+    closed = await member_close.close_signal_members(
         world.session, organization_id=world.org, provider="defender", external_id=f"d1:{CVE}:apple/macos"
     )
     await world.session.commit()
@@ -288,7 +289,7 @@ async def test_two_windows_devices_of_one_name_are_each_judged_on_their_own_buil
         await world.finding(device, listed=False, version=closed_on, software=("microsoft", "windows_11"))
         await world.join(device)
         left = closed_on != "10.0.26300.9974"
-        verdicts[f"{HOST} ({asset[:8]})"] = close.NOT_AFFECTED if left else close.EXPOSED
+        verdicts[f"{HOST} ({asset[:8]})"] = close_reasons.NOT_AFFECTED if left else close.EXPOSED
         states[asset] = "fixed" if left else "fix_unknown"
     assert {a: r["state"] for a, r in _rows(await world.page()).items()} == states
     signals = list((await world.session.scalars(select(CtemSignal))).all())
@@ -301,7 +302,7 @@ async def test_two_records_of_one_computer_are_one_issue_and_one_row(world: Worl
     asset = await world.asset(HOST, "d1", "d2")
     await world.finding("d2")
     old, new = await world.join("d1"), await world.join("d2")
-    old_id, folded = str(old.id), (new.decision or {}).get(fold.FOLDED_INTO)
+    old_id, folded = str(old.id), (new.decision or {}).get(advisory_members.FOLDED_INTO)
     assert await world.issues() == {old_id: True} and folded == f"signal:{old_id}"
     page = await world.page()
     rows = _rows(page)
@@ -470,7 +471,7 @@ async def _stored_fold(world: World, *, member_open: bool = True) -> tuple[CtemS
     member, folded = await world.signal("d1"), await world.signal("d2")
     for signal in (member, folded):
         signal.case_id, signal.state = world.case_id, "case_opened"
-    folded.decision = {**(folded.decision or {}), fold.FOLDED_INTO: f"signal:{member.id}"}
+    folded.decision = {**(folded.decision or {}), advisory_members.FOLDED_INTO: f"signal:{member.id}"}
     world.session.add(
         CtemCaseIssue(case_id=world.case_id, source="signal", external_id=str(member.id), open=member_open)
     )
@@ -493,7 +494,7 @@ async def test_a_stored_fold_of_two_devices_is_undone_once(world: World) -> None
     assert (done["cases_split"], done["issues_added"], done["signals_moved"]) == (1, 1, 1)
     assert await world.issues() == {member_id: True, folded_id: True}
     stored = await world.session.get(CtemSignal, uuid.UUID(folded_id))
-    assert fold.FOLDED_INTO not in stored.decision and stored.case_id == world.case_id
+    assert advisory_members.FOLDED_INTO not in stored.decision and stored.case_id == world.case_id
     events = select(func.count(CtemCaseEvent.id)).where(
         CtemCaseEvent.reason == fold.SPLIT_REASON, CtemCaseEvent.kind == "issue_added"
     )
@@ -518,7 +519,7 @@ async def test_a_fold_of_one_computer_stays(world: World) -> None:
     old, new = await world.join("d1"), await world.join("d2")
     old_id, folded = str(old.id), dict(new.decision or {})
     assert (await _split(world))["signals_moved"] == 0
-    assert await world.issues() == {old_id: True} and folded[fold.FOLDED_INTO] == f"signal:{old_id}"
+    assert await world.issues() == {old_id: True} and folded[advisory_members.FOLDED_INTO] == f"signal:{old_id}"
 
 
 @pytest.mark.parametrize(

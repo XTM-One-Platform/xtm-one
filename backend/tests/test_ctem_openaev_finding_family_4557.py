@@ -16,8 +16,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as loop
 from app.services import ctem_openaev_finding_class_repair as repair
+from app.services.ctem.cases import family_titles
+from app.services.ctem.scoping import finding_families, fix_resolution
 
 
 def _signal(
@@ -46,36 +47,36 @@ def _signal(
 
 
 def test_a_weakness_keys_on_its_family_not_its_host() -> None:
-    one = loop.fix_of(_signal("a.example.com"))  # type: ignore[arg-type]
-    two = loop.fix_of(_signal("b.example.com"))  # type: ignore[arg-type]
+    one = fix_resolution.fix_of(_signal("a.example.com"))  # type: ignore[arg-type]
+    two = fix_resolution.fix_of(_signal("b.example.com"))  # type: ignore[arg-type]
     assert one.key == two.key == "close_exposure:finding/[key below transition floor]"
     assert one.kind == "close_exposure"
     assert one.title == "Key below transition floor on a.example.com"
 
 
 def test_a_tls_pqc_id_is_one_migrate_cryptography_case() -> None:
-    fix = loop.fix_of(_signal(value="TLS-PQC-CLASSICAL-KEY-EXCHANGE"))  # type: ignore[arg-type]
+    fix = fix_resolution.fix_of(_signal(value="TLS-PQC-CLASSICAL-KEY-EXCHANGE"))  # type: ignore[arg-type]
     assert fix.key == "migrate_cryptography:tls/tls-pqc-classical-key-exchange"
-    assert fix.kind == loop.MIGRATE_CRYPTOGRAPHY
+    assert fix.kind == finding_families.MIGRATE_CRYPTOGRAPHY
     assert fix.title == "Classical-only TLS key exchange on tenant-7.example.com"
-    other = loop.fix_of(_signal(value="TLS-PQC-LEGACY-TLS"))  # type: ignore[arg-type]
+    other = fix_resolution.fix_of(_signal(value="TLS-PQC-LEGACY-TLS"))  # type: ignore[arg-type]
     assert other.title.startswith("TLS legacy tls on ")
 
 
 def test_a_cve_a_note_or_another_source_keeps_its_own_fix() -> None:
-    assert loop.finding_family_fix(_signal(kind="cve", value="CVE-2024-1234")) is None
-    assert loop.finding_family_fix(_signal(kind="text", value="leaf key RSA 2048")) is None
-    assert loop.finding_family_fix(_signal(provider="opencti")) is None
-    assert loop.finding_family_fix(_signal(value="")) is None
+    assert finding_families.finding_family_fix(_signal(kind="cve", value="CVE-2024-1234")) is None
+    assert finding_families.finding_family_fix(_signal(kind="text", value="leaf key RSA 2048")) is None
+    assert finding_families.finding_family_fix(_signal(provider="opencti")) is None
+    assert finding_families.finding_family_fix(_signal(value="")) is None
 
 
 def test_the_family_title_counts_its_hosts() -> None:
-    assert loop.finding_family_title("Weak TLS key", 1, "a.example.com") == "Weak TLS key on a.example.com"
-    assert loop.finding_family_title("Weak TLS key", 12) == "Weak TLS key on 12 hosts"
-    assert loop.is_finding_family_key("close_exposure:finding/x")
-    assert loop.is_finding_family_key("migrate_cryptography:tls/tls-pqc-x")
-    assert not loop.is_finding_family_key("migrate_cryptography:pqc_readiness/group")
-    assert not loop.is_finding_family_key("close_exposure:asset/a.example.com")
+    assert finding_families.finding_family_title("Weak TLS key", 1, "a.example.com") == "Weak TLS key on a.example.com"
+    assert finding_families.finding_family_title("Weak TLS key", 12) == "Weak TLS key on 12 hosts"
+    assert family_titles.is_finding_family_key("close_exposure:finding/x")
+    assert family_titles.is_finding_family_key("migrate_cryptography:tls/tls-pqc-x")
+    assert not family_titles.is_finding_family_key("migrate_cryptography:pqc_readiness/group")
+    assert not family_titles.is_finding_family_key("close_exposure:asset/a.example.com")
 
 
 @pytest.mark.parametrize(
@@ -145,10 +146,10 @@ _TLS_PQC_VALUES = (
 
 def test_real_tls_pqc_values_of_two_hosts_and_two_certificates_share_one_family() -> None:
     hosts = ("ctem.example.io", "ctem.example.io", "vpn.example.org", "vpn.example.org")
-    fixes = [loop.fix_of(_signal(h, value=v)) for h, v in zip(hosts, _TLS_PQC_VALUES, strict=True)]  # type: ignore[arg-type]
+    fixes = [fix_resolution.fix_of(_signal(h, value=v)) for h, v in zip(hosts, _TLS_PQC_VALUES, strict=True)]  # type: ignore[arg-type]
     assert {f.key for f in fixes} == {"close_exposure:finding/[key below transition floor]"}
     assert fixes[0].title == "Key below transition floor on ctem.example.io"
-    assert loop.finding_family_title(loop.finding_family_label("[key below transition floor]"), 2) == (
+    assert finding_families.finding_family_title(finding_families.finding_family_label("[key below transition floor]"), 2) == (
         "Key below transition floor on 2 hosts"
     )
 
@@ -167,12 +168,12 @@ def test_real_tls_pqc_values_of_two_hosts_and_two_certificates_share_one_family(
     ],
 )
 def test_the_family_of_a_value_is_its_tls_pqc_id_then_its_tag_then_itself(value: str, family: str) -> None:
-    assert loop.finding_family_of_value(value) == family
+    assert finding_families.finding_family_of_value(value) == family
 
 
 def test_a_tls_pqc_id_inside_a_value_keys_on_migrate_cryptography() -> None:
-    one = loop.fix_of(_signal("a.example.com", value="a.example.com:443: x [TLS-PQC-CLASSICAL-KEY-EXCHANGE]"))  # type: ignore[arg-type]
-    two = loop.fix_of(_signal("b.example.com", value="b.example.com:8443: y [TLS-PQC-CLASSICAL-KEY-EXCHANGE]"))  # type: ignore[arg-type]
+    one = fix_resolution.fix_of(_signal("a.example.com", value="a.example.com:443: x [TLS-PQC-CLASSICAL-KEY-EXCHANGE]"))  # type: ignore[arg-type]
+    two = fix_resolution.fix_of(_signal("b.example.com", value="b.example.com:8443: y [TLS-PQC-CLASSICAL-KEY-EXCHANGE]"))  # type: ignore[arg-type]
     assert one.key == two.key == "migrate_cryptography:tls/tls-pqc-classical-key-exchange"
 
 

@@ -17,9 +17,10 @@ import pytest
 
 from app.agents import opencti_pir_desk as desk
 from app.models.ctem_case import OPEN_STATES, CtemCase
-from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
 from app.services.builtin_tools import ctem_signals as ctem_tools
+from app.services.ctem.cases import case_open
+from app.services.ctem.scoping import admission, case_join, fix_resolution, pending_events, threat_keys
 from app.services.organization import profile as oc
 from tests.test_ctem_case_upgrade_family_3197 import NOW, ORG, _db, _opening_on, _Session  # noqa: F401 (fixture)
 
@@ -90,7 +91,7 @@ def _no_decision_flags(monkeypatch: pytest.MonkeyPatch) -> None:
     async def none(*_a: object, **_k: object) -> list[Any]:
         return []
 
-    monkeypatch.setattr(loop, "flag_decisions_on_join", none)
+    monkeypatch.setattr(case_join, "flag_decisions_on_join", none)
 
 
 # -- the gate (pure) -------------------------------------------------------------------------------
@@ -148,8 +149,8 @@ def test_hosts_resolve_an_asset_exactly_as_hostnames_5525() -> None:
 
 def test_hits_key_on_the_threat_case_by_its_opencti_id() -> None:
     signal = _hits_signal({})
-    assert loop.opencti_threat_key(signal, "manual") == THREAT_CASE_KEY
-    assert loop.fix_of(signal).key == THREAT_CASE_KEY
+    assert threat_keys.opencti_threat_key(signal, "manual") == THREAT_CASE_KEY
+    assert fix_resolution.fix_of(signal).key == THREAT_CASE_KEY
 
 
 # -- the join --------------------------------------------------------------------------------------
@@ -161,11 +162,11 @@ async def test_identity_only_hits_join_the_open_threat_case() -> None:
     case = _threat_case(session)
     waiting = {"outcome": "to_validate", "state": "to_validate", "reason_code": gate.PIR_DESK_HITS_NO_CASE_CODE}
     signal = _hits_signal(waiting)
-    joined = await loop.join_threat_hits(_db(session), signal, events=loop.PendingEvents(), now=NOW)
+    joined = await case_join.join_threat_hits(_db(session), signal, events=pending_events.PendingEvents(), now=NOW)
     assert joined is case
     assert signal.case_id == case.id and signal.state == "case_opened"
     assert signal.decision["outcome"] == "case"
-    assert signal.decision["reason_code"] == loop.JOINED_OPEN_CASE_CODE
+    assert signal.decision["reason_code"] == admission.JOINED_OPEN_CASE_CODE
     assert signal.decision["reason_params"] == {
         "case_key": THREAT_CASE_KEY,
         "held_on": gate.PIR_DESK_HITS_NO_CASE_CODE,
@@ -182,9 +183,9 @@ async def test_the_desk_triage_outcome_joins_the_open_threat_case_5525() -> None
     case = _threat_case(session)
     waiting = {"outcome": "to_validate", "state": "to_validate", "reason_code": gate.PIR_DESK_HITS_NO_CASE_CODE}
     signal = _hits_signal(waiting, dedupe=f"{HITS_KEY}:triage")
-    joined = await loop.join_threat_hits(_db(session), signal, events=loop.PendingEvents(), now=NOW)
+    joined = await case_join.join_threat_hits(_db(session), signal, events=pending_events.PendingEvents(), now=NOW)
     assert joined is case and signal.case_id == case.id
-    assert signal.decision["reason_code"] == loop.JOINED_OPEN_CASE_CODE
+    assert signal.decision["reason_code"] == admission.JOINED_OPEN_CASE_CODE
 
 
 @pytest.mark.asyncio
@@ -196,7 +197,7 @@ async def test_hits_with_no_open_case_open_nothing() -> None:
     before = dict(signal.decision)
     # A closed case is no open case: _open_cases filters by state in SQL, the fake answers every case.
     session.execute = _only_open(session)  # type: ignore[method-assign]
-    assert await loop.join_threat_hits(_db(session), signal, now=NOW) is None
+    assert await case_join.join_threat_hits(_db(session), signal, now=NOW) is None
     assert signal.case_id is None and signal.decision == before and len(session.cases) == 1
 
 
@@ -205,9 +206,9 @@ async def test_discarded_or_other_signals_never_join() -> None:
     session = _Session()
     _threat_case(session)
     discarded = _hits_signal({"outcome": "discarded", "state": "discarded", "reason_code": "account_disabled"})
-    assert await loop.join_threat_hits(_db(session), discarded, now=NOW) is None
+    assert await case_join.join_threat_hits(_db(session), discarded, now=NOW) is None
     hunt = _hits_signal({"outcome": "to_validate", "state": "to_validate"}, dedupe=f"listener:{THREAT}")
-    assert await loop.join_threat_hits(_db(session), hunt, now=NOW) is None
+    assert await case_join.join_threat_hits(_db(session), hunt, now=NOW) is None
 
 
 @pytest.mark.asyncio
@@ -216,12 +217,12 @@ async def test_hits_resolving_an_asset_join_the_threat_case_and_never_open_one()
     session = _Session()
     case = _threat_case(session)
     signal = _hits_signal(confirmed)
-    assert await loop.open_from_signal(_db(session), signal, events=loop.PendingEvents(), now=NOW) is case
+    assert await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is case
     assert signal.case_id == case.id
 
     empty = _Session()
     alone = _hits_signal(confirmed)
-    assert await loop.open_from_signal(_db(empty), alone, events=loop.PendingEvents(), now=NOW) is None
+    assert await case_open.open_from_signal(_db(empty), alone, events=pending_events.PendingEvents(), now=NOW) is None
     assert empty.cases == [] and alone.case_id is None
     assert alone.state == "to_validate"
     assert alone.decision["reason_code"] == gate.PIR_DESK_HITS_NO_CASE_CODE

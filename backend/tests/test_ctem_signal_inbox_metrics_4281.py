@@ -494,7 +494,8 @@ async def test_the_summary_of_an_empty_inbox_zeroes_the_oldest_age_gauge() -> No
 
 
 async def test_the_inbox_pass_refreshes_the_oldest_age_gauge(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_background_passes, ctem_signal_inbox
+    from app.services import ctem_background_passes
+    from app.services.ctem.cases import inbox_drain
 
     calls: list[str] = []
 
@@ -514,7 +515,7 @@ async def test_the_inbox_pass_refreshes_the_oldest_age_gauge(monkeypatch: pytest
         return []
 
     monkeypatch.setattr(ctem_pass_runs, "track", _track)
-    monkeypatch.setattr(ctem_signal_inbox, "drain_within", _drain)
+    monkeypatch.setattr(inbox_drain, "drain_within", _drain)
     monkeypatch.setattr(metrics, "refresh_oldest_age", _refresh)
     monkeypatch.setattr(metrics, "check_baseline", _baseline)
     await ctem_background_passes._signal_inbox(deadline=0.0)

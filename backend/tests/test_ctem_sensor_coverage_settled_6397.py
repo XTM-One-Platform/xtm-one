@@ -20,6 +20,7 @@ import pytest
 
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_sensor_coverage as coverage
+from app.services.ctem.cases import sensor_pass
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db
 
 THRESHOLD = 30
@@ -188,8 +189,8 @@ def test_a_lifecycle_tag_or_an_excluded_edr_record_retires_the_device() -> None:
 async def test_the_pass_counts_settled_and_offline_devices_and_records_the_live_gap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
     from app.services import ctem_signal_sources as sources
+    from app.services.ctem.cases import case_publish, signal_admission, signal_record
 
     closed, offline, live = (
         SimpleNamespace(id=uuid.uuid4(), asset_id=uuid.uuid4(), name=n, source="openaev", fields={}, last_seen_at=s)
@@ -232,12 +233,12 @@ async def test_the_pass_counts_settled_and_offline_devices_and_records_the_live_
     monkeypatch.setattr(coverage, "match_sensors", _empty)
     monkeypatch.setattr(coverage, "_settled", _settled)
     monkeypatch.setattr(rescope, "refused_premises", _refused)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record_signal)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _none)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _none)
+    monkeypatch.setattr(signal_record, "record_signal", _record_signal)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _none)
+    monkeypatch.setattr(case_publish, "publish_pending", _none)
     monkeypatch.setattr(sources, "is_excluded", lambda *_a: False)
     monkeypatch.setattr(sources, "excluded_for", _empty)
-    out = await coverage.evaluate(
+    out = await sensor_pass.evaluate(
         _CommitDb(),  # type: ignore[arg-type]
         organization_id=ORG,
         profile=None,

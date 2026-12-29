@@ -13,12 +13,13 @@ from app.models.ctem_signal import TRIGGER_PATHS
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
+from app.services.ctem.signals import source_paths
 
 
 def test_every_path_has_a_description_and_a_sources_row() -> None:
-    assert set(sources.PATH_DESCRIPTIONS) == set(TRIGGER_PATHS)
-    assert set(sources.PATH_SOURCES) == set(TRIGGER_PATHS)
-    assert all(s.kind in sources.SOURCE_KINDS for row in sources.PATH_SOURCES.values() for s in row)
+    assert set(source_paths.PATH_DESCRIPTIONS) == set(TRIGGER_PATHS)
+    assert set(source_paths.PATH_SOURCES) == set(TRIGGER_PATHS)
+    assert all(s.kind in sources.SOURCE_KINDS for row in source_paths.PATH_SOURCES.values() for s in row)
 
 
 _LANG = Path(__file__).resolve().parents[2] / "frontend/src/i18n/lang"
@@ -28,14 +29,14 @@ _LANG = Path(__file__).resolve().parents[2] / "frontend/src/i18n/lang"
 def test_every_source_event_has_a_catalog_entry(lang: str) -> None:
     # The UI translates these English lines with t_i18n (UX round 2 on #2796, B2): a missing key shows English.
     catalog = json.loads((_LANG / f"{lang}.json").read_text(encoding="utf-8"))
-    lines = {s.event for row in sources.PATH_SOURCES.values() for s in row}
+    lines = {s.event for row in source_paths.PATH_SOURCES.values() for s in row}
     missing = sorted(line for line in lines if line not in catalog)
     assert missing == [], (lang, missing)
 
 
 def test_every_listener_row_is_named_as_a_listener_source_of_its_path() -> None:
     for row in listeners.LISTENERS:
-        named = {(s.provider, s.kind) for s in sources.PATH_SOURCES[row.trigger_path]}
+        named = {(s.provider, s.kind) for s in source_paths.PATH_SOURCES[row.trigger_path]}
         assert (row.provider, "listener") in named, (row.provider, row.trigger_path)
 
 
@@ -97,10 +98,10 @@ def test_a_cases_reader_of_a_connected_provider_reads_on_never_not_set_up() -> N
     }
     path = next(
         p
-        for p, row in sources.PATH_SOURCES.items()
+        for p, row in source_paths.PATH_SOURCES.items()
         if any(s.provider == "opencti" and s.kind == "cases_reader" for s in row)
     )
-    on = {(s.provider, s.kind) for s in sources.PATH_SOURCES[path] if s.provider == "opencti"}
+    on = {(s.provider, s.kind) for s in source_paths.PATH_SOURCES[path] if s.provider == "opencti"}
     bound = sources.BoundSources(on | sources.reader_pairs({"opencti": {"i1"}}))
     row = sources.path_sources(path, bound)
     reader = next(s for s in row if s["kind"] == "cases_reader")
@@ -139,7 +140,7 @@ def test_the_catalog_carries_sources_status_and_activity() -> None:
         "key": "aikido:listener",
         "name": "",
         "default_on": True,
-        "event": sources.PATH_SOURCES["code_flaw"][0].event,
+        "event": source_paths.PATH_SOURCES["code_flaw"][0].event,
         "bound": False,
         "off": False,
         "not_set_up": False,
