@@ -111,6 +111,13 @@ Requests are authenticated with a bearer token, exactly like `/mcp/user`:
   request the platform cannot confirm arrived over HTTPS (`400`, error
   `invalid_client_metadata` and `invalid_request`, description
   `https required`) before reading it or issuing anything.
+- a client an administrator registered by hand (`Settings > Access and security >
+  MCP clients`, `/api/v1/admin/mcp-clients`), whatever `MCP_DCR_ENABLED` says:
+  a public client (PKCE, no secret, no OpenID Connect scope) whose id starts
+  with `xtm-client-`. `services/oauth_client_registry.py` tells the kinds apart
+  (`client_kind()`); the cap on self-registration counts and evicts through
+  `self_registered()`, which leaves this kind out. The consent page shows its
+  name as the platform's, with the host the code goes to.
 - a client that does not register: the authorization server
   advertises `client_id_metadata_document_supported` (MCP 2025-11-25), and a
   client naming an HTTPS metadata document as its `client_id` (claude.ai,
@@ -152,6 +159,29 @@ Requests are authenticated with a bearer token, exactly like `/mcp/user`:
   port is requested (RFC 8252 §7.3); one that pinned a port, or an `https`
   one, matches exactly. `MCP_DCR_RATE_LIMIT` sizes the per-IP registration
   budget (5 per hour by default).
+- another XTM One connects the same way: it serves a metadata document of its
+  own and presents it, so it needs no registration here. That outbound side is
+  `backend/app/services/mcp_oauth_discovery.py`:
+    - **the document**: `GET /api/oauth/client-metadata.json`
+      (`client_document()`), public, `client_id` equal to its URL under
+      `BASE_URL` (`BASE_PATH` included), the platform's name, its one redirect
+      URI, `token_endpoint_auth_method` `none`. `404` where `BASE_URL` is not
+      HTTPS. The path is stored as a `client_id` by other servers: never move it;
+    - **the choice** (`ensure_mcp_oauth_client()`, no client ID configured): the
+      document where the server advertises
+      `client_id_metadata_document_supported`, else dynamic registration, else an
+      error that says to register the platform by hand on the remote server;
+    - **the check** (`client_document_presentable()`): the platform reads its
+      own document back through the inbound fetch above (public address, HTTPS,
+      no redirect). One it cannot read is not presented;
+    - **the stored client**: neither registered (`dcr_registered_at` stays
+      empty) nor typed by hand; `stored_client_document()` tells it by its
+      client ID. `forget_dynamic_client()` leaves it, `offline_access` is asked
+      for it, and it is chosen again only when `BASE_URL` changed or the server
+      says it accepts documents no more. Older connections keep their client;
+    - **the switch**: `MCP_OUTBOUND_DCR_ENABLED` covers both automatic ways.
+      Presenting a document registers nothing, but off means that every client
+      ID is configured by hand; the document's URL can be the one entered.
 - every authorization response names its issuer (`iss`, RFC 9207, advertised
   by `authorization_response_iss_parameter_supported`), against
   mix-up attacks; a registration may carry `application_type` (`web` /

@@ -1052,6 +1052,7 @@ async def test_outbound_mcp_registration_follows_the_stored_switch(env, monkeypa
             registration_url="https://idp.example.test/register",
             resource=None,
             scopes=None,
+            client_document_supported=False,
         )
 
     async def _allowed(_url):

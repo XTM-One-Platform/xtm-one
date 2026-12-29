@@ -2371,8 +2371,8 @@ class Settings(BaseSettings):
     # locks its field.
     # A password change ends the accesses given before it, like web sessions.
     mcp_end_access_on_password_change: bool = False
-    # The 90-day limit of metadata-document clients covers the clients that
-    # registered themselves too.
+    # The 90-day limit of metadata-document clients covers the registered
+    # clients too, by themselves or by an administrator.
     mcp_registered_client_access_limit: bool = False
     # An authorization must name its MCP server (``resource``, RFC 8707), and a
     # token that names none is refused.
@@ -2391,11 +2391,12 @@ class Settings(BaseSettings):
     # --- Outbound MCP OAuth (this platform acting as the OAuth *client*) ---
     # When a remote MCP server is configured with ``auth_mode = "oauth"`` but no
     # ``client_id``, the platform discovers the authorization server (RFC 9728 +
-    # RFC 8414) and registers itself dynamically (RFC 7591) so an operator never
-    # has to pre-provision a client_id / client_secret pair — the MCP spec's
-    # intended onboarding path. Operators who require every OAuth client to be
-    # provisioned by hand can turn the automatic registration off; connecting a
-    # server then requires an explicitly configured ``client_id``.
+    # RFC 8414), then presents its own client metadata document where the server
+    # accepts one, or registers itself dynamically (RFC 7591), so an operator
+    # never has to pre-provision a client_id / client_secret pair — the MCP
+    # spec's intended onboarding path. Operators who require every OAuth client
+    # to be provisioned by hand can turn both off; connecting a server then
+    # requires an explicitly configured ``client_id``.
     mcp_outbound_dcr_enabled: bool = True
 
     # --- Invitations ---

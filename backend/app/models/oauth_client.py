@@ -21,10 +21,10 @@ from app.core.database import Base
 class OAuthClient(Base):
     """An OAuth 2.1 client of this platform's authorization server.
 
-    Two provenances share this table:
+    Several provenances share this table (``services/oauth_client_registry.client_kind``):
 
     - **MCP clients**, self-registered via ``POST /mcp/oauth/register``
-      (RFC 7591), with ``a2a_integration_id`` NULL.
+      (RFC 7591) or registered by an administrator, with ``a2a_integration_id`` NULL.
     - **A2A partner credentials**, minted for an ``oauth_a2a`` integration
       and deleted with it (the per-exposure credential is gone, #5257).
     """

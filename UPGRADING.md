@@ -5,6 +5,14 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## XTM One presents a client metadata document to remote MCP servers
+
+**No migration. No action needed for most deployments; existing connections keep their client.**
+
+- **What changes**: connecting a remote MCP server by OAuth with no client ID configured, XTM One now presents its own client metadata document when the server accepts one, instead of registering itself. It can so connect to another XTM One whose client self-registration is off. Servers that accept no document are connected as before.
+- **New public address**: `<BASE_URL>/api/oauth/client-metadata.json` answers without signing in. It holds the platform's name and its redirect URI, nothing else. If your proxy only lets some paths through without a sign-in, add this one; otherwise XTM One registers itself as before.
+- **`MCP_OUTBOUND_DCR_ENABLED=false`** still means that every client ID is configured by hand: the document is not presented by itself. Its address can be entered as the client ID of a server that accepts it.
+
 ## Webhook calls say what they reached, and the URL called
 
 **The migration `w7214reached1` runs by itself: it adds columns to `webhook_calls` and `webhook_call_counts`, and an index. No action needed.** Each call recorded from now on names the integration, agent account, agents, assignments or flow it reached, and the URL that was called. The value of every query parameter, and any part of the path that may be a secret, is masked before it is stored. Calls recorded before keep displaying without these facts.
@@ -39,7 +47,7 @@ releases that need special attention.
 
 - **What changes**: an MCP client can no longer register itself (`POST /mcp/oauth/register`) unless an administrator allows it. The endpoint answers 403, and the server metadata no longer advertises it. This applies to a new installation and to an upgraded one: the migration clears a stored `true` once. A stored `false` and the other security options are left as they are.
 - **What keeps working**: clients already registered sign in and refresh their access as before. Clients that sign in with a client metadata document (claude.ai, Claude Code, VS Code) and clients that use a personal API key are not affected.
-- **To allow it again**: turn on `MCP client self-registration` in **Settings > Access and security > Security options** after the upgrade; later upgrades keep that choice. A client that signs in with OAuth and has no client metadata document needs it, another XTM One connecting to this one for the first time included; an API key is the alternative.
+- **To allow it again**: turn on `MCP client self-registration` in **Settings > Access and security > Security options** after the upgrade; later upgrades keep that choice. A client that signs in with OAuth and has no client metadata document, such as another XTM One that runs an earlier release or whose address is not public over HTTPS, does not need it: an administrator can register it by hand in **Settings > Access and security > MCP clients**. An API key is the other alternative.
 - **`MCP_DCR_ENABLED=true` in the environment** wins over the default and over the setting: such a deployment keeps registration on after the upgrade. Remove the variable to follow the new default. The Security audit warns while registration is on.
 
 ## The included agentic allowance: 3,000 a year, no daily or monthly ceiling

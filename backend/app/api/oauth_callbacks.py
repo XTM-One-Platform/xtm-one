@@ -9,6 +9,9 @@ so we load the correct row and use its client_id/client_secret for token exchang
 Also handles GitHub App installation callbacks, which arrive without a state
 parameter (GitHub redirects with ``code``, ``installation_id``, and
 ``setup_action=install`` after a user installs the app on an org/account).
+
+Also serves the platform's own OAuth Client ID Metadata Document, which names
+that callback: what a remote MCP server reads to know this platform as a client.
 """
 
 import asyncio
@@ -21,7 +24,7 @@ from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -49,6 +52,7 @@ from app.models.integration import Integration
 from app.models.mcp_server import MCPServer
 from app.models.user import User
 from app.services.audit import log_audit
+from app.services.branding import get_cached_branding
 from app.services.integration_credentials import (
     is_shared_integration,
     normalize_acting_user_id,
@@ -61,11 +65,26 @@ from app.services.integration_user_credentials import (
     store_tokens,
     upsert_user_credential,
 )
+from app.services.mcp_oauth_discovery import CLIENT_DOCUMENT_PATH, client_document
 from app.services.relays import integration_egress_route, mcp_server_egress_route
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+@router.get(CLIENT_DOCUMENT_PATH.removeprefix("/api/oauth"))
+async def client_metadata_document() -> JSONResponse:
+    """This platform's OAuth Client ID Metadata Document (MCP 2025-11-25).
+
+    Public: a remote MCP server reads it, with no account here, to know the
+    client this platform is. It says the platform's name and redirect URI. A
+    platform whose ``BASE_URL`` is not HTTPS has none (404).
+    """
+    document = client_document(get_cached_branding().name)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return JSONResponse(content=document, headers={"Cache-Control": "public, max-age=3600"})
 
 
 # ---------------------------------------------------------------------------

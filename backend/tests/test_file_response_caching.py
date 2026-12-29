@@ -570,12 +570,14 @@ def _enclosing_functions(tree: ast.AST) -> dict[int, str]:
 
 #: Every function allowed to answer ``Cache-Control: public``: each serves data
 #: that is public by nature (branding, the widget script and logo, the JWKS
-#: public keys, the content-hashed build files) and takes no credential. A new
+#: public keys, the platform's OAuth client metadata document, the content-hashed
+#: build files) and takes no credential. A new
 #: entry is the decision that an answer is public; an authorised answer never
 #: belongs here. ``main.py``'s module-level entry is
 #: ``_IMMUTABLE_CACHE_CONTROL``, sent only for the SPA's hashed ``assets/``
 #: files.
 _PUBLIC_CACHE_ALLOWED = {
+    ("api/oauth_callbacks.py", "client_metadata_document"),
     ("api/v1/platform.py", "_branding_asset_response"),
     ("api/v1/public_chat.py", "serve_widget"),
     ("api/v1/public_chat.py", "serve_logo"),

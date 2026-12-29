@@ -172,6 +172,7 @@ from app.services.integration_notification_auth import (
     PROVIDER_WEBHOOK_PATH,
 )
 from app.services.integration_state import UNREADABLE_ADMIN_CLIENT_ID, uses_admin_oauth_app
+from app.services.oauth_client_registry import self_registered
 from app.services.output_schema_validation import references_another_document
 from app.services.registered_platform_origins import registered_platforms_may_frame
 from app.services.runners import RUNNER_INLINE_TEXT_BYTES
@@ -5818,9 +5819,7 @@ async def _check_content_security_policy(findings: list[AuditFinding]) -> None:
 async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: object | None) -> None:
     """The MCP authorization server, the XTM One MCP server, and the A2A development exceptions."""
     if security_option("mcp_dcr_enabled"):
-        registered = (
-            await db.execute(select(func.count(OAuthClient.id)).where(OAuthClient.a2a_integration_id.is_(None)))
-        ).scalar() or 0
+        registered = (await db.execute(select(func.count(OAuthClient.id)).where(self_registered()))).scalar() or 0
         findings.append(
             AuditFinding(
                 id="mcp.dynamic_client_registration_on",
@@ -5838,7 +5837,8 @@ async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: o
                     "Unless an MCP client that has no client metadata document must sign in with OAuth here, "
                     + where_to_set("mcp_dcr_enabled", "false")
                     + ": clients already registered keep working, and a new one signs in with its metadata "
-                    "document or connects with an API key."
+                    "document, is registered by hand (Settings > Access and security > MCP clients) or connects "
+                    "with an API key."
                 ),
                 control="mcp.dynamic_client_registration",
             )
@@ -5889,9 +5889,9 @@ async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: o
                 id="mcp.registered_client_access_unlimited",
                 category="mcp",
                 severity="warning",
-                title="Self-registered MCP clients have no overall access limit",
+                title="Registered MCP clients have no overall access limit",
                 description=(
-                    "An MCP client that registered itself keeps its access for as long as it renews it at "
+                    "A registered MCP client keeps its access for as long as it renews it at "
                     "least every 30 days. One with a metadata document must be authorized again after 90 days."
                 ),
                 recommendation=(

@@ -76,7 +76,7 @@ INSIGHT_TYPES = {
 NOT_LISTED_BY_DEFAULT = {"assignment_run", "conversation", "file", "work_item", "flow_run"}
 
 # Types with no page an admin can open another person's object on: their rows
-# are listed for oversight and open nothing (``route: null``).
+# are listed for oversight and open nothing (a ``null`` route).
 WITHOUT_ADMIN_PAGE = {"conversation", "file", "workspace", "workset", "work_item", "flow_run", "browser_profile"}
 
 
@@ -553,17 +553,20 @@ def test_frontend_mirrors_every_entity_type():
     page_source = (FRONTEND_ROOT / "src/pages/AdminObjects.tsx").read_text(encoding="utf-8")
     config_block = page_source.split("const OBJECT_TYPE_CONFIG", 1)[1].split("};", 1)[0]
     dropdown_block = page_source.split("const OBJECT_TYPES", 1)[1].split("];", 1)[0]
+    routes_source = (FRONTEND_ROOT / "src/lib/admin-object-routes.ts").read_text(encoding="utf-8")
+    routes_block = routes_source.split("const OBJECT_TYPE_ROUTES", 1)[1].split("};", 1)[0]
     app_source = (FRONTEND_ROOT / "src/App.tsx").read_text(encoding="utf-8")
 
     for key in admin_objects.ENTITY_MAP:
         assert f'"{key}"' in union, f"{key} missing from PlatformObjectType"
-        entry = re.search(rf"^\s*{key}: \{{[^\n]*", config_block, re.MULTILINE)
-        assert entry, f"{key} missing from OBJECT_TYPE_CONFIG"
+        assert re.search(rf"^\s*{key}: \{{", config_block, re.MULTILINE), f"{key} missing from OBJECT_TYPE_CONFIG"
+        entry = re.search(rf"^\s*{key}: (.*),$", routes_block, re.MULTILINE)
+        assert entry, f"{key} missing from OBJECT_TYPE_ROUTES"
         if key in WITHOUT_ADMIN_PAGE:
-            assert "route: null" in entry.group(0), f"{key} has no admin page: its route is null"
+            assert entry.group(1) == "null", f"{key} has no admin page: its route is null"
         assert f'value: "{key}"' in dropdown_block, f"{key} missing from the type dropdown"
 
-    routes = re.findall(r'route: "(/[^"]+)"', config_block)
+    routes = re.findall(r': "(/[^"]+)"', routes_block)
     assert len(routes) == len(admin_objects.ENTITY_MAP) - len(WITHOUT_ADMIN_PAGE), "every other type opens a page"
     pages_source = "\n".join(path.read_text(encoding="utf-8") for path in (FRONTEND_ROOT / "src/pages").rglob("*.tsx"))
     for route in routes:

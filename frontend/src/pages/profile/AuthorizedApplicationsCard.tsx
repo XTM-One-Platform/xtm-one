@@ -5,7 +5,6 @@
  * Profile > MCP Endpoint: what each one reaches, since when, and the end of one
  * application's access.
  */
-import { useEffect, useRef, useState } from "react";
 import { Icon } from "@filigran/design-system";
 
 import { Button } from "@/components/ui/button";
@@ -17,6 +16,7 @@ import { useToast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAuth } from "@/hooks/useAuth";
 import { useEndMcpClientAccess, useMcpClientAccess } from "@/hooks/api/useMcpClientAccessApi";
+import { useRowRemovalFocus } from "@/hooks/useRowRemovalFocus";
 import { useFormatter } from "@/i18n";
 import { isNotFoundError } from "@/lib/api";
 import { INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
@@ -33,9 +33,6 @@ const ENDPOINT_LABELS = {
 
 const isNamedEndpoint = (endpoint: string): endpoint is keyof typeof ENDPOINT_LABELS => endpoint in ENDPOINT_LABELS;
 
-/** The End access buttons of the rows on screen, in the order they show. */
-const endButtonsIn = (card: HTMLElement | null) => [...(card?.querySelectorAll<HTMLButtonElement>("button[data-end-access]") ?? [])];
-
 export function AuthorizedApplicationsCard() {
   const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
@@ -43,29 +40,15 @@ export function AuthorizedApplicationsCard() {
   const { data: clients, isLoading, isError, refetch } = useMcpClientAccess();
   const endAccess = useEndMcpClientAccess();
   const [confirmElement, confirm] = useConfirm();
-  const cardRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  /** The clients whose End access button may take focus once the list is read again, in order. */
-  const [focusAfterEnd, setFocusAfterEnd] = useState<string[] | null>(null);
-
-  // The row acted on leaves the list with the button that held focus: focus goes to the row that
-  // took its place, else the previous one, else the search field, else the card's title.
-  useEffect(() => {
-    if (!focusAfterEnd || endAccess.isPending) return;
-    const buttons = endButtonsIn(cardRef.current);
-    const target =
-      focusAfterEnd.map((id) => buttons.find((button) => button.dataset.endAccess === id)).find(Boolean) ??
-      cardRef.current?.querySelector<HTMLInputElement>("input") ??
-      titleRef.current;
-    target?.focus();
-    setFocusAfterEnd(null);
-  }, [focusAfterEnd, endAccess.isPending]);
+  const { cardRef, titleRef, neighboursOf, focusFirstOf } = useRowRemovalFocus(endAccess.isPending);
 
   const nameOf = (client: AuthorizedMcpClient) => client.client_name || client.client_host || t_i18n("Unnamed application");
   const originOf = (client: AuthorizedMcpClient) =>
     client.client_host
       ? t_i18n("Published by {host}", { host: client.client_host })
-      : t_i18n("Registered itself, not verified");
+      : client.registered_by_administrator
+        ? t_i18n("Registered by an administrator")
+        : t_i18n("Registered itself, not verified");
   const endpointLabel = (endpoint: string) =>
     isNamedEndpoint(endpoint) ? t_i18n(ENDPOINT_LABELS[endpoint]) : (INTEGRATION_PROVIDER_NAMES[endpoint] ?? endpoint);
   const accessOf = (client: AuthorizedMcpClient) =>
@@ -84,17 +67,14 @@ export function AuthorizedApplicationsCard() {
       variant: "danger",
     });
     if (!ok) return;
-    const shown = endButtonsIn(cardRef.current).map((button) => button.dataset.endAccess ?? "");
-    const at = shown.indexOf(client.client_id);
-    // The row itself first: it is still there when the access could not be ended.
-    const candidates = [client.client_id, shown[at + 1], shown[at - 1]].filter(Boolean);
+    const candidates = neighboursOf(client.client_id);
     endAccess.mutate(client.client_id, {
       onSuccess: () => toast({ title: t_i18n("Access ended"), variant: "success" }),
       onError: (error) =>
         isNotFoundError(error)
           ? toast({ title: t_i18n("This access had already ended"), variant: "info" })
           : toast({ title: t_i18n("The access could not be ended. Try again."), variant: "error" }),
-      onSettled: () => setFocusAfterEnd(candidates),
+      onSettled: () => focusFirstOf(candidates),
     });
   };
 
@@ -218,7 +198,7 @@ export function AuthorizedApplicationsCard() {
                   variant="ghost"
                   size="sm"
                   className="whitespace-nowrap text-feedback-error-primary hover:bg-feedback-error-primary/10 hover:text-feedback-error-primary"
-                  data-end-access={client.client_id}
+                  data-row-removal={client.client_id}
                   aria-label={t_i18n("End the access of {name}", { name: nameOf(client) })}
                   disabled={isImpersonating || endAccess.isPending}
                   onClick={() => void end(client)}

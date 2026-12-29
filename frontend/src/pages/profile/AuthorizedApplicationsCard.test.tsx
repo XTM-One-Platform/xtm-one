@@ -20,6 +20,7 @@ const client = (overrides: Partial<AuthorizedMcpClient>): AuthorizedMcpClient =>
   client_id: "mcp-1",
   client_name: "Cursor",
   client_host: null,
+  registered_by_administrator: false,
   redirect_hosts: ["localhost"],
   endpoints: ["user", "opencti"],
   authorized_at: "2026-12-01T10:00:00Z",
@@ -100,6 +101,12 @@ describe("AuthorizedApplicationsCard", () => {
     expect(within(claude).getByText("Published by claude.ai")).toBeInTheDocument();
     expect(within(claude).getByText("Everything offered over MCP")).toBeInTheDocument();
     expect(within(claude).getByText("Not recorded")).toBeInTheDocument();
+  });
+
+  it("says an administrator registered an application", async () => {
+    renderCard([client({ client_id: "xtm-client-1", registered_by_administrator: true })]);
+    expect(await screen.findByText("Registered by an administrator")).toBeInTheDocument();
+    expect(screen.queryByText("Registered itself, not verified")).toBeNull();
   });
 
   it("ends one application's access only once confirmed", async () => {

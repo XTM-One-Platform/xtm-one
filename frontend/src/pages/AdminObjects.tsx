@@ -23,6 +23,7 @@ import { useFeatureFlag, useFeatureFlagResolved } from "@/hooks/useFeatureFlag";
 import { useCustomVariablesEnabled } from "@/hooks/usePlatformConfig";
 import { RUNNER_PLATFORM_CONFIG } from "@/lib/constants";
 import { objectValueText } from "@/lib/admin-object-labels";
+import { adminObjectRoute } from "@/lib/admin-object-routes";
 import { readTableState, storedPageSize, writeTableState, type DataTableDefaults, type DataTableSort } from "@/lib/data-table-state";
 import { adminObjectsLoading, adminObjectsTypeFilter } from "@/lib/desktop";
 import { cn } from "@/lib/utils";
@@ -52,44 +53,40 @@ const COLUMN_WIDTHS = {
 // One entry per key of the backend's `ENTITY_MAP` (`api/v1/admin_objects.py`):
 // the browser is where an admin finds a colleague's private object (the library
 // pages list only own + shared + company-managed, admins included), so
-// a type missing here is a type an admin cannot reach. Every `route` (`:id`
-// replaced by the row's id) is a page whose loader keeps the admin bypass, so
-// the row always opens. A `null` route is a type with no page an admin can
-// open another person's object on: its rows are listed for oversight
-// and open nothing.
-const OBJECT_TYPE_CONFIG: Record<PlatformObjectType, { label: string; icon: React.ElementType; route: string | null }> = {
-  agent: { label: "Agent", icon: Bot, route: "/agents/:id" },
-  knowledge_base: { label: "Knowledge Base", icon: BookOpen, route: "/knowledge/:id" },
-  prompt: { label: "Prompt", icon: FileText, route: "/prompts/:id" },
-  skill: { label: "Skill", icon: GraduationCap, route: "/skills/:id" },
-  mcp_server: { label: "MCP Server", icon: Server, route: "/mcp-servers/:id" },
-  custom_tool: { label: "Tool", icon: Wrench, route: "/tools/:id" },
-  integration: { label: "Integration", icon: Link2, route: "/integrations/:id" },
-  presentation: { label: "Presentation", icon: Presentation, route: "/presentations/:id" },
-  video: { label: "Video", icon: Clapperboard, route: "/videos/:id" },
-  template_container: { label: "Template", icon: LayoutTemplate, route: "/templates/:id" },
+// a type missing here is a type an admin cannot reach. Where a row opens is
+// `adminObjectRoute` (lib/admin-object-routes.ts).
+const OBJECT_TYPE_CONFIG: Record<PlatformObjectType, { label: string; icon: React.ElementType }> = {
+  agent: { label: "Agent", icon: Bot },
+  knowledge_base: { label: "Knowledge Base", icon: BookOpen },
+  prompt: { label: "Prompt", icon: FileText },
+  skill: { label: "Skill", icon: GraduationCap },
+  mcp_server: { label: "MCP Server", icon: Server },
+  custom_tool: { label: "Tool", icon: Wrench },
+  integration: { label: "Integration", icon: Link2 },
+  presentation: { label: "Presentation", icon: Presentation },
+  video: { label: "Video", icon: Clapperboard },
+  template_container: { label: "Template", icon: LayoutTemplate },
   // An enrolled machine - an XTM One Desktop install or a headless runner.
   // The Desktop page lists only YOUR fleet; this is where an
   // admin sees every machine, whoever enrolled it.
-  runner: { label: "Machine", icon: MonitorSmartphone, route: "/desktop/runners/:id" },
-  flow: { label: "Flow", icon: Workflow, route: "/flows/library/:id" },
-  dataset: { label: "Dataset", icon: Database, route: "/evaluations/datasets/:id" },
-  evaluation: { label: "Evaluation", icon: FlaskConical, route: "/evaluations/:id" },
-  variable: { label: "Variable", icon: Braces, route: "/connections/variables/:id" },
-  // Channel bots are configured on one Settings tab, which scrolls to this one.
-  channel_bot: { label: "Channel Bot", icon: Radio, route: "/settings/integrations/channels?bot=:id" },
-  assignment: { label: "Assignment", icon: ClipboardList, route: "/agents/assignments/:id" },
-  assignment_run: { label: "Assignment Run", icon: Play, route: "/operations/executions/:id" },
-  report: { label: "Report", icon: ScrollText, route: "/reports/:id" },
-  conversation: { label: "Conversation", icon: MessagesSquare, route: null },
-  file: { label: "File", icon: File, route: null },
-  workspace: { label: "Workspace", icon: FolderKanban, route: null },
-  workset: { label: "Workset", icon: Library, route: null },
-  work_item: { label: "Work Item", icon: ListChecks, route: null },
-  flow_run: { label: "Flow Run", icon: Activity, route: null },
-  browser_profile: { label: "Browser Profile", icon: Globe, route: null },
+  runner: { label: "Machine", icon: MonitorSmartphone },
+  flow: { label: "Flow", icon: Workflow },
+  dataset: { label: "Dataset", icon: Database },
+  evaluation: { label: "Evaluation", icon: FlaskConical },
+  variable: { label: "Variable", icon: Braces },
+  channel_bot: { label: "Channel Bot", icon: Radio },
+  assignment: { label: "Assignment", icon: ClipboardList },
+  assignment_run: { label: "Assignment Run", icon: Play },
+  report: { label: "Report", icon: ScrollText },
+  conversation: { label: "Conversation", icon: MessagesSquare },
+  file: { label: "File", icon: File },
+  workspace: { label: "Workspace", icon: FolderKanban },
+  workset: { label: "Workset", icon: Library },
+  work_item: { label: "Work Item", icon: ListChecks },
+  flow_run: { label: "Flow Run", icon: Activity },
+  browser_profile: { label: "Browser Profile", icon: Globe },
   // A team of agents; archived fleets are listed too, their status says so.
-  fleet: { label: "Fleet", icon: Boxes, route: "/fleets/:id" },
+  fleet: { label: "Fleet", icon: Boxes },
 };
 
 /** The Type pill's options; none picked lists the configuration types (the backend's default union). */
@@ -250,12 +247,6 @@ function ObjectOwner({ obj }: { obj: PlatformObjectItem }) {
     );
   }
   return <span className="text-default-secondary">-</span>;
-}
-
-/** Where a row opens, with the way back to this page; `null` for a type with no admin page. */
-function objectRoute(obj: PlatformObjectItem): string | null {
-  const route = OBJECT_TYPE_CONFIG[obj.object_type]?.route;
-  return route ? route.replace(":id", encodeURIComponent(obj.id)) : null;
 }
 
 /** The detail pages that read it (agents, machines) send the admin back HERE, not to a library page. */
@@ -490,7 +481,7 @@ export default function AdminObjects() {
         isLoading={listLoading}
         isError={isError}
         onRetry={() => void refetch()}
-        rowHref={(obj) => objectRoute(obj) ?? undefined}
+        rowHref={(obj) => adminObjectRoute(obj.object_type, obj.id) ?? undefined}
         rowHrefState={BACK_TO_OBJECTS}
         emptyLabel={t_i18n("There are no objects on the platform yet.")}
         noResultsLabel={t_i18n("No objects match the current filters.")}
