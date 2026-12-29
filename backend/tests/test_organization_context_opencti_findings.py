@@ -136,12 +136,17 @@ def test_the_vulnerability_id_is_the_one_opencti_derives_from_the_name() -> None
 def test_a_fixed_finding_withdraws_only_its_has_through_a_delete_operation() -> None:
     has_id = "relationship--11111111-1111-5111-8111-111111111111"
     ids = {"finding:web-01|CVE-2024-1234": has_id}
-    current = {has_id: {"id": "x", "standard_id": has_id}}
+    current = {has_id: {"id": "x", "standard_id": has_id, "fromId": "s", "toId": "v"}}
     plan, ids = _plan([_finding("web-01", "CVE-2024-1234", state="fixed")], ids, current)
     assert plan.findings == [] and plan.findings_delete == [("finding:web-01|CVE-2024-1234", has_id)]
     _, deletions, forget = cti.build_bundle_objects(plan, ids, current)
     assert [d["id"] for d in deletions] == [has_id]
     assert deletions[0]["extensions"][cti.OPENCTI_EXTENSION]["opencti_operation"] == "delete"
+    assert (deletions[0]["relationship_type"], deletions[0]["source_ref"], deletions[0]["target_ref"]) == (
+        "has",
+        "s",
+        "v",
+    )
     assert forget[has_id] == ["finding:web-01|CVE-2024-1234"]
 
 

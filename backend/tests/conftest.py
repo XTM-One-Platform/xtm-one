@@ -432,6 +432,8 @@ def _ctem_lookup_retry_estimates_fresh() -> None:
 
     store._prefetch_row_cost[0] = None
     store._lookup_retry_reached[0] = None
+    # #6750: a run that found no old-rule discard rests the look for an hour, so the next test would skip it.
+    store._old_rule_discards_rest[0] = 0.0
     store._score_recheck_rest[0] = 0.0
     store._bulk_read_backoff.update(timeouts=0, skip=0, skipping=0)
     store._bulk_read_answered.clear()

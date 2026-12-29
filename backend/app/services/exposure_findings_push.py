@@ -97,6 +97,7 @@ def plan_opencti_findings_only(
     """
     from app.services import exposure_distribution_opencrq as crq
     from app.services.inventory import outbound_opencti as cti
+    from app.services.inventory.outbound_opencti_deletions import deletion_attempts
 
     systems = cti.canonical_systems(assets)
     index = crq.asset_key_index(assets)
@@ -116,6 +117,12 @@ def plan_opencti_findings_only(
             if key.strip():
                 selected.setdefault(cti._fold(key), system.name)
         selected.setdefault(cti._fold(system.name), system.name)
+    if not partial:
+        # Withdrawing a finding never deletes an asset the inventory owns (#5082): the System of a merged XTM One asset
+        # is only forgotten by this push. #7292: named here, so its ``has`` are withdrawn by this same run, where a
+        # System about to be deleted would have taken them with it.
+        for folded, system in by_name.items():
+            selected.setdefault(folded, system.name)
     plan = OutboundPlan(platform="opencti")
     # Every finding takes the asset-key path of #5062 (a System of its own) when no merged asset names it.
     cti.plan_opencti_findings(
@@ -123,13 +130,14 @@ def plan_opencti_findings_only(
     )
     # The System of each matched finding: created minimal by this push when it holds no key for it yet.
     aliases = {s.name: s.aliases for s in systems.values()}
+    leaving = deletion_attempts(ids)  # #7292: a System whose deletion is on its way is sent again
     wanted_systems = {parent for _key, parent, _f in plan.findings if parent.startswith(cti.SYSTEM_PREFIX)}
     for parent in sorted(wanted_systems):
         name = next((n for n in selected.values() if cti.system_key(n) == parent), "")
         if not name:
             continue
         own = f"{cti.FINDING_SYSTEM_PREFIX}{parent.removeprefix(cti.SYSTEM_PREFIX)}"
-        if ids.get(own) in current:
+        if ids.get(own) in current and own not in leaving:
             continue
         plan.finding_systems.append((own, name))
         plan.bodies[name] = {"name": name, **({"x_opencti_aliases": list(aliases[name])} if aliases.get(name) else {})}
@@ -139,23 +147,13 @@ def plan_opencti_findings_only(
         else (key, parent, f)
         for key, parent, f in plan.findings
     ]
-    # Withdrawing a finding never deletes an asset the inventory owns (#5082): the System of a merged XTM One
-    # asset (the inventory's standard id) is only forgotten by this push; a System named by a finding's asset
-    # key alone (no XTM One asset) is still deleted once no finding sits on it.
+    # A System named by a finding's asset key alone (no XTM One asset) is deleted once no finding sits on it.
     kept = {f"{cti.FINDING_SYSTEM_PREFIX}{p.removeprefix(cti.SYSTEM_PREFIX)}" for p in wanted_systems}
     if wanted is not None:
         wanted.update(kept)
         kept = {k for k in wanted if k.startswith(cti.FINDING_SYSTEM_PREFIX)}
-    owned_names = set(by_name)
-    drop: list[tuple[str, str]] = []
-    for key, object_id in plan.finding_systems_delete:
-        if key in kept:
-            continue
-        if key.removeprefix(cti.FINDING_SYSTEM_PREFIX) in owned_names:
-            plan.released.append(key)
-            continue
-        drop.append((key, object_id))
-    plan.finding_systems_delete = drop
+    plan.finding_systems_delete = [(k, o) for k, o in plan.finding_systems_delete if k not in kept]
+    plan.released = [k for k in plan.released if k not in kept]
     if unmatched:
         logger.info(
             "OpenCTI findings push: %d finding(s) on no XTM One asset, sent on their own System", len(unmatched)
@@ -167,7 +165,9 @@ async def _run_opencti(
     db: AsyncSession, sync: Any, ids: dict[str, str], *, user_id: uuid.UUID, apply: bool
 ) -> tuple[OutboundPlan, dict[str, str]]:
     from app.api.v1.platform_settings_helpers import get_platform_settings
+    from app.services.exposure_findings_opencti_orphans import adopt_orphans
     from app.services.inventory import outbound_opencti as cti
+    from app.services.inventory import outbound_opencti_deletions as deletions_of
     from app.services.inventory.outbound_opencrq import _xtm_one_assets
     from app.services.organization.opencti import opencti_gql
 
@@ -186,8 +186,7 @@ async def _run_opencti(
         return cti.failed_plan(err), ids
     filters = dict(getattr(sync, "filters", None) or {})
     organization_id = await _organization_id(db)
-    for key in [k for k, v in ids.items() if v not in current]:
-        ids.pop(key, None)
+    confirmed = deletions_of.forget_gone(ids, current)
     cti._to_stix_ids(ids, current)
     connector = ""
     if apply:
@@ -195,7 +194,7 @@ async def _run_opencti(
         connector, err = await cti._register(gql, cti.connector_id(str(settings_row.id)))
         if err:
             return cti.failed_plan(err), ids
-    total = OutboundPlan(platform="opencti")
+    total = OutboundPlan(platform="opencti", deletions_confirmed=confirmed)
     if organization_id is None or not cti.pushes_findings(filters):
         return total, ids
     from app.services.exposure_distribution import PushProgress, encode_cursor, gate_filter, keep_finding, resume_cursor
@@ -218,7 +217,11 @@ async def _run_opencti(
                 part.findings_skipped[reason] = part.findings_skipped.get(reason, 0) + count
             if writing:
                 await progress.release()
-                ids = await cti._apply(gql, part, ids, connector=connector, current=current)
+                if err := await cti.mark_shared(gql, part, ids, current):
+                    part.error, part.error_kind = f"OpenCTI: {err}"[:500], cti.error_kind(err)
+                    part.findings_failed = len(part.findings)
+                else:
+                    ids = await cti._apply(gql, part, ids, connector=connector, current=current)
                 progress.track(ids)  # #6495: kept if the run is cut, past a lost bundle too
                 # A run that could not reach OpenCTI at all (no bundle sent) stops writing; a lost bundle does not.
                 writing = not (part.error and not part.bundles_total)
@@ -232,8 +235,27 @@ async def _run_opencti(
     total.findings_partial = not pager.whole
     if pager.whole:
         # Only a whole read from the first finding withdraws: what no page wanted is fixed, gone or filtered out.
-        withdraw = plan_opencti_findings_only([], assets, current, ids, filters, partial=False, wanted=wanted)
-        if writing:
+        if writing and not total.error:
+            last = getattr(sync, "last_result", None) or {}
+            total.orphans = await adopt_orphans(
+                db,
+                gql,
+                organization_id,
+                assets,
+                ids,
+                current,
+                wanted=wanted,
+                previous=(last.get("distribution") or {}).get("orphans"),
+            )
+
+        def make() -> OutboundPlan:
+            return plan_opencti_findings_only([], assets, current, ids, filters, partial=False, wanted=wanted)
+
+        withdraw, err = await cti.plan_owned(gql, make, ids, current)
+        if err:
+            # Whose the objects are is not known: nothing is withdrawn, the next run plans it again.
+            withdraw = cti.failed_plan(err)
+        elif writing:
             ids = await cti._apply(gql, withdraw, ids, connector=connector, current=current)
         _add_page(total, withdraw, withdrawals=True)
     return total, ids
@@ -253,6 +275,8 @@ def _add_page(total: OutboundPlan, part: OutboundPlan, *, withdrawals: bool = Fa
         total.findings_delete = list(part.findings_delete)
         total.finding_systems_delete = list(part.finding_systems_delete)
         total.released = list(part.released)
+        total.shared = list(part.shared)
+        total.findings_delete_resent = part.findings_delete_resent
     else:
         total.findings_in_scope += part.findings_in_scope
         for reason, count in part.findings_skipped.items():
@@ -263,6 +287,8 @@ def _add_page(total: OutboundPlan, part: OutboundPlan, *, withdrawals: bool = Fa
     total.bundle_errors.extend(part.bundle_errors[: max(0, 5 - len(total.bundle_errors))])
     total.findings_failed += part.findings_failed
     total.findings_delete_failed += part.findings_delete_failed
+    total.deletions_sent += part.deletions_sent
+    total.deletions_refused += part.deletions_refused
     total.push_objects += part.push_objects
     total.push_bytes += part.push_bytes
     for group, counts in (part.push_volume or {}).items():

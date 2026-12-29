@@ -241,6 +241,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/inventory/outbound_opencrq.py",
         "services/inventory/outbound_opencrq_primary_assets.py",
         "services/inventory/outbound_opencti.py",
+        "services/inventory/outbound_opencti_deletions.py",
         "services/investigation_opencti.py",
         "api/v1/organization_opencti.py",
         "services/organization/opencrq_agent_tool.py",
