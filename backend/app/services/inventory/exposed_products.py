@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from sqlalchemy import ColumnElement, Result, String, cast, column, func, literal, select, true
+from sqlalchemy import ColumnElement, String, cast, column, func, literal, select, true
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,15 +51,16 @@ async def unreachable_asset_ids(db: AsyncSession, organization_id: uuid.UUID, gr
     )
     facing = record.c.internet_facing
     said = func.coalesce(facing["value"].astext, facing.op("#>>")(cast(literal([]), ARRAY(String))))
-    rows: Result[Any] = await db.execute(
+    result = await db.execute(
         select(asset.id, asset.name, *(record.c[name] for name in REACHABILITY_FIELDS))
         .select_from(asset)
         .join(record, true())
         .where(asset.organization_id == organization_id, func.lower(func.btrim(said)) == "no")
     )
+    rows: Sequence[Any] = result.all()
     return [
         asset_id
-        for asset_id, name, *values in rows.all()
+        for asset_id, name, *values in rows
         if proven_unreachable(name or "", dict(zip(REACHABILITY_FIELDS, values, strict=True)), groups)
     ]
 
@@ -106,10 +107,10 @@ async def exposed_labels(
         .limit(1)
         .lateral("first_installation")
     )
-    probes: Result[Any] = await db.execute(
+    probes = await db.execute(
         select(wanted.c.key, first.c.vendor, first.c.product).select_from(wanted.join(first, true()))
     )
-    probed = probes.all()
+    probed: Sequence[Any] = probes.all()
     found = {name for _key_, vendor, product in probed if (name := named(vendor, product)) in by_label}
     # A product several vendors ship: its first installation may be another vendor's than the label's.
     rest = sorted(key for key, _vendor, _product in probed if keys[key] - found)
