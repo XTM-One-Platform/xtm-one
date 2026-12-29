@@ -735,6 +735,14 @@ def summarize_branch_rules(rules: Any) -> str | None:
         elif rtype == "required_deployments":
             envs = params.get("required_deployment_environments") or []
             lines.append("  - Required deployments: " + (", ".join(envs) if envs else "configured"))
+        elif str(rtype or "").endswith("_pattern") and params.get("pattern"):
+            # A metadata rule (commit message, author email, branch name...): the pattern is what to comply with.
+            verb = "must not" if params.get("negate") else "must"
+            how = {"regex": "match", "starts_with": "start with", "ends_with": "end with", "contains": "contain"}
+            operator = str(params.get("operator") or "regex")
+            lines.append(
+                f"  - {str(rtype).replace('_', ' ')}: {verb} {how.get(operator, operator)} `{params['pattern']}`"
+            )
         elif rtype:
             # Surface any other rule type generically so nothing is silently dropped.
             lines.append(f"  - {str(rtype).replace('_', ' ')}")

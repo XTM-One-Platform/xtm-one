@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -452,6 +453,24 @@ async def test_a_branch_moved_by_a_third_party_still_refuses():
 
 
 @pytest.mark.asyncio
+async def test_every_commit_of_a_resolved_merge_passes_a_commit_message_rule() -> None:
+    ours, theirs = _sides()
+    fake = FakeGitHub(ours, theirs, both=["docs/b.md", "src/a.py"])
+    resolutions = [{"path": "src/a.py", "content": "merged a\n"}, {"path": "docs/b.md", "keep": "branch"}]
+    with patch(_SAFE_REQUEST, new=fake):
+        result = await _merge()(repo="acme/app", branch="feat/x", message="Merge main 1234abc", resolutions=resolutions)
+
+    assert result.startswith("Merged"), result
+    merges = [kwargs["json"]["commit_message"] for _, url, kwargs in fake.calls if url == f"{API}/merges"]
+    assert merges[-1] == "chore(github): Merge main 1234abc"
+    assert [commit["headline"] for commit in fake.commits] == [
+        "chore(github): take main's version of 2 conflicting files before the merge",
+        "chore(github): resolve the merge of main: 2 files",
+    ]
+    assert all(_RULE.match(text) for text in [*merges, *(commit["headline"] for commit in fake.commits)])
+
+
+@pytest.mark.asyncio
 async def test_a_refused_ref_update_falls_back_to_signed_undo_commits():
     ours, theirs = _sides()
     fake = FakeGitHub(ours, theirs, both=["src/a.py"], lose_commit=1, always_conflict=True, refuse_ref_update=True)
@@ -461,7 +480,7 @@ async def test_a_refused_ref_update_falls_back_to_signed_undo_commits():
     assert result.startswith("Error: ") and "was undone by" in result and "Ref update refused" in result, result
     restore = format(1 + 0xC0FFEE, "040x")
     assert restore[:12] in result and len(fake.commits) == 2 and not fake.merged
-    assert fake.commits[1]["headline"].startswith("Restore feat/x's version")
+    assert fake.commits[1]["headline"].startswith("chore(github): restore feat/x's version")
     assert fake.ours == ours
 
 
@@ -508,7 +527,7 @@ async def test_a_merge_answered_already_contained_after_the_alignment_leaves_the
         )
 
     assert result.startswith("Error: ") and "already contains" in result and "was moved back to" in result, result
-    assert len(fake.commits) == 1 and fake.commits[0]["headline"].startswith("Take main's version")
+    assert len(fake.commits) == 1 and fake.commits[0]["headline"].startswith("chore(github): take main's version")
     assert fake.tip == OURS and fake.ours == ours and fake.ref_updates[0]["afterOid"] == OURS
 
 
@@ -520,7 +539,7 @@ async def test_a_refused_ref_update_after_an_already_contained_answer_restores_t
         result = await _merge()(repo="acme/app", branch="feat/x", resolutions=[{"path": "src/a.py", "keep": "branch"}])
 
     assert result.startswith("Error: ") and "was undone by" in result, result
-    assert len(fake.commits) == 2 and fake.commits[1]["headline"].startswith("Restore feat/x's version")
+    assert len(fake.commits) == 2 and fake.commits[1]["headline"].startswith("chore(github): restore feat/x's version")
     assert fake.ours == ours
 
 
@@ -565,9 +584,19 @@ def _stop_after_alignment(fake: FakeGitHub):
     return handler
 
 
-def _as_left_by_an_older_build(fake: FakeGitHub) -> None:
-    """The stopped state as a build writing every step on the branch itself left it: the scratch's state is the branch's."""
+def _as_left_by_an_older_build(fake: FakeGitHub, headline: str = "") -> None:
+    """The stopped state as a build writing every step on the branch itself left it: the scratch's state is the branch's.
+
+    *headline* is the unprefixed text builds before #7298 gave the commit at the tip.
+    """
     fake.target_tip, fake.scratch = None, None
+    fake.tip_headline = headline or fake.tip_headline
+
+
+#: A commit message rule of a base branch, as the issue states it (#7298).
+_RULE = re.compile(r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9_\-\.]+\))?!?: .+")
+_OLD_ALIGNMENT = "Take main's version of 2 conflicting files before the merge"
+_OLD_RESOLUTION = "Resolve the merge of main: 4 files (1/2)"
 
 
 @pytest.mark.asyncio
@@ -592,7 +621,8 @@ async def test_a_stop_between_alignment_and_merge_leaves_the_branch_unchanged_an
 
 
 @pytest.mark.asyncio
-async def test_a_replay_after_a_stop_between_alignment_and_merge_resolves_every_path_from_both_sides() -> None:
+@pytest.mark.parametrize("left", ["", _OLD_ALIGNMENT], ids=["today", "old"])
+async def test_a_replay_after_a_stop_between_alignment_and_merge_resolves_every_path_from_both_sides(left: str) -> None:
     # A branch an older build left on its alignment commit is still moved off it before the merge.
     ours, theirs = _sides()
     fake = FakeGitHub(ours, theirs, both=["docs/b.md", "src/a.py"])
@@ -601,7 +631,8 @@ async def test_a_replay_after_a_stop_between_alignment_and_merge_resolves_every_
     with patch(_SAFE_REQUEST, new=_stop_after_alignment(fake)):
         with pytest.raises(_WorkerStop):
             await _merge()(repo="acme/app", branch="feat/x", resolutions=resolutions)
-        _as_left_by_an_older_build(fake)
+        assert fake.tip_headline == "chore(github): take main's version of 2 conflicting files before the merge"
+        _as_left_by_an_older_build(fake, left)
         # The stopped call left the branch on its alignment commit: both paths hold main's version.
         assert fake.tip == format(0xC0FFEE, "040x") and fake.tip_parent == OURS
         assert fake.ours["src/a.py"] == "main a\n" and fake.ours["docs/b.md"] == "main b\n"
@@ -618,9 +649,10 @@ async def test_a_replay_after_a_stop_between_alignment_and_merge_resolves_every_
 
 
 @pytest.mark.asyncio
-async def test_update_branch_after_a_stopped_alignment_never_merges_over_it() -> None:
+@pytest.mark.parametrize("left", ["", _OLD_ALIGNMENT], ids=["today", "old"])
+async def test_update_branch_after_a_stopped_alignment_never_merges_over_it(left: str) -> None:
     # xtm-one #1254: a call stopped after its 'Take main's version' commits left the i18n catalogs at main's
-    # version; GitHub's update-branch then merged cleanly over them and the PR's own keys were lost. The
+    # version; the next update then merged cleanly over them and the PR's own keys were lost. The
     # update now moves the branch off those commits first, so the conflict is seen and both sides kept.
     ours, theirs = _sides()
     fake = FakeGitHub(ours, theirs, both=["docs/b.md", "src/a.py"])
@@ -632,19 +664,15 @@ async def test_update_branch_after_a_stopped_alignment_never_merges_over_it() ->
         if method == "get" and url == f"{API}/pulls/7":
             pr = {"head": {"ref": "feat/x", "repo": {"full_name": "acme/app"}}, "base": {"ref": "main"}}
             return httpx.Response(200, json=pr), None
-        if method == "put" and url == f"{API}/pulls/7/update-branch":
+        if method == "post" and url == f"{API}/merges" and not fake.stop_armed:
             updates.append(fake.tip)
-            if any(fake.ours.get(p) != fake.theirs.get(p) for p in fake.both):
-                return httpx.Response(422, json={"message": "merge conflict between base and head"}), "Error: 422"
-            fake.merged = True
-            return httpx.Response(202, json={"message": "Updating pull request branch."}), None
         return await stopped(client, method, url, provider, action, **kwargs)
 
     resolutions = [{"path": "src/a.py", "keep": "branch"}, {"path": "docs/b.md", "keep": "branch"}]
     with patch(_SAFE_REQUEST, new=github):
         with pytest.raises(_WorkerStop):
             await _merge()(repo="acme/app", branch="feat/x", resolutions=resolutions)
-        _as_left_by_an_older_build(fake)
+        _as_left_by_an_older_build(fake, left)
         assert fake.ours["src/a.py"] == "main a\n"
         fake.stop_armed = False
         result = await _manage()(repo="acme/app", number=7, action="update_branch")
@@ -865,7 +893,7 @@ def _refuse_resolution_chunk(fake: FakeGitHub, times: int):
 
     async def handler(client, method, url, provider, action, **kwargs):
         body = str(kwargs.get("json"))
-        chunk = method == "post" and url == GRAPHQL and "Resolve the merge" in body and "(2/2)" in body
+        chunk = method == "post" and url == GRAPHQL and "chore(github): resolve the merge" in body and "(2/2)" in body
         if chunk and refused["count"] < times:
             refused["count"] += 1
             fake.calls.append((method, url, kwargs))
@@ -916,7 +944,7 @@ async def test_a_tip_missing_a_resolved_file_after_every_commit_is_an_error():
 
     async def drop_after_resolution(client, method, url, provider, action, **kwargs):
         answer = await real(client, method, url, provider, action, **kwargs)
-        if method == "post" and url == GRAPHQL and "Resolve the merge" in str(kwargs.get("json")):
+        if method == "post" and url == GRAPHQL and "chore(github): resolve the merge" in str(kwargs.get("json")):
             fake.ours["src/a.py"] = "main a\n"  # a commit GitHub answered for but the tip does not hold
         return answer
 
@@ -969,13 +997,19 @@ async def test_a_branch_that_stays_on_another_commit_after_the_resolution_is_nam
     assert f"'feat/x' now points at {MERGE[:12]}, not at {fake.tip[:12]}" in result, result
 
 
-def _stop_at_second_resolution_chunk(fake: FakeGitHub):
+def _stop_at_second_resolution_chunk(fake: FakeGitHub) -> Any:
     """The fake, cut at the (2/2) resolution commit while armed; the Merges API answers 204 once merged."""
     real = fake.__call__
 
     async def handler(client, method, url, provider, action, **kwargs):
         body = str(kwargs.get("json"))
-        if method == "post" and url == GRAPHQL and fake.stop_armed and "Resolve the merge" in body and "(2/2)" in body:
+        if (
+            method == "post"
+            and url == GRAPHQL
+            and fake.stop_armed
+            and "chore(github): resolve the merge" in body
+            and "(2/2)" in body
+        ):
             raise _WorkerStop
         if method == "post" and url == f"{API}/merges" and fake.merged:
             fake.calls.append((method, url, kwargs))
@@ -986,7 +1020,8 @@ def _stop_at_second_resolution_chunk(fake: FakeGitHub):
 
 
 @pytest.mark.asyncio
-async def test_a_replay_after_a_stop_between_resolution_chunks_writes_the_missing_paths():
+@pytest.mark.parametrize("left", ["", _OLD_RESOLUTION], ids=["today", "old"])
+async def test_a_replay_after_a_stop_between_resolution_chunks_writes_the_missing_paths(left: str) -> None:
     ours, theirs = _catalogues("branch "), _catalogues("main ")
     settled = _catalogues("merged ")
     resolutions = [{"path": path, "content": text} for path, text in settled.items()]
@@ -995,7 +1030,8 @@ async def test_a_replay_after_a_stop_between_resolution_chunks_writes_the_missin
     with patch(_SAFE_REQUEST, new=_stop_at_second_resolution_chunk(fake)):
         with pytest.raises(_WorkerStop):
             await _merge()(repo="acme/app", branch="feat/x", resolutions=resolutions)
-        _as_left_by_an_older_build(fake)
+        _as_left_by_an_older_build(fake, left)
+        assert all(_RULE.match(commit["headline"]) for commit in fake.commits), fake.commits
         # The stopped call left '(1/2)' alone: the last file still holds main's version.
         assert fake.tip_headline.endswith("(1/2)") and fake.ours["i18n/ja.json"] == theirs["i18n/ja.json"]
         fake.stop_armed = False
@@ -1003,7 +1039,7 @@ async def test_a_replay_after_a_stop_between_resolution_chunks_writes_the_missin
 
     assert result.startswith("Finished a stopped resolution"), result
     assert "i18n/ja.json" in result and fake.ours == settled
-    assert fake.commits[-1]["headline"] == "Resolve the merge of main: 1 file left by a stopped call"
+    assert fake.commits[-1]["headline"] == "chore(github): resolve the merge of main: 1 file left by a stopped call"
     # A second replay finds every resolution on the tip: no change, nothing written.
     with patch(_SAFE_REQUEST, new=_stop_at_second_resolution_chunk(fake)):
         again = await _merge()(repo="acme/app", branch="feat/x", resolutions=resolutions)
@@ -1012,7 +1048,8 @@ async def test_a_replay_after_a_stop_between_resolution_chunks_writes_the_missin
 
 
 @pytest.mark.asyncio
-async def test_a_keep_only_replay_over_a_stopped_resolution_names_it_instead_of_no_change():
+@pytest.mark.parametrize("left", ["", _OLD_RESOLUTION], ids=["today", "old"])
+async def test_a_keep_only_replay_over_a_stopped_resolution_names_it_instead_of_no_change(left: str) -> None:
     ours, theirs = _catalogues("branch "), _catalogues("main ")
     resolutions = [{"path": path, "keep": "branch"} for path in ours]
     fake = FakeGitHub(ours, theirs, both=sorted(ours))
@@ -1020,7 +1057,7 @@ async def test_a_keep_only_replay_over_a_stopped_resolution_names_it_instead_of_
     with patch(_SAFE_REQUEST, new=_stop_at_second_resolution_chunk(fake)):
         with pytest.raises(_WorkerStop):
             await _merge()(repo="acme/app", branch="feat/x", resolutions=resolutions)
-        _as_left_by_an_older_build(fake)
+        _as_left_by_an_older_build(fake, left)
         assert fake.tip_headline.endswith("(1/2)")
         written = len(fake.commits)
         fake.stop_armed = False

@@ -35,6 +35,7 @@ from . import _common
 from ._common import _BASE_URL, _PROVIDER, _coerce_str, _enc, _json_headers, parse_repo
 from .contents import _GIT_OBJECT_ID_RE, _branch_name_error, _json_object, _rest_signature_verdict
 from .merge_hunks import LineMerge, describe_conflicts, hunk_ranges, line_merge, removed_lines
+from .merge_messages import merge_text
 from .merge_resolution import (
     KEEP_CHOICES,
     Resolution,
@@ -406,6 +407,33 @@ async def outcome_line(
     return f"Outcome: landed true: '{branch}' head moved from {before[:12]} to {after}."
 
 
+async def post_merge(
+    client: Any, headers: dict[str, str], repo: str, repo_url: str, branch: str, head: str, text: str
+) -> tuple[Any, str | None]:
+    """GitHub's Merges API: *head* merged into *branch* under the message *text* (404 and 409 are answers)."""
+    return await _common.safe_request(
+        client,
+        "post",
+        f"{repo_url}/merges",
+        _PROVIDER,
+        f"merge {head} into {branch} in {repo}",
+        headers=_json_headers(headers),
+        json={"base": branch, "head": head, "commit_message": text},
+        expected_statuses={404, 409},
+    )
+
+
+def merge_commit_line(resp: Any) -> str:
+    """The merge commit a 201 of :func:`post_merge` names, with GitHub's verdict on its signature."""
+    created = _json_object(resp)
+    commit = created.get("commit")
+    verdict = _rest_signature_verdict(commit if isinstance(commit, dict) else {})
+    signed = ""
+    if verdict is not None:
+        signed = f" GitHub reports it as {'verified' if verdict.verified else verdict.reason or 'not verified'}."
+    return f"merge commit {_coerce_str(created.get('sha'))}.{signed}"
+
+
 def register(
     headers: dict[str, str],
     executor: CallableToolExecutor,
@@ -455,7 +483,7 @@ def register(
                 return "Error: 'from_ref' is required: GitHub did not return the default branch of the repository."
             if head == branch:
                 return "Error: 'from_ref' and 'branch' name the same branch: nothing to merge."
-            text = _coerce_str(message).strip() or f"Merge {head} into {branch}"
+            text = merge_text(message, head, branch)
             # A stopped earlier call may have left the branch on its take-the-ref alignment commits: merging from
             # there would keep the ref's version of those files. The branch goes back before them first.
             dropped, refusal = await drop_stopped_alignment(client, headers, repo, repo_url, branch)
@@ -476,16 +504,7 @@ def register(
         client: Any, repo: str, repo_url: str, branch: str, head: str, text: str, resolved: dict[str, Resolution]
     ) -> str | ToolResult:
         """The Merges API call of :func:`merge_github_branch`, and the conflict path on a 409."""
-        resp, err = await _common.safe_request(
-            client,
-            "post",
-            f"{repo_url}/merges",
-            _PROVIDER,
-            f"merge {head} into {branch} in {repo}",
-            headers=_json_headers(headers),
-            json={"base": branch, "head": head, "commit_message": text},
-            expected_statuses={404, 409},
-        )
+        resp, err = await post_merge(client, headers, repo, repo_url, branch, head, text)
         status = resp.status_code if resp is not None else None
         if status == 404:
             return (
@@ -508,18 +527,7 @@ def register(
                 content=f"No change: branch '{branch}' of {repo} already contains '{head}'. Nothing was merged.",
                 no_op=True,
             )
-        created = _json_object(resp)
-        merge_sha = _coerce_str(created.get("sha"))
-        commit = created.get("commit")
-        verdict = _rest_signature_verdict(commit if isinstance(commit, dict) else {})
-        signed = ""
-        if verdict is not None:
-            signed = (
-                " GitHub reports it as verified."
-                if verdict.verified
-                else (f" GitHub reports it as {verdict.reason or 'not verified'}.")
-            )
-        return f"Merged '{head}' into branch '{branch}' of {repo}: merge commit {merge_sha}.{signed}"
+        return f"Merged '{head}' into branch '{branch}' of {repo}: {merge_commit_line(resp)}"
 
     executor.register("merge_github_branch", merge_github_branch)
 
@@ -552,7 +560,7 @@ def register(
                     },
                     "message": {
                         "type": "string",
-                        "description": "Merge commit message (default: 'Merge' then the source ref, 'into' and the branch)",
+                        "description": "Merge commit message, 'chore(github): ' added unless conventional (default: merge REF into BRANCH)",
                         "default": "",
                     },
                     "resolutions": {

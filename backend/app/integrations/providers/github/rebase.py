@@ -15,7 +15,9 @@ does:
    by line (the diff3 merge of ``sandbox_checkout_rebase``); a commit whose
    change is already there is dropped, as git drops it;
 3. each replayed commit is built and signed by GitHub (``createCommitOnBranch``,
-   chained with ``expectedHeadOid``), with the original message, the original
+   chained with ``expectedHeadOid``), with the original message (a headline an
+   older build of ``merge_github_branch`` wrote takes its conforming form,
+   ``merge_messages.replayed_text``), the original
    author as a ``Co-authored-by`` trailer and the original date and commit in a
    ``Rebased-from`` trailer (a GitHub-built commit has the acting identity as
    author and committer);
@@ -61,6 +63,7 @@ from . import _common, rebase_state
 from ._common import _BASE_URL, _PROVIDER, _coerce_str, _enc, _json_headers, parse_repo
 from .contents import _GIT_OBJECT_ID_RE, _MAX_COMMIT_CONTENT_BYTES, _MODE_FILE, _branch_name_error, _json_object
 from .merge_hunks import PathMerge, describe_conflicts, merge_path
+from .merge_messages import replayed_text
 from .merge_resolution import _Entry, _Lost, _read_blob, _read_side, _restore_head, _Side, _signed_commit
 from .rebase_state import RebaseState, merge_resolutions, state_key
 
@@ -104,12 +107,13 @@ def replayed_from(message: str) -> str | None:
 
 def replay_message(commit: Commit) -> tuple[str, str]:
     """``(headline, body)`` of the replay of *commit*: its message, its author and origin as trailers."""
-    headline, _, rest = (commit.message or "").partition("\n")
-    body = rest.strip("\n")
+    first, _, rest = (commit.message or "").partition("\n")
+    headline, note = replayed_text(first.strip() or f"chore(github): replay of {commit.sha[:12]}")
+    body = "\n\n".join(part for part in (rest.strip("\n"), note) if part)
     trailers = [f"{TRAILER}: {commit.sha} ({commit.date})" if commit.date else f"{TRAILER}: {commit.sha}"]
     if commit.author:
         trailers.append(f"Co-authored-by: {commit.author}")
-    return headline.strip() or f"Replay of {commit.sha[:12]}", (f"{body}\n\n" if body else "") + "\n".join(trailers)
+    return headline, (f"{body}\n\n" if body else "") + "\n".join(trailers)
 
 
 def parse_resolutions(raw: Any) -> tuple[dict[tuple[str, str], Resolution], str | None]:
