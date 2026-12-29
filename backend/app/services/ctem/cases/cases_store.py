@@ -66,7 +66,7 @@ from app.services.ctem.cases import case_side_findings as side
 from app.services.ctem.cases import case_split_inherit as split_inherit
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import source_signals as ctem_source_signals
-from app.services.ctem.core import check_results, clock
+from app.services.ctem.core import check_results, clock, evidence_scores
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import accepted_presence, accepted_risk_fixed, case_keys, close_reasons, signal_facts
 from app.services.ctem.risks import accepted_risks as ledger
@@ -79,7 +79,6 @@ from app.services.ctem.scoping import (
     opening_pause,
     pending_events,
     same_upgrade,
-    scope_gate,
 )
 from app.services.ctem.signals import case_link, signal_sources, source_paths
 from app.services.ctem.signals import signals as ctem_signals
@@ -1711,7 +1710,7 @@ def _own_issue(signal: Any) -> SourceIssue | None:
     """A signal as the default priority policy reads it, from its own KEV, CVSS and EPSS; None when it has none."""
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
     facts = signal_facts.signal_own_facts(evidence, signal.decision)
-    kev = scope_gate._kev(evidence)
+    kev = evidence_scores.known_exploited(evidence)
     if not kev and facts.get("cvss") is None and facts.get("epss") is None:
         return None
     return SourceIssue(

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.cases import case_cves, case_scoping_origin
-from app.services.ctem.core import clock
+from app.services.ctem.core import clock, evidence_scores
 from app.services.ctem.risks import case_keys
 from app.services.ctem.scoping import case_fix, case_relevance, fix_resolution, same_upgrade
 
@@ -366,7 +366,7 @@ async def device_related_reads(
     for case_id, evidence, ref, label in rows:
         signal = SimpleNamespace(evidence=evidence, subject_ref=ref, subject_label=label, subject_kind="asset")
         named = case_keys.signal_cves(signal) or case_cves.text_cves(evidence)
-        if isinstance(evidence, dict) and (evidence.get("kev") is True or evidence.get("cisa_kev") is True):
+        if evidence_scores.known_exploited(evidence):
             kev.update(named)
         if case_id is None or case_id in ids:
             continue

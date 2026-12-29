@@ -12,9 +12,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_scope_gate as gate
-from app.services.ctem_case_asset_table import gate_assets
-from app.services.ctem_primary_assets import decision_assets
+from app.services.ctem.assets.primary_assets import decision_assets
+from app.services.ctem.cases.case_asset_table import gate_assets
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.inventory import asset_identity as ident
 from app.services.inventory.asset_identity import Canonical, Decisions, RecordRef
 from app.services.inventory.asset_records import validate_asset

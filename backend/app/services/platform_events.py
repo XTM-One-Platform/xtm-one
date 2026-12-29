@@ -743,7 +743,8 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         "description": (
             "The scope gate changed the verdict of a CTEM signal after its first sighting (an on-demand or "
             "bulk evaluation, services/ctem/scoping/scope_gate_store.py): confirmed, to_validate, watchlist or "
-            "discarded. Payload: the signal fields, verdict and previous_verdict. Heard only by readers of "
+            "discarded. Payload: the signal fields, verdict and previous_verdict; facts.kev is also true when "
+            "the gate knows the CVE as exploited from OpenCTI or OpenCRQ. Heard only by readers of "
             "the signal."
         ),
         "filter_keys": (*_CTEM_SIGNAL_KEYS, "previous_verdict"),

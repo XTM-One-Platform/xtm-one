@@ -66,7 +66,7 @@ an administrator, else nothing is read or changed.
   deferral reason, and the first deliveries of the claim order (``head``, no
   payload). Without it the answer carries ``signal_inbox``, the short reading.
   Since #7273 ``inbox="dead_letters"`` lists the deliveries kept out of the drain
-  past an attempt cap (``ctem_signal_inbox.dead_letters``, ``limit`` rows, no
+  past an attempt cap (``signal_inbox.dead_letters``, ``limit`` rows, no
   payload, the error through ``readable_error``) and every other ``inbox``
   reading carries their count (``dead_lettered``, ``null`` when unread).
 - ``run_ctem_findings_reader`` (#5342): ``POST /exposure-findings/intake/{integration_id}/read-now``,
@@ -883,11 +883,13 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         """#4281: the signal inbox's composition, rates and claim head for an administrator; read only.
 
         *group_by* names the dimensions (``signal_inbox_metrics.DIMENSIONS``), comma-separated
-        or a list; ``true`` or ``all`` reads provider and event key.
+        or a list; ``true`` or ``all`` reads provider and event key. #7273: ``dead_letters``, alone,
+        lists the dead-lettered deliveries, at most *limit* rows; the other readings carry their count.
         """
         from app.core.database import async_session, intake_session
         from app.services.ctem.core import pass_records
         from app.services.ctem.reporting import signal_inbox_metrics as ctem_signal_inbox_metrics
+        from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
         if isinstance(group_by, str):
             group_by = [] if group_by.strip().lower() in ("true", "all") else group_by.split(",")

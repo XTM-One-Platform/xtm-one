@@ -403,7 +403,7 @@ records several sources hold on one thing into one canonical thing; the store of
   is a host name. A display name such as `sam.doe_AndroidForWork_11/2/2026` has no hostname key, so the device is
   never taken for the one named `sam`. The endpoint, scanner and cloud imports split names with the same function.
   An open case whose stored gate decision matched such a device on that piece of its name stops listing it at the
-  next view build (`ctem_primary_assets.without_misread_names`).
+  next view build (`primary_assets.without_misread_names`).
 - One computer its EDR recorded again (#6627): the one case where two ids of one source are one thing. All the
   records of an EDR with the same device id are compared together (`replacement_chain`); when each one's last report
   is at or before the next one's first, they are one asset. A missing date or any overlap (two live clones of an

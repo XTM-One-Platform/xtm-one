@@ -17,6 +17,7 @@ error, replayable by an administrator, never deleted unrecorded.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,7 @@ from typing import Any
 from prometheus_client import Gauge
 from sqlalchemy import delete, func, or_, select, update
 
+from app.core.redaction import redact_secrets
 from app.services.ctem.core import cpu_lanes
 from app.services.ctem.core.cpu_lanes import LANE_CPU_PREFIX
 from app.services.ctem.signals import analyst_mark, signals
@@ -86,6 +88,19 @@ _RECORD_SECONDS_WEIGHT = 0.2
 _record_seconds = INITIAL_RECORD_SECONDS
 #: #4280: the bound of the error kept on a dead-lettered row.
 LAST_ERROR_MAX = 500
+#: #7273: the bound of that error as an agent reads it (:func:`readable_error`).
+READABLE_ERROR_MAX = 200
+#: #7273: a named credential and its value (``password=...``, ``api_key: ...``), and a URL.
+_NAMED_SECRET_RE = re.compile(
+    r"(?i)([\w-]*(?:password|passwd|secret|token|api[_-]?key|authorization|credential)[\w-]*)\s*[:=]\s*[^\s'\",;]+"
+)
+_URL_RE = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s'\"]+")
+#: #7273: a quoted value, closed or cut by the bound. The name of a class, a column, a relation or a constraint
+#: is the platform's own and stays; anything else quoted can be a value of the delivery.
+_QUOTED_VALUE_RE = re.compile(
+    r"(?<!\w)(?<!class )(?<!column )(?<!relation )(?<!constraint )"
+    r"(?:'(?:\\.|[^'\\])*(?:'|\\?$)|\"(?:\\.|[^\"\\])*(?:\"|\\?$))"
+)
 #: #4280: the width of the object key column; a longer key is not stored (the row is folded in its batch only).
 OBJECT_KEY_MAX = 400
 #: #4280: drain workers one pass runs side by side, each claiming its own batch (``SKIP LOCKED`` keeps
@@ -965,6 +980,24 @@ async def dead_letters(db: Any, *, limit: int = 50) -> dict[str, Any]:
             for row in rows
         ],
     }
+
+
+def readable_error(stored: str | None) -> str | None:
+    """#7273: the error of a failed recording as an agent reads it: why it failed, never what it held. Pure.
+
+    The stored text is the exception's own (:func:`_record_row`): a database error carries the statement
+    and its parameters, a validation error the input it refused, so both can quote the delivery. Only the
+    first line is kept (those details follow it), its credentials, URLs and quoted values are masked, and
+    it is cut at :data:`READABLE_ERROR_MAX`. The administrator route answers the stored text.
+    """
+    lines = (stored or "").strip().splitlines()
+    if not lines:
+        return None
+    text = redact_secrets(lines[0])
+    text = _NAMED_SECRET_RE.sub(r"\1=[masked]", text)
+    text = _URL_RE.sub("[url]", text)
+    text = _QUOTED_VALUE_RE.sub("[value]", text)
+    return text if len(text) <= READABLE_ERROR_MAX else f"{text[: READABLE_ERROR_MAX - 3]}..."
 
 
 async def replay_dead_letters(db: Any, ids: list[Any] | None = None) -> int:

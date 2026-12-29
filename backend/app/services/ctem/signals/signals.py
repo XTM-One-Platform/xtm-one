@@ -34,6 +34,7 @@ from sqlalchemy.orm import defer
 from app.models.ctem_signal import LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
 from app.services.ctem.assets import stated_versions
 from app.services.ctem.core import access as ctem_access
+from app.services.ctem.core import evidence_scores
 from app.services.ctem.signals import case_link, listed_assets, signal_listeners, signal_sources, source_paths
 
 #: Largest page one list answers.
@@ -901,13 +902,9 @@ def _merge_products(before: dict[str, Any], incoming: dict[str, Any], merged: di
 
 #: #4282: the evidence keys the scope gate reads: a sighting that changes one of them is decided again.
 GATE_EVIDENCE_KEYS: tuple[str, ...] = (
-    "cvss",
-    "cvss_base_score",
-    "cvss_score",
-    "epss",
-    "epss_score",
-    "kev",
-    "cisa_kev",
+    *evidence_scores.CVSS_KEYS,
+    *evidence_scores.EPSS_KEYS,
+    *evidence_scores.KEV_KEYS,
     "cpe",
     "software",
     "fixed_version",
@@ -2412,7 +2409,13 @@ COMPACT_SIGNAL_KEYS: tuple[str, ...] = (
     "software",
 )
 #: The evidence keys :func:`routing_facts` reads.
-ROUTING_FACT_KEYS: tuple[str, ...] = ("cisa_kev", "epss_score", "stix_type", "software", "pir")
+ROUTING_FACT_KEYS: tuple[str, ...] = (
+    *evidence_scores.KEV_KEYS,
+    *evidence_scores.EPSS_KEYS,
+    "stix_type",
+    "software",
+    "pir",
+)
 #: What a compact row keeps of a stored value: characters of a string, items of a list, and the
 #: characters of ``reason_params`` in all. The whole record is a ``signal_id`` read.
 COMPACT_TEXT_CHARS = 60
@@ -2437,6 +2440,7 @@ _COMPACT_SUMMARY: dict[str, Any] = {
         )
     },
     **{f"evidence_{key}": CtemSignal.evidence[key] for key in ROUTING_FACT_KEYS},
+    "exploited_in_wild": CtemSignal.decision[("reconcile", "exploited_in_wild")],
     "software_ref": CtemSignal.decision[("reconcile", "software_refs", 0)].as_string(),
     "software_refs": case(
         (func.json_typeof(_SOFTWARE_REFS) == "array", func.json_array_length(_SOFTWARE_REFS)), else_=0
@@ -2512,7 +2516,10 @@ def to_compact(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
         "subject_label": signal.subject_label,
         "last_seen_at": _iso(signal.last_seen_at),
         "seen_count": signal.seen_count,
-        "facts": routing_facts({key: summary.get(f"evidence_{key}") for key in ROUTING_FACT_KEYS}),
+        "facts": routing_facts(
+            {key: summary.get(f"evidence_{key}") for key in ROUTING_FACT_KEYS},
+            exploited=summary.get("exploited_in_wild"),
+        ),
         "software": _compact_software(summary),
     }
 
@@ -2526,23 +2533,21 @@ def verdict_of(state: str | None) -> str | None:
 EPSS_JUMP = 0.5
 
 
-def routing_facts(evidence: Any) -> dict[str, bool]:
+def routing_facts(evidence: Any, *, exploited: Any = None) -> dict[str, bool]:
     """The yes/no facts a fleet routes a signal on (#2434), read from its evidence; no value travels.
 
     ``kev`` (CISA KEV), ``epss_high`` (EPSS at or above :data:`EPSS_JUMP`), ``sighted``
     (an OpenCTI sighting of the vulnerability), ``software_named`` (the delivery names the
     software or asset it starts from) and ``pir_flagged`` (an organization PIR flags it).
+    #7278: KEV and EPSS are read as the scope gate reads them (``evidence_scores``). *exploited* is the
+    ``exploited_in_wild`` of the gate's decision, which also knows a CVE from OpenCTI or OpenCRQ: ``kev`` is
+    true when either says so. A false fact says that nothing read here says yes, never that it was checked.
     """
     ev = evidence if isinstance(evidence, dict) else {}
-    epss = ev.get("epss_score")
-    try:
-        epss_high = not isinstance(epss, bool) and float(epss) >= EPSS_JUMP
-    except (TypeError, ValueError):
-        epss_high = False
-    kev = ev.get("cisa_kev")
+    epss = evidence_scores.score(ev, evidence_scores.EPSS_KEYS)
     return {
-        "kev": kev is True or (isinstance(kev, str) and kev.strip().lower() == "true"),
-        "epss_high": epss_high,
+        "kev": evidence_scores.known_exploited(ev) or exploited is True,
+        "epss_high": epss is not None and epss >= EPSS_JUMP,
         "sighted": ev.get("stix_type") == "sighting",
         "software_named": bool(ev.get("software")),
         "pir_flagged": bool(ev.get("pir")),
@@ -2560,8 +2565,14 @@ def signal_event_data(
     *verdict* is the gate's verdict when the state already moved on (a case opened
     from a confirmed signal); else the signal's own. A ``triaged`` payload always
     carries ``previous_verdict`` (``null``: the signal had none yet).
+    #7278: ``facts.kev`` of a ``triaged`` payload is also true when the gate's decision says exploited, as in
+    a compact row; a ``recorded`` one says what the source delivered, so a subscription to a new KEV flag
+    does not start on every sighting of a CVE long known exploited.
     """
     evidence = getattr(signal, "evidence", None) or {}
+    decision = getattr(signal, "decision", None) if triaged else None
+    reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
+    exploited = reconcile.get("exploited_in_wild") if isinstance(reconcile, dict) else None
     data: dict[str, Any] = {
         "signal_id": str(signal.id),
         "trigger_path": signal.trigger_path,
@@ -2574,7 +2585,7 @@ def signal_event_data(
         # whose PIR score at delivery reached the policy threshold); no evidence value travels.
         "pir_floor_met": evidence.get("pir_floor_met") is True,
         # #2434: the routing facts a fleet filters on instead of a provisioned trigger of its own.
-        "facts": routing_facts(evidence),
+        "facts": routing_facts(evidence, exploited=exploited),
         "object_type": "ctem_signal",
         "object_id": str(signal.id),
         "participant_agent_ids": [],

@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.ctem.core import evidence_scores
+
 
 def float_or_none(value: Any) -> float | None:
     try:
@@ -52,8 +54,8 @@ def decision_opencrq_scores(decision: Any) -> dict[str, Any]:
 def signal_own_facts(evidence: Any, decision: Any = None) -> dict[str, Any]:
     """#4362: what a signal's own evidence says of its vulnerability, as case member fields (pure).
 
-    ``cvss`` and ``epss`` from the evidence score keys (``signal_facts.CVSS_EVIDENCE_KEYS`` /
-    ``EPSS_EVIDENCE_KEYS``), ``advisory_severity`` from ``severity`` when it is an advisory word
+    ``cvss`` and ``epss`` from the evidence score keys (``evidence_scores.CVSS_KEYS`` /
+    ``EPSS_KEYS``), ``advisory_severity`` from ``severity`` when it is an advisory word
     (``moderate`` read as medium), ``dependency_scope`` from ``scope``; a field it does not hold is left out.
     #5323: a score the evidence does not hold is taken from the OpenCRQ scores the gate recorded in
     *decision* (:func:`decision_opencrq_scores`); OpenCTI's score still replaces both at enrichment.
@@ -63,7 +65,7 @@ def signal_own_facts(evidence: Any, decision: Any = None) -> dict[str, Any]:
     if not isinstance(evidence, dict):
         evidence = {}
     out: dict[str, Any] = {}
-    cvss = evidence_score(evidence, CVSS_EVIDENCE_KEYS)
+    cvss = evidence_scores.score(evidence, evidence_scores.CVSS_KEYS)
     if cvss is not None and 0 < cvss <= 10:
         out["cvss"] = cvss
         # #4442: the advisory's own score, with the version the listener recorded when it did.
@@ -71,7 +73,7 @@ def signal_own_facts(evidence: Any, decision: Any = None) -> dict[str, Any]:
         version = str(evidence.get("cvss_version") or "").strip()
         if version in ("3", "4"):
             out["cvss_version"] = version
-    epss = evidence_score(evidence, EPSS_EVIDENCE_KEYS)
+    epss = evidence_scores.score(evidence, evidence_scores.EPSS_KEYS)
     if epss is not None and 0 <= epss <= 1:
         out["epss"] = epss
         out["epss_source"] = "advisory"
@@ -95,37 +97,3 @@ def signal_own_facts(evidence: Any, decision: Any = None) -> dict[str, Any]:
     if scope in ("runtime", "development"):
         out["dependency_scope"] = scope
     return out
-
-
-def as_float(value: object) -> float | None:
-    try:
-        return None if value is None or value == "" else float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
-
-
-#: #2631: the evidence keys a score is read from, in order: the gate's own, the OpenCTI listener's
-#: (``x_opencti_`` prefix removed), the GitHub advisory listener's.
-CVSS_EVIDENCE_KEYS: tuple[str, ...] = ("cvss", "cvss_base_score", "cvss_score")
-
-
-EPSS_EVIDENCE_KEYS: tuple[str, ...] = ("epss", "epss_score")
-
-
-def score_of(evidence: dict[str, Any], keys: tuple[str, ...]) -> float | None:
-    """The first number *evidence* holds under *keys* (a ``{"score": x}`` object read too)."""
-    for key in keys:
-        value = evidence.get(key)
-        if isinstance(value, dict):
-            value = value.get("score")
-        if isinstance(value, bool):
-            continue
-        number = as_float(value)
-        if number is not None:
-            return number
-    return None
-
-
-def evidence_score(evidence: Any, keys: tuple[str, ...]) -> float | None:
-    """#4362: the first number a signal's *evidence* holds under *keys*, ``None`` when none (pure)."""
-    return score_of(evidence, keys) if isinstance(evidence, dict) else None

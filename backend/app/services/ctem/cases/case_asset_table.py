@@ -51,6 +51,7 @@ from app.services.ctem.assets import (
     object_references,
     old_reading,
     opaque_ids,
+    primary_assets,
     validated_versions,
 )
 from app.services.ctem.assets import case_products as ctem_case_products
@@ -2450,7 +2451,7 @@ def gate_assets(decision: Any) -> list[str]:
     return list(
         dict.fromkeys(
             str(n).strip()
-            for n in names
+            for n in primary_assets.without_misread_names(names, reconcile.get("keys"))
             if isinstance(n, str)
             and n.strip()
             and not object_references.object_reference(n)
