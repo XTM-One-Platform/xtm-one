@@ -281,6 +281,9 @@ resumed, so for that path:
   event id `a2a-delegation:<delegation id>`, so a callback and the floor
   racing start one run), heard by the delegating agent's `platform_event`
   assignments for that person;
+- a collect (`continue_task_id` and no message, `protocol.is_collect`) sends the
+  partner no work and can be made again: the tool declares it read-only, so an
+  answer cleared from the context is re-collected, never given up (#7237);
 - a later run of the SAME agent for the SAME user may collect the task with
   `continue_task_id` and no message (`_scoped_to_caller`: the run that started
   it, a run of that agent in a terminal status, or, #448, a run of that agent
