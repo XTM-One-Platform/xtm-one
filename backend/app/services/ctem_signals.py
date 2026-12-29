@@ -4,7 +4,7 @@
 
 Three ways in, one rule: the API (``api/v1/ctem_signals.py``), the agent tools
 (``builtin_tools/ctem_signals.py``) and the integration listeners
-(``services/ctem_signal_listeners.py``) all go through :func:`record_signal`,
+(``services/ctem_signal_listeners.py``) all go through :func:`~app.services.ctem.cases.signal_record.record_signal`,
 idempotent on ``(organization_id, recorded_by, dedupe_key)``: a signal seen
 again by the same recorder moves its
 ``last_seen_at``, counts the sighting and keeps its latest evidence; its state,
@@ -28,11 +28,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import String, and_, case, cast, exists, func, or_, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
-from app.models.ctem_signal import INTAKES, LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
+from app.models.ctem_signal import LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
 from app.services.ctem.signals import listed_assets
 
 #: Largest page one list answers.
@@ -218,11 +217,11 @@ _SOURCE_WORDS = re.compile(r"[^a-z0-9]+")
 def signal_source_keys() -> frozenset[str]:
     """#6238: the closed set a signal's ``source_provider`` takes: every signal source and inventory source key.
 
-    The providers of :data:`ctem_signal_sources.PATH_SOURCES`, the endpoint and inventory sources
+    The providers of :data:`source_paths.PATH_SOURCES`, the endpoint and inventory sources
     (``asset_identity.BUILTIN_SOURCE_CLASSES``: ``intune``, ``tanium``, ``gitlab``...), the providers
     named in :data:`PROVIDER_NAMES` and :data:`BUILT_IN_SOURCES`. Pure.
     """
-    from app.services.ctem_signal_sources import PATH_SOURCES
+    from app.services.ctem.signals.source_paths import PATH_SOURCES
     from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
 
     keys = {s.provider for sources in PATH_SOURCES.values() for s in sources}
@@ -551,7 +550,7 @@ def _clean(value: object, limit: int) -> str:
 
 #: A CVE id anywhere in a text (#5572), apart from the whole-id check ``_CVE_ID`` below.
 _CVE_IN_TEXT = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
-#: The evidence keys a signal names its CVEs under (``ctem_case_loop.signal_cves`` reads the same).
+#: The evidence keys a signal names its CVEs under (``case_keys.signal_cves`` reads the same).
 CVE_EVIDENCE_KEYS: tuple[str, ...] = ("cve", "cve_id", "cves")
 
 
@@ -638,29 +637,12 @@ def finding_discriminator(evidence: Any, label: str = "") -> str:
     return "f" + hashlib.sha256(title.encode("utf-8")).hexdigest()[:12] if title else ""
 
 
-def control_finding(trigger_path: str, evidence: Any) -> str:
-    """#6543: the control a ``control_decay`` evidence names, as its case key without the kind; ``""`` for none. Pure.
-
-    Read as the case loop keys the control's case (``ctem_case_loop.control_fix_of``), so a signal and its
-    case always name the same control: ``control/scid-5091``, ``control/sensor-health-inactive``, ``fix/...``.
-    """
-    from types import SimpleNamespace
-
-    from app.services.ctem_case_loop import control_fix_of
-
-    fix = control_fix_of(SimpleNamespace(trigger_path=trigger_path, evidence=evidence))
-    return fix.key.partition(":")[2] if fix is not None else ""
 
 
-def control_member_finding(trigger_path: str, evidence: Any) -> str:
-    """#6543: :func:`control_finding` for a member signal of a control reading, ``""`` for any other signal. Pure."""
-    if not isinstance(evidence, dict) or evidence.get(CONTROL_MEMBER_EVIDENCE) is not True:
-        return ""
-    return control_finding(trigger_path, evidence)
 
 
 def control_member_key(subject: str, control: str) -> str:
-    """#6543: the dedupe key of the member signal of *subject* (a device) for *control* (:func:`control_finding`). Pure.
+    """#6543: the dedupe key of the member signal of *subject* (a device) for *control* (:func:`~app.services.ctem.scoping.control_findings.control_finding`). Pure.
 
     The control is always part of it, so a device failing two controls is two signals, one per case.
     """
@@ -1169,285 +1151,10 @@ def merge_evidence(
     return merged
 
 
-async def record_signal(
-    db: AsyncSession,
-    *,
-    organization_id: uuid.UUID,
-    signal: SignalInput,
-    recorded_via: str,
-    recorded_by: str,
-    now: datetime | None = None,
-    recorded_by_agent_id: str | None = None,
-    recorded_by_run_id: str | None = None,
-    check_premise: bool = False,
-) -> tuple[CtemSignal, bool]:
-    """Record *signal* once per recorder and dedupe key; ``(row, created)``. The caller commits.
-
-    #4803: a ``blind_spot`` signal recorded through a tool or the API whose premise fails is refused with
-    :class:`SignalPremiseRefusedError`; *check_premise* (#6375) applies the same check to a listener
-    intake that records a claim an agent or a person wrote (a case's side finding retried at close).
-
-    *recorded_by_agent_id* and *recorded_by_run_id* name the agent and the run that recorded it
-    through a tool (#2971): stored on the first sighting, never moved by a later one.
-
-    The conflict scope holds the recorder: a caller never reaches, reads or
-    overwrites a row another user or a listener recorded under the same key.
-
-    A known key moves ``last_seen_at`` to the later of the stored one and this
-    sighting, adds one to ``seen_count`` and merges this sighting's evidence into
-    the stored one (:func:`merge_evidence`, #2543: a sighting without PIR data
-    never erases the PIR matches nor downgrades the floor); the first sighting's
-    recorder, state, decision and case stay. Its source stays too, unless the sighting says
-    several providers can see the finding (``joins_sources``, #6855): its provider joins the stored one.
-
-    #4282: an OpenCTI ``update`` of an object already recorded is such a sighting, never a
-    new row; the row answered carries ``gate_fields_changed`` (not stored), true when the
-    sighting changed a field the gate reads (:data:`GATE_EVIDENCE_KEYS`), so
-    ``evaluate_after_record`` decides it again. No read beyond the row lock already taken.
-
-    #6728: a sighting of a member of a closed case that names a device the case did not hold is recorded as a
-    signal of its own, which is the row answered (:mod:`app.services.ctem_member_devices`). #6739: so is one of a
-    member of an open case, unless the source sent its whole list (:mod:`app.services.ctem_open_devices`).
-    """
-    if recorded_via not in INTAKES:
-        raise SignalError(f"recorded_via must be one of: {', '.join(INTAKES)}")
-    from app.services import ctem_signal_purge as purge
-
-    # #2528: every source records through here, so one check pauses them all while a purge deletes;
-    # #2820: the pause ends with the delete step, so live intake runs during the resync.
-    by_claim = check_premise or recorded_via in ("tool", "api")
-    clean = normalize(signal, claimed=by_claim)
-    if by_claim and clean.trigger_path == "blind_spot":
-        # #4803: a coverage gap whose sensor stopped with every other source of the device is a staleness
-        # question the stale-asset policy answers, never a coverage case: refused with the reason.
-        from app.services.ctem_case_rescope import refused_premise
-
-        why = await refused_premise(
-            db,
-            organization_id,
-            trigger_path=clean.trigger_path,
-            dedupe_key=clean.dedupe_key or "",
-            evidence=clean.evidence,
-            observed_at=clean.observed_at,
-            now=now,
-        )
-        if why:
-            raise SignalPremiseRefusedError(f"blind_spot refused, its premise does not hold (#4803): {why}")
-    hits_key = pir_desk_triage_rule_key(clean.dedupe_key) if recorded_via in ("tool", "api") else None
-    if hits_key is not None:
-        # #6413: a triage verdict never claims rows its rule's hits signal says were not reviewed.
-        hits = (
-            await db.execute(
-                select(CtemSignal.evidence).where(
-                    CtemSignal.organization_id == organization_id,
-                    CtemSignal.recorded_by == (_clean(recorded_by, 64) or SYSTEM_ACTOR),
-                    CtemSignal.dedupe_key == hits_key,
-                )
-            )
-        ).first()
-        why = triage_coverage_refusal(clean.evidence, hits[0] if hits is not None else None)
-        if why:
-            raise SignalCoverageRefusedError(why)
-    if not purge.RESYNC_BYPASS.get() and await purge.intake_paused():
-        # #2821: the refused signal is kept, normalized, and recorded once intake reopens.
-        from app.services import ctem_signal_refused
-
-        kept = await ctem_signal_refused.keep(
-            organization_id,
-            clean,
-            recorded_via=recorded_via,
-            recorded_by=_clean(recorded_by, 64) or SYSTEM_ACTOR,
-            recorded_by_agent_id=recorded_by_agent_id,
-            recorded_by_run_id=recorded_by_run_id,
-        )
-        raise SignalIntakePausedError(kept=kept)
-    at = now or datetime.now(UTC)
-    observed = clean.observed_at or at
-    recorder = _clean(recorded_by, 64) or SYSTEM_ACTOR
-    # #6416: a finding recorded before its discriminator joined the key is met under its old key.
-    clean = await _same_finding_key(db, organization_id, recorder, clean, claimed=by_claim)
-    # #6416: an agent's or a person's claim under a subject key keeps its first summary, and a changed one
-    # on a signal in a case is written on that case (back to the gate when the case is closed).
-    claimed = by_claim and not clean.source_external_id
-    # A label that says what was found stays the first sighting's; any other is the latest one (#3217).
-    keep_label = claimed and bool(label_finding(clean, clean.subject_label))
-    values = {
-        "id": uuid.uuid4(),
-        "organization_id": organization_id,
-        "trigger_path": clean.trigger_path,
-        "lens": clean.lens,
-        "source_provider": clean.source_provider,
-        "source_external_id": clean.source_external_id,
-        "subject_kind": clean.subject_kind,
-        "subject_ref": clean.subject_ref,
-        "subject_label": clean.subject_label,
-        "observed_at": observed,
-        "first_seen_at": observed,
-        "last_seen_at": observed,
-        "seen_count": 1,
-        "evidence": clean.evidence,
-        "dedupe_key": clean.dedupe_key,
-        "state": "new",
-        "recorded_via": recorded_via,
-        "recorded_by": recorder,
-        "recorded_by_agent_id": _clean(recorded_by_agent_id, 64) or None,
-        "recorded_by_run_id": _clean(recorded_by_run_id, 64) or None,
-        "created_at": at,
-        "updated_at": at,
-        # #4972: the recheck clock starts at the first sighting; the re-sighting below never moves it.
-        "gate_attempted_at": at,
-    }
-    insert = pg_insert(CtemSignal).values(**values)
-    row = CtemSignal.__table__.c
-    known = (
-        select(
-            CtemSignal.evidence, CtemSignal.subject_label, CtemSignal.id, CtemSignal.case_id, CtemSignal.source_provider
-        )
-        .where(CtemSignal.organization_id == organization_id, CtemSignal.recorded_by == values["recorded_by"])
-        .with_for_update()
-    )
-    found: Any = None
-    changed = False
-    before: Any = None
-    claim: tuple[str, str] | None = None
-    attempts = 2
-    while attempts:
-        attempts -= 1
-        # #2543: the stored evidence is read under a row lock and merged, never replaced.
-        stored = (await db.execute(known.where(CtemSignal.dedupe_key == clean.dedupe_key))).first()
-        if stored is None:
-            # A first sighting; a writer that inserts the same key meanwhile sends this one to the merge.
-            found = (
-                await db.execute(
-                    insert.on_conflict_do_nothing(constraint="uq_ctem_signals_org_recorder_dedupe").returning(
-                        row.id, row.seen_count
-                    )
-                )
-            ).first()
-            if found is not None:
-                break
-            continue
-        before = stored[0]
-        if claimed:
-            claim = changed_claim(replace(clean, evidence=stored[0] or {}, subject_label=stored[1]), clean)
-        merged = merge_evidence(
-            stored[0], clean.evidence, keep_first_summary=claimed, fresh_claim=claim[1] if claim else None
-        )
-        if stored[3] is not None:
-            from app.services import ctem_member_devices, ctem_open_devices
-
-            # #6728, #6739: the member of a case keeps its devices; one it does not hold has its own signal.
-            placed = await ctem_member_devices.place(
-                db, stored[2], stored[3], stored[0], clean, at=at, claims=claim is not None
-            )
-            if placed is not None and placed.own is not None:
-                clean, attempts, claim = placed.own, 2, None
-                insert = pg_insert(CtemSignal).values(
-                    **{**values, "evidence": clean.evidence, "dedupe_key": clean.dedupe_key}
-                )
-                continue
-            if placed is not None:
-                if placed.some:
-                    merged = ctem_open_devices.keep_running_versions(stored[0] or {}, merged)
-                merged = ctem_member_devices.keep_devices(stored[0] or {}, merged, clean.evidence, placed.waiting)
-        # #6301: read on the merged evidence, so a sighting re-decides the gate only when it adds a product.
-        changed = gate_fields_changed(stored[0], merged)
-        joined = {"source_provider": joined_source(stored[4], clean.source_provider)} if clean.joins_sources else {}
-        statement = insert.on_conflict_do_update(
-            constraint="uq_ctem_signals_org_recorder_dedupe",
-            set_={
-                "last_seen_at": func.greatest(row.last_seen_at, insert.excluded.last_seen_at),
-                "observed_at": insert.excluded.observed_at,
-                "seen_count": row.seen_count + 1,
-                "evidence": merged,
-                "subject_label": func.coalesce(row.subject_label, insert.excluded.subject_label)
-                if keep_label
-                else func.coalesce(insert.excluded.subject_label, row.subject_label),
-                "updated_at": insert.excluded.updated_at,
-                **joined,
-            },
-        ).returning(row.id, row.seen_count)
-        found = (await db.execute(statement)).one()
-        break
-    if found is None:
-        raise RuntimeError(f"CTEM signal {clean.dedupe_key} neither inserted nor found after a concurrent insert")
-    signal_id, seen = found
-    stored = await db.get(CtemSignal, signal_id, populate_existing=True)
-    if stored is None:  # the row was just written in this transaction
-        raise RuntimeError(f"CTEM signal {signal_id} not readable after its upsert")
-    # Transient too, reset: one session may answer the same row twice (a bulk record).
-    setattr(stored, "joined_case", None)  # noqa: B010
-    back_to_gate = False
-    if seen != 1 and stored.case_id is not None:
-        from app.services.ctem_decision_devices import note_covered
-
-        # #6703: the closed case keeps the devices its decision covered, not those this sighting names.
-        await note_covered(db, stored, before, at=at, leaves=claim is not None)
-    if claim is not None and seen != 1 and stored.case_id is not None:
-        earlier, fresh = claim
-        back_to_gate = await _note_changed_evidence(db, stored, earlier=earlier, fresh=fresh, actor=recorder, at=at)
-    # #4282: transient, read by evaluate_after_record; never a column.
-    setattr(stored, "gate_fields_changed", (changed or back_to_gate) and seen != 1)  # noqa: B010
-    return stored, seen == 1
 
 
-async def _same_finding_key(
-    db: AsyncSession, organization_id: uuid.UUID, recorder: str, clean: SignalInput, *, claimed: bool = False
-) -> SignalInput:
-    """#6416: *clean* under its legacy key when a signal holds that key for the same finding, else as is.
-
-    No migration rekeys a stored signal: a sighting whose new key is unknown and whose legacy key holds
-    a signal of the same :func:`finding_discriminator` (that finding, recorded before #6416) is that
-    signal; a legacy signal of another finding (or of none) stays apart. With *claimed* the subject labels
-    are read too (:func:`label_finding`).
-    """
-    legacy = clean.legacy_dedupe_key
-    if not legacy or legacy == clean.dedupe_key:
-        return clean
-    rows = (
-        await db.execute(
-            select(CtemSignal.dedupe_key, CtemSignal.evidence, CtemSignal.subject_label).where(
-                CtemSignal.organization_id == organization_id,
-                CtemSignal.recorded_by == recorder,
-                CtemSignal.dedupe_key.in_((clean.dedupe_key, legacy)),
-            )
-        )
-    ).all()
-    stored = {key: (evidence or {}, label) for key, evidence, label in rows}
-    if clean.dedupe_key in stored or legacy not in stored:
-        return clean
-    evidence, label = stored[legacy]
-    if await _legacy_of_another_control(db, organization_id, recorder, clean, evidence):
-        return clean
-    was = label_finding(replace(clean, evidence=evidence), label) if claimed else ""
-    said = label_finding(clean, clean.subject_label) if claimed else ""
-    if finding_discriminator(evidence, was) != finding_discriminator(clean.evidence, said):
-        return clean
-    return replace(clean, dedupe_key=legacy)
 
 
-async def _legacy_of_another_control(
-    db: AsyncSession, organization_id: uuid.UUID, recorder: str, clean: SignalInput, evidence: Any
-) -> bool:
-    """#6543: whether the signal under the legacy key of a control member belongs to another control's case.
-
-    True when its evidence names another control, or when it is attached to another case than the one this
-    sighting was found on: before #6543 a second control's sighting overwrote the evidence of the first
-    case's signal, so the evidence alone may name the new control. Always ``False`` for any other signal.
-    """
-    control = control_member_finding(clean.trigger_path, clean.evidence)
-    if not control:
-        return False
-    if control_finding(clean.trigger_path, evidence) != control:
-        return True
-    case_id = await db.scalar(
-        select(CtemSignal.case_id).where(
-            CtemSignal.organization_id == organization_id,
-            CtemSignal.recorded_by == recorder,
-            CtemSignal.dedupe_key == clean.legacy_dedupe_key,
-        )
-    )
-    return case_id is not None and str(case_id) != str(clean.evidence.get("found_on_case") or "")
 
 
 #: #6416: the reasons of the ``signal`` case event a claimed finding re-seen with another summary writes.
@@ -2291,7 +1998,7 @@ async def activity_by_path(
     return out
 
 
-#: The evidence key a system recording point stamps with its source key (``ctem_signal_sources.source_key``, #2436),
+#: The evidence key a system recording point stamps with its source key (``source_paths.source_key``, #2436),
 #: so the signal sources view counts each source of a path apart. Stored, never reconciled by the gate.
 SOURCE_KEY_EVIDENCE = "xtm_source_key"
 
@@ -2454,7 +2161,7 @@ def source_activity(
     Its own key first; an unnamed source also takes the signals of its provider
     recorded before #2436, when it is the only unnamed source of that provider on the path.
     """
-    from app.services.ctem_signal_sources import PATH_SOURCES
+    from app.services.ctem.signals.source_paths import PATH_SOURCES
 
     seen = activity.get(path) or {}
     own = seen.get(source["key"]) or {}
@@ -3002,8 +2709,9 @@ def path_catalog(
     With *activity*, a path that is on with no signal in 30 days carries ``silent_reason``
     (:func:`silent_reason`, #2642), read with its own evaluation in *evaluations*.
     """
+    from app.services.ctem.signals.source_paths import PATH_DESCRIPTIONS
     from app.services.ctem_signal_listeners import paths_with_listener
-    from app.services.ctem_signal_sources import PATH_CAPABILITIES, PATH_DESCRIPTIONS, path_sources, path_status
+    from app.services.ctem_signal_sources import PATH_CAPABILITIES, path_sources, path_status
 
     listened = paths_with_listener()
     out: list[dict[str, Any]] = []

@@ -2790,7 +2790,7 @@ class Settings(BaseSettings):
     #     an older one is decided again at its next sighting.
     ctem_signal_unmatched_retention_days: int = 30
 
-    # --- CTEM passive exposure evidence (#4303, services/ctem_case_loop.py) ---
+    # --- CTEM passive exposure evidence (#4303, services/ctem/cases/validation_record.py) ---
     #   - A passive exposure read (a cached Shodan or Censys banner) written on a
     #     case as validation evidence is conclusive only when the source's own
     #     observation (observed_at) is at most this many days old; an older or

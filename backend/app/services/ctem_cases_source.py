@@ -8,7 +8,7 @@ only ever groups what that user can see:
 
 - OpenCTI: the Vulnerabilities related by ``has`` to a Software observable
   matching the organization's Software entities (#1495: the synced and
-  hand-typed software of the asset store, ``ctem_metrics_collector._organization_software``;
+  hand-typed software of the asset store, ``stack_matcher.organization_software``;
   the tailored KEV match, ``_stack_matches``), with the Course of Action that
   ``remediates`` or ``mitigates`` each one (rule R1). Without any software
   OpenCTI contributes nothing: no case from the whole vulnerability base.
@@ -19,7 +19,7 @@ Every read is bounded; an unreachable product contributes nothing and is named
 in :attr:`SourceRead.missing`, never guessed.
 
 The same read is a viewer's view of the shared cases (#11613,
-``ctem_cases_view``): :func:`read_view` adds the members of the cases the
+``ctem_cases_view``): :func:`~app.services.ctem_cases_view.read_view` adds the members of the cases the
 viewer can still read by id although they are no longer open (confirmed
 closed); a member the viewer cannot read is in neither set, which is how the
 source products decide what the viewer sees.
@@ -59,10 +59,11 @@ from app.services import ctem_product_identity as product_identity
 from app.services.ctem.assets import identifier_index, signal_facts
 from app.services.ctem.assets.identifier_index import REACH_MEMO_MAX
 from app.services.ctem.assets.source_issue import VERSION_UNKNOWN, SourceIssue, VersionFact
+from app.services.ctem.cases.stack_matcher import AEV_VALIDATION_WINDOW_DAYS, StackMatcher, organization_software
 from app.services.ctem.core import own_session
 from app.services.ctem.core.product_credentials import user_creds
+from app.services.ctem.risks import signal_facts as ctem_signal_facts
 from app.services.ctem_cases import VERSION_AFFECTED, VERSION_NOT_AFFECTED
-from app.services.ctem_metrics_collector import _AEV_VALIDATION_WINDOW_DAYS, StackMatcher, _organization_software
 from app.services.ctem_verticals import VERTICAL_CYBER, normalize_vertical
 
 logger = logging.getLogger(__name__)
@@ -318,11 +319,6 @@ class SourceRead:
         self.reasons[provider] = reason
 
 
-def _float(value: Any) -> float | None:
-    try:
-        return float(value) if value is not None else None
-    except (TypeError, ValueError):
-        return None
 
 
 def opencti_cvss(node: Mapping[str, Any]) -> tuple[float | None, str | None]:
@@ -813,7 +809,7 @@ async def _compute_matcher_stack(db: AsyncSession, *, release: bool = False) -> 
     from app.services.organizations import primary_organization_id
 
     started = time.perf_counter()
-    stack = await _organization_software(db)
+    stack = await organization_software(db)
     await _release(db, release)
     software_ms = (time.perf_counter() - started) * 1000
     if not stack:
@@ -1043,8 +1039,8 @@ def opencti_issues(
                 course_of_action_id=coa[0] if coa else None,
                 course_of_action_name=coa[1] if coa else None,
                 **_opencti_cvss_fields(vuln),
-                epss=_float(vuln.get("x_opencti_epss_score")),
-                epss_source="opencti" if _float(vuln.get("x_opencti_epss_score")) is not None else None,
+                epss=ctem_signal_facts.float_or_none(vuln.get("x_opencti_epss_score")),
+                epss_source="opencti" if ctem_signal_facts.float_or_none(vuln.get("x_opencti_epss_score")) is not None else None,
                 kev=bool(vuln.get("x_opencti_cisa_kev")),
                 first_seen_at=_when(vuln.get("created_at")),
                 fixed_version=fixed,
@@ -1304,13 +1300,13 @@ def opencti_read_key(stack_key: str) -> str:
 
 
 def _decode_opencti_read(raw: str) -> OpenCtiRead | None:
-    from app.services.ctem_cases_view import _issue_from_json
+    from app.services.ctem.cases.case_facts import issue_from_json
 
     try:
         value = json.loads(raw)
         if not isinstance(value, dict) or not isinstance(value.get("issues"), list):
             return None
-        issues = [_issue_from_json(item) for item in value["issues"]]
+        issues = [issue_from_json(item) for item in value["issues"]]
     except (TypeError, ValueError):
         return None
     return OpenCtiRead(issues, bool(value.get("complete")))
@@ -1331,11 +1327,11 @@ async def _store_opencti_read(
     stale_seconds: int = OPENCTI_READ_STALE_SECONDS,
 ) -> None:
     """Keep a read: served for *stale_seconds*, fresh for *fresh_seconds* (#4152)."""
-    from app.services.ctem_cases_view import _issue_json
+    from app.services.ctem.cases.case_facts import issue_json
 
     try:
         payload = await asyncio.to_thread(
-            lambda: json.dumps({"issues": [_issue_json(i) for i in found.issues], "complete": found.complete})
+            lambda: json.dumps({"issues": [issue_json(i) for i in found.issues], "complete": found.complete})
         )
         await _store_with_generation(client, key, payload, stale_seconds)
         await client.set(f"{key}:fresh", "1", ex=fresh_seconds)
@@ -1572,7 +1568,7 @@ async def _read_openaev(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], now: datetime
 ) -> list[SourceIssue] | None:
     """The CVE findings open at source and seen in the window (last occurrence, OpenAEV #9233)."""
-    since = (now - timedelta(days=_AEV_VALIDATION_WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    since = (now - timedelta(days=AEV_VALIDATION_WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     window = {
         "mode": "and",
         "filters": [
@@ -1601,7 +1597,7 @@ async def _read_openaev(
         page += 1
         if not content or page >= int(body.get("totalPages") or 0):
             break
-    since_at = now - timedelta(days=_AEV_VALIDATION_WINDOW_DAYS)
+    since_at = now - timedelta(days=AEV_VALIDATION_WINDOW_DAYS)
     return openaev_issues([f for f in findings[:AEV_FINDING_CAP] if _seen_since(f, since_at)])
 
 
@@ -1714,8 +1710,8 @@ async def _read_opencti_by_id(
                     name=name[:300],
                     cve=name if name.upper().startswith("CVE-") else None,
                     **_opencti_cvss_fields(node),
-                    epss=_float(node.get("x_opencti_epss_score")),
-                    epss_source="opencti" if _float(node.get("x_opencti_epss_score")) is not None else None,
+                    epss=ctem_signal_facts.float_or_none(node.get("x_opencti_epss_score")),
+                    epss_source="opencti" if ctem_signal_facts.float_or_none(node.get("x_opencti_epss_score")) is not None else None,
                     kev=bool(node.get("x_opencti_cisa_kev")),
                     first_seen_at=_when(node.get("created_at")),
                 )
@@ -2119,167 +2115,10 @@ async def _search_cve_findings(
     return [f for f in parsed if f is not None and f.value.upper() == cve.upper()]
 
 
-async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
-    """One viewer's view of the shared cases (``ctem_cases_view.ViewerView``) from their own read."""
-    from app.services.ctem_cases_view import ViewerView
-    from app.services.organizations import get_primary
-
-    vertical = normalize_vertical(vertical)
-    phases: dict[str, float] = {}
-    started = time.perf_counter()
-
-    def lap(name: str) -> None:
-        nonlocal started
-        now = time.perf_counter()
-        phases[name] = (now - started) * 1000
-        started = now
-
-    primary = await get_primary(db)
-    members = await store.member_ids(db, organization_id=primary.id, vertical=vertical) if primary else []
-    lap("members")
-    # The primary asset index needs no product answer (#4152): read in a session of its own while the
-    # products answer, it was 1.0 to 2.7 s after them on ctem.one (1,673 members).
-    reach = asyncio.create_task(_primary_asset_reach_apart(primary.id)) if primary is not None else None
-    # The signal members need no product answer either (#4152): read beside them in a session of their
-    # own, they were 0.6 to 2.9 s after them on ctem.one (1,934 members), their OpenCTI lookup included.
-    signals = asyncio.create_task(_signal_members_apart(primary.id, user_id)) if primary is not None else None
-    # The inventory's identifier index needs no product answer either (#4152): the asset identity fold
-    # read it after the signals, 1.9 to 3.0 s on ctem.one (1,935 members). Only a case whose members
-    # pass the lookup cap reads it: the fold of a smaller one looks its names up as asked (it reads the
-    # index itself in the rare case its names still pass the cap).
-    identities = (
-        asyncio.create_task(identifier_index.identifier_index_apart(primary.id))
-        if primary is not None and len(members) > _asset_lookup_cap()
-        else None
-    )
-    try:
-        read = await read_open_issues(db, user_id, vertical, members=members)
-    except BaseException:
-        await _cancel_side_reads(reach, signals, identities)
-        raise
-    lap("products")
-    view = ViewerView(missing=list(read.missing), reasons=dict(read.reasons), complete=read.complete)
-    # The members this read judged (#2113): a case opened after it is unjudged, never hidden.
-    view.judged, view.built_at = set(members), datetime.now(UTC)
-    view.opencrq = await _reads_opencrq(db, user_id)
-    view.opencti = await _reads_opencti(db, user_id)
-    view.openaev = await _reads_openaev(db, user_id)
-    lap("access")
-    closed, opened = [*read.closed, *read.looked_up], list(read.issues)
-    if primary is not None:
-        # #2563: a product member reaches the primary assets its software or its assets reach.
-        try:
-            reached = await _reach_primary_assets(db, primary.id, [*closed, *opened], reach=reach)
-        except BaseException:
-            await _cancel_side_reads(signals, identities)
-            raise
-        closed, opened = reached[: len(closed)], reached[len(closed) :]
-        view.primary_assets_unread = _reach_unread(reach)
-    lap("primary assets")
-    for issue in closed:
-        view.issues[issue.member_id] = issue
-    for issue in opened:
-        view.issues[issue.member_id] = issue
-        view.open_ids.add(issue.member_id)
-    if signals is not None:
-        try:
-            found = await signals
-        except BaseException:
-            await _cancel_side_reads(identities)
-            raise
-        for issue in found:
-            view.issues[issue.member_id] = issue
-            view.open_ids.add(issue.member_id)
-    lap("signals")
-    if primary is not None:
-        # #4295: one row per inventory asset, the record name and the hostname of one host folded together.
-        index = await identities if identities is not None else None
-        await fold_asset_identities(db, primary.id, view.issues, index=index, vertical=vertical)
-    lap("asset identities")
-    # Where a slow view build spends its time (#2232): the product reads alone were 5-7 s of 60-616 s.
-    logger.info(
-        "CTEM cases: view read of %s: %s (%d members)",
-        user_id,
-        ", ".join(f"{name} {ms:.0f} ms" for name, ms in phases.items()),
-        len(members),
-    )
-    return view
 
 
-async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members: list[str]) -> Any:
-    """One viewer's view of ONE case's *members* (``source:external_id``), from their own read (#1986).
-
-    The case read's path when no view of the viewer is cached: the same
-    credentials and the same rules as :func:`read_view`, scoped to the case.
-    OpenCTI reads the stack's ``has`` relations to the case's vulnerabilities
-    only; what is not open is looked up by id (closed); OpenAEV findings are
-    looked up by id, bounded. A member the viewer cannot read stays out of the
-    view (Restricted), a product that fails is ``missing``. The view is never
-    cached: it judges only these members.
-
-    #6303: the signal members are read beside the products and the access checks, in a session of
-    their own as :func:`read_view` reads them, and each step is a phase of the request's timings.
-    """
-    from app.services.ctem_cases_view import ViewerView, timed
-
-    vertical = normalize_vertical(vertical)
-    out = SourceRead()
-    wanted: dict[str, list[str]] = {}
-    for member_id in members:
-        member_source, _, external_id = member_id.partition(":")
-        if external_id:
-            wanted.setdefault(member_source, []).append(external_id)
-    view = ViewerView()
-    signals = (
-        asyncio.create_task(_case_signals_apart(user_id, wanted["signal"]), name="ctem-case-signals")
-        if wanted.get("signal")
-        else None
-    )
-    try:
-        if vertical == VERTICAL_CYBER and (wanted.get("opencti") or wanted.get("openaev")):
-            async with timed("source-products"):
-                await _read_case_members(db, user_id, out, wanted)
-        view.missing, view.reasons, view.complete = list(out.missing), dict(out.reasons), out.complete
-        view.judged, view.built_at = set(members), datetime.now(UTC)
-        async with timed("source-access"):
-            # One session: the credential checks run one after the other, never concurrently.
-            view.opencrq = await _reads_opencrq(db, user_id)
-            view.opencti = await _reads_opencti(db, user_id)
-            view.openaev = await _reads_openaev(db, user_id)
-        closed, opened = [*out.closed, *out.looked_up], list(out.issues)
-        # #2563: the same primary assets as the list row the viewer's view gives this case.
-        # #6303: from the worker's shared index (the list's, kept warm), never a read of every link on the
-        # request; an index that could not be read is named on the view, so the case page says so.
-        reach = asyncio.create_task(_case_primary_asset_reach(db))
-        reached = await _reach_primary_assets(db, None, [*closed, *opened], reach=reach)
-        closed, opened = reached[: len(closed)], reached[len(closed) :]
-        view.primary_assets_unread = _reach_unread(reach)
-        found = await signals if signals is not None else []
-    except BaseException:
-        await _cancel_side_reads(signals)
-        raise
-    for issue in closed:
-        view.issues[issue.member_id] = issue
-    for issue in [*opened, *found]:
-        view.issues[issue.member_id] = issue
-        view.open_ids.add(issue.member_id)
-    # #4295: one row per inventory asset, as the whole view folds them (the organization read inside the fold).
-    async with timed("source-fold"):
-        await fold_asset_identities(db, None, view.issues, held=True)
-    return view
 
 
-async def _case_signals_apart(user_id: str, ids: list[str]) -> list[SourceIssue]:
-    """The signal members *ids* of one case *user_id* may read, in a session of its own (#6303), not folded:
-    the case view folds its members together. An error fails the view, as the read on the request did."""
-    from app.services.ctem_cases_view import timed
-    from app.services.organizations import get_primary
-
-    async with timed("source-signals"), own_session.open_session() as own:
-        primary = await get_primary(own)
-        if primary is None:
-            return []
-        return await _signal_members(own, organization_id=primary.id, user_id=user_id, ids=ids)
 
 
 async def fold_asset_identities(
@@ -2344,7 +2183,8 @@ async def _mapped_case_cves(db: AsyncSession, signal_ids: list[str]) -> dict[str
     from sqlalchemy import select
 
     from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import mapped_cves
+    from app.services.ctem.scoping import case_relevance
 
     wanted = set(signal_ids)
     try:
@@ -2356,7 +2196,7 @@ async def _mapped_case_cves(db: AsyncSession, signal_ids: list[str]) -> dict[str
                 .join(CtemCaseEvent, CtemCaseEvent.case_id == CtemCaseIssue.case_id)
                 .where(
                     CtemCaseIssue.source == "signal",
-                    CtemCaseEvent.kind == loop.CVE_RECORD_KIND,
+                    CtemCaseEvent.kind == case_relevance.CVE_RECORD_KIND,
                     CtemCaseEvent.evidence.contains('"mapped"'),
                 )
                 .order_by(CtemCaseEvent.at)
@@ -2369,7 +2209,7 @@ async def _mapped_case_cves(db: AsyncSession, signal_ids: list[str]) -> dict[str
     for external_id, evidence in rows:
         if str(external_id) not in wanted:
             continue
-        for cve in loop.mapped_cves(evidence):
+        for cve in mapped_cves.mapped_cves(evidence):
             held = found.setdefault(str(external_id), [])
             if cve not in held:
                 held.append(cve)
@@ -2379,7 +2219,7 @@ async def _mapped_case_cves(db: AsyncSession, signal_ids: list[str]) -> dict[str
 async def signal_member_issues(db: AsyncSession, user_id: str, ids: list[str]) -> list[SourceIssue]:
     """The signal members *ids* (bare signal ids) *user_id* may read, with their facts, read now (#2839).
 
-    What :func:`read_view` puts in ``view.issues`` for a signal on a case, for the given signals
+    What :func:`~app.services.ctem_cases_view.read_view` puts in ``view.issues`` for a signal on a case, for the given signals
     only: a signal that joined a case after a cached view was built is read here, never empty.
     No id, or no primary organization: nothing is read.
     """
@@ -2905,8 +2745,8 @@ async def _signal_members(
     rows = await _case_signal_rows(
         db, organization_id=organization_id, recorded_by=None if whole else str(user_id), ids=ids
     )
+    from app.services.ctem.assets.listed_names import listed_assets
     from app.services.ctem.assets.signal_facts import signal_products
-    from app.services.ctem_case_devices import listed_assets
     from app.services.ctem_case_signal_devices import device_of
     from app.services.ctem_primary_assets import (
         decision_primary_assets,
@@ -2956,7 +2796,7 @@ async def _signal_members(
             # #4362: the signal's own scores, severity and dependency scope (a Dependabot alert's
             # advisory), read at each view build; OpenCTI's scores replace them when it holds the CVE.
             # #5323: then the OpenCRQ scores the scope gate read for it, below the evidence and OpenCTI.
-            **({} if s.trigger_path in COVERAGE_PATHS else signal_own_facts(s.evidence, s.decision)),
+            **({} if s.trigger_path in COVERAGE_PATHS else ctem_signal_facts.signal_own_facts(s.evidence, s.decision)),
         )
         for s in rows
     ]
@@ -3033,88 +2873,10 @@ async def _case_signal_rows(
     return rows
 
 
-#: #4362: the advisory severity words a signal's evidence may carry, as the case reads them.
-_SEVERITY_WORDS: dict[str, str] = {
-    "low": "low",
-    "medium": "medium",
-    "moderate": "medium",
-    "high": "high",
-    "critical": "critical",
-}
 
 
-def decision_opencrq_scores(decision: Any) -> dict[str, Any]:
-    """#5323: the CVSS and EPSS the scope gate read from OpenCRQ for a signal, as case member fields (pure).
-
-    Read from the ``cvss_min`` / ``epss_min`` checks of the recorded decision whose ``source`` is
-    ``opencrq`` (``ctem_scope_gate_store.with_opencrq_scores``, #2966): the gate already took them in
-    its order (evidence, then OpenCTI, then OpenCRQ), so the case never reads OpenCRQ a second time.
-    A check of another source is left out (the case reads the evidence and OpenCTI itself); a field
-    no check holds is left out (#2225: unknown, never 0).
-    """
-    record = decision if isinstance(decision, dict) else {}
-    checks = record.get("policy_checks")
-    out: dict[str, Any] = {}
-    for check in checks if isinstance(checks, list) else []:
-        if not isinstance(check, dict) or check.get("source") != "opencrq":
-            continue
-        value = _float(check.get("value"))
-        if value is None:
-            continue
-        if check.get("rule") == "cvss_min" and 0 < value <= 10:
-            out.update(cvss=value, cvss_source="opencrq")
-        elif check.get("rule") == "epss_min" and 0 <= value <= 1:
-            out.update(epss=value, epss_source="opencrq")
-    return out
 
 
-def signal_own_facts(evidence: Any, decision: Any = None) -> dict[str, Any]:
-    """#4362: what a signal's own evidence says of its vulnerability, as case member fields (pure).
-
-    ``cvss`` and ``epss`` from the evidence score keys (``ctem_scope_gate.CVSS_EVIDENCE_KEYS`` /
-    ``EPSS_EVIDENCE_KEYS``), ``advisory_severity`` from ``severity`` when it is an advisory word
-    (``moderate`` read as medium), ``dependency_scope`` from ``scope``; a field it does not hold is left out.
-    #5323: a score the evidence does not hold is taken from the OpenCRQ scores the gate recorded in
-    *decision* (:func:`decision_opencrq_scores`); OpenCTI's score still replaces both at enrichment.
-    #5760: then from the scores of the CVE case the signal joined (``decision.case_scores``).
-    """
-    from app.services.ctem_scope_gate import CVSS_EVIDENCE_KEYS, EPSS_EVIDENCE_KEYS, evidence_score
-
-    if not isinstance(evidence, dict):
-        evidence = {}
-    out: dict[str, Any] = {}
-    cvss = evidence_score(evidence, CVSS_EVIDENCE_KEYS)
-    if cvss is not None and 0 < cvss <= 10:
-        out["cvss"] = cvss
-        # #4442: the advisory's own score, with the version the listener recorded when it did.
-        out["cvss_source"] = "advisory"
-        version = str(evidence.get("cvss_version") or "").strip()
-        if version in ("3", "4"):
-            out["cvss_version"] = version
-    epss = evidence_score(evidence, EPSS_EVIDENCE_KEYS)
-    if epss is not None and 0 <= epss <= 1:
-        out["epss"] = epss
-        out["epss_source"] = "advisory"
-    # The evidence's own score wins over OpenCRQ, as in the gate.
-    held = {name for name in ("cvss", "epss") if name in out}
-    out.update(
-        {key: value for key, value in decision_opencrq_scores(decision).items() if key.split("_")[0] not in held}
-    )
-    # #5760: a signal that joined a CVE case reads the scores the case already held for that CVE.
-    joined = (decision if isinstance(decision, dict) else {}).get("case_scores")
-    if isinstance(joined, dict):
-        for name, low, high in (("cvss", 0.0, 10.0), ("epss", 0.0, 1.0)):
-            value = _float(joined.get(name))
-            if name not in out and value is not None and low <= value <= high and (name == "epss" or value > 0):
-                out[name] = value
-                out[f"{name}_source"] = str(joined.get(f"{name}_source") or "case")
-    severity = _SEVERITY_WORDS.get(str(evidence.get("severity") or "").strip().lower())
-    if severity:
-        out["advisory_severity"] = severity
-    scope = str(evidence.get("scope") or "").strip().lower()
-    if scope in ("runtime", "development"):
-        out["dependency_scope"] = scope
-    return out
 
 
 def _evidence_text(evidence: Any, name: str) -> str | None:
@@ -3169,7 +2931,7 @@ def enrich_signal_issues(
         # #4442: v3 when above 0, else v4; the highest of the member's CVEs names its version.
         scored = [s for n in known if (s := opencti_cvss(n))[0] is not None]
         best = max(scored, key=lambda s: s[0] or 0.0, default=None)
-        epss = [v for n in known if (v := _float(n.get("x_opencti_epss_score"))) is not None]
+        epss = [v for n in known if (v := ctem_signal_facts.float_or_none(n.get("x_opencti_epss_score"))) is not None]
         fixes = [
             f for n in known if (f := fixed_versions.version_from_course_of_action(coa_name.get(n["id"]))) is not None
         ]
@@ -3319,8 +3081,9 @@ async def recompute_for_user(
     missing the recompute writes nothing and answers why. A read that hit its
     cap resolves nothing.
     """
-    from app.services.ctem_case_loop import PendingEvents, publish_pending
-    from app.services.ctem_cases_view import forget_view
+    from app.services.ctem.cases.case_publish import publish_pending
+    from app.services.ctem.cases.view_generation import forget_view
+    from app.services.ctem.scoping.pending_events import PendingEvents
 
     now = now or datetime.now(UTC)
     vertical = normalize_vertical(vertical)

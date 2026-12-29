@@ -3228,7 +3228,7 @@ async def catch_up_after_change(fleet: Fleet, before: list[Any] | None = None) -
     *before* (:func:`case_owners_before`) raises ``ctem_case.owner_changed`` for each open case
     whose owning fleet the change switched (#4053).
     """
-    from app.services.ctem_case_routing import catch_up_after_change as catch_up
+    from app.services.ctem.cases.fleet_switches import catch_up_after_change as catch_up
 
     return await catch_up(fleet, before=before)
 
@@ -3319,6 +3319,7 @@ async def set_fleet_case_ownership(
     """
     from app.models.ctem_signal import TRIGGER_PATHS
     from app.services import ctem_case_routing as routing
+    from app.services.ctem.cases import fleet_switches
 
     if not user.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
@@ -3374,7 +3375,7 @@ async def set_fleet_case_ownership(
     )
     await db.commit()
     # Every owner is caught up: the cases it took, or gave back (#1966), each switch announced (#4053).
-    await routing.raise_fleet_switches(owners)
+    await fleet_switches.raise_fleet_switches(owners)
     await routing.catch_up()
     return (await _respond(db, user, [fleet]))[0]
 

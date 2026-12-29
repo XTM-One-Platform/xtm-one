@@ -44,6 +44,9 @@ from typing import Any
 from app.services import ctem_exposure_read as exposure_read
 from app.services import ctem_finding_subject as finding_subject
 from app.services.ctem.assets import signal_facts, stated_versions
+from app.services.ctem.assets.opaque_ids import is_opaque_identifier
+from app.services.ctem.risks import signal_facts as ctem_signal_facts
+from app.services.ctem.scoping import exposure_codes
 from app.services.ctem.scoping import same_finding as finding_marks
 from app.services.ctem_primary_assets import (
     FlawVersions,
@@ -52,7 +55,6 @@ from app.services.ctem_primary_assets import (
     contains_word,
     is_family_word,
     is_generic_word,
-    is_opaque_identifier,
     is_placeholder_software,
     is_url_like,
     link_basis,
@@ -160,7 +162,7 @@ def pir_desk_hits(source_provider: object, subject_kind: object, dedupe_key: obj
     The desk records them with ``dedupe_key`` ``pir-desk:hits:<rule id>`` on the threat it hunts, and its own
     triage of them with ``pir-desk:hits:<rule id>:triage`` (#5525), which joins the same case the same way.
     Their evidence often names accounts and IPs only, which never resolve to an asset: they join
-    the threat's open case as evidence (``ctem_case_loop.join_threat_hits``), never open one.
+    the threat's open case as evidence (``case_join.join_threat_hits``), never open one.
     """
     key = str(dedupe_key or "").strip()
     return (
@@ -457,37 +459,13 @@ def _evidence_list(evidence: dict[str, Any], *names: str) -> list[str]:
     return out
 
 
-def _float(value: object) -> float | None:
-    try:
-        return None if value is None or value == "" else float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
 
 
-#: #2631: the evidence keys a score is read from, in order: the gate's own, the OpenCTI listener's
-#: (``x_opencti_`` prefix removed), the GitHub advisory listener's.
-CVSS_EVIDENCE_KEYS: tuple[str, ...] = ("cvss", "cvss_base_score", "cvss_score")
-EPSS_EVIDENCE_KEYS: tuple[str, ...] = ("epss", "epss_score")
 KEV_EVIDENCE_KEYS: tuple[str, ...] = ("kev", "cisa_kev")
 
 
-def _score(evidence: dict[str, Any], keys: tuple[str, ...]) -> float | None:
-    """The first number *evidence* holds under *keys* (a ``{"score": x}`` object read too)."""
-    for key in keys:
-        value = evidence.get(key)
-        if isinstance(value, dict):
-            value = value.get("score")
-        if isinstance(value, bool):
-            continue
-        number = _float(value)
-        if number is not None:
-            return number
-    return None
 
 
-def evidence_score(evidence: Any, keys: tuple[str, ...]) -> float | None:
-    """#4362: the first number a signal's *evidence* holds under *keys*, ``None`` when none (pure)."""
-    return _score(evidence, keys) if isinstance(evidence, dict) else None
 
 
 def _kev(evidence: dict[str, Any]) -> bool:
@@ -502,16 +480,16 @@ def _kev(evidence: dict[str, Any]) -> bool:
 def signal_scores(facts: SignalFacts) -> dict[str, Any]:
     """#2631: the CVSS, EPSS and KEV of a signal, each with where it was read.
 
-    The evidence first (any key of :data:`CVSS_EVIDENCE_KEYS` / :data:`EPSS_EVIDENCE_KEYS`),
+    The evidence first (any key of :data:`~app.services.ctem.risks.signal_facts.CVSS_EVIDENCE_KEYS` / :data:`~app.services.ctem.risks.signal_facts.EPSS_EVIDENCE_KEYS`),
     then the vulnerability in OpenCTI, then the OpenCRQ CVE knowledge base (``facts.cve_*``,
     read by the store, #2966); ``None`` when none holds it, never a silent pass.
     """
     out: dict[str, Any] = {}
     for name, keys, remote, source in (
-        ("cvss", CVSS_EVIDENCE_KEYS, facts.cve_cvss, facts.cve_cvss_source),
-        ("epss", EPSS_EVIDENCE_KEYS, facts.cve_epss, facts.cve_epss_source),
+        ("cvss", ctem_signal_facts.CVSS_EVIDENCE_KEYS, facts.cve_cvss, facts.cve_cvss_source),
+        ("epss", ctem_signal_facts.EPSS_EVIDENCE_KEYS, facts.cve_epss, facts.cve_epss_source),
     ):
-        value = _score(facts.evidence, keys)
+        value = ctem_signal_facts.score_of(facts.evidence, keys)
         if value is not None and (name != "cvss" or value > 0):
             out[name], out[f"{name}_source"] = value, "evidence"
         elif remote is not None:
@@ -654,7 +632,7 @@ def case_cve_ids(subject_ref: str | None, subject_label: str | None, evidence: A
 
 def scores_in_evidence(evidence: dict[str, Any]) -> bool:
     """#2631: whether *evidence* carries both a CVSS and an EPSS (the store then reads nothing)."""
-    return _score(evidence, CVSS_EVIDENCE_KEYS) is not None and _score(evidence, EPSS_EVIDENCE_KEYS) is not None
+    return ctem_signal_facts.score_of(evidence, ctem_signal_facts.CVSS_EVIDENCE_KEYS) is not None and ctem_signal_facts.score_of(evidence, ctem_signal_facts.EPSS_EVIDENCE_KEYS) is not None
 
 
 def _verdict(evidence: dict[str, Any]) -> str:
@@ -2222,10 +2200,6 @@ def is_benign_crypto_drift(facts: SignalFacts) -> bool:
     return not _cve_ids(facts)
 
 
-#: #6698: an asset OpenAEV listed as exposed, with no conclusive port scan read yet; and the same asset once a
-#: scan wide enough read no open port on it.
-EXPOSURE_NOT_CONFIRMED_CODE = "exposure_not_confirmed"
-NO_OPEN_PORT_CODE = "no_open_port"
 #: #6698: the name of the cap on a listed web application answering on 80 or 443 alone.
 WEB_PORTS_CAP = "web_application_web_ports"
 
@@ -2776,7 +2750,7 @@ def decide(
     checks: list[dict[str, Any]] = record["policy_checks"]
 
     if accepted:
-        # #6744: the accepted-risk ledger covers everything the signal names (``ctem_accepted_risks.covering``).
+        # #6744: the accepted-risk ledger covers everything the signal names (``acceptance_cover.covering``).
         reason, code, params = accepted
         checks.append(
             {"rule": "accepted_risk", "owner": params["owner"], "expires_on": params["until"], "passed": False}
@@ -3003,7 +2977,7 @@ def decide(
             return done(
                 "to_validate",
                 "exposure not confirmed: a port scan counted an open port OpenAEV has not named yet",
-                code=EXPOSURE_NOT_CONFIRMED_CODE,
+                code=exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE,
                 params={"open_port": "unnamed"},
             )
         clean = exposure_read.clean_read(facts.evidence)
@@ -3011,13 +2985,13 @@ def decide(
             return done(
                 "to_validate",
                 "exposure not confirmed: OpenAEV listed the asset, no conclusive port scan of it was read yet",
-                code=EXPOSURE_NOT_CONFIRMED_CODE,
+                code=exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE,
             )
         protocols = ", ".join(str(p).upper() for p in clean.get("protocols") or [])
         return done(
             "discarded",
             f"not exposed: a port scan read {clean.get('count')} port(s) over {protocols} and none is open",
-            code=NO_OPEN_PORT_CODE,
+            code=exposure_codes.NO_OPEN_PORT_CODE,
             params={"count": int(clean.get("count") or 0), "protocols": protocols},
         )
     severity = severity_of(criticality, confidence)

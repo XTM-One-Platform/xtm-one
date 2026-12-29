@@ -36,6 +36,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_version_verdict as versions_of
+from app.services.ctem.assets import opaque_ids
 from app.services.ctem_product_identity import DISTRIBUTION_PREFIXES
 from app.services.inventory import systems
 
@@ -152,16 +153,8 @@ def decision_assets_cut(decision: Any) -> bool:
     return total > len(kept) and any(proven_hop(hop) for hop in kept)
 
 
-#: #6306: an opaque device identifier (a UUID, braces allowed, or a 32 or 40 hex digit machine id): it names a
-#: device to the source that sent it, never a host a reader can recognise.
-_OPAQUE_ID = re.compile(
-    r"\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?|[0-9a-f]{32}|[0-9a-f]{40}", re.IGNORECASE
-)
 
 
-def is_opaque_identifier(value: object) -> bool:
-    """#6306: whether *value* is an opaque device identifier (a UUID, a 32 or 40 hex digit id), never a host name."""
-    return bool(_OPAQUE_ID.fullmatch(str(value or "").strip()))
 
 
 def _unmatched_and_images(decision: Any, signal: Any) -> tuple[list[str], list[str]]:
@@ -174,7 +167,7 @@ def _unmatched_and_images(decision: Any, signal: Any) -> tuple[list[str], list[s
         raw = reconcile.get(field)
         return [str(n).strip() for n in raw if isinstance(n, str) and n.strip()] if isinstance(raw, list) else []
 
-    listed = [n for n in dict.fromkeys(names("unmatched_assets")) if not is_opaque_identifier(n)]
+    listed = [n for n in dict.fromkeys(names("unmatched_assets")) if not opaque_ids.is_opaque_identifier(n)]
     images = names("images_not_read")
     if signal is not None:
         from app.services import ctem_finding_subject as finding_subject
@@ -1462,7 +1455,7 @@ class PrimaryAssetIndex:
         """The reachers *keys* name, by index, and the shared names that name none of theirs (#6614, pure).
 
         A key one asset holds names it. A key several assets hold is ambiguous: it names the one the other keys
-        name with certainty (the one rule of the host join, #6596: ``ctem_case_assets.settle_ambiguous``), and
+        name with certainty (the one rule of the host join, #6596: ``ambiguous_names.settle_ambiguous``), and
         when they single out none it names its holders only if every one of them reaches a primary asset.
         """
         wanted = {k for k in keys or () if k}
@@ -1471,7 +1464,7 @@ class PrimaryAssetIndex:
         contested = wanted & shared.keys()
         if not contested:
             return frozenset(holding), {}
-        from app.services.ctem_case_assets import settle_ambiguous
+        from app.services.ctem.assets.ambiguous_names import settle_ambiguous
 
         sure = {k: (str(marks[k][0]), k) for k in wanted if len(marks.get(k, ())) == 1}
         own = {int(asset) for asset, _ in sure.values()}
@@ -1679,7 +1672,7 @@ class PrimaryAssetIndex:
         """
         if not self.reachers:
             return []
-        from app.services.ctem_case_versions import os_family_of
+        from app.services.ctem.assets.product_keys import os_family_of
 
         cve_ids = [str(c).strip().upper() for c in cves or () if str(c or "").strip()]
         generic = generic_refs(software)

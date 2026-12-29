@@ -73,6 +73,7 @@ from app.services import ctem_scope_gate as gate
 from app.services import ctem_signals as signals
 from app.services.ctem.core import cpu_lanes
 from app.services.ctem.core.cpu_lanes import CPU_LANE_SIZE, EVALUATE_TIMINGS
+from app.services.ctem.scoping import case_join, exposure_codes, read_cache
 from app.services.ctem.scoping.same_finding import FindingMarks
 from app.services.ctem.signals import gate_clock
 
@@ -97,7 +98,6 @@ SCENARIO_ASSETS_PAGE = 500
 _RATIO_CRITICALITY: tuple[tuple[float, str], ...] = ((1.0, "critical"), (0.5, "high"), (0.1, "medium"))
 #: Where one session keeps the link index and OpenCRQ reads of the per-signal path (#1591 S3), and for how long.
 _READ_CACHE_KEY = "ctem_scope_gate_reads"
-READ_CACHE_SECONDS = 300.0
 #: #4172: the OpenCTI and OpenCRQ reads of a signal's CVEs and threat a bulk caller shares too, only once
 #: they answered (``_read_ok``): a catch-up names the same CVE lists and threats again and again.
 _SHAREABLE_REMOTE_READS = frozenset({"cve_software", "threat_software", "cve_fixes", "cve_scores", "opencrq_scores"})
@@ -159,17 +159,17 @@ def shared_reads(store: dict[tuple[Any, ...], tuple[float, Any]] | None = None) 
     A caller that records many signals, each in its own session (the purge resync, one
     ``note_event`` per entity), otherwise rebuilds the software profile, the link index and the
     OpenCRQ read for every signal: seconds each on a large store, which no concurrency hides
-    (#3139 reopen). Values stay fresh for :data:`READ_CACHE_SECONDS`, as in one session.
+    (#3139 reopen). Values stay fresh for :data:`~app.services.ctem.scoping.read_cache.READ_CACHE_SECONDS`, as in one session.
 
     *store* (#4172) is a cache the caller keeps from one block to the next (the signal inbox, one
-    pass a minute): its values older than :data:`READ_CACHE_SECONDS` are dropped on entry, the
+    pass a minute): its values older than :data:`~app.services.ctem.scoping.read_cache.READ_CACHE_SECONDS` are dropped on entry, the
     fresh ones serve this block too, so a large profile is not rebuilt every pass.
     """
     if store is None:
         store = {}
     else:
         now = time.monotonic()
-        for key in [key for key, (at, _value) in store.items() if now - at >= READ_CACHE_SECONDS]:
+        for key in [key for key, (at, _value) in store.items() if now - at >= read_cache.READ_CACHE_SECONDS]:
             del store[key]
     token = _SHARED_READS.set(store)
     try:
@@ -258,7 +258,7 @@ def decide_reads_per_pass(
     rows: list[Any], *, read_until: float | None = None, defer_unread: bool = False
 ) -> Iterator[_DecidePass]:
     """#6221 slice 2: inside it, the decisions of *rows* read the related signals in bulk, each recorder once and
-    the case-opening switch once (:func:`ctem_case_opening.paused_verticals_per_pass`).
+    the case-opening switch once (:func:`opening_pause.paused_verticals_per_pass`).
 
     Before it each row ran its own related query, its recorder's ``User`` read and a ``PlatformSettings`` read:
     0.15-0.25 s a row on ctem.one (``decide_related``). A read that does not answer fails its row as before: the
@@ -267,7 +267,7 @@ def decide_reads_per_pass(
     #6359: *read_until* bounds the related-signals read (:func:`_bulk_related`); with *defer_unread* a row whose
     subject it did not reach is deferred (:class:`RelatedReadUnfinishedError`) instead of reading its own.
     """
-    from app.services import ctem_case_opening
+    from app.services.ctem.scoping import opening_pause
 
     held = _DecidePass(read_until=read_until, defer_unread=defer_unread)
     for row in rows:
@@ -280,7 +280,7 @@ def decide_reads_per_pass(
                 held.marks[id(row)] = gate.marks_of(facts_of(row))
     token = _DECIDE_PASS.set(held)
     try:
-        with ctem_case_opening.paused_verticals_per_pass():
+        with opening_pause.paused_verticals_per_pass():
             yield held
     finally:
         _DECIDE_PASS.reset(token)
@@ -292,11 +292,11 @@ def _settings_fresh_after(
     """#6221 slice 2: *checkpoint*, after which the case-opening switch is read again (a pause committed since holds)."""
     if checkpoint is None:
         return None
-    from app.services import ctem_case_opening
+    from app.services.ctem.scoping import opening_pause
 
     async def _commit(counts: dict[str, int]) -> None:
         await checkpoint(counts)
-        ctem_case_opening.forget_pass_paused()
+        opening_pause.forget_pass_paused()
 
     return _commit
 
@@ -1186,7 +1186,7 @@ async def _session_cached(
     *,
     keep: Callable[[Any], bool] | None = None,
 ) -> Any:
-    """*load* answered once per session and *key* for :data:`READ_CACHE_SECONDS` (#1591 S3 review).
+    """*load* answered once per session and *key* for :data:`~app.services.ctem.scoping.read_cache.READ_CACHE_SECONDS` (#1591 S3 review).
 
     A listener records many signals in one session (``record_matches`` loops up
     to 2000 matches): the link index and the OpenCRQ read are built once for the
@@ -1288,7 +1288,7 @@ def _session_hit(db: AsyncSession, key: tuple[Any, ...]) -> Any:
         # #3139 reopen: another session of the same bulk caller may have read it already.
         shared = _SHARED_READS.get()
         hit = shared.get(key) if shared is not None else None
-    if hit is not None and time.monotonic() - hit[0] < READ_CACHE_SECONDS:
+    if hit is not None and time.monotonic() - hit[0] < read_cache.READ_CACHE_SECONDS:
         return hit[1]
     return None
 
@@ -1377,7 +1377,7 @@ async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
     spent outside any per-signal timeout: a signal inbox delivery bounded to a few seconds was
     cancelled mid-build every pass, nothing was kept, and the next delivery built it again. Each
     value is loaded afresh (never answered from the cache) and stamped with the time its load
-    started, so a caller that refreshes them before :data:`READ_CACHE_SECONDS` never sees them expire.
+    started, so a caller that refreshes them before :data:`~app.services.ctem.scoping.read_cache.READ_CACHE_SECONDS` never sees them expire.
 
     #6248, no hidden failure: each local read runs in a savepoint, so a statement timeout rolls back
     to it and the next read runs on a healthy transaction; only a transaction already aborted
@@ -1570,7 +1570,7 @@ _RESOLVE_MEMO: OrderedDict[tuple[int, int, bytes], tuple[Any, Any, asyncio.Futur
 #: count bound alone every generation of the last 1,024 resolves stayed alive (on ctem.one the worker grew from
 #: 1.9 to 6.1 GB in about 3 hours, one step per rebuild, and was OOMKilled). Two cache windows cover a pass that
 #: started on the previous generation; an older one is dropped whole, its profile and index with it.
-RESOLVE_GENERATION_SECONDS = 2 * READ_CACHE_SECONDS
+RESOLVE_GENERATION_SECONDS = 2 * read_cache.READ_CACHE_SECONDS
 #: #6299: (id(profile), id(index)) -> when a resolve last used that generation (monotonic).
 _RESOLVE_GENERATIONS: dict[tuple[int, int], float] = {}
 
@@ -1913,7 +1913,7 @@ async def read_opencrq_scores(
     37-50 s for 45-100 rows, the OpenCTI scores already seeded by the bulk read): every row resolved the OpenCRQ
     connection again (an integration query and a token mint), listed the tenants and read each CVE, even when the
     row before it had just read the same ones. The connection and the tenant are now kept per reader for the
-    session (:func:`_session_cached`, :data:`READ_CACHE_SECONDS`; the headers re-mint a stale token themselves), and
+    session (:func:`_session_cached`, :data:`~app.services.ctem.scoping.read_cache.READ_CACHE_SECONDS`; the headers re-mint a stale token themselves), and
     each CVE OpenCRQ answered is kept per reader and CVE, so a row reads only the CVEs no row read before it. A CVE
     that did not answer is never kept: it is read again, as before. The answer for a CVE list is the same highest
     CVSS and EPSS over the same per-CVE answers. The prepare loop's timings (:data:`_PREPARE_TIMINGS`) get
@@ -2197,7 +2197,7 @@ async def prepare_cve_reads(
 ) -> int:
     """Take the OpenCTI software reads of *rows* now (CVEs #2171, threats #2523), before any row is written.
 
-    A bulk pass (:func:`evaluate_open`, :func:`recheck_parked`, :func:`recheck_held`,
+    A bulk pass (:func:`evaluate_open`, :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked`, :func:`recheck_held`,
     :func:`triage`) decides many signals in one transaction; its earlier rows'
     updates are flushed while it decides the next ones, so a remote read inside
     the loop would hold their row locks (#1953). The reads land in the session
@@ -3143,7 +3143,7 @@ def version_not_affected(row: CtemSignal) -> bool:
 
     The proof holds only for the inventory read at decision time: an asset that later reports a
     version below the fix, or a new asset running the product, must reach the gate again, so a
-    re-sighting and :func:`recheck_parked` decide it again like a parked signal.
+    re-sighting and :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked` decide it again like a parked signal.
     """
     return row.state == "discarded" and (row.decision or {}).get("reason_code") == gate.VERSION_NOT_AFFECTED_CODE
 
@@ -3151,7 +3151,7 @@ def version_not_affected(row: CtemSignal) -> bool:
 def asset_not_seen(row: CtemSignal) -> bool:
     """A signal the gate closed ``asset_not_seen`` (#5777): decided again once its host is seen again.
 
-    The proof holds only for the inventory read at decision time: a re-sighting and :func:`recheck_parked`
+    The proof holds only for the inventory read at decision time: a re-sighting and :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked`
     (an inventory sync saves the profile) decide it again like a parked signal.
     """
     return row.state == "discarded" and (row.decision or {}).get("reason_code") == gate.ASSET_NOT_SEEN_CODE
@@ -3159,7 +3159,7 @@ def asset_not_seen(row: CtemSignal) -> bool:
 
 def no_open_port(row: CtemSignal) -> bool:
     """A signal the gate closed ``no_open_port`` (#6698): decided again once a port is read open on its asset."""
-    return row.state == "discarded" and (row.decision or {}).get("reason_code") == gate.NO_OPEN_PORT_CODE
+    return row.state == "discarded" and (row.decision or {}).get("reason_code") == exposure_codes.NO_OPEN_PORT_CODE
 
 
 def re_decided_on_sighting(row: CtemSignal) -> bool:
@@ -3235,6 +3235,7 @@ async def accepted_reading(
     from types import SimpleNamespace
 
     from app.services import ctem_accepted_risks as ledger
+    from app.services.ctem.scoping import acceptance_cover
 
     if resolution is None:
         return ledger.Reading()
@@ -3249,7 +3250,7 @@ async def accepted_reading(
         evidence=facts.evidence,
         decision={"reconcile": {"products": resolution.products}},
     )
-    return await ledger.covering(db, asked, vertical="cyber", now=now, reach=ledger.reach_of(resolution))
+    return await acceptance_cover.covering(db, asked, vertical="cyber", now=now, reach=ledger.reach_of(resolution))
 
 
 async def accepted_reason(db: AsyncSession, reading: Any) -> tuple[str, str, dict[str, Any]] | None:
@@ -3284,10 +3285,10 @@ async def evaluate(
     :func:`prepare_cve_reads` read before the pass. #6539: such a decision never replaces a verdict
     that weighed the scores when it did not read a score it needs (:func:`keeps_scored_verdict`).
 
-    *hold_unanswered* (#6628, :func:`recheck_parked`): raise :class:`ScenariosUnansweredError`, nothing written,
+    *hold_unanswered* (#6628, :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked`): raise :class:`ScenariosUnansweredError`, nothing written,
     when OpenCRQ is connected but did not answer and its risk scenarios could change the outcome or its reason.
 
-    With *events* (``ctem_case_loop.PendingEvents``), a verdict that changes a
+    With *events* (``pending_events.PendingEvents``), a verdict that changes a
     verdict the signal already had adds ``ctem_signal.triaged`` (#1409); the first
     verdict of a signal is reported by ``ctem_signal.recorded`` instead.
     """
@@ -3433,15 +3434,15 @@ async def evaluate(
         row.state = decision.state
         row.decision = decision.record
         if accepted is not None and decision.record.get("reason_code") == accepted[1]:
-            from app.services.ctem_accepted_device import note_sighting
-            from app.services.ctem_settled_relevance import HOLD_RULE
+            from app.services.ctem.risks.new_facts import HOLD_RULE
+            from app.services.ctem.scoping.accepted_sightings import note_sighting
 
             row.decision[HOLD_RULE_KEY] = HOLD_RULE
             note_sighting(db, row, reading.held, at)
         # #6334: an OpenCTI ``has`` signal whose software resolved to nothing of the organization is world knowledge,
         # never a second (inside) lens beside the CVE's world signal; one that resolved is inside. Read from the facts
         # the gate decided on (provider, evidence, lens), and the row written only when the lens moves.
-        from app.services.ctem_has_lens_repair import settled_lens
+        from app.services.ctem.scoping.lens_verdict import settled_lens
 
         if isinstance(facts, gate.SignalFacts):
             lens = settled_lens(facts.source_provider, facts.evidence, decision.record.get("reason_code"), facts.lens)
@@ -3451,17 +3452,17 @@ async def evaluate(
     # #6221: the joins below read the open cases per row; their seconds are named (``join``), never left untimed.
     try:
         # #4840: a signal held only on an admission threshold joins the open upgrade case already covering its fix.
-        if row.state == "watchlist":
-            from app.services import ctem_case_loop
-
-            if await ctem_case_loop.join_held_signal(db, row, events=events, now=at) is not None:
-                return None
+        if (
+            row.state == "watchlist"
+            and await case_join.join_held_signal(db, row, events=events, now=at) is not None
+        ):
+            return None
         # #5178: PIR desk hits on a threat join its open case even when no asset resolved (accounts, IPs).
-        if row.state in ("to_validate", "watchlist"):
-            from app.services import ctem_case_loop
-
-            if await ctem_case_loop.join_threat_hits(db, row, events=events, now=at) is not None:
-                return None
+        if (
+            row.state in ("to_validate", "watchlist")
+            and await case_join.join_threat_hits(db, row, events=events, now=at) is not None
+        ):
+            return None
     finally:
         _step("join")
     after = signals.verdict_of(row.state)
@@ -3503,68 +3504,6 @@ async def _drop_inventory_held(db: AsyncSession, organization_id: uuid.UUID, rec
             reconcile["unmatched_assets_more"] = 0
 
 
-async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: bool) -> Any:
-    """The gate on a signal just recorded, then its case (#857); a failure never refuses the signal.
-
-    A gate failure is retried once with local reads only (no OpenCTI or OpenCRQ
-    call); a second failure leaves it ``new`` for :func:`recheck_new`, the
-    scheduled pass. A case that could not be opened leaves it ``confirmed`` for
-    the scheduled sweep. Answers the
-    case events to raise once the caller has committed
-    (``ctem_case_loop.publish_pending``).
-    """
-    from app.services import ctem_case_loop
-
-    pending = ctem_case_loop.PendingEvents()
-    # A re-sighting of an unmatched signal is decided again (#1505): the inventory may hold it now.
-    # A re-sighting of a watchlist signal too (#2581): a rising EPSS, a new KEV flag or an asset
-    # now internet-facing may confirm it and open its case.
-    # #4282: an update that changed a field the gate reads (CVSS, EPSS, KEV, CPE, fix) decides it again too,
-    # in any state the gate moves, except a signal a person dismissed.
-    gate_changed = bool(getattr(row, "gate_fields_changed", False))
-    gate_changed = gate_changed and row.state in GATED_STATES and not dismissed(row)
-    # #5238: a ``version_not_affected`` discard too: the asset may now report a version below the fix.
-    if not created and not re_decided_on_sighting(row) and not gate_changed:
-        return pending  # any other re-sighting raises nothing (#1409)
-
-    def recorded(verdict: str | None) -> None:
-        # ctem_signal.recorded first (#1409), with the gate's first verdict, then the case events.
-        # Only a new signal is recorded: a re-sighting decided again (#1505) raises none.
-        # An event that cannot be built never refuses the signal.
-        if not created:
-            return
-        try:
-            item = (
-                signals.SIGNAL_RECORDED,
-                signals.signal_event_data(row, verdict=verdict),
-                signals.signal_event_id(signals.SIGNAL_RECORDED, row, "first"),
-            )
-        except Exception:
-            logger.warning("ctem_signal.recorded not built for %s", getattr(row, "id", "?"), exc_info=True)
-            return
-        pending.items.insert(0, item)
-
-    remote = True
-    if _RECORD_TIME_LOCAL.get() and needs_remote_reads(row):
-        if created:
-            # #4280: no OpenCTI read on the inbox's record path: drain_new decides it with bulk reads.
-            recorded(None)
-            return pending
-        # #4280: a re-sighting is decided on what is cached; an unread lookup leaves it incomplete (retried), an
-        # unread score keeps the verdict that weighed the scores (#6539).
-        remote = False
-    # #4671: the parts of this step, named apart in the signal inbox's pass log ("gate reads", "gate
-    # resolve", "gate decide", ..., "gate case open"): the step was 11 to 34 s a pass on ctem.one
-    # (build 2f586d4), the largest of a recording, and one number said nothing of where it went.
-    timings: dict[str, float] = {}
-    token = EVALUATE_TIMINGS.set(timings)
-    try:
-        return await _decide_and_open(db, row, remote=remote, pending=pending, timings=timings, recorded=recorded)
-    finally:
-        EVALUATE_TIMINGS.reset(token)
-        from app.services.ctem_signal_inbox import add_record_seconds
-
-        add_record_seconds({f"gate {name}": seconds for name, seconds in timings.items()})
 
 
 #: #4671: the steps :func:`evaluate` times itself; the rest of its time is its setup (profile, index, scenarios).
@@ -3578,65 +3517,6 @@ async def _reread_expired(db: AsyncSession, row: Any) -> None:
         await db.refresh(row)
 
 
-async def _decide_and_open(
-    db: AsyncSession,
-    row: CtemSignal,
-    *,
-    remote: bool,
-    pending: Any,
-    timings: dict[str, float],
-    recorded: Callable[[str | None], None],
-) -> Any:
-    """The gate's decision on *row*, then its case (:func:`evaluate_after_record`); never raises.
-
-    *timings* gets what :func:`evaluate` timed, ``setup`` (its profile, primary-asset index and
-    scenario reads, and a held signal's join, the time it did not name) and ``case open``.
-    """
-    from app.services import ctem_case_loop
-
-    started = time.monotonic()
-    # Read now: a savepoint rolled back on a database error expires the row (#6622).
-    row_id = getattr(row, "id", "?")
-    try:
-        async with db.begin_nested():
-            await evaluate(db, row, remote_reads=remote)
-        named = sum(timings.get(step, 0.0) for step in _EVALUATE_STEPS)
-        timings["setup"] = round(max(0.0, time.monotonic() - started - named), 3)
-    except Exception:
-        logger.warning(
-            "CTEM scope gate failed on signal %s; deciding it again without remote reads",
-            row_id,
-            exc_info=True,
-        )
-        await _reread_expired(db, row)
-        try:
-            async with db.begin_nested():
-                await evaluate(db, row, remote_reads=False)
-        except Exception:
-            logger.warning(
-                "CTEM scope gate not run on signal %s; it stays new for the scheduled recheck",
-                row_id,
-                exc_info=True,
-            )
-            await _reread_expired(db, row)
-            recorded(None)
-            return pending
-    verdict = signals.verdict_of(row.state)
-    try:
-        # #1951: nothing opens while an administrator paused case opening; the signal waits confirmed.
-        from app.services import ctem_case_opening
-
-        opening = time.monotonic()
-        if await ctem_case_opening.is_on(db, "cyber"):
-            async with db.begin_nested():
-                await ctem_case_loop.open_from_signal(db, row, events=pending)
-        timings["case open"] = round(timings.get("case open", 0.0) + time.monotonic() - opening, 3)
-    except Exception:
-        pending.items.clear()
-        logger.warning("CTEM case not opened for signal %s; the sweep retries", row_id, exc_info=True)
-        await _reread_expired(db, row)
-    recorded(verdict)
-    return pending
 
 
 async def evaluate_one(
@@ -3877,7 +3757,7 @@ async def recheck_lookup_failed(
     decided once more with the read, so the signals held before the fix need no purge.
     #3044: and the ``version_not_verified`` ones decided under an older :data:`gate.VERSION_RULE`.
     #6750: and the signals an older rule discarded ``version_not_affected`` (:func:`old_rule_discards_due`), which
-    :func:`recheck_parked` reaches only once their profile is saved again.
+    :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked` reaches only once their profile is saved again.
 
     Selects ``to_validate`` signals left ``subject_unresolved`` with an incomplete
     decision (or, decided by a build before #2542, a ``threat_lookup`` /
@@ -4082,12 +3962,12 @@ def mark_lookup_cut(row: Any, previous: Any, at: datetime) -> None:
     mark_gate_attempt(row, at)
 
 
-#: #6628: how long :func:`recheck_parked` rests once no signal is owed a decision, or while the ``new`` backlog is high.
+#: #6628: how long :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked` rests once no signal is owed a decision, or while the ``new`` backlog is high.
 PARKED_REST_SECONDS = 600.0
-#: #6628: how long a row :func:`recheck_parked` left owed waits before its next try, and the pass when only such rows
-#: are left. Well under :data:`READ_CACHE_SECONDS`, so the OpenCRQ read a pass started still serves the next try.
+#: #6628: how long a row :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked` left owed waits before its next try, and the pass when only such rows
+#: are left. Well under :data:`~app.services.ctem.scoping.read_cache.READ_CACHE_SECONDS`, so the OpenCRQ read a pass started still serves the next try.
 PARKED_RETRY_SECONDS = 120.0
-#: #6628: how long a :func:`recheck_parked` run waits for the risk scenarios of its readers, all of them together.
+#: #6628: how long a :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked` run waits for the risk scenarios of its readers, all of them together.
 PARKED_SCENARIO_WAIT_SECONDS = 5.0
 #: #6628: a kept copy of the profile older than the last save is built again at most this often.
 PARKED_REFRESH_SECONDS = 60.0
@@ -4104,7 +3984,7 @@ def parked_recheck_due() -> bool:
 
 
 def parked_limit(batch: int) -> int:
-    """#6628: how many rows :func:`recheck_parked` selects: *batch*, bounded by what the last run reached."""
+    """#6628: how many rows :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked` selects: *batch*, bounded by what the last run reached."""
     return _reach_limit(batch, _parked_reached[0])
 
 
@@ -4155,7 +4035,7 @@ def parked_owed(organization_id: Any, changed_at: Any) -> tuple[Any, ...]:
 
 
 def _parked_select(at: datetime, size: int, *, copies: dict[uuid.UUID, datetime], seen_within_days: int = 0) -> Any:
-    """#6628: the selection of :func:`recheck_parked`, oldest attempt first, *size* rows at most.
+    """#6628: the selection of :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked`, oldest attempt first, *size* rows at most.
 
     *copies*: when the kept profile of an organization was read; its rows decided since are left for a newer copy.
     A row tried since the save waits :data:`PARKED_RETRY_SECONDS`. The time a copy was read is worked out from its
@@ -4207,140 +4087,8 @@ async def count_parked_owed(db: AsyncSession) -> int | None:
         return None
 
 
-async def _kept_copies(db: AsyncSession) -> dict[uuid.UUID, datetime]:
-    """#6628: when the kept profile of each organization was read; one older than its last save is built again."""
-    from app.models.organization_profile import OrganizationProfileRecord as Record
-
-    shared = _SHARED_READS.get() or {}
-    copies: dict[uuid.UUID, datetime] = {}
-    for key in [key for key in shared if key and key[0] == "profile"]:
-        read_at = profile_read_at(db, key[1])
-        if read_at is not None:
-            copies[key[1]] = read_at
-    if copies:
-        from app.services.ctem_signal_inbox import refresh_gate_reads
-
-        saved = await db.execute(
-            select(Record.organization_id, func.max(Record.updated_at))
-            .where(Record.organization_id.in_(copies))
-            .group_by(Record.organization_id)
-        )
-        aged = datetime.now(UTC) - timedelta(seconds=PARKED_REFRESH_SECONDS)
-        if any(copies[org] < changed_at and copies[org] < aged for org, changed_at in saved.all()):
-            await refresh_gate_reads()
-    return copies
 
 
-async def recheck_parked(
-    db: AsyncSession,
-    *,
-    now: datetime | None = None,
-    batch: int = RECHECK_BATCH,
-    seen_within_days: int = 0,
-    deadline: float | None = None,
-    progress: LookupRetryProgress | None = None,
-) -> dict[str, int]:
-    """#1505: the unmatched signals decided before the organization's last profile save, decided again.
-
-    A change to assets, groups, primary assets, owned domains, software or
-    shipped products saves the profile (``updated_at``); every ``to_validate``
-    signal last decided before it is decided again, *batch* per call at most, oldest
-    attempt first. #5238: so is every ``discarded`` ``version_not_affected`` signal, whose
-    proof holds only for the inventory read when it was decided. #5777: and every ``asset_not_seen``
-    one, whose host the sync may have seen again. #6360: never a signal a rollback retracted. Each is
-    read with its recorder's OpenCRQ read. A signal the gate
-    confirms waits for the case sweep, which groups it by case key, so a
-    profile change never opens one case per host here.
-
-    *seen_within_days* > 0 keeps only the signals seen (``last_seen_at``) within that many
-    days; 0, the default every production caller passes since #4282, takes every parked
-    signal whatever its age, so a CVE parked for months is placed once its product is added.
-
-    #6628: the proof that a row is done is its decision (:func:`parked_owed`: the profile copy it was taken on,
-    else its ``decided_at``), never ``updated_at``. A row cut at its limit, one whose decision the gate kept
-    (:data:`KEPT_DECISION`) and one waiting for OpenCRQ (:data:`SCENARIOS_UNANSWERED`) go behind the others on the
-    recheck clock, wait :data:`PARKED_RETRY_SECONDS` and are still owed; the last two are counted apart. The rows
-    are decided and committed :data:`LOOKUP_RETRY_CHUNK` at a time, *progress* kept current.
-    """
-    at = now or datetime.now(UTC)
-    size = parked_limit(batch)
-    progress = progress if progress is not None else LookupRetryProgress()
-    selecting = time.monotonic()
-    # #6628: the profile and link index this pass decides with may be a kept copy, older than the last save. A row
-    # is worth deciding only when its decision is older than that copy too; a fresh copy is asked for beside it.
-    copies = await _kept_copies(db)
-    rows = list(
-        (
-            await db.execute(_parked_select(at, size, copies=copies, seen_within_days=max(0, int(seen_within_days))))
-        ).scalars()
-    )
-    progress.selected = len(rows)
-    progress.phases["select"] = round(time.monotonic() - selecting, 3)
-    progress.phases["select_limit"] = size
-    owed = await count_parked_owed(db)
-    if owed is not None:
-        # The whole backlog, so successive runs show it go down.
-        progress.phases["owed"] = owed
-    if not rows:
-        if owed == 0:
-            _rest_parked(PARKED_REST_SECONDS)
-        else:
-            _rest_parked(PARKED_RETRY_SECONDS, idle=_parked_rest[1])
-        return {}
-    # #6628: every reader's risk scenarios are asked for now, side by side, while the OpenCTI reads run: the wait
-    # for them ends at one moment for all, and a read still running then goes on for the next pass.
-    scenarios_until = time.monotonic() + PARKED_SCENARIO_WAIT_SECONDS
-    if deadline is not None:
-        scenarios_until = min(scenarios_until, deadline)
-    readers: set[uuid.UUID | None] = set()
-    if _SHARED_READS.get() is not None:
-        fallback = await _session_cached(db, ("fallback_reader",), partial(default_scenario_reader, db))
-        readers = {scenario_reader(row, fallback) for row in rows} - {None}
-        for reader in readers:
-            if _session_hit(db, ("scenarios", reader)) is None:
-                start_scenario_read(reader)
-    counts: dict[str, int] = {}
-    for start in range(0, len(rows), LOOKUP_RETRY_CHUNK):
-        if start and deadline is not None and time.monotonic() >= deadline - DECIDE_RESERVE_SECONDS:
-            counts["deferred"] = counts.get("deferred", 0) + len(rows) - start
-            break
-        chunk = rows[start : start + LOOKUP_RETRY_CHUNK]
-        before = dict(progress.committed)
-
-        async def _checkpoint(done: dict[str, int], before: dict[str, int] = before) -> None:
-            await db.commit()
-            merged = dict(before)
-            for state, count in done.items():
-                if state != "deferred":
-                    merged[state] = merged.get(state, 0) + count
-            progress.committed = merged
-
-        cut: list[tuple[Any, Any]] = []
-        done = await _decide_again(
-            db,
-            chunk,
-            now=at,
-            isolate=True,
-            deadline=deadline,
-            phases=progress.phases,
-            rotate=True,
-            checkpoint=_checkpoint,
-            row_seconds=LOOKUP_RETRY_ROW_SECONDS,
-            cut=cut,
-            owed=True,
-            scenarios_until=scenarios_until,
-        )
-        await _checkpoint(done)
-        for state, count in done.items():
-            counts[state] = counts.get(state, 0) + count
-        if done.get("deferred", 0) > len(cut):
-            # The time ran out before the chunk's last row: what is behind it waits.
-            counts["deferred"] += len(rows) - start - len(chunk)
-            break
-    _parked_reached[0] = len(rows) - counts.get("deferred", 0)
-    reading = SCENARIOS_UNANSWERED in counts and any(_scenarios_coming(db, reader) for reader in readers)
-    _settle_parked_rest(_decided(counts), reading=reading)
-    return counts
 
 
 async def _decide_again(
@@ -4403,7 +4151,7 @@ async def _decide_again(
     only the rows left unprepared are ``deferred``, and only the row the reads stopped at is rotated (when it is
     one of them); the rows never reached keep their place, as before.
 
-    *owed* (#6628, :func:`recheck_parked`, with *isolate* and *rotate*): the rows hold a decision that must be taken
+    *owed* (#6628, :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked`, with *isolate* and *rotate*): the rows hold a decision that must be taken
     again. A row the gate leaves as it was, because an OpenCTI read or a score is missing (:data:`KEPT_DECISION`)
     or because OpenCRQ did not answer and could change its outcome (:data:`SCENARIOS_UNANSWERED`), is counted apart
     and rotated, and so is a cut row, with no lookup attempt charged. *scenarios_until* ends the wait for every
@@ -4495,7 +4243,7 @@ async def _decide_again(
     sums: dict[str, float] | None = {} if phases is not None else None
     cut = [] if cut is None else cut
     bound_cut: list[tuple[Any, Any]] = []
-    from app.services.ctem_case_loop import open_cases_per_pass
+    from app.services.ctem.scoping.open_cases import open_cases_per_pass
 
     # #6221 slice 2: the related signals, recorders and case-opening switch read once for the batch, not once a row.
     # #6359: the related signals are read before the rows, a phase of their own (``related_read``) bounded by a
@@ -4633,7 +4381,7 @@ async def _decide_rows(
     row's timings name the part no step finished (``unfinished``), so ``slowest_row_*`` adds up to its total.
     #6628: *owed* and *scenarios_until* as in :func:`_decide_again`.
     """
-    from app.services.ctem_case_loop import forget_pass_open_cases
+    from app.services.ctem.scoping.open_cases import forget_pass_open_cases
 
     held_back: dict[str, Any] = {"hold_unanswered": True} if owed else {}
     since = 0
@@ -4867,7 +4615,7 @@ async def _kept_scenarios(db: AsyncSession, reader: uuid.UUID | None, until: flo
     hit = _session_hit(db, key)
     if hit is not None:
         age = _read_age(db, key)
-        if not hit.unanswered and age is not None and age >= READ_CACHE_SECONDS - SCENARIO_REFRESH_SECONDS:
+        if not hit.unanswered and age is not None and age >= read_cache.READ_CACHE_SECONDS - SCENARIO_REFRESH_SECONDS:
             start_scenario_read(reader)
         return cast(gate.ScenarioIndex, hit)
     task = start_scenario_read(reader)
@@ -5715,7 +5463,7 @@ async def recheck_source_unmatched(
 ) -> dict[str, int]:
     """#3509: the unmatched signals of *source* decided before an asset sync of that source wrote, decided again.
 
-    An asset sync writes asset records, never a profile version, so :func:`recheck_parked` never
+    An asset sync writes asset records, never a profile version, so :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked` never
     sees it: a signal a source recorded about an asset it had just created (an OpenAEV
     ``asset_created``) stayed "not in your inventory" after the next sync of that same source
     brought the asset in. Run by every inbound ``assets`` sync run of *source*, in the caller's
@@ -6046,7 +5794,7 @@ async def recheck_version_unverified(
     """#5700: the signals parked ``version_not_verified`` decided again once an endpoint read wrote their versions.
 
     An endpoint source's assets sync (Defender, Intune...) writes installed software rows with a running
-    version, never a profile version, so :func:`recheck_parked` never sees it, and
+    version, never a profile version, so :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked` never sees it, and
     :func:`recheck_source_unmatched` reads only that source's ``subject_unresolved`` signals: a CVE signal of
     another source (an OpenCTI world signal) parked for want of a running version waited for a person's
     profile save. Every ``to_validate`` / ``version_not_verified`` signal, of any source, last decided before
