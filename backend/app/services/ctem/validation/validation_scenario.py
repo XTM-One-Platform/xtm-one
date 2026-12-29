@@ -49,8 +49,13 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.cases import decision_notes
+from app.services.ctem.cases import case_facts, decision_notes, gate_keys
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.core import product_credentials
 from app.services.ctem.core.card_leads import NOT_PLAYABLE_LEAD, OTHER_SCENARIO_LEAD, PARTIAL_LEAD, has_lead
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import case_history
+from app.services.ctem.validation import control_measurement as measurement
 
 logger = logging.getLogger(__name__)
 
@@ -320,8 +325,6 @@ def playability(total: int, playable: int, incompatible: int = 0, disabled: int 
 
 def _technique_ids(raw: object, field: str) -> list[str]:
     """The technique ids of *raw* (a list, or a comma-separated text), deduplicated in order (#4817)."""
-    from app.services.ctem.cases import cases as rules
-
     if raw is None or raw == "":
         return []
     items = raw.split(",") if isinstance(raw, str) else raw if isinstance(raw, list) else None
@@ -398,7 +401,6 @@ def _unsafe_steps(raw: object) -> list[tuple[str, str]]:
     stays on the record but never runs, so no option is guarded for it. The flag is the only signal: a
     "(disabled ...)" written at the end of the step name is removed, and the step stays guarded.
     """
-    from app.services.ctem.cases import cases as rules
     from app.services.decision_ask import fit
 
     if raw is None or raw == "":
@@ -492,9 +494,6 @@ def record_scenario(
     enabled inject carrying a payload, and what the playable injects test. The same
     scenario with the same figures again writes nothing; never moves the case state.
     """
-    from app.services.ctem.cases import cases as rules
-    from app.services.ctem.risks import case_events
-
     if not isinstance(scenario, dict):
         raise rules.CaseRuleError(
             "scenario must be an object with scenario_id, name, url, techniques_total and techniques_playable"
@@ -1645,12 +1644,10 @@ def _closes_patch_case(option: Mapping[str, Any]) -> bool:
     An option that only claims to close the case without bringing remediation
     evidence does not: a patch case closes on remediation evidence only (#4588).
     """
-    from app.services.ctem.validation.control_measurement import option_outcome
-
     head = f"{_words(option.get('key'))} {_words(option.get('label'))}"
     if _CLEANUP.search(head):
         return False
-    if option_outcome(option) == "not_closing":
+    if measurement.option_outcome(option) == "not_closing":
         return False
     return bool(_REMEDIATION.search(f"{head} {option.get('effect') or ''}"))
 
@@ -1691,13 +1688,11 @@ def _reconciled(effect: str, outcome: str) -> tuple[str, bool]:
     the card never says both and never loses what the option does; the outcome sentence is
     then written once.
     """
-    from app.services.ctem.validation.control_measurement import clause_outcome, clauses, without_claim
-
     kept, states = [], False
-    for clause in clauses(effect):
-        said = clause_outcome(clause)
+    for clause in measurement.clauses(effect):
+        said = measurement.clause_outcome(clause)
         if said is not None and said != outcome:
-            action = without_claim(clause)
+            action = measurement.without_claim(clause)
             if action:
                 kept.append(action)
             continue
@@ -2256,8 +2251,6 @@ def gate_package(events: list[Any], found: Mapping[str, Any] | None, latest: Map
     recorded with it is the newest ``threat_package`` event at or before that scenario; else, or when
     none precedes it, the case's newest package as before.
     """
-    from app.services.ctem.cases import case_facts
-
     at = str((found or {}).get("at") or "")
     if latest is None or not at:
         return case_facts.threat_package_of(events)
@@ -2396,9 +2389,8 @@ async def _earlier_safety_fingerprints(db: AsyncSession, case_id: object) -> dic
     from sqlalchemy import select
 
     from app.models.work_item import WorkItem
-    from app.services.ctem.cases.gate_keys import GATE_ITEM_PREFIXES
 
-    keys = [prefix + str(case_id) for prefix in GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
+    keys = [prefix + str(case_id) for prefix in gate_keys.GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
     try:
         found = (
             await db.execute(
@@ -2438,12 +2430,10 @@ async def with_filed_activations(
     given = payload if isinstance(payload, dict) else {}
     if FILED_ACTIVATIONS_KEY in given or not user_id:
         return payload
-    from app.services.ctem.validation import control_measurement as measurement
 
     case_id = measurement.case_id_of(correlation_key)
     if case_id is None or is_atomic_gate(given):
         return payload
-    from app.services.ctem.scoping import case_history
 
     try:
         events = (await case_history.events_of(db, [case_id])).get(case_id, [])
@@ -2457,10 +2447,9 @@ async def with_filed_activations(
             given = {**given, SCENARIO_ID_KEY: str(scenario_id)}
             payload = given
         from app.integrations.providers.openaev import scenario_reads
-        from app.services.ctem.core.product_credentials import user_creds
 
         # release False: the work item write's transaction stays open under this read.
-        cred = await user_creds(db, str(user_id), SCENARIO_PROVIDER, release=False)
+        cred = await product_credentials.user_creds(db, str(user_id), SCENARIO_PROVIDER, release=False)
         if cred is None:
             return payload
         base_url, headers = cred
@@ -2718,5 +2707,3 @@ def scoped_partial_line(found: Mapping[str, Any], approved: int) -> str:
 
 #: #6110: the closing sentence of :func:`scoped_partial_line`.
 SCOPED_PARTIAL_RUN = "This run validates the approved steps only, never the whole threat."
-
-

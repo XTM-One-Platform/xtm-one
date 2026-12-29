@@ -45,8 +45,11 @@ from typing import Any, cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
+from app.services.ctem.assets import case_versions as ctem_case_versions
+from app.services.ctem.cases import case_status, gate_answers, ticket_record
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as ctem_cases_store
 from app.services.ctem.cases import remediation_preconditions as ctem_remediation_preconditions
-from app.services.ctem.cases import ticket_record
 from app.services.ctem.core.case_tickets import (
     PROFILE_TICKET_TARGET,
     RELINK_RETIRED_PREFIX,
@@ -60,12 +63,15 @@ from app.services.ctem.core.case_tickets import (
     stands_for,
     ticket_target,
 )
+from app.services.ctem.decisions import gate_answer
 from app.services.ctem.decisions import gate_order as ctem_gate_order
 from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import loop_requests, open_cases, pending_events
 from app.services.ctem.ticketing import links as ctem_links
+from app.services.ctem.ticketing import ticket_behaviors as tb
 from app.services.ctem.ticketing import ticket_ownership as ownership
 from app.services.ctem.ticketing import ticket_state
+from app.services.ctem.ticketing import ticketing_targets as tt
 from app.services.ctem.ticketing.ticket_contract import (
     SEVERITY_RANK,
     TITLE_LIMIT,
@@ -142,7 +148,6 @@ async def policy_refusal(
                 f"approved: kept for a person, who adds the steps or opens it from the case. {_KEPT}"
             ),
         }
-    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     if not ctem_case_versions.policy_active(sync):
         return None
@@ -459,11 +464,9 @@ def ticket_severity(severity: str | None, shown_priority: str = "") -> tuple[str
     shows (``critical`` P1, ``high`` P2, ``medium`` and ``low`` P3, the scope gate's own mapping),
     with the basis :data:`SHOWN_PRIORITY_BASIS`.
     """
-    from app.services.ctem.cases.cases_store import PRIORITY_SEVERITY
-
     if severity:
         return str(severity), ""
-    derived = PRIORITY_SEVERITY.get(str(shown_priority or "").strip().casefold(), "")
+    derived = ctem_cases_store.PRIORITY_SEVERITY.get(str(shown_priority or "").strip().casefold(), "")
     return (derived, SHOWN_PRIORITY_BASIS) if derived else ("", "")
 
 
@@ -1403,10 +1406,8 @@ async def _shared_with(db: AsyncSession, case: CtemCase, ticket: dict[str, Any] 
 
 def own_references(case: CtemCase, ticket: Mapping[str, Any]) -> list[str]:
     """The references *case* itself puts on *ticket* (#6692, pure): its own, and its own for the ticket's behaviour."""
-    from app.services.ctem.ticketing.ticketing_targets import correlation_for
-
     own = correlation_of(case)
-    return list(dict.fromkeys([own, correlation_for(own, ticket_target(ticket))]))
+    return list(dict.fromkeys([own, tt.correlation_for(own, ticket_target(ticket))]))
 
 
 async def _release_marks(
@@ -1661,7 +1662,6 @@ async def declared_integration_key(db: AsyncSession, case: CtemCase, given: str)
         row = await oc.current_version(db)
         if row is None or row.organization_id != case.organization_id:
             return value
-        from app.services.ctem.ticketing import ticket_behaviors as tb
 
         default = (await tb.load(db, row.organization_id)).default()
         declared = (default.integration if default is not None else "").strip()
@@ -1803,9 +1803,7 @@ def targeted_draft(case: CtemCase, draft: TicketDraft, *, target: str, asset_lin
     The legacy ``default`` target keeps the case's correlation, so a ticket opened before
     #5153 is found again and the migration opens no second ticket.
     """
-    from app.services.ctem.ticketing.ticketing_targets import correlation_for
-
-    correlation = correlation_for(draft.correlation, target)
+    correlation = tt.correlation_for(draft.correlation, target)
     lines = draft.description.split("\n")
     at = next((i for i, line in enumerate(lines) if line.startswith(REFERENCE_PREFIX)), len(lines))
     if at < len(lines):
@@ -1823,16 +1821,15 @@ def _csv_comment(head: str, csv_text: str, limit: int, current: str) -> str:
 
     Cut at the end of a row; the comment then says how many assets it leaves out and where they are (*current*).
     """
-    from app.services.ctem.ticketing.ticketing_targets import first_rows
 
     def _said(missing: int) -> str:
         return f"{missing} more asset{'s' if missing != 1 else ''} did not fit in this comment: they are {current}."
 
     fences = len("\n```\n```")
-    rows, missing = first_rows(csv_text, limit - len(head) - fences)
+    rows, missing = tt.first_rows(csv_text, limit - len(head) - fences)
     if not missing:
         return f"{head}\n```\n{rows}```"
-    rows, missing = first_rows(csv_text, limit - len(head) - fences - len(_said(csv_text.count("\n") + 1)) - 2)
+    rows, missing = tt.first_rows(csv_text, limit - len(head) - fences - len(_said(csv_text.count("\n") + 1)) - 2)
     return f"{head}\n```\n{rows}```\n\n{_said(missing)}"
 
 
@@ -1973,12 +1970,10 @@ def ticket_follow_up(case: CtemCase, behaviors: Any, now: datetime) -> dict[str,
     earliest end. ``stale`` is true once a ticket stayed unchanged over its whole window: one
     stale-ticket decision may then be filed, and its "keep waiting" re-arms at ``now`` + window.
     """
-    from app.services.ctem.cases.case_status import TICKET_ACTIVE
-
     rows: list[dict[str, Any]] = []
     # #6225: a ticket a relink kept followed is waited on as a managed one.
     for ticket in [*managed_tickets(case), *followed_tickets(case)]:
-        if str(ticket.get("status") or "open") not in TICKET_ACTIVE:
+        if str(ticket.get("status") or "open") not in case_status.TICKET_ACTIVE:
             continue
         target = behaviors.by_id(ticket_target(ticket)) if behaviors is not None else None
         days = getattr(getattr(target, "sync", None), "stale_decision_days", None) or DEFAULT_STALE_DECISION_DAYS
@@ -2403,7 +2398,6 @@ async def ensure_ticket(
             f"{waiting.get('next_retry_at')}, before another one is opened"
         )
         return outcome
-    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     # #4331, #4835: the ticket lists the case's own affected members, as the case page builds them.
     scope = (
@@ -2961,8 +2955,6 @@ async def own_draft(
     *record* says a person opened it with all of them, or the policy would leave none, which only a person can open.
     #6870: the steps leave room for what :func:`targeted_draft` adds next for *target* and its *asset_lines*.
     """
-    from app.services.ctem.assets import case_versions as ctem_case_versions
-
     assets = None
     if with_assets:
         scope = None
@@ -2987,8 +2979,6 @@ async def own_draft(
 
 async def _shown_priority(db: AsyncSession, case: CtemCase) -> str:
     """The priority the page of a case with no severity shows now (#5645, #6865), ``""`` for any other or when unknown."""
-    from app.services.ctem.cases import cases_store as ctem_cases_store
-
     return "" if case.severity else await ctem_cases_store.shown_priority(db, case)
 
 
@@ -3032,8 +3022,6 @@ async def _plan_comment(
     The case link, the approved steps and the affected assets (*asset_lines*, those routed to the ticket's
     team), within the length the ticketing system takes: the assets keep at most half of it.
     """
-    from app.services.ctem.assets import case_versions as ctem_case_versions
-
     text = (
         f"XTM One: {case_reference(case, base_url)} is worked on this ticket. "
         "The ticket's own text, fields and status are left to its owner."
@@ -4777,8 +4765,6 @@ async def _assets_of_target(
     when a person chose that behaviour for the case (:func:`pinned_targets`) or routing gives it none; then the
     behaviours the ticket it replaces stands for (#6983). Nothing is written on the case.
     Raises ``AssetsUnreadError`` (#6983) when the devices of the case cannot be read."""
-    from app.services.ctem.ticketing import ticketing_targets as tt
-
     facts = list(await tt.case_asset_facts(db, case))
     assets = facts
     held = _standing(case)
@@ -4831,8 +4817,6 @@ async def relink_ticket(
     Without *key*, *target* is the behaviour of the ticket replaced: the new one is opened there, with the assets
     routed to it, and stays pinned when the replaced one was.
     """
-    from app.services.ctem.ticketing.ticketing_targets import correlation_for
-
     now = now or datetime.now(UTC)
     current = managed_ticket(case)
     wanted = (key or "").strip()
@@ -4861,7 +4845,7 @@ async def relink_ticket(
         # #6692: never from a ticket other open cases follow, whose reference may be another case's.
         others = await linked_cases(db, case, current) if current is not None else []
         same = current is not None and not others and ticket_target(current) == (target or PROFILE_TICKET_TARGET)
-        correlation = (((current or {}).get("sync") or {}).get("correlation") if same else "") or correlation_for(
+        correlation = (((current or {}).get("sync") or {}).get("correlation") if same else "") or tt.correlation_for(
             correlation_of(case), target or PROFILE_TICKET_TARGET
         )
         # #6448: whose ticket it is, before anything is written: what the case already knew of it, else what the
@@ -4946,11 +4930,9 @@ async def relink_ticket(
     attachment = ""
     stands: list[str] = []
     if target and behaviors is not None:
-        from app.services.ctem.ticketing.ticketing_targets import AssetsUnreadError
-
         try:
             asset_lines, attachment, stands = await _assets_of_target(db, case, behaviors, target, base_url=base_url)
-        except AssetsUnreadError:
+        except tt.AssetsUnreadError:
             return SyncOutcome(notes=[f"{ASSETS_UNREAD}: the case keeps its ticket, try again"], code="assets_unread")
     refused = await _gate_create(db, case, sync, integration=integration, now=now, by_person=by_person, steps=steps)
     if refused:
@@ -5106,9 +5088,6 @@ async def sync_one(
     row = await oc.current_version(db)
     if row is None or row.organization_id != case.organization_id:
         return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
-    from app.services.ctem.ticketing import ticket_behaviors as tb
-    from app.services.ctem.ticketing.ticketing_targets import uses_team_behaviors
-
     behaviors = await tb.load(db, row.organization_id)
     if move_to.strip() or adopt_url.strip():
         if not behaviors.any_configured:
@@ -5146,7 +5125,7 @@ async def sync_one(
             answer["refused"] = outcome.refused
         return answer
     relinked = relink_key.strip()
-    routed = uses_team_behaviors(behaviors) and not (detach or relinked or recreate)
+    routed = tt.uses_team_behaviors(behaviors) and not (detach or relinked or recreate)
     default = behavior = behaviors.default()
     # #6564: a key that names a repository says where its ticket lives, whatever the default behaviour is
     # connected to; any other key is read on the default one.
@@ -5162,7 +5141,7 @@ async def sync_one(
         # another one: when that behaviour opens no ticket any more, the answer says so and nothing changes.
         behavior = behaviors.by_id(ticket_target(replaced))
         adapter = (await _ticket_side(db, behaviors, replaced))[0]
-        if uses_team_behaviors(behaviors) and behavior is not None:
+        if tt.uses_team_behaviors(behaviors) and behavior is not None:
             target = behavior.id
     if detach and isinstance(adapter, str) and (held_ticket := managed_ticket(case)) is not None:
         # #6692: the ticket's own behaviour may be connected when the default one is not.
@@ -5420,8 +5399,6 @@ async def _former_shares(
     holds, what the names alone answer tells a reading that was corrected, which moves nothing, from an owner that
     changed. Raises ``AssetsUnreadError`` when that cannot be read.
     """
-    from app.services.ctem.ticketing import ticketing_targets as tt
-
     tickets = managed_tickets(case)
     before = [t for t in tickets if not (t.get("sync") or {}).get("stands_for")]
     if not before:
@@ -5546,8 +5523,6 @@ async def sync_case_routed(
     devices it carries (:func:`stands_for`), so a routing only our reading of the names corrected opens, moves and
     closes nothing. When the devices cannot be read, :func:`_follow_unread` reads the statuses alone.
     """
-    from app.services.ctem.ticketing import ticketing_targets as tt
-
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
     # #6225: the tickets a relink kept beside the managed ones are read status-only on every pass, each with
@@ -5895,8 +5870,6 @@ async def move_case_ticket(
     managed ticket is already on that behaviour changes nothing. A refused or failed creation
     keeps the old ticket.
     """
-    from app.services.ctem.ticketing import ticketing_targets as tt
-
     now = now or datetime.now(UTC)
     target = resolve_behavior(behaviors, to)
     if target is None:
@@ -6010,8 +5983,6 @@ async def adopt_case_ticket(
     retired from the sync (left as it is on its tracker). Idempotent: a ticket already managed
     changes nothing. *hand_steps* (#6448), the approved steps, are one more comment, once per plan.
     """
-    from app.services.ctem.ticketing.ticketing_targets import correlation_for
-
     now = now or datetime.now(UTC)
     key = ticket_key_of(reference)
     if not key:
@@ -6044,7 +6015,7 @@ async def adopt_case_ticket(
         remote = await adapter.read_status(key)
     except TicketingError as exc:
         return SyncOutcome(error=str(exc), notes=[f"{key} could not be read"], code="key_unreadable")
-    correlation = correlation_for(correlation_of(case), target.id)
+    correlation = tt.correlation_for(correlation_of(case), target.id)
     notes: list[str] = []
     try:
         add_labels = getattr(adapter, "add_labels", None)
@@ -6145,9 +6116,7 @@ def plan_of_decision(payload: Any, ask: Any = None, option: Any = None, label: A
     #6637: nothing unless the answer approves (``ctem_gate_answer.approves_mobilize``): an option that refuses,
     holds, waits or closes approved no step, and neither did an answer in the person's own words.
     """
-    from app.services.ctem.decisions.gate_answer import approves_mobilize
-
-    if not approves_mobilize(option, _label_of(ask, option, label)):
+    if not gate_answer.approves_mobilize(option, _label_of(ask, option, label)):
         return [], ""
     return _held_steps(payload, ask, option)
 
@@ -6234,15 +6203,13 @@ class MobilizeStanding:
 
 def standing_of(rows: Iterable[tuple[Any, Any, Any, Any]]) -> MobilizeStanding:
     """:class:`MobilizeStanding` of *rows*, ``(work item id, payload, ask, answer)`` newest answer first. Pure."""
-    from app.services.ctem.decisions.gate_answer import approves_mobilize
-
     newest_item, unapproved = "", list[str]()
     for item_id, payload, ask, answer in rows:
         said = answer if isinstance(answer, dict) else {}
         option = said.get("option")
         first = not newest_item
         newest_item = newest_item or str(item_id)
-        if approves_mobilize(option, _label_of(ask, option, said.get("label"))):
+        if gate_answer.approves_mobilize(option, _label_of(ask, option, said.get("label"))):
             steps, source = plan_of_decision(payload, ask, option, said.get("label"))
             return MobilizeStanding(first, steps, source, unapproved, newest_item)
         if first:
@@ -6268,20 +6235,15 @@ async def apply_written_approval(
     nothing is never applied, and steps the decision holds are never taken unsaid: the caller passes *steps*.
     Raises :class:`ctem_cases.CaseRuleError` (:data:`NO_MOBILIZE_APPROVAL`).
     """
-    from app.services.ctem.cases import cases as rules
-    from app.services.ctem.cases.gate_answers import person_answered_decision
-    from app.services.ctem.decisions.gate_answer import approves_mobilize
-    from app.services.ctem.decisions.gate_order import MOBILIZE
-
-    _person, item, decision, gate, option, label, _words = await person_answered_decision(
+    _person, item, decision, gate, option, label, _words = await gate_answers.person_answered_decision(
         db, case, decision_item_id, template=NO_MOBILIZE_APPROVAL
     )
     why = ""
-    if gate != MOBILIZE:
+    if gate != ctem_gate_order.MOBILIZE:
         why = f"decision {item.id} is not a Mobilize decision"
     elif str(item.id) != standing.newest_item:
         why = f"decision {item.id} is not the newest Mobilize answer of the case"
-    elif option.strip() and not approves_mobilize(option, _label_of(decision.ask, option, label)):
+    elif option.strip() and not gate_answer.approves_mobilize(option, _label_of(decision.ask, option, label)):
         why = f'decision {item.id} was answered "{str(label or option).strip()}", which approves no ticket'
     elif not option.strip() and standing.unapproved and not steps:
         why = f"decision {item.id} holds steps, and the call does not say which ones the person approved"
@@ -6390,7 +6352,6 @@ async def apply_inbound_status(
     row = await oc.current_version(db)
     if row is None:
         return None
-    from app.services.ctem.ticketing import ticket_behaviors as tb
 
     behaviors = await tb.load(db, row.organization_id)
     # #5258: the behaviour on this integration maps the status with its own settings, the Default first.
@@ -6466,7 +6427,6 @@ async def ticketing_target(db: AsyncSession) -> dict[str, Any]:
     Reads the behaviours only (no credential, no remote call): ``connected`` false
     carries the reason and the settings link the screens show, never an error.
     """
-    from app.services.ctem.ticketing import ticket_behaviors as tb
     from app.services.organization import profile as oc
 
     row = await oc.current_version(db)

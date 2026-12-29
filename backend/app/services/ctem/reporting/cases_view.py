@@ -47,29 +47,52 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
-from app.services.ctem.assets import identifier_index, version_match, version_missing
+from app.services.ctem.assets import (
+    case_assets,
+    case_signal_devices,
+    identifier_index,
+    object_references,
+    version_match,
+    version_missing,
+)
 from app.services.ctem.assets.asset_keys import asset_key
 from app.services.ctem.assets.product_fixes import product_fixes
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_audit as audit
-from app.services.ctem.cases import case_due, case_facts, review_gate, view_generation
+from app.services.ctem.cases import (
+    case_due,
+    case_facts,
+    evidence_requests,
+    relevance_record,
+    review_gate,
+    scoping_verdicts,
+    source_signals,
+    view_generation,
+)
+from app.services.ctem.cases import case_owner as ctem_case_owner
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import cases_source as ctem_cases_source
 from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases import data_context_loop as data_loop
 from app.services.ctem.cases.case_scoping_origin import current_scoping, merged_from
 from app.services.ctem.cases.detection_platform import detection_platform
 from app.services.ctem.cases.patch_case_title import title_version_gap
-from app.services.ctem.core import own_session
+from app.services.ctem.core import access as ctem_access
+from app.services.ctem.core import case_header_text, own_session
 from app.services.ctem.core.verticals import VERTICAL_CYBER, normalize_vertical
 from app.services.ctem.decisions.remediation_decision import checks_versions
+from app.services.ctem.risks import accepted_presence
+from app.services.ctem.scoping import case_relevance, exposure_read, trigger_rules
+from app.services.ctem.signals import case_link
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.ticketing import ticketing
+from app.services.ctem.validation import validation_scenario as case_scenario
 
 logger = logging.getLogger(__name__)
 
 
 def _recorded_cves(events: list[Any]) -> dict[str, list[str]]:
     """The CVEs the duplicate sweep recorded on a case it re-keyed (#5606)."""
-    from app.services.ctem.scoping import case_relevance
-
     return case_relevance.recorded_cves(events)
 
 
@@ -283,16 +306,6 @@ class ViewerView:
         )
 
 
-
-
-
-
-
-
-
-
-
-
 def _seen_key(user_id: str, vertical: str) -> str:
     return f"ctem:cases:seen:{user_id}:{vertical}"
 
@@ -317,8 +330,6 @@ def _build_lock_key(user_id: str, vertical: str, generation: str) -> str:
     return f"ctem:cases:view-build:{user_id}:{vertical}:{generation}"
 
 
-
-
 SIGNAL_SOURCE = "signal"
 
 
@@ -333,8 +344,6 @@ async def signal_members(db: Any, user_id: str, *, only: list[uuid.UUID] | None 
     With *only* (the signal ids of the one case a read renders, #3164), only those are read:
     the same rule, never every case-bound signal of the organization for one case.
     """
-    from app.services.ctem.core import access as ctem_access
-
     try:
         user = await db.get(User, uuid.UUID(str(user_id)))
     except (ValueError, TypeError):
@@ -427,9 +436,8 @@ async def viewer_view(
     async with timed("view"):
         view = await _product_view(db, user_id, vertical, fresh=fresh, members=members, stale_ok=stale_ok)
     # #6227: the ticketing pass's lap the case tickets are read against (one Redis read at most every 30 s).
-    from app.services.ctem.ticketing.ticketing import refresh_sync_lap
 
-    await refresh_sync_lap()
+    await ticketing.refresh_sync_lap()
     if members:
         view = await _with_signal_facts(db, user_id, view, members)
     seen = set(view.issues) | set(view.unavailable)
@@ -471,10 +479,9 @@ async def _with_signal_facts(db: Any, user_id: str, view: ViewerView, members: l
     missing = [m for m in members if m.startswith(prefix) and m not in view.issues]
     if not missing:
         return view
-    from app.services.ctem.cases import cases_source as source
 
     async with timed("signal-facts"):
-        fresh = await source.signal_member_issues(db, user_id, [m[len(prefix) :] for m in missing])
+        fresh = await ctem_cases_source.signal_member_issues(db, user_id, [m[len(prefix) :] for m in missing])
     if not fresh:
         return view
     read = {issue.member_id: issue for issue in fresh}
@@ -488,13 +495,11 @@ def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
     source reader recorded it from an OpenAEV issue (``evidence.source_issue``): a listener delivery
     names a scenario or a run, which carries its own ``platform_url`` instead.
     """
-    from app.services.ctem.signals.signals import module_entity_id
-
     external_id = (signal.source_external_id or "").strip() or None
     provider = (signal.source_provider or "").lower()
     if provider == "opencti":
         # A composite dedupe key (path 11: <OpenCTI id>:<organization id>) pivots to the OpenCTI id alone.
-        return module_entity_id(provider, external_id, evidence)
+        return ctem_signals.module_entity_id(provider, external_id, evidence)
     if provider == "openaev" and evidence.get("source_issue"):
         return external_id
     return None
@@ -506,8 +511,6 @@ def surface_change(trigger_path: str | None, evidence: dict[str, Any]) -> str | 
     One trigger path carries several facts, and the page says why the case is there: a new port is not a new
     asset, and an asset only one source knows may be internal.
     """
-    from app.services.ctem.scoping.exposure_read import is_unknown_asset
-
     if trigger_path != "surface_drift":
         return None
     if evidence.get("crypto_change"):
@@ -515,7 +518,7 @@ def surface_change(trigger_path: str | None, evidence: dict[str, Any]) -> str | 
     if evidence.get("new_port"):
         return "new_port"
     event = evidence.get("event")
-    if is_unknown_asset(evidence):
+    if exposure_read.is_unknown_asset(evidence):
         return "unknown_asset"
     if event == "asset_created" and "internet_facing" in evidence:
         facing = str(evidence["internet_facing"]).lower() == "true"
@@ -525,9 +528,6 @@ def surface_change(trigger_path: str | None, evidence: dict[str, Any]) -> str | 
 
 def signal_detail(signal: Any) -> dict[str, Any]:
     """What a signal member is, as a case row names it (#1936): never its id as a label."""
-    from app.services.ctem.assets.object_references import object_reference
-    from app.services.ctem.signals.signals import provider_name, signal_path_label
-
     # What the row's "Open in <Module>" pivot needs (#1357): the source's own id of the object, and
     # the link to it the delivery carried (OpenCRQ, OpenCTI: link; OpenAEV: platform_url), http(s) only.
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
@@ -542,10 +542,10 @@ def signal_detail(signal: Any) -> dict[str, Any]:
     return {
         "name": (signal.subject_label or signal.subject_ref or None),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": signal_path_label(signal.trigger_path, signal.lens) or None,
+        "trigger_path_label": ctem_signals.signal_path_label(signal.trigger_path, signal.lens) or None,
         "lens": signal.lens,
         "source_provider": signal.source_provider,
-        "source_name": provider_name(signal.source_provider),
+        "source_name": ctem_signals.provider_name(signal.source_provider),
         "source_external_id": _pivot_id(signal, evidence),
         "source_link": link,
         "surface_change": surface_change(signal.trigger_path, evidence),
@@ -554,7 +554,9 @@ def signal_detail(signal: Any) -> dict[str, Any]:
         # (``listed_names.listed_assets``) name the host it stands for.
         "assets": (
             [signal.subject_ref]
-            if signal.subject_kind == "asset" and signal.subject_ref and not object_reference(signal.subject_ref)
+            if signal.subject_kind == "asset"
+            and signal.subject_ref
+            and not object_references.object_reference(signal.subject_ref)
             else []
         ),
         "first_seen_at": signal.first_seen_at.isoformat() if signal.first_seen_at else None,
@@ -642,7 +644,6 @@ async def source_signal_members(db: Any, seen: set[str], *, only: list[uuid.UUID
     """
     if not seen or (only is not None and not only):
         return set()
-    from app.services.ctem.cases.source_signals import SOURCE_PATHS
 
     issue = CtemSignal.evidence["source_issue"].as_string()
     wanted = sorted(seen)
@@ -651,7 +652,7 @@ async def source_signal_members(db: Any, seen: set[str], *, only: list[uuid.UUID
         for start in range(0, len(wanted), _SEEN_CHUNK):
             query = select(CtemSignal.id).where(
                 CtemSignal.case_id.is_not(None),
-                CtemSignal.source_provider.in_(tuple(SOURCE_PATHS)),
+                CtemSignal.source_provider.in_(tuple(source_signals.SOURCE_PATHS)),
                 issue.in_(wanted[start : start + _SEEN_CHUNK]),
             )
             if only is not None:
@@ -1136,11 +1137,9 @@ async def _product_view(
 
 
 async def _build_view(db: Any, client: Any, user_id: str, vertical: str, generation: str) -> ViewerView:
-    from app.services.ctem.reporting import cases_view as ctem_cases_view
-
     started = time.perf_counter()
     async with timed("source"):
-        view: ViewerView = await ctem_cases_view.read_view(db, user_id, vertical)
+        view: ViewerView = await read_view(db, user_id, vertical)
     logger.info(
         "CTEM cases: view of %s built in %.0f ms (vertical %s, generation %s, %d issues, missing %s)",
         user_id,
@@ -1189,10 +1188,8 @@ async def _case_view(db: Any, client: Any, user_id: str, vertical: str, members:
     Same rules as a whole view: what the viewer cannot read stays out (Restricted),
     an id seen before from a product that does not answer now is marked unavailable.
     """
-    from app.services.ctem.reporting import cases_view as ctem_cases_view
-
     async with timed("source"):
-        view: ViewerView = await ctem_cases_view.read_case_view(db, user_id, vertical, members)
+        view: ViewerView = await read_case_view(db, user_id, vertical, members)
     await _seen_while_missing(client, user_id, vertical, view)
     view.unavailable &= set(members)
     return view
@@ -1226,22 +1223,6 @@ async def _keep_case_view(client: Any, key: str, view: ViewerView) -> None:
         await client.set(key, view.to_json(), ex=VIEW_TTL_SECONDS)
     except Exception:
         logger.info("CTEM cases: case view not kept for %s", key, exc_info=True)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _member_id(row: CtemCaseIssue) -> str:
@@ -1656,9 +1637,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
 
 def _tickets_as_read(case: CtemCase) -> list[Any]:
     """#5415, #6227: the case's tickets, a managed one not read in a full lap of the pass marked read overdue."""
-    from app.services.ctem.ticketing.ticketing import with_read_age
-
-    return with_read_age(case)
+    return ticketing.with_read_age(case)
 
 
 #: The running-versions record of a case (``ctem_case_version_history.KIND``, #1694).
@@ -1726,9 +1705,12 @@ def _clean_read(read: dict[str, Any] | None) -> dict[str, Any] | None:
     """An agent read as the header draws it (#5284): what and agent with no id or internal step."""
     if read is None:
         return None
-    from app.services.ctem.core.case_header_text import clean_header_text, header_text
 
-    return {**read, "what": header_text(read.get("what")), "agent": clean_header_text(read.get("agent")) or None}
+    return {
+        **read,
+        "what": case_header_text.header_text(read.get("what")),
+        "agent": case_header_text.clean_header_text(read.get("agent")) or None,
+    }
 
 
 def case_position(
@@ -1754,12 +1736,10 @@ def case_position(
     scenario) never decide a position: those kinds take their phase from their kind alone, so the
     answer is the one the served events gave, for every viewer.
     """
-    from app.services.ctem.cases.evidence_requests import agent_evidence_wait
-
     del view  # the position of a case is the same for every viewer who sees the case
     rows = [row for row in events if row.kind != VERSIONS_KIND]
     position = audit.position(rows, owner)
-    position["evidence_read"] = _clean_read(agent_evidence_wait(rows))
+    position["evidence_read"] = _clean_read(evidence_requests.agent_evidence_wait(rows))
     if state in CLOSED_STATES:
         position["waiting_on"] = None
         position["evidence_read"] = None
@@ -1774,10 +1754,6 @@ DETECTION_GAP_KIND = "detection_gap"
 
 #: The sightings one gap keeps on the case, newest last (#4380).
 MAX_GAP_SIGHTINGS = 50
-
-
-
-
 
 
 def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
@@ -1834,8 +1810,6 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
 COVERED_OUTCOME = "covered"
 #: #6043: the applied change kinds that cover a detection gap of their technique.
 DETECTION_CHANGE_KINDS: frozenset[str] = frozenset({"detection_rule", "configuration", "control_restored"})
-
-
 
 
 def applied_detection_changes_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
@@ -2360,16 +2334,15 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     ``factors`` ``None`` on a record written before they were. ``below_bar_settled`` is served when the
     record carries it (#6415). A read path: nothing is written.
     """
-    from app.services.ctem.cases import relevance_record, scoping_verdicts
-    from app.services.ctem.scoping import case_relevance
-
     current = current_scoping(row for row in events if row.at is not None)
     if current is None:
         return None
     newest, written = current
     at = review_gate.aware(newest.at)
     records = [
-        row for row in written if row.kind == case_relevance.RELEVANCE_KIND and row.at is not None and review_gate.aware(row.at) == at
+        row
+        for row in written
+        if row.kind == case_relevance.RELEVANCE_KIND and row.at is not None and review_gate.aware(row.at) == at
     ]
     relevance = case_relevance.relevance_of(records[-1].evidence) if records else None
     headline = scoping_verdicts.scoping_headline(newest.reason, relevance)
@@ -2486,7 +2459,6 @@ async def with_opening_pir(db: Any, body: dict[str, Any], case: Any) -> None:
     case_id = getattr(case, "id", None)
     if case_id is None:
         return
-    from app.services.ctem.scoping.trigger_rules import threshold_for
 
     try:
         query = select(
@@ -2515,7 +2487,9 @@ async def with_opening_pir(db: Any, body: dict[str, Any], case: Any) -> None:
         logger.info("CTEM cases: the organization profile was not read for the opening PIR", exc_info=True)
     kind = "threat" if any(r.trigger_path == "relevant_threat" for r in rows) else "vulnerability"
     bars = getattr(profile, "pir_min_scores", None) or {}
-    found = opening_pir_of(signals, bars, threshold_for(getattr(profile, "prioritization_policy", None), kind))
+    found = opening_pir_of(
+        signals, bars, trigger_rules.threshold_for(getattr(profile, "prioritization_policy", None), kind)
+    )
     if found is None:
         return
     stored = await _stored_pir(db, found["id"])
@@ -2531,12 +2505,8 @@ async def with_case_pir(db: Any, body: dict[str, Any], case: Any) -> None:
     await with_scoping_pir(db, body)
 
 
-
-
 def _data_context_for(events: Any) -> dict[str, Any] | None:
     """The data context of a post-quantum case (#3879): the newest suggestion and confirmation."""
-    from app.services.ctem.cases import data_context_loop as data_loop
-
     return data_loop.view_for(events)
 
 
@@ -2550,19 +2520,11 @@ def risk_for(events: list[CtemCaseEvent], view: ViewerView) -> dict[str, Any] | 
     return {**risk, "restricted": False}
 
 
-
-
 #: An OpenCTI draft page: the package still sits in a draft (#1453, #1480); the same
 #: pattern ``threat_package.record_threat_package`` accepts.
 _DRAFT_PAGE = re.compile(
     r"^https?://[^\s/?#]+(?:/[A-Za-z0-9._-]+)*/data/import/draft/[0-9a-fA-F-]{36}(?:/[A-Za-z0-9._-]*)?$"
 )
-
-
-
-
-
-
 
 
 def approved_package(events: list[CtemCaseEvent]) -> str | None:
@@ -2577,8 +2539,6 @@ def approved_package(events: list[CtemCaseEvent]) -> str | None:
         return None
     newest = review_gate.newest_review_gate(events)
     return (newest.issue or None) if newest is not None else None
-
-
 
 
 def package_review(events: list[CtemCaseEvent]) -> str | None:
@@ -2608,7 +2568,11 @@ def package_review(events: list[CtemCaseEvent]) -> str | None:
 
 #: The package state of a review that stops it, whatever its page says (#1573).
 #: A refusal or a re-plan stops only the package recorded before its answer (#1677, :func:`package_review`).
-_STOPPED_BY_REVIEW = {review_gate.REVIEW_WAITING: "awaiting_review", review_gate.REVIEW_REJECTED: "rejected", review_gate.REVIEW_REPLAN: "replan"}
+_STOPPED_BY_REVIEW = {
+    review_gate.REVIEW_WAITING: "awaiting_review",
+    review_gate.REVIEW_REJECTED: "rejected",
+    review_gate.REVIEW_REPLAN: "replan",
+}
 
 
 def threat_package_state(package: dict[str, Any], review: str | None = None) -> str:
@@ -2664,13 +2628,8 @@ def threat_package_for(
 
 def _served_history(events: list[CtemCaseEvent], page: int | None = None) -> list[CtemCaseEvent]:
     """The history rows a case read serves: the records only rules read left out, then the newest *page* (#2429)."""
-    from app.services.ctem.risks.accepted_presence import KIND as LISTED_KIND
-    from app.services.ctem.signals.case_link import COVERED_KIND
-
-    rows = [e for e in events if e.kind not in (VERSIONS_KIND, COVERED_KIND, LISTED_KIND)]
+    rows = [e for e in events if e.kind not in (VERSIONS_KIND, case_link.COVERED_KIND, accepted_presence.KIND)]
     return rows if page is None else rows[:page]
-
-
 
 
 def _rank(row: CtemCaseIssue, view: ViewerView) -> tuple:
@@ -2709,10 +2668,6 @@ def hydrate(
         )
         for r in visible
     ] + [{"restricted": True} for _ in range(restricted)]
-    from app.services.ctem.assets import case_assets
-    from app.services.ctem.cases import case_owner as ctem_case_owner
-    from app.services.ctem.validation import validation_scenario as case_scenario
-
     return {
         **head,
         # Where it stands, as the list rows read it (#4362): the case page's why line names the gate it waits on.
@@ -3002,15 +2957,16 @@ def names_asset(rows: list[CtemCaseIssue], view: ViewerView, asset: str) -> bool
     A name says no more than itself: it answers for every device that has it, whatever the case adds to tell
     two of them apart (#6688).
     """
-    from app.services.ctem.assets.case_signal_devices import plain_name
-
     wanted = asset_key(asset)
     for row in visible_members(rows, view):
         issue = view.issues.get(_member_id(row))
         if issue is None:
             continue
         held = dict(issue.asset_ids)
-        if any(wanted in (asset_key(n), asset_key(plain_name(n, held.get(n, "")))) for n in issue.assets):
+        if any(
+            wanted in (asset_key(n), asset_key(case_signal_devices.plain_name(n, held.get(n, ""))))
+            for n in issue.assets
+        ):
             return True
     return False
 
@@ -3048,8 +3004,6 @@ async def acts_on_case(db: Any, user: Any, rows: list[CtemCaseIssue], vertical: 
     read only (Sam, 24 Nov 2026) and no right is no CTEM at all (#2441).
     *rows* and *vertical* are kept for the callers' symmetry with the read.
     """
-    from app.services.ctem.core import access as ctem_access
-
     return await ctem_access.may_decide(db, user)
 
 
@@ -3067,7 +3021,6 @@ async def user_sees_case(db: Any, user_id: Any, case_id: Any, vertical: Any = No
     """
     import uuid
 
-    from app.services.ctem.cases import cases_store as store
     from app.services.organizations import get_primary
 
     try:
@@ -3075,7 +3028,6 @@ async def user_sees_case(db: Any, user_id: Any, case_id: Any, vertical: Any = No
         uuid.UUID(str(user_id))
     except (ValueError, TypeError):
         return False
-    from app.services.ctem.core import access as ctem_access
 
     # No CTEM without a right (#2441), re-read at delivery time.
     if await ctem_access.level(db, str(user_id)) is None:
@@ -3100,7 +3052,6 @@ async def user_sees_case(db: Any, user_id: Any, case_id: Any, vertical: Any = No
 
 async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
     """One viewer's view of the shared cases (``ctem_cases_view.ViewerView``) from their own read."""
-    from app.services.ctem.reporting.cases_view import ViewerView
     from app.services.organizations import get_primary
 
     vertical = normalize_vertical(vertical)
@@ -3118,10 +3069,16 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
     lap("members")
     # The primary asset index needs no product answer (#4152): read in a session of its own while the
     # products answer, it was 1.0 to 2.7 s after them on ctem.one (1,673 members).
-    reach = asyncio.create_task(ctem_cases_source._primary_asset_reach_apart(primary.id)) if primary is not None else None
+    reach = (
+        asyncio.create_task(ctem_cases_source._primary_asset_reach_apart(primary.id)) if primary is not None else None
+    )
     # The signal members need no product answer either (#4152): read beside them in a session of their
     # own, they were 0.6 to 2.9 s after them on ctem.one (1,934 members), their OpenCTI lookup included.
-    signals = asyncio.create_task(ctem_cases_source._signal_members_apart(primary.id, user_id)) if primary is not None else None
+    signals = (
+        asyncio.create_task(ctem_cases_source._signal_members_apart(primary.id, user_id))
+        if primary is not None
+        else None
+    )
     # The inventory's identifier index needs no product answer either (#4152): the asset identity fold
     # read it after the signals, 1.9 to 3.0 s on ctem.one (1,935 members). Only a case whose members
     # pass the lookup cap reads it: the fold of a smaller one looks its names up as asked (it reads the
@@ -3199,8 +3156,6 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
     #6303: the signal members are read beside the products and the access checks, in a session of
     their own as :func:`read_view` reads them, and each step is a phase of the request's timings.
     """
-    from app.services.ctem.reporting.cases_view import ViewerView, timed
-
     vertical = normalize_vertical(vertical)
     out = ctem_cases_source.SourceRead()
     wanted: dict[str, list[str]] = {}
@@ -3251,7 +3206,6 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
 async def _case_signals_apart(user_id: str, ids: list[str]) -> list[SourceIssue]:
     """The signal members *ids* of one case *user_id* may read, in a session of its own (#6303), not folded:
     the case view folds its members together. An error fails the view, as the read on the request did."""
-    from app.services.ctem.reporting.cases_view import timed
     from app.services.organizations import get_primary
 
     async with timed("source-signals"), own_session.open_session() as own:
