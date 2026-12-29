@@ -168,9 +168,10 @@ async def test_the_retry_pass_selects_version_not_verified_of_an_older_rule() ->
 
     db: Any = _Db()
     assert await store.recheck_lookup_failed(db, now=NOW, batch=50) == {}
-    sql = statements[0]
+    discards, sql = statements
+    assert "version_not_affected" in discards and str(gate.VERSION_RULE) in discards
     assert "version_not_verified" in sql and "version_rule" in sql and "fixed_version_source" in sql
-    assert str(gate.VERSION_RULE) in sql
+    assert str(gate.HELD_VERSION_RULE) in sql
     assert "incomplete" in sql and "LIMIT" in sql
 
 

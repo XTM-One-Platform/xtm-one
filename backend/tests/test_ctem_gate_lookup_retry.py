@@ -396,7 +396,7 @@ async def test_the_retry_pass_selects_failed_unmatched_decisions_due_by_backoff(
             return _Result()
 
     assert await store.recheck_lookup_failed(_Db(), now=NOW, batch=50) == {}
-    sql = statements[0]
+    sql = statements[-1]
     assert "ctem_signals.state" in sql and "reason_code" in sql and "subject_unresolved" in sql
     for key in ("incomplete", "lookup_attempts", "threat_lookup", "cve_lookup", FAILED):
         assert key in sql, key
