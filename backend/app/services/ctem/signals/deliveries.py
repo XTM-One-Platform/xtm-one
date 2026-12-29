@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from app.services.ctem_signal_listeners import Listener
+    from app.services.ctem.signals.listener import Listener
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,7 @@ _NONE = SourceDeliveries()
 
 def of(provider: str) -> SourceDeliveries:
     """What *provider* declared for its deliveries; nothing to do when it declared none."""
-    from app.services.ctem_signal_sources import DELIVERY_READERS
+    from app.services.ctem.signals.source_paths import DELIVERY_READERS
 
     module = DELIVERY_READERS.get(provider)
     if not module:

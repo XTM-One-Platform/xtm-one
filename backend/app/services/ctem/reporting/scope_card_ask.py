@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""Completing the ask of a scope card."""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import Mapping
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services import ctem_validation_scope_card
+
+logger = logging.getLogger(__name__)
+
+
+async def complete_gate_ask(
+    db: AsyncSession, correlation_key: object, ask: Any, *, payload: object = None, user_id: object = None
+) -> Any:
+    """*ask* of a validation gate completed with the scopes its case serves (#6272).
+
+    Never fails the write: any other key, an atomic or scoped gate, a case or profile that cannot be read
+    leaves the ask as given.
+    """
+    if not isinstance(ask, Mapping) or not ask:
+        return ask
+    case_id = ctem_validation_scope_card._gate_case(correlation_key)
+    if case_id is None:
+        return ask
+    from app.services.ctem_validation_scenario import is_atomic_gate, is_scoped_gate
+
+    if is_atomic_gate(payload) or is_scoped_gate(payload, ask):
+        return ask
+    from app.models.ctem_case import CtemCase
+    from app.services import ctem_case_asset_retire, ctem_validation_scopes, ctem_validation_targets
+    from app.services.ctem.reporting import validation_target_checks
+
+    try:
+        assets = await validation_target_checks.case_assets(db, case_id, user_id)
+        if not assets:
+            return ask
+        async with db.begin_nested():
+            case = await db.get(CtemCase, case_id)
+            if case is None or not isinstance(getattr(case, "organization_id", None), uuid.UUID):
+                return ask
+            scopes = await ctem_validation_scopes.for_assets(db, case.organization_id, assets)
+        held = await ctem_case_asset_retire.autonomy_waits(db, case, ctem_validation_targets.GATE)
+    except Exception:  # the card is written whatever the scopes answer
+        logger.info("CTEM validation scope card: scopes unreadable for case %s", case_id, exc_info=True)
+        return ask
+    return ctem_validation_scope_card.compose(ask, scopes, held=held)

@@ -14,9 +14,6 @@ from typing import Any
 
 from app.services.ctem_code_findings import FindingSpec
 
-#: The kind of every source read on the schedule, as the signal sources dialog lists it (``<provider>:sync``).
-SOURCE_KIND = "sync"
-
 
 class CutReadError(Exception):
     """A read that failed or went past its bound: it records and closes nothing."""
