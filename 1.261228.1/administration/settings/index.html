@@ -3766,6 +3766,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#mcp-clients" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MCP clients
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#emergency-stop" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5040,6 +5051,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#mcp-clients" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MCP clients
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#emergency-stop" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5606,14 +5628,16 @@
 <p>It is off by default because it exposes this instance's configuration surface rather than a connected platform's content. Each caller only reaches what they can already see and manage in the UI, and every write goes through the same permission gates as the REST API.</p>
 <p>Once enabled, the card also offers downloadable installer packages (Claude Code, Claude Desktop, Agent Plugins) — the same ones users get in their profile, so you can review exactly what is handed out. With <strong>One-click install</strong> on, a download creates a new personal API key for the downloading user and writes it into the package; those key creations appear in the audit log like any other, and revoking a key cuts off only the client it was made for. See <a href="../../usage/resources/platform-tools-mcp-server/"><code>Platform tools MCP server</code></a> for details.</p>
 <h2 id="security">Security</h2>
-<p><code>Security</code> is where administrators check the platform's security posture, set its security options and tool approvals, configure sign-in, connect secret vaults, review personal API keys and hold the emergency stop token. It has eight sections, each with its own address:</p>
+<p><code>Security</code> is where administrators check the platform's security posture, set its security options and tool approvals, configure sign-in, connect secret vaults, review personal API keys, register MCP clients and hold the emergency stop token. It has ten sections, each with its own address:</p>
 <ul>
 <li><code>Security audit</code> (<code>/settings/security</code>, the section the tab opens on)</li>
 <li><code>Security options</code> (<code>/settings/security/options</code>)</li>
 <li><code>Tool approvals</code> (<code>/settings/security/approvals</code>)</li>
 <li><code>Authentication</code> (<code>/settings/security/authentication</code>)</li>
+<li><code>Provisioning</code> (<code>/settings/security/provisioning</code>)</li>
 <li><code>Secret vaults</code> (<code>/settings/security/vaults</code>)</li>
 <li><code>API keys</code> (<code>/settings/security/api-keys</code>)</li>
+<li><code>MCP clients</code> (<code>/settings/security/mcp-clients</code>)</li>
 <li><code>Emergency stop</code> (<code>/settings/security/emergency</code>)</li>
 <li><code>Memory purge</code> (<code>/settings/security/memory</code>)</li>
 </ul>
@@ -6042,13 +6066,13 @@
 <td><code>mcp.client_id_metadata_documents</code></td>
 <td><code>MCP_CIMD_ENABLED</code></td>
 <td><code>false</code></td>
-<td>A client naming its own metadata document as its client_id (claude.ai, Claude Code, VS Code) is refused at /mcp/oauth/authorize and its tokens no longer refresh: it then needs dynamic registration or an API key. The platform no longer fetches client documents.</td>
+<td>A client naming its own metadata document as its client_id (claude.ai, Claude Code, VS Code) is refused at /mcp/oauth/authorize and its tokens no longer refresh: it must then be registered or use an API key. The platform no longer fetches client documents.</td>
 </tr>
 <tr>
 <td><code>mcp.dynamic_client_registration</code></td>
 <td><code>MCP_DCR_ENABLED</code></td>
 <td><code>false</code></td>
-<td>MCP clients can no longer register themselves (POST /mcp/oauth/register answers 403): an MCP client such as Claude Desktop or Cursor then needs an API key. Clients registered before keep working.</td>
+<td>MCP clients can no longer register themselves (POST /mcp/oauth/register answers 403): an MCP client with no metadata document then needs an administrator to register it by hand, or an API key. Clients registered before keep working.</td>
 </tr>
 <tr>
 <td><code>mcp.end_access_on_password_change</code></td>
@@ -6066,7 +6090,7 @@
 <td><code>mcp.registered_client_access_limit</code></td>
 <td><code>MCP_REGISTERED_CLIENT_ACCESS_LIMIT</code></td>
 <td><code>true</code></td>
-<td>An MCP client that registered itself must ask the person for authorization again 90 days after the last one, as a client with a metadata document already does. An access older than that ends at its next refresh.</td>
+<td>A registered MCP client must ask the person for authorization again 90 days after the last one, as a client with a metadata document already does. An access older than that ends at its next refresh.</td>
 </tr>
 <tr>
 <td><code>mcp.require_resource</code></td>
@@ -6151,6 +6175,17 @@
 <p><code>Revoke</code> stops a key at once, on every surface, and notifies its owner in the notification bell. A revoked key stays listed as revoked; its owner can delete it but not reactivate it. The key provisioned by <code>ADMIN_TOKEN</code> cannot be revoked here: unset the variable to remove it. Revoking is recorded in the audit log, like creating, changing and deleting a key.</p>
 <p>A user's own keys are also on the <code>API Keys</code> tab of their page in <code>Users</code>, with the same <code>Revoke</code>.</p>
 <p>Scripts use <code>GET /api/v1/admin/api-keys</code> (with <code>status</code>, <code>issue</code>, <code>search</code>, <code>owner_id</code> - repeat it for several owners -, <code>limit</code> and <code>offset</code>; <code>with_summary=true</code> adds totals over every matching key, not only the page) and <code>POST /api/v1/admin/api-keys/{id}/revoke</code>.</p>
+<h3 id="mcp-clients">MCP clients</h3>
+<p><code>MCP clients</code> lists the applications registered on the platform to sign people in with OAuth over MCP, and registers one by hand. Use it for an application that asks for a client ID, such as an automation tool or another XTM One: it does not need <code>MCP client self-registration</code>, which stays off.</p>
+<ol>
+<li>Select <code>Register a client</code>.</li>
+<li>Give it a name. People see it on the page where they authorize the application.</li>
+<li>Add its redirect URIs, copied from the application: <code>https</code> addresses, or <code>http</code> on <code>localhost</code>, 10 at most. Each must match exactly what the application sends; an <code>http://localhost</code> address without a port accepts any port.</li>
+<li>Copy the client ID and paste it in the application. There is no client secret: leave that field empty. The application must use PKCE (<code>S256</code>).</li>
+</ol>
+<p>Each client shows who registered it (<code>An administrator</code>, or <code>Itself, not verified</code> when self-registration was on), its redirect URIs, when it was created and the last time a person authorized it, as far as the audit log goes back. A client registered by hand does not count towards <code>MCP_DCR_MAX_CLIENTS</code> and is never removed to make room for another.</p>
+<p><code>Remove</code> ends a client for everyone: it can no longer sign anyone in or renew its access, and an access it already holds ends within an hour. Registrations and removals are written to the audit log.</p>
+<p>An application that signs in with its own metadata document (claude.ai, Claude Code, VS Code) or with an API key is not registered, so it is not listed. Scripts use <code>GET</code>, <code>POST</code> (<code>name</code>, <code>redirect_uris</code>) and <code>DELETE</code> (<code>?client_id=</code>) on <code>/api/v1/admin/mcp-clients</code>.</p>
 <h3 id="emergency-stop">Emergency stop</h3>
 <p><code>Emergency stop</code> holds the emergency stop API token: generate, rotate or revoke
 the token that presses the <a href="../emergency-stop/">emergency stop</a> from outside a
@@ -6280,7 +6315,7 @@ used.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 23:54:59 UTC"><span class="timeago" datetime="2026-12-28T23:54:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 23:54:59 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 29, 2026 00:52:10 UTC"><span class="timeago" datetime="2026-12-29T00:52:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 29, 2026 00:52:10 UTC">2026-12-29</span>
   </span>
 
     
