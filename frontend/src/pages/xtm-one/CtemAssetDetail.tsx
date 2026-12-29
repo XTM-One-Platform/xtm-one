@@ -37,7 +37,7 @@ import { EntityPageHeader } from "@/components/ui/entity-page-header";
 import { AssetOverviewCard, AssetSection } from "./ctem/AssetOverview";
 import { AssetCryptoSection } from "./ctem/AssetCryptoSection";
 import { AssetPrimaryAssetsSection } from "./ctem/AssetPrimaryAssetsSection";
-import { ScopedFindingsSection, ScopedOpenCasesSection } from "./ctem/AssetScopeSections";
+import { ScopedFindingsSection, ScopedCasesSection } from "./ctem/AssetScopeSections";
 import { AssetSoftwareDialog } from "./ctem/AssetSoftwareDialog";
 import { deletableRows, recordRefs } from "./ctem/inventory-entries";
 import { InventoryDeleteAction } from "./ctem/InventoryDeleteAction";
@@ -367,7 +367,7 @@ export default function CtemAssetDetail() {
 
       {data && <AssetOverviewCard asset={data} />}
 
-      {data && <ScopedOpenCasesSection scope={{ assetId: data.id }} emptyLabel={t_i18n("No open case on this asset.")} />}
+      {data && <ScopedCasesSection scope={{ assetId: data.id }} emptyLabel={t_i18n("No open case on this asset.")} />}
 
       <ScopedFindingsSection scope="assets" id={id} emptyLabel={t_i18n("No finding on this asset.")} />
 

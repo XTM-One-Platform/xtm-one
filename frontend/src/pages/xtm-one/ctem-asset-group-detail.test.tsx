@@ -2,7 +2,7 @@
 // the table's page size, each row opening its asset; the members its source names that the inventory lacks are said.
 
 import { describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
@@ -70,21 +70,23 @@ vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
       software_ecosystem: i === 1 ? "npm" : null,
       main_value: `CVE-2026-000${i}`,
     }));
+    const wanted = (args[2] as { state: string[] }).state;
+    const listed = items.filter((f) => wanted.length === 0 || wanted.includes(f.state));
     return {
       isLoading: false,
       isError: false,
       refetch: () => undefined,
-      data: { items, total: items.length, offset: 0, limit: 25, counts: Object.fromEntries(["open", "ignored", "deleted", "fixed"].map((s) => [s, items.filter((f) => f.state === s).length])) },
+      data: { items: listed, total: listed.length, offset: 0, limit: 25, counts: Object.fromEntries(["open", "ignored", "deleted", "fixed"].map((s) => [s, items.filter((f) => f.state === s).length])) },
     };
   },
 }));
 
 vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useCtemCasesApi")>()),
-  useCtemCasesForAsset: (...args: unknown[]) => {
+  useCtemScopedCases: (...args: unknown[]) => {
     scoped.cases.push(args);
     const cases = Array.from({ length: state.cases }, (_, i) => ({ id: `c-${i}`, title: `Case ${i}`, state: "new", priority: "high", due_at: null }));
-    return { isLoading: false, isError: false, refetch: () => undefined, data: { cases, total: cases.length } };
+    return { isLoading: false, isError: false, refetch: () => undefined, data: { cases, total: cases.length, facet_counts: { status: { new: cases.length } } } };
   },
 }));
 
@@ -108,13 +110,17 @@ function renderPage() {
 
 describe("CtemAssetGroupDetail", () => {
   it.each([
-    [["ignored", "deleted"], 2],
-    [["open", "fixed", "fixed", "ignored", "ignored", "deleted"], 6],
-  ])("counts and lists the findings its source ignored or deleted, %o (#6858)", (ended, count) => {
+    [["ignored", "deleted"], 0, 2],
+    [["open", "fixed", "fixed", "ignored", "ignored", "deleted"], 1, 6],
+  ])("opens on the open findings and still reaches the ones its source ignored or deleted, %o (#6858, #7307)", (ended, open, count) => {
     Object.assign(state, { findings: count, ended });
     renderPage();
-    expect(screen.getAllByTestId("ctem-asset-finding-row")).toHaveLength(count);
+    expect(screen.queryAllByTestId("ctem-asset-finding-row")).toHaveLength(open);
     expect(screen.queryByText("No finding on the assets of this group.")).toBeNull();
+    expect(document.getElementById("asset-findings")?.textContent).toBe(`Findings${open}`);
+    const section = screen.getByTestId("ctem-asset-section-asset-findings");
+    fireEvent.click(within(section).getAllByRole("button", { name: "Clear all filters" })[0]);
+    expect(screen.getAllByTestId("ctem-asset-finding-row")).toHaveLength(count);
     expect(document.getElementById("asset-findings")?.textContent).toBe(`Findings${count}`);
     Object.assign(state, { findings: 0, ended: null });
   });
@@ -127,7 +133,7 @@ describe("CtemAssetGroupDetail", () => {
     scoped.findings.length = 0;
     scoped.cases.length = 0;
     renderPage();
-    expect(scoped.cases[scoped.cases.length - 1]).toEqual([{ assetGroup: "g-1" }, expect.objectContaining({ offset: 0, limit: 25 })]);
+    expect(scoped.cases[scoped.cases.length - 1]).toEqual([{ assetGroup: "g-1" }, expect.anything(), { offset: 0, limit: 25 }]);
     expect(scoped.findings[scoped.findings.length - 1]).toEqual(["asset-groups", "g-1", expect.objectContaining({ offset: 0, limit: 25 })]);
     expect(screen.getAllByTestId("ctem-asset-case-row")).toHaveLength(1);
     expect(screen.getAllByTestId("ctem-asset-finding-row")).toHaveLength(2);

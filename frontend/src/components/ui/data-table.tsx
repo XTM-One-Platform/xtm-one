@@ -343,6 +343,11 @@ export interface DataTableProps<T> {
   columns: DataTableColumn<T>[];
   rowKey: (row: T) => string;
   defaultSort?: DataTableSort;
+  /**
+   * The filters an untouched table opens with (#7307), per filter key: drawn, counted and removable
+   * like a filter the reader set. "Clear all filters" removes them too, and they stay removed.
+   */
+  defaultFilters?: Record<string, string[]>;
   /** The fields a client-side search reads; omitted (and no `server`) = no search box. */
   searchFields?: (row: T) => (string | null | undefined)[];
   /**
@@ -602,6 +607,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
   const defaults: DataTableDefaults = {
     sort: props.defaultSort ?? null,
     pageSize: props.paginate === false ? Number.MAX_SAFE_INTEGER : (preferences.pageSize ?? props.defaultPageSize ?? DEFAULT_PAGE_SIZE),
+    filters: props.defaultFilters,
   };
   if (props.state) return <DataTableView {...props} state={props.state} setState={ignoreState} />;
   // An empty prefix is a valid one (the page's only table): test for presence, not truthiness.

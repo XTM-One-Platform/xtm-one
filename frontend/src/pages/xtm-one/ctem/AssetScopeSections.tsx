@@ -1,21 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The open cases and the exposure findings of one inventory asset or of one asset group (#5204): two sections of
- * the asset page and the asset group page, each a server-paged table (page, sort, search and count read from the
- * API; the CSV export reads the whole filtered set). An empty section is one line, never an empty table.
+ * The cases and the exposure findings of one inventory asset or of one asset group (#5204), and the cases of one
+ * primary asset: sections of their pages, each a server-paged table (page, filters, sort, search and count read from
+ * the API; the CSV export reads the whole filtered set). An empty section is one line, never an empty table.
  */
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { type CtemCaseSummary, type CtemCasesScope, readEveryScopedCase, useCtemCasesForAsset } from "@/hooks/api/useCtemCasesApi";
+import {
+  CTEM_CASE_STATES,
+  CTEM_OPEN_CASE_STATES,
+  type CtemCaseSummary,
+  type CtemCasesScope,
+  type CtemScopedCasesQuery,
+  readEveryScopedCase,
+  useCtemScopedCases,
+} from "@/hooks/api/useCtemCasesApi";
 import { findingPath } from "@/hooks/api/useCtemSignalsApi";
 import { type AssetFinding, readEveryAssetFinding, useAssetFindings } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
-import type { DataTableState } from "@/lib/data-table-state";
+import { type DataTableDefaults, type DataTableState, initialTableState, readTableState, sameFilterValues } from "@/lib/data-table-state";
 import { AssetSection } from "./AssetOverview";
-import { CasePriorityChip, CaseStateChip } from "./cases-shared";
+import { CASE_STATE_LABEL, CasePriorityChip, CaseStateChip } from "./cases-shared";
 import { severityLabelKey } from "./ctem-viz";
 import { findingSoftwareColumn } from "./finding-software";
 import { findingStateColumn, findingStateFilter } from "./finding-state";
@@ -38,48 +47,61 @@ const KIND_LABELS = {
 
 const labelOf = (table: Record<string, string>, value: string) => table[value] ?? value;
 
-interface TablePage {
-  index: number;
-  size: number;
-  search: string;
-  sort?: string;
-  order?: "asc" | "desc";
-  states: string[];
-  kinds: string[];
-  severities: string[];
-}
+/** Both tables open on what is left to do (#7307): a filter the reader sees and can remove. */
+const CASES_DEFAULTS = {
+  sort: null,
+  pageSize: PAGE_SIZE,
+  filters: { status: [...CTEM_OPEN_CASE_STATES] as string[] },
+} satisfies DataTableDefaults;
+const FINDINGS_DEFAULTS = { sort: null, pageSize: PAGE_SIZE, filters: { state: ["open"] as string[] } } satisfies DataTableDefaults;
 
-const FIRST_PAGE: TablePage = { index: 0, size: PAGE_SIZE, search: "", states: [], kinds: [], severities: [] };
+/** The table's columns to the sort keys of the Cases list. */
+const CASE_SORTS: Record<string, string> = { title: "fix", state: "state", priority: "priority", due: "due" };
 
 /** The severities a finding carries, most severe first (the filter's order, as on a source's findings table). */
 const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 
-function pageOf(state: DataTableState): TablePage {
-  return {
-    index: state.page,
-    size: state.pageSize,
-    search: state.search,
-    sort: state.sort?.key,
-    order: state.sort?.direction,
-    states: [...(state.filters.state ?? [])],
-    kinds: [...(state.filters.kind ?? [])],
-    severities: [...(state.filters.severity ?? [])],
-  };
-}
+/** Whether the filter `key` still holds the values its table opens with. */
+const opensOn = (state: DataTableState, defaults: DataTableDefaults, key: string) =>
+  sameFilterValues(state.filters[key] ?? [], defaults.filters?.[key] ?? []);
 
-/** The open cases on one asset (by name) or on any asset of one group (by id), each case once. */
-export function ScopedOpenCasesSection({ scope, emptyLabel }: { scope: CtemCasesScope; emptyLabel: string }) {
+/**
+ * The cases on one asset, on any asset of one group (by id), or reaching one primary asset (by name), each case once.
+ * It opens on the open statuses, as the Cases page does; the State filter reaches the accepted, mitigated and resolved
+ * ones (#7307). `urlKey` keeps the table's state in the URL under that prefix.
+ */
+export function ScopedCasesSection({
+  scope,
+  emptyLabel,
+  id = "asset-cases",
+  exportName = "ctem-asset-cases",
+  rowTestId = "ctem-asset-case-row",
+  urlKey,
+}: {
+  scope: CtemCasesScope;
+  /** Nothing open on it: the section's one line when it has no case, the table's sentence when only closed ones. */
+  emptyLabel: string;
+  id?: string;
+  exportName?: string;
+  rowTestId?: string;
+  urlKey?: string;
+}) {
   const { t_i18n, intl } = useFormatter();
-  const [page, setPage] = useState<TablePage>(FIRST_PAGE);
-  const cases = useCtemCasesForAsset(scope, {
-    offset: page.index * page.size,
-    limit: page.size,
-    q: page.search,
-    sort: page.sort,
-    order: page.order,
-  });
-  const total = cases.data?.total ?? cases.data?.cases.length ?? 0;
-  const narrowed = page.search.trim() !== "";
+  const [params] = useSearchParams();
+  const [local, setLocal] = useState<DataTableState>(() => initialTableState(CASES_DEFAULTS));
+  const state = urlKey === undefined ? local : readTableState(params, urlKey, CASES_DEFAULTS);
+  const sortKey = state.sort ? CASE_SORTS[state.sort.key] : undefined;
+  const query: CtemScopedCasesQuery = {
+    q: state.search,
+    states: state.filters.status ?? [],
+    sort: state.sort && sortKey ? { key: sortKey, direction: state.sort.direction } : null,
+  };
+  const cases = useCtemScopedCases(scope, query, { offset: state.page * state.pageSize, limit: state.pageSize });
+  const total = cases.data?.total;
+  const counts = cases.data?.facet_counts?.status;
+  // The counts by status ignore the status filter: their sum is 0 only when there is no case to show at all.
+  const all = Object.values(counts ?? {}).reduce((sum, n) => sum + n, 0);
+  const searched = state.search.trim() !== "";
   const date = (value: string | null) => (value ? intl.formatDate(value, { dateStyle: "medium" }) : "");
   const columns: DataTableColumn<CtemCaseSummary>[] = [
     {
@@ -95,10 +117,11 @@ export function ScopedOpenCasesSection({ scope, emptyLabel }: { scope: CtemCases
   ];
   return (
     <AssetSection
-      id="asset-cases"
-      title={t_i18n("Open cases")}
+      id={id}
+      // Never "Open cases": the filter can list the closed ones, and its chip says which statuses are shown.
+      title={t_i18n("Cases")}
       count={total}
-      empty={!cases.isLoading && !cases.isError && !narrowed && total === 0}
+      empty={!!cases.data && !cases.isPlaceholderData && !searched && all === 0}
       emptyLabel={emptyLabel}
     >
       <DataTable<CtemCaseSummary>
@@ -106,25 +129,38 @@ export function ScopedOpenCasesSection({ scope, emptyLabel }: { scope: CtemCases
         columns={columns}
         rowKey={(c) => c.id}
         rowHref={(c) => `/ctem/cases/${c.id}`}
-        server={{ total }}
-        onStateChange={(state) => setPage(pageOf(state))}
-        defaultPageSize={PAGE_SIZE}
-        searchPlaceholder={t_i18n("Search cases by title")}
-        noFilters="The open cases of one asset or one asset group: searched, sorted and paged on the server."
-        exportName="ctem-asset-cases"
-        exportRows={() => readEveryScopedCase(scope, { q: page.search, sort: page.sort, order: page.order })}
-        isLoading={cases.isLoading && !cases.data}
+        server={{ total: total ?? 0 }}
+        totalAll={all}
+        {...(urlKey === undefined ? { state: local, onStateChange: setLocal } : { urlKey })}
+        defaultFilters={CASES_DEFAULTS.filters}
+        defaultPageSize={CASES_DEFAULTS.pageSize}
+        searchPlaceholder={t_i18n("Search fix, product or version")}
+        filtersInPill
+        filters={[
+          {
+            key: "status",
+            // The name of the column it filters.
+            label: "State",
+            options: CTEM_CASE_STATES.map((value) => ({ value, label: t_i18n(CASE_STATE_LABEL[value]) })),
+            // Ordinal scale: the lifecycle order, new to accepted risk, as on the Cases page.
+            ordered: true,
+          },
+        ]}
+        facetCounts={counts ? { status: counts } : {}}
+        exportName={exportName}
+        exportRows={() => readEveryScopedCase(scope, query)}
+        isLoading={!cases.data && !cases.isError}
         isError={cases.isError}
         onRetry={() => void cases.refetch()}
         emptyLabel={emptyLabel}
-        noResultsLabel={t_i18n("No case matches this search")}
-        rowTestId="ctem-asset-case-row"
+        noResultsLabel={!searched && opensOn(state, CASES_DEFAULTS, "status") ? emptyLabel : t_i18n("No case matches these filters")}
+        rowTestId={rowTestId}
       />
     </AssetSection>
   );
 }
 
-/** The exposure findings of one inventory asset or of every asset of one group: open first, newest sighting first. */
+/** The exposure findings of one inventory asset or of every asset of one group: the open ones first (#7307), newest sighting first. */
 export function ScopedFindingsSection({
   scope,
   id,
@@ -135,12 +171,15 @@ export function ScopedFindingsSection({
   emptyLabel: string;
 }) {
   const { t_i18n } = useFormatter();
-  const [page, setPage] = useState<TablePage>(FIRST_PAGE);
-  const query = { q: page.search, sort: page.sort, order: page.order, state: page.states, kind: page.kinds, severity: page.severities };
-  const findings = useAssetFindings(scope, id, { ...query, offset: page.index * page.size, limit: page.size });
+  const [state, setState] = useState<DataTableState>(() => initialTableState(FINDINGS_DEFAULTS));
+  const kinds = state.filters.kind ?? [];
+  const severities = state.filters.severity ?? [];
+  const query = { q: state.search, sort: state.sort?.key, order: state.sort?.direction, state: state.filters.state ?? [], kind: kinds, severity: severities };
+  const findings = useAssetFindings(scope, id, { ...query, offset: state.page * state.pageSize, limit: state.pageSize });
   const counts = findings.data?.counts;
+  // The counts by state ignore the state filter: their sum is 0 only when there is no finding to show at all.
   const all = Object.values(counts ?? {}).reduce((sum, n) => sum + n, 0);
-  const narrowed = page.search.trim() !== "" || page.states.length > 0 || page.kinds.length > 0 || page.severities.length > 0;
+  const narrowed = state.search.trim() !== "" || kinds.length > 0 || severities.length > 0;
   const columns: DataTableColumn<AssetFinding>[] = [
     {
       key: "finding",
@@ -226,8 +265,9 @@ export function ScopedFindingsSection({
     <AssetSection
       id="asset-findings"
       title={t_i18n("Findings")}
-      count={all}
-      empty={!findings.isLoading && !findings.isError && !narrowed && all === 0}
+      // The heading counts what the table lists; the toolbar says it out of every state ("3 of 6").
+      count={findings.data?.total}
+      empty={!!findings.data && !findings.isPlaceholderData && !narrowed && all === 0}
       emptyLabel={emptyLabel}
     >
       <DataTable<AssetFinding>
@@ -236,23 +276,25 @@ export function ScopedFindingsSection({
         rowKey={(f) => f.id}
         rowHref={(f) => findingPath(f.id)}
         server={{ total: findings.data?.total ?? 0 }}
-        onStateChange={(state) => setPage(pageOf(state))}
-        defaultPageSize={PAGE_SIZE}
+        totalAll={all}
+        state={state}
+        onStateChange={setState}
         searchPlaceholder={t_i18n("Search findings")}
+        filtersInPill
         filters={[
           findingStateFilter<AssetFinding>(t_i18n),
           // The same Kind and Severity filters as every CTEM findings table (#5284).
           { key: "kind", label: "Kind", options: Object.entries(KIND_LABELS).map(([value, label]) => ({ value, label: t_i18n(label) })) },
           { key: "severity", label: "Severity", options: SEVERITIES.map((value) => ({ value, label: t_i18n(severityLabelKey(value)) })), ordered: true },
         ]}
-        facetCounts={counts ? { state: { ...counts } } : undefined}
+        facetCounts={counts ? { state: { ...counts } } : {}}
         exportName={scope === "asset-groups" ? "ctem-asset-group-findings" : "ctem-asset-findings"}
         exportRows={() => (id ? readEveryAssetFinding(scope, id, query) : Promise.resolve([]))}
-        isLoading={findings.isLoading && !findings.data}
+        isLoading={!findings.data && !findings.isError}
         isError={findings.isError}
         onRetry={() => void findings.refetch()}
         emptyLabel={emptyLabel}
-        noResultsLabel={t_i18n("No finding matches these filters")}
+        noResultsLabel={!narrowed && opensOn(state, FINDINGS_DEFAULTS, "state") ? t_i18n("No open finding.") : t_i18n("No finding matches these filters")}
         rowTestId="ctem-asset-finding-row"
       />
     </AssetSection>

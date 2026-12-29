@@ -254,10 +254,19 @@ right, XTM One mode): offset pages up to 500, `sort` (finding, kind, severity,
 state, source, first_seen, last_seen) and `order`, `state` (open, fixed), `q`,
 the `total` of the filter and `counts` by state; the group read joins
 `organization_asset_store.assets_in_groups` on the indexed link. The asset and
-asset group pages draw them, with the open cases of the asset or group from
-`GET /ctem-cases?asset_id=` / `?asset_group=` (`open_only`, `sort`, `order`, `q`,
-`total`): a case is on an asset its issue holds by id (`asset_ids`), else on one
-it names (`about_assets`, #6688).
+asset group pages draw them, with the cases of the asset or group from the Cases
+list's own mode (`GET /ctem-cases?scope=all&f=status:...` with `asset_id=` /
+`asset_group=`; the primary asset page passes `primary_asset=`): a case is on an
+asset its issue holds by id (`asset_ids`), else on one it names (`about_assets`,
+#6688).
+
+Both tables open on what is left to do (#7307, `AssetScopeSections.tsx`): the
+findings on `open`, the cases on the five `OPEN_STATES`, as a State filter the
+reader sees and can remove. The heading counts the rows the filter keeps, the
+toolbar says it out of every state ("3 of 6"), and the export holds the same rows.
+A section is one line only when it has nothing in any state. `open_only` keeps
+every case not resolved (accepted and mitigated ones included) for the callers of
+the API; these pages do not use it.
 
 ## Read API
 

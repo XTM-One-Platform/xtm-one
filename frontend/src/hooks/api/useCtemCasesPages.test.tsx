@@ -11,7 +11,7 @@ import {
   readAllCtemCases,
   useBulkUpdateCtemCases,
   useCtemCases,
-  useCtemCasesForAsset,
+  useCtemScopedCases,
   useDeleteCtemCases,
 } from "@/hooks/api/useCtemCasesApi";
 import { api } from "@/lib/api";
@@ -119,22 +119,26 @@ describe("the case list hooks", () => {
     await waitFor(() => expect(result.current.data?.cases).toHaveLength(TOTAL));
   });
 
-  it("useCtemCasesForAsset reads one server page of the asset's open cases, by its id (#5204, #6688)", async () => {
+  // #7307: the inventory pages read the Cases list's own mode, never `open_only` (it keeps accepted and mitigated cases).
+  it.each([
+    [{ assetId: "a-1" }, "asset_id=a-1"],
+    [{ assetGroup: "g-1" }, "asset_group=g-1"],
+    [{ primaryAsset: " Payments platform " }, "primary_asset=Payments+platform"],
+  ])("useCtemScopedCases reads one server page of the cases on %o, by status (#5204, #6688, #7307)", async (scope, param) => {
     get.mockImplementation(serve as never);
-    const page = { offset: 25, limit: 25, sort: "priority", order: "desc" as const };
-    const { result } = renderHook(() => useCtemCasesForAsset({ assetId: "a-1" }, page), { wrapper: withProviders(testQueryClient()) });
+    const query = { q: " nginx ", states: ["new", "validating"], sort: { key: "due", direction: "asc" as const } };
+    const { result } = renderHook(() => useCtemScopedCases(scope, query, { offset: 25, limit: 25 }), { wrapper: withProviders(testQueryClient()) });
     await waitFor(() => expect(result.current.data).toBeDefined());
-    expect(get).toHaveBeenCalledTimes(1);
-    expect(get).toHaveBeenCalledWith("/ctem-cases?limit=25&offset=25&open_only=true&asset_id=a-1&sort=priority&order=desc");
+    expect(get.mock.calls).toEqual([
+      [`/ctem-cases?limit=25&offset=25&scope=all&f=status%3Anew&f=status%3Avalidating&q=nginx&list_sort=due&list_order=asc&${param}`],
+    ]);
   });
 
-  it("useCtemCasesForAsset reads an asset group's open cases by id, searched (#5204)", async () => {
-    get.mockImplementation(serve as never);
-    const { result } = renderHook(() => useCtemCasesForAsset({ assetGroup: "g-1" }, { offset: 0, limit: 25, q: " nginx " }), {
+  it("useCtemScopedCases reads nothing without its object", () => {
+    renderHook(() => useCtemScopedCases({ primaryAsset: undefined }, { q: "", states: [], sort: null }, { offset: 0, limit: 25 }), {
       wrapper: withProviders(testQueryClient()),
     });
-    await waitFor(() => expect(result.current.data).toBeDefined());
-    expect(get).toHaveBeenCalledWith("/ctem-cases?limit=25&offset=0&open_only=true&asset_group=g-1&q=nginx");
+    expect(get).not.toHaveBeenCalled();
   });
 });
 

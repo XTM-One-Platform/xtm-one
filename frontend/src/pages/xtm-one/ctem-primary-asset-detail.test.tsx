@@ -3,16 +3,17 @@
 // opening its asset; the open cases reaching it are listed; an unknown name answers the not found state.
 
 import { describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
+import type { CtemCasesScope, CtemScopedCasesQuery } from "@/hooks/api/useCtemCasesApi";
 import type { PrimaryAssetPage, PrimaryAssetSupporter } from "@/hooks/api/useInventoryApi";
 import CtemPrimaryAssetDetail from "./CtemPrimaryAssetDetail";
 
 type Page = { q: string; offset: number; limit: number; through: string; source: string; sort: string; direction: string };
 const calls = vi.hoisted(() => [] as { name: string | undefined; page: Page }[]);
-const caseCalls = vi.hoisted(() => [] as (string | undefined)[]);
+const caseCalls = vi.hoisted(() => [] as { scope: CtemCasesScope; query: CtemScopedCasesQuery }[]);
 const state = vi.hoisted(() => ({ missing: false, empty: false }));
 
 const supporter = (id: string, name: string, kind: PrimaryAssetSupporter["through_kind"], through = ""): PrimaryAssetSupporter => ({
@@ -58,18 +59,16 @@ vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
 
 vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useCtemCasesApi")>()),
-  useCtemCasesForPrimaryAsset: (name: string | undefined) => {
-    caseCalls.push(name);
+  useCtemScopedCases: (scope: CtemCasesScope, query: CtemScopedCasesQuery) => {
+    caseCalls.push({ scope, query });
     return {
       isLoading: false,
       isError: false,
       refetch: () => undefined,
       data: {
-        cases: [
-          { id: "c-1", title: "Upgrade nginx", state: "remediating", priority: "high", due_at: null },
-          { id: "c-2", title: "Old resolved", state: "resolved", priority: "low", due_at: null },
-        ],
-        counts: {},
+        cases: [{ id: "c-1", title: "Upgrade nginx", state: "remediating", priority: "high", due_at: null }],
+        total: 1,
+        facet_counts: { status: { remediating: 1, resolved: 1 } },
       },
     };
   },
@@ -129,14 +128,24 @@ describe("CtemPrimaryAssetDetail", () => {
     expect(screen.getByRole("button", { name: /Link source/ })).toBeInTheDocument();
   });
 
-  it("lists the open cases reaching it, never a resolved one", () => {
+  it("asks for the open cases reaching it, and keeps the filter's state in the URL (#7307)", () => {
     state.missing = false;
     state.empty = false;
-    renderPage();
-    expect(caseCalls[caseCalls.length - 1]).toBe("Payments platform");
-    const rows = screen.getAllByTestId("ctem-primary-asset-case-row");
-    expect(rows).toHaveLength(1);
+    const page = renderPage();
+    const last = () => caseCalls[caseCalls.length - 1];
+    expect(last()).toMatchObject({
+      scope: { primaryAsset: "Payments platform" },
+      query: { states: ["new", "analyzing", "waiting_decision", "remediating", "validating"] },
+    });
+    expect(screen.getAllByTestId("ctem-primary-asset-case-row")).toHaveLength(1);
     expect(screen.getByRole("link", { name: /Upgrade nginx/ }).getAttribute("href")).toBe("/ctem/cases/c-1");
+    page.unmount();
+    // A link shared once the filter was cleared, then one that chose a status.
+    const cleared = renderPage("?oc_f_status=");
+    expect(last()?.query.states).toEqual([]);
+    cleared.unmount();
+    renderPage("?oc_f_status=accepted_risk&oc_sort=title:asc");
+    expect(last()?.query).toMatchObject({ states: ["accepted_risk"], sort: { key: "fix", direction: "asc" } });
   });
 
   it("says when nothing supports it yet, never a bare zero", () => {
@@ -155,7 +164,8 @@ describe("CtemPrimaryAssetDetail", () => {
       name: "Payments platform",
       page: { q: "laptop", offset: 100, limit: 50, through: "asset_group", source: "", sort: "criticality", direction: "desc" },
     });
-    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("laptop");
+    const supporters = within(screen.getByTestId("ctem-asset-section-primary-asset-supporters"));
+    expect((supporters.getByRole("searchbox") as HTMLInputElement).value).toBe("laptop");
   });
 
   it("answers an unknown name with the not found state", () => {

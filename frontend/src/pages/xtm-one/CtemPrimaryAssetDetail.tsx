@@ -4,8 +4,8 @@
  * One primary asset of CTEM > Inventory `/ctem/inventory/primary-assets/:name` (#1980 S2): what the business asset is
  * (criticality, owner, business service, source), then every inventory asset that supports it, linked directly or as
  * a member of a linked asset group, read from the server one page at a time and searched there (263 laptops on one
- * primary asset is the norm), with how it reaches it, its roles and the security needs it inherits; then the open
- * cases one of whose issues reaches it. Opened from the Business tab and from the case page, by name, never by id.
+ * primary asset is the norm), with how it reaches it, its roles and the security needs it inherits; then the cases
+ * one of whose issues reaches it, the open ones first. Opened from the Business tab and from the case page, by name, never by id.
  */
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
@@ -14,13 +14,12 @@ import { DataTable, type DataTableColumn, type DataTableFilter } from "@/compone
 import { EntityPageHeader } from "@/components/ui/entity-page-header";
 import { NotFoundState } from "@/components/ui/not-found-state";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { type CtemCaseSummary, useCtemCasesForPrimaryAsset } from "@/hooks/api/useCtemCasesApi";
 import { usePrimaryAsset, type PrimaryAssetSupporter } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 import { readTableState } from "@/lib/data-table-state";
 import { CRITICALITY_LABELS } from "@/lib/organization-profile";
 import { AssetSection, Fact } from "./ctem/AssetOverview";
-import { CasePriorityChip, CaseStateChip } from "./ctem/cases-shared";
+import { ScopedCasesSection } from "./ctem/AssetScopeSections";
 import { INVENTORY_PATH, criticalityShortLabel, sourceLabel } from "./ctem/inventory";
 import { SourceLogo } from "./ctem/inventory-icons";
 import { linkReachLabel, linkRolesText, linkSourceLabel } from "./ctem/primary-asset-links";
@@ -35,9 +34,6 @@ const BUSINESS_TAB = `${INVENTORY_PATH}/business`;
 const SUPPORTERS_URL_KEY = "s_";
 const CASES_URL_KEY = "oc_";
 const NAME_SORT = { key: "name", direction: "asc" } as const;
-
-/** The cases still to work: a resolved one is history, read from the Cases page. */
-const OPEN_STATES = new Set(["new", "analyzing", "waiting_decision", "remediating", "validating", "mitigated_watching", "accepted_risk"]);
 
 /**
  * The four security needs a supporting asset inherits from the primary asset (OpenCRQ `SECURITY_NEED_CRITERIA`,
@@ -72,7 +68,7 @@ const pick = (table: Readonly<Record<string, string>>, value: string): string | 
 const GemGlyph = ({ className }: { className?: string }) => <Icon name="gem" size={16} className={className} />;
 
 export default function CtemPrimaryAssetDetail() {
-  const { t_i18n, intl } = useFormatter();
+  const { t_i18n } = useFormatter();
   // The primary asset scale (low to critical) of the Business tab; any other value reads on the asset scale.
   const primaryCriticality = (value: string | null | undefined) => {
     const label = pick(CRITICALITY_LABELS, value ?? "");
@@ -93,7 +89,6 @@ export default function CtemPrimaryAssetDetail() {
     sort: serverSort.key,
     direction: serverSort.direction,
   });
-  const cases = useCtemCasesForPrimaryAsset(read.data?.primary_asset.name);
   const entry = read.data?.primary_asset;
   const supporters = read.data?.supporters;
 
@@ -223,21 +218,6 @@ export default function CtemPrimaryAssetDetail() {
     },
   ];
 
-  const openCases = (cases.data?.cases ?? []).filter((c) => OPEN_STATES.has(c.state));
-  const date = (value: string | null) => (value ? intl.formatDate(value, { dateStyle: "medium" }) : "");
-  const caseColumns: DataTableColumn<CtemCaseSummary>[] = [
-    {
-      key: "title",
-      header: "Case",
-      cell: (c) => <TruncatedText text={c.title} className="max-w-[24rem] font-medium" />,
-      csv: (c) => c.title,
-      sortValue: (c) => c.title.toLowerCase(),
-    },
-    { key: "state", header: "State", cell: (c) => <CaseStateChip state={c.state} />, csv: (c) => c.state, sortValue: (c) => c.state },
-    { key: "priority", header: "Priority", cell: (c) => <CasePriorityChip priority={c.priority} />, csv: (c) => c.priority },
-    { key: "due", header: "Due", cell: (c) => date(c.due_at), csv: (c) => c.due_at, sortValue: (c) => c.due_at, hideable: true },
-  ];
-
   return (
     <div className="space-y-4">
       <EntityPageHeader
@@ -283,29 +263,14 @@ export default function CtemPrimaryAssetDetail() {
         />
       </AssetSection>
 
-      <AssetSection
+      <ScopedCasesSection
         id="primary-asset-cases"
-        title={t_i18n("Open cases")}
-        count={openCases.length}
-        empty={!cases.isLoading && openCases.length === 0 && !cases.isError}
+        scope={{ primaryAsset: entry?.name }}
         emptyLabel={t_i18n("No open case reaches this primary asset.")}
-      >
-        <DataTable<CtemCaseSummary>
-          rows={openCases}
-          columns={caseColumns}
-          rowKey={(c) => c.id}
-          rowHref={(c) => `/ctem/cases/${c.id}`}
-          defaultPageSize={25}
-          noFilters="The cases on one primary asset."
-          exportName="ctem-primary-asset-cases"
-          urlKey={CASES_URL_KEY}
-          isLoading={cases.isLoading && !cases.data}
-          isError={cases.isError}
-          onRetry={() => void cases.refetch()}
-          emptyLabel={t_i18n("No open case reaches this primary asset.")}
-          rowTestId="ctem-primary-asset-case-row"
-        />
-      </AssetSection>
+        exportName="ctem-primary-asset-cases"
+        rowTestId="ctem-primary-asset-case-row"
+        urlKey={CASES_URL_KEY}
+      />
     </div>
   );
 }
