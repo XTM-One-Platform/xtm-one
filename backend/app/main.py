@@ -128,6 +128,7 @@ from app.api.v1 import (
     lmstudio,
     login_history,
     mcp_client_access,
+    mcp_clients,
     mcp_endpoint,
     mcp_oauth,
     mcp_platform,
@@ -4695,6 +4696,7 @@ application.include_router(extension.router, prefix="/api/v1/extension", tags=["
 application.include_router(api_keys.router, prefix="/api/v1/api-keys", tags=["api-keys"])
 application.include_router(api_keys.admin_router, prefix="/api/v1/admin/api-keys", tags=["api-keys"])
 application.include_router(mcp_client_access.router, prefix="/api/v1/mcp-client-access", tags=["mcp-client-access"])
+application.include_router(mcp_clients.router, prefix="/api/v1/admin/mcp-clients", tags=["mcp-client-access"])
 application.include_router(ai_adoption.router, prefix="/api/v1/ai-adoption", tags=["ai-adoption"])
 application.include_router(ctem_metrics.router, prefix="/api/v1/ctem-metrics", tags=["ctem-metrics"])
 application.include_router(ctem_cases.router, prefix="/api/v1/ctem-cases", tags=["ctem-cases"])

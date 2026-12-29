@@ -18,6 +18,11 @@ from fastapi import HTTPException
 
 from app.api.v1 import flow_platform as routes
 from app.services import flow_platform
+
+# Imported at collection, not first inside a test: the routes import it lazily,
+# and a first import while a test patches ``flow_runner.create_flow_run`` binds
+# the patch into it for the rest of the session (tests run in random order).
+from app.services import flow_triggers as _imported_at_collection  # noqa: F401
 from app.services.flow_catalog import NODE_KINDS, PLATFORM_TRIGGER_KIND
 
 _FLOW_ID = uuid.UUID("00000000-0000-0000-0000-0000000f1047")

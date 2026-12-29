@@ -74,15 +74,16 @@ It never deletes a file a video needs, a recording or shot a video's timeline na
 
 ### Registered MCP clients
 
-Administrators also get `list_mcp_clients` (a read) and `remove_mcp_clients`, a write that asks for approval like any other. They cover the OAuth clients registered on the platform, of three kinds:
+Administrators also get `list_mcp_clients` (a read) and `remove_mcp_clients`, a write that asks for approval like any other. They cover the OAuth clients registered on the platform, of four kinds:
 
 - `self_registered`: an MCP client that registered itself (`MCP_DCR_ENABLED`, see [Configuration](../deployment/configuration.md));
+- `admin_registered`: an MCP client an administrator registered by hand, in **Settings > Access and security > [MCP clients](../administration/settings.md#mcp-clients)**;
 - `a2a_partner`: the credential of an A2A partner integration, removed with the integration;
 - `product_sign_in`: the client a connected product signs its users in with, removed when the product is unregistered.
 
 The list is filtered by a part of the name or of the client id and by creation date (`created_from`, `created_before`), 100 clients at most per page. Each client comes with its declared name and URLs (without credentials or query string), its creation date and its last authorization: when, and by whom. `last_authorization` is read from the audit log, so `null` means none in the last `audit_log_retention_days` days, not never. A secret is never shown. A client identified by a metadata document (`MCP_CIMD_ENABLED`) registers nothing and is not listed.
 
-`remove_mcp_clients` removes self-registered clients by their exact client ids, 1 to 100. `dry_run` is true by default and only shows what would be removed. One id that is unknown or of another kind refuses the whole list, and nothing is removed. Each removal is written to the audit log with the registration. A removed client can no longer refresh its access; an access token it already holds works until it expires, 60 minutes after it was issued at most. While self-registration is on, a client can register again.
+`remove_mcp_clients` removes `self_registered` and `admin_registered` clients by their exact client ids, 1 to 100. `dry_run` is true by default and only shows what would be removed. One id that is unknown or of another kind refuses the whole list, and nothing is removed. Each removal is written to the audit log with the registration. A removed client can no longer refresh its access; an access token it already holds works until it expires, 60 minutes after it was issued at most. While self-registration is on, a client can register again.
 
 ### Security options
 

@@ -34,7 +34,7 @@ export const SECURITY_OPTION_LABELS = {
   mcp_dcr_enabled: "MCP client self-registration",
   mcp_cimd_enabled: "MCP client metadata documents",
   mcp_end_access_on_password_change: "End MCP client access on a password change",
-  mcp_registered_client_access_limit: "90-day limit for self-registered MCP clients",
+  mcp_registered_client_access_limit: "90-day limit for registered MCP clients",
   mcp_require_resource: "Require MCP clients to name their server",
   mcp_outbound_dcr_enabled: "Automatic MCP OAuth client registration",
   oauth_token_url_strict: "Strict OAuth token URL checks",
@@ -96,13 +96,13 @@ export const SECURITY_OPTION_DESCRIPTIONS = {
   api_key_max_lifetime_days:
     "The longest a personal API key created or given a new expiry may live; 0 sets no maximum. Existing keys keep their expiry, and the Security audit lists those beyond it.",
   mcp_dcr_enabled:
-    "Let external MCP clients register themselves with this platform (an unauthenticated endpoint, rate limited).",
+    "Let external MCP clients register themselves with this platform (an unauthenticated endpoint, rate limited). Off, an administrator registers one by hand in MCP clients.",
   mcp_cimd_enabled:
     "Let an MCP client sign in with its own HTTPS metadata document instead of registering (claude.ai, Claude Code, VS Code). The platform fetches it from a public address, bounded and cached.",
   mcp_end_access_on_password_change:
     "Once a person's password changes or is reset, every MCP client they authorized before must ask for their authorization again. API keys keep working. Off, clients keep their access.",
   mcp_registered_client_access_limit:
-    "Make an MCP client that registered itself ask for authorization again after 90 days, as a client with a metadata document already does. Off, it keeps its access while it renews it at least every 30 days.",
+    "Make a registered MCP client ask for authorization again after 90 days, as a client with a metadata document already does. Off, it keeps its access while it renews it at least every 30 days.",
   mcp_require_resource:
     "Refuse an MCP client that asks for access without naming a server (the resource parameter), and an access given that way before. An older client that does not send it then needs an API key.",
   mcp_outbound_dcr_enabled:

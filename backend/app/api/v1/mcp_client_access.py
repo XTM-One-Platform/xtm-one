@@ -4,7 +4,7 @@
 
 Mounted at ``/api/v1/mcp-client-access``. Each person reads and ends their own
 only; removing a client's registration for everyone stays an administrator's
-act (``services/oauth_client_registry.py``).
+act (``mcp_clients.py``).
 """
 
 from __future__ import annotations
@@ -25,13 +25,15 @@ router = APIRouter()
 
 
 class AuthorizedClientResponse(BaseModel):
-    """One client the person authorized. ``client_name`` is what the client says it is."""
+    """One client the person authorized. ``client_name`` is what the client says it is, unless an
+    administrator registered it."""
 
     model_config = ConfigDict(from_attributes=True)
 
     client_id: str
     client_name: str
     client_host: str | None
+    registered_by_administrator: bool
     redirect_hosts: list[str]
     endpoints: list[str] | None
     authorized_at: datetime

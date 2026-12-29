@@ -263,6 +263,17 @@ async def test_one_refused_client_removes_none(monkeypatch: pytest.MonkeyPatch, 
         assert await tenant.client_ids() == before and await tenant.audits() == []
 
 
+async def test_a_client_registered_by_hand_is_listed_by_its_kind_and_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _tenant(monkeypatch) as tenant:
+        async with tenant.sessions() as session:
+            session.add(OAuthClient(client_id="xtm-client-1", client_name="n8n", redirect_uris=[]))
+            await session.commit()
+        (client,) = (await tenant.read("list_mcp_clients", client_id="xtm-client"))["clients"]
+        assert client["kind"] == "admin_registered"
+        await tenant.read("remove_mcp_clients", client_ids=["xtm-client-1"], dry_run=False)
+        assert "xtm-client-1" not in await tenant.client_ids()
+
+
 async def test_a_removal_takes_one_to_a_hundred_explicit_ids(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _tenant(monkeypatch) as tenant:
         for client_ids in ([], [f"mcp-{index}" for index in range(101)], "mcp-0", None, [""]):

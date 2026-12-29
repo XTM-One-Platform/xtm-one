@@ -18284,16 +18284,29 @@ export interface OwnerTransferResult {
 /** `GET /mcp-client-access`: one MCP client the signed-in person authorized. */
 export interface AuthorizedMcpClient {
   client_id: string;
-  /** What the client says it is; may be empty. */
+  /** What the client says it is, unless an administrator registered it; may be empty. */
   client_name: string;
-  /** The host its metadata document is served from; `null` when it registered itself. */
+  /** The host its metadata document is served from; `null` for a registered client. */
   client_host: string | null;
+  registered_by_administrator: boolean;
   /** Where its authorizations were sent; empty when it was not recorded. */
   redirect_hosts: string[];
   /** The MCP endpoints it reaches (`user`, `xtm`, a product id...); `null` = every one. */
   endpoints: string[] | null;
   authorized_at: string;
   last_used_at: string;
+}
+
+/** `GET /admin/mcp-clients`: one MCP client registered on the platform. */
+export interface RegisteredMcpClient {
+  client_id: string;
+  /** What an administrator named it, or what it says it is when it registered itself. */
+  client_name: string | null;
+  kind: "admin_registered" | "self_registered";
+  redirect_uris: string[];
+  created_at: string;
+  /** The newest one the audit log still holds. */
+  last_authorization: { at: string; user_email: string | null } | null;
 }
 
 /** `GET /login-history`: the signed-in person's own last successful sign-ins. */

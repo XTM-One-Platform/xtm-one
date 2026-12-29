@@ -1471,8 +1471,8 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         enforced=_is_false("mcp_dcr_enabled"),
         impact=(
             "MCP clients can no longer register themselves (POST /mcp/oauth/register answers "
-            "403): an MCP client such as Claude Desktop or Cursor then needs an API key. Clients "
-            "registered before keep working."
+            "403): an MCP client with no metadata document then needs an administrator to register it by "
+            "hand, or an API key. Clients registered before keep working."
         ),
         evidence="The audit counts the clients registered so far.",
     ),
@@ -1485,7 +1485,7 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         impact=(
             "A client naming its own metadata document as its client_id (claude.ai, Claude "
             "Code, VS Code) is refused at /mcp/oauth/authorize and its tokens no longer refresh: "
-            "it then needs dynamic registration or an API key. The platform no longer fetches "
+            "it must then be registered or use an API key. The platform no longer fetches "
             "client documents."
         ),
         evidence="Each document the platform refuses is logged with its URL and the reason.",
@@ -1503,14 +1503,14 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
     ),
     SecurityControl(
         id="mcp.registered_client_access_limit",
-        title="MCP access of self-registered clients limited to 90 days",
+        title="MCP access of registered clients limited to 90 days",
         setting="mcp_registered_client_access_limit",
         hardened="true",
         enforced=_is_true("mcp_registered_client_access_limit"),
         impact=(
-            "An MCP client that registered itself must ask the person for authorization again 90 "
-            "days after the last one, as a client with a metadata document already does. An access "
-            "older than that ends at its next refresh."
+            "A registered MCP client must ask the person for authorization again 90 days after the "
+            "last one, as a client with a metadata document already does. An access older than that "
+            "ends at its next refresh."
         ),
     ),
     SecurityControl(
