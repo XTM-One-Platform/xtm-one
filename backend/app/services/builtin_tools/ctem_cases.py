@@ -5812,7 +5812,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 "time_to_apply": _option_text("time_to_apply"),
                                 "runbook": {
                                     **_option_text("runbook"),
-                                    "description": "How the fix is done, by whom; on the card.",
+                                    "description": "How the fix is done, by whom.",
                                 },
                                 "accepted_until": {
                                     "type": "string",
