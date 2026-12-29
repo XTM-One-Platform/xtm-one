@@ -1030,12 +1030,11 @@ def build_document_vision_tools(
                         content_type="image/png",
                         conversation_id=conversation_id,
                         assignment_run_id=assignment_run_id,
-                        # NOT registered on the FileContext, unlike the media
-                        # extracted below: a page render is for YOUR eyes, and
-                        # a ref added there is attached to the assistant
-                        # message as a download the user sees. The PNG rides
-                        # this tool result as a vision block either way: a
-                        # check file, purged after its retention days.
+                        # A page render is for YOUR eyes: a check file, purged
+                        # after its retention days. It rides this tool result
+                        # as a vision block, and the loop registers it with
+                        # the result, so the user sees it on the collapsed
+                        # line of working files, never as a download.
                         source=AGENT_CHECK_FILE_SOURCE,
                     )
                 )
@@ -1059,12 +1058,13 @@ def build_document_vision_tools(
                 is_error=True,
             )
         listed = ", ".join(str(number) for number in numbers)
+        ids = ", ".join(f"page {number} = file_id {page.file_id}" for number, page in zip(numbers, refs, strict=True))
         attached = "The PNGs are attached to this result as native vision blocks — LOOK at them."
         return ToolResult(
             tool_call_id="",
             content=(
                 f"Rendered page(s) {listed} of **{ref.filename}** ({count} pages, "
-                f"{format_file_size(ref.size)}). {attached} Colours you name "
+                f"{format_file_size(ref.size)}). {attached} Files: {ids}. Colours you name "
                 "from a rendered page are ESTIMATES: say so, and let the user "
                 "correct them."
             ),

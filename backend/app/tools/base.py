@@ -4589,6 +4589,21 @@ def offered_tools() -> tuple[ToolDefinition, ...] | None:
     return _offered_tools.get()
 
 
+def file_notes_offered(tools: Iterable[ToolDefinition] | None) -> bool:
+    """Whether the built-in ``annotate_file`` is on *tools* - an offered surface.
+
+    The one test every text that asks for notes on an image goes through
+    (``offered_tools()`` inside a loop): it belongs to the files group, and an
+    agent can hold the browser or a runner without that group. The source is
+    checked as well as the name, as for ``code_interpreter_offered``: a
+    same-named tool of another source saves no notes the platform reads back.
+    """
+    return any(
+        getattr(tool, "name", None) == "annotate_file" and getattr(tool, "source", None) == "builtin:files"
+        for tool in tools or ()
+    )
+
+
 @contextmanager
 def offering_tools(tools: Iterable[ToolDefinition] | None) -> Iterator[None]:
     """Bind *tools* as the offered surface for the body (``run_agent_loop`` wraps its whole run)."""

@@ -154,11 +154,13 @@ from app.tools.base import (
     clip_head_and_tail,
     declared_aliases,
     declared_cosmetic_arguments,
+    file_notes_offered,
     fit_descriptions_to_surface,
     format_tool_listing,
     is_auth_failure_result,
     is_rate_limit_error,
     limiting_tool_results,
+    offered_tools,
     offering_tools,
     spending_for_tool,
     timing_tool_call,
@@ -7641,7 +7643,8 @@ def _files_removed_note(files: list, *, seen_at: int | None = None) -> str:
     * ``seen_at`` set — the model viewed this result at that step. The note
       says so, quotes the notes the model saved for each file
       (``FileRef.notes``, written with ``annotate_file``) or says none were
-      saved, and tells the model to work from them. It never invites another
+      saved, and tells the model to work from them; ``annotate_file`` is named
+      only to a run offered it. It never invites another
       ``read_file_content`` call: that invitation was the retry loop of the
       25 Sep 2026 run (the pixels were shown, pruned, and the stub said
       "call read_file_content to view it" - forty times).
@@ -7671,16 +7674,16 @@ def _files_removed_note(files: list, *, seen_at: int | None = None) -> str:
         f"attached to this result: {'; '.join(entries)}. "
     )
     if seen_at is not None:
-        return (
-            head + f"Already viewed at step {seen_at}; the pixels are not re-sent this "
-            f"turn. Work from your notes"
-            + (
-                ""
-                if all(_note_safe(getattr(r, "notes", None)) for r in refs[:_FILES_NOTE_MAX_ENTRIES])
-                else " - and save 1-3 lines with annotate_file right after viewing an image, so nothing is lost when it is pruned"
+        if all(_note_safe(getattr(r, "notes", None)) for r in refs[:_FILES_NOTE_MAX_ENTRIES]):
+            advice = "Work from your notes"
+        elif file_notes_offered(offered_tools()):
+            advice = (
+                "Work from your notes - and save 1-3 lines with annotate_file right after viewing an image, "
+                "so nothing is lost when it is pruned"
             )
-            + ".]"
-        )
+        else:
+            advice = "Work from your notes: what you wrote about it when you saw it"
+        return head + f"Already viewed at step {seen_at}; the pixels are not re-sent this turn. {advice}.]"
     return (
         head + f"{'They are' if plural else 'It is'} stored but not in context; call "
         "read_file_content(file_id=...) with a file_id above to view "
@@ -7698,6 +7701,47 @@ def _image_file_ids(msg: ChatMessage) -> list[str]:
         if file_id and content_type.startswith("image/"):
             ids.append(str(file_id))
     return ids
+
+
+def _image_ids_line(text: str, image_ids: list[str]) -> str:
+    """The line naming the images *text* does not name, or ``""``.
+
+    An id read only inside a link (``/files/ID/download``) is not named: the
+    model needs it as a ``file_id``, to save notes on the image or to pass the
+    file on. Outlives the pixels, unlike :func:`_image_notes_ask`.
+    """
+    missing = [fid for fid in image_ids if not re.search(rf"(?<!/){re.escape(fid)}", text)]
+    return f"Image file_id: {', '.join(missing)}" if missing else ""
+
+
+def _image_notes_ask() -> str:
+    """What a result showing an image ends with: look now, and write it down.
+
+    Written by the loop at the ONE boundary every tool result crosses, once per
+    round, so no tool words the once-per-turn rule itself and none can leave it
+    out. ``annotate_file`` is named only to a run offered it; any other run is
+    told to write what it needs in its answer.
+    """
+    once = (
+        "Look at the image(s) of this step now: the pixels are pruned from your context after a few steps "
+        "and are not sent again this turn."
+    )
+    if file_notes_offered(offered_tools()):
+        return (
+            f"{once} Save 1-3 lines on each one that has no notes yet with annotate_file(file_id=..., notes=...): "
+            "your notes are what you will work from."
+        )
+    return f"{once} Write down in your answer what you will need from them."
+
+
+def _notes_asked_this_round(messages: list[ChatMessage], msg: ChatMessage) -> bool:
+    """Whether another result of *msg*'s round still shows an image and already carries the ask."""
+    for other in reversed(messages):
+        if other.role != "tool":
+            return False
+        if other is not msg and other.files and other.image_notes_ask:
+            return True
+    return False
 
 
 #: The steps one block of the vision budget is sized for. Documented as
@@ -7836,7 +7880,8 @@ def _drop_tool_result_files(msg: ChatMessage, *, replace_content: str | None = N
     a tool result. ``replace_content`` swaps the body for a curation stub at
     the same time (the note is appended to the stub); without it the tool's
     text is kept — minus the sentence the tool declared as claiming the
-    attachment (:func:`_without_attachment_sentence`) — and the note is
+    attachment (:func:`_without_attachment_sentence`) and the loop's own ask to
+    look at it (:func:`_image_notes_ask`) — and the note is
     appended to it, so the message states ONE thing about the pixels: stored,
     not in context, ``read_file_content`` to view. A body that was nothing but
     the claim ("File: x.png (image/png, 377.5 KB) - the image is attached to
@@ -7847,6 +7892,9 @@ def _drop_tool_result_files(msg: ChatMessage, *, replace_content: str | None = N
     (:func:`_vision_budget_note`), which must not invite the re-read the
     default note names.
     """
+    if msg.files:
+        msg.content = msg.without_image_notes_ask()
+        msg.image_notes_ask = ""
     body, existing_note = _split_files_removed_note(
         replace_content if replace_content is not None else (msg.content or "")
     )
@@ -12627,7 +12675,11 @@ async def run_agent_loop(
           ``AGENT_LOOP_VISION_VIEWS_PER_TURN`` distinct images (the ledger
           plus the images still in flight) loses its pixels with the
           explicit ``vision budget exhausted`` note (:func:`_vision_budget_note`)
-          and keeps its text - never a silent send, never a partial one.
+          and keeps its text - never a silent send, never a partial one;
+        * a result that keeps its images names each by its file id and, once
+          per round, asks for notes on those that have none
+          (:func:`_ask_for_image_notes`): the once-per-turn rule is told where
+          it is applied, whatever tool made the image.
 
         Runs BEFORE the file-recovery guard registers the result, so a
         refusal here is a result appended WITHOUT files: not a pixel-less
@@ -12656,12 +12708,10 @@ async def run_agent_loop(
             _drop_tool_result_files(msg, note=_files_removed_note(msg.files or [], seen_at=first_seen))
             return
         cap = _vision_cap()
-        if not cap:
-            return
-        in_flight = _vision_in_flight()
+        in_flight = _vision_in_flight() if cap else set()
         in_flight.difference_update(image_ids)  # this result's own, appended already
         new_ids = [fid for fid in image_ids if fid not in in_flight]
-        if new_ids and len(in_flight) + len(new_ids) > cap:
+        if cap and new_ids and len(in_flight) + len(new_ids) > cap:
             logger.warning(
                 "Vision budget: %s would show %d new image(s) past the cap of %d "
                 "(%d already shown or in flight this turn) - pixels dropped, text "
@@ -12676,6 +12726,19 @@ async def run_agent_loop(
                 msg,
                 note=_vision_budget_note(msg.files or [], in_flight=len(in_flight), cap=cap),
             )
+            return
+        _ask_for_image_notes(msg, image_ids, ctx)
+
+    def _ask_for_image_notes(msg: LLMMessage, image_ids: list[str], ctx: FileContext) -> None:
+        """End *msg*, whose images the model is about to see, with their ids and the ask for notes."""
+        without_notes = any(
+            not _note_safe((ctx.get(ref.file_id) or ref).notes) for ref in msg.files or [] if ref.file_id in image_ids
+        )
+        text = msg.content or ""
+        ids_line = _image_ids_line(text, image_ids)
+        ask = _image_notes_ask() if without_notes and not _notes_asked_this_round(messages, msg) else ""
+        msg.content = "\n\n".join(part for part in (text, ids_line, ask) if part)
+        msg.image_notes_ask = ask
 
     def _count_near_duplicate(tool_name: str, key: tuple[str, str]) -> int | None:
         """Count one dedup-eligible call; return the count when the guard fires.

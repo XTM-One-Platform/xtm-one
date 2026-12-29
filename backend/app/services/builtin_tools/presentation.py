@@ -3761,15 +3761,13 @@ def build_presentation_tools(
                     content_type="image/png",
                     conversation_id=conversation_id,
                     assignment_run_id=assignment_run_id,
-                    # Deliberately NOT registered on the conversation's
-                    # FileContext: a ref added there is attached to the
-                    # assistant message as a download the user sees
-                    # (``_ws_generated_ids`` in api/v1/chat.py), and three
-                    # review rounds would leave nine file chips nobody
-                    # asked for. The PNG still rides THIS tool result as a
-                    # vision block, which is the whole point, and the row
-                    # keeps the capture as evidence: a check file,
-                    # a working file purged after its retention days.
+                    # A check file, purged after its retention days: three
+                    # review rounds would otherwise leave nine download cards
+                    # nobody asked for. The PNG rides THIS tool result as a
+                    # vision block, which is the whole point, and the loop
+                    # registers it with the result, so the user sees it on
+                    # the collapsed line of working files. The row keeps the
+                    # capture as evidence.
                     source=AGENT_CHECK_FILE_SOURCE,
                 )
             except Exception as exc:
@@ -3800,6 +3798,7 @@ def build_presentation_tools(
                 is_error=True,
             )
         listed = ", ".join(str(number) for number in numbers)
+        ids = ", ".join(f"slide {number} = file_id {shot.file_id}" for number, shot in zip(numbers, refs, strict=True))
         # Which file is which picture on what the agent is about to look at:
         # the ids a replace_image takes, mapped to what it sees.
         pictures = ""
@@ -3858,7 +3857,7 @@ def build_presentation_tools(
             tool_call_id="",
             content=(
                 f"Captured slide(s) {listed} of **{title}** ({len(deck_slides)} in "
-                f"the deck, {aspect_ratio}). {attached}"
+                f"the deck, {aspect_ratio}). {attached} Files: {ids}."
                 f"{_unchanged_capture_line(unchanged, numbers)}{pictures}"
             ),
             files=refs,

@@ -505,10 +505,18 @@ def test_dropped_files_note_for_a_seen_result_dates_the_view_and_quotes_the_note
     _assert_states_one_thing_about_the_pixels(seen)
 
     # A seen result WITHOUT notes says so and asks for them next time - still
-    # without inviting a re-read.
+    # without inviting a re-read. The tool is named only to a run offered it.
+    from app.tools.agent_loop import _files_removed_note
+    from app.tools.base import ToolDefinition, offering_tools
+
     other = _tool_msgs(messages)[1]
     other.seen_at_iteration = 4
-    note = _drop_tool_result_files(other)
+    without_the_tool = _files_removed_note(other.files, seen_at=4)
+    assert "no notes saved" in without_the_tool
+    assert "annotate_file" not in without_the_tool
+    annotate = ToolDefinition(name="annotate_file", description="", input_schema={}, source="builtin:files")
+    with offering_tools([annotate]):
+        note = _drop_tool_result_files(other)
     assert "no notes saved" in note
     assert "annotate_file" in note
     assert "call read_file_content" not in note
