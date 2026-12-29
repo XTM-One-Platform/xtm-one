@@ -422,9 +422,10 @@ async def _assets_of(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     """
     if case.remediation_kind in VERSION_KINDS and (case.state, case.resolution_kind) != ("resolved", "fixed"):
         return None
-    from app.models.ctem_case import CtemCaseIssue
+    from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_asset_table as table
+    from app.services import ctem_case_assets as case_assets
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_case_signal_devices import signal_names
 
@@ -435,7 +436,17 @@ async def _assets_of(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     )
     closed = set((await db.execute(member)).scalars().all())
     issues = [{**issue, "source": SIGNAL_SOURCE} for issue in named.issues(closed)]
-    return await table.affected_for_case(db, case, {"issues": issues})
+    # #7276: the hosts its pending evidence requests ask about, as the case read gives them to the page's table.
+    asked = select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
+    events = (await db.execute(asked)).scalars().all()
+    rendered = {
+        "issues": issues,
+        "assets": case_assets.merged_assets(
+            issues, case_assets.attached_assets(case.validations), case_assets.decision_hosts(events)
+        ),
+        "more_assets_asked": case_assets.more_decision_hosts(events),
+    }
+    return await table.affected_for_case(db, case, rendered)
 
 
 async def report(

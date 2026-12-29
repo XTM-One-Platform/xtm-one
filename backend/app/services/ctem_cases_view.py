@@ -2979,10 +2979,11 @@ def hydrate(
         "recorded_cves": _recorded_cves(events),
         "issues": issues,
         # The issues' assets, then the hosts a validation ran on, each with its provenance (#2395),
-        # then the hosts the case's own evidence requests were asked on (#6306).
+        # then the hosts the case's pending evidence requests ask about (#6306), and how many more past the cap (#7276).
         "assets": case_assets.merged_assets(
             issues, case_assets.attached_assets(case.validations), case_assets.decision_hosts(events)
         ),
+        **({"more_assets_asked": more} if (more := case_assets.more_decision_hosts(events)) else {}),
         # #2890: the hosts its visible signals' evidence named that the inventory lacks, each once.
         "assets_not_in_inventory": case_assets.not_in_inventory(issues),
         # ...and how many more past the caps, so the list's total stays true (#2890).

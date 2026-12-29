@@ -837,25 +837,38 @@ def _evidence_requests(events: Iterable[Any]) -> list[Any]:
     return sorted(requests, key=lambda e: _utc(getattr(e, "at", None)) or undated)
 
 
+def _evidence_key(what: str) -> str:
+    return " ".join(what.lower().split())
+
+
+def _pending_asks(events: Iterable[Any]) -> dict[str, list[Any]]:
+    """The ``open`` events of each request still pending, by the thing asked, oldest request first. Pure.
+
+    The one rule of what is pending: an ``open`` event is cleared by a later ``answered`` one naming the same thing
+    (case and spaces ignored), and the thing asked again after its answer is pending again, from that new ask alone.
+    """
+    pending: dict[str, list[Any]] = {}
+    for event in _evidence_requests(events):
+        key = _evidence_key(str(getattr(event, "reason", "") or ""))
+        if getattr(event, "to_value", None) == "answered":
+            pending.pop(key, None)
+        elif key:
+            pending.setdefault(key, []).append(event)
+    return pending
+
+
+def open_evidence_request_events(events: Iterable[Any]) -> list[Any]:
+    """The ``open`` events of the case's pending evidence requests (#7276), oldest first. Pure."""
+    return _evidence_requests(event for asks in _pending_asks(events).values() for event in asks)
+
+
 def open_evidence_requests(events: Iterable[Any]) -> list[str]:
     """What the case's open evidence requests ask (#2798), oldest first. Pure.
 
     *events* are the case events in any order (``kind``, ``to_value``, ``reason``, ``at``). A request ``open``
     is cleared by a later ``answered`` one naming the same thing (case and spaces ignored).
     """
-    pending: dict[str, str] = {}
-    for event in _evidence_requests(events):
-        what = str(getattr(event, "reason", "") or "").strip()
-        key = " ".join(what.lower().split())
-        if getattr(event, "to_value", None) == "answered":
-            pending.pop(key, None)
-        elif key:
-            pending[key] = what
-    return list(pending.values())
-
-
-def _evidence_key(what: str) -> str:
-    return " ".join(what.lower().split())
+    return [str(asks[-1].reason).strip() for asks in _pending_asks(events).values()]
 
 
 def pending_evidence_requests(events: Iterable[Any]) -> list[dict[str, str | None]]:
@@ -865,16 +878,11 @@ def pending_evidence_requests(events: Iterable[Any]) -> list[dict[str, str | Non
     yet), ``what`` its full text, paired as :func:`open_evidence_requests` pairs them. The case read serves
     them whatever its history page, so an ``answered`` request can name one by its id.
     """
-    pending: dict[str, dict[str, str | None]] = {}
-    for event in _evidence_requests(events):
-        what = str(getattr(event, "reason", "") or "").strip()
-        key = _evidence_key(what)
-        if getattr(event, "to_value", None) == "answered":
-            pending.pop(key, None)
-        elif key:
-            event_id = getattr(event, "id", None)
-            pending[key] = {"id": str(event_id) if event_id else None, "what": what}
-    return list(pending.values())
+    newest = [asks[-1] for asks in _pending_asks(events).values()]
+    return [
+        {"id": str(event_id) if (event_id := getattr(e, "id", None)) else None, "what": str(e.reason).strip()}
+        for e in newest
+    ]
 
 
 #: The shortest refusal prefix an answer may name its request by (#6286); a shorter text is a guess.

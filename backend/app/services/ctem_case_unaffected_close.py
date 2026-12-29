@@ -233,16 +233,10 @@ def unweighed_hosts(events: Iterable[Any], verdicts: Iterable[Verdict]) -> list[
     host is never resolved on its members alone: the pass keeps it open and names the host.
     """
     from app.services.ctem_case_assets import asset_key, decision_hosts
-    from app.services.ctem_gate_order import open_evidence_requests
 
-    events = list(events)
-    pending = {" ".join(w.lower().split()) for w in open_evidence_requests(events)}
-    if not pending:
-        return []
-    still_open = [e for e in events if " ".join(str(getattr(e, "reason", "") or "").lower().split()) in pending]
     # #6723: a device left aside answers no question about it.
     weighed = {asset_key(n) for v in verdicts if v.verdict != LEFT_ASIDE for n in (v.name, *v.aliases)}
-    return [h for h in decision_hosts(still_open) if asset_key(h) not in weighed]
+    return [h for h in decision_hosts(events) if asset_key(h) not in weighed]
 
 
 def _newer(read: datetime | None, bound: datetime) -> bool:

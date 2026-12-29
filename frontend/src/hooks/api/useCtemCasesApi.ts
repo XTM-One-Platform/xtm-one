@@ -982,6 +982,9 @@ interface CtemCaseAssetClosing {
   case_dropped?: number;
   /** #6385: the devices of the case past the read's cap: no row lists them and nothing read them. */
   not_listed?: number;
+  /** #7276: the devices the case's pending evidence requests ask about, and those of them with no data. Absent on an older API. */
+  asked?: number;
+  asked_no_data?: number;
 }
 
 /** #6307: one asset of a case, the one row of the case page's asset table. */
@@ -1074,6 +1077,8 @@ export interface CtemCaseAssetTable {
   joined_count?: number;
   finding_only_count?: number;
   validation_only_count?: number;
+  /** #7276: at least how many devices the scope gate matched by software name, when the rows are a sample of them; else null. */
+  matched_at_least?: number | null;
 }
 
 export interface CtemCaseProvenance {

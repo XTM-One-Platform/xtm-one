@@ -624,30 +624,33 @@ def evidence_host_parts(text: Any) -> tuple[list[str], list[str]]:
     return hosts, not_read
 
 
-def _open_requests(events: Iterable[Any]) -> list[Any]:
-    """The case's evidence requests not answered, oldest first (#6306, pure)."""
-    asked = [
-        e
-        for e in events
-        if getattr(e, "kind", None) == "evidence_request" and getattr(e, "to_value", None) != "answered"
-    ]
-    asked.sort(key=lambda e: str(getattr(e, "at", "") or ""))
-    return asked
+def _hosts_by_key(events: Iterable[Any]) -> dict[str, str]:
+    """Every host the case's pending evidence requests ask about, by folded name, oldest request first (pure)."""
+    from app.services.ctem_gate_order import open_evidence_request_events
+
+    out: dict[str, str] = {}
+    for event in open_evidence_request_events(events):
+        for name in evidence_host_parts(getattr(event, "evidence", ""))[0]:
+            out.setdefault(asset_key(name), name)
+    return out
 
 
 def decision_hosts(events: Iterable[Any]) -> list[str]:
-    """The hosts the case's evidence requests were asked on, oldest first, each once (#6306, pure).
+    """The hosts the case's pending evidence requests ask about, oldest first, each once (#6306, pure).
 
-    *events* are the case events in any order (``kind``, ``to_value``, ``evidence``, ``at``). Each
-    ``open`` request's ``evidence`` (the assets the fact is confirmed on, free text) is read by
+    *events* are the case events in any order (``kind``, ``to_value``, ``reason``, ``evidence``, ``at``). The
+    ``evidence`` of each request still pending (the assets the fact is confirmed on, free text) is read by
     :func:`evidence_host_parts`; a sentence is never read as a host: never guessed, and
-    :func:`decision_parts_not_read` names it (#6430).
+    :func:`decision_parts_not_read` names it (#6430). #7276: an answered request gives none, by the one rule of what
+    is pending (``ctem_gate_order.open_evidence_request_events``). :func:`more_decision_hosts` counts the ones past
+    the cap.
     """
-    out: dict[str, str] = {}
-    for event in _open_requests(events):
-        for name in evidence_host_parts(getattr(event, "evidence", ""))[0]:
-            out.setdefault(asset_key(name), name)
-    return list(out.values())[:MAX_DECISION_HOSTS]
+    return list(_hosts_by_key(events).values())[:MAX_DECISION_HOSTS]
+
+
+def more_decision_hosts(events: Iterable[Any]) -> int:
+    """How many more hosts the pending evidence requests ask about past :data:`MAX_DECISION_HOSTS` (#7276, pure)."""
+    return max(0, len(_hosts_by_key(events)) - MAX_DECISION_HOSTS)
 
 
 def hosts_asked(request: Any) -> list[str] | None:
@@ -664,8 +667,10 @@ def hosts_asked(request: Any) -> list[str] | None:
 
 def decision_parts_not_read(events: Iterable[Any]) -> list[str]:
     """The parts of the open evidence requests' assets not read as hosts, oldest first, each once (#6430, pure)."""
+    from app.services.ctem_gate_order import open_evidence_request_events
+
     out: dict[str, str] = {}
-    for event in _open_requests(events):
+    for event in open_evidence_request_events(events):
         for part in evidence_host_parts(getattr(event, "evidence", ""))[1]:
             out.setdefault(part.lower(), part)
     return list(out.values())[:MAX_DECISION_HOSTS]
