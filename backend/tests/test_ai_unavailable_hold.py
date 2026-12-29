@@ -996,6 +996,7 @@ async def test_a_run_built_from_a_page_answer_asks_nothing_itself(monkeypatch):
         prompt_versions=None,
         agent_config_versions=None,
         skill_versions=None,
+        run_state=None,
         # A run's evaluation fields: its own tags, the headline scores
         # the metric package writes, the pinned dataset versions, the scorer
         # selection and the anomaly tally.

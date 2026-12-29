@@ -55,6 +55,7 @@ from sqlalchemy import String, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import HOLD_RULE_KEY
+from app.services.ctem.core import evidence_scores
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +65,6 @@ CVSS_STEP = 1.0
 EPSS_STEP = 0.1
 #: #6685: the rule a hold was decided on, kept in its decision: a hold without it is read again once.
 HOLD_RULE = "devices"
-#: The evidence keys a signal flags CISA KEV under (``ctem_scope_gate.KEV_EVIDENCE_KEYS``).
-_KEV_KEYS: tuple[str, ...] = ("kev", "cisa_kev")
 #: The trigger paths and verdicts that prove an exploitation (``ctem_scope_gate.PROVING_*``).
 _PROVING_PATHS: frozenset[str] = frozenset({"proven_exploitable", "mitigation_regression"})
 _PROVING_VERDICTS: frozenset[str] = frozenset({"exposed", "exploitable", "proven"})
@@ -91,13 +90,10 @@ def signal_facts(evidence: Any, decision: Any, trigger_path: Any = "", provider:
     source) for a score of its evidence, else the source the gate recorded; ``""`` when unknown.
     """
     from app.services.ctem_cases_source import signal_own_facts
-    from app.services.ctem_scope_gate import CVSS_EVIDENCE_KEYS, EPSS_EVIDENCE_KEYS, evidence_score
 
     ev, record = _dict(evidence), _dict(decision)
     reconcile = _dict(record.get("reconcile"))
-    kev = any(
-        ev.get(k) is True or (isinstance(ev.get(k), str) and ev[k].strip().lower() == "true") for k in _KEV_KEYS
-    ) or (reconcile.get("exploited_in_wild") is True)
+    kev = evidence_scores.known_exploited(ev) or reconcile.get("exploited_in_wild") is True
     pir = ev.get("pir_floor_met") is True or bool(ev.get("pir"))
     verdict = str(ev.get("verdict") or "").strip().lower()
     proven = str(trigger_path or "") in _PROVING_PATHS or verdict in _PROVING_VERDICTS
@@ -105,8 +101,8 @@ def signal_facts(evidence: Any, decision: Any, trigger_path: Any = "", provider:
     scores: dict[str, float | None] = {name: _number(own.get(name)) for name in ("cvss", "epss")}
     reporter = str(provider or "").strip().lower()
     sources: dict[str, str] = {}
-    for name, keys in (("cvss", CVSS_EVIDENCE_KEYS), ("epss", EPSS_EVIDENCE_KEYS)):
-        in_evidence = scores[name] is not None and evidence_score(ev, keys) == scores[name]
+    for name, keys in (("cvss", evidence_scores.CVSS_KEYS), ("epss", evidence_scores.EPSS_KEYS)):
+        in_evidence = scores[name] is not None and evidence_scores.score(ev, keys) == scores[name]
         sources[name] = reporter if in_evidence else str(own.get(f"{name}_source") or "")
     checks = record.get("policy_checks")
     for check in checks if isinstance(checks, list) else []:

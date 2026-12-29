@@ -15,7 +15,7 @@
 
 A checkout may declare what can be run on it (``[check.<name>]``: ``argv``,
 ``cwd``, ``timeout``, ``image``, ``report``, ``report_path``, ``env``,
-``affected``, ``affected_globs``, ``affected_always``, ``affected_scan_patterns``, ``affected_scan_limit``, ``affected_run_limit``, ``install_first``, ``fallback``, ``git_repo``) and how it is
+``affected``, ``affected_globs``, ``affected_always``, ``affected_scan_patterns``, ``affected_scan_limit``, ``affected_run_limit``, ``install_first``, ``fallback``, ``git_repo``, ``codemod``) and how it is
 started as a running service (``[service.<name>]``: ``argv``, ``cwd``,
 ``image``, ``port``, ``ready_path``, ``ready_log``, ``session_log``, ``timeout``,
 ``restart_target``, ``lifetime``, ``env``, ``depends_on``, ``needs``); :func:`load_checks` parses the checks
@@ -52,6 +52,8 @@ WHOLE_ARG = "--whole"
 MAX_AFFECTED_GLOBS = 16
 #: The kinds of change a pre-push guard can be limited to (``pre_push_on``).
 PRE_PUSH_KINDS: tuple[str, ...] = ("added", "modified", "removed")
+#: What the name of a codemod check ends with (the runner ``sandbox_codemod`` calls).
+CODEMOD_SUFFIX = "codemod"
 #: Characters of an install check's ``fallback.when`` and ``fallback.reason``.
 MAX_FALLBACK_CHARS = 256
 DEFAULT_TIMEOUT = 600
@@ -167,6 +169,10 @@ class CheckSpec:
     fallback_image: str = ""
     fallback_when: str = ""
     fallback_reason: str = ""
+    #: A codemod check only (``codemod = { transforms, files }``): the extensions of the transform modules its
+    #: runner takes (``.py``), by which ``sandbox_codemod`` picks it, and globs of the files it parses.
+    codemod_transforms: tuple[str, ...] = ()
+    codemod_files: tuple[str, ...] = ()
     #: Repository paths outside ``cwd`` the check reads (a test importing ``../../apps/x/src``): a narrow
     #: checkout that holds the check's directory takes them too (``detect.check_needs``).
     needs: tuple[str, ...] = ()
@@ -475,6 +481,7 @@ def load_checks(text: str) -> dict[str, CheckSpec]:
         if not isinstance(install_first, bool):
             raise ChecksError(f"[check.{name}] install_first must be true or false.")
         fallback_image, fallback_when, fallback_reason = _fallback(raw, name)
+        codemod_transforms, codemod_files = _codemod(raw, name)
         git_repo = raw.get("git_repo", False)
         if not isinstance(git_repo, bool):
             raise ChecksError(f"[check.{name}] git_repo must be true or false.")
@@ -537,6 +544,8 @@ def load_checks(text: str) -> dict[str, CheckSpec]:
             fallback_image=fallback_image,
             fallback_when=fallback_when,
             fallback_reason=fallback_reason,
+            codemod_transforms=codemod_transforms,
+            codemod_files=codemod_files,
             needs=_needs(raw, f"check.{name}"),
             pre_push=tuple(pre_push),
             pre_push_on=tuple(k for k in PRE_PUSH_KINDS if k in pre_push_on),
@@ -583,6 +592,35 @@ def _fallback(raw: dict[str, object], name: str) -> tuple[str, str, str]:
     if image == _text(raw, "image", name):
         raise ChecksError(f"[check.{name}] fallback.image must differ from the check's own image.")
     return image, when, reason
+
+
+def _codemod(raw: dict[str, object], name: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``codemod = { transforms, files }`` of a codemod check: (extensions, globs), empty when absent."""
+    table = raw.get("codemod")
+    if table is None:
+        return (), ()
+    if not name.endswith(CODEMOD_SUFFIX):
+        raise ChecksError(
+            f"[check.{name}] codemod applies to a codemod check only (a name ending in {CODEMOD_SUFFIX})."
+        )
+    if not isinstance(table, dict) or set(table) - {"transforms", "files"}:
+        raise ChecksError(f"[check.{name}] codemod must be a table of transforms and files.")
+    values: list[tuple[str, ...]] = []
+    for key in ("transforms", "files"):
+        items = table.get(key, [])
+        if (
+            not isinstance(items, list)
+            or not all(isinstance(i, str) and i for i in items)
+            or len(items) > MAX_AFFECTED_GLOBS
+        ):
+            raise ChecksError(
+                f"[check.{name}] codemod.{key} must be a list of at most {MAX_AFFECTED_GLOBS} non-empty strings."
+            )
+        values.append(tuple(items))
+    transforms, files = values
+    if not transforms or not all(re.fullmatch(r"\.[a-z0-9]+", t) for t in transforms):
+        raise ChecksError(f'[check.{name}] codemod.transforms must list lower-case file extensions such as ".py".')
+    return transforms, files
 
 
 def _seconds(raw: dict[str, object], key: str, name: str, default: int, ceiling: int) -> int:

@@ -35,6 +35,9 @@ class FakeSession:
         self.added: list[object] = []
         self.open_cases = open_cases or []
 
+    async def scalar(self, _statement: object) -> None:
+        """No rollback closed the member of a signal here (#7277)."""
+
     def add(self, row: object) -> None:
         self.added.append(row)
 

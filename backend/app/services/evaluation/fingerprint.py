@@ -16,8 +16,9 @@
 The fingerprint is a stable SHA-256 over *only* the inputs that affect the
 agent's produced output — agent identity, resolved model, execution mode, the
 run's config/persona/prompt version snapshots, the entry input + attached file
-ids, and (for ``full_loop`` runs) the bound knowledge-base revision + embedding
-state and the pinned skill versions. Scoring configuration and scorer selection are **explicitly excluded** so
+ids, (for ``full_loop`` runs) the bound knowledge-base revision + embedding
+state and the pinned skill versions, and (for ``full_loop`` and ``skip_llm``)
+the run state (``run_state.py``). Scoring configuration and scorer selection are **explicitly excluded** so
 that scoring-only changes reuse every stored prediction.
 
 A stored prediction is only *reusable* when its source result completed
@@ -114,6 +115,7 @@ def compute_input_fingerprint(
     prompt_versions: dict | None = None,
     agent_config_versions: dict | None = None,
     kb_state: list | None = None,
+    run_state: dict | None = None,
     skill_versions: dict | None = None,
     floored_max_iterations: int | None = None,
     apply_prompt_guards: bool = False,
@@ -131,6 +133,12 @@ def compute_input_fingerprint(
     ``kb_state`` (bound KB revisions + embedding models) is only folded in for
     ``full_loop`` execution — ``llm_only`` runs do not consult knowledge bases,
     so a KB change must not invalidate their reuse.
+
+    ``run_state`` is the rest of what the agent runs with
+    (``evaluation/run_state.py``): its settings and a digest of the content they
+    point to. Folded in for ``full_loop`` and ``skip_llm``; LLM Only reads none
+    of it. Left out when ``None``: a flow, an external subject, or a state
+    that could not be read (that run reuses nothing).
 
     ``skill_versions`` (the run's ``{skill_id: version}`` snapshot) follows
     the same rule, and is left out when empty: an answer produced under one
@@ -199,6 +207,8 @@ def compute_input_fingerprint(
             payload["apply_prompt_guards"] = True
         if require_tool_approval:
             payload["require_tool_approval"] = True
+    if run_state is not None and mode in ("full_loop", "skip_llm"):
+        payload["run_state"] = _canonical(run_state)
     if placebo is not None:
         payload["placebo"] = _canonical(placebo)
     if variant:

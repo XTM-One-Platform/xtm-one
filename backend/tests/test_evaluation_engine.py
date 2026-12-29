@@ -195,6 +195,7 @@ def test_resolve_run_snapshot_overrides_keeps_explicit_null_config_markers():
         persona_version_number=None,
         prompt_versions=None,
         skill_versions=None,
+        run_state=None,
         placebo_comparison_id=None,
         variant_id=None,
         variant_snapshot=None,
@@ -219,6 +220,7 @@ def test_resolve_run_snapshot_overrides_keeps_default_persona_marker():
         persona_version_number=DEFAULT_PERSONA_SNAPSHOT_MARKER,
         prompt_versions=None,
         skill_versions=None,
+        run_state=None,
         placebo_comparison_id=None,
         variant_id=None,
         variant_snapshot=None,
@@ -265,6 +267,7 @@ def _drive_full_run(
         persona_version_number=None,
         prompt_versions=None,
         skill_versions=None,
+        run_state=None,
         placebo_comparison_id=None,
         variant_id=None,
         variant_snapshot=None,
@@ -1237,6 +1240,7 @@ def _run_prose_evaluation(
         persona_version_number=None,
         prompt_versions=None,
         skill_versions=None,
+        run_state=None,
         placebo_comparison_id=None,
         variant_id=None,
         variant_snapshot=None,
@@ -1371,12 +1375,16 @@ def _run_prose_evaluation(
         async def _mock_kb_state(_db, _agent):
             return []
 
+        async def _mock_run_state(*_args, **_kwargs):
+            return {}
+
         async def _mock_find_reusable(*_args, **_kwargs):
             return reuse_source
 
         evaluation.reuse_default = "on"
         monkeypatch.setattr(run_params, "get_run_params", _mock_run_params)
         monkeypatch.setattr(ee, "load_agent_kb_state", _mock_kb_state)
+        monkeypatch.setattr(ee, "capture_run_state", _mock_run_state)
         monkeypatch.setattr(ee, "_find_reusable_prediction", _mock_find_reusable)
 
     if break_run_config:
@@ -1839,6 +1847,7 @@ def _run_classification_evaluation(
         persona_version_number=None,
         prompt_versions=None,
         skill_versions=None,
+        run_state=None,
         placebo_comparison_id=None,
         variant_id=None,
         variant_snapshot=None,

@@ -36,7 +36,7 @@ from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions
 from app.services import ctem_cases as rules
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem.core import check_results
+from app.services.ctem.core import check_results, evidence_scores
 from app.services.ctem.core.case_tickets import split_listed, unlisted_text, with_unanswered
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.signals.case_link import SIGNAL_HELD
@@ -2390,11 +2390,10 @@ def _signal_severity(signal: Any) -> str | None:
 def _own_issue(signal: Any) -> SourceIssue | None:
     """A signal as the default priority policy reads it, from its own KEV, CVSS and EPSS; None when it has none."""
     from app.services.ctem_cases_source import signal_own_facts
-    from app.services.ctem_scope_gate import _kev
 
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
     facts = signal_own_facts(evidence, signal.decision)
-    kev = _kev(evidence)
+    kev = evidence_scores.known_exploited(evidence)
     if not kev and facts.get("cvss") is None and facts.get("epss") is None:
         return None
     return SourceIssue(

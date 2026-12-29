@@ -1882,6 +1882,18 @@ timeout = 600
 image = "python-dev"
 report = "lines"
 
+# The Python twin of frontend-codemod, for a transform module written in Python
+# (def transform(path, source, parse)): scripts/codemod.py checks every new text
+# with ast.parse and stages it as returned. Called by sandbox_codemod, not by hand.
+[check.backend-codemod]
+description = "the Python codemod runner of sandbox_codemod; called by that tool, not by hand"
+argv = ["python", "-m", "scripts.codemod"]
+cwd = "backend"
+timeout = 600
+image = "python-dev"
+report = "lines"
+codemod = { transforms = [".py"], files = ["*.py"] }
+
 # The built-in tool schema budget, read-only and without a test run: per
 # group its size, ceiling, headroom and delta against a baseline, and the
 # functions that grew most. Run it with --save-baseline right after the
@@ -2206,6 +2218,8 @@ needs = ["apps/microsoft-office/src/lib"]
 # files the tool selected, parses every new text with oxc-parser and stages the
 # results; the tool replaces the placeholder argument with the staging directory
 # and writes the change set all or nothing. Not a check to call by hand.
+# codemod.transforms: the transform extensions this runner takes, by which the
+# tool picks it over backend-codemod; codemod.files: the files it parses.
 [check.frontend-codemod]
 description = "the codemod runner of sandbox_codemod (after frontend-install); called by that tool, not by hand"
 argv = ["node", "scripts/codemod.mjs"]
@@ -2213,6 +2227,7 @@ cwd = "frontend"
 timeout = 600
 image = "nodejs-dev"
 report = "lines"
+codemod = { transforms = [".mjs", ".js"], files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"] }
 
 # The resolved light and dark value of each design-system token (a UX mock, a
 # contrast check): scripts/ds-tokens.mjs follows the var() chains of the

@@ -2564,7 +2564,7 @@ def gate_assets(decision: Any) -> list[str]:
     kept: the table flags it inferred and its state stays ``no_data`` until a source reads the device.
     """
     from app.services.ctem_object_references import object_reference
-    from app.services.ctem_primary_assets import is_opaque_identifier
+    from app.services.ctem_primary_assets import is_opaque_identifier, without_misread_names
 
     if not isinstance(decision, Mapping):
         return []
@@ -2583,7 +2583,7 @@ def gate_assets(decision: Any) -> list[str]:
     return list(
         dict.fromkeys(
             str(n).strip()
-            for n in names
+            for n in without_misread_names(names, reconcile.get("keys"))
             if isinstance(n, str) and n.strip() and not object_reference(n) and not is_opaque_identifier(n)
         )
     )
