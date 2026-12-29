@@ -47,10 +47,9 @@ permissions:
 # build does not see this env: the Dockerfiles give uv the same values, and so
 # does scripts/ci-local.sh - change them together.
 env:
-  # A git fetch that receives nothing for a minute fails, and the checkout tries
-  # it again (dev-docs/ci-test-selection.md, "A stalled git fetch").
-  GIT_HTTP_LOW_SPEED_LIMIT: "1"
-  GIT_HTTP_LOW_SPEED_TIME: "60"
+  # A git fetch still running after this many seconds is cut, and the checkout
+  # tries it again (dev-docs/ci-test-selection.md, "A stalled git fetch").
+  GIT_FETCH_SECONDS: "60"
   UV_HTTP_TIMEOUT: "30"
   UV_HTTP_RETRIES: "5"
   # Test processes per job: `logical` is the runner's vCPU count. Every suite
@@ -81,7 +80,27 @@ jobs:
       run:
         working-directory: backend
     steps:
+      # Before the checkout, so no local action can hold it: each workflow of the
+      # merge queue defines it once, with the same script.
+      - &limit-git-fetch
+        name: Limit the time of a git fetch
+        id: limited-git
+        working-directory: /
+        run: |
+          mkdir -p "$RUNNER_TEMP/limited-git"
+          cat > "$RUNNER_TEMP/limited-git/git" <<EOF
+          #!/bin/bash
+          case " \$* " in *" fetch "*) ;; *) exec "$(command -v git)" "\$@" ;; esac
+          timeout --kill-after=10 $GIT_FETCH_SECONDS "$(command -v git)" "\$@"
+          code=\$?
+          case \$code in 124 | 137) echo "::warning::git fetch was cut after $GIT_FETCH_SECONDS s (#7210)" >&2 ;; esac
+          exit \$code
+          EOF
+          chmod +x "$RUNNER_TEMP/limited-git/git"
+          echo "path=$RUNNER_TEMP/limited-git:$PATH" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -135,7 +154,10 @@ jobs:
       contents: read
       actions: write
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -169,7 +191,10 @@ jobs:
       contents: read
       actions: write
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -199,7 +224,10 @@ jobs:
       run:
         working-directory: frontend
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -244,7 +272,10 @@ jobs:
       run:
         working-directory: apps/microsoft-office
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -265,7 +296,10 @@ jobs:
       contents: read
       actions: write
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
       - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo" ghcr.io/betterleaks/betterleaks:v1.9.0 dir /repo --redact -v
@@ -299,7 +333,10 @@ jobs:
       migrations: ${{ steps.select.outputs.migrations }}
       frontend-build: ${{ steps.select.outputs.frontend-build }}
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -392,7 +429,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.select.outputs.unit-shards) }}
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -545,7 +585,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.select.outputs.chromium-shards) }}
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -732,7 +775,10 @@ jobs:
     env:
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -781,7 +827,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.select.outputs.frontend-unit-shards) }}
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -840,7 +889,10 @@ jobs:
       contents: read
       actions: write
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -904,7 +956,10 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -1041,7 +1096,10 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -1257,7 +1315,7 @@ jobs:
           set -eo pipefail
           LIST="$RUNNER_TEMP/released-migrations.txt"
           TAG=$(git ls-remote --tags --refs origin '1.*' | awk -F/ '{print $3}' | sort -V | tail -n 1) || TAG=""
-          if [ -n "$TAG" ] && git fetch --no-tags --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"; then
+          if [ -n "$TAG" ] && timeout --kill-after=10 "$GIT_FETCH_SECONDS" git fetch --no-tags --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"; then
             git ls-tree --name-only "refs/tags/$TAG" alembic/versions/ > "$LIST"
             echo "Replay from release $TAG ($(wc -l < "$LIST") migration files)"
           else
@@ -1285,7 +1343,10 @@ jobs:
       contents: read
       actions: read
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 

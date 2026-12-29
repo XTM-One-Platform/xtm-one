@@ -651,8 +651,7 @@ _BLOCKED_WHY_SCHEMA: dict[str, dict] = {
     "blocked_reason": {
         "type": "string",
         "description": (
-            "Context, never the blocker: blocked needs an owner and blocked_on, blocked_on_refs or "
-            "needs_human with ask."
+            "Context only: blocked needs an owner and blocked_on, blocked_on_refs or needs_human with ask."
         ),
     },
     "needs_human": {"type": "boolean", "description": "Blocked on a person's decision; needs ask."},
@@ -666,6 +665,7 @@ _BLOCKED_WHY_SCHEMA: dict[str, dict] = {
             "{question, context, options:[{key,label,effect,keeps_waiting?,confirm?,needs_text?,accepted_until?}], "
             "recommendation: option key (none if attestation), deadline, "
             "links:[{label,url}]}. needs_human: all but deadline, links; 2+ options. "
+            "keeps_waiting: the answer is recorded and nothing runs; omit it when the effect promises later work. "
             f"Max chars (cut): question {MAX_QUESTION_CHARS}, context {MAX_CONTEXT_CHARS}, "
             f"label {MAX_LABEL_CHARS}, effect {MAX_EFFECT_CHARS}. "
             "Plain words, no time, id or key. "
@@ -749,7 +749,7 @@ def _blocked_why_lines(item: dict) -> list[str]:
 _FLEET_IMPACT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "description": (
-        "Optional: fleet agents its outcome matters to; work_item.completed reaches each target "
+        "Fleet agents its outcome matters to; work_item.completed reaches each target "
         "with this object and the result. On update or complete it replaces the value; {} clears it."
     ),
     "properties": {
@@ -757,9 +757,9 @@ _FLEET_IMPACT_SCHEMA: dict[str, Any] = {
         "kind": {
             "type": "string",
             "enum": list(FLEET_IMPACT_KINDS),
-            "description": "What the completion changes for them (required with targets)",
+            "description": "What it changes for them (required with targets)",
         },
-        "instructions": {"type": "string", "description": "What the targets should do once it completes"},
+        "instructions": {"type": "string", "description": "What they do once it completes"},
     },
 }
 
@@ -2504,8 +2504,8 @@ def build_work_item_tools(
                     "dedupe": {
                         "type": "boolean",
                         "description": (
-                            "When true and an unfinished item with the same correlation_key and title "
-                            "exists, nothing is created and that item's id is answered (default false)."
+                            "True: when an unfinished item has the same correlation_key and title, "
+                            "nothing is created and its id is answered (default false)."
                         ),
                     },
                     "dedupe_by": {
@@ -2513,8 +2513,7 @@ def build_work_item_tools(
                         "enum": ["key_and_title", "key", "similar"],
                         "description": (
                             "With dedupe: 'key_and_title' (default) matches the key and the title; "
-                            "'key' matches the correlation_key alone, so a reworded title still "
-                            "answers the unfinished item already filed for that key; 'similar' also "
+                            "'key' matches the correlation_key alone, whatever the title; 'similar' also "
                             "answers an item of the same owner whose slug or title is near-identical "
                             "(same numbers, not a child key; any key in 30 min)."
                         ),
@@ -2574,7 +2573,7 @@ def build_work_item_tools(
                     "blocked_on": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Items it waits for (replaces; [] clears): blocked until all are done; dropping an open one is refused. Wait cycles are refused.",
+                        "description": "Items it waits for (replaces; [] clears): blocked until all are done; dropping an open one and wait cycles are refused.",
                     },
                     "drop_open_blockers": {"type": "boolean"},
                     "expect_updated_at": {

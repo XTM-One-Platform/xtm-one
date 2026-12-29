@@ -38,11 +38,10 @@ on:
 permissions:
   contents: read
 
-# A git fetch that receives nothing for a minute fails, and the checkout tries
-# it again (dev-docs/ci-test-selection.md, "A stalled git fetch").
+# A git fetch still running after this many seconds is cut, and the checkout
+# tries it again (dev-docs/ci-test-selection.md, "A stalled git fetch").
 env:
-  GIT_HTTP_LOW_SPEED_LIMIT: "1"
-  GIT_HTTP_LOW_SPEED_TIME: "60"
+  GIT_FETCH_SECONDS: "60"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -62,7 +61,27 @@ jobs:
       sandbox: ${{ steps.changed.outputs.sandbox }}
       dev-targets: ${{ steps.changed.outputs.dev-targets }}
     steps:
+      # Before the checkout, so no local action can hold it: each workflow of the
+      # merge queue defines it once, with the same script.
+      - &limit-git-fetch
+        name: Limit the time of a git fetch
+        id: limited-git
+        working-directory: /
+        run: |
+          mkdir -p "$RUNNER_TEMP/limited-git"
+          cat > "$RUNNER_TEMP/limited-git/git" <<EOF
+          #!/bin/bash
+          case " \$* " in *" fetch "*) ;; *) exec "$(command -v git)" "\$@" ;; esac
+          timeout --kill-after=10 $GIT_FETCH_SECONDS "$(command -v git)" "\$@"
+          code=\$?
+          case \$code in 124 | 137) echo "::warning::git fetch was cut after $GIT_FETCH_SECONDS s (#7210)" >&2 ;; esac
+          exit \$code
+          EOF
+          chmod +x "$RUNNER_TEMP/limited-git/git"
+          echo "path=$RUNNER_TEMP/limited-git:$PATH" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         with:
           persist-credentials: false
@@ -95,7 +114,10 @@ jobs:
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -114,7 +136,10 @@ jobs:
       matrix:
         include: ${{ fromJson(needs.sandbox-image-matrix.outputs.matrix) }}
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -391,7 +416,10 @@ jobs:
     if: needs.changes.outputs.sandbox == 'true'
     runs-on: ubuntu-26.04
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -479,7 +507,10 @@ jobs:
     env:
       IMAGE: sandbox-${{ matrix.target }}:ci
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -638,7 +669,10 @@ jobs:
     env:
       IMAGE: sandbox-${{ matrix.target }}:ci
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -754,7 +788,10 @@ jobs:
     if: needs.changes.outputs.sandbox == 'true'
     runs-on: ubuntu-26.04
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
