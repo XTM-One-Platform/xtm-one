@@ -102,8 +102,7 @@ ctem_cases_store ctem_decision_routing
 ctem_cases_store ctem_gate_answer
 ctem_cases_store ctem_gate_order
 ctem_cases_store ctem_not_relevant_close
-ctem_cases_view ctem_ticketing
-ctem_cases_view ctem_validation_scenario
+ctem_coverage_watchdog ctem_cases_view
 ctem_crypto_sync ctem/sources/connected
 ctem_crypto_sync ctem/sources/schedule
 ctem_cve_software ctem_metrics_collector
@@ -116,6 +115,7 @@ ctem_dependency_matches ctem_code_findings
 ctem_dependency_matches ctem_metrics_collector
 ctem_detection_gap_merge ctem_cases_view
 ctem_evidence_health ctem_pass_runs
+ctem_execution_failure_link ctem_metrics_collector
 ctem_exposure_hold ctem_case_due
 ctem_exposure_hold ctem_case_loop
 ctem_exposure_hold ctem_cases
@@ -183,6 +183,13 @@ ctem_signals ctem_decision_devices
 ctem_signals ctem_exposure_read
 ctem_signals ctem_scope_gate
 ctem_signals ctem_signal_purge
+ctem_threat_package_live ctem_cases_view
+ctem_threat_package_live ctem_metrics_collector
+ctem_validation_healthcheck ctem_metrics_collector
+ctem_validation_scenario ctem_cases_view
+ctem_validation_scenario ctem_metrics_collector
+ctem_validation_targets ctem_cases_view
+ctem_validation_window ctem_metrics_collector
 ctem_version_match ctem_case_loop
 ctem_version_match ctem_signals
 ctem_version_missing ctem_cases

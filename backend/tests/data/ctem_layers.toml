@@ -10,15 +10,26 @@ order = [
     "decisions",
     "surface",
     "sources",
-    "reporting",
     "ticketing",
     "validation",
+    "reporting",
     "scheduling",
     "repairs",
 ]
 
-# The modules of the largest import cycle. It only shrinks, to 0.
-cycle = 142
+# The most CTEM code, in percent of its lines, that may sit in an import cycle. It only goes down, to 0.
+cycle_share = 88
+
+# The layers without a cycle: their modules import CTEM code at the top of the file only.
+settled = ["core"]
+
+# The modules outside CTEM that call a one-time repair, by path under app/.
+repair_callers = [
+    "api/v1/ctem_signals.py",
+    "main.py",
+    "services/background_role.py",
+    "services/builtin_tools/ctem_admin.py",
+]
 
 # The modules not yet in services/ctem/<layer>/. A module in the package takes the layer of its folder.
 [modules]
@@ -177,21 +188,6 @@ sources = [
     "ctem_signal_source_admission",
     "ctem_webhook_sources",
 ]
-reporting = [
-    "ctem_case_audit_view",
-    "ctem_case_chat",
-    "ctem_case_consistency",
-    "ctem_case_history",
-    "ctem_cases_list_query",
-    "ctem_cases_overview",
-    "ctem_cases_view",
-    "ctem_funnel",
-    "ctem_loop_measures",
-    "ctem_metrics_collector",
-    "ctem_movers",
-    "ctem_object_reference_views",
-    "ctem_posture_inputs",
-]
 ticketing = [
     "ctem_mobilize_premise",
     "ctem_ticket_behaviors",
@@ -216,6 +212,21 @@ validation = [
     "ctem_validation_scopes",
     "ctem_validation_targets",
     "ctem_validation_window",
+]
+reporting = [
+    "ctem_case_audit_view",
+    "ctem_case_chat",
+    "ctem_case_consistency",
+    "ctem_case_history",
+    "ctem_cases_list_query",
+    "ctem_cases_overview",
+    "ctem_cases_view",
+    "ctem_funnel",
+    "ctem_loop_measures",
+    "ctem_metrics_collector",
+    "ctem_movers",
+    "ctem_object_reference_views",
+    "ctem_posture_inputs",
 ]
 scheduling = [
     "ctem_background_passes",
