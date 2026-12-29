@@ -2763,6 +2763,11 @@ async def create_work_item(
 
             # A card replacing one that held a person's close shows that answer and what changed (#6580).
             structured_ask, payload = await with_previous_answer(db, key, structured_ask, payload)
+        from app.services.ctem.decisions.accept_card import with_accept_covers
+
+        # A card that offers to accept the risk says what that covers, and the item keeps it as data (#7282).
+        structured_ask, payload, covers = await with_accept_covers(db, key, structured_ask, payload)
+        ask_warnings += covers
         # The agent is told when the platform's lines left none of its own text on the card (#6185).
         ask_warnings += hidden_context_warning(written_ask, structured_ask)
         if red_key and not in_partner:
@@ -3769,6 +3774,10 @@ async def update_work_item(
             # So is the requeue stamp (#3560).
             # So is the partner-task scope: kept whoever writes, taken when a
             # partner's task writes the payload (``a2a.partner_scope``).
+            # So is what accepting on its card covers (#7282).
+            from app.services.ctem_accepted_risks import carry_offer
+
+            payload = carry_offer(payload, item.payload)
             item.payload = carry_partner_scope(
                 carry_requeued_at(
                     carry_past_due_mark(
@@ -3885,6 +3894,19 @@ async def update_work_item(
 
             # A launch approval re-tests joined keeps saying what it covers, whoever rewrites it (#7131).
             completed = rewritten_card(asked_before, completed, item.payload, item.description)
+            from app.services.ctem.decisions.accept_card import with_accept_covers
+
+            # What accepting covers is read again with the card, whatever it said before (#7282).
+            waited = bool(stored_human)
+            completed, item.payload, covers = await with_accept_covers(
+                db,
+                item.correlation_key,
+                completed,
+                item.payload,
+                before=asked_before,
+                stored=item.payload if waited else None,
+            )
+            ask_warnings += covers
             # The agent is told when the platform's lines left none of its own text on the card (#6185).
             ask_warnings += hidden_context_warning(new_ask, completed)
             item.ask = with_source_links(completed, item.description, item.payload)

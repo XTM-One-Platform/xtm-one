@@ -53,6 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.services.ctem_accepted_risks import OFFER_KEY
 from app.services.ctem_decision_retarget import FILED_FOR_KEY, RETARGETED_TO_KEY, STALE_KEY
 
 #: The read clause every loop pass adds: a demo case is never worked.
@@ -409,7 +410,7 @@ async def _reset(
     payload = dict((card.payload if card is not None else None) or {})
     # The copy's card starts clean: no answer, no dispatch count, and no retarget
     # flag of the source (#3496), which would keep the copy's answer from applying.
-    for stale_key in ("answer", "_dispatch_attempts", STALE_KEY, RETARGETED_TO_KEY, FILED_FOR_KEY):
+    for stale_key in ("answer", "_dispatch_attempts", STALE_KEY, RETARGETED_TO_KEY, FILED_FOR_KEY, OFFER_KEY):
         payload.pop(stale_key, None)
     # The card is inserted here, past the creation hook: stamp the copy's version as it would (#3484).
     if clone.fixed_version:

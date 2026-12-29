@@ -60,6 +60,7 @@ from sqlalchemy import and_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.core.card_leads import ACCEPT_COVERS_LEAD
 
 if TYPE_CHECKING:
     from app.services.ctem_accepted_risks import Acceptance
@@ -726,7 +727,9 @@ def proposed_reason(gate: str, ask: dict[str, Any] | None, option: dict[str, Any
         return own
     if gate != ACCEPT_RISK_GATE:
         return None
-    return " ".join(str((ask or {}).get("context") or "").split()) or None
+    # What accepting covers is a fact of the entry, never why the risk is accepted (#7282).
+    lines = str((ask or {}).get("context") or "").splitlines()
+    return " ".join(" ".join(x for x in lines if not x.strip().startswith(ACCEPT_COVERS_LEAD)).split()) or None
 
 
 #: The ``accepted_until`` of an accept option that ends on no date: chosen by a person, as any option.
@@ -828,6 +831,7 @@ async def _accept_risk(
     now: datetime,
     events: PendingEvents | None = None,
     own_words: bool = False,
+    offer: Mapping[str, Any] | None = None,
 ) -> None:
     """Move *case* to ``accepted_risk`` as the person who answered *item* (#5174); *item* ends done.
 
@@ -841,10 +845,11 @@ async def _accept_risk(
     horizon or not in the future); the caller then writes nothing. The case events the write
     queues (an owner set, the side findings' outcomes) go on *events*, which the caller publishes
     after its commit, as the case PATCH route does. No *accepted_until*: the person said there is no end date.
-    *own_words*: *reason* is what the person typed, not the text the card proposed.
+    *own_words*: *reason* is what the person typed, not the text the card proposed. *offer*: what the card of an answer
+    applied with no *item* said accepting covers; with one, its own payload says it (#7282).
     """
     from app.models.ctem_accepted_risk import VIA_CARD
-    from app.services.ctem_accepted_risks import Acceptance
+    from app.services.ctem_accepted_risks import Acceptance, offered_in
     from app.services.ctem_cases_store import update_case
 
     person = _person_id(by)
@@ -875,6 +880,7 @@ async def _accept_risk(
             item=getattr(item, "id", None),
             reason_source=_reason_source(reason, own_words),
             no_end_date=accepted_until is None,
+            offer=offered_in(getattr(item, "payload", None)) if item is not None else offer,
         ),
     )
     if item is None:
@@ -973,7 +979,7 @@ async def answered_acceptance(
     if until is None and not no_end_date:
         raise refused(f"decision {item_id} gives no review date")
     from app.models.ctem_accepted_risk import VIA_AGENT
-    from app.services.ctem_accepted_risks import Acceptance
+    from app.services.ctem_accepted_risks import Acceptance, offered_in
 
     accepted = Acceptance(
         by=person,
@@ -982,6 +988,7 @@ async def answered_acceptance(
         item=item_id,
         reason_source=_reason_source(text_, bool((words or "").strip())),
         no_end_date=no_end_date,
+        offer=offered_in(item.payload),
     )
     return text_[:2000], until, accepted
 
@@ -1518,6 +1525,7 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
     from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCaseEvent
     from app.models.work_item import WorkItem
     from app.services import ctem_cases as rules
+    from app.services.ctem_accepted_risks import offered_in
     from app.services.ctem_gate_order import waited_item_keys
 
     if case.state not in OPEN_STATES:
@@ -1546,6 +1554,7 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
     ):
         return False
     given: dict[str, Any] = {}
+    offer: Mapping[str, Any] | None = None
     keys = waited_item_keys(gate, str(case.id))
     if keys:
         payloads = (
@@ -1556,7 +1565,7 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
             if str(said.get("option") or "") == option and str(said.get("answered_at") or "") >= str(
                 given.get("answered_at") or ""
             ):
-                given = said
+                given, offer = said, offered_in(payload)
     text = str(given.get("text") or "") or None
     # The card's own option and proposed reason (#5939): never the option's effect nor its label as the reason.
     ask, card_option = _card_option(await _decision_asks(db, keys), option, given.get("label"))
@@ -1585,7 +1594,15 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
     words = " ".join((reason or "").split()) or f"accepted at the {gate} gate ({option or 'free text'})"
     try:
         await _accept_risk(
-            db, case, None, by=str(person), reason=words[:2000], accepted_until=until, now=now, own_words=bool(text)
+            db,
+            case,
+            None,
+            by=str(person),
+            reason=words[:2000],
+            accepted_until=until,
+            now=now,
+            own_words=bool(text),
+            offer=offer,
         )
     except rules.CaseRuleError as exc:
         logger.warning("CTEM #5483 repair: accept of case %s not applied (%s)", case.id, exc)

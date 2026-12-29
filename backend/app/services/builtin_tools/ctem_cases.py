@@ -3026,6 +3026,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     threshold_rate=money.rate,
                 )
                 item_id = ""
+                notes: list[str] = []
                 if decision.waits:
                     from app.services import ctem_cases_store as store
 
@@ -3051,7 +3052,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "holds. Write a note on the case instead; file it again only once its facts change. "
                             "Nothing was changed."
                         )
-                    item_id = await _park(
+                    item_id, notes = await _park(
                         case,
                         parsed,
                         recommendation,
@@ -3088,6 +3089,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "reason": decision.reason,
                         "decision_item_id": item_id or None,
                         "figures_shown": decision.figures_shown,
+                        **({"notes": notes} if notes else {}),
                     }
                 )
         except (rules.CaseRuleError, decision_rules.DecisionInputError) as exc:
@@ -3248,8 +3250,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         recipient: str | None = None,
         rate_line: str = "",
         summary: str = "",
-    ) -> str:
-        """One work item for a person with the unified decision ask; the existing one when it is still open.
+    ) -> tuple[str, list[str]]:
+        """One work item for a person with the unified decision ask, and what its write says; the existing one when open.
 
         *recipient* addresses it to the CTEM decide groups (#1748); ``None`` keeps today's routing.
         *summary* is the case facts (#4793): they lead the card and the item description, the gate's
@@ -3291,7 +3293,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             dedupe_by="key",
             writer=agent_writer(is_company_managed=False, agent_id=agent_id),
         )
-        return str(item.get("id") or "")
+        return str(item.get("id") or ""), list(item.get("warnings") or [])
 
     def _relink_args(relink_key: object, recreate: object) -> dict[str, Any]:
         """The relink arguments of sync_one (#3174), only when asked: a plain sync passes none.
