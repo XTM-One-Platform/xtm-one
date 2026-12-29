@@ -20,10 +20,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_status as status
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_gate_order as order
+from app.services.ctem.cases import evidence_requests, evidence_waits, open_gates
 from app.services.ctem_cases import CaseRuleError
 
 _T0 = datetime(2026, 12, 11, 9, 0, tzinfo=UTC)
@@ -76,17 +76,17 @@ def _position(case: CtemCase, rows: list[Any]) -> dict[str, Any]:
 
 def test_an_agent_read_keeps_the_case_analyzing_and_exposes_the_wait() -> None:
     db, case = _Db(), _case("analyzing")
-    loop.record_evidence_request(_session(db), case, _agent_request(), actor="agent", now=_T0, history=[])
+    evidence_waits.record_evidence_request(_session(db), case, _agent_request(), actor="agent", now=_T0, history=[])
     assert case.state == "analyzing"
     assert _states(db) == []
     request = next(r for r in db.rows if r.kind == "evidence_request")
-    assert order.evidence_reader(request.from_value) == {
+    assert evidence_requests.evidence_reader(request.from_value) == {
         "reader": "agent",
         "agent": _AGENT,
         "next_try_at": _NEXT.isoformat(),
     }
     # The sweep writes nothing either: no "waits on evidence" move into waiting_decision.
-    assert loop._evidence_move(case, list(db.rows), _T0 + timedelta(hours=1), actor="system") is None
+    assert evidence_waits._evidence_move(case, list(db.rows), _T0 + timedelta(hours=1), actor="system") is None
     assert case.state == "analyzing"
     # The case API exposes the agent wait: the read, the agent, the next try.
     read = _position(case, db.rows)["evidence_read"]
@@ -95,8 +95,8 @@ def test_an_agent_read_keeps_the_case_analyzing_and_exposes_the_wait() -> None:
 
 def test_recording_answered_clears_the_agent_wait() -> None:
     db, case = _Db(), _case("analyzing")
-    loop.record_evidence_request(_session(db), case, _agent_request(), actor="agent", now=_T0, history=[])
-    loop.record_evidence_request(
+    evidence_waits.record_evidence_request(_session(db), case, _agent_request(), actor="agent", now=_T0, history=[])
+    evidence_waits.record_evidence_request(
         _session(db),
         case,
         {"what": _READ, "status": "answered"},
@@ -114,7 +114,7 @@ def test_a_request_a_person_answers_still_parks_the_case(reader: str | None) -> 
     request: dict[str, Any] = {"what": _READ, "assets": _SCOPE}
     if reader:
         request["reader"] = reader
-    loop.record_evidence_request(_session(db), case, request, actor="agent", now=_T0, history=[])
+    evidence_waits.record_evidence_request(_session(db), case, request, actor="agent", now=_T0, history=[])
     assert case.state == "waiting_decision"
     assert _states(db) == [("analyzing", "waiting_decision", f"{status.EVIDENCE_WAIT_LEAD}{_READ}")]
     assert _position(case, db.rows)["evidence_read"] is None
@@ -122,8 +122,8 @@ def test_a_request_a_person_answers_still_parks_the_case(reader: str | None) -> 
 
 def test_a_person_request_beside_an_agent_read_parks_on_the_person_only() -> None:
     db, case = _Db(), _case("analyzing")
-    loop.record_evidence_request(_session(db), case, _agent_request(), actor="agent", now=_T0, history=[])
-    loop.record_evidence_request(
+    evidence_waits.record_evidence_request(_session(db), case, _agent_request(), actor="agent", now=_T0, history=[])
+    evidence_waits.record_evidence_request(
         _session(db),
         case,
         {"what": "Confirm the owner of build-01", "assets": "build-01"},
@@ -142,7 +142,7 @@ def test_the_sweep_repairs_a_case_an_agent_read_parked_before_the_fix_once() -> 
         actor="agent",
         kind="evidence_request",
         at=_T0,
-        from_value=order.evidence_reader_value("agent", _AGENT, _NEXT.isoformat()),
+        from_value=evidence_requests.evidence_reader_value("agent", _AGENT, _NEXT.isoformat()),
         to_value="open",
         reason=_READ,
         evidence=_SCOPE,
@@ -156,11 +156,11 @@ def test_the_sweep_repairs_a_case_an_agent_read_parked_before_the_fix_once() -> 
         to_value="waiting_decision",
         reason=f"{status.EVIDENCE_WAIT_LEAD}{_READ}",
     )
-    back = loop._evidence_move(case, [request, parked], _T0 + timedelta(hours=1), actor="system")
+    back = evidence_waits._evidence_move(case, [request, parked], _T0 + timedelta(hours=1), actor="system")
     assert back is not None and case.state == "analyzing"
     assert back.reason == f"{status.AGENT_READ_LEAD}{_READ} by {_AGENT}, next try {_NEXT.isoformat()}"
     # Idempotent: the next pass moves nothing.
-    assert loop._evidence_move(case, [request, parked, back], _T0 + timedelta(hours=2), actor="system") is None
+    assert evidence_waits._evidence_move(case, [request, parked, back], _T0 + timedelta(hours=2), actor="system") is None
 
 
 def test_a_gate_wait_is_never_moved_by_an_agent_read() -> None:
@@ -178,19 +178,19 @@ def test_a_gate_wait_is_never_moved_by_an_agent_read() -> None:
         actor="agent",
         kind="evidence_request",
         at=_T0 + timedelta(minutes=1),
-        from_value=order.evidence_reader_value("agent", _AGENT),
+        from_value=evidence_requests.evidence_reader_value("agent", _AGENT),
         to_value="open",
         reason=_READ,
     )
-    assert loop._evidence_move(case, [gate_move, request], _T0 + timedelta(hours=1), actor="system") is None
+    assert evidence_waits._evidence_move(case, [gate_move, request], _T0 + timedelta(hours=1), actor="system") is None
     assert case.state == "waiting_decision"
 
 
 def test_an_agent_read_still_holds_the_close_at_scoping() -> None:
     db, case = _Db(), _case("analyzing")
-    loop.record_evidence_request(_session(db), case, _agent_request(), actor="agent", now=_T0, history=[])
-    pending = order.open_evidence_requests(db.rows)
-    assert order.evidence_pending_refusal(order.SCOPING_GATE, case.state, pending)
+    evidence_waits.record_evidence_request(_session(db), case, _agent_request(), actor="agent", now=_T0, history=[])
+    pending = evidence_requests.open_evidence_requests(db.rows)
+    assert order.evidence_pending_refusal(open_gates.SCOPING_GATE, case.state, pending)
 
 
 @pytest.mark.parametrize(
@@ -199,18 +199,18 @@ def test_an_agent_read_still_holds_the_close_at_scoping() -> None:
 )
 def test_a_bad_reader_or_next_try_is_refused(extra: dict[str, Any], message: str) -> None:
     with pytest.raises(CaseRuleError, match=message):
-        loop.record_evidence_request(_session(_Db()), _case(), _agent_request(**extra), actor="agent", now=_T0)
+        evidence_waits.record_evidence_request(_session(_Db()), _case(), _agent_request(**extra), actor="agent", now=_T0)
 
 
 def test_the_reader_value_round_trips_and_a_legacy_request_is_a_person() -> None:
-    assert order.evidence_reader(None) == {"reader": "person", "agent": None, "next_try_at": None}
-    assert order.evidence_reader_value("person", _AGENT) is None
-    assert order.evidence_reader(order.evidence_reader_value("agent")) == {
+    assert evidence_requests.evidence_reader(None) == {"reader": "person", "agent": None, "next_try_at": None}
+    assert evidence_requests.evidence_reader_value("person", _AGENT) is None
+    assert evidence_requests.evidence_reader(evidence_requests.evidence_reader_value("agent")) == {
         "reader": "agent",
         "agent": None,
         "next_try_at": None,
     }
-    assert order.evidence_reader(order.evidence_reader_value("agent", "A|B")) == {
+    assert evidence_requests.evidence_reader(evidence_requests.evidence_reader_value("agent", "A|B")) == {
         "reader": "agent",
         "agent": "A B",
         "next_try_at": None,

@@ -14,8 +14,9 @@ from sqlalchemy import select
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_case_drift_declared as drift
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_rescope as rescope
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import case_history, exposed_service, pending_events
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 from tests.test_ctem_case_drift_declared_4026 import (
     HOST,
@@ -46,12 +47,12 @@ PORTS = {
 
 
 def test_the_exposure_is_read_from_ports_services_and_cves() -> None:
-    assert drift.exposure_of({"ports": []}) == []
-    assert drift.exposure_of({"ips": ["203.0.113.35"]}) == []
-    assert drift.exposure_of(None) == []
-    assert drift.exposure_of({"ports": ["22/tcp", "22/tcp"]}) == ["22/tcp"]
-    assert drift.exposure_of({"services": [{"port": 443, "transport": "tcp", "product": "nginx"}]}) == ["443/tcp nginx"]
-    assert drift.exposure_of({"cves": ["CVE-2026-0001"]}) == ["CVE-2026-0001"]
+    assert exposed_service.exposure_of({"ports": []}) == []
+    assert exposed_service.exposure_of({"ips": ["203.0.113.35"]}) == []
+    assert exposed_service.exposure_of(None) == []
+    assert exposed_service.exposure_of({"ports": ["22/tcp", "22/tcp"]}) == ["22/tcp"]
+    assert exposed_service.exposure_of({"services": [{"port": 443, "transport": "tcp", "product": "nginx"}]}) == ["443/tcp nginx"]
+    assert exposed_service.exposure_of({"cves": ["CVE-2026-0001"]}) == ["CVE-2026-0001"]
 
 
 def test_the_title_names_the_host_the_record_and_the_ports() -> None:
@@ -146,7 +147,7 @@ async def test_below_full_gates_only_the_quiet_drift_resolves(monkeypatch: pytes
             ids = {h: (c.id, s.id) for h, (c, s) in made.items()}
         for _ in range(2):
             async with sessions() as session:
-                await drift.close_declared_drift_cases(session, events=loop.PendingEvents(), now=NOW)
+                await drift.close_declared_drift_cases(session, events=pending_events.PendingEvents(), now=NOW)
                 await session.commit()
         async with sessions() as session:
             quiet = await session.get(CtemCase, ids["quiet.corp.example"][0])
@@ -205,7 +206,7 @@ async def _close_all_declared(session: Any, made: dict[str, tuple[CtemCase, Ctem
         member = (await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalar_one()
         member.open = False
         session.add(
-            loop._event(
+            case_events.case_event(
                 case.id,
                 SYSTEM_ACTOR,
                 "issue_closed",
@@ -214,7 +215,7 @@ async def _close_all_declared(session: Any, made: dict[str, tuple[CtemCase, Ctem
                 evidence=drift.DECLARED_SINCE,
             )
         )
-        session.add(loop._transition(case, "resolved", NOW, evidence=drift.DECLARED_SINCE))
+        session.add(case_history.transition(case, "resolved", NOW, evidence=drift.DECLARED_SINCE))
         case.resolution_kind = drift.RESOLUTION
 
 
@@ -261,7 +262,7 @@ async def test_a_case_closed_declared_over_open_ports_is_reopened_once(monkeypat
                 ).scalar_one()
                 member.open = False
                 session.add(
-                    loop._event(
+                    case_events.case_event(
                         case.id,
                         SYSTEM_ACTOR,
                         "issue_closed",
@@ -270,13 +271,13 @@ async def test_a_case_closed_declared_over_open_ports_is_reopened_once(monkeypat
                         evidence=drift.DECLARED_SINCE,
                     )
                 )
-                session.add(loop._transition(case, "resolved", NOW, evidence=drift.DECLARED_SINCE))
+                session.add(case_history.transition(case, "resolved", NOW, evidence=drift.DECLARED_SINCE))
                 case.resolution_kind = drift.RESOLUTION
             await session.commit()
             ids = {h: c.id for h, (c, _s) in made.items()}
         for _ in range(2):
             async with sessions() as session:
-                events = loop.PendingEvents()
+                events = pending_events.PendingEvents()
                 await drift.close_declared_drift_cases(session, events=events, now=NOW)
                 await session.commit()
         async with sessions() as session:

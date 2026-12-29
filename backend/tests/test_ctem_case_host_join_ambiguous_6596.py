@@ -261,8 +261,8 @@ def swept(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return None
 
     monkeypatch.setattr(titles, "_case_reads", reads)
-    monkeypatch.setattr("app.services.ctem_decision_retitle.refresh_open_decisions", no_cards)
-    monkeypatch.setattr("app.services.ctem_decision_routing.move_pending_cards", no_cards)
+    monkeypatch.setattr("app.services.ctem.cases.decision_titles.refresh_open_decisions", no_cards)
+    monkeypatch.setattr("app.services.ctem.cases.decision_route.move_pending_cards", no_cards)
     return SimpleNamespace(
         id=uuid.uuid4(),
         organization_id=ORG,

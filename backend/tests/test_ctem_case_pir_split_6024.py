@@ -15,9 +15,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import case_severity
 
 NOW = datetime(2026, 12, 17, 9, 26, tzinfo=UTC)
 
@@ -137,4 +137,4 @@ def test_a_split_whose_origin_sla_is_past_takes_its_own_sla() -> None:
     _sev, _sla, due = store._split_priority(
         [_origin(NOW - timedelta(days=2), NOW - timedelta(days=1))], ["x"], None, NOW
     )
-    assert due == NOW + timedelta(hours=loop.DEFAULT_SLA_HOURS["P3"])
+    assert due == NOW + timedelta(hours=case_severity.DEFAULT_SLA_HOURS["P3"])

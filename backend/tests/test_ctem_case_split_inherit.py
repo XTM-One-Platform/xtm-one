@@ -20,6 +20,7 @@ from app.services import ctem_case_split_inherit as split_inherit
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_threat_package_live as package_live
 from app.services import ctem_ticketing
+from app.services.ctem.cases import case_facts, review_gate
 
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 GROUPING = "grouping--0b5b2c2e-6a0f-4a3c-9d36-2f1d0a1c5e11"
@@ -86,10 +87,10 @@ def test_one_source_case_passes_its_whole_loop_context() -> None:
     assert report.not_inherited == []
     events = [r for r in db.added if r.kind != "note"]
     assert all(e.case_id == new.id and e.actor == "agent-1" for e in events)
-    assert (view_of.threat_package_of(events) or {})["url"] == PAGE
+    assert (case_facts.threat_package_of(events) or {})["url"] == PAGE
     # The approved review comes with the package, before the Grouping page as on the source.
-    assert view_of.review_outcome(events) == view_of.REVIEW_APPROVED
-    assert view_of.package_review(events) == view_of.REVIEW_APPROVED
+    assert review_gate.review_outcome(events) == review_gate.REVIEW_APPROVED
+    assert view_of.package_review(events) == review_gate.REVIEW_APPROVED
     assert [e.kind for e in events][:2] == ["gate", "threat_package"]
     assert (view_of.treatment_plan_of(events) or {})["id"] == "plan-1"
     assert (view_of.risk_of(events) or {})["expected_loss_before"] == 1000
@@ -127,7 +128,7 @@ def test_two_cases_with_different_packages_inherit_only_what_they_share() -> Non
     assert "threat_package" not in report.inherited
     assert {"scenario", "treatment_plan", "risk", "ticket"} <= set(report.inherited)
     events = [r for r in db.added if r.kind != "note"]
-    assert view_of.threat_package_of(events) is None and view_of.review_outcome(events) is None
+    assert case_facts.threat_package_of(events) is None and review_gate.review_outcome(events) is None
     assert report.answer()["not_inherited"] == ["threat_package"]
 
 
@@ -158,7 +159,7 @@ async def test_verify_package_records_the_inherited_live_grouping(monkeypatch: p
 
     monkeypatch.setattr(package_live, "grouping_placement", _live)
     package = {"grouping_id": GROUPING, "url": PAGE}
-    assert await package_live.verify_package(cast(Any, None), "u", package, view_of.review_outcome(events)) == package
+    assert await package_live.verify_package(cast(Any, None), "u", package, review_gate.review_outcome(events)) == package
     # Without the inherited review (the behaviour before #3111) the same record is refused.
     with pytest.raises(Exception, match="live graph"):
         await package_live.verify_package(cast(Any, None), "u", {"grouping_id": GROUPING}, None)

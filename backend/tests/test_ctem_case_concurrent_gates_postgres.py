@@ -31,9 +31,9 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.organization import Organization
 from app.services import ctem_cases_view as view_of
-from app.services import ctem_gate_order
 from app.services.builtin_tools import build_ctem_case_tools
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import open_gates
 from app.tools.base import ToolCall
 
 pytestmark = pytest.mark.integration
@@ -96,13 +96,13 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return {
             key
             for gate in ("ctem.mobilize", "ctem.analyst_review")
-            for key in ctem_gate_order.waited_item_keys(gate, case_id)
+            for key in open_gates.waited_item_keys(gate, case_id)
         }
 
     monkeypatch.setattr("app.services.organizations.get_primary", _primary)
     monkeypatch.setattr(view_of, "viewer_view", _viewer)
     monkeypatch.setattr(view_of, "acts_on_case", _acts)
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open_keys)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _open_keys)
     return seen
 
 

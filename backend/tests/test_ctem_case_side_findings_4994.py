@@ -21,8 +21,8 @@ from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_side_findings as side
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
-from app.services import ctem_scope_gate_store
 from app.services import ctem_signals as signals
+from app.services.ctem.cases import close_cancel, side_finding_record, signal_admission, signal_record
 
 NOW = datetime(2026, 12, 11, 14, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -89,8 +89,8 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def _gate(_db: Any, _row: Any, *, created: bool) -> Any:
         return None
 
-    monkeypatch.setattr(signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     return rows
 
 
@@ -129,7 +129,7 @@ def test_a_side_finding_is_checked_against_the_signal_rules() -> None:
 async def test_a_side_finding_is_recorded_at_once_and_its_event_links_the_signal(recorded: dict[str, Any]) -> None:
     case, db = _case(), _session()
     (finding,) = side.parse([IDENTITY])
-    event, why = await side.record(db, case, finding, actor="agent", now=NOW)
+    event, why = await side_finding_record.record(db, case, finding, actor="agent", now=NOW)
     assert why is None
     (row,) = recorded.values()
     assert event.kind == side.EVENT_KIND and event.to_value == side.RECORDED
@@ -147,11 +147,11 @@ async def test_closing_records_one_signal_per_side_finding_and_no_duplicate(
     async def _no_work(*_a: Any, **_k: Any) -> None:
         return None  # the case's items and timers: none here (test_ctem_case_close_cancels_items_2494)
 
-    monkeypatch.setattr(store, "cancel_on_close", _no_work)
+    monkeypatch.setattr(close_cancel, "cancel_on_close", _no_work)
     case = _case()
     # The same subject twice in the history (two notes of a resumed run), and one already a signal elsewhere.
     db = _Db([_unrecorded_event(case, IDENTITY), _unrecorded_event(case, IDENTITY, at=NOW - timedelta(minutes=5))])
-    record_signal: Any = signals.record_signal
+    record_signal: Any = signal_record.record_signal
     await record_signal(db, signal=side.signal_input(side.parse([ADDRESS])[0], case_id=None))
     db.events.append(_unrecorded_event(case, ADDRESS))
     await store.update_case(
@@ -170,7 +170,7 @@ async def test_closing_records_one_signal_per_side_finding_and_no_duplicate(
     assert side.unrecorded(await side.history_of(db, case.id)) == []  # type: ignore[arg-type]
     # A second close path (a reopen then a close) records nothing new.
     before = len(recorded)
-    assert await side.record_pending_before_close(db, case, actor="x", now=NOW) == []  # type: ignore[arg-type]
+    assert await side_finding_record.record_pending_before_close(db, case, actor="x", now=NOW) == []  # type: ignore[arg-type]
     assert len(recorded) == before
 
 
@@ -181,7 +181,7 @@ async def test_a_side_finding_that_cannot_be_recorded_holds_the_close(monkeypatc
     async def _paused(*_a: Any, **_k: Any) -> Any:
         raise signals.SignalIntakePausedError("signal intake is paused", kept=False)
 
-    monkeypatch.setattr(signals, "record_signal", _paused)
+    monkeypatch.setattr(signal_record, "record_signal", _paused)
     with pytest.raises(rules.CaseRuleError, match="close held"):
         await store.update_case(
             db,  # type: ignore[arg-type]
@@ -207,9 +207,9 @@ async def test_a_held_close_retried_keeps_one_event_per_finding(monkeypatch: pyt
     async def _paused(*_a: Any, **_k: Any) -> Any:
         raise signals.SignalIntakePausedError("signal intake is paused", kept=False)
 
-    monkeypatch.setattr(signals, "record_signal", _paused)
+    monkeypatch.setattr(signal_record, "record_signal", _paused)
     for _ in range(3):
-        failed = await side.record_pending_before_close(db, case, actor="system", now=NOW)  # type: ignore[arg-type]
+        failed = await side_finding_record.record_pending_before_close(db, case, actor="system", now=NOW)  # type: ignore[arg-type]
         assert len(failed) == 1 and "paused" in failed[0]
     (event,) = [e for e in db.events if e.kind == side.EVENT_KIND]
     assert event.to_value == side.UNRECORDED and "paused" in (event.evidence or "")
@@ -218,7 +218,7 @@ async def test_a_held_close_retried_keeps_one_event_per_finding(monkeypatch: pyt
 async def test_the_rescope_sweep_close_takes_the_same_guard(recorded: dict[str, Any]) -> None:
     case = _case()
     db = _Db([_unrecorded_event(case, ADDRESS)])
-    assert await side.record_pending_before_close(db, case, actor="system", now=NOW) == []  # type: ignore[arg-type]
+    assert await side_finding_record.record_pending_before_close(db, case, actor="system", now=NOW) == []  # type: ignore[arg-type]
     assert [r.input.subject_ref for r in recorded.values()] == ["203.0.113.7"]
 
 
@@ -255,12 +255,12 @@ async def test_the_backfill_creates_the_two_signals_once(recorded: dict[str, Any
         reason="Side findings: account j.doe@example.com and IP 198.51.100.4 seen during enrichment.",
     )
     db = _Db([note], cases=[case])
-    planned = await side.backfill(db, dry_run=True, now=NOW)  # type: ignore[arg-type]
+    planned = await side_finding_record.backfill(db, dry_run=True, now=NOW)  # type: ignore[arg-type]
     assert planned["findings_found"] == 2 and planned["recorded"] == 0 and recorded == {}
-    first = await side.backfill(db, dry_run=False, now=NOW)  # type: ignore[arg-type]
+    first = await side_finding_record.backfill(db, dry_run=False, now=NOW)  # type: ignore[arg-type]
     assert first["recorded"] == 2
     assert sorted(r.input.subject_ref for r in recorded.values()) == ["198.51.100.4", "j.doe@example.com"]
-    second = await side.backfill(db, dry_run=False, now=NOW)  # type: ignore[arg-type]
+    second = await side_finding_record.backfill(db, dry_run=False, now=NOW)  # type: ignore[arg-type]
     assert second["recorded"] == 0 and second["already_held"] == 2
     assert len(recorded) == 2
 

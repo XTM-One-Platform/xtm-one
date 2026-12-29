@@ -1,6 +1,6 @@
 """What a finding on the affected asset reaches, written on the case (CTEM-23, #1289).
 
-``ctem_case_loop.record_attack_path`` (the triage write) and
+``exposure_paths.record_attack_path`` (the triage write) and
 ``ctem_cases_view.attack_path_for`` (what one viewer reads): hops kept nearest
 first with proven or inferred, invalid rows dropped, one event per change,
 and the OpenCRQ asset names and simulation ids served only to a viewer who
@@ -16,9 +16,9 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import exposure_paths
 
 NOW = datetime(2026, 11, 22, 21, 0, tzinfo=UTC)
 
@@ -39,7 +39,7 @@ def _case() -> CtemCase:
 
 
 def _record(db: FakeSession, case: CtemCase, reading: dict[str, Any], **kw: Any) -> CtemCase:
-    return loop.record_attack_path(cast(Any, db), case, reading, **kw)
+    return exposure_paths.record_attack_path(cast(Any, db), case, reading, **kw)
 
 
 READING: dict[str, Any] = {
@@ -124,7 +124,7 @@ def test_capped_hops() -> None:
     db, case = FakeSession(), _case()
     many = {"origin": {"asset": "a"}, "hops": [{"from": f"a{i}", "to": f"b{i}"} for i in range(60)]}
     _record(db, case, many, now=NOW)
-    assert len(case.attack_path["hops"]) == loop.ATTACK_PATH_MAX
+    assert len(case.attack_path["hops"]) == exposure_paths.ATTACK_PATH_MAX
 
 
 def test_viewer_without_opencrq_sees_the_shape_not_the_names() -> None:

@@ -20,8 +20,8 @@ from app.models.organization import Organization
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_drift_declared as drift
-from app.services import ctem_case_loop as loop
-from app.services.ctem.cases import observed_hosts
+from app.services.ctem.cases import case_open, case_topics, observed_hosts
+from app.services.ctem.scoping import open_cases, pending_events
 
 NOW = datetime(2026, 12, 6, 6, 0, tzinfo=UTC)
 #: A session double for the pure paths: the inventory read is stubbed, nothing touches the database.
@@ -135,7 +135,7 @@ async def test_an_undeclared_host_and_a_failed_read_keep_the_signal(monkeypatch:
 
 @pytest.mark.asyncio
 async def test_the_opener_opens_no_case_for_a_declared_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_opening
+    from app.services.ctem.scoping import opening_pause
 
     async def on(_db: object, _vertical: str) -> bool:
         return True
@@ -144,10 +144,10 @@ async def test_the_opener_opens_no_case_for_a_declared_host(monkeypatch: pytest.
         signal.state = "discarded"
         return True
 
-    monkeypatch.setattr(ctem_case_opening, "is_on", on)
+    monkeypatch.setattr(opening_pause, "is_on", on)
     monkeypatch.setattr(drift, "drop_if_declared", declared)
     signal = _signal()
-    assert await loop.open_from_signal(NO_DB, signal, now=NOW) is None
+    assert await case_open.open_from_signal(NO_DB, signal, now=NOW) is None
     assert signal.state == "discarded"
 
 
@@ -232,10 +232,10 @@ async def test_a_drift_case_on_a_host_declared_since_resolves_with_the_record(
             await session.commit()
             ids = (case.id, other.id)
         async with sessions() as session:
-            events = loop.PendingEvents()
+            events = pending_events.PendingEvents()
             assert await drift.close_declared_drift_cases(session, events=events, now=NOW) == 1
             await session.commit()
-            assert [name for name, _, _ in events.items] == [loop.CASE_RESOLVED]
+            assert [name for name, _, _ in events.items] == [case_topics.CASE_RESOLVED]
         async with sessions() as session:
             closed = await session.get(CtemCase, ids[0])
             assert closed is not None
@@ -344,7 +344,7 @@ async def test_a_case_row_another_writer_holds_is_skipped_never_waited_on(
             case_id = case.id
         async with sessions() as holder:
             # Another writer (or a cancelled sweep the server has not ended yet) holds the case row.
-            await loop.locked_case(holder, case_id)
+            await open_cases.locked_case(holder, case_id)
             async with sessions() as session:
                 resolved = await asyncio.wait_for(drift.close_declared_drift_cases(session, now=NOW), timeout=10)
                 assert resolved == 0

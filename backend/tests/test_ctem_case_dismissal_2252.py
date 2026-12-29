@@ -18,7 +18,7 @@ import pytest
 from app.models.ctem_case import RESOLUTION_KINDS
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import review_gate
 
 NOW = datetime(2026, 11, 25, 16, 0, tzinfo=UTC)
 
@@ -79,13 +79,13 @@ def test_the_close_option_is_read_by_key_or_label(option: str | None, closes: bo
 
 def _gate(option: str, *, by: str = "Jane Analyst") -> Any:
     return SimpleNamespace(
-        kind="gate", from_value=view_of.REVIEW_GATE, to_value="answered", reason=by, evidence=option, at=NOW
+        kind="gate", from_value=review_gate.REVIEW_GATE, to_value="answered", reason=by, evidence=option, at=NOW
     )
 
 
 def test_the_review_reads_reject_and_close_as_rejected_and_plain_reject_unchanged() -> None:
-    assert view_of.review_outcome([_gate("reject_and_close")]) == view_of.REVIEW_REJECTED
-    assert view_of.review_outcome([_gate("reject")]) == view_of.REVIEW_REJECTED
+    assert review_gate.review_outcome([_gate("reject_and_close")]) == review_gate.REVIEW_REJECTED
+    assert review_gate.review_outcome([_gate("reject")]) == review_gate.REVIEW_REJECTED
 
 
 class _Db:

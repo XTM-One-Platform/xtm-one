@@ -20,8 +20,8 @@ from sqlalchemy import cast as sql_cast
 from sqlalchemy.dialects import postgresql
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_stall as stall
+from app.services.ctem.scoping import pending_events
 from tests.test_ctem_case_stall import NOW
 
 
@@ -68,7 +68,7 @@ def test_without_a_clock_the_database_clock_decides() -> None:
 @pytest.mark.asyncio
 async def test_the_sweep_reads_the_breach_at_its_own_clock() -> None:
     db = _Session()
-    await stall.sweep_stalled(cast("Any", db), events=loop.PendingEvents(), now=NOW)
+    await stall.sweep_stalled(cast("Any", db), events=pending_events.PendingEvents(), now=NOW)
     where, _, _ = _sql(db.statements[0]).partition(" ORDER BY ")
     clause = _reminder_clause(where)
     stamp = NOW.isoformat(sep=" ")

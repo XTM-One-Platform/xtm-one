@@ -12,10 +12,10 @@ from typing import Any
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_due as case_due
 from app.services import ctem_case_due_repair as repair
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_list_query as lq
 from app.services import ctem_cases_store as store
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_merge, case_severity
 
 OPENED = datetime(2026, 11, 30, 11, 16, 3, tzinfo=UTC)
 FIRST_SLA = OPENED + timedelta(hours=72)
@@ -62,8 +62,8 @@ def test_a_relaxed_case_takes_its_new_sla_and_can_breach_again() -> None:
     assert (case.severity, case.sla_due_at, case.due_at, case.sla_breached_at) == ("P3", new, new, None)
     assert lq.due_flags(_row(case), NOW) == []
     assert not lq.passes_toggle("overdue", _row(case), NOW, None, [])
-    assert not loop.breached(case, NOW)
-    assert loop.breached(case, new + timedelta(days=1))
+    assert not case_severity.breached(case, NOW)
+    assert case_severity.breached(case, new + timedelta(days=1))
 
 
 def test_an_escalated_case_is_due_at_its_new_sla_and_flagged_once_past() -> None:
@@ -91,7 +91,7 @@ def test_a_provisional_sla_is_never_overdue_nor_a_breach() -> None:
     case = _case(sla_provisional=True)
     assert lq.due_flags(_row(case), NOW) == []
     case_due.move_sla(case, FIRST_SLA + timedelta(hours=1))
-    assert lq.due_flags(_row(case), NOW) == [] and not loop.breached(case, NOW)
+    assert lq.due_flags(_row(case), NOW) == [] and not case_severity.breached(case, NOW)
 
 
 def test_the_history_line_names_both_dates_and_never_reads_as_a_chosen_date() -> None:
@@ -108,30 +108,30 @@ def test_the_history_line_names_both_dates_and_never_reads_as_a_chosen_date() ->
 def test_a_merge_moves_the_due_date_with_the_sla() -> None:
     p1_sla = NOW + timedelta(hours=5)
     kept, urgent = _case("P3", NOW + timedelta(days=20)), _case("P1", p1_sla, CHOSEN, due_set_by="other")
-    note = store._take_priority(kept, [urgent])
+    note = case_merge._take_priority(kept, [urgent])
     assert kept.due_at == kept.sla_due_at == p1_sla and kept.due_set_by is None
     assert note is not None and p1_sla.isoformat() in note
     mine = _case("P3", NOW + timedelta(days=20), CHOSEN, due_set_by="me")
-    store._take_priority(mine, [urgent])
+    case_merge._take_priority(mine, [urgent])
     assert mine.due_at == CHOSEN and mine.sla_due_at == p1_sla
 
 
 def test_a_survivor_with_no_due_date_takes_a_chosen_one_and_who_chose_it() -> None:
     blank = _case("P2", None)
-    store._take_priority(blank, [_case("P2", NOW + timedelta(days=2), CHOSEN, due_set_by="someone")])
+    case_merge._take_priority(blank, [_case("P2", NOW + timedelta(days=2), CHOSEN, due_set_by="someone")])
     assert (blank.due_at, blank.due_set_by, blank.sla_due_at) == (CHOSEN, "someone", NOW + timedelta(days=2))
 
 
 def test_a_split_past_its_sla_gets_its_own_and_its_emptied_source_never_gives_the_old_one_back() -> None:
     source = _case("P3", NOW - timedelta(days=5))
     severity, sla, due = store._split_priority([source], ["x"], None, NOW)
-    own = NOW + timedelta(hours=loop.DEFAULT_SLA_HOURS["P3"])
+    own = NOW + timedelta(hours=case_severity.DEFAULT_SLA_HOURS["P3"])
     assert (severity, sla, due) == ("P3", own, own)
     new = _case("P3", sla, due)
-    assert store._take_priority(new, [source], born=NOW) is None
+    assert case_merge._take_priority(new, [source], born=NOW) is None
     assert new.sla_due_at == new.due_at == own
     # The source is more urgent than what moved: its severity comes, never its passed date.
-    store._take_priority(new, [_case("P1", NOW - timedelta(days=5))], born=NOW)
+    case_merge._take_priority(new, [_case("P1", NOW - timedelta(days=5))], born=NOW)
     assert new.severity == "P1" and new.sla_due_at == NOW + timedelta(hours=24)
 
 
@@ -189,7 +189,7 @@ def test_the_repair_never_turns_a_split_born_past_its_sla_overdue() -> None:
     # An SLA a later merge gave is a real one.
     sla = OPENED - timedelta(days=5)
     merged = _case("P1", sla, kept)
-    note = f"Priority {store.MERGE_PRIORITY_REASON}: SLA none -> {sla.isoformat()}"
+    note = f"Priority {case_merge.MERGE_PRIORITY_REASON}: SLA none -> {sla.isoformat()}"
     history = _history(origins={merged.id: {uuid.uuid4(): OPENED}}, merged={merged.id: [(MOVED, note)]})
     assert _apply(merged, history) == {"due_at": sla}
 

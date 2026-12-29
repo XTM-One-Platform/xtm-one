@@ -22,7 +22,8 @@ import pytest
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 from app.agents.gate_answered import GATE_ANSWERED
 from app.agents.opencti_pir_desk import DRAFT_APPROVAL_PREFIX, ORCHESTRATOR
-from app.services import ctem_case_delete, ctem_cases_store, fleet_health_cards
+from app.services import ctem_case_delete, fleet_health_cards
+from app.services.ctem.cases import close_cancel
 
 NOW = datetime(2026, 12, 15, 14, 0, tzinfo=UTC)
 
@@ -96,7 +97,7 @@ async def _close(case_id: uuid.UUID, *, ended: str | None = "moved to resolved")
     items, _ = await ctem_case_delete.cancel_case_work(
         SimpleNamespace(),  # type: ignore[arg-type]
         SimpleNamespace(id=case_id, validations=[], attack_path=None),
-        item_result=ctem_cases_store.CLOSED_ITEM_RESULT.format(case_id=case_id, state="resolved", who="the platform"),
+        item_result=close_cancel.CLOSED_ITEM_RESULT.format(case_id=case_id, state="resolved", who="the platform"),
         timer_outcome="cancelled",
         now=NOW,
         ended=ended,
@@ -188,7 +189,7 @@ def test_the_discard_path_names_the_platform_answer_and_the_closed_cases() -> No
 def test_the_close_and_the_delete_hand_the_cards_over() -> None:
     import inspect
 
-    assert 'ended=f"moved to {state}"' in inspect.getsource(ctem_cases_store.cancel_on_close)
+    assert 'ended=f"moved to {state}"' in inspect.getsource(close_cancel.cancel_on_close)
     assert 'ended="deleted"' in inspect.getsource(ctem_case_delete)
 
 

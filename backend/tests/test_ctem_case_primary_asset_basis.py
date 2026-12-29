@@ -18,6 +18,7 @@ from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_scope_gate as gate
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_facts
 from app.services.ctem_primary_assets import decision_primary_assets, link_basis
 
 NOW = datetime.now(UTC)
@@ -168,11 +169,11 @@ def test_the_rows_explain_the_case_counts() -> None:
 
 def test_a_view_cached_before_2396_reads_every_primary_asset_as_proven() -> None:
     """A stored issue without ``inferred_primary_assets`` keeps its former count."""
-    stored = view_of._issue_json(
+    stored = case_facts.issue_json(
         SourceIssue(source="opencti", external_id="1", name="CVE-2026-2", primary_assets=("Billing",))
     )
     stored.pop("inferred_primary_assets")
-    issue = view_of._issue_from_json(stored)
+    issue = case_facts.issue_from_json(stored)
     assert issue.inferred_primary_assets == ()
     assert rules.aggregates([issue])["primary_asset_count"] == 1
 

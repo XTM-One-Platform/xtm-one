@@ -11,8 +11,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop
 from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_publish, case_rescope_run
+from app.services.ctem.scoping import open_cases
 from app.services.ctem_accepted_risk_fixed import is_proof
 from app.services.ctem_case_signal_devices import device_id_of, record_ref
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, _inventory_signal, _record, world
@@ -132,7 +133,7 @@ async def test_what_changed_between_the_read_and_the_lock_is_left_alone(
             rows[str(two.silent.id)].open = False
         return two.case
 
-    monkeypatch.setattr(ctem_case_loop, "locked_case", locked)
+    monkeypatch.setattr(open_cases, "locked_case", locked)
     db = _Db()
     out = await _run(two, db, dry_run=False)
     assert out["members_closed"] == 0 and out["case_ids_members_closed"] == []
@@ -170,14 +171,14 @@ async def test_the_daily_totals_keep_the_members_across_a_resume(
         async def commit(self) -> None:
             return None
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", quiet)
+    monkeypatch.setattr(case_publish, "publish_pending", quiet)
     kept: list[dict[str, Any]] = []
 
     async def keep(position: dict[str, Any]) -> None:
         kept.append(position)
 
     # The members read moves the clock by one second: each call stops after its first case.
-    first = await rescope.daily_blind_spot_pass(
+    first = await case_rescope_run.daily_blind_spot_pass(
         CommitDb(),  # type: ignore[arg-type]
         organization_id=ORG,
         now=NOW,
@@ -187,7 +188,7 @@ async def test_the_daily_totals_keep_the_members_across_a_resume(
     )
     assert first["complete"] is False and first["members_closed"] == 1
     assert kept[-1]["counts"]["totals"]["members_closed"] == 1
-    last = await rescope.daily_blind_spot_pass(
+    last = await case_rescope_run.daily_blind_spot_pass(
         CommitDb(),  # type: ignore[arg-type]
         organization_id=ORG,
         now=NOW,

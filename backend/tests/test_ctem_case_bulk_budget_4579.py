@@ -17,6 +17,7 @@ import pytest
 
 from app.services import ctem_cases_store as store
 from app.services.builtin_tools import ctem_cases as tools_module
+from app.services.ctem.cases import close_cancel
 from tests.test_ctem_case_tools import _case, env  # noqa: F401 - fixture
 
 EVIDENCE = "Not relevant: the asset left the scope"
@@ -35,7 +36,7 @@ def timed(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamesp
     env.now = 0.0
     env.writes = []
     env.closes = []
-    real_update, real_cancel = store.update_case, store.cancel_on_close
+    real_update, real_cancel = store.update_case, close_cancel.cancel_on_close
 
     async def _update_case(db: Any, case: Any, **kw: Any) -> Any:
         answer = await real_update(db, case, **kw)
@@ -48,7 +49,7 @@ def timed(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamesp
         return await real_cancel(db, case, **kw)
 
     monkeypatch.setattr(store, "update_case", _update_case)
-    monkeypatch.setattr(store, "cancel_on_close", _cancel)
+    monkeypatch.setattr(close_cancel, "cancel_on_close", _cancel)
     monkeypatch.setattr(tools_module, "_bulk_clock", lambda: env.now)
     monkeypatch.setattr(tools_module, "_BULK_TIME_BUDGET_SECONDS", 5.0)
     return env

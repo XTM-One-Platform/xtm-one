@@ -22,44 +22,45 @@ from sqlalchemy.dialects import postgresql
 from app.models.organization_asset import OrganizationAssetSoftware
 from app.services import ctem_case_versions as versions
 from app.services import ctem_version_match as match
+from app.services.ctem.assets import inventory_rows, product_keys
 from app.services.inventory import software_store
 
 STORED = ("google chrome", "google llc google chrome", "chrome", "chrome remote desktop", "firefox", "chromeos")
 
 
 def test_covered_keys_take_the_label_behind_or_before_a_word() -> None:
-    keys = versions.product_keys("Google Chrome")
-    covered = versions.covered_keys(STORED, keys)
+    keys = product_keys.product_keys("Google Chrome")
+    covered = inventory_rows.covered_keys(STORED, keys)
     assert set(covered) == {"google chrome", "google llc google chrome", "chrome"}
     assert {"chromeos", "firefox", "chrome remote desktop"}.isdisjoint(covered)
-    assert set(versions.covered_keys(STORED, ("chrome",))) == {
+    assert set(inventory_rows.covered_keys(STORED, ("chrome",))) == {
         "chrome",
         "google chrome",
         "google llc google chrome",
         "chrome remote desktop",
     }
-    assert versions.covered_keys(STORED, ()) == ()
+    assert inventory_rows.covered_keys(STORED, ()) == ()
 
 
 def test_the_covered_keys_never_narrow_the_like_patterns() -> None:
     """Every stored key the old ``LIKE`` patterns selected is still selected by the exact list."""
     stored = [*STORED, "mozilla thunderbird (x64 fr)", "thunderbird", "oracle virtualbox 7.2.6", "virtualbox"]
     for label in ("Google Chrome", "Mozilla Thunderbird", "Oracle VirtualBox", "nginx", "Microsoft Windows"):
-        keys = versions.product_keys(label)
+        keys = product_keys.product_keys(label)
         if not keys:
             continue
         head = keys[0]
         like = {
             k for k in stored if k in keys or k.endswith(" " + head) or k.startswith(head + " ") or f" {head} " in k
         }
-        assert like == set(versions.covered_keys(stored, keys)), label
+        assert like == set(inventory_rows.covered_keys(stored, keys)), label
 
 
 def test_the_filter_with_stored_keys_is_an_exact_list_never_a_like() -> None:
     column = OrganizationAssetSoftware.product_key
-    sql = str(versions.product_filter(column, ("chrome", "google chrome")).compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
+    sql = str(inventory_rows.product_filter(column, ("chrome", "google chrome")).compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
     assert "LIKE" not in sql.upper() and "IN" in sql.upper()
-    none = str(versions.product_filter(column, ()).compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
+    none = str(inventory_rows.product_filter(column, ()).compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
     assert "false" in none.lower()
 
 
@@ -85,18 +86,18 @@ async def test_the_inventory_reads_bind_stored_keys_and_skip_an_absent_product(m
     monkeypatch.setattr(software_store, "stored_product_keys", _stored)
     db = _Db()
     org = uuid.uuid4()
-    await versions._read_asset_rows(db, org, ("chrome",), None)  # type: ignore[arg-type]
+    await inventory_rows.read_asset_rows(db, org, ("chrome",), None)  # type: ignore[arg-type]
     await versions._read_running_names(db, org, ("chrome",))  # type: ignore[arg-type]
-    await versions._read_platforms(db, org, ("chrome",))  # type: ignore[arg-type]
-    await versions._read_rows(db, org, ("chrome",))  # type: ignore[arg-type]
+    await inventory_rows.read_platforms(db, org, ("chrome",))  # type: ignore[arg-type]
+    await inventory_rows.read_rows(db, org, ("chrome",))  # type: ignore[arg-type]
     for statement in db.statements:
         sql = str(statement.compile(dialect=postgresql.dialect())).upper()  # type: ignore[no-untyped-call]
         assert "LIKE" not in sql, sql
     # A product no asset runs reads nothing at all.
     absent = _Db()
-    assert await versions._read_asset_rows(absent, org, ("winrar",), None) == []  # type: ignore[arg-type]
+    assert await inventory_rows.read_asset_rows(absent, org, ("winrar",), None) == []  # type: ignore[arg-type]
     assert await versions._read_running_names(absent, org, ("winrar",)) == []  # type: ignore[arg-type]
-    assert await versions._read_platforms(absent, org, ("winrar",)) == {}  # type: ignore[arg-type]
+    assert await inventory_rows.read_platforms(absent, org, ("winrar",)) == {}  # type: ignore[arg-type]
     assert absent.statements == []
 
 

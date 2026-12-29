@@ -20,9 +20,10 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_opening as case_opening
+from app.services.ctem.cases import case_open, sweep_pace
 from app.services.ctem.scheduling import case_sweep
+from app.services.ctem.scoping import opening_pause, pending_events
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -62,7 +63,8 @@ def _quiet(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
     async def no_owners(_items: Any) -> None:
         return None
 
-    from app.services import ctem_case_routing, ctem_cases_view
+    from app.services import ctem_case_routing
+    from app.services.ctem.cases import view_generation
 
     async def forget(_vertical: str) -> None:
         return None
@@ -72,11 +74,11 @@ def _quiet(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
 
     monkeypatch.setattr(ctem_case_owner, "route_for_signal", no_owner)
     monkeypatch.setattr(ctem_case_owner, "backfill_owners", no_backfill)
-    monkeypatch.setattr(loop, "_resolved_on_inventory", not_resolved)
+    monkeypatch.setattr(case_open, "_resolved_on_inventory", not_resolved)
     monkeypatch.setattr(ctem_loop_stream, "publish_case_updates", no_frames)
     monkeypatch.setattr(platform_events, "publish", publish)
     monkeypatch.setattr(ctem_case_routing, "stamp_owners", no_owners)
-    monkeypatch.setattr(ctem_cases_view, "forget_all_views", forget)
+    monkeypatch.setattr(view_generation, "forget_all_views", forget)
     return published
 
 
@@ -131,7 +133,7 @@ async def test_off_the_sweep_opens_no_case_and_keeps_its_other_passes():
             world = await _world(session, signals=3)
         await _pause(sessions, world["admin"])
         async with sessions() as session:
-            counts = await case_sweep.sweep(session, events=loop.PendingEvents(), now=NOW)
+            counts = await case_sweep.sweep(session, events=pending_events.PendingEvents(), now=NOW)
             await session.commit()
             assert counts["opened"] == counts["joined"] == 0
             assert "sla_breached" in counts and "stalled" in counts
@@ -141,6 +143,7 @@ async def test_off_the_sweep_opens_no_case_and_keeps_its_other_passes():
 
 async def test_off_the_gate_confirmation_opens_no_case(monkeypatch: pytest.MonkeyPatch):
     from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.cases import signal_admission
 
     async def confirm(_db: Any, row: CtemSignal, **_: Any) -> None:
         row.state = "confirmed"
@@ -156,7 +159,7 @@ async def test_off_the_gate_confirmation_opens_no_case(monkeypatch: pytest.Monke
             row.state = "new"
             session.add(row)
             await session.flush()
-            await gate_store.evaluate_after_record(session, row, created=True)
+            await signal_admission.evaluate_after_record(session, row, created=True)
             await session.commit()
             assert row.state == "confirmed" and row.case_id is None
             assert await _cases(session) == 0
@@ -177,7 +180,7 @@ async def test_off_a_source_read_opens_no_case():
 
 
 async def test_on_again_the_drain_opens_every_waiting_case_one_per_fix(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(loop, "SWEEP_BATCH", 50)
+    monkeypatch.setattr(sweep_pace, "SWEEP_BATCH", 50)
     async with _database() as sessions:
         async with sessions() as session:
             world = await _world(session, signals=240, subjects=120)
@@ -195,7 +198,7 @@ async def test_on_again_the_drain_opens_every_waiting_case_one_per_fix(monkeypat
 
 
 async def test_two_concurrent_drains_never_open_a_fix_twice(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(loop, "SWEEP_BATCH", 25)
+    monkeypatch.setattr(sweep_pace, "SWEEP_BATCH", 25)
     async with _database() as sessions:
         async with sessions() as session:
             await _world(session, signals=100, subjects=40)
@@ -228,15 +231,15 @@ async def test_off_open_from_signal_itself_opens_and_joins_nothing() -> None:
             world = await _world(session, signals=2, subjects=1)
         async with sessions() as session:
             first, _second = (await session.execute(select(CtemSignal))).scalars().all()
-            case = await loop.open_from_signal(session, first, events=loop.PendingEvents(), now=NOW)
+            case = await case_open.open_from_signal(session, first, events=pending_events.PendingEvents(), now=NOW)
             await session.commit()
             assert case is not None
         await _pause(sessions, world["admin"])
         async with sessions() as session:
             second = (await session.execute(select(CtemSignal).where(CtemSignal.case_id.is_(None)))).scalar_one()
             held = (await session.execute(select(CtemCase))).scalar_one()
-            assert await loop.open_from_signal(session, second, events=loop.PendingEvents(), now=NOW) is None
-            assert await loop.join_case(session, second, held, now=NOW) is False
+            assert await case_open.open_from_signal(session, second, events=pending_events.PendingEvents(), now=NOW) is None
+            assert await case_open.join_case(session, second, held, now=NOW) is False
             await session.commit()
             assert second.case_id is None and second.state == "confirmed"
             assert await _cases(session) == 1
@@ -247,7 +250,7 @@ async def test_off_mid_pass_stops_a_drain_at_the_next_signal(monkeypatch: pytest
     async with _database() as sessions:
         async with sessions() as session:
             world = await _world(session, signals=10)
-        real = loop.open_from_signal
+        real = case_open.open_from_signal
         calls: list[int] = []
 
         async def open_then_pause(db: Any, signal: CtemSignal, **kwargs: Any) -> Any:
@@ -257,7 +260,7 @@ async def test_off_mid_pass_stops_a_drain_at_the_next_signal(monkeypatch: pytest
                 await _pause(sessions, world["admin"])
             return case
 
-        monkeypatch.setattr(loop, "open_from_signal", open_then_pause)
+        monkeypatch.setattr(case_open, "open_from_signal", open_then_pause)
         totals = await case_opening.drain("cyber", session_factory=sessions)
         # Pass 1 stops after its second signal; pass 2 reads the switch off and opens nothing.
         assert totals["opened"] == 2 and totals["passes"] == 2
@@ -272,11 +275,11 @@ async def test_off_the_sweep_after_a_pause_mid_transaction_reads_the_committed_s
         async with sessions() as session:
             world = await _world(session, signals=3)
         async with sessions() as session:
-            assert await case_opening.is_on(session, "cyber") is True
+            assert await opening_pause.is_on(session, "cyber") is True
             await _pause(sessions, world["admin"])
-            assert await case_opening.is_on(session, "cyber") is False
+            assert await opening_pause.is_on(session, "cyber") is False
             counts = {"opened": 0, "joined": 0, "skipped": 0}
-            await loop.open_waiting(session, vertical="cyber", events=loop.PendingEvents(), now=NOW, counts=counts)
+            await case_open.open_waiting(session, vertical="cyber", events=pending_events.PendingEvents(), now=NOW, counts=counts)
             await session.commit()
             assert counts == {"opened": 0, "joined": 0, "skipped": 0}
             assert await _cases(session) == 0

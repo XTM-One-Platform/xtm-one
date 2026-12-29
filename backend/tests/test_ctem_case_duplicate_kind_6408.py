@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import case_fold, device_patch_folds, duplicate_merge
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -76,26 +76,26 @@ def _session(rows: list[CtemCase]) -> AsyncSession:
 def test_a_control_case_holding_a_cause_key_as_a_secondary_key_is_not_grouped_with_that_cause() -> None:
     control = _case(["restore_control:first_measurement/saas", CAUSE], NOW, "restore_control")
     coverage = _case([CAUSE], NOW + timedelta(hours=1), "restore_coverage", state="waiting_decision")
-    assert loop.duplicate_groups([coverage, control]) == []
+    assert case_fold.duplicate_groups([coverage, control]) == []
 
 
 def test_two_coverage_cases_of_one_cause_still_group_oldest_first() -> None:
     first = _case([CAUSE], NOW, "restore_coverage")
     second = _case([CAUSE], NOW + timedelta(minutes=5), "restore_coverage")
-    assert loop.duplicate_groups([second, first]) == [[first, second]]
+    assert case_fold.duplicate_groups([second, first]) == [[first, second]]
 
 
 def test_two_cases_of_other_kinds_sharing_their_primary_key_still_group() -> None:
     first = _case(["patch:vulnerability/cve-2026-58937"], NOW, "patch")
     second = _case(["patch:vulnerability/CVE-2026-58937"], NOW + timedelta(minutes=1), "manual")
-    assert loop.duplicate_groups([second, first]) == [[first, second]]
+    assert case_fold.duplicate_groups([second, first]) == [[first, second]]
 
 
 def test_a_secondary_key_of_another_kind_does_not_bridge_two_groups() -> None:
     control = _case(["restore_control:first_measurement/saas", CAUSE], NOW, "restore_control")
     older = _case([CAUSE], NOW + timedelta(minutes=1), "restore_coverage")
     newer = _case([CAUSE], NOW + timedelta(minutes=2), "restore_coverage")
-    assert loop.duplicate_groups([newer, control, older]) == [[older, newer]]
+    assert case_fold.duplicate_groups([newer, control, older]) == [[older, newer]]
 
 
 @pytest.mark.asyncio
@@ -128,10 +128,10 @@ async def test_a_merged_case_waiting_for_a_decision_makes_the_survivor_decide_ag
     async def nothing(*_a: Any, **_k: Any) -> Any:
         return {}
 
-    monkeypatch.setattr(loop, "_fold_cases", fold)
-    monkeypatch.setattr(loop, "supersede_after_fold", supersede)
-    monkeypatch.setattr(loop, "below_bar_cves", nothing)
-    merged = await loop.merge_open_duplicates(_session([second, first]), vertical="cyber", events=None, now=NOW)
+    monkeypatch.setattr(case_fold, "fold_cases", fold)
+    monkeypatch.setattr(case_fold, "supersede_after_fold", supersede)
+    monkeypatch.setattr(device_patch_folds, "below_bar_cves", nothing)
+    merged = await duplicate_merge.merge_open_duplicates(_session([second, first]), vertical="cyber", events=None, now=NOW)
     assert merged == 1
     assert folds[0]["survivor"] is first and folds[0]["others"] == [second]
     assert len(refiles) == 1
@@ -155,14 +155,14 @@ async def test_a_merge_of_cases_waiting_for_nothing_asks_nothing(monkeypatch: py
     async def nothing(*_a: Any, **_k: Any) -> Any:
         return {}
 
-    monkeypatch.setattr(loop, "_fold_cases", fold)
-    monkeypatch.setattr(loop, "supersede_after_fold", supersede)
-    monkeypatch.setattr(loop, "below_bar_cves", nothing)
-    assert await loop.merge_open_duplicates(_session([second, first]), vertical="cyber", events=None, now=NOW) == 1
+    monkeypatch.setattr(case_fold, "fold_cases", fold)
+    monkeypatch.setattr(case_fold, "supersede_after_fold", supersede)
+    monkeypatch.setattr(device_patch_folds, "below_bar_cves", nothing)
+    assert await duplicate_merge.merge_open_duplicates(_session([second, first]), vertical="cyber", events=None, now=NOW) == 1
     assert refiles == []
 
 
 def test_the_refile_note_names_the_waiting_cases() -> None:
     waiting = [_case([CAUSE], NOW, "restore_coverage", title="Restore coverage: no sensor")]
-    note = loop.duplicate_refile_note(waiting)
+    note = case_fold.duplicate_refile_note(waiting)
     assert str(waiting[0].id) in note and "Restore coverage: no sensor" in note and note.startswith("1 merged")

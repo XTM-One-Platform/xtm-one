@@ -1,6 +1,6 @@
 """Cases open only from a signal or a split (#1529): no other code path builds a ``CtemCase``.
 
-A CTEM case enters the loop two ways: ``ctem_case_loop.open_from_signal``
+A CTEM case enters the loop two ways: ``case_open.open_from_signal``
 (a signal the scope gate kept, recorded by a person, an agent, a listener or a
 source reader) and ``ctem_cases_store.create_manual_case`` (a person or
 ``create_ctem_case`` splits issues out). ``ctem_case_demo.clone_case`` builds a
@@ -18,7 +18,7 @@ APP = Path(__file__).resolve().parents[1] / "app"
 
 #: The only functions allowed to construct a ``CtemCase`` row.
 ALLOWED = {
-    ("services/ctem_case_loop.py", "open_from_signal"),
+    ("services/ctem/cases/case_open.py", "open_from_signal"),
     ("services/ctem_cases_store.py", "create_manual_case"),
     # A demo copy (#3475): an administrator clones a case to stage a walkthrough;
     # the copy carries demo=True and stays outside the loop.

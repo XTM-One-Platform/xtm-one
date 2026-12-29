@@ -27,7 +27,8 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_case_issue_fold as fold
-from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import case_open
+from app.services.ctem.scoping import advisory_members, case_join
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -70,10 +71,10 @@ def _signal(org: uuid.UUID, n: int, *, cve: str = CVE, asset: str = "ipc-01", **
 def test_the_identity_is_the_source_the_cves_and_the_assets() -> None:
     org = uuid.uuid4()
     a, b = _signal(org, 1), _signal(org, 2, asset="IPC-01")
-    assert fold.member_identity(a) == fold.member_identity(b) == ("opencti", (CVE,), ("ipc-01",))
-    assert fold.member_identity(_signal(org, 3, asset="ipc-02")) != fold.member_identity(a)
-    assert fold.member_identity(_signal(org, 4, cve="CVE-2026-1")) != fold.member_identity(a)
-    assert fold.member_identity(_signal(org, 5, cve="no cve", subject_ref="indicator--x")) is None
+    assert advisory_members.member_identity(a) == advisory_members.member_identity(b) == ("opencti", (CVE,), ("ipc-01",))
+    assert advisory_members.member_identity(_signal(org, 3, asset="ipc-02")) != advisory_members.member_identity(a)
+    assert advisory_members.member_identity(_signal(org, 4, cve="CVE-2026-1")) != advisory_members.member_identity(a)
+    assert advisory_members.member_identity(_signal(org, 5, cve="no cve", subject_ref="indicator--x")) is None
 
 
 async def _case_with_members(session: Any, org_id: uuid.UUID, signals: list[CtemSignal]) -> CtemCase:
@@ -103,14 +104,14 @@ async def test_a_signal_with_the_identity_of_an_open_member_folds_into_it_at_the
     async def opening_on(*_a: Any, **_k: Any) -> bool:
         return True
 
-    from app.services import ctem_case_opening
+    from app.services.ctem.scoping import opening_pause
 
-    monkeypatch.setattr(ctem_case_opening, "is_on", opening_on)
+    monkeypatch.setattr(opening_pause, "is_on", opening_on)
 
     async def no_flag(*_a: Any, **_k: Any) -> None:
         return None
 
-    monkeypatch.setattr(loop, "flag_decisions_on_join", no_flag)
+    monkeypatch.setattr(case_join, "flag_decisions_on_join", no_flag)
     async with _database() as sessions:
         async with sessions() as session:
             org = Organization(id=uuid.uuid4(), name="Org", role="primary")
@@ -122,8 +123,8 @@ async def test_a_signal_with_the_identity_of_an_open_member_folds_into_it_at_the
             other_asset = _signal(org.id, 2, asset="ipc-02")
             session.add_all([same, other_asset])
             await session.flush()
-            assert await loop.join_case(session, same, case, now=NOW)
-            assert await loop.join_case(session, other_asset, case, now=NOW)
+            assert await case_open.join_case(session, same, case, now=NOW)
+            assert await case_open.join_case(session, other_asset, case, now=NOW)
             await session.commit()
             case_id, first_id, same_id = case.id, first.id, same.id
         async with sessions() as session:
@@ -134,7 +135,7 @@ async def test_a_signal_with_the_identity_of_an_open_member_folds_into_it_at_the
         assert kept is not None and kept.seen_count == 2 and kept.last_seen_at == NOW - timedelta(days=1)
         assert len(kept.evidence["software"]) == 2
         assert joined is not None and joined.case_id == case_id and joined.state == "case_opened"
-        assert joined.decision[fold.FOLDED_INTO] == f"signal:{first_id}"
+        assert joined.decision[advisory_members.FOLDED_INTO] == f"signal:{first_id}"
 
 
 async def test_the_repair_folds_stored_duplicates_once_and_counts_the_joins() -> None:

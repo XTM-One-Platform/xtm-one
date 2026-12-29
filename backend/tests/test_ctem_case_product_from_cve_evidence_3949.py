@@ -20,9 +20,9 @@ import pytest
 
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_case_loop as loop
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
+from app.services.ctem.cases import case_cves, product_labels
 
 TODAY = date(2026, 12, 5)
 CVE = "CVE-2025-66666"
@@ -48,34 +48,34 @@ def _signal(products: list[str], *, cve_software: list[str] | None = None, softw
 
 
 def test_the_outlier_relation_never_labels_the_case() -> None:
-    assert loop._product_label(_signal(["Node.js"])) == "Node.js"
+    assert product_labels.product_label(_signal(["Node.js"])) == "Node.js"
 
 
 def test_the_product_most_cve_references_name_wins() -> None:
-    assert loop.cve_evidence_product(_signal(["zip", "Node.js"])) == "Node.js"
+    assert case_cves.cve_evidence_product(_signal(["zip", "Node.js"])) == "Node.js"
 
 
 def test_the_reported_software_keeps_the_label_when_it_resolved_in_inventory() -> None:
-    assert loop._product_label(_signal(["Node.js", OUTLIER])) == OUTLIER
+    assert product_labels.product_label(_signal(["Node.js", OUTLIER])) == OUTLIER
 
 
 def test_no_resolved_product_falls_back_to_the_reported_software() -> None:
-    assert loop._product_label(_signal([])) == OUTLIER
+    assert product_labels.product_label(_signal([])) == OUTLIER
 
 
 def test_another_path_keeps_the_reported_software() -> None:
     signal = _signal(["Node.js"])
     signal.trigger_path = "relevant_threat"
-    assert loop._product_label(signal) == OUTLIER
+    assert product_labels.product_label(signal) == OUTLIER
 
 
 def test_a_joining_signal_relabels_a_case_whose_fix_map_names_another_product() -> None:
     case = CtemCase(product_label=OUTLIER, fixed_versions={"Node.js": "24.22.1"})
-    assert loop._replaces_label(case, "Node.js") is True
+    assert product_labels.replaces_label(case, "Node.js") is True
     agreed = CtemCase(product_label="Node.js", fixed_versions={"Node.js": "24.22.1"})
-    assert loop._replaces_label(agreed, "Node.js") is False
+    assert product_labels.replaces_label(agreed, "Node.js") is False
     named = CtemCase(product_label=OUTLIER, fixed_versions={OUTLIER: "2.0"})
-    assert loop._replaces_label(named, "Node.js") is False
+    assert product_labels.replaces_label(named, "Node.js") is False
 
 
 def test_name_only_hops_are_not_case_assets_on_a_vulnerability_path() -> None:

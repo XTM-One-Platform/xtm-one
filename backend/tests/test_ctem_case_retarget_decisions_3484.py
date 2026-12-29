@@ -19,11 +19,12 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_decision_retarget as retarget
 from app.services import ctem_gate_order as order
+from app.services.ctem.cases import case_merge, case_open, decision_notes, decision_recheck
+from app.services.ctem.scoping import pending_events, stale_decisions
 from tests.test_ctem_case_upgrade_family_3197 import _db, _opening_on, _Session, _signal  # noqa: F401 (fixture)
 
 NOW = datetime(2026, 12, 2, 17, 0, tzinfo=UTC)
@@ -37,7 +38,7 @@ PAIRS = [
 
 
 def _decision(case_id: object, *, filed_for: str | None, key: str = "evidence") -> SimpleNamespace:
-    payload = {} if filed_for is None else {retarget.FILED_FOR_KEY: filed_for}
+    payload = {} if filed_for is None else {decision_notes.FILED_FOR_KEY: filed_for}
     return SimpleNamespace(
         id=uuid.uuid4(),
         correlation_key=f"ctem:{key}:{case_id}",
@@ -56,7 +57,7 @@ def decisions(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[SimpleNamespace
     async def _open(_db: Any, case_id: str) -> list[SimpleNamespace]:
         return list(by_case.get(case_id, []))
 
-    monkeypatch.setattr(retarget, "open_decisions", _open)
+    monkeypatch.setattr(stale_decisions, "open_decisions", _open)
     return by_case
 
 
@@ -66,30 +67,30 @@ async def test_a_family_join_flags_the_open_decision_filed_for_the_old_version(
     decisions: dict[str, list[SimpleNamespace]], repository: str | None, package: str, old: str, new: str
 ) -> None:
     session = _Session()
-    case = await loop.open_from_signal(
-        _db(session), _signal(old, repository=repository, package=package), events=loop.PendingEvents(), now=NOW
+    case = await case_open.open_from_signal(
+        _db(session), _signal(old, repository=repository, package=package), events=pending_events.PendingEvents(), now=NOW
     )
     assert case is not None
     item = _decision(case.id, filed_for=old)
     decisions[str(case.id)] = [item]
 
-    joined = await loop.open_from_signal(
+    joined = await case_open.open_from_signal(
         _db(session),
         _signal(new, repository=repository, package=package),
-        events=loop.PendingEvents(),
+        events=pending_events.PendingEvents(),
         now=NOW + timedelta(seconds=1),
     )
 
     assert joined is case and case.fixed_version == new
-    assert item.payload[retarget.STALE_KEY] is True
-    assert item.payload[retarget.FILED_FOR_KEY] == old
-    assert item.payload[retarget.RETARGETED_TO_KEY] == new
+    assert item.payload[decision_recheck.STALE_KEY] is True
+    assert item.payload[decision_notes.FILED_FOR_KEY] == old
+    assert item.payload[decision_notes.RETARGETED_TO_KEY] == new
     first_line = item.description.splitlines()[0]
     assert f"Case retargeted from {old} to {new}" in first_line
     assert f"this decision was filed for {old}" in first_line
     assert item.description.endswith("Upgrade anyway?")
     assert retarget.decision_version(item.payload, case.fixed_version) == {
-        retarget.FILED_FOR_KEY: old,
+        decision_notes.FILED_FOR_KEY: old,
         "stale": True,
     }
 
@@ -106,23 +107,23 @@ async def test_no_note_when_the_target_does_not_move(
     offered: str,
 ) -> None:
     session = _Session()
-    case = await loop.open_from_signal(
-        _db(session), _signal(new, repository=repository, package=package), events=loop.PendingEvents(), now=NOW
+    case = await case_open.open_from_signal(
+        _db(session), _signal(new, repository=repository, package=package), events=pending_events.PendingEvents(), now=NOW
     )
     assert case is not None
     item = _decision(case.id, filed_for=new)
     decisions[str(case.id)] = [item]
     version = {"lower": old, "equal": new, "unreadable": "unknown-fix"}[offered]
 
-    await loop.open_from_signal(
+    await case_open.open_from_signal(
         _db(session),
         _signal(version, repository=repository, package=package),
-        events=loop.PendingEvents(),
+        events=pending_events.PendingEvents(),
         now=NOW + timedelta(seconds=1),
     )
 
     assert case.fixed_version == new
-    assert retarget.STALE_KEY not in item.payload
+    assert decision_recheck.STALE_KEY not in item.payload
     assert item.description == "Upgrade anyway?"
 
 
@@ -138,14 +139,14 @@ async def test_a_decision_filed_for_the_new_version_and_a_second_pass_are_left_a
         return [i for i in (fresh, stale, other) if i.correlation_key.endswith(wanted)]
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(retarget, "open_decisions", _open)
-        flagged = await retarget.flag_open_decisions(None, case, old="11.0.1", new="11.0.8", now=NOW)
-        again = await retarget.flag_open_decisions(None, case, old="11.0.1", new="11.0.8", now=NOW)
+        mp.setattr(stale_decisions, "open_decisions", _open)
+        flagged = await decision_recheck.flag_open_decisions(None, case, old="11.0.1", new="11.0.8", now=NOW)
+        again = await decision_recheck.flag_open_decisions(None, case, old="11.0.1", new="11.0.8", now=NOW)
 
     assert flagged == [stale] and again == []
     assert stale.description.count("Case retargeted") == 1
-    assert retarget.STALE_KEY not in fresh.payload and retarget.STALE_KEY not in other.payload
-    assert retarget.decision_version(fresh.payload, "11.0.8") == {retarget.FILED_FOR_KEY: "11.0.8", "stale": False}
+    assert decision_recheck.STALE_KEY not in fresh.payload and decision_recheck.STALE_KEY not in other.payload
+    assert retarget.decision_version(fresh.payload, "11.0.8") == {decision_notes.FILED_FOR_KEY: "11.0.8", "stale": False}
 
 
 @pytest.mark.asyncio
@@ -157,13 +158,13 @@ async def test_a_decision_filed_before_3484_counts_as_filed_for_the_old_version(
         return [legacy]
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(retarget, "open_decisions", _open)
-        await retarget.flag_open_decisions(None, SimpleNamespace(id=case_id), old="3.1.0", new="3.2.4", now=NOW)
+        mp.setattr(stale_decisions, "open_decisions", _open)
+        await decision_recheck.flag_open_decisions(None, SimpleNamespace(id=case_id), old="3.1.0", new="3.2.4", now=NOW)
 
     assert legacy.payload == {
-        retarget.FILED_FOR_KEY: "3.1.0",
-        retarget.STALE_KEY: True,
-        retarget.RETARGETED_TO_KEY: "3.2.4",
+        decision_notes.FILED_FOR_KEY: "3.1.0",
+        decision_recheck.STALE_KEY: True,
+        decision_notes.RETARGETED_TO_KEY: "3.2.4",
     }
 
 
@@ -214,7 +215,7 @@ async def test_the_recompute_add_keys_path_flags_the_open_decision_too(
     await _apply_add_keys(monkeypatch, case, plan)
 
     assert case.fixed_version == new
-    assert item.payload[retarget.STALE_KEY] is True
+    assert item.payload[decision_recheck.STALE_KEY] is True
     assert f"Case retargeted from {old} to {new}" in item.description.splitlines()[0]
 
 
@@ -237,8 +238,8 @@ async def _apply_add_keys(monkeypatch: pytest.MonkeyPatch, case: CtemCase, plan:
     def _plans(*_a: Any, **_k: Any) -> list[Any]:
         return [plan]
 
-    monkeypatch.setattr(store, "_scope_cases", _cases)
-    monkeypatch.setattr(store, "_members", _members)
+    monkeypatch.setattr(case_merge, "scope_cases", _cases)
+    monkeypatch.setattr(case_merge, "members_by_case", _members)
     monkeypatch.setattr(store, "_recompute_history", _events)
     monkeypatch.setattr(store.ctem_case_versions, "for_case", _none)
     monkeypatch.setattr(store.version_history, "record", _none)
@@ -262,18 +263,18 @@ async def test_a_ctem_decision_records_the_version_its_case_holds_when_filed() -
 
     db = _Db()
     filed = await retarget.with_filed_for_version(db, f"ctem:evidence:{case_id}", {"x": 1})
-    assert filed == {"x": 1, retarget.FILED_FOR_KEY: "11.0.8"}
+    assert filed == {"x": 1, decision_notes.FILED_FOR_KEY: "11.0.8"}
     # Not a CTEM decision, or a case with no version: the payload is left as given.
     assert await retarget.with_filed_for_version(db, f"dev:x-{case_id}", {"x": 1}) == {"x": 1}
     assert await retarget.with_filed_for_version(db, f"ctem:evidence:{uuid.uuid4()}", None) is None
     # A version the writer already set is kept.
-    kept = {retarget.FILED_FOR_KEY: "11.0.1"}
+    kept = {decision_notes.FILED_FOR_KEY: "11.0.1"}
     assert await retarget.with_filed_for_version(db, f"ctem:evidence:{case_id}", kept) is kept
     # The key names the case, as the retarget scan reads it: a payload case_id naming another case is not followed.
     other = {"case_id": str(uuid.uuid4())}
     assert await retarget.with_filed_for_version(db, f"ctem:evidence:{case_id}", other) == {
         **other,
-        retarget.FILED_FOR_KEY: "11.0.8",
+        decision_notes.FILED_FOR_KEY: "11.0.8",
     }
 
 
@@ -285,8 +286,8 @@ async def test_an_unreadable_decision_list_flags_nothing_and_never_fails_the_ret
         raise OperationalError("select", {}, Exception("lost"))
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(retarget, "open_decisions", _broken)
-        flagged = await retarget.flag_open_decisions(
+        mp.setattr(stale_decisions, "open_decisions", _broken)
+        flagged = await decision_recheck.flag_open_decisions(
             None, SimpleNamespace(id=uuid.uuid4()), old="11.0.1", new="11.0.8", now=NOW
         )
     assert flagged == []
@@ -315,7 +316,7 @@ async def test_the_open_decision_read_runs_in_a_savepoint_and_reads_decisions_on
             seen.append(str(statement.compile(compile_kwargs={"literal_binds": True})))
             return _Rows()
 
-    assert await retarget.open_decisions(_Db(), "c1") == []
+    assert await stale_decisions.open_decisions(_Db(), "c1") == []
     assert seen[0] == "savepoint" and seen[-1] == "released"
     assert "needs_human" in seen[1] and "blocked_reason" in seen[1]
 
@@ -335,7 +336,7 @@ async def test_pending_decisions_answer_the_filed_version_and_whether_it_is_stal
                 "correlation_key": f"ctem:evidence:{case_id}",
                 "title": "Evidence",
                 "needs_human": True,
-                "payload": {retarget.FILED_FOR_KEY: "11.0.1", retarget.STALE_KEY: True},
+                "payload": {decision_notes.FILED_FOR_KEY: "11.0.1", decision_recheck.STALE_KEY: True},
                 "created_at": "2026-12-01T10:00:00",
             },
             {
@@ -343,7 +344,7 @@ async def test_pending_decisions_answer_the_filed_version_and_whether_it_is_stal
                 "correlation_key": f"ctem:remediation:{case_id}",
                 "title": "Remediation",
                 "needs_human": True,
-                "payload": {retarget.FILED_FOR_KEY: "11.0.8"},
+                "payload": {decision_notes.FILED_FOR_KEY: "11.0.8"},
                 "created_at": "2026-12-02T10:00:00",
             },
         ]

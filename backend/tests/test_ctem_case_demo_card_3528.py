@@ -85,7 +85,7 @@ def test_a_reset_copy_card_takes_the_production_answer_and_a_plain_copy_keeps_th
 
 
 def test_a_live_demo_frame_is_marked_for_administrators_alone() -> None:
-    from app.services.ctem_case_loop import PendingEvents
+    from app.services.ctem.scoping.pending_events import PendingEvents
     from app.services.ctem_loop_stream import ADMINS_ONLY
 
     pending = PendingEvents()

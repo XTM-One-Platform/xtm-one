@@ -18,6 +18,7 @@ import pytest
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_cases_view as view_of
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import view_generation
 
 NOW = datetime.now(UTC)
 SEEN = datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
@@ -88,9 +89,9 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def signal_details(db: Any, signals: set[str]) -> dict[str, dict[str, Any]]:
         return {}
 
-    monkeypatch.setattr(view_of, "_redis", _redis)
+    monkeypatch.setattr(view_generation, "redis", _redis)
     monkeypatch.setattr(view_of, "_revalidate", lambda u, v, g, **_kw: None)
-    monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
+    monkeypatch.setattr("app.services.ctem_cases_view.read_view", read_view)
     monkeypatch.setattr("app.services.ctem_cases_source.signal_member_issues", signal_member_issues)
     monkeypatch.setattr(view_of, "signal_members", signal_members)
     monkeypatch.setattr(view_of, "source_signal_members", source_signal_members)
@@ -142,7 +143,7 @@ async def test_a_cached_view_built_before_the_signal_joined_renders_its_facts(wo
 @pytest.mark.asyncio
 async def test_an_older_generations_view_renders_the_facts_of_a_signal_it_never_read(world: dict[str, Any]) -> None:
     await view_of.viewer_view(None, "u-1", "cyber")
-    await view_of.forget_all_views("cyber")  # the case opened: the generation bumps
+    await view_generation.forget_all_views("cyber")  # the case opened: the generation bumps
     phases = view_of.start_timing()
     case, rows = _case()
     view = await view_of.viewer_view(None, "u-1", "cyber", members=["opencti:a", "signal:s-late"])

@@ -24,6 +24,7 @@ from app.services import ctem_version_match as version_match
 from app.services import ctem_version_missing as version_missing
 from app.services.builtin_tools.ctem_case_list import CASE_KEYS, CASE_SORTS, COMPACT_CASE_KEYS
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.scoping import case_history
 from tests.test_ctem_case_tools import _case, env  # noqa: F401 - fixture
 
 NOON = datetime(2026, 12, 20, 12, tzinfo=UTC)
@@ -89,7 +90,7 @@ def _seed(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, cases: dict[str
         return {}
 
     monkeypatch.setattr(store, "list_cases", _list)
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     monkeypatch.setattr(view_of, "viewer_view", _viewer)
     monkeypatch.setattr(view_of, "drop_gone", _keep)
     monkeypatch.setattr(version_match, "reconcile_rows_unverified", _versions)

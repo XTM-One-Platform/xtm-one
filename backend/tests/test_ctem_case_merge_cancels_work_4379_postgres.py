@@ -1,6 +1,6 @@
 """#4379: a case merge cancels the merged-away case's open work items, decision cards and timers.
 
-Before the fix ``ctem_cases_store.merge_cases`` deleted the source case and left its gate
+Before the fix ``case_merge.merge_cases`` deleted the source case and left its gate
 (a ``needs_human`` decision card), its loop item, the advisory waiting on that loop item and
 its armed timers open, pointing at a case ``get_ctem_case`` answers "merged into". The merge
 now ends them through ``ctem_case_delete.cancel_case_work`` with a result naming the survivor;
@@ -26,6 +26,7 @@ from app.models.platform_timer import PlatformTimer
 from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import ctem_cases_store as store
+from app.services.ctem.cases import case_merge
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -116,7 +117,7 @@ async def _world(session: Any, *, held: bool = False) -> dict[str, Any]:
 
 
 async def _merge(session: Any, world: dict[str, Any], *, actor_kind: str) -> None:
-    await store.merge_cases(
+    await case_merge.merge_cases(
         session,
         organization_id=world["org"],
         vertical="cyber",

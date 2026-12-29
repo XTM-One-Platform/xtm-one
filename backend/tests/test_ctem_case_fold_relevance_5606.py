@@ -16,7 +16,9 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import case_fold, device_patch_folds, duplicate_merge
+from app.services.ctem.scoping import case_fix, case_relevance, fix_resolution
+from app.services.ctem.scoping import open_cases as ctem_open_cases
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -58,8 +60,8 @@ def _case(keys: list[str], created: datetime, **kw: Any) -> CtemCase:
     return CtemCase(**base)
 
 
-def _fix() -> loop.CaseFix:
-    fix = loop.device_fix_of(
+def _fix() -> case_fix.CaseFix:
+    fix = fix_resolution.device_fix_of(
         SimpleNamespace(evidence={"cve": CVE_B, "software": [PRODUCT], "recommended_update": FIX}, subject_ref="x")
     )
     assert fix is not None
@@ -71,25 +73,25 @@ def _fix() -> loop.CaseFix:
 
 def test_a_below_bar_cve_is_never_a_device_fold_target() -> None:
     devices = [_case([f"patch:asset/laptop-{n}"], NOW - timedelta(days=5 - n)) for n in range(5)]
-    folds = loop.device_patch_folds(devices, {d.id: [CVE_A] for d in devices}, BELOW)
+    folds = device_patch_folds.device_patch_folds(devices, {d.id: [CVE_A] for d in devices}, BELOW)
     assert folds == []
 
 
 def test_the_relevant_cve_wins_over_a_below_bar_one_kev_first() -> None:
-    assert loop.relevant_cves([CVE_A, CVE_C, CVE_B], BELOW, {CVE_B}) == [CVE_B, CVE_C]
+    assert device_patch_folds.relevant_cves([CVE_A, CVE_C, CVE_B], BELOW, {CVE_B}) == [CVE_B, CVE_C]
     target = _case([f"patch:vulnerability/{CVE_B.lower()}"], NOW - timedelta(days=9))
     device = _case(["patch:asset/laptop-a"], NOW - timedelta(days=2))
-    folds = loop.device_patch_folds([device, target], {device.id: [CVE_A, CVE_B]}, BELOW, {CVE_B})
+    folds = device_patch_folds.device_patch_folds([device, target], {device.id: [CVE_A, CVE_B]}, BELOW, {CVE_B})
     assert folds == [(target, [device], CVE_B)]
 
 
 def test_a_survivor_rekeyed_on_a_below_bar_cve_is_a_fold_candidate_again() -> None:
     survivor = _case([f"patch:vulnerability/{CVE_A.lower()}", "patch:asset/laptop-a"], NOW, title=f"Patch {CVE_A}")
-    assert loop.is_below_bar_survivor(survivor, BELOW)
-    assert loop.fold_candidate(survivor, BELOW)
-    assert not loop.fold_candidate(survivor, frozenset())  # relevant CVE: a real CVE case, left alone
+    assert device_patch_folds.is_below_bar_survivor(survivor, BELOW)
+    assert device_patch_folds.fold_candidate(survivor, BELOW)
+    assert not device_patch_folds.fold_candidate(survivor, frozenset())  # relevant CVE: a real CVE case, left alone
     relevant = _case([f"patch:vulnerability/{CVE_B.lower()}", "patch:asset/laptop-a"], NOW)
-    assert not loop.is_below_bar_survivor(relevant, BELOW)
+    assert not device_patch_folds.is_below_bar_survivor(relevant, BELOW)
 
 
 def test_the_devices_join_the_fix_case_not_the_below_bar_cve() -> None:
@@ -98,14 +100,14 @@ def test_the_devices_join_the_fix_case_not_the_below_bar_cve() -> None:
     devices = [_case([f"patch:asset/laptop-{n}"], NOW - timedelta(days=5 - n)) for n in range(5)]
     cves = {d.id: [CVE_A, CVE_B, CVE_C] for d in devices}
     fixes = {d.id: fix for d in devices}
-    assert loop.device_patch_folds([target, *devices], cves, BELOW, {CVE_B, CVE_C}) == []
-    folds = loop.device_fix_folds([target, *devices], cves, fixes, BELOW)
+    assert device_patch_folds.device_patch_folds([target, *devices], cves, BELOW, {CVE_B, CVE_C}) == []
+    folds = device_patch_folds.device_fix_folds([target, *devices], cves, fixes, BELOW)
     assert folds == [(target, devices, fix)]
 
 
 def test_below_bar_keys_are_dropped_on_a_rekey() -> None:
     keys = [f"patch:vulnerability/{CVE_A.lower()}", "patch:asset/laptop-a"]
-    assert loop.drop_below_bar_keys(keys, BELOW) == ["patch:asset/laptop-a"]
+    assert duplicate_merge.drop_below_bar_keys(keys, BELOW) == ["patch:asset/laptop-a"]
 
 
 def test_single_cve_cases_of_one_fix_fold_into_one_case() -> None:
@@ -113,18 +115,18 @@ def test_single_cve_cases_of_one_fix_fold_into_one_case() -> None:
     b = _case([f"patch:vulnerability/{CVE_B.lower()}"], NOW - timedelta(days=3), title=f"Patch {CVE_B}")
     c = _case([f"patch:vulnerability/{CVE_C.lower()}"], NOW - timedelta(days=2), title=f"Patch {CVE_C}")
     other = _case([f"patch:vulnerability/{CVE_A.lower()}"], NOW - timedelta(days=1))
-    folds = loop.cve_fix_folds([c, b, other], {b.id: fix, c.id: fix, other.id: fix}, BELOW)
+    folds = device_patch_folds.cve_fix_folds([c, b, other], {b.id: fix, c.id: fix, other.id: fix}, BELOW)
     assert folds == [(b, [c], fix)]
-    assert loop.is_single_cve_case(b) == CVE_B
+    assert device_patch_folds.is_single_cve_case(b) == CVE_B
 
 
 def test_cves_recorded_on_a_rekey_are_read_back() -> None:
     added: list[Any] = []
     survivor = _case(["patch:asset/laptop-a"], NOW)
-    loop.note_rekeyed_cves(cast("Any", SimpleNamespace(add=added.append)), survivor, [CVE_B], {CVE_B}, NOW)
-    assert len(added) == 1 and added[0].kind == loop.CVE_RECORD_KIND
+    case_fold.note_rekeyed_cves(cast("Any", SimpleNamespace(add=added.append)), survivor, [CVE_B], {CVE_B}, NOW)
+    assert len(added) == 1 and added[0].kind == case_relevance.CVE_RECORD_KIND
     assert json.loads(added[0].evidence) == {"cve_ids": [CVE_B], "kev_cve_ids": [CVE_B]}
-    assert loop.recorded_cves(added) == {"cve_ids": [CVE_B], "kev_cve_ids": [CVE_B]}
+    assert case_relevance.recorded_cves(added) == {"cve_ids": [CVE_B], "kev_cve_ids": [CVE_B]}
 
 
 # --- The sweep --------------------------------------------------------------------
@@ -166,7 +168,7 @@ class _SweepSession:
 
 
 def _stub(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str, Any]], list[Any]]:
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import case_merge
 
     merges: list[dict[str, Any]] = []
     superseded: list[Any] = []
@@ -181,12 +183,12 @@ def _stub(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str, Any]], list[A
         superseded.append(survivor.id)
         return 1
 
-    monkeypatch.setattr(store, "merge_cases", merge_cases)
-    monkeypatch.setattr(loop, "hold_key_lock", nothing)
-    monkeypatch.setattr(loop, "supersede_after_fold", supersede)
-    from app.services import ctem_decision_retitle
+    monkeypatch.setattr(case_merge, "merge_cases", merge_cases)
+    monkeypatch.setattr(ctem_open_cases, "hold_key_lock", nothing)
+    monkeypatch.setattr(case_fold, "supersede_after_fold", supersede)
+    from app.services.ctem.cases import decision_titles
 
-    monkeypatch.setattr(ctem_decision_retitle, "refresh_open_decisions", nothing)
+    monkeypatch.setattr(decision_titles, "refresh_open_decisions", nothing)
     return merges, superseded
 
 
@@ -212,15 +214,15 @@ async def test_the_sweep_never_rekeys_on_the_not_relevant_cve_and_folds_into_the
         rows.append((b.id, evidence_b, f"laptop-{n}", f"laptop-{n}"))
     session = _SweepSession([b, c, *devices], [closed], rows)
 
-    merged = await loop.merge_open_duplicates(cast("AsyncSession", session), vertical="cyber", events=None, now=NOW)
+    merged = await duplicate_merge.merge_open_duplicates(cast("AsyncSession", session), vertical="cyber", events=None, now=NOW)
 
     assert all(f"patch:vulnerability/{CVE_A.lower()}" not in (case.keys or []) for case in [b, c, *devices])
     assert all(case.title != f"Patch {CVE_A}" for case in [b, c, *devices])
     # The devices join the relevant KEV CVE case (their other signals name CVE-B), then CVE-B and
     # CVE-C fold into one case of their shared fix: one case, never one keyed on CVE-A.
     by_reason = {m["reason"]: m for m in merges}
-    assert set(by_reason[loop.DEVICE_MERGE_REASON]["source_ids"]) == {d.id for d in devices}
-    assert by_reason[loop.CVE_FIX_MERGE_REASON]["source_ids"] == [c.id]
+    assert set(by_reason[duplicate_merge.DEVICE_MERGE_REASON]["source_ids"]) == {d.id for d in devices}
+    assert by_reason[duplicate_merge.CVE_FIX_MERGE_REASON]["source_ids"] == [c.id]
     assert all(m["target_id"] == b.id for m in merges)
     assert b.keys[0] == fix.key and b.title == fix.title
     assert merged == 6 and b.id in superseded
@@ -282,7 +284,7 @@ async def test_boot_repair_refolds_a_survivor_rekeyed_on_a_below_bar_cve(monkeyp
             "target_id": fix_case.id,
             "source_ids": [survivor.id],
             "actor": merges[0]["actor"],
-            "reason": loop.FIX_MERGE_REASON,
+            "reason": duplicate_merge.FIX_MERGE_REASON,
             "now": NOW,
         }
     ]

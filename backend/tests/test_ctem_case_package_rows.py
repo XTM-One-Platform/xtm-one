@@ -17,10 +17,10 @@ from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-from app.services import ctem_case_versions as versions
 from app.services import ctem_cases as rules
 from app.services import ctem_product_identity as identity
 from app.services import ctem_source_signals as source_signals
+from app.services.ctem.assets import inventory_rows
 from app.services.ctem.assets.source_issue import SourceIssue
 
 
@@ -48,8 +48,8 @@ def test_the_software_ecosystem_is_read_from_its_purl_else_its_cpe_target(
 
 def test_a_case_leaves_out_language_package_rows_unless_a_signal_names_a_package() -> None:
     soft = OrganizationAssetSoftware
-    assert versions.package_case_rows(soft, None) == []
-    rows = versions.package_case_rows(soft, uuid.uuid4())
+    assert inventory_rows.package_case_rows(soft, None) == []
+    rows = inventory_rows.package_case_rows(soft, uuid.uuid4())
     assert len(rows) == 1
     sql = _sql(*rows)
     assert "pkg:maven/%" in sql and "pkg:pypi/%" in sql and "pkg:npm/%" in sql
@@ -59,8 +59,8 @@ def test_a_case_leaves_out_language_package_rows_unless_a_signal_names_a_package
 
 def test_the_os_case_rule_is_unchanged() -> None:
     purl, platform = OrganizationAssetSoftware.purl, OrganizationAsset.fields["os_family"]["value"].astext
-    assert versions.os_case_rows(purl, platform, None) == []
-    assert len(versions.os_case_rows(purl, platform, "Windows")) == 2
+    assert inventory_rows.os_case_rows(purl, platform, None) == []
+    assert len(inventory_rows.os_case_rows(purl, platform, "Windows")) == 2
 
 
 def _issue(language_package: bool) -> SourceIssue:

@@ -19,13 +19,14 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_mapped_cve_repair as repair_of
 from app.services.builtin_tools.ctem_cases import _cve_rollups
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_fold, cve_mappings, mapped_cves, relevance_record
+from app.services.ctem.scoping import case_relevance
 from app.services.ctem_scope_gate import case_cve_ids
 
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -70,46 +71,46 @@ def test_an_advisory_id_names_no_cve_by_itself() -> None:
 
 
 def test_mappings_take_cve_ids_only_with_a_basis() -> None:
-    assert loop.cve_mappings([MAPPING, {**MAPPING, "basis": "again"}]) == [
+    assert cve_mappings.cve_mappings([MAPPING, {**MAPPING, "basis": "again"}]) == [
         {"cve": CVE, "basis": "alias on the advisory page", "source": "aikido advisory"}
     ]
     with pytest.raises(rules.CaseRuleError, match="never the advisory id"):
-        loop.cve_mappings([{"cve": ADVISORY, "basis": "scanner id"}])
+        cve_mappings.cve_mappings([{"cve": ADVISORY, "basis": "scanner id"}])
     with pytest.raises(rules.CaseRuleError, match="never the advisory id"):
-        loop.cve_mappings([{"cve": "GHSA-abcd-efgh-ijkl", "basis": "x"}])
+        cve_mappings.cve_mappings([{"cve": "GHSA-abcd-efgh-ijkl", "basis": "x"}])
     with pytest.raises(rules.CaseRuleError, match="needs a basis"):
-        loop.cve_mappings([{"cve": CVE}])
+        cve_mappings.cve_mappings([{"cve": CVE}])
     with pytest.raises(rules.CaseRuleError, match="must be a list"):
-        loop.cve_mappings({"cve": CVE})
+        cve_mappings.cve_mappings({"cve": CVE})
 
 
 def test_a_mapping_is_recorded_once_and_read_back() -> None:
     case = _case()
     db, added = _db()
-    mappings = loop.cve_mappings([MAPPING])
-    assert loop.record_mapped_cves(db, case, mappings, actor="agent-1", history=[], now=NOW) == [CVE]
+    mappings = cve_mappings.cve_mappings([MAPPING])
+    assert mapped_cves.record_mapped_cves(db, case, mappings, actor="agent-1", history=[], now=NOW) == [CVE]
     (event,) = added
-    assert event.kind == loop.CVE_RECORD_KIND and event.to_value == CVE
-    assert loop.recorded_cves(added) == {"cve_ids": [CVE], "kev_cve_ids": []}
-    assert loop.mapped_cves(event.evidence) == [CVE]
+    assert event.kind == case_relevance.CVE_RECORD_KIND and event.to_value == CVE
+    assert case_relevance.recorded_cves(added) == {"cve_ids": [CVE], "kev_cve_ids": []}
+    assert mapped_cves.mapped_cves(event.evidence) == [CVE]
     # A retry, or the repair after the tool, writes nothing more.
-    assert loop.record_mapped_cves(db, case, mappings, actor="agent-1", history=added, now=NOW) == []
+    assert mapped_cves.record_mapped_cves(db, case, mappings, actor="agent-1", history=added, now=NOW) == []
     assert len(added) == 1
 
 
 def test_a_rekey_record_maps_no_advisory() -> None:
     db, added = _db()
-    loop.note_rekeyed_cves(db, _case(), [CVE], set(), NOW)
-    assert loop.mapped_cves(added[0].evidence) == []
-    assert loop.recorded_cves(added)["cve_ids"] == [CVE]
+    case_fold.note_rekeyed_cves(db, _case(), [CVE], set(), NOW)
+    assert mapped_cves.mapped_cves(added[0].evidence) == []
+    assert case_relevance.recorded_cves(added)["cve_ids"] == [CVE]
 
 
 def test_the_analyst_mapping_is_part_of_the_relevance_record() -> None:
-    record = loop.relevance_record({"score": 70, "bar": 50, "mapped_cves": [MAPPING]})
+    record = relevance_record.relevance_record({"score": 70, "bar": 50, "mapped_cves": [MAPPING]})
     assert record["mapped_cves"] == [{"cve": CVE, "basis": "alias on the advisory page", "source": "aikido advisory"}]
-    assert "mapped_cves" not in loop.relevance_record({"score": 70, "bar": 50, "mapped_cves": []})
+    assert "mapped_cves" not in relevance_record.relevance_record({"score": 70, "bar": 50, "mapped_cves": []})
     with pytest.raises(rules.CaseRuleError, match=r"relevance\.mapped_cves"):
-        loop.relevance_record({"score": 70, "bar": 50, "mapped_cves": [{"cve": ADVISORY, "basis": "x"}]})
+        relevance_record.relevance_record({"score": 70, "bar": 50, "mapped_cves": [{"cve": ADVISORY, "basis": "x"}]})
 
 
 def test_the_fix_an_advisory_names_is_folded_into_a_patch_case() -> None:
@@ -117,23 +118,23 @@ def test_the_fix_an_advisory_names_is_folded_into_a_patch_case() -> None:
     case.fixed_versions = {}
     case.fixed_version = None
     db, added = _db()
-    mappings = loop.cve_mappings([{**MAPPING, "product": "acme-lib", "fixed_version": "26.15.1"}])
+    mappings = cve_mappings.cve_mappings([{**MAPPING, "product": "acme-lib", "fixed_version": "26.15.1"}])
     assert mappings[0]["product"] == "acme-lib" and mappings[0]["fixed_version"] == "26.15.1"
-    assert loop.record_mapped_fixes(db, case, mappings, actor="agent-1", now=NOW) is True
+    assert mapped_cves.record_mapped_fixes(db, case, mappings, actor="agent-1", now=NOW) is True
     assert case.fixed_versions == {"acme-lib": "26.15.1"} and case.fixed_version == "26.15.1"
     assert added[0].kind == "note" and "26.15.1" in added[0].to_value
     # The same fix again changes nothing; an upgrade case is never touched here.
-    assert loop.record_mapped_fixes(db, case, mappings, actor="agent-1", now=NOW) is False
+    assert mapped_cves.record_mapped_fixes(db, case, mappings, actor="agent-1", now=NOW) is False
     upgrade = _case()
     upgrade.remediation_kind = "upgrade"
-    assert loop.record_mapped_fixes(db, upgrade, mappings, actor="agent-1", now=NOW) is False
+    assert mapped_cves.record_mapped_fixes(db, upgrade, mappings, actor="agent-1", now=NOW) is False
     assert len(added) == 1
 
 
 def test_a_fix_needs_both_its_product_and_its_version() -> None:
     with pytest.raises(rules.CaseRuleError, match="go together"):
-        loop.cve_mappings([{**MAPPING, "fixed_version": "26.15.1"}])
-    assert "product" not in loop.cve_mappings([MAPPING])[0]
+        cve_mappings.cve_mappings([{**MAPPING, "fixed_version": "26.15.1"}])
+    assert "product" not in cve_mappings.cve_mappings([MAPPING])[0]
 
 
 # --- The read --------------------------------------------------------------------------
@@ -214,21 +215,21 @@ class _RepairDb:
 
 def _relevance_event(case: CtemCase, record: dict[str, Any]) -> CtemCaseEvent:
     return CtemCaseEvent(
-        case_id=case.id, actor="agent", kind=loop.RELEVANCE_KIND, at=NOW, evidence=json.dumps(record, sort_keys=True)
+        case_id=case.id, actor="agent", kind=case_relevance.RELEVANCE_KIND, at=NOW, evidence=json.dumps(record, sort_keys=True)
     )
 
 
 async def test_the_repair_records_the_analyst_mapping_once() -> None:
     case = _case()
-    record = loop.relevance_record({"score": 70, "bar": 50, "mapped_cves": [MAPPING]})
+    record = relevance_record.relevance_record({"score": 70, "bar": 50, "mapped_cves": [MAPPING]})
     db = _RepairDb(case, [_relevance_event(case, record)])
     first = await repair_of.repair(cast("Any", db), now=NOW)
     assert first == {"cases": 1, "recorded": 1, "cves": 1, "verticals": ["cyber"]}
-    assert loop.recorded_cves(db.history)["cve_ids"] == [CVE]
+    assert case_relevance.recorded_cves(db.history)["cve_ids"] == [CVE]
     db.calls = 0
     second = await repair_of.repair(cast("Any", db), now=NOW)
     assert second == {"cases": 1, "recorded": 0, "cves": 0, "verticals": []}
-    assert sum(1 for e in db.history if e.kind == loop.CVE_RECORD_KIND) == 1
+    assert sum(1 for e in db.history if e.kind == case_relevance.CVE_RECORD_KIND) == 1
 
 
 def test_the_repair_reads_only_an_explicit_mapping() -> None:

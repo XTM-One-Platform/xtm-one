@@ -12,9 +12,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_status as status
 from app.services import ctem_gate_order as order
+from app.services.ctem.cases import evidence_waits, open_gates
 
 _T0 = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
 _WHAT = "Confirm tar is installed on build-01 at its source"
@@ -46,7 +46,7 @@ def _states(db: _Db) -> list[tuple[str | None, str | None, str | None]]:
 
 def test_an_open_request_parks_a_case_in_scoping_on_the_person_asked() -> None:
     db, case = _Db(), _case("analyzing")
-    loop.record_evidence_request(
+    evidence_waits.record_evidence_request(
         _session(db), case, {"what": _WHAT, "assets": "build-01"}, actor="agent", now=_T0, history=[]
     )
     assert case.state == "waiting_decision"
@@ -55,12 +55,12 @@ def test_an_open_request_parks_a_case_in_scoping_on_the_person_asked() -> None:
 
 def test_the_last_answer_returns_the_case_to_analysis() -> None:
     db, case = _Db(), _case("analyzing")
-    loop.record_evidence_request(
+    evidence_waits.record_evidence_request(
         _session(db), case, {"what": _WHAT, "assets": "build-01"}, actor="agent", now=_T0, history=[]
     )
     history = list(db.rows)
     later = _T0 + timedelta(hours=2)
-    loop.record_evidence_request(
+    evidence_waits.record_evidence_request(
         _session(db), case, {"what": _WHAT, "status": "answered"}, actor="agent", now=later, history=history
     )
     assert case.state == "analyzing"
@@ -69,8 +69,8 @@ def test_the_last_answer_returns_the_case_to_analysis() -> None:
 
 def test_one_answer_of_two_open_requests_keeps_the_case_waiting() -> None:
     db, case = _Db(), _case("analyzing")
-    loop.record_evidence_request(_session(db), case, {"what": _WHAT, "assets": "a"}, actor="agent", now=_T0, history=[])
-    loop.record_evidence_request(
+    evidence_waits.record_evidence_request(_session(db), case, {"what": _WHAT, "assets": "a"}, actor="agent", now=_T0, history=[])
+    evidence_waits.record_evidence_request(
         _session(db),
         case,
         {"what": "Confirm the version", "assets": "a"},
@@ -78,7 +78,7 @@ def test_one_answer_of_two_open_requests_keeps_the_case_waiting() -> None:
         now=_T0 + timedelta(minutes=1),
         history=list(db.rows),
     )
-    loop.record_evidence_request(
+    evidence_waits.record_evidence_request(
         _session(db),
         case,
         {"what": _WHAT, "status": "answered"},
@@ -114,7 +114,7 @@ def test_a_request_past_scoping_never_moves_the_case(state: str) -> None:
 
 def test_without_history_the_write_moves_nothing() -> None:
     db, case = _Db(), _case("analyzing")
-    loop.record_evidence_request(_session(db), case, {"what": _WHAT, "assets": "build-01"}, actor="agent", now=_T0)
+    evidence_waits.record_evidence_request(_session(db), case, {"what": _WHAT, "assets": "build-01"}, actor="agent", now=_T0)
     assert case.state == "analyzing"
     assert _states(db) == []
 
@@ -122,15 +122,15 @@ def test_without_history_the_write_moves_nothing() -> None:
 def test_the_migration_parks_a_case_left_in_analyzing_and_resumes_an_answered_one() -> None:
     """The sweep's move (``_evidence_move``) from the whole history, as on the cases parked before the fix."""
     parked = _case("analyzing")
-    move = loop._evidence_move(parked, [_request(parked, _WHAT, "open", _T0)], _T0 + timedelta(days=1), actor="system")
+    move = evidence_waits._evidence_move(parked, [_request(parked, _WHAT, "open", _T0)], _T0 + timedelta(days=1), actor="system")
     assert move is not None and parked.state == "waiting_decision"
     answered = _request(parked, _WHAT, "answered", _T0 + timedelta(days=2))
-    back = loop._evidence_move(
+    back = evidence_waits._evidence_move(
         parked, [_request(parked, _WHAT, "open", _T0), move, answered], _T0 + timedelta(days=2), actor="system"
     )
     assert back is not None and parked.state == "analyzing"
     # Nothing to move: the sweep writes nothing the next hour.
-    assert loop._evidence_move(parked, [answered], _T0 + timedelta(days=3), actor="system") is None
+    assert evidence_waits._evidence_move(parked, [answered], _T0 + timedelta(days=3), actor="system") is None
 
 
 def test_the_reason_names_the_first_request_and_counts_the_rest() -> None:
@@ -138,6 +138,6 @@ def test_the_reason_names_the_first_request_and_counts_the_rest() -> None:
 
 
 def test_a_parked_case_still_goes_to_no_close_gate() -> None:
-    refusal = order.evidence_pending_refusal(order.SCOPING_GATE, "waiting_decision", [_WHAT])
+    refusal = order.evidence_pending_refusal(open_gates.SCOPING_GATE, "waiting_decision", [_WHAT])
     assert refusal and "open evidence request" in refusal
-    assert order.evidence_pending_refusal(order.SCOPING_GATE, "waiting_decision", []) is None
+    assert order.evidence_pending_refusal(open_gates.SCOPING_GATE, "waiting_decision", []) is None

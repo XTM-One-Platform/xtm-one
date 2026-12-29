@@ -28,6 +28,7 @@ from app.models.organization_asset import OrganizationAsset, OrganizationAssetSo
 from app.services import ctem_case_asset_table as asset_table
 from app.services import ctem_case_plan_reads as plan_reads
 from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import inventory_rows, running_reads
 from app.services.inventory import software_store
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 
@@ -205,7 +206,7 @@ async def test_every_product_gets_the_rows_of_its_own_read(monkeypatch: pytest.M
     async def alone(_db: Any, _org: Any, _labels: Any, **_kw: Any) -> plan_reads.PlanReads:
         return plan_reads.PlanReads()
 
-    together = plan_reads.asset_rows
+    together = running_reads.asset_rows
 
     async def one_by_one(db: Any, org: Any, labels: Any, **kw: Any) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -217,11 +218,11 @@ async def test_every_product_gets_the_rows_of_its_own_read(monkeypatch: pytest.M
         org_id = await _world(session)
         case = await _case(session, org_id, WINDOWS | PRODUCTS)
         with monkeypatch.context() as single:
-            single.setattr(plan_reads, "running", alone)
-            single.setattr(plan_reads, "asset_rows", one_by_one)
+            single.setattr(running_reads, "running", alone)
+            single.setattr(running_reads, "asset_rows", one_by_one)
             expected = await _read(session, case)
         if cap:
-            monkeypatch.setattr(versions, "MAX_INVENTORY_JOIN_ROWS", cap)
+            monkeypatch.setattr(inventory_rows, "MAX_INVENTORY_JOIN_ROWS", cap)
         running, affected = await _read(session, case)
         assert (running, affected) == expected
         status = {row["name"]: row["status"] for row in affected["assets"]}
@@ -236,12 +237,12 @@ async def test_a_failed_read_of_every_product_leaves_each_its_own(monkeypatch: p
         org_id = await _world(session)
         case = await _case(session, org_id, WINDOWS | PRODUCTS)
         expected = await _read(session, case)
-        real = versions._read_asset_rows
+        real = inventory_rows.read_asset_rows
 
         async def refused(*args: Any, **kw: Any) -> Any:
             if kw.get("stored") is not None and args[3] is None:
                 raise RuntimeError("statement timeout")
             return await real(*args, **kw)
 
-        monkeypatch.setattr(versions, "_read_asset_rows", refused)
+        monkeypatch.setattr(inventory_rows, "read_asset_rows", refused)
         assert await _read(session, case) == expected

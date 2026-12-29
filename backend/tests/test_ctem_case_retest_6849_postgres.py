@@ -19,6 +19,8 @@ from app.models.work_item import WorkItem
 from app.services import ctem_case_asset_retire, ctem_copy_simulation, ctem_validation_scope_card
 from app.services import ctem_openaev_events as case_events
 from app.services.builtin_tools.ctem_retest import RETEST_TOOL, build_retest_tools
+from app.services.ctem.decisions import validation_leads
+from app.services.ctem.reporting import scope_card_ask
 from app.services.ctem.validation import retest
 from app.services.ctem.validation.contract import PASSED, RetestLaunch, RetestResult, RetestScope
 from tests import test_ctem_accepted_risk_tools_6744_postgres as risk_tools
@@ -124,7 +126,7 @@ async def test_a_waiting_gate_files_one_decision_and_starts_nothing(case: _Case)
     said = await case.call()
     assert said["started"] is False and said["assets_not_in_case"] == ["srv-z"]
     (item,) = await case.items()
-    asked = (item.payload or {})[ctem_copy_simulation.LAUNCH_KEY]
+    asked = (item.payload or {})[validation_leads.LAUNCH_KEY]
     assert item.needs_human and asked["assets"] == ["srv-a", "srv-z"]
     assert str(item.id) in await case.call()
     assert case.platform.launches == [] and await case.runs() == []
@@ -154,7 +156,7 @@ async def test_the_card_gets_no_option_the_platform_cannot_honour(case: _Case, m
         added = {"key": ctem_validation_scope_card.RESCOPE_KEY, "label": ctem_validation_scope_card.RESCOPE_LABEL}
         return {**ask, "options": [*ask["options"], added]}
 
-    monkeypatch.setattr(ctem_validation_scope_card, "complete_gate_ask", _with_scopes)
+    monkeypatch.setattr(scope_card_ask, "complete_gate_ask", _with_scopes)
     await case.call()
     (item,) = await case.items()
     assert [o["key"] for o in (item.ask or {})["options"]] == [retest.RUN, retest.DO_NOT_RUN]

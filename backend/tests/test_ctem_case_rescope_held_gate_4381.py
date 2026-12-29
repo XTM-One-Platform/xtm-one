@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_rescope_run
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _case, _Db, _inventory_signal, _record, world
 from tests.test_ctem_case_rescope_blind_spot_4216 import _agent_record, _agent_signal, _ctx, _gap_case
 from tests.test_ctem_case_rescope_surface_drift_4201 import _asset, _drift, _drift_case, _host_signal, _row
@@ -93,7 +94,8 @@ def held_world(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Simpl
         world.results[case.id] = item_result
         return [object()], []
 
-    from app.services import ctem_case_delete, ctem_case_loop
+    from app.services import ctem_case_delete
+    from app.services.ctem.scoping import pending_events
 
     monkeypatch.setattr(rescope, "_hosts", _hosts)
     monkeypatch.setattr(rescope, "_drift_context", _ctx_drift)
@@ -101,12 +103,12 @@ def held_world(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Simpl
     monkeypatch.setattr(rescope, "_gate_holds", _gate)
     monkeypatch.setattr(rescope, "_propose_close", _propose)
     monkeypatch.setattr(ctem_case_delete, "cancel_case_work", _cancel)
-    monkeypatch.setattr(ctem_case_loop, "case_data", lambda case: {"id": str(case.id)})
+    monkeypatch.setattr(pending_events, "case_data", lambda case: {"id": str(case.id)})
     return world
 
 
 async def _run(state: SimpleNamespace, **kw: Any) -> dict[str, Any]:
-    return await rescope.rescope(_Db(), organization_id=ORG, now=NOW, clock=state.clock, **kw)  # type: ignore[arg-type]
+    return await case_rescope_run.rescope(_Db(), organization_id=ORG, now=NOW, clock=state.clock, **kw)  # type: ignore[arg-type]
 
 
 async def test_a_stale_asset_seen_again_resolves_through_the_held_gate(held_world: SimpleNamespace) -> None:
@@ -136,7 +138,7 @@ async def test_an_agent_reporting_again_resolves_through_the_held_gate(held_worl
 async def test_the_daily_pass_resolves_a_held_agent_gap(
     held_world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
 
     async def _publish(_pending: Any) -> int:
         return 0
@@ -145,11 +147,11 @@ async def test_the_daily_pass_resolves_a_held_agent_gap(
         async def commit(self) -> None:
             return None
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     held_world.agents["aev-1"] = _agent_record("host-1", hours=2, external_id="aev-1")
     case = _gap_case(held_world, [_agent_signal("host-1", asset_id="aev-1")])
     held_world.gated.add(case.id)
-    out = await rescope.daily_blind_spot_pass(_CommitDb(), organization_id=ORG, now=NOW, clock=held_world.clock)  # type: ignore[arg-type]
+    out = await case_rescope_run.daily_blind_spot_pass(_CommitDb(), organization_id=ORG, now=NOW, clock=held_world.clock)  # type: ignore[arg-type]
     assert out["closed"] == 1 and out["closed_through_held_gate"] == 1 and out["close_proposed"] == 0
     assert case.state == "resolved"
 

@@ -16,10 +16,11 @@ from app.integrations.providers.horizon3 import _common as nodezero_client
 from app.integrations.providers.horizon3 import retest as nodezero_retest
 from app.integrations.providers.horizon3._common import GqlResult
 from app.integrations.providers.picus import retest as picus_retest
+from app.services.ctem.decisions.validation_leads import LAUNCH_KEY
 from app.services.ctem.sources import simulations
 from app.services.ctem.validation import retest
 from app.services.ctem.validation.contract import RetestError, RetestScope, failed_launch, platforms
-from app.services.ctem_copy_simulation import LAUNCH_KEY, CaseGate, GateItem, oldest_waiting, own_gates
+from app.services.ctem_copy_simulation import CaseGate, GateItem, oldest_waiting, own_gates
 
 SCOPE = RetestScope("every threat of the simulation Ransomware", ("srv-1", "srv-2"), {"simulation_id": "7"})
 WANTED = retest.Wanted("picus", "i-1", "sim-1:1", SCOPE)

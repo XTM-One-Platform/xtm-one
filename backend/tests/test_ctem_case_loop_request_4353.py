@@ -24,10 +24,10 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases_store as store
 from app.services.builtin_tools import build_work_item_tools
 from app.services.builtin_tools import work_items as wi_tools_mod
+from app.services.ctem.cases import case_topics
+from app.services.ctem.scoping import case_history, loop_requests, pending_events
 from tests.test_ctem_case_tools import NOW, env  # noqa: F401  (fixture)
 from tests.test_work_items import _call, _cm_assignment, _delegate_as, _stub_delegate_gate
 
@@ -39,11 +39,11 @@ def _history_from_session(monkeypatch: pytest.MonkeyPatch, seen: Any) -> None:
         rows = [r for r in seen.db.added if isinstance(r, CtemCaseEvent)]
         return {cid: [r for r in rows if r.case_id == cid] for cid in case_ids}
 
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
 
 
 def _loop_rows(seen: Any) -> list[CtemCaseEvent]:
-    return [r for r in seen.db.added if isinstance(r, CtemCaseEvent) and r.kind == loop.LOOP_REQUESTED]
+    return [r for r in seen.db.added if isinstance(r, CtemCaseEvent) and r.kind == loop_requests.LOOP_REQUESTED]
 
 
 # -- the case loop request -------------------------------------------------------
@@ -62,13 +62,13 @@ async def test_a_loop_request_writes_one_history_row_and_raises_one_event(
     assert json.loads(answer)["updated"]["changed"] == ["request_loop"], answer
     (row,) = _loop_rows(env)
     assert row.actor and row.reason == "re-scope approved by the owner"
-    assert env.published.count(loop.CASE_RESCOPE_REQUESTED) == 1
+    assert env.published.count(loop_requests.CASE_RESCOPE_REQUESTED) == 1
 
     # A second ask within the window: no row, no event, said unchanged.
     again = await env.call("update_ctem_case", case_id=str(env.case.id), request_loop=True, reason="retry")
     assert json.loads(again)["updated"]["unchanged"] == ["request_loop"], again
     assert len(_loop_rows(env)) == 1
-    assert env.published.count(loop.CASE_RESCOPE_REQUESTED) == 1
+    assert env.published.count(loop_requests.CASE_RESCOPE_REQUESTED) == 1
 
 
 async def test_a_state_change_alone_raises_no_loop_event(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
@@ -77,7 +77,7 @@ async def test_a_state_change_alone_raises_no_loop_event(env: Any, monkeypatch: 
     env.case.owner_user_id = env.user_id
     await env.call("update_ctem_case", case_id=str(env.case.id), state="analyzing", reason="re-scope approved")
     assert _loop_rows(env) == []
-    assert loop.CASE_RESCOPE_REQUESTED not in env.published
+    assert loop_requests.CASE_RESCOPE_REQUESTED not in env.published
 
 
 async def test_a_loop_request_needs_a_reason_and_an_open_case(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
@@ -88,25 +88,25 @@ async def test_a_loop_request_needs_a_reason_and_an_open_case(env: Any, monkeypa
     closed = await env.call("update_ctem_case", case_id=str(env.case.id), request_loop=True, reason="again")
     assert closed.startswith("Refused:") and "closed" in closed
     assert _loop_rows(env) == []
-    assert loop.CASE_RESCOPE_REQUESTED not in env.published
+    assert loop_requests.CASE_RESCOPE_REQUESTED not in env.published
 
 
 def test_the_dedupe_window_and_the_event_id() -> None:
     case = SimpleNamespace(id=uuid.uuid4(), vertical="cyber", state="analyzing", trigger_path="new_vulnerability")
     added: list[Any] = []
     db = SimpleNamespace(add=added.append)
-    first = loop.PendingEvents()
-    assert loop.request_loop(db, first, case, actor="a", reason="r", history=[], now=NOW)  # type: ignore[arg-type]
+    first = pending_events.PendingEvents()
+    assert loop_requests.request_loop(db, first, case, actor="a", reason="r", history=[], now=NOW)  # type: ignore[arg-type]
     ((name, data, event_id),) = first.items
-    assert name == loop.CASE_RESCOPE_REQUESTED and data["case_id"] == str(case.id) and data["requested_by"] == "a"
-    assert event_id == loop.case_event_id(loop.CASE_RESCOPE_REQUESTED, case, NOW.isoformat())  # type: ignore[arg-type]
-    inside = loop.PendingEvents()
-    later = NOW + loop.LOOP_REQUEST_WINDOW - timedelta(seconds=1)
-    assert not loop.request_loop(db, inside, case, actor="a", reason="r", history=added, now=later)  # type: ignore[arg-type]
+    assert name == loop_requests.CASE_RESCOPE_REQUESTED and data["case_id"] == str(case.id) and data["requested_by"] == "a"
+    assert event_id == case_topics.case_event_id(loop_requests.CASE_RESCOPE_REQUESTED, case, NOW.isoformat())  # type: ignore[arg-type]
+    inside = pending_events.PendingEvents()
+    later = NOW + loop_requests.LOOP_REQUEST_WINDOW - timedelta(seconds=1)
+    assert not loop_requests.request_loop(db, inside, case, actor="a", reason="r", history=added, now=later)  # type: ignore[arg-type]
     assert inside.items == [] and len(added) == 1
-    past = loop.PendingEvents()
-    after = NOW + loop.LOOP_REQUEST_WINDOW
-    assert loop.request_loop(db, past, case, actor="a", reason="r", history=added, now=after)  # type: ignore[arg-type]
+    past = pending_events.PendingEvents()
+    after = NOW + loop_requests.LOOP_REQUEST_WINDOW
+    assert loop_requests.request_loop(db, past, case, actor="a", reason="r", history=added, now=after)  # type: ignore[arg-type]
     assert len(past.items) == 1 and len(added) == 2
 
 
@@ -115,11 +115,11 @@ def test_the_event_is_registered_viewer_checked_labelled_and_heard_by_both_case_
     from app.services.ctem_case_audit import CARRY_KINDS
     from app.services.platform_events import PLATFORM_EVENTS, PLATFORM_WIDE_EVENTS, VIEWER_CHECKED_EVENTS
 
-    name = loop.CASE_RESCOPE_REQUESTED
-    assert name == "ctem_case.rescope_requested" and name in loop.CASE_EVENTS
+    name = loop_requests.CASE_RESCOPE_REQUESTED
+    assert name == "ctem_case.rescope_requested" and name in case_topics.CASE_EVENTS
     assert name in PLATFORM_EVENTS and name in VIEWER_CHECKED_EVENTS and name not in PLATFORM_WIDE_EVENTS
     assert "requested_by" in PLATFORM_EVENTS[name]["filter_keys"]
-    assert loop.LOOP_REQUESTED in CARRY_KINDS
+    assert loop_requests.LOOP_REQUESTED in CARRY_KINDS
     for assignment in (CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT):
         assert name in assignment["trigger_config"]["event"]
         prompt = assignment["prompt"]

@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_rescope_run
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, world
 
 __all__ = ["world"]  # the #4181 fake session, a fixture this module requests
@@ -223,7 +224,7 @@ def _drift_case(state: SimpleNamespace, signals: list[Any], *, validation_plan: 
 
 
 async def _run(state: SimpleNamespace, db: _Db, **kw: Any) -> dict[str, Any]:
-    return await rescope.rescope(db, organization_id=ORG, now=NOW, clock=state.clock, **kw)  # type: ignore[arg-type]
+    return await case_rescope_run.rescope(db, organization_id=ORG, now=NOW, clock=state.clock, **kw)  # type: ignore[arg-type]
 
 
 def _three(world: SimpleNamespace) -> tuple[list[Any], Any]:
@@ -312,6 +313,6 @@ async def test_a_person_held_gate_gets_a_judged_close_proposed_never_made(drift_
 
 @pytest.fixture
 def no_case_data(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop
+    from app.services.ctem.scoping import pending_events
 
-    monkeypatch.setattr(ctem_case_loop, "case_data", lambda case: {"id": str(case.id)})
+    monkeypatch.setattr(pending_events, "case_data", lambda case: {"id": str(case.id)})

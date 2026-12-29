@@ -22,10 +22,10 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_merge, case_severity
+from app.services.ctem.core import clock
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -112,7 +112,7 @@ async def test_a_full_split_of_a_p1_case_keeps_its_priority_and_sla() -> None:
 
         assert await session.get(CtemCase, source_id) is None
         assert new.severity == "P1"
-        assert rules.as_utc(new.sla_due_at) == rules.as_utc(sla)
+        assert clock.as_utc(new.sla_due_at) == clock.as_utc(sla)
         assert new.due_at is not None
 
 
@@ -141,7 +141,7 @@ async def test_a_partial_split_moves_the_critical_and_reranks_the_source() -> No
 
         assert new.severity == "P1" and new.sla_due_at is not None
         assert source.severity == "P3"
-        assert rules.as_utc(source.sla_due_at) == NOW + timedelta(hours=1 + loop.DEFAULT_SLA_HOURS["P3"])
+        assert clock.as_utc(source.sla_due_at) == NOW + timedelta(hours=1 + case_severity.DEFAULT_SLA_HOURS["P3"])
 
 
 async def test_a_merge_takes_the_most_urgent_severity_and_never_relaxes() -> None:
@@ -154,27 +154,27 @@ async def test_a_merge_takes_the_most_urgent_severity_and_never_relaxes() -> Non
         await session.commit()
         blank_id, p1_id = blank.id, p1.id
 
-        survivor = await store.merge_cases(
+        survivor = await case_merge.merge_cases(
             session, organization_id=org_id, vertical="cyber", target_id=blank_id, source_ids=[p1_id], actor="a"
         )
         await session.commit()
-        assert survivor.severity == "P1" and rules.as_utc(survivor.sla_due_at) == p1_sla
+        assert survivor.severity == "P1" and clock.as_utc(survivor.sla_due_at) == p1_sla
         notes = (
             await session.execute(
                 select(CtemCaseEvent).where(CtemCaseEvent.case_id == blank_id, CtemCaseEvent.kind == "note")
             )
         ).scalars()
-        assert any(store.MERGE_PRIORITY_REASON in (e.reason or "") for e in notes)
+        assert any(case_merge.MERGE_PRIORITY_REASON in (e.reason or "") for e in notes)
 
         keeper = _case(org_id, "Keeper P1", "P1", own_sla)
         p3 = _case(org_id, "P3", "P3", NOW + timedelta(days=1))
         session.add_all([keeper, p3])
         await session.commit()
-        kept = await store.merge_cases(
+        kept = await case_merge.merge_cases(
             session, organization_id=org_id, vertical="cyber", target_id=keeper.id, source_ids=[p3.id], actor="a"
         )
         await session.commit()
-        assert kept.severity == "P1" and rules.as_utc(kept.sla_due_at) == own_sla
+        assert kept.severity == "P1" and clock.as_utc(kept.sla_due_at) == own_sla
 
 
 async def test_the_boot_repair_gives_a_kev_member_case_p1_once() -> None:
@@ -209,7 +209,7 @@ async def test_the_boot_repair_gives_a_kev_member_case_p1_once() -> None:
         async with sessions() as session:
             filled = await session.get(CtemCase, case_id)
             assert filled is not None and filled.severity == "P1"
-            assert rules.as_utc(filled.sla_due_at) == NOW + timedelta(hours=loop.DEFAULT_SLA_HOURS["P1"])
+            assert clock.as_utc(filled.sla_due_at) == NOW + timedelta(hours=case_severity.DEFAULT_SLA_HOURS["P1"])
             assert filled.due_at is not None
             assert await store.fill_missing_priority(session, now=NOW + timedelta(hours=4)) == {"cases": 0}
 

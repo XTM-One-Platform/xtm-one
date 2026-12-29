@@ -27,6 +27,7 @@ from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import ctem_cases_store as store
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_merge
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -220,7 +221,7 @@ async def test_a_partial_split_leaves_the_source_its_members_and_their_keys() ->
             now=NOW,
         )
         cases = {c.keys[0]: c for c in (await session.execute(select(CtemCase))).scalars()}
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session,
             organization_id=org_id,
             vertical="cyber",
@@ -278,7 +279,7 @@ async def test_a_merge_hands_a_pir_desk_draft_card_to_the_survivor() -> None:
         session.add_all([card, gate])
         await session.commit()
 
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session,
             organization_id=org_id,
             vertical="cyber",

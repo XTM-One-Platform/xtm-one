@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_rescope_run
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, world
 
 __all__ = ["world"]  # the #4181 fake session, a fixture this module requests
@@ -177,7 +178,7 @@ def _gap_case(state: SimpleNamespace, signals: list[Any], *, validation_plan: bo
 
 
 async def _run(state: SimpleNamespace, db: _Db, **kw: Any) -> dict[str, Any]:
-    return await rescope.rescope(db, organization_id=ORG, now=NOW, clock=state.clock, **kw)  # type: ignore[arg-type]
+    return await case_rescope_run.rescope(db, organization_id=ORG, now=NOW, clock=state.clock, **kw)  # type: ignore[arg-type]
 
 
 def _three(world: SimpleNamespace) -> tuple[list[Any], Any]:
@@ -263,11 +264,11 @@ async def test_the_daily_pass_closes_and_commits(
         async def commit(self) -> None:
             self.commits += 1
 
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     db = _CommitDb()
-    out = await rescope.daily_blind_spot_pass(db, organization_id=ORG, now=NOW, clock=coverage_world.clock)  # type: ignore[arg-type]
+    out = await case_rescope_run.daily_blind_spot_pass(db, organization_id=ORG, now=NOW, clock=coverage_world.clock)  # type: ignore[arg-type]
     assert out["closed"] == 2 and out["kept_open"] == 1 and out["pages"] == 1 and not out["truncated"]
     assert db.commits == 1 and len(published) == 1
     assert all(c.state == "resolved" for c in back)
@@ -277,8 +278,8 @@ async def test_the_daily_pass_never_raises_into_the_evaluation(monkeypatch: pyte
     async def _boom(*_a: Any, **_k: Any) -> Any:
         raise RuntimeError("database gone")
 
-    monkeypatch.setattr(rescope, "rescope", _boom)
-    out = await rescope.daily_blind_spot_pass(_Db(), organization_id=ORG, now=NOW)  # type: ignore[arg-type]
+    monkeypatch.setattr(case_rescope_run, "rescope", _boom)
+    out = await case_rescope_run.daily_blind_spot_pass(_Db(), organization_id=ORG, now=NOW)  # type: ignore[arg-type]
     assert out["failed"] is True
 
 
@@ -288,8 +289,8 @@ async def test_the_daily_pass_runs_whether_path_6_is_excluded_or_not(
 ) -> None:
     """Path 12 has its own switch: with path 6 off its blind_spot cases are still re-scoped (review of #4252)."""
     from app.services import ctem_inventory_staleness as staleness
-    from app.services import ctem_sensor_coverage
     from app.services import ctem_signal_sources as sources
+    from app.services.ctem.cases import sensor_pass
 
     calls: list[str] = []
 
@@ -313,8 +314,8 @@ async def test_the_daily_pass_runs_whether_path_6_is_excluded_or_not(
     async def _keep(*_a: Any, **_k: Any) -> None:
         return None
 
-    monkeypatch.setattr(ctem_sensor_coverage, "evaluate", _coverage)
-    monkeypatch.setattr(rescope, "daily_blind_spot_pass", _rescope)
+    monkeypatch.setattr(sensor_pass, "evaluate", _coverage)
+    monkeypatch.setattr(case_rescope_run, "daily_blind_spot_pass", _rescope)
     monkeypatch.setattr(sources, "parse_excluded", lambda _p: {})
     monkeypatch.setattr(sources, "is_excluded", lambda *_a: path_6_excluded)
     monkeypatch.setattr(staleness, "_read_syncs", _no_syncs)
@@ -328,6 +329,6 @@ async def test_the_daily_pass_runs_whether_path_6_is_excluded_or_not(
 
 @pytest.fixture
 def no_case_data(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop
+    from app.services.ctem.scoping import pending_events
 
-    monkeypatch.setattr(ctem_case_loop, "case_data", lambda case: {"id": str(case.id)})
+    monkeypatch.setattr(pending_events, "case_data", lambda case: {"id": str(case.id)})

@@ -2,7 +2,7 @@
 """The exposure read of a scoping verdict (#5355), on fakes.
 
 ``update_ctem_case`` takes ``exposure_read`` with the ``Verdict scoping:`` note: one ``exposure_read``
-event at the note's instant, checked by ``ctem_case_loop.exposure_read_record``; the case view serves
+event at the note's instant, checked by ``exposure_read_record.exposure_read_record``; the case view serves
 it as ``exposure_read``, ``recorded`` false for a verdict written without one. Never read from a note.
 """
 
@@ -16,9 +16,8 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import case_facts, exposure_read_record, scoping_verdicts
 
 _T0 = datetime(2026, 12, 13, 9, 0, tzinfo=UTC)
 
@@ -38,11 +37,11 @@ def _row(kind: str, at: datetime, **over: Any) -> Any:
 
 
 def _exposure(at: datetime, record: dict[str, Any]) -> Any:
-    return _row(loop.EXPOSURE_READ_KIND, at, evidence=json.dumps(loop.exposure_read_record(record)))
+    return _row(scoping_verdicts.EXPOSURE_READ_KIND, at, evidence=json.dumps(exposure_read_record.exposure_read_record(record)))
 
 
 def test_the_record_is_checked_and_normalised() -> None:
-    record = loop.exposure_read_record(_READ)
+    record = exposure_read_record.exposure_read_record(_READ)
     assert record["sources"][0] == {
         "name": "Endpoint hunt",
         "read_at": "2026-12-13T08:40:00Z",
@@ -57,7 +56,7 @@ def test_the_record_is_checked_and_normalised() -> None:
     }
     assert record["unreadable"] == [{"name": "Mail tables", "reason": "not collected by the endpoint product"}]
     assert (
-        loop.exposure_read_record({"unreadable": [{"name": "Network devices", "reason": "no source"}]})["sources"] == []
+        exposure_read_record.exposure_read_record({"unreadable": [{"name": "Network devices", "reason": "no source"}]})["sources"] == []
     )
 
 
@@ -81,7 +80,7 @@ def test_the_record_is_checked_and_normalised() -> None:
 )
 def test_a_wrong_record_is_refused(bad: Any) -> None:
     with pytest.raises(rules.CaseRuleError):
-        loop.exposure_read_record(bad)
+        exposure_read_record.exposure_read_record(bad)
 
 
 def test_the_view_serves_the_record_of_the_newest_verdict() -> None:
@@ -93,7 +92,7 @@ def test_the_view_serves_the_record_of_the_newest_verdict() -> None:
         _row("note", later, reason="Verdict scoping: proven affected."),
         _exposure(later, newer),
     ]
-    served = view_of.exposure_read_of(events)
+    served = case_facts.exposure_read_of(events)
     assert served is not None
     assert served["recorded"] is True
     assert served["at"] == later.isoformat()
@@ -105,7 +104,7 @@ def test_a_verdict_without_a_record_says_not_recorded_never_reads_the_note() -> 
     """A case scoped before #5355: the panel says what is recorded, nothing parsed from the words."""
     note = "Verdict scoping: unproven. Read Defender 30 days: no hit. Mail tables absent."
     events = [_row("note", _T0, reason=note), _exposure(_T0 - timedelta(hours=1), _READ)]
-    assert view_of.exposure_read_of(events) == {
+    assert case_facts.exposure_read_of(events) == {
         "recorded": False,
         "sources": [],
         "unreadable": [],
@@ -114,9 +113,9 @@ def test_a_verdict_without_a_record_says_not_recorded_never_reads_the_note() -> 
 
 
 def test_no_verdict_serves_nothing_and_a_broken_record_reads_not_recorded() -> None:
-    assert view_of.exposure_read_of([_row("note", _T0, reason="Just a note.")]) is None
-    events = [_row("note", _T0, reason="Verdict scoping: unproven."), _row(loop.EXPOSURE_READ_KIND, _T0, evidence="x")]
-    assert view_of.exposure_read_of(events)["recorded"] is False  # type: ignore[index]
+    assert case_facts.exposure_read_of([_row("note", _T0, reason="Just a note.")]) is None
+    events = [_row("note", _T0, reason="Verdict scoping: unproven."), _row(scoping_verdicts.EXPOSURE_READ_KIND, _T0, evidence="x")]
+    assert case_facts.exposure_read_of(events)["recorded"] is False  # type: ignore[index]
 
 
 async def test_the_tool_takes_the_record_and_the_store_needs_the_verdict_note() -> None:

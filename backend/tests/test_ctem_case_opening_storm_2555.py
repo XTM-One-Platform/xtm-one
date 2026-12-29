@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_opening as case_opening
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import view_generation
 
 
 class FakeRedis:
@@ -48,51 +48,51 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> FakeRedis:
     async def _redis() -> FakeRedis:
         return client
 
-    monkeypatch.setattr(view_of, "_redis", _redis)
-    monkeypatch.setattr(view_of, "VIEW_BUMP_INTERVAL_SECONDS", 0.01)
-    view_of._TRAILING_BUMPS.clear()
+    monkeypatch.setattr(view_generation, "redis", _redis)
+    monkeypatch.setattr(view_generation, "VIEW_BUMP_INTERVAL_SECONDS", 0.01)
+    view_generation._TRAILING_BUMPS.clear()
     return client
 
 
 async def _settle() -> None:
-    for task in list(view_of._TRAILING_BUMPS.values()):
+    for task in list(view_generation._TRAILING_BUMPS.values()):
         await task
 
 
 async def test_a_burst_of_1000_case_events_bumps_the_generation_twice(redis: FakeRedis) -> None:
     for _ in range(1000):
-        await view_of.forget_all_views("cyber")
+        await view_generation.forget_all_views("cyber")
     # The first event bumps at once; the other 999 mark the vertical pending, one trailing task.
     assert redis.incrs == 1
-    assert len(view_of._TRAILING_BUMPS) == 1
+    assert len(view_generation._TRAILING_BUMPS) == 1
     # The window ends (the fake never expires keys): the trailing bump takes the next one.
-    redis.data.pop(view_of._bump_window_key("cyber"))
+    redis.data.pop(view_generation._bump_window_key("cyber"))
     await _settle()
     assert redis.incrs == 2
-    assert view_of._bump_pending_key("cyber") not in redis.data
+    assert view_generation._bump_pending_key("cyber") not in redis.data
 
 
 async def test_the_last_change_of_a_burst_is_never_lost(redis: FakeRedis) -> None:
-    await view_of.forget_all_views("cyber")
-    await view_of.forget_all_views("cyber")
-    redis.data.pop(view_of._bump_window_key("cyber"))
+    await view_generation.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
+    redis.data.pop(view_generation._bump_window_key("cyber"))
     await _settle()
-    assert int(redis.data[view_of._generation_key("cyber")]) == 2
+    assert int(redis.data[view_generation._generation_key("cyber")]) == 2
 
 
 async def test_a_trailing_bump_with_nothing_pending_bumps_nothing(redis: FakeRedis) -> None:
-    await view_of.forget_all_views("cyber")
-    await view_of.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
+    await view_generation.forget_all_views("cyber")
     # Another pod's trailing bump already retired the views and cleared the mark.
-    redis.data.pop(view_of._bump_pending_key("cyber"))
-    redis.data.pop(view_of._bump_window_key("cyber"))
+    redis.data.pop(view_generation._bump_pending_key("cyber"))
+    redis.data.pop(view_generation._bump_window_key("cyber"))
     await _settle()
     assert redis.incrs == 1
 
 
 async def test_each_vertical_has_its_own_window(redis: FakeRedis) -> None:
-    await view_of.forget_all_views("cyber")
-    await view_of.forget_all_views("exposure")
+    await view_generation.forget_all_views("cyber")
+    await view_generation.forget_all_views("exposure")
     assert redis.incrs == 2
 
 

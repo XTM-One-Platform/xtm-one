@@ -19,8 +19,10 @@ import pytest
 from app.integrations.providers.openaev import _common as openaev_common
 from app.integrations.providers.opencti import _common as opencti_common
 from app.services import ctem_cases_source as source
+from app.services import ctem_cases_view
 from app.services import ctem_cases_view as view_of
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import view_generation
 
 NO_DB: Any = None
 NO_CLIENT: Any = None
@@ -52,7 +54,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> FakeRedis:
     async def _redis() -> FakeRedis:
         return client
 
-    monkeypatch.setattr(view_of, "_redis", _redis)
+    monkeypatch.setattr(view_generation, "redis", _redis)
     return client
 
 
@@ -68,7 +70,7 @@ def slow_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     async def no_signals(db: Any, user_id: str, **_kw: Any) -> set[str]:
         return set()
 
-    monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
+    monkeypatch.setattr("app.services.ctem_cases_view.read_view", read_view)
     monkeypatch.setattr(view_of, "signal_members", no_signals)
     return calls
 
@@ -148,7 +150,7 @@ async def test_the_products_are_read_at_once(monkeypatch: pytest.MonkeyPatch) ->
         await wait_for_the_other("openaev")
         return []
 
-    monkeypatch.setattr(source, "_organization_software", stack)
+    monkeypatch.setattr(source, "organization_software", stack)
     monkeypatch.setattr(source, "user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti", read_opencti)
     monkeypatch.setattr(source, "_read_openaev", read_openaev)
@@ -180,7 +182,7 @@ async def test_the_source_read_logs_its_phases(
     async def lookup(source_name: str, cred: Any, ids: list[str]) -> Any:
         return [] if source_name == "opencti" else ([], [])
 
-    monkeypatch.setattr(source, "_organization_software", stack)
+    monkeypatch.setattr(source, "organization_software", stack)
     monkeypatch.setattr(source, "user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti", read_opencti)
     monkeypatch.setattr(source, "_read_openaev", read_openaev)
@@ -279,7 +281,7 @@ def case_source(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def no_access(db: Any, user_id: str) -> bool:
         return False
 
-    monkeypatch.setattr(source, "_organization_software", stack)
+    monkeypatch.setattr(source, "organization_software", stack)
     monkeypatch.setattr(source, "user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti_scoped", scoped)
     monkeypatch.setattr(source, "_read_opencti", full)
@@ -293,7 +295,7 @@ def case_source(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 @pytest.mark.asyncio
 async def test_a_case_view_reads_only_the_cases_members(case_source: dict[str, Any]) -> None:
     members = ["opencti:v1", "opencti:v2", "opencti:v3", "openaev:f1", "openaev:f9"]
-    view = await source.read_case_view(NO_DB, "u-1", "cyber", members)
+    view = await ctem_cases_view.read_case_view(NO_DB, "u-1", "cyber", members)
     assert case_source["full"] == 0 and case_source["scoped"] == [["v1", "v2", "v3"]]
     # What is not open is looked up by id: v2 closed and readable, v3 not readable, f9 not readable.
     assert case_source["by_id"] == {"opencti": ["v2", "v3"], "openaev": ["f1", "f9"]}
@@ -311,14 +313,14 @@ async def test_a_case_view_names_a_product_that_fails(
         return None
 
     monkeypatch.setattr(source, "_read_opencti_scoped", down)
-    view = await source.read_case_view(NO_DB, "u-1", "cyber", ["opencti:v1", "openaev:f1"])
+    view = await ctem_cases_view.read_case_view(NO_DB, "u-1", "cyber", ["opencti:v1", "openaev:f1"])
     assert view.missing == ["opencti"] and view.reasons == {"opencti": "timeout"}
     assert set(view.issues) == {"openaev:f1"}  # the other product still answers
 
 
 @pytest.mark.asyncio
 async def test_a_case_view_of_another_vertical_reads_no_product(case_source: dict[str, Any]) -> None:
-    view = await source.read_case_view(NO_DB, "u-1", "fimi", ["opencti:v1"])
+    view = await ctem_cases_view.read_case_view(NO_DB, "u-1", "fimi", ["opencti:v1"])
     assert case_source["scoped"] == [] and case_source["by_id"] == {} and view.issues == {}
 
 

@@ -16,9 +16,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import relevance_record, scoping_verdicts
+from app.services.ctem.scoping import case_relevance
 
 _T0 = datetime(2026, 12, 11, 9, 0, tzinfo=UTC)
 
@@ -40,7 +41,7 @@ def _row(kind: str, at: datetime, **over: Any) -> Any:
 
 
 def _relevance(at: datetime, **figures: Any) -> Any:
-    return _row(loop.RELEVANCE_KIND, at, evidence=json.dumps(loop.relevance_record(figures)))
+    return _row(case_relevance.RELEVANCE_KIND, at, evidence=json.dumps(relevance_record.relevance_record(figures)))
 
 
 def _headline(served: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -51,12 +52,12 @@ def _headline(served: dict[str, Any] | None) -> dict[str, Any] | None:
 def test_headline_reads_the_figures_from_the_relevance_record_never_the_note() -> None:
     """#5329: the note's wording is the log; its numbers are never read."""
     note = "Verdict scoping: unproven. UNC4899 targets Technology; score 57, bar 50. No hunt hit."
-    assert loop.scoping_headline(note) == {"verdict": "unproven", "score": None, "bar": None}
-    assert loop.scoping_headline(note, {"score": 44, "bar": 50}) == {"verdict": "unproven", "score": 44, "bar": 50}
+    assert scoping_verdicts.scoping_headline(note) == {"verdict": "unproven", "score": None, "bar": None}
+    assert scoping_verdicts.scoping_headline(note, {"score": 44, "bar": 50}) == {"verdict": "unproven", "score": 44, "bar": 50}
 
 
 def test_headline_without_figures_keeps_the_verdict_alone() -> None:
-    assert loop.scoping_headline("Verdict scoping: proven affected\nDefender: 1 hit on srv-01.") == {
+    assert scoping_verdicts.scoping_headline("Verdict scoping: proven affected\nDefender: 1 hit on srv-01.") == {
         "verdict": "proven affected",
         "score": None,
         "bar": None,
@@ -64,7 +65,7 @@ def test_headline_without_figures_keeps_the_verdict_alone() -> None:
 
 
 def test_headline_of_a_note_without_a_verdict_is_none() -> None:
-    assert loop.scoping_headline("Just a note, score 40.") is None
+    assert scoping_verdicts.scoping_headline("Just a note, score 40.") is None
     assert view_of.scoping_of([_row("note", _T0, reason="Just a note.")]) is None
 
 
@@ -115,7 +116,7 @@ def test_a_stored_scoping_event_of_4954_is_ignored_harmlessly() -> None:
         _row("scoping", _T0 + timedelta(hours=2), evidence=json.dumps(_OLD_RECORD), to_value="proven affected"),
         _row("scoping", _T0 + timedelta(hours=3), evidence="not json"),
         _row("note", _T0, reason="Verdict scoping: unproven."),
-        _row(loop.RELEVANCE_KIND, _T0, evidence="not json"),
+        _row(case_relevance.RELEVANCE_KIND, _T0, evidence="not json"),
     ]
     served = view_of.scoping_of(events)
     assert _headline(served) == {"verdict": "unproven", "score": None, "bar": None, "at": _T0.isoformat()}
@@ -124,7 +125,7 @@ def test_a_stored_scoping_event_of_4954_is_ignored_harmlessly() -> None:
 
 
 def test_the_relevance_record_is_checked() -> None:
-    assert loop.relevance_record({"score": 44.0, "bar": 50, "relevant": False}) == {
+    assert relevance_record.relevance_record({"score": 44.0, "bar": 50, "relevant": False}) == {
         "score": 44,
         "bar": 50,
         "relevant": False,
@@ -141,18 +142,18 @@ def test_the_relevance_record_is_checked() -> None:
         {"score": 44, "bar": 50, "relevant": "no"},
     ):
         with pytest.raises(rules.CaseRuleError):
-            loop.relevance_record(bad)
+            relevance_record.relevance_record(bad)
 
 
 def test_no_note_parser_is_left() -> None:
     """Release 1212 no legacy: the runtime reads no figure from a note's words."""
     for name in ("_NOTE_SCORE", "_NOTE_BAR", "_note_number"):
-        assert not hasattr(loop, name), name
+        assert not hasattr(scoping_verdicts, name) and not hasattr(relevance_record, name), name
 
 
 def test_the_structured_record_is_gone() -> None:
     for name in ("record_scoping", "scoping_record", "scoping_from_note", "SCOPING_KIND"):
-        assert not hasattr(loop, name), name
+        assert not hasattr(scoping_verdicts, name) and not hasattr(relevance_record, name), name
     from app.services.builtin_tools import ctem_cases as tool
 
     source = inspect.getsource(tool)
@@ -163,6 +164,6 @@ def test_the_structured_record_is_gone() -> None:
 def test_the_indicative_sla_still_follows_the_newest_verdict() -> None:
     """#4312 is untouched: an unproven verdict keeps the SLA provisional and clears a breach."""
     case = SimpleNamespace(sla_provisional=False, sla_breached_at=_T0)
-    assert loop.apply_scoping_verdict(case, loop.scoping_verdict("Verdict scoping: unproven")) is True
+    assert scoping_verdicts.apply_scoping_verdict(case, scoping_verdicts.scoping_verdict("Verdict scoping: unproven")) is True
     assert case.sla_provisional is True
     assert case.sla_breached_at is None

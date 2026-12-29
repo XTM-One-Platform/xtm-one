@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_rescope_run
 
 NOW = datetime(2026, 12, 8, 8, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -160,8 +161,9 @@ class _Clock:
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    from app.services import ctem_case_delete, ctem_case_loop, ctem_cases_store
-    from app.services import ctem_case_side_findings as side_findings
+    from app.services import ctem_case_delete
+    from app.services.ctem.cases import close_cancel, side_finding_record
+    from app.services.ctem.scoping import open_cases
     from app.services.organization import profile as org_context
 
     state = SimpleNamespace(cases=[], members={}, signals={}, records={}, cancelled=[], released=[], clock=_Clock())
@@ -223,10 +225,10 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def _no_side_findings(*_a: Any, **_k: Any) -> list[str]:
         return []  # #4994: these cases hold no side finding (test_ctem_case_side_findings_4994 covers the guard)
 
-    monkeypatch.setattr(side_findings, "record_pending_before_close", _no_side_findings)
-    monkeypatch.setattr(ctem_case_loop, "locked_case", _locked)
+    monkeypatch.setattr(side_finding_record, "record_pending_before_close", _no_side_findings)
+    monkeypatch.setattr(open_cases, "locked_case", _locked)
     monkeypatch.setattr(ctem_case_delete, "cancel_case_work", _cancel)
-    monkeypatch.setattr(ctem_cases_store, "answer_open_evidence_requests", _answer)
+    monkeypatch.setattr(close_cancel, "answer_open_evidence_requests", _answer)
     return state
 
 
@@ -260,14 +262,14 @@ def _case(
 
 
 async def _run(state: SimpleNamespace, db: _Db, **kw: Any) -> dict[str, Any]:
-    return await rescope.rescope(db, organization_id=ORG, now=NOW, clock=state.clock, **kw)  # type: ignore[arg-type]
+    return await case_rescope_run.rescope(db, organization_id=ORG, now=NOW, clock=state.clock, **kw)  # type: ignore[arg-type]
 
 
 @pytest.fixture
 def no_case_data(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop
+    from app.services.ctem.scoping import pending_events
 
-    monkeypatch.setattr(ctem_case_loop, "case_data", lambda case: {"id": str(case.id)})
+    monkeypatch.setattr(pending_events, "case_data", lambda case: {"id": str(case.id)})
 
 
 async def test_dry_run_counts_two_of_three_and_writes_nothing(world: SimpleNamespace) -> None:

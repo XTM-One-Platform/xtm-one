@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 
 from app.services import ctem_case_audit as audit
 from app.services import ctem_remediation_decision as rd
+from app.services.ctem.cases import decision_notes
 
 NOW = datetime(2026, 12, 8, 21, 0, tzinfo=UTC)
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -54,14 +55,14 @@ def test_a_decided_outcome_note_names_the_option_by_label_and_keeps_its_precondi
     )
     note = rd.outcome_note(rd.Decision(False, "answered by a person", chosen="A"), options)
     assert note.startswith("**Remediation decided: Archive the repository**")
-    assert rd.preconditions_of_note(note) == ["check no secrets"]
+    assert decision_notes.preconditions_of_note(note) == ["check no secrets"]
     assert audit.headline({"kind": "note", "reason": note}) == "Remediation decided: Archive the repository"
 
 
 def test_pre_4361_notes_are_no_longer_read() -> None:
     old = "Remediation option A: decided by policy\nBefore applying option A: check one; check two\nA. Archive: x"
-    assert rd.preconditions_of_note(old) == []
-    assert not any(old.startswith(p.rstrip("%")) for p in rd.DECIDED_NOTE_LIKE)
+    assert decision_notes.preconditions_of_note(old) == []
+    assert not any(old.startswith(p.rstrip("%")) for p in decision_notes.DECIDED_NOTE_LIKE)
 
 
 def test_ids_keys_and_tool_names_move_to_the_references_line() -> None:
@@ -137,10 +138,10 @@ def test_a_note_quoting_running_versions_gets_its_read_time() -> None:
 
 
 def test_a_scoping_verdict_still_reads_after_the_guard() -> None:
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import scoping_verdicts
 
     note = audit.readable_note("Verdict scoping: proven affected (task c3636c8b).", now=NOW)
-    assert loop.scoping_verdict(note) == loop.SCOPING_AFFECTED
+    assert scoping_verdicts.scoping_verdict(note) == scoping_verdicts.SCOPING_AFFECTED
 
 
 def test_a_note_with_its_own_references_keeps_its_prose_and_one_references_line() -> None:
