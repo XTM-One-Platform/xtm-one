@@ -84,6 +84,7 @@ jobs:
       # merge queue defines it once, with the same script.
       - &limit-git-fetch
         name: Limit the time of a git fetch
+        id: limited-git
         working-directory: /
         run: |
           mkdir -p "$RUNNER_TEMP/limited-git"
@@ -96,8 +97,10 @@ jobs:
           exit \$code
           EOF
           chmod +x "$RUNNER_TEMP/limited-git/git"
-          echo "$RUNNER_TEMP/limited-git" >> "$GITHUB_PATH"
+          echo "path=$RUNNER_TEMP/limited-git:$PATH" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -153,6 +156,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -188,6 +193,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -219,6 +226,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -265,6 +274,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -287,6 +298,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
       - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo" ghcr.io/betterleaks/betterleaks:v1.9.0 dir /repo --redact -v
@@ -322,6 +335,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -416,6 +431,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -570,6 +587,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -758,6 +777,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -808,6 +829,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -868,6 +891,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -933,6 +958,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -1071,6 +1098,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -1286,7 +1315,7 @@ jobs:
           set -eo pipefail
           LIST="$RUNNER_TEMP/released-migrations.txt"
           TAG=$(git ls-remote --tags --refs origin '1.*' | awk -F/ '{print $3}' | sort -V | tail -n 1) || TAG=""
-          if [ -n "$TAG" ] && git fetch --no-tags --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"; then
+          if [ -n "$TAG" ] && timeout --kill-after=10 "$GIT_FETCH_SECONDS" git fetch --no-tags --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"; then
             git ls-tree --name-only "refs/tags/$TAG" alembic/versions/ > "$LIST"
             echo "Replay from release $TAG ($(wc -l < "$LIST") migration files)"
           else
@@ -1316,6 +1345,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 

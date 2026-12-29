@@ -35,10 +35,10 @@ runs:
         # private repository refuses an anonymous fetch); the empty value drops any header set.
         if [ -n "$sha" ]; then
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
-          # Tried three times, as actions/checkout does: a workflow of the queue
-          # cuts a fetch that hangs.
+          # Cut when it hangs, and tried three times, as the checkout's own fetch is.
           for attempt in 1 2 3; do
-            git -c http.https://github.com/.extraheader= \
+            timeout --kill-after=10 "${GIT_FETCH_SECONDS:-60}" \
+              git -c http.https://github.com/.extraheader= \
                 -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
                 fetch --no-tags --depth=1 origin "$sha" && break
             if [ "$attempt" = 3 ]; then exit 1; fi

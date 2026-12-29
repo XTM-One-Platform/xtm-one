@@ -65,6 +65,7 @@ jobs:
       # merge queue defines it once, with the same script.
       - &limit-git-fetch
         name: Limit the time of a git fetch
+        id: limited-git
         working-directory: /
         run: |
           mkdir -p "$RUNNER_TEMP/limited-git"
@@ -77,8 +78,10 @@ jobs:
           exit \$code
           EOF
           chmod +x "$RUNNER_TEMP/limited-git/git"
-          echo "$RUNNER_TEMP/limited-git" >> "$GITHUB_PATH"
+          echo "path=$RUNNER_TEMP/limited-git:$PATH" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         with:
           persist-credentials: false
@@ -113,6 +116,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -133,6 +138,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -411,6 +418,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -500,6 +509,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -660,6 +671,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
@@ -777,6 +790,8 @@ jobs:
     steps:
       - *limit-git-fetch
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 

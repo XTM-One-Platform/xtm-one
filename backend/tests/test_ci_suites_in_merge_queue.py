@@ -146,6 +146,10 @@ def test_every_checkout_of_the_queue_limits_the_time_of_its_git_fetch():
                     # The job's default directory exists only after the checkout.
                     assert before["working-directory"] == "/", f"{name}: {job_name}"
                     scripts.add(before["run"])
+                    # The checkout alone runs it: left on the job's PATH, the tests ran it for git.
+                    assert before["id"] == "limited-git", f"{name}: {job_name}"
+                    assert step["env"]["PATH"] == "${{ steps.limited-git.outputs.path }}", f"{name}: {job_name}"
+                    assert "GITHUB_PATH" not in before["run"], f"{name}: {job_name}"
     assert len(scripts) == 1, "the workflows of the queue limit a fetch with different scripts"
 
 
@@ -157,15 +161,15 @@ def test_a_git_fetch_past_its_limit_is_cut_and_any_other_git_command_is_not(tmp_
     # Stands for git: `slow` hangs in a child process, as git's HTTP helper does.
     (real / "git").write_text('#!/bin/bash\necho "ran:$*"\ncase "$*" in *slow*) sleep 3; echo ended ;; esac\n')
     (real / "git").chmod(0o755)
-    path_file = tmp_path / "path"
+    output = tmp_path / "output"
     env = {
         "PATH": f"{real}:{os.environ['PATH']}",
         "RUNNER_TEMP": str(tmp_path / "runner temp"),
-        "GITHUB_PATH": str(path_file),
+        "GITHUB_OUTPUT": str(output),
         "GIT_FETCH_SECONDS": "1",
     }
     subprocess.run(["bash", "-e", "-c", script], env=env, cwd="/", check=True)  # noqa: S603, S607
-    limited = {"PATH": f"{path_file.read_text().strip()}:{env['PATH']}"}
+    limited = {"PATH": output.read_text().strip().removeprefix("path=")}
 
     def git(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["git", *args], env=limited, capture_output=True, text=True, check=False)  # noqa: S603, S607
@@ -307,6 +311,8 @@ def test_the_selection_base_is_the_merge_groups_or_the_merge_base_of_a_manual_ru
     # A private repository refuses an anonymous fetch: the base is fetched with the job's token.
     assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert "http.https://github.com/.extraheader=AUTHORIZATION: basic" in step["run"]
+    # A fetch that hangs is cut and tried again, like the checkout's own (#7210).
+    assert 'timeout --kill-after=10 "${GIT_FETCH_SECONDS:-60}"' in step["run"] and "for attempt in 1 2 3" in step["run"]
 
 
 def test_the_required_checks_report_even_a_cancelled_run():

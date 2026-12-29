@@ -29,6 +29,7 @@ jobs:
       # Before the checkout, so no local action can hold it: each workflow of the
       # merge queue defines it once, with the same script.
       - name: Limit the time of a git fetch
+        id: limited-git
         working-directory: /
         run: |
           mkdir -p "$RUNNER_TEMP/limited-git"
@@ -41,8 +42,10 @@ jobs:
           exit \$code
           EOF
           chmod +x "$RUNNER_TEMP/limited-git/git"
-          echo "$RUNNER_TEMP/limited-git" >> "$GITHUB_PATH"
+          echo "path=$RUNNER_TEMP/limited-git:$PATH" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v6
+        env:
+          PATH: ${{ steps.limited-git.outputs.path }}
         with:
           fetch-depth: 0
           persist-credentials: false
