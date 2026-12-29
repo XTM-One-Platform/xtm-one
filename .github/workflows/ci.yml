@@ -98,7 +98,7 @@ jobs:
           EOF
           chmod +x "$RUNNER_TEMP/limited-git/git"
           echo "path=$RUNNER_TEMP/limited-git:$PATH" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -106,7 +106,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.15"
+          version: "0.14.0"
           python-version: "3.14"
 
       # The dev group only (ruff, mypy, pytest): not the backend itself.
@@ -155,7 +155,7 @@ jobs:
       actions: write
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -192,7 +192,7 @@ jobs:
       actions: write
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -225,12 +225,12 @@ jobs:
         working-directory: frontend
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
       - name: Install dependencies
@@ -273,12 +273,12 @@ jobs:
         working-directory: apps/microsoft-office
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
       - run: npm ci
@@ -297,7 +297,7 @@ jobs:
       actions: write
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -334,7 +334,7 @@ jobs:
       frontend-build: ${{ steps.select.outputs.frontend-build }}
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -430,7 +430,7 @@ jobs:
         shard: ${{ fromJSON(needs.select.outputs.unit-shards) }}
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -469,7 +469,7 @@ jobs:
       # the runner image ships: on CI the test FAILS when Node cannot run the
       # dump, instead of skipping - a skipped tripwire is a green build that
       # checked nothing.
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
 
@@ -586,7 +586,7 @@ jobs:
         shard: ${{ fromJSON(needs.select.outputs.chromium-shards) }}
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -613,7 +613,7 @@ jobs:
 
       - name: Restore the apt packages
         id: apt-restore
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/apt-archives
           key: ${{ steps.apt-cache.outputs.key }}
@@ -702,14 +702,14 @@ jobs:
 
       - name: Save the apt packages
         if: github.ref == 'refs/heads/main' && steps.apt-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ~/apt-archives
           key: ${{ steps.apt-cache.outputs.key }}
 
       # A figure scene is drawn from the built frontend's figure page, served
       # on loopback by its test (test_video_studio_figure_chromium.py).
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
 
@@ -776,13 +776,13 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
 
@@ -828,7 +828,7 @@ jobs:
         shard: ${{ fromJSON(needs.select.outputs.frontend-unit-shards) }}
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -839,7 +839,7 @@ jobs:
           name: test-selection
           path: ${{ runner.temp }}/selection
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
 
@@ -890,13 +890,13 @@ jobs:
       actions: write
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
 
@@ -957,7 +957,7 @@ jobs:
           --health-retries 10
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -1097,7 +1097,7 @@ jobs:
           --health-retries 10
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -1344,13 +1344,13 @@ jobs:
       actions: read
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 

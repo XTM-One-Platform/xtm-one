@@ -43,7 +43,7 @@ jobs:
           EOF
           chmod +x "$RUNNER_TEMP/limited-git/git"
           echo "path=$RUNNER_TEMP/limited-git:$PATH" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -51,7 +51,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.15"
+          version: "0.14.0"
 
       - name: Every file is classified and carries its header
         run: uv run --quiet --no-project --python ">=3.13" --with "pyyaml==6.0.5" python backend/scripts/license_headers.py --check
