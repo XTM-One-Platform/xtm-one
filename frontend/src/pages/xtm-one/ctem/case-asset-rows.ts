@@ -275,6 +275,9 @@ export const STATE_REASON = {
   currentClean: "{source} no longer finds it on this device's current record",
   notAffected: "The inventory reads the device and the product is not on it",
   fixUnknown: "Version read, no fixed version known for this product or platform",
+  buildUnread: "{count, plural, one {{systems}: build not read, so its fix is not confirmed} other {{systems}: builds not read, so their fixes are not confirmed}}",
+  noRange: "{version} is later than the fix {fix}, but no affected range is stated, so it is not confirmed",
+  noReading: "No current version read on the device, so the fix its source reports is not confirmed",
   noLineFix: "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}",
   noProductFix: "{count, plural, one {Runs {versions}, an affected version: no fix recorded on the case} other {Runs {versions}, affected versions: no fix recorded on the case}}",
   noLineAndProductFix:
@@ -443,6 +446,11 @@ export function stateReason(
       return { key: STATE_REASON.notAffected };
     case "fix_unknown": {
       if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyNoFix, STATE_REASON.copyNoFixIn);
+      // The case holds the fix: what is missing is what confirms it (#7280).
+      const missing = row.unconfirmed_fix;
+      if (missing?.kind === "build") return { key: STATE_REASON.buildUnread, values: { count: missing.systems.length, systems: list(missing.systems) } };
+      if (missing?.kind === "range") return { key: STATE_REASON.noRange, values: { version: missing.version, fix: missing.fix } };
+      if (missing?.kind === "reading") return { key: STATE_REASON.noReading };
       // The missing fact is named when the build says which release has no fix on the case (#6721).
       const lines = row.missing_fix_lines ?? [];
       const affected = row.affected_no_fix ?? [];
