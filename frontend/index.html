@@ -30,6 +30,144 @@
         } catch (e) {}
       })();
     </script>
+    <!-- When the main script or stylesheet does not load (a new version rolling
+         out, a network cut), no application code runs: this script says so,
+         reloads the page a bounded number of times, then leaves a button. -->
+    <script>
+      (function () {
+        var KEY = "page-load-attempts";
+        var WAITS_S = [2, 4, 8, 15, 30, 45];
+        // Shown before any catalog is loaded: one entry per file of src/i18n/lang.
+        var TEXTS = {
+          en: {
+            waiting: "This is taking longer than usual",
+            waitingHint: "The page will reload by itself.",
+            failed: "The page could not load",
+            failedHint: "Reload the page to try again.",
+            reload: "Reload",
+          },
+          fr: {
+            waiting: "Le chargement prend plus de temps que d'habitude",
+            waitingHint: "La page va se recharger automatiquement.",
+            failed: "La page n'a pas pu se charger",
+            failedHint: "Rechargez la page pour réessayer.",
+            reload: "Recharger",
+          },
+          es: {
+            waiting: "La carga está tardando más de lo habitual",
+            waitingHint: "La página se recargará automáticamente.",
+            failed: "No se pudo cargar la página",
+            failedHint: "Recargue la página para volver a intentarlo.",
+            reload: "Recargar",
+          },
+          ja: {
+            waiting: "読み込みに通常より時間がかかっています",
+            waitingHint: "ページは自動的に再読み込みされます。",
+            failed: "ページを読み込めませんでした",
+            failedHint: "ページを再読み込みして、もう一度お試しください。",
+            reload: "再読み込み",
+          },
+        };
+        var failed = false;
+
+        function language() {
+          var tags = navigator.languages || [navigator.language || ""];
+          for (var i = 0; i < tags.length; i++) {
+            var primary = tags[i].toLowerCase().split("-")[0];
+            if (Object.prototype.hasOwnProperty.call(TEXTS, primary)) return primary;
+          }
+          return "en";
+        }
+
+        function add(parent, tag, text, css) {
+          var element = document.createElement(tag);
+          element.textContent = text;
+          element.style.cssText = css;
+          parent.appendChild(element);
+          return element;
+        }
+
+        // Inline styles: the stylesheet may be the file that is missing. The
+        // colors are the design system's, light then dark.
+        function show(retrying) {
+          var light = document.documentElement.classList.contains("light");
+          var lang = language();
+          var texts = TEXTS[lang];
+          var root = document.getElementById("root");
+          if (root) root.hidden = true;
+          var box = add(
+            document.body,
+            "div",
+            "",
+            "position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;box-sizing:border-box;padding:24px;" +
+              "display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;" +
+              "font:400 14px/1.5 'IBM Plex Sans',system-ui,sans-serif;" +
+              (light ? "color-scheme:light;background:#f2f2f3;color:#18191b" : "color-scheme:dark;background:#070d18;color:#f2f2f3")
+          );
+          box.id = "page-load-recovery";
+          box.lang = lang;
+          box.setAttribute("role", retrying ? "status" : "alert");
+          add(box, "h1", retrying ? texts.waiting : texts.failed, "margin:0 0 8px;font-size:20px;font-weight:600;line-height:1.4");
+          add(box, "p", retrying ? texts.waitingHint : texts.failedHint, "margin:0;color:" + (light ? "#494a50" : "#afb0b6"));
+          if (retrying) return;
+          add(
+            box,
+            "button",
+            texts.reload,
+            "margin-top:24px;min-width:64px;height:36px;padding:0 16px;border:0;border-radius:4px;cursor:pointer;" +
+              "font:inherit;font-weight:600;" +
+              (light ? "background:#0015a8;color:#f2f2f3" : "background:#42caff;color:#18191b")
+          ).onclick = function () {
+            location.reload();
+          };
+        }
+
+        function recover() {
+          if (failed) return;
+          failed = true;
+          var wait;
+          try {
+            var attempts = Number(sessionStorage.getItem(KEY)) || 0;
+            wait = WAITS_S[attempts];
+            // Out of tries: the count starts again with the next reload, which
+            // only a person asks for.
+            if (wait) sessionStorage.setItem(KEY, String(attempts + 1));
+            else sessionStorage.removeItem(KEY);
+          } catch (e) {
+            // Tries that cannot be counted could loop: leave it to the button.
+            wait = 0;
+          }
+          var display = function () {
+            show(!!wait);
+          };
+          // A stylesheet can fail while the page is still being parsed.
+          if (document.readyState === "loading") document.addEventListener("readystatechange", display, { once: true });
+          else display();
+          if (wait)
+            setTimeout(function () {
+              location.reload();
+            }, wait * 1000);
+        }
+
+        addEventListener(
+          "error",
+          function (event) {
+            var file = event.target;
+            var root = document.getElementById("root");
+            // Once the app is on screen it handles its own files (src/lib/lazyWithRetry.ts).
+            if (root && root.childElementCount) return;
+            if ((file.tagName === "SCRIPT" && file.type === "module") || (file.tagName === "LINK" && file.rel === "stylesheet")) recover();
+          },
+          true
+        );
+        addEventListener("load", function () {
+          if (failed) return;
+          try {
+            sessionStorage.removeItem(KEY);
+          } catch (e) {}
+        });
+      })();
+    </script>
     <meta property="og:type" content="website" />
     <meta property="og:title" content="XTM One" />
     <meta property="og:description" content="Next-gen enterprise agentic AI platform by Filigran" />

@@ -21,6 +21,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { Suspense, type ComponentType, type LazyExoticComponent, type ReactNode } from "react";
 import type { XtmChatPanel as Panel, XtmChatPanelProps } from "@/components/chat-panel/XtmChatPanel";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { lazyWithRetry } from "@/lib/lazyWithRetry";
 
 const LazyPanel = lazyWithRetry(
@@ -28,13 +29,16 @@ const LazyPanel = lazyWithRetry(
     import("@/components/chat-panel/XtmChatPanel").then((m) => ({
       default: m.XtmChatPanel as ComponentType<unknown>,
     })),
-  { prefetch: false },
+  { prefetch: false, reload: false },
 ) as unknown as LazyExoticComponent<typeof Panel>;
 
 export function LazyXtmChatPanel({ fallback = null, ...props }: XtmChatPanelProps & { fallback?: ReactNode }) {
   return (
-    <Suspense fallback={fallback}>
-      <LazyPanel {...props} />
-    </Suspense>
+    // Its own boundary: a panel that does not load leaves the editor beside it alone.
+    <ErrorBoundary>
+      <Suspense fallback={fallback}>
+        <LazyPanel {...props} />
+      </Suspense>
+    </ErrorBoundary>
   );
 }

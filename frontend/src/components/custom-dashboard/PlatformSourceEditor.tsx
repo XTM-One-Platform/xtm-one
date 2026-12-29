@@ -31,6 +31,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { usePlatformForms, usePreviewPlatformWidget } from "@/hooks/api/useCustomDashboardApi";
 import { usePackIntegrations } from "@/hooks/api/useWidgetPackApi";
 import { useFormatter } from "@/i18n";
@@ -177,13 +178,16 @@ function PreviewDrawing({ result }: { result: Extract<WidgetData, { status: "ok"
   const byShape: DataView = result.shape === "number" ? "number" : result.shape === "rows" ? "list" : result.shape === "series" ? "line" : "donut";
   return (
     <div className="contents" style={accentStyle(options)} data-testid="dashboard.sources.platform.preview" data-view={view ?? byShape}>
-      <Suspense fallback={null}>
-        {drawnAsChart(result, view, options) ? (
-          <PlatformChart data={result} view={view ?? byShape} height={180} options={options} />
-        ) : (
-          <StudioViz data={result} view={view === "text" ? undefined : view} height={180} options={options} />
-        )}
-      </Suspense>
+      {/* A chart that does not load leaves the form being filled alone. */}
+      <ErrorBoundary resetKey={view ?? byShape}>
+        <Suspense fallback={null}>
+          {drawnAsChart(result, view, options) ? (
+            <PlatformChart data={result} view={view ?? byShape} height={180} options={options} />
+          ) : (
+            <StudioViz data={result} view={view === "text" ? undefined : view} height={180} options={options} />
+          )}
+        </Suspense>
+      </ErrorBoundary>
     </div>
   );
 }

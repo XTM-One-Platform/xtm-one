@@ -6276,6 +6276,7 @@
   "Check that the backend is running, then click the button below to retry.": "Check that the backend is running, then click the button below to retry.",
   "This page reconnects by itself as soon as the server answers.": "This page reconnects by itself as soon as the server answers.",
   "Failed to load this section": "Failed to load this section",
+  "Save your work, then reload the page.": "Save your work, then reload the page.",
   "The backend returned an error. This usually means the server is experiencing issues or is still starting up.": "The backend returned an error. This usually means the server is experiencing issues or is still starting up.",
   "An unexpected error occurred while loading this page.": "An unexpected error occurred while loading this page.",
   "Retry connection": "Retry connection",

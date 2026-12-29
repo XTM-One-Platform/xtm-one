@@ -35,7 +35,7 @@ function themeColorMeta(): HTMLMetaElement {
 
 /**
  * Resets `<html>` and the theme-color meta to what index.html ships (or to the
- * `served` value the backend branding writes into it), then runs its inline scripts.
+ * `served` value the backend branding writes into it), then runs its pre-paint script.
  */
 function loadIndexHtml(served: string = SHIPPED_THEME_COLOR ?? "") {
   const root = document.documentElement;
@@ -43,17 +43,15 @@ function loadIndexHtml(served: string = SHIPPED_THEME_COLOR ?? "") {
   delete root.dataset.mode;
   delete root.dataset.theme;
   themeColorMeta().setAttribute("content", served);
-  for (const script of inlineScripts(INDEX_HTML)) new Function(script)();
+  new Function(inlineScripts(INDEX_HTML)[0])();
 }
 
 beforeEach(() => localStorage.clear());
 afterEach(() => localStorage.clear());
 
-test("index.html carries exactly one inline pre-paint script and keeps the dark default", () => {
+test("the pre-paint script is the first inline script and keeps the dark default", () => {
   expect(INDEX_HTML).toContain('<html lang="en" class="dark layer-0">');
-  const scripts = inlineScripts(INDEX_HTML);
-  expect(scripts).toHaveLength(1);
-  expect(scripts[0]).toContain('localStorage.getItem("copilot-theme")');
+  expect(inlineScripts(INDEX_HTML)[0]).toContain('localStorage.getItem("copilot-theme")');
 });
 
 test("the pre-paint script runs before the module bundle", () => {
