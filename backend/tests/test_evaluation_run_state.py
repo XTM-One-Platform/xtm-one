@@ -20,7 +20,7 @@ from sqlalchemy import select
 
 import app.models  # noqa: F401 - register model metadata
 from app.api.v1 import evaluations as evaluations_api
-from app.api.v1.schemas.evaluation import TriggerEvaluationRequest
+from app.api.v1.schemas.evaluation import ReplayRunRequest, TriggerEvaluationRequest
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
 from app.models.agent_skill_resource import AgentSkillResource
@@ -39,6 +39,7 @@ from app.services.evaluation.run_state import (
     PENDING_COLUMNS,
     RUN_STATE_COLUMNS,
 )
+from app.services.prompt_versioning import create_prompt_version
 from app.services.skill_versioning import create_skill_version
 from tests.evaluation_database import _stub_audit_and_groups  # noqa: F401 - autouse fixture
 from tests.evaluation_helpers import seed_provider
@@ -113,6 +114,7 @@ async def _evaluated_agent(
     agent_fields: dict | None = None,
     evaluation_fields: dict | None = None,
     versioned_skill: bool = True,
+    versioned_prompts: bool = False,
 ):
     """A reuse-on Full Loop evaluation of one entry, on an agent with a pinned
     skill, two prompts and a knowledge base.
@@ -167,6 +169,9 @@ async def _evaluated_agent(
             await s.flush()
             if versioned_skill:
                 await create_skill_version(s, skill, author_id=owner.id)
+            if versioned_prompts:
+                for prompt in (first, second):
+                    await create_prompt_version(s, prompt_id=prompt.id, content=prompt.content, author_id=owner.id)
             agent = Agent(
                 user_id=owner.id,
                 name="Agent",
@@ -204,6 +209,16 @@ async def _evaluated_agent(
                 evaluation=evaluation.id,
             )
 
+        async def _execute(run_id: object) -> tuple[EvaluationResult, EvaluationRun]:
+            async with sm() as s:
+                await ee.execute_evaluation_run(s, str(run_id))
+            async with sm() as s:
+                run = await s.get(EvaluationRun, uuid.UUID(str(run_id)))
+                result = (
+                    await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run.id))
+                ).scalar_one()
+                return result, run
+
         async def _run() -> tuple[EvaluationResult, EvaluationRun]:
             async with sm() as s:
                 [created] = await evaluations_api.trigger_evaluation(
@@ -212,14 +227,14 @@ async def _evaluated_agent(
                     user=await s.get(User, ids.owner),
                     db=s,
                 )
+            return await _execute(created["id"])
+
+        async def _replay(run_id: uuid.UUID) -> tuple[EvaluationResult, EvaluationRun]:
             async with sm() as s:
-                await ee.execute_evaluation_run(s, str(created["id"]))
-            async with sm() as s:
-                run = await s.get(EvaluationRun, uuid.UUID(str(created["id"])))
-                result = (
-                    await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run.id))
-                ).scalar_one()
-                return result, run
+                created = await evaluations_api.replay_run(
+                    run_id=str(run_id), body=ReplayRunRequest(reuse="on"), user=await s.get(User, ids.owner), db=s
+                )
+            return await _execute(created["id"])
 
         async def _change(fn: Callable[[Any, SimpleNamespace], Awaitable[None]]) -> None:
             async with sm() as s:
@@ -230,7 +245,9 @@ async def _evaluated_agent(
             async with sm() as s:
                 return await evaluations_api.get_run(run_id=str(run_id), user=await s.get(User, ids.owner), db=s)
 
-        yield SimpleNamespace(run=_run, change=_change, get_run=_get_run, agent_calls=agent_calls, ids=ids)
+        yield SimpleNamespace(
+            run=_run, replay=_replay, change=_change, get_run=_get_run, agent_calls=agent_calls, ids=ids
+        )
 
 
 async def _agent(s, ids) -> Agent:
@@ -250,7 +267,7 @@ async def _edit_skill(s, ids, **fields) -> None:
     await create_skill_version(s, skill, author_id=ids.owner)
 
 
-async def _set(s, row, **fields) -> None:
+def _set(row, **fields) -> None:
     for name, value in fields.items():
         setattr(row, name, value)
 
@@ -378,15 +395,15 @@ _SURFACES: dict[str, tuple[Callable[[Any, SimpleNamespace], Awaitable[None]], Ca
 
 
 async def _set_agent(s, ids, **fields) -> None:
-    await _set(s, await _agent(s, ids), **fields)
+    _set(await _agent(s, ids), **fields)
 
 
 async def _set_prompt(s, ids, **fields) -> None:
-    await _set(s, await s.get(Prompt, ids.prompts[0]), **fields)
+    _set(await s.get(Prompt, ids.prompts[0]), **fields)
 
 
 async def _set_kb(s, ids, **fields) -> None:
-    await _set(s, await s.get(KnowledgeBase, ids.kb), **fields)
+    _set(await s.get(KnowledgeBase, ids.kb), **fields)
 
 
 async def _disable_skill(s, ids) -> None:
@@ -487,8 +504,8 @@ async def test_a_content_lock_on_a_granted_knowledge_base_is_recorded(monkeypatc
 
 
 @pytest.mark.integration
-async def test_the_approval_setting_counts_only_when_the_run_holds_tool_calls(monkeypatch):
-    """``approve_tool_calls`` decides the gate of a run that holds tool calls for approval, and nothing otherwise."""
+async def test_the_approval_setting_counts_when_the_run_holds_tool_calls(monkeypatch):
+    """``approve_tool_calls`` decides the gate of a run that holds tool calls for approval."""
     async with _evaluated_agent(monkeypatch, evaluation_fields={"require_tool_approval": True}) as evaluation:
         _first, first_run = await evaluation.run()
         await evaluation.change(lambda s, ids: _set_agent(s, ids, approve_tool_calls=True))
@@ -497,6 +514,10 @@ async def test_the_approval_setting_counts_only_when_the_run_holds_tool_calls(mo
     assert not second.is_reused
     assert (first_run.run_state["approve_tool_calls"], second_run.run_state["approve_tool_calls"]) == (False, True)
 
+
+@pytest.mark.integration
+async def test_the_approval_setting_changes_nothing_when_the_run_holds_no_tool_calls(monkeypatch):
+    """Without the gate the setting changes no answer: it is neither recorded nor a reason to execute again."""
     async with _evaluated_agent(monkeypatch) as evaluation:
         _first, first_run = await evaluation.run()
         await evaluation.change(lambda s, ids: _set_agent(s, ids, approve_tool_calls=True))
@@ -504,6 +525,25 @@ async def test_the_approval_setting_counts_only_when_the_run_holds_tool_calls(mo
 
     assert "approve_tool_calls" not in first_run.run_state
     assert second.is_reused
+
+
+@pytest.mark.integration
+async def test_a_replay_records_the_prompts_it_sends_not_the_ones_attached_now(monkeypatch):
+    """A replay sends the prompts its source run pinned, so its record lists them,
+    even once one is detached from the agent."""
+
+    async def _detach_first(s, ids) -> None:
+        await _set_agent(s, ids, prompt_ids=[str(ids.prompts[1])])
+
+    async with _evaluated_agent(monkeypatch, versioned_prompts=True) as evaluation:
+        _first, first_run = await evaluation.run()
+        await evaluation.change(_detach_first)
+        _replayed, replayed_run = await evaluation.replay(first_run.id)
+        _fresh, fresh_run = await evaluation.run()
+
+    assert [p["name"] for p in first_run.run_state["prompts"]] == ["First", "Second"]
+    assert [p["name"] for p in replayed_run.run_state["prompts"]] == ["First", "Second"]
+    assert [p["name"] for p in fresh_run.run_state["prompts"]] == ["Second"]
 
 
 @pytest.mark.integration

@@ -137,7 +137,8 @@ def compute_input_fingerprint(
     ``run_state`` is the rest of what the agent runs with
     (``evaluation/run_state.py``): its settings and a digest of the content they
     point to. Folded in for ``full_loop`` and ``skip_llm``; LLM Only reads none
-    of it. Left out when ``None`` (a flow or an external subject).
+    of it. Left out when ``None``: a flow, an external subject, or a state
+    that could not be read (that run reuses nothing).
 
     ``skill_versions`` (the run's ``{skill_id: version}`` snapshot) follows
     the same rule, and is left out when empty: an answer produced under one

@@ -227,12 +227,17 @@ async def _skills_state(
     ]
 
 
-async def _prompts_state(db: AsyncSession, agent: Any) -> list[dict[str, Any]]:
-    """The attached prompts in the order they are sent, with the name and
-    description their heading shows. Their content is the pinned version."""
+async def _prompts_state(
+    db: AsyncSession, agent: Any, overrides: EvaluationOverrides, prompt_pins: Mapping[str, object] | None
+) -> list[dict[str, Any]]:
+    """The prompts the run sends, in order, with the name and description their
+    heading shows: those the run pins (*prompt_pins*, the run's
+    ``prompt_versions``) when its overrides carry their fragment, as a replay
+    sends them, else the agent's attached prompts, sent live."""
     from app.models.prompt import Prompt
 
-    prompt_ids = [str(pid) for pid in agent.prompt_ids or ()]
+    sent = list(prompt_pins or ()) if overrides.has("prompt_fragment") else (agent.prompt_ids or ())
+    prompt_ids = [str(pid) for pid in sent]
     if not prompt_ids:
         return []
     rows = await db.execute(select(Prompt.id, Prompt.name, Prompt.description).where(Prompt.id.in_(prompt_ids)))
@@ -288,14 +293,16 @@ async def load_agent_run_state(
     *,
     owner_id: str | None = None,
     require_tool_approval: bool = False,
+    prompt_pins: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     """The run state of *agent*: what its evaluated turn sends to the model
     beyond the pinned versions (see the module docstring).
 
     *owner_id* is the evaluation's owner, whose visibility resolves the skills
-    of an agent with no owner. ``approve_tool_calls`` is read only when the run
-    holds tool calls for approval (*require_tool_approval*): otherwise the
-    gate is off and the setting changes nothing.
+    of an agent with no owner; *prompt_pins* is the run's ``prompt_versions``.
+    ``approve_tool_calls`` is read only when the run holds tool calls for
+    approval (*require_tool_approval*): otherwise the gate is off and the
+    setting changes nothing.
     """
     from app.models.general_assistant_config import chat_loop_max_iterations
     from app.services.evaluation.overrides import agent_turn_max_iterations
@@ -311,7 +318,7 @@ async def load_agent_run_state(
             "is_company_managed": bool(agent.is_company_managed),
             "is_builtin": bool(agent.is_builtin),
         },
-        "prompts": await _prompts_state(db, agent),
+        "prompts": await _prompts_state(db, agent, overrides, prompt_pins),
         "skills": await _skills_state(db, agent, overrides, owner_id),
         "knowledge_bases": await _knowledge_bases_state(db, agent, overrides),
         "config": agent.config or {},
@@ -345,6 +352,7 @@ async def capture_run_state(
     *,
     owner_id: str | None = None,
     require_tool_approval: bool = False,
+    prompt_pins: Mapping[str, object] | None = None,
 ) -> dict[str, Any] | None:
     """:func:`load_agent_run_state` in a savepoint, ``None`` when it cannot be read.
 
@@ -354,7 +362,12 @@ async def capture_run_state(
     try:
         async with db.begin_nested():
             return await load_agent_run_state(
-                db, agent, overrides, owner_id=owner_id, require_tool_approval=require_tool_approval
+                db,
+                agent,
+                overrides,
+                owner_id=owner_id,
+                require_tool_approval=require_tool_approval,
+                prompt_pins=prompt_pins,
             )
     except Exception as err:
         logger.warning("Failed to read the run state of agent %s: %s", getattr(agent, "id", None), err)

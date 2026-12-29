@@ -3767,6 +3767,7 @@ async def execute_evaluation_run(
                 EvaluationOverrides.of(evaluation_overrides, evaluation_mode=True),
                 owner_id=evaluation_owner_id(evaluation),
                 require_tool_approval=run_require_tool_approval,
+                prompt_pins=run.prompt_versions,
             )
             if run_state is None:
                 reuse_enabled = False
