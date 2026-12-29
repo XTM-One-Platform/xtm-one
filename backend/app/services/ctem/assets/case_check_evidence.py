@@ -252,6 +252,16 @@ def _answer(entry: Mapping[str, Any], result: str) -> dict[str, Any]:
     }
 
 
+def naming(validations: Any, row: Mapping[str, Any], *, case_names: Iterable[str] = ()) -> list[Mapping[str, Any]]:
+    """The checks of *validations* that name the asset of *row*, never one that ran on the whole case (#7276)."""
+    names = list(case_names)
+    return [
+        entry
+        for entry in validations or ()
+        if isinstance(entry, Mapping) and covers(entry, row, total=sys.maxsize, case_names=names) == "named"
+    ]
+
+
 def check_of(
     validations: Any, row: Mapping[str, Any], *, kind: Any, total: int, case_names: Iterable[str] = ()
 ) -> dict[str, Any] | None:
@@ -310,7 +320,7 @@ def _clears(entry: Mapping[str, Any], row: Mapping[str, Any], scope: str, total:
         return False
     if scope == "named":
         return True
-    if total is None or not row.get("on_case", True) or row.get("inferred"):
+    if total is None or not row.get("on_case", True) or row.get("inferred") or row.get("asked"):
         return False
     if entry.get("asset_count") is not None:
         return True

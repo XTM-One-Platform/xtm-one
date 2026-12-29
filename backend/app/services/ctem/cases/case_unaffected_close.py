@@ -85,7 +85,6 @@ from app.services.ctem.cases import (
     case_scoping_origin,
     case_topics,
     close_answers,
-    evidence_requests,
     gate_answers,
     not_relevant_hold,
     scoping_verdicts,
@@ -235,14 +234,9 @@ def unweighed_hosts(events: Iterable[Any], verdicts: Iterable[close_reasons.Verd
     *events* are the case's ``evidence_request`` events. A case whose decision waits on a fact about such a
     host is never resolved on its members alone: the pass keeps it open and names the host.
     """
-    events = list(events)
-    pending = {" ".join(w.lower().split()) for w in evidence_requests.open_evidence_requests(events)}
-    if not pending:
-        return []
-    still_open = [e for e in events if " ".join(str(getattr(e, "reason", "") or "").lower().split()) in pending]
     # #6723: a device left aside answers no question about it.
     weighed = {asset_keys.asset_key(n) for v in verdicts if v.verdict != LEFT_ASIDE for n in (v.name, *v.aliases)}
-    return [h for h in case_assets.decision_hosts(still_open) if asset_keys.asset_key(h) not in weighed]
+    return [h for h in case_assets.decision_hosts(events) if asset_keys.asset_key(h) not in weighed]
 
 
 def _newer(read: datetime | None, bound: datetime) -> bool:

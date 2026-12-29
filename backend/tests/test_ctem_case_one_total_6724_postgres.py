@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -24,7 +25,8 @@ from app.services.builtin_tools.ctem_cases import build_ctem_case_tools
 from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import identifier_index
 from app.services.ctem.assets import version_match as ctem_version_match
-from app.services.ctem.cases import view_generation
+from app.services.ctem.cases import case_asset_table, view_generation
+from app.services.ctem.reporting import case_consistency
 from app.services.ctem.reporting import cases_view as ctem_cases_view
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
@@ -153,19 +155,36 @@ async def test_a_patch_case_reads_as_before(db: ScratchDatabase) -> None:
     assert page["asset_table"]["joined_count"] == 6
 
 
-async def test_a_host_only_an_evidence_request_names_does_not_hide_the_gate_matches(db: ScratchDatabase) -> None:
-    """The page read no gate match when an evidence request named a host, so its table was empty and the agents' not."""
+@pytest.mark.parametrize("answered", [False, True])
+async def test_a_host_a_pending_evidence_request_names_is_the_device_of_the_case(
+    db: ScratchDatabase, answered: bool
+) -> None:
+    """#7276: the host the case asks about comes before the gate's name matches, until the request is answered.
+
+    The page once read no gate match when an evidence request named a host, so its table was empty and the agents' not:
+    the page, the agents and the consistency report list the same device in both cases.
+    """
     async with db.sessions() as session:
         org, admin = await _world(session)
         case = await _case(session, org, names=None, assets=[], primary_assets=[{"asset": "host-03"}])
         case.remediation_kind, case.product_label = "investigate", None
-        session.add(
-            CtemCaseEvent(
-                case_id=case.id, actor="agent", at=NOW, kind="evidence_request", reason="which build", evidence="lab-9"
-            )
-        )
+        asked = {"case_id": case.id, "actor": "agent", "kind": "evidence_request", "reason": "which build"}
+        session.add(CtemCaseEvent(**asked, at=NOW, to_value="open", evidence="lab-9"))
+        if answered:
+            session.add(CtemCaseEvent(**asked, at=NOW + timedelta(minutes=1), to_value="answered"))
         page, agent = await _both(db, session, case, admin)
+        report = await case_consistency._assets_of(session, case)
+        weighed = await case_asset_table.device_rows(session, case)
 
-    assert [a["name"] for a in page["assets"]] == ["lab-9"]
-    assert _names(page) == _names(agent) == {"host-03"}
-    assert page["asset_table"]["inferred_count"] == 1
+    expected = "host-03" if answered else "lab-9"
+    assert [a["name"] for a in page["assets"]] == ([] if answered else ["lab-9"])
+    assert _names(page) == _names(agent) == {expected}
+    # #7279: the close reads the same device, and a host no source and no reading proves exposed holds no close.
+    assert weighed is not None and [(d.name, d.exposed) for d in weighed if d.row["on_case"]] == [(expected, False)]
+    assert report is not None
+    assert [a["name"] for a in report["inferred_assets" if answered else "asked_assets"]] == [expected]
+    assert (page["asset_table"]["inferred_count"], page["asset_table"]["asked_count"]) == (
+        (1, 0) if answered else (0, 1)
+    )
+    source = "gate_inferred" if answered else "evidence_request"
+    assert page["asset_count_source"] == agent["asset_count_source"] == source

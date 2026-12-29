@@ -45,8 +45,9 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services.ctem.cases import case_scoping_origin, evidence_requests, open_gates, scoping_verdicts
+from app.services.ctem.cases import case_scoping_origin, open_gates, scoping_verdicts
 from app.services.ctem.cases.gate_keys import GATE_ITEM_PREFIXES
+from app.services.ctem.core.evidence_requests import pending_asks, request_key
 from app.services.ctem.decisions import decision_retarget, execution_failure_cases
 from app.services.ctem.scoping import case_history, case_relevance, settled_relevance
 
@@ -736,10 +737,6 @@ def close_at_scoping_refusal(gate: str, state: str | None, kinds: set[str]) -> s
     )
 
 
-def _evidence_key(what: str) -> str:
-    return " ".join(what.lower().split())
-
-
 def pending_evidence_requests(events: Iterable[Any]) -> list[dict[str, str | None]]:
     """The case's open evidence requests with a stable id (#6286), oldest first. Pure.
 
@@ -747,16 +744,11 @@ def pending_evidence_requests(events: Iterable[Any]) -> list[dict[str, str | Non
     yet), ``what`` its full text, paired as :func:`~app.services.ctem.cases.evidence_requests.open_evidence_requests` pairs them. The case read serves
     them whatever its history page, so an ``answered`` request can name one by its id.
     """
-    pending: dict[str, dict[str, str | None]] = {}
-    for event in evidence_requests.evidence_requests(events):
-        what = str(getattr(event, "reason", "") or "").strip()
-        key = _evidence_key(what)
-        if getattr(event, "to_value", None) == "answered":
-            pending.pop(key, None)
-        elif key:
-            event_id = getattr(event, "id", None)
-            pending[key] = {"id": str(event_id) if event_id else None, "what": what}
-    return list(pending.values())
+    newest = [asks[-1] for asks in pending_asks(events).values()]
+    return [
+        {"id": str(event_id) if (event_id := getattr(e, "id", None)) else None, "what": str(e.reason).strip()}
+        for e in newest
+    ]
 
 
 #: The shortest refusal prefix an answer may name its request by (#6286); a shorter text is a guess.
@@ -804,13 +796,13 @@ def answered_evidence_request(events: Iterable[Any], request: dict[str, Any]) ->
             return found[0]["what"], None
         return None, _unmatched_answer(f"no single open evidence request has the id {wanted_id}", pending)
     text = str(request.get("what") or "").strip()
-    key = _evidence_key(text)
-    exact = [p for p in pending if key and _evidence_key(p["what"] or "") == key]
+    key = request_key(text)
+    exact = [p for p in pending if key and request_key(p["what"] or "") == key]
     if exact:
         return exact[0]["what"], None
-    head = _evidence_key(text.removesuffix("\u2026").removesuffix("..."))
+    head = request_key(text.removesuffix("\u2026").removesuffix("..."))
     if len(head) >= EVIDENCE_PREFIX_MIN:
-        found = [p for p in pending if _evidence_key(p["what"] or "").startswith(head)]
+        found = [p for p in pending if request_key(p["what"] or "").startswith(head)]
         if len(found) == 1:
             return found[0]["what"], None
         if found:

@@ -315,14 +315,16 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   const c = closingCounts(table);
   // The server's counts cover the rows past its cap too.
   const fixUnknown = table.closing?.counts.fix_unknown ?? c.fixUnknown;
-  const noData = table.closing ? (table.closing.counts.no_data ?? 0) + (table.ids_only?.count ?? 0) : c.noData;
+  // #7276: the devices the case's evidence requests ask about wait for the answer, never counted again as "no data".
+  const asked = table.closing?.asked ?? 0;
+  const noData = table.closing ? (table.closing.counts.no_data ?? 0) - (table.closing.asked_no_data ?? 0) + (table.ids_only?.count ?? 0) : c.noData;
   const notProven = table.closing?.counts.not_proven ?? c.notProven;
   // #6723: the old readings that hold the close, and the ones nothing can read again, which do not.
   const oldReading = table.closing?.old_reading?.holding ?? c.oldReading;
   const released = table.closing?.old_reading?.released ?? 0;
   /** The devices of the case past the read's cap: they have no row, and nothing read them (#6385). */
   const notListed = table.closing?.not_listed ?? 0;
-  const holds = fixUnknown + noData + notProven + oldReading + notListed > 0;
+  const holds = asked + fixUnknown + noData + notProven + oldReading + notListed > 0;
   // #6724: the devices that are not on the case, named after the case's own: the ones the close waits for, or not.
   const waits = table.closing?.added_holding ?? 0;
   const free = table.closing?.added_free ?? 0;
@@ -370,6 +372,13 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
       for (const kind of Object.keys(CHECK_CONDITION) as (keyof typeof CHECK_CONDITION)[])
         if ((checks[kind] ?? 0) > 0) conditions.push(t_i18n(CHECK_CONDITION[kind], { count: checks[kind] ?? 0, shown: n(checks[kind] ?? 0) }));
     const blockers: string[] = [];
+    if (asked > 0)
+      blockers.push(
+        t_i18n("{count, plural, one {the case waits for an answer on {shown} device its evidence requests ask about} other {the case waits for an answer on {shown} devices its evidence requests ask about}}", {
+          count: asked,
+          shown: n(asked),
+        }),
+      );
     if (noFixKnown > 0)
       blockers.push(t_i18n("{count, plural, one {{shown} device has no known fix} other {{shown} devices have no known fix}}", { count: noFixKnown, shown: n(noFixKnown) }));
     if (unconfirmed > 0)
@@ -413,7 +422,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
       // One catalog sentence joins the two, so each language sets its own spacing (#6338, UX round 2).
       if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
     } else if (unreadAlone) text = t_i18n("No device listed here is left to fix, but {blockers}: the case stays open.", { blockers: blockers[0] });
-    else if (checks) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
+    else if (checks || asked > 0) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
     else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
     if (released === 0) return withAdded(n, text);
     // The reason is true of these devices alone: a device the case waits for can be missing from its source too.
@@ -434,7 +443,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   const recordLines = missingLines.length > 0 && unconfirmed === 0;
   // The Fix unknown devices those fixes do not settle: the sentence never promises more than its action does.
   const withoutLine = recordLines ? (table.closing?.fix_unknown_without_line ?? 0) : 0;
-  const decision =
+  const step =
     fixUnknown > 0
       ? recordLines
         ? t_i18n(
@@ -458,11 +467,14 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
               ? (table.closing?.added_no_range ?? 0) > 0
                 ? t_i18n("Give what the state of each device that is not on this case says is missing.")
                 : addedNoFix === 0
-                ? t_i18n("Read the devices that are not on this case again.")
-                : addedNoFix === addedUnsettled
-                  ? t_i18n("Set the fixed version of the product for the devices that are not on this case.")
-                  : t_i18n("Set the fixed version of the product for the devices that are not on this case and lack one, and read the others again.")
+                  ? t_i18n("Read the devices that are not on this case again.")
+                  : addedNoFix === addedUnsettled
+                    ? t_i18n("Set the fixed version of the product for the devices that are not on this case.")
+                    : t_i18n("Set the fixed version of the product for the devices that are not on this case and lack one, and read the others again.")
               : null;
+  // #7276: an answer settles the devices the case asks about alone, so the step of the other devices is said after it.
+  const answer = asked > 0 ? t_i18n("Answer the pending evidence requests of the case.") : null;
+  const decision = answer && step ? t_i18n("{answer} {step}", { answer, step }) : (answer ?? step);
   const decide = decision
     ? (n: Figure) =>
         withoutLine > 0
@@ -751,6 +763,20 @@ export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAsse
                   count: table.total,
                   shown: n(table.total),
                   left: n(toActOn),
+                })
+              }
+            />
+          </p>
+        )}
+        {(table.matched_at_least ?? 0) > 0 && (
+          // #7276: the rows are a sample of the matches: said under the count, never left for the reader to guess.
+          <p data-testid="ctem-case-asset-table-sample" className="content-compact text-default-secondary">
+            <CountedText
+              write={(n) =>
+                t_i18n("{count, plural, one {At least {matched} device matched by software name, {shown} listed here} other {At least {matched} devices matched by software name, {shown} listed here}}", {
+                  count: table.matched_at_least ?? 0,
+                  matched: n(table.matched_at_least ?? 0),
+                  shown: n(own.rows.length),
                 })
               }
             />
