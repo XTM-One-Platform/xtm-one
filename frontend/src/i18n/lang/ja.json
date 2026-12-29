@@ -25886,6 +25886,6 @@
   "Closes by itself when {conditions}.": "{conditions}したときに自動的に閉じます。",
   "No device of the case is left to act on.": "ケースに対応が必要なデバイスは残っていません。",
   "Assets with nothing left to do: fixed, closed on the case, not exposed, not affected or accepted.": "対応が残っていない資産です（修正済み、ケースでクローズ済み、露出なし、影響なし、またはリスク受容）。",
-  "On an open case that closes its devices one by one: the devices still open, of all its devices.": "デバイスを1台ずつクローズする未完了のケースでは、全デバイスのうち未解決の台数を示します。",
+  "{count, plural, one {{shown} device still open on this case, of {total}} other {{shown} devices still open on this case, of {total}}}": "{count, plural, other {このケースの {total} 台中 {shown} 台のデバイスが未解決です}}",
   "Assets still open": "未解決の資産"
 }
