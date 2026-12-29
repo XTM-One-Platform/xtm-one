@@ -388,6 +388,7 @@ async def test_a_405_blocked_by_a_check_names_the_checks():
 
     assert "required status check" in result
     assert "get_github_ci_status" in result
+    assert "a commit message pattern binds every commit of the PR" in result
 
 
 @pytest.mark.asyncio

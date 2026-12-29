@@ -308,7 +308,8 @@ def _cause_line(repo: str, number: int, facts: MergeFacts, said: str) -> str | N
         return (
             f"{lead}: a required status check or rule on its base is not satisfied on head {head}. "
             f"Read the required checks with `get_github_ci_status` (pr_number) and the rules with "
-            f"`get_github_branch_rules`; merge again once they pass. No branch update is needed.{said}"
+            f"`get_github_branch_rules` (a commit message pattern binds every commit of the PR); "
+            f"merge again once they pass. No branch update is needed.{said}"
         )
     if state == "UNSTABLE":
         return (

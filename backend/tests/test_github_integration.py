@@ -2068,7 +2068,7 @@ def _get_fn_with_recorder(name: str):
 
 @pytest.mark.asyncio
 async def test_manage_pr_update_branch_records_self_action():
-    # update_branch is a write (PUT) that fires a pull_request 'synchronize'
+    # update_branch is a write that fires a pull_request 'synchronize'
     # webhook - it must record a self-action marker like the sibling actions.
     fn, recorder = _get_fn_with_recorder("manage_github_pr")
     with patch("app.integrations.providers.github._common.safe_request", new_callable=AsyncMock) as req:
@@ -2477,6 +2477,27 @@ _BRANCH_RULES_PAYLOAD = [
     },
     {"type": "non_fast_forward", "ruleset_id": 123, "ruleset_source_type": "Organization"},
 ]
+
+
+def test_summarize_branch_rules_shows_the_pattern_of_a_metadata_rule() -> None:
+    from app.integrations.providers.github._common import summarize_branch_rules
+
+    pattern = r"^(feat|fix)(\(.+\))?: .+"
+    summary = summarize_branch_rules(
+        [
+            {"type": "commit_message_pattern", "parameters": {"operator": "regex", "pattern": pattern}},
+            {
+                "type": "commit_author_email_pattern",
+                "parameters": {"operator": "ends_with", "pattern": "@example.com", "negate": True},
+            },
+            {"type": "branch_name_pattern"},
+        ]
+    )
+    assert summary is not None and summary.splitlines() == [
+        f"  - commit message pattern: must match `{pattern}`",
+        "  - commit author email pattern: must not end with `@example.com`",
+        "  - branch name pattern",
+    ]
 
 
 def test_summarize_branch_rules_formats_governance():

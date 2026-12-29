@@ -151,7 +151,7 @@ class FakeGitHub:
         raise AssertionError(f"unexpected {method.upper()} {url}")
 
 
-def _tool():
+def _tool() -> Any:
     executor = MagicMock()
     executor.register = MagicMock()
     definitions = build_tools("fake-token", executor)
@@ -281,6 +281,40 @@ def test_parse_resolutions_and_message():
     assert parse_resolutions([{"commit": "zz", "path": "a", "keep": "onto"}])[1]
     headline, body = replay_message(Commit("f" * 40, ("e" * 40,), "fix: x\n\nwhy", "Ada <a@x>", "2026-11-01"))
     assert headline == "fix: x" and body.startswith("why\n\nRebased-from: " + "f" * 40)
+
+
+@pytest.mark.asyncio
+async def test_the_headlines_an_older_merge_tool_wrote_are_replayed_in_todays_form() -> None:
+    # A rebase must free a branch a commit message rule blocks: only the tool's own texts change.
+    gh = FakeGitHub()
+    root = gh.commit(None, "init", {"a.txt": "a\n"})
+    main = gh.chain(root, [("main 1", {"m.txt": "m\n"})])
+    messages = [
+        "Take main's version of 2 conflicting files before the merge (1/2)",
+        f"Resolve the merge of {'a' * 40}: 1 file",
+        "Restore feat/x's version of the files a refused merge needed",
+        "Resolve the merge of two ideas",
+        "Add a page",
+    ]
+    feat = gh.chain(root, [(message, {f"f{n}.txt": f"{n}\n"}) for n, message in enumerate(messages)])
+    gh.refs.update({"main": main[-1], "feat/x": feat[-1]})
+    tool = _tool()
+    with patch(_SAFE_REQUEST, new=gh):
+        first = await tool(repo="acme/app", branch="feat/x", expected_head=feat[-1], max_commits=2)
+        assert "3 remain(s)" in first, first
+        result = await tool(repo="acme/app", branch="feat/x", expected_head=feat[-1])
+    assert result.startswith("Rebased"), result
+    tip = gh.refs["feat/x"]
+    assert _own_messages(gh, tip, main[-1]) == [
+        "chore(github): take main's version of 2 conflicting files before the merge (1/2)",
+        f"chore(github): resolve the merge of {'a' * 12}: 1 file",
+        "chore(github): restore feat/x's version of the files a refused merge needed",
+        "Resolve the merge of two ideas",
+        "Add a page",
+    ]
+    replays = list(reversed(gh._ancestors(tip)))[-len(messages) :]
+    assert [replayed_from(gh.commits[sha][1]) for sha in replays] == feat
+    assert f"Ref: {'a' * 40}" in gh.commits[replays[1]][1]
 
 
 def test_the_tool_is_a_write():
