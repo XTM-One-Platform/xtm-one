@@ -372,9 +372,10 @@ def test_a_chat_run_builds_and_hands_over_under_its_effective_scope():
         "    _element_scope = _run_scope.enforced"
     )
     assert " ".join(scope_block.split()) in chat
-    # The three pipeline loads and the prompt hint.
+    # The three pipeline loads and the prompt hint (without an evaluation variant's removed integrations).
     assert chat.count("scope_headers, element_scope=_element_scope") == 3
-    assert "format_element_bindings_prompt(_run_scope.prompt)" in chat
+    assert "_scope_prompt = scope_without_providers(_run_scope.prompt, _removed_providers)" in chat
+    assert "format_element_bindings_prompt(_scope_prompt)" in chat
     # The main tool build and the consult and transfer contexts...
     assert chat.count('"element_scope": _element_scope,') == 3
     # ... and every background task the spawn tool creates.

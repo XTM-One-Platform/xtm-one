@@ -95,6 +95,19 @@ def _as_scope(scope: Any) -> ElementScope:
     }
 
 
+def scope_provider(key: str) -> str:
+    """The provider of a scope *key* (``"{provider}:{element_type}"``; a custom provider is ``custom:<slug>``)."""
+    return key.rpartition(":")[0]
+
+
+def scope_without_providers(scope: ElementScope, providers: Iterable[str]) -> ElementScope:
+    """*scope* without the element types of *providers* (an evaluation variant's removed integrations)."""
+    dropped = set(providers)
+    if not dropped:
+        return scope
+    return {key: items for key, items in scope.items() if scope_provider(key) not in dropped}
+
+
 def narrow_element_scope(outer: Any, inner: Any) -> ElementScope:
     """*outer* narrowed by *inner*, which can only restrict further.
 

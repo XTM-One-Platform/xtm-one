@@ -338,7 +338,9 @@ def test_a_chat_run_reads_the_agent_choice_and_hands_over_what_it_enforces():
         "    )\n"
         "    _element_scope = _run_scope.enforced\n"
     ) in chat
-    assert "format_element_bindings_prompt(_run_scope.prompt)" in chat
+    # The prompt hint, without an evaluation variant's removed integrations.
+    assert "_scope_prompt = scope_without_providers(_run_scope.prompt, _removed_providers)" in chat
+    assert "format_element_bindings_prompt(_scope_prompt)" in chat
     assert "scope_enforcement_enabled" not in chat
 
 

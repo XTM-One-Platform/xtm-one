@@ -178,6 +178,38 @@ async def test_the_tool_reads_the_current_version(monkeypatch):
     assert "saved 2026-11-05 18:00 UTC" in str(result.content)
 
 
+async def test_the_tool_reads_the_groups_the_turn_wires(monkeypatch):
+    """An evaluation variant that removes ``ctem``: the reading is not CTEM work for that turn."""
+
+    class _Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    seen: list[list[str]] = []
+
+    async def _current(_db):
+        return _row(FULL, version=7)
+
+    async def _ctem_work_for(_db, agent, **_kwargs):
+        seen.append(list(agent.builtin_tool_ids))
+        return False
+
+    import app.core.database as database
+
+    monkeypatch.setattr(database, "async_session", lambda: _Session())
+    monkeypatch.setattr(oc, "current_version", _current)
+    monkeypatch.setattr(oc, "ctem_work_for", _ctem_work_for)
+    agent = SimpleNamespace(id=uuid.uuid4(), slug="x", is_builtin=False, builtin_tool_ids=["ctem", "web"])
+    for groups in (None, ["web"]):
+        _, executor = build_organization_context_tool(agent=agent, builtin_tool_ids=groups)
+        await executor.execute_tool(ToolCall(id="1", name=ORGANIZATION_CONTEXT_TOOL, arguments={}))
+
+    assert seen == [["ctem", "web"], ["web"]]
+
+
 async def test_a_fleet_member_run_starts_from_the_profile(monkeypatch):
     import app.services.fleet_runs as fleet_runs
 

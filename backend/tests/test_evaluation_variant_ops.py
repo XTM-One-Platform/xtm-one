@@ -23,6 +23,16 @@ from app.services.evaluation.variants.ops import (
 
 PROMPT = "6f1c0a52-3b7e-4d0a-9c1e-2a5b8d4e7f01"
 SKILL = "0b9e7d14-58a2-4c3f-8e61-7d2c9a1b5e02"
+ROW = "9a4d2c71-6e3b-4f8a-b215-3c7e1d9f0a03"
+# A target of every element kind a variant removes (phase 3).
+REMOVABLE = (
+    "builtin_tool:web",
+    f"custom_tool:{ROW}",
+    f"mcp_server:{ROW}",
+    f"knowledge_base:{ROW}",
+    "integration:opencti",
+    f"handover:{ROW}",
+)
 
 
 @pytest.mark.parametrize(
@@ -82,6 +92,38 @@ def test_a_change_outside_the_catalog_is_refused_naming_it(op, target, value, me
         check_change(op, target, value)
 
 
+@pytest.mark.parametrize("target", REMOVABLE)
+def test_every_phase_three_element_is_removed_and_nothing_else_is_done_to_it(target):
+    assert check_change("remove", target).as_dict() == {"op": "remove", "target": target}
+    for op, value in (("set", "x"), ("pin", 1)):
+        with pytest.raises(ChangeRefusedError, match="does not apply"):
+            check_change(op, target, value)
+    with pytest.raises(ChangeRefusedError, match="LLM Only"):
+        check_change("remove", target, llm_only=True)
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["builtin_tool:", "builtin_tool:Web Search", "integration:open/cti", "custom_tool:a-name", "handover:analyst"],
+)
+def test_an_element_named_out_of_its_kind_s_form_is_unknown(target):
+    """A row of this instance is a UUID; a built-in group or a provider, a lowercase name."""
+    with pytest.raises(ChangeRefusedError, match="Unknown target"):
+        check_change("remove", target)
+
+
+def test_only_a_row_of_this_instance_is_bound_to_it():
+    """A built-in group or a provider is named the same on every instance: an export carries it."""
+    bound = {raw for raw in (*REMOVABLE, f"prompt:{PROMPT}", "temperature") if parse_target(raw).instance_bound}
+    assert bound == {
+        f"custom_tool:{ROW}",
+        f"mcp_server:{ROW}",
+        f"knowledge_base:{ROW}",
+        f"handover:{ROW}",
+        f"prompt:{PROMPT}",
+    }
+
+
 def test_llm_only_applies_the_persona_and_the_temperature_only():
     applied = {pair for pair, spec in CATALOG.items() if spec.llm_only}
     assert applied == {("set", "temperature"), ("set", "persona"), ("pin", "persona"), ("remove", "persona")}
@@ -136,5 +178,5 @@ def test_a_name_is_trimmed():
 
 
 def test_a_target_key_round_trips():
-    for raw in ("temperature", "skills", f"skill:{SKILL}", f"prompt:{PROMPT}"):
+    for raw in ("temperature", "skills", f"skill:{SKILL}", f"prompt:{PROMPT}", *REMOVABLE):
         assert parse_target(raw).key == raw
