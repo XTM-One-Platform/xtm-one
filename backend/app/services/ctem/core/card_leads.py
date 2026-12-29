@@ -21,6 +21,8 @@ EXPOSURE_LEAD = "Exposure proven:"
 
 ASSETS_LEAD = "Assets:"
 MEASUREMENT_LEAD = "OpenCRQ measurement:"
+#: What accepting the risk on this card covers (#7282): first among the platform's lines, so no cut takes it.
+ACCEPT_COVERS_LEAD = "Accepting covers "
 #: The answer a new decision replaces, and what changed since (#6580).
 PREVIOUS_ANSWER_LEAD = "Previous answer:"
 
@@ -121,6 +123,7 @@ PLATFORM_LEADS = (
     EXPOSURE_LEAD,
     ASSETS_LEAD,
     MEASUREMENT_LEAD,
+    ACCEPT_COVERS_LEAD,
     PREVIOUS_ANSWER_LEAD,
     NOT_PLAYABLE_LEAD,
     PARTIAL_LEAD,
