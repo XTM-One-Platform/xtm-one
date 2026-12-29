@@ -2,7 +2,7 @@
 
 """The primary assets a CTEM signal reaches through the asset inventory (#1591, S3).
 
-The scope gate (``ctem_scope_gate.decide``) reads criticality from the
+The scope gate (``scope_gate.decide``) reads criticality from the
 organization profile; this module adds the path the profile alone cannot
 follow: software named by a signal -> the inventory assets that run it (the
 asset's software list, the software an endpoint source such as Intune,
@@ -144,7 +144,7 @@ def decision_assets(decision: Any) -> list[str]:
 def decision_assets_cut(decision: Any) -> bool:
     """Whether a gate decision proved its reach on more links than it kept (pure, #6705).
 
-    A record keeps the first links (``ctem_scope_gate.PRIMARY_ASSET_HOPS_KEPT``) and counts them all in
+    A record keeps the first links (``scope_gate.PRIMARY_ASSET_HOPS_KEPT``) and counts them all in
     ``primary_assets_total``. It does not say how many of the others are proven: they may be as soon as one
     kept link is, and :func:`decision_assets` then lists only a part of the assets. A record whose kept links
     are all inferred gives the case no asset by its links, so none is missing from what it lists.
@@ -204,7 +204,7 @@ def decision_images_not_read(decision: Any, signal: Any = None) -> list[str]:
     """#6672: the container images of a finding whose repository is held, that no inventory read, in order.
 
     They are not listed as hosts not in the inventory, but they may still ship the old package: a patch
-    case keeps them as unverified members (``ctem_case_versions.patch_member_rows``).
+    case keeps them as unverified members (``case_versions.patch_member_rows``).
     """
     return _unmatched_and_images(decision, signal)[1]
 

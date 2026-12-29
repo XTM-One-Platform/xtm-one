@@ -1642,7 +1642,7 @@ async def get_ctem_case_chat(
 ) -> dict[str, Any]:
     """Who a chat about the case opens with (#4629): the owning fleet's orchestrator, or why none can.
 
-    ``reason`` is one of ``ctem_case_chat.REASONS`` when ``available`` is false.
+    ``reason`` is one of ``case_chat.REASONS`` when ``available`` is false.
     """
     _case, target = await _case_chat_target(db, case_id, user)
     answer: dict[str, Any] = target.as_dict()

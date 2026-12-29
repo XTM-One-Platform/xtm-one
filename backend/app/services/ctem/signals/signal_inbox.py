@@ -4,7 +4,7 @@
 
 OpenCTI never retries a webhook: a signal-source delivery answered 429/503, or held
 past the sender's timeout, is lost. During a case-opened storm the recorders
-(``source_events.note_event``, ``ctem_analyst_mark.note_event``,
+(``source_events.note_event``, ``analyst_mark.note_event``,
 ``openaev_deliveries.note_event``) waited on a saturated pool and loop while the
 request held its slot. The webhook now writes the verified delivery here in one
 short transaction and answers ``202`` at once (:func:`accept`); :func:`~app.services.ctem.cases.inbox_drain.drain`, run by

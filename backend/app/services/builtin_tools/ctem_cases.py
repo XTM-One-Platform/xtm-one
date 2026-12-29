@@ -89,7 +89,7 @@ _SOURCE = "builtin:ctem_cases"
 _BULK_TIME_BUDGET_SECONDS = 150.0
 #: The clock the budget reads (monotonic; a test replaces it).
 _bulk_clock = time.monotonic
-#: ``ctem_cases.check_transition``'s refusal of a move to the state the case is in (#4579).
+#: ``cases.check_transition``'s refusal of a move to the state the case is in (#4579).
 _ALREADY_IN_STATE = "the case is already {state}"
 #: Why a reason sent alone on an accepted case was not written (#6126): the person whose words it is.
 REASON_BY_NEEDED = (
@@ -365,7 +365,7 @@ def control_change_texts(change: dict[str, Any], case_title: object) -> tuple[st
 #: Every case state, read from the model so a new state reaches the counts and the enum (#857).
 _STATES: tuple[str, ...] = CASE_STATES
 #: The ``signal_type`` values of ``list_ctem_cases`` (#4208): the REST list's, a trigger path or
-#: ``none`` (``ctem_cases_view.NO_SIGNAL_TYPE``) for a case with no signal the caller sees.
+#: ``none`` (``cases_view.NO_SIGNAL_TYPE``) for a case with no signal the caller sees.
 _SIGNAL_TYPE_VALUES: tuple[str, ...] = (*TRIGGER_PATHS, "none")
 #: History events one ``get_ctem_case`` answer carries.
 _HISTORY_PAGE = 20
@@ -1035,7 +1035,7 @@ def _bounded_issues(
 ) -> dict[str, Any]:
     """*rendered* with one page of issues from *offset*, the total, a truncated flag and *extra* (#2092, #2681).
 
-    The issues come ranked (``ctem_cases_view.hydrate``), Restricted rows last, so
+    The issues come ranked (``cases_view.hydrate``), Restricted rows last, so
     the page keeps the ones that matter; the counts and scores stay those of the case.
     A page holds at most *limit* rows (:data:`_ISSUE_PAGE` at most) and stops filling
     before the whole answer passes :data:`_ANSWER_BUDGET` characters (``page_cut_by``
@@ -1096,7 +1096,7 @@ def _same_gate(events: list[Any], gate: dict[str, Any]) -> bool:
     An identical decision written again (a retried call after a timeout) is not
     recorded twice. An ``answered`` write is matched on the answer alone, never on
     who answered (#4774): the platform records a person's answer with their user id
-    (``ctem_gate_answer.apply_answer``) and the "Gate answered" run writes it again
+    (``gate_answer.apply_answer``) and the "Gate answered" run writes it again
     with a name or its own id. The newest event of the gate already ``answered``
     (no ``waited`` after it) with the same option, or with no option (a free-text
     answer the run maps to one), is that decision; another option is a new answer. A write naming its

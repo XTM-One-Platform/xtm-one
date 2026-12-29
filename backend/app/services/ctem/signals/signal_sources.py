@@ -7,7 +7,7 @@ section 2bis) lists, per trigger path, the sources that can fire it and whether
 each is bound for the caller. Three kinds of source:
 
 - ``listener``: an integration's webhook delivery a row of
-  ``ctem_signal_listeners.LISTENERS`` maps to the path. Bound when an
+  ``signal_listeners.LISTENERS`` maps to the path. Bound when an
   integration of that provider is connected and visible to the caller.
 - ``pass``: a scheduled XTM One pass reading a provider (the attack-surface
   pass of CTEM-26, the evidence health pass of CTEM-28). Bound when the pass
@@ -662,7 +662,7 @@ async def last_deliveries(db: AsyncSession, providers: Any) -> dict[tuple[str, s
 async def _added_integration_ids(db: AsyncSession, organization_id: Any) -> list[uuid.UUID]:
     """The integrations the organization added as signal sources (#6998); none on a read failure.
 
-    Every CTEM right already reads their name and state (``ctem_added_sources.list_sources``), so the status of a
+    Every CTEM right already reads their name and state (``added_sources.list_sources``), so the status of a
     path counts them for a reader who cannot open them.
     """
     providers = {s.provider for sources in source_paths.PATH_SOURCES.values() for s in sources}

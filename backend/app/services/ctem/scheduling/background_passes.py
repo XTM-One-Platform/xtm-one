@@ -249,7 +249,7 @@ async def release_session(db: Any, name: str) -> None:
 
 
 def session_unusable(exc: BaseException) -> bool:
-    """#4687: whether *exc* left the pass's session unusable (``ctem_scope_gate_store.session_unusable``)."""
+    """#4687: whether *exc* left the pass's session unusable (``scope_gate_store.session_unusable``)."""
     return ctem_scope_gate_store.session_unusable(exc)
 
 
@@ -338,7 +338,7 @@ _drain_loop_running = False
 #: #6288 slice 2: whether this process leaves the signal inbox to sibling processes that drain it on their own loop.
 _inbox_elsewhere = False
 #: #6288 slice 2: whether this process's drains keep the ``signal_inbox`` pass-run record. Exactly one inbox process
-#: keeps it: ``ctem_pass_runs.track`` holds one record, one alive key and one history per pass name, so two drains
+#: keeps it: ``pass_runs.track`` holds one record, one alive key and one history per pass name, so two drains
 #: tracked side by side would mark each other ``interrupted`` and overwrite each other's counts.
 _tracks_signal_inbox = True
 
@@ -971,7 +971,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
 )
 
 
-#: #4703: the tracked id of a pass whose display name does not spell it (``ctem_pass_runs.PASS_NAMES``).
+#: #4703: the tracked id of a pass whose display name does not spell it (``pass_runs.PASS_NAMES``).
 _PASS_ID_OVERRIDES = {"inventory evaluation": "inventory_staleness"}
 
 
@@ -1046,7 +1046,7 @@ async def cancelled_passes(names: tuple[str, ...] | None = None) -> dict[str, di
 
 def pass_budget(name: str) -> float:
     """#4524: the seconds pass *name* may work: :data:`~app.services.ctem.scheduling.pass_budget.PASS_BUDGET_SECONDS`, longer for the new-signal recheck
-    while its backlog is high (``ctem_scope_gate_store.new_recheck_budget``); every other pass keeps its own."""
+    while its backlog is high (``scope_gate_store.new_recheck_budget``); every other pass keeps its own."""
     if name != "new-signal recheck":
         return ctem_pass_budget.PASS_BUDGET_SECONDS
 
@@ -1157,7 +1157,7 @@ def loop_sleep(elapsed: float, *, ran: bool) -> float:
     """#4524 slice 3: the seconds the loop sleeps after a cycle that took *elapsed* seconds.
 
     :data:`LOOP_SECONDS`, except after a cycle this process ran while the new-signal backlog is high
-    (``ctem_scope_gate_store.new_backlog_high``): then what is left of :data:`LOOP_SECONDS`, never less than
+    (``scope_gate_store.new_backlog_high``): then what is left of :data:`LOOP_SECONDS`, never less than
     :data:`BACKLOG_LOOP_MIN_SECONDS`, so a long drain cycle is not followed by a whole cadence of sleep.
     """
     if not ran:

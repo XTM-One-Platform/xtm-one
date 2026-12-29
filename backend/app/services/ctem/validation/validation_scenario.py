@@ -673,8 +673,8 @@ def scenario_of(events: list[Any]) -> dict[str, Any] | None:
 def validation_copy_of(validations: object) -> str | None:
     """#4934: the scenario the newest linked validation simulation ran when it is a copy, else ``None`` (pure).
 
-    A validation entry carries ``copy_scenario_id`` once the boot repair linked the copy its
-    simulation ran (:mod:`app.services.ctem.repairs.openaev_copy_repair`); a case run in place has none.
+    A validation entry carries ``copy_scenario_id`` when its simulation ran a copy
+    of the scenario; a case run in place has none.
     """
     rows = [v for v in validations if isinstance(v, dict)] if isinstance(validations, list) else []
     for entry in reversed(rows):
@@ -1093,7 +1093,7 @@ def runs_scenario(provider: str | None) -> bool:
     return (provider or "").strip().lower() == SCENARIO_PROVIDER
 
 
-#: The case history kind of a declared launch window (``ctem_validation_window.HISTORY_KIND``, #3620).
+#: The case history kind of a declared launch window (``validation_window.HISTORY_KIND``, #3620).
 _LAUNCH_KIND = "validation_window"
 #: The issue prefix a launch window carries before its simulation id.
 _LAUNCH_ISSUE = "openaev:"

@@ -94,7 +94,7 @@ EcosystemVersionKey = tuple[str, str, str, str]
 
 
 def purl_ecosystem(purl: Any) -> str:
-    """The language ecosystem a purl names (``ctem_product_identity.ECOSYSTEM_TARGETS``), else empty (#3910)."""
+    """The language ecosystem a purl names (``product_identity.ECOSYSTEM_TARGETS``), else empty (#3910)."""
     return identity_match.ecosystem(str(purl or "").strip()) or ""
 
 

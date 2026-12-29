@@ -29,7 +29,7 @@ an administrator, else nothing is read or changed.
   With ``routes`` instead of ``job_id`` it is ``POST /ctem-signals/resync``
   (#3217): those routes replayed now with no purge, so the signals already
   recorded are decided again after a fix; deletes nothing.
-- ``run_ctem_pass``: one scheduled pass now (``ctem_signal_resync.resync_passes``
+- ``run_ctem_pass``: one scheduled pass now (``signal_resync.resync_passes``
   for one name), refused while a purge job runs; it answers the profile settings
   the pass runs with, and ``dry_run`` answers them alone (#3059).
 - ``evaluate_ctem_signals``: ``POST /ctem-signals/evaluate`` (one page under a
@@ -37,7 +37,7 @@ an administrator, else nothing is read or changed.
   ``POST /ctem-signals/{id}/evaluate``.
 - ``count_ctem_signals``: the signals counted by trigger path, state, gate
   ``reason_code``, source or the hour of the latest decision, no rows
-  (``ctem_signals.count_signals``). Since #4500 ``recorded_since`` filters on
+  (``signals.count_signals``). Since #4500 ``recorded_since`` filters on
   the creation time the ``recorded_*`` buckets read (``since`` stays the last
   sighting, which moves), and the answer names the time each filter and bucket
   reads (``time_basis``).
@@ -66,7 +66,7 @@ an administrator, else nothing is read or changed.
   deferral reason, and the first deliveries of the claim order (``head``, no
   payload). Without it the answer carries ``signal_inbox``, the short reading.
 - ``run_ctem_findings_reader`` (#5342): ``POST /exposure-findings/intake/{integration_id}/read-now``,
-  the findings read of one code findings source integration started now (``ctem_code_findings_sync.start_read_now``);
+  the findings read of one code findings source integration started now (``code_findings_sync.start_read_now``);
   a write; refused with the running job while a read of that provider runs.
 
 XTM One mode only (the group is). Design: ``dev-docs/ctem-signals.md``.
@@ -181,7 +181,7 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
 
     The attack surface from its latest committed pass record; the inventory evaluation and the
     evidence health pass from the outcome each keeps after a run (30 days). ``runs`` (#3059): the
-    last run of every pass of ``ctem_pass_runs.PASS_NAMES``, the lookup retry and new-signal
+    last run of every pass of ``pass_runs.PASS_NAMES``, the lookup retry and new-signal
     recheck passes included. ``signal_inbox_depth`` (#4172): the verified deliveries waiting in the
     signal inbox (``None`` when it cannot be read), beside the inbox pass's last run;
     ``signal_inbox_dead_lettered`` (#4280): the deliveries kept out of the drain past an attempt cap.
@@ -270,7 +270,7 @@ async def _surface_outcome(db: Any, organization_id: uuid.UUID) -> dict[str, Any
 
 
 async def named_pass_outcome(db: Any, organization_id: uuid.UUID, name: str) -> dict[str, Any]:
-    """#4414: pass *name* alone (a name of ``ctem_pass_runs.PASS_NAMES``): its last run, and the
+    """#4414: pass *name* alone (a name of ``pass_runs.PASS_NAMES``): its last run, and the
     outcome or inbox figures only that pass keeps; never the other passes."""
     from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
     from app.services.ctem.core import pass_records
@@ -298,7 +298,7 @@ async def named_pass_outcome(db: Any, organization_id: uuid.UUID, name: str) -> 
 async def ticket_priority_view(db: Any, target: Any) -> dict[str, Any]:
     """The priority map of one ticket behaviour an agent reads (#3079, #5258): the stored map, the program
     defaults of the provider, and the priority names its project offers (``None``: not read); the provider
-    specifics live in ``ctem_ticketing.priority_options`` (invariant 18)."""
+    specifics live in ``ticketing.priority_options`` (invariant 18)."""
     from app.services.ctem.ticketing import ticketing
 
     sync = getattr(target, "sync", None)
@@ -868,7 +868,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     async def inbox_read(group_by: Any) -> str:
         """#4281: the signal inbox's composition, rates and claim head for an administrator; read only.
 
-        *group_by* names the dimensions (``ctem_signal_inbox_metrics.DIMENSIONS``), comma-separated
+        *group_by* names the dimensions (``signal_inbox_metrics.DIMENSIONS``), comma-separated
         or a list; ``true`` or ``all`` reads provider and event key.
         """
         from app.core.database import async_session, intake_session

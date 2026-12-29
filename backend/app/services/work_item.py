@@ -3143,7 +3143,7 @@ async def _refuse_withdrawing_held_close(db: Any, item: WorkItem, writer: Compan
 async def _end_withdrawn_gate(db: Any, item: WorkItem, now: datetime) -> None:
     """A CTEM gate decision cancelled ends its gate's wait as withdrawn, never answered (#4777).
 
-    Any other item writes nothing (``ctem_gate_answer.pair_withdrawn`` reads its key first).
+    Any other item writes nothing (``gate_answer.pair_withdrawn`` reads its key first).
     Never raises: the cancel stands whatever the case bookkeeping does.
     """
     from app.services.ctem.cases import gate_answers
@@ -6428,7 +6428,7 @@ async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
 def accepts_risk_option(correlation_key: object, option: dict[str, Any], ask: dict[str, Any] | None = None) -> bool:
     """Whether *option* accepts the risk of a CTEM gate decision keyed *correlation_key* (#5174, #5298, #6001). Pure.
 
-    Any CTEM gate since #6001 (``ctem_gate_answer.option_accepts``): on the dedicated ``ctem.accept_risk`` gate
+    Any CTEM gate since #6001 (``gate_answer.option_accepts``): on the dedicated ``ctem.accept_risk`` gate
     the option of the card's *ask* that carries ``accepted_until`` is the accept (#6752); elsewhere the option
     names the risk.
     """
@@ -6446,7 +6446,7 @@ def answered_as_person(uid: object, acting_as: str | None) -> bool:
 
     A delegated agent answers with the user id of the person it acts for and *acting_as* set
     (``decision_router.answer_decision``, surface ``delegate``): that answer is not the person's and
-    never records a CTEM acceptance (``ctem_gate_answer.ACCEPT_NEEDS_PERSON``).
+    never records a CTEM acceptance (``gate_answer.ACCEPT_NEEDS_PERSON``).
     """
     return uid is not None and not (acting_as or "").strip()
 
@@ -6457,7 +6457,7 @@ def accepts_as_person(correlation_key: object, *, from_card: bool, by_person: bo
     Every CTEM gate (#6001; the two accept gates since #5483) accepts on the web card and on every channel
     that records the answer as the person (inbox, chat card, decision link, ``record_decision_answer``),
     never as an agent; what the channel did not ask (the reason, the review date) is carried by
-    ``ctem_gate_answer.option_acceptance``.
+    ``gate_answer.option_acceptance``.
     """
     from app.services.ctem.cases import gate_answers
 
@@ -6519,14 +6519,14 @@ async def answer_work_item(
     *from_card*: the answer comes from the decision card (the API). An accept-risk option of a
     CTEM remediation decision answered there takes *text* as the reason and *accepted_until* as
     the review date, and moves the case to ``accepted_risk`` (#5174,
-    ``ctem_gate_answer.apply_answer``); either missing refuses the answer, nothing written. On the
+    ``gate_answer.apply_answer``); either missing refuses the answer, nothing written. On the
     dedicated ``ctem.accept_risk`` gate what the person did not send is what the option carries
-    (``ctem_gate_answer.option_acceptance``, #5298): its date, its label; there the option
+    (``gate_answer.option_acceptance``, #5298): its date, its label; there the option
     that carries ``accepted_until`` accepts (#6752), given by a person on any channel (#5445).
 
     *held_since*: when the person gave the answer, set by the platform alone when it applies a not-relevant
     close held for joined signals after a re-check found nothing changed (#6580,
-    ``ctem_held_close.apply_held_answers``); the conditions are read again here, under the item's lock.
+    ``held_close.apply_held_answers``); the conditions are read again here, under the item's lock.
 
     *ask_revision* is the revision of the card the person read (``decision_ask.card_revision``): the
     platform widened the card since (a re-test joined a launch approval, #7131), the answer is refused

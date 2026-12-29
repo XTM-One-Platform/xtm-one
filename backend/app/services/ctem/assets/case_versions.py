@@ -723,7 +723,7 @@ def patch_read_plan(
 
     A product the case's own label or signals (*named*) name with no fix of its own is read against the one fix whose
     product its name carries (``Microsoft Edge WebView2 Runtime`` against Microsoft Edge's), the rule the scope gate's
-    products follow (``ctem_case_gate_products.fix_of``). One read per label, first fix kept.
+    products follow (``case_gate_products.fix_of``). One read per label, first fix kept.
     """
     given = [(product, fixed) for product, fixed in products if product.strip()]
     plan: list[tuple[str, str | list[str]]] = []
@@ -2386,7 +2386,7 @@ async def names_of_several(db: AsyncSession, case: Any, rows: Iterable[dict[str,
     """The names of the affected-asset *rows* several inventory assets carry and the case settles on none (#6705).
 
     One statement; the rest only when a name is shared. A name the case settles (:func:`_case_names`, the rule of the
-    totals and of the closes, then the device id of ``ctem_case_assets.resolve_named_rows``) gives its row that
+    totals and of the closes, then the device id of ``case_assets.resolve_named_rows``) gives its row that
     ``asset_id``; any other marks its row ``ambiguous``. Raises when the inventory cannot be read.
     """
     organization_id = getattr(case, "organization_id", None)
@@ -2783,7 +2783,7 @@ def set_apart_is_whole(answer: Mapping[str, Any]) -> bool:
 def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, str] | None = None) -> dict[str, Any]:
     """*answer* (a patch case's :func:`assets_for_case`) with the members no affected product runs on set apart (#4331, pure).
 
-    Run after the inventory rows are marked (``ctem_case_assets.mark_inventory_rows``). A member the
+    Run after the inventory rows are marked (``case_assets.mark_inventory_rows``). A member the
     inventory holds but reads none of the case's products on is not affected: ``affected`` false,
     ``apart_reason`` :data:`APART_PRODUCT_NOT_SEEN`, listed after the exposed rows and before the
     fixed ones, counted in ``not_affected_count`` and out of ``exposed_count``. An asset outside the
@@ -3379,7 +3379,7 @@ async def _read_scope_ids(
 ) -> set[str]:
     """The ids of the organization's assets *names* name (#3891), as the case page finds them (#6705).
 
-    ``ctem_case_assets.matches_of_names``: one read when every name is one an asset shows, two more for the names
+    ``case_assets.matches_of_names``: one read when every name is one an asset shows, two more for the names
     left (a former name, another spelling). *found*, when given, takes the ids of each folded name. Raises when
     the inventory cannot be read.
     """

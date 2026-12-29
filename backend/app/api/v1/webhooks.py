@@ -1950,10 +1950,10 @@ async def _note_ctem_delivery(
 ) -> None:
     """Hand a delivery to the CTEM listeners (#826) without holding the request on its recording (#6119).
 
-    A verified delivery a listener records (``ctem_signal_listeners.records_event``) of any provider but one
+    A verified delivery a listener records (``signal_listeners.records_event``) of any provider but one
     recorded on the request (``WebhookAdapter.signals_on_request``: its route runs recorders of its own after it,
     on the same delivery) is written to the durable signal inbox
-    (``ctem_signal_inbox.accept``, #2570) and recorded by its drain on the worker, off the web loop and on the
+    (``signal_inbox.accept``, #2570) and recorded by its drain on the worker, off the web loop and on the
     intake engine: an Aikido issue delivery read its issue detail, its repository, upserted its finding and
     recorded its signal inline, 31 to 47 s a request, and a burst of them took the web pods to the OOM kill.
     An unverified delivery records nothing (``note_event`` refuses it), nor does Copilot mode: nothing is
@@ -4070,8 +4070,8 @@ async def receive_ctem_webhook_source(source_id: str, request: Request) -> dict:
     ``X-XTM-Signature: sha256=<hex HMAC-SHA256 of the raw body>`` with the
     source's own secret: a wrong or missing signature answers 401 and records
     nothing, the source on or off. A verified delivery to a source that is on
-    records one signal on its path (``ctem_webhook_sources.receive``); fleets
-    subscribe through ``ctem_signal.recorded``. No run starts here.
+    records one signal on its path (``webhook_sources.receive``); fleets
+    subscribe through ``accepted_presence.recorded``. No run starts here.
     """
     from app.api.v1.helpers import parse_path_id
     from app.models.ctem_webhook_source import CtemWebhookSource
@@ -4127,10 +4127,10 @@ async def receive_signal_source_webhook(
     ``webhook_secret`` (``X-Webhook-Token`` / ``X-OpenAEV-Token``), a
     per-source throttle and the delivery de-duplication. A verified delivery
     is written to the durable inbox and answered at once (#2570:
-    ``ctem_signal_inbox.accept``); the autonomous tick then records its signal
+    ``signal_inbox.accept``); the autonomous tick then records its signal
     (``source_events.note_event``) and moves the CTEM cases an OpenAEV
     result concerns (``openaev_deliveries.note_event``);
-    fleets subscribe through ``ctem_signal.recorded``. A source that is off or
+    fleets subscribe through ``accepted_presence.recorded``. A source that is off or
     unknown is ignored, so disabling it stops its deliveries at once.
 
     #2584: the inbox drain records on its own connection budget

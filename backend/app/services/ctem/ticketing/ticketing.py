@@ -18,7 +18,7 @@ integration id, a project, and the ticket behaviour and eligibility
   (:func:`correlation_of`), written on the ticket by its adapter. A replayed
   ``ctem_case.opened``, a retried run or a second fleet read finds the ticket again
   instead of creating a second one.
-- ``ctem_ticket_contract.map_status`` turns the system's status into a case ticket status
+- ``ticket_contract.map_status`` turns the system's status into a case ticket status
   (``open``, ``in_progress``, ``done``, ``cancelled``), the customer's
   ``status_map`` first, then the system's own categories.
 - Every write lands on ``case.tickets`` through
@@ -494,7 +494,7 @@ def draft_of(
     *preconditions* are the owner checks of the remediation option chosen (#2947), written
     before the approved steps so whoever works the ticket reads them first. *assets* (#4331) are the
     affected asset names of a patch case and how many more, the case page's affected set
-    (``ctem_case_versions.ticket_assets``): a member no affected product runs on is never listed.
+    (``case_versions.ticket_assets``): a member no affected product runs on is never listed.
     *steps* (#4801) are the remediation steps a person approved at the case's Mobilize gate,
     written numbered under :data:`STEPS_HEADING` after the preconditions and before the header
     lines; only they are cut to the provider's description limit, the case link always kept.
@@ -6113,7 +6113,7 @@ def _label_of(ask: Any, option: Any, label: Any = None) -> Any:
 def plan_of_decision(payload: Any, ask: Any = None, option: Any = None, label: Any = None) -> tuple[list[str], str]:
     """The approved remediation steps of a Mobilize decision and their source (#4801, #6005), else ``([], "")``. Pure.
 
-    #6637: nothing unless the answer approves (``ctem_gate_answer.approves_mobilize``): an option that refuses,
+    #6637: nothing unless the answer approves (``gate_answer.approves_mobilize``): an option that refuses,
     holds, waits or closes approved no step, and neither did an answer in the person's own words.
     """
     if not gate_answer.approves_mobilize(option, _label_of(ask, option, label)):
@@ -6478,7 +6478,7 @@ async def person_ticket_links(db: AsyncSession, rendered: Sequence[dict[str, Any
 async def adapter_for(db: AsyncSession, *, target: Any, repository: str = "") -> TicketingAdapter | str:
     """The adapter of a ticket behaviour, or the reason there is none (shown on the case).
 
-    *target* is a ticket behaviour (#5258, ``ctem_ticket_behaviors.Behavior`` or its
+    *target* is a ticket behaviour (#5258, ``ticket_behaviors.Behavior`` or its
     fields); ``None`` answers not connected. A behaviour whose ``repository_mode`` is
     ``finding`` files in *repository* (the finding's), else in its fixed one.
     """
@@ -6507,7 +6507,7 @@ async def adapter_for(db: AsyncSession, *, target: Any, repository: str = "") ->
 async def target_problem(db: AsyncSession, target: Any) -> dict[str, str] | None:
     """Why one ticket behaviour cannot be saved, or ``None`` (the behaviour save calls it, #5258).
 
-    *target* is the behaviour's fields (``ctem_ticket_behaviors.TicketBehaviorFields`` or a
+    *target* is the behaviour's fields (``ticket_behaviors.TicketBehaviorFields`` or a
     ``Behavior``). The refusal is the 422 ``detail`` as is: ``field`` (the path in the
     behaviour, the dialog draws on it), ``code`` (a fix code the dialog words in the reader's
     language, #2887 UX B1), ``message`` (the English sentence, logs and API clients).
@@ -6652,7 +6652,7 @@ async def assignee_name(db: AsyncSession, target: Any) -> str | None:
 async def assignee_names(db: AsyncSession, targets: list[Any]) -> list[str | None]:
     """The display names of the default assignees of *targets*, in order, ``None`` when not resolved (#5394).
 
-    Each target is a ticket behaviour (``ctem_ticket_behaviors.Behavior`` or its fields). The stored
+    Each target is a ticket behaviour (``ticket_behaviors.Behavior`` or its fields). The stored
     value is an account id, read through the project's assignable users, unless the system declares
     that it is already the name of the person (``assignee_is_name``). An empty assignee, an
     integration without an adapter, a lookup that fails or times out answer ``None``,

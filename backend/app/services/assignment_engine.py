@@ -12791,7 +12791,7 @@ async def _ctem_case_gone(db: AsyncSession, run: Any) -> bool:
 
     Every event the run carries is read, a batch included: an event of a case
     deleted and never merged is dropped, an event of a case merged away is
-    followed to its survivor (``ctem_case_run_start.events_start``). When some
+    followed to its survivor (``case_run_start.events_start``). When some
     events remain, the run's payload keeps only them, its context is re-headed
     on the first one (so ``batch_split`` and the #2289 start check read a live
     case) and names what was dropped; ``True`` only when none remains.
@@ -12840,7 +12840,7 @@ async def trim_platform_event_queues(db: AsyncSession) -> dict[Any, int]:
 
     Answers the skipped count per assignment. ``ctem_case.opened`` and ``ctem_case.stalled`` are
     raised again by their source (``platform_events.RE_RAISED_EVENTS``: an unrun case is caught up
-    by ``ctem_case_routing.catch_up``, a case left waiting on nobody is raised stalled again), so
+    by ``case_routing.catch_up``, a case left waiting on nobody is raised stalled again), so
     their delivery past ``ASSIGNMENT_QUEUE_MAX_DEPTH`` is dropped, never queued past it
     (``platform_events._deliver``); the once-only CTEM events (SLA breach, resolution, reopening,
     signals) are never trimmed. This trims the

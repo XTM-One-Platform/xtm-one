@@ -18,7 +18,7 @@ run in a strict order, one job at a time on the platform:
    their tick for the whole job (:func:`~app.services.ctem.cases.intake_pause.job_running`).
 2. **Purge.** The cases a signal opened or joined (a signal names it, or its
    history or members say a signal did) are deleted :data:`CASE_BATCH` at a time
-   through ``ctem_case_delete.delete_cases``: members, history, open work items,
+   through ``case_delete.delete_cases``: members, history, open work items,
    armed timers, coverage, one tombstone audit row per case, no orphan. Then every
    signal, :data:`SIGNAL_BATCH` per transaction. Then the "already raised" state
    kept outside ``ctem_signals``: the attack surface pass's
@@ -83,7 +83,7 @@ logger = logging.getLogger(__name__)
 
 #: The word the administrator types to start the purge.
 CONFIRM_WORD = "PURGE"
-#: Cases one delete transaction removes (``ctem_case_delete.MAX_CASES``).
+#: Cases one delete transaction removes (``case_delete.MAX_CASES``).
 CASE_BATCH = 200
 #: Signals one delete transaction removes.
 SIGNAL_BATCH = 1000
@@ -188,7 +188,7 @@ async def _replay_refused(
 def _hand_made() -> Any:
     """The cases a person or an agent made by hand (#3114): a ``created`` event to ``manual``.
 
-    The same reading as ``ctem_case_delete.origin`` (``split``). ``remediation_kind`` ``manual``
+    The same reading as ``case_delete.origin`` (``split``). ``remediation_kind`` ``manual``
     alone is not enough: a signal with no known fix opens an automatic case of that kind.
     """
     return exists().where(
@@ -202,7 +202,7 @@ def _signal_cases(*, keep_manual: bool = False) -> Any:
     With *keep_manual*, a case made by hand (:func:`_hand_made`) is never one of them (#3114).
     A demo copy (#3475) never is either: it copies its source's ``signal`` members and history
     but no signal points to it; only the demo-case delete removes it. A case that only held a
-    signal never is on that event alone (#6729), as ``ctem_case_delete.origin`` reads it.
+    signal never is on that event alone (#6729), as ``case_delete.origin`` reads it.
     """
     named = select(CtemSignal.case_id).where(CtemSignal.case_id.is_not(None))
     member = exists().where(CtemCaseIssue.case_id == CtemCase.id, CtemCaseIssue.source == "signal")
@@ -254,7 +254,7 @@ _ARTIFACT_KINDS = ("threat_package", "scenario")
 
 
 async def _artifacts(db: AsyncSession, cases: list[CtemCase]) -> list[dict[str, Any]]:
-    """The module artifacts *cases* recorded (``ctem_case_artifacts.artifacts_of``), read before their delete."""
+    """The module artifacts *cases* recorded (``case_artifacts.artifacts_of``), read before their delete."""
     if not cases:
         return []
     history: dict[uuid.UUID, list[CtemCaseEvent]] = {c.id: [] for c in cases}
@@ -418,7 +418,7 @@ async def snapshot_manual(sessions: Any, *, skip: Any = None) -> dict[str, int]:
     A signal recorded through the API or a tool under ``manual`` (:func:`_manual`, #2971) has no
     source a resync reads again: without this a purge loses it, and its case, for good. Each is kept
     as it was recorded (same recorder, provider, subject, evidence and dedupe key) in
-    ``ctem_signal_refused.MANUAL_KEY`` and recorded again through the normal intake once intake
+    ``signal_refused.MANUAL_KEY`` and recorded again through the normal intake once intake
     reopens, so it opens or joins its case as a live record would. Never raises: a signal that cannot
     be kept is counted ``not_kept``. *skip* (a condition) leaves out the signals the purge does not
     delete (a case made by hand holds them, #3114).
@@ -547,7 +547,7 @@ async def clear_raised_state(db: AsyncSession) -> dict[str, int]:
     the key gone. Every other host stays as it is.
 
     A raised port of path 5 or 7 also leaves its ``rearm_mark`` (#2634): when the resync's own
-    pass does not complete, ``ctem_attack_surface.reraise_held`` raises it again from the mark.
+    pass does not complete, ``attack_surface.reraise_held`` raises it again from the mark.
     """
     rows = list(
         (
@@ -821,7 +821,7 @@ async def run_job(
 ) -> dict[str, Any]:
     """Run one purge job to its end; the final status. Never raises: a failure is the status's ``error``.
 
-    *resync* runs step 3 when the job asked for it (``ctem_signal_resync.resync``);
+    *resync* runs step 3 when the job asked for it (``signal_resync.resync``);
     it reports its counts per path through the progress callback it is given.
     """
     if sessions is None:
@@ -1217,7 +1217,7 @@ class ResyncProgress:
 
     #4290: a route that ended without reading (unticked, listener off, no integration) counts
     in ``routes_skipped``, never in ``routes_done``. Each read counts on its route
-    (``ctem_signal_resync.current_route``): the route in flight has a live ``counts.routes``
+    (``signal_resync.current_route``): the route in flight has a live ``counts.routes``
     entry (``state`` ``running``) so ``sum(counts.routes[*].read) == read``, and
     ``counts.route_states`` says of every chosen route ``done``, ``skipped`` (with its reason),
     ``running`` or ``pending``.
@@ -1376,8 +1376,8 @@ async def start(
 ) -> dict[str, Any]:
     """Start a job in the background as *actor* (an administrator); its first status. :class:`PurgeBusyError` when one runs.
 
-    *windows* are the resync windows already validated (``ctem_signal_resync.validate_windows``);
-    *spans* and *skip* the per-source plan (``ctem_signal_resync.plan``, #2745), when one was sent.
+    *windows* are the resync windows already validated (``signal_resync.validate_windows``);
+    *spans* and *skip* the per-source plan (``signal_resync.plan``, #2745), when one was sent.
     *module_artifacts* is ``keep`` (default) or ``remove`` (#2857). *keep_manual* (default true)
     records the manual and agent-recorded signals again after the delete (#2880).
     """
@@ -1417,7 +1417,7 @@ class ResyncRefusedError(RuntimeError):
 def routes_plan(routes: Collection[str], sources: dict[str, Any] | None = None) -> dict[str, Any]:
     """The resync plan of *routes* alone (#3217): ``{windows, spans, skip, routes}``.
 
-    *routes* are ``ctem_signal_resync.route_keys`` entries (at least one); every other route and pass goes in
+    *routes* are ``signal_resync.route_keys`` entries (at least one); every other route and pass goes in
     ``skip``. *sources* sets a chosen route's window as the purge dialog does
     (``{route: {window, unit}}``). :class:`ctem_signal_resync.WindowError` on an unknown route or value.
     """

@@ -1007,7 +1007,7 @@ class EvidenceHealthPass(BaseModel):
 
 
 #: One source of a trigger path as ``provider:kind`` (``source_paths.source_key``); the kind is
-#: checked against ``ctem_signal_sources.SOURCE_KINDS`` in the validator, so a new kind (``sync``,
+#: checked against ``signal_sources.SOURCE_KINDS`` in the validator, so a new kind (``sync``,
 #: ``webhook``, ``cases_reader``) is never refused here (#3929: ``okta:sync`` and ``runzero:sync``).
 _SOURCE_KEY = re.compile(r"^[a-z0-9_-]{1,40}:([a-z_]{1,20})(:[a-z0-9_]{1,40})?$")
 
@@ -1026,7 +1026,7 @@ class SignalSourcesSettings(BaseModel):
     ``oauth_default`` stands for the provider's OAuth default app (the
     provider-level webhook route). Absent: every connected integration is used.
     ``pirs`` names, per path a PIR playbook feeds, the OpenCTI PIRs it listens
-    to (#2436): a path absent takes its default (``ctem_signal_sources.pir_selection``),
+    to (#2436): a path absent takes its default (``signal_sources.pir_selection``),
     an empty list provisions no playbook for that path.
     Set from the Sources tab of CTEM > Signals.
     """
@@ -1438,7 +1438,7 @@ def contract_fields() -> tuple[tuple[str, str], ...]:
 
 
 #: The contract fields whose empty value is a choice, not a gap (#6843): with no escalation
-#: threshold a remediation is "decided by policy" (``ctem_remediation_decision.decide``).
+#: threshold a remediation is "decided by policy" (``remediation_decision.decide``).
 OPTIONAL_FIELDS: frozenset[str] = frozenset({"risk_appetite.approval_threshold"})
 
 

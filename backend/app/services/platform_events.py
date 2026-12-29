@@ -845,7 +845,7 @@ TRAINING_JOB_EVENTS: tuple[str, ...] = (
 
 #: The events about an object whose readers only the object's own view decides
 #: (#933): a CTEM case is shared, its visibility is per viewer
-#: (``services/ctem_cases_view``); a CTEM signal is read by administrators and
+#: (``services/ctem/reporting/cases_view``); a CTEM signal is read by administrators and
 #: its recorder (#1409). Any scope may subscribe; each delivery is then
 #: checked by :func:`can_read_object` with the identity the run executes as.
 VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(

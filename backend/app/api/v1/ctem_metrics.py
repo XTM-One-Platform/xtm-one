@@ -59,7 +59,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-#: The products a stage of the loop reads (``ctem_verticals.STAGE_PRODUCTS``), whatever the vertical. Also what a
+#: The products a stage of the loop reads (``verticals.STAGE_PRODUCTS``), whatever the vertical. Also what a
 #: briefing's ``coverage`` names, as the run's auth failures name them.
 _POSTURE_PRODUCTS: tuple[str, ...] = tuple(
     product

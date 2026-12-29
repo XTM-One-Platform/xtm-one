@@ -3549,7 +3549,7 @@ _CTEM_F2_SIGNAL_FILTER: dict[str, Any] = {"trigger_path": "new_vulnerability", "
 
 
 def _ctem_f2_on_signal(facts: dict[str, Any]) -> dict[str, Any]:
-    """The ``ctem_signal.recorded`` subscription of one F2 triage run, *facts* its routing filter."""
+    """The ``accepted_presence.recorded`` subscription of one F2 triage run, *facts* its routing filter."""
     return {"event": "ctem_signal.recorded", "filter": {**_CTEM_F2_SIGNAL_FILTER, **facts}, "scope": "all"}
 
 
@@ -4361,7 +4361,7 @@ CTEM_RELEVANCE_WEIGHTS: dict[str, int] = {
 #: The one relevance rule of the threat response seed (#1678), with its exploitation floor (#3948,
 #: enforced by ``ctem_relevance_score``): the analyst persona, the
 #: orchestrator persona and the prompts below read it word for word. Its PIR half is the floor of
-#: the threat signal run (event field pir_floor_met, services/ctem_trigger_rules.pir_floor_met).
+#: the threat signal run (event field pir_floor_met, services/ctem/scoping/trigger_rules.pir_floor_met).
 CTEM_RELEVANCE_RULE = (
     "A threat is relevant when its relevance score reaches the prioritization policy's "
     "relevance_min_score_threat (read live with `get_ctem_cases_settings`, never a remembered value), or when an "

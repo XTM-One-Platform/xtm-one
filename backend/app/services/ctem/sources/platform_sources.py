@@ -90,7 +90,7 @@ PIR_PLAYBOOK_ENTITY_TYPES: tuple[str, ...] = (
 
 
 def path_label(path: str) -> str:
-    """The label of a trigger path as the Sources view shows it (``ctem_signals.PATH_CATALOG``)."""
+    """The label of a trigger path as the Sources view shows it (``signals.PATH_CATALOG``)."""
     return signals.PATH_CATALOG.get(path, (path, ""))[0]
 
 
@@ -119,7 +119,7 @@ def _opencti_pir_spec(path: str = "") -> dict[str, Any]:
 
 
 #: The OpenCTI types the live listener source delivers: every OpenCTI row of
-#: ``ctem_signal_listeners.LISTENERS`` (``has`` is the relationship type, which
+#: ``signal_listeners.LISTENERS`` (``has`` is the relationship type, which
 #: OpenCTI's ``entity_type`` filter matches on a relationship).
 LIVE_LISTENER_ENTITY_TYPES: tuple[str, ...] = (
     "Vulnerability",

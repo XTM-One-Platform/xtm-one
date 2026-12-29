@@ -436,7 +436,7 @@ class SignalCoverageRefusedError(SignalError):
 
 #: #6413: the suffix of a PIR desk triage signal's dedupe key, after ``pir-desk:hits:`` and the rule's id.
 PIR_DESK_TRIAGE_SUFFIX = ":triage"
-#: #6413: the hits dedupe key prefix (``ctem_scope_gate.PIR_DESK_HITS_PREFIX``), kept here to avoid an import cycle.
+#: #6413: the hits dedupe key prefix (``scope_gate.PIR_DESK_HITS_PREFIX``), kept here to avoid an import cycle.
 _PIR_DESK_HITS_PREFIX = "pir-desk:hits:"
 #: #6413: the evidence value of a triage verdict that covers only the rows reviewed.
 PARTIAL_VERDICT_SCOPE = "partial"
@@ -1389,7 +1389,7 @@ async def signal_case_progress(db: AsyncSession, signal: CtemSignal, *, admin: b
     """The :func:`case_progress` of *signal*'s case for the single-signal read (#4447), ``None`` without one.
 
     Its reader already holds a CTEM right, so it reads every case-bound signal member
-    (``ctem_cases_view.signal_members``) and so the case; a demo copy (#3475) is an
+    (``cases_view.signal_members``) and so the case; a demo copy (#3475) is an
     administrator's read alone, as on ``GET /ctem-cases/{id}``.
     """
     if signal.case_id is None:
@@ -2270,7 +2270,7 @@ async def get_signal(
     return (await db.execute(statement)).scalar_one_or_none()
 
 
-#: #6237: what a signal waiting for an OpenCTI read says it waits for (``ctem_scope_gate_store.WAITING_FOR_OPENCTI``).
+#: #6237: what a signal waiting for an OpenCTI read says it waits for (``scope_gate_store.WAITING_FOR_OPENCTI``).
 _WAITING_FOR_OPENCTI = "opencti"
 
 
@@ -2625,7 +2625,7 @@ SILENT_REASONS: dict[str, str] = {
 def silent_reason(row: dict[str, Any], evaluation: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Why a path that is on recorded no signal in 30 days, or ``None`` when it did or is not on (#2642).
 
-    *evaluation* is the last outcome of the path's own evaluation (``ctem_inventory_staleness.last_outcome``
+    *evaluation* is the last outcome of the path's own evaluation (``inventory_staleness.last_outcome``
     for path 6): it tells a sync failure from an inventory with nothing past the threshold.
     """
     if row.get("status") not in signal_sources.LIVE_PATH_STATUSES or int(row.get("count_30d") or 0) > 0:
@@ -2661,7 +2661,7 @@ def path_catalog(
 ) -> list[dict[str, Any]]:
     """The 12 trigger paths, with their default lens and whether a listener maps an event to them.
 
-    With *quiet* (``ctem_attack_surface.quiet_reasons``), a path with no signal in 30 days carries
+    With *quiet* (``attack_surface.quiet_reasons``), a path with no signal in 30 days carries
     ``quiet_reason``: why its pass raised nothing, as a code and its data (#2634).
 
     With *counts* (:func:`counts_by_path`), each path also carries its signals
@@ -2670,12 +2670,12 @@ def path_catalog(
 
     Every path also carries ``description`` and its ``sources``
     (``ctem_signal_sources``), each ``bound`` per *bound*, and ``status``
-    (``ctem_signal_sources.path_status``): ``error``, ``connected``,
+    (``signal_sources.path_status``): ``error``, ``connected``,
     ``not_set_up``, ``off``, ``not_connected`` or ``agents_api`` (no source:
     agents and the API only, never connected). With *activity* (:func:`activity_by_path`):
     ``count_30d`` and ``last_signal_at`` (#1189). With *by_source* (:func:`activity_by_source`),
     each source carries its own ``count_30d`` and ``last_signal_at`` (#2436). With *webhooks*
-    (``ctem_webhook_sources.path_sources_of``), each path also lists its signed webhook sources (#2506).
+    (``webhook_sources.path_sources_of``), each path also lists its signed webhook sources (#2506).
     Every path carries ``sources_enabled`` and ``sources_available``: its sources on, and its sources
     that could be on here (a source of a provider with no integration here never counts, #2506).
     With *activity*, a path that is on with no signal in 30 days carries ``silent_reason``

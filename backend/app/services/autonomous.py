@@ -165,7 +165,7 @@ _quota_flush_tick_counter = 0
 
 # ── CTEM metrics: no scheduling. Collected live, per-user, on dashboard load
 # (each request mints the acting user's JWT so OpenCTI/OpenAEV return only what
-# that user can see). See services/ctem_metrics_collector.build_posture_for_user.
+# that user can see). See services/ctem/reporting/metrics_collector.build_posture_for_user.
 
 # ── Trace storage maintenance scheduling ─────────────────────────────────────
 # Both counters are SEEDED AT their interval so the first tick after every
@@ -3287,7 +3287,7 @@ async def _run_autonomous_tick_inner() -> int:
         # token-minting limitation: a background job could mint each user's own
         # Ed25519 JWT via user_creds (the same per-user minting
         # assignment fan-out uses) if we ever wanted scheduled collection. See
-        # services/ctem_metrics_collector.build_posture_for_user. ---
+        # services/ctem/reporting/metrics_collector.build_posture_for_user. ---
 
         _tick_clock.mark("12")
         # --- 12. Usage telemetry export, once per install per interval ---

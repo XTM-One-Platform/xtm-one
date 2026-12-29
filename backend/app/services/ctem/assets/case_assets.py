@@ -379,7 +379,7 @@ async def case_device_ids(db: AsyncSession, case_id: Any) -> dict[str, str]:
     """Per folded asset name, the source device id a member signal of the case carries (#5987).
 
     A control member read from its source keeps its machine id (``evidence.device_id``), and a finding of an
-    inventory pass the record it was raised on (``ctem_case_signal_devices.record_ref``, #6854), so a name two
+    inventory pass the record it was raised on (``case_signal_devices.record_ref``, #6854), so a name two
     inventory assets carry still resolves to the one asset that source record belongs to. Never raises.
     """
     from app.models.ctem_signal import CtemSignal
