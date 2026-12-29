@@ -44,6 +44,7 @@ from typing import Any
 from app.services import ctem_exposure_read as exposure_read
 from app.services import ctem_finding_subject as finding_subject
 from app.services.ctem.assets import signal_facts, stated_versions
+from app.services.ctem.core import evidence_scores
 from app.services.ctem.scoping import same_finding as finding_marks
 from app.services.ctem_primary_assets import (
     FlawVersions,
@@ -457,61 +458,19 @@ def _evidence_list(evidence: dict[str, Any], *names: str) -> list[str]:
     return out
 
 
-def _float(value: object) -> float | None:
-    try:
-        return None if value is None or value == "" else float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
-
-
-#: #2631: the evidence keys a score is read from, in order: the gate's own, the OpenCTI listener's
-#: (``x_opencti_`` prefix removed), the GitHub advisory listener's.
-CVSS_EVIDENCE_KEYS: tuple[str, ...] = ("cvss", "cvss_base_score", "cvss_score")
-EPSS_EVIDENCE_KEYS: tuple[str, ...] = ("epss", "epss_score")
-KEV_EVIDENCE_KEYS: tuple[str, ...] = ("kev", "cisa_kev")
-
-
-def _score(evidence: dict[str, Any], keys: tuple[str, ...]) -> float | None:
-    """The first number *evidence* holds under *keys* (a ``{"score": x}`` object read too)."""
-    for key in keys:
-        value = evidence.get(key)
-        if isinstance(value, dict):
-            value = value.get("score")
-        if isinstance(value, bool):
-            continue
-        number = _float(value)
-        if number is not None:
-            return number
-    return None
-
-
-def evidence_score(evidence: Any, keys: tuple[str, ...]) -> float | None:
-    """#4362: the first number a signal's *evidence* holds under *keys*, ``None`` when none (pure)."""
-    return _score(evidence, keys) if isinstance(evidence, dict) else None
-
-
-def _kev(evidence: dict[str, Any]) -> bool:
-    """Whether *evidence* flags the vulnerability in CISA KEV (a ``"true"`` string read too)."""
-    for key in KEV_EVIDENCE_KEYS:
-        value = evidence.get(key)
-        if value is True or (isinstance(value, str) and value.strip().lower() == "true"):
-            return True
-    return False
-
-
 def signal_scores(facts: SignalFacts) -> dict[str, Any]:
     """#2631: the CVSS, EPSS and KEV of a signal, each with where it was read.
 
-    The evidence first (any key of :data:`CVSS_EVIDENCE_KEYS` / :data:`EPSS_EVIDENCE_KEYS`),
+    The evidence first (any key of ``evidence_scores.CVSS_KEYS`` / ``EPSS_KEYS``),
     then the vulnerability in OpenCTI, then the OpenCRQ CVE knowledge base (``facts.cve_*``,
     read by the store, #2966); ``None`` when none holds it, never a silent pass.
     """
     out: dict[str, Any] = {}
     for name, keys, remote, source in (
-        ("cvss", CVSS_EVIDENCE_KEYS, facts.cve_cvss, facts.cve_cvss_source),
-        ("epss", EPSS_EVIDENCE_KEYS, facts.cve_epss, facts.cve_epss_source),
+        ("cvss", evidence_scores.CVSS_KEYS, facts.cve_cvss, facts.cve_cvss_source),
+        ("epss", evidence_scores.EPSS_KEYS, facts.cve_epss, facts.cve_epss_source),
     ):
-        value = _score(facts.evidence, keys)
+        value = evidence_scores.score(facts.evidence, keys)
         if value is not None and (name != "cvss" or value > 0):
             out[name], out[f"{name}_source"] = value, "evidence"
         elif remote is not None:
@@ -523,7 +482,7 @@ def signal_scores(facts: SignalFacts) -> dict[str, Any]:
         out["cvss_version"] = str(facts.evidence.get("cvss_version") or "").strip() or None
     else:
         out["cvss_version"] = facts.cve_cvss_version or None if out["cvss"] is not None else None
-    out["kev"] = _kev(facts.evidence) or facts.cve_kev
+    out["kev"] = evidence_scores.known_exploited(facts.evidence) or facts.cve_kev
     return out
 
 
@@ -654,7 +613,8 @@ def case_cve_ids(subject_ref: str | None, subject_label: str | None, evidence: A
 
 def scores_in_evidence(evidence: dict[str, Any]) -> bool:
     """#2631: whether *evidence* carries both a CVSS and an EPSS (the store then reads nothing)."""
-    return _score(evidence, CVSS_EVIDENCE_KEYS) is not None and _score(evidence, EPSS_EVIDENCE_KEYS) is not None
+    keys = (evidence_scores.CVSS_KEYS, evidence_scores.EPSS_KEYS)
+    return all(evidence_scores.score(evidence, names) is not None for names in keys)
 
 
 def _verdict(evidence: dict[str, Any]) -> str:
@@ -1974,7 +1934,7 @@ def _confidence(
         facts.trigger_path in PROVING_PATHS
         or _verdict(facts.evidence) in PROVING_VERDICTS
         or any(r.verdict in PROVING_VERDICTS for r in related)
-        or (not name_only and (_kev(facts.evidence) or facts.cve_kev))
+        or (not name_only and (evidence_scores.known_exploited(facts.evidence) or facts.cve_kev))
     )
     if proven or len(lenses) >= 3:
         return "high", lenses, proven
@@ -2459,7 +2419,8 @@ def decide(
             "confidence": confidence,
             "proven": proven,
             # #2685: KEV says exploited in the wild, apart from whether the organization runs it.
-            "exploited_in_wild": not coverage and bool(_kev(facts.evidence) or facts.cve_kev),
+            "exploited_in_wild": not coverage
+            and bool(evidence_scores.known_exploited(facts.evidence) or facts.cve_kev),
             "contradicted_by": contradicted,
         },
         "scope": None,

@@ -57,6 +57,7 @@ from app.services import ctem_case_status as case_status
 from app.services import ctem_cases as rules
 from app.services.ctem.assets import signal_facts
 from app.services.ctem.assets.signal_facts import CVE_ID, MAX_FIX_LINES, PRODUCT_KEYS
+from app.services.ctem.core import evidence_scores
 from app.services.ctem.core.case_tickets import keep_listed
 from app.services.ctem.core.check_results import (
     ACTIVE_SOURCE,
@@ -9031,7 +9032,7 @@ async def device_related_reads(
     for case_id, evidence, ref, label in rows:
         signal = SimpleNamespace(evidence=evidence, subject_ref=ref, subject_label=label, subject_kind="asset")
         named = signal_cves(signal) or text_cves(evidence)
-        if isinstance(evidence, dict) and (evidence.get("kev") is True or evidence.get("cisa_kev") is True):
+        if evidence_scores.known_exploited(evidence):
             kev.update(named)
         if case_id is None or case_id in ids:
             continue
