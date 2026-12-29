@@ -321,6 +321,9 @@ REVIEWED_ESCAPES: dict[str, str] = {
     r"session captured by _Comparison\(\) in app\.services\.ctem_accepted_risks\.covering": (
         "compares the devices of a signal with those of accepted risks: it only reads the inventory (devices_covered)"
     ),
+    r"session captured by _Offered\(\) in app\.services\.ctem_accepted_risks\.accept_case": (
+        "compares what a case holds with what its decision card listed: it only reads the inventory (devices_covered)"
+    ),
     r"passes the session to opener\.open_data_context\(\) in app\.services\.ctem_data_context_loop\.providers_for": (
         "a declared data-context provider's opener (#6760; Purview's today) only reads the integration's configuration; "
         "its only route caller, POST /ctem-cases/{case_id}/data-context/suggest, commits after it before answering"
