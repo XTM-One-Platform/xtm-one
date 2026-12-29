@@ -45,7 +45,7 @@ def _complete(ask: dict[str, Any], *, patch_case: bool, found: dict[str, Any] | 
 
 def test_patch_case_keeps_the_version_evidence_option_and_recommends_it() -> None:
     out = _complete(_PATCH_ASK, patch_case=True)
-    assert scenario_mod.has_lead(str(out["context"]), scenario_mod.NOT_PLAYABLE_LEAD)
+    assert card_leads.has_lead(str(out["context"]), card_leads.NOT_PLAYABLE_LEAD)
     labels = [o["label"] for o in out["options"]]
     assert labels[0] == "Validate by installed version"
     # #5322: the agent's launch is kept, so no stock run is added beside it.

@@ -24,6 +24,7 @@ from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services import ctem_execution_failure_link as link
 from app.services import work_item_case_decision_fold as fold
 from app.services.builtin_tools import ctem_cases
+from app.services.ctem.core import card_leads
 from tests.test_case_decision_catch_up_5558 import _database, _item, _world
 
 NOW = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
@@ -61,7 +62,7 @@ def test_a_fault_of_several_cases_says_one_answer_covers_them_once() -> None:
     two: dict[str, Any] = link.with_cases_line(ask, 2)
     assert two["context"] == f"The implant could not start.\n{link.cases_line(2)}"
     three: dict[str, Any] = link.with_cases_line(two, 3)
-    assert three["context"].count(link.CASES_LINE_LEAD) == 1 and link.cases_line(3) in three["context"]
+    assert three["context"].count(card_leads.CASES_LINE_LEAD) == 1 and link.cases_line(3) in three["context"]
 
 
 def test_an_asset_less_card_joins_the_one_asset_of_its_injector_only() -> None:

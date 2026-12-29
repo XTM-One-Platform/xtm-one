@@ -65,7 +65,7 @@ def test_the_reference_card_leads_with_the_agent_subject_and_one_plain_line() ->
     assert first.startswith("The OpenAEV agent on host-3 has been offline since Monday")
     assert not _PRONOUN.match(first)
     # One consequence line for the failing check, saying who repairs it.
-    assert context.count(healthcheck.HEALTHCHECK_LEAD) == 1
+    assert context.count(card_leads.HEALTHCHECK_LEAD) == 1
     assert "an OpenAEV administrator repairs it" in context
     # The agent-addressed lint never reaches the card; it is a write warning.
     assert card_leads.UNDECLARED_LEAD not in str(out.get("context_full") or context)

@@ -14,6 +14,7 @@ import pytest
 from app.agents import builtin_agents as ba
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.core import card_leads
 
 _FOUND: dict[str, Any] = {
     "url": "https://aev.example.com/admin/scenarios/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
@@ -47,7 +48,7 @@ def test_an_atomic_retest_keeps_the_agent_card() -> None:
     out = _complete(_RETEST, atomic=True)
     assert out["question"] == _RETEST["question"]
     assert out["context"] == _RETEST["context"]
-    assert not str(out["context"]).startswith(scenario_mod.NOT_PLAYABLE_LEAD)
+    assert not str(out["context"]).startswith(card_leads.NOT_PLAYABLE_LEAD)
     assert [o["key"] for o in out["options"]] == ["A", "B", "C"]
     assert out["options"] == _RETEST["options"]
     assert out["recommendation"] == "B"
@@ -60,7 +61,7 @@ def test_an_atomic_retest_keeps_the_agent_card() -> None:
 def test_a_launch_gate_on_the_same_case_still_gets_the_not_playable_card() -> None:
     out = _complete(_RETEST, atomic=False)
     assert out["question"] == scenario_mod.NOT_PLAYABLE_QUESTION
-    assert scenario_mod.has_lead(str(out["context"]), scenario_mod.NOT_PLAYABLE_LEAD)
+    assert card_leads.has_lead(str(out["context"]), card_leads.NOT_PLAYABLE_LEAD)
 
 
 def test_the_marker_is_read_from_the_payload_only() -> None:

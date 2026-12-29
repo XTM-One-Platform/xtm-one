@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.services import work_item_case_decision_fold as fold
+from app.services.ctem.core import card_leads
 from app.services.decision_ask import CUT_MARK, FULL_CONTEXT_FIELD, MAX_CONTEXT_CHARS, normalize_ask
 
 SENTENCES = [f"Sentence {n} explains one fact of the re-test to the person deciding." for n in range(1, 11)]
@@ -34,7 +35,7 @@ def _visible(context: str, entries: list[dict[str, Any]]) -> str:
 def _agent_text(context: str) -> str:
     """The agent's text, the platform line taken out from after its subject."""
     subject, line, *rest = context.split("\n", 2)
-    assert line.startswith(fold.FOLDED_CONTEXT_LEAD) and line.endswith("(#5611).")
+    assert line.startswith(card_leads.FOLDED_CONTEXT_LEAD) and line.endswith("(#5611).")
     return " ".join([subject, *rest])
 
 

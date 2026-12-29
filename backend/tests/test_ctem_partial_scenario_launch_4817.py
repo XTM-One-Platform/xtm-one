@@ -18,6 +18,7 @@ import pytest
 
 from app.services import ctem_cases as rules
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.core import card_leads
 
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 _URL = f"https://aev.example.com/admin/scenarios/{_SCENARIO_ID}"
@@ -151,7 +152,7 @@ def test_zero_of_18_is_the_not_playable_card_with_the_agent_launches_kept() -> N
     assert out["question"] == scenario_mod.NOT_PLAYABLE_QUESTION
     assert "Launch on the target groups" in _labels(out) and "Launch on the Windows sample" in _labels(out)
     assert _recommended(out)["label"] == "Launch on the target groups"
-    assert scenario_mod.has_lead(str(out["context"]), scenario_mod.NOT_PLAYABLE_LEAD)
+    assert card_leads.has_lead(str(out["context"]), card_leads.NOT_PLAYABLE_LEAD)
 
 
 def test_not_playable_fallback_never_recommends_the_cleanup() -> None:

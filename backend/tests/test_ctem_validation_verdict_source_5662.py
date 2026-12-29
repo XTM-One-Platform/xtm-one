@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services.ctem.core import card_leads
 
 _ERROR = ["security_system_collector"]
 _ASK: dict[str, Any] = {
@@ -35,9 +36,9 @@ def test_a_declared_edr_verdict_keeps_the_recommendation() -> None:
     payload = {"verdict_source": "edr_direct"}
     out = healthcheck.apply_errors(_ASK, _ERROR, payload=payload)
     full = _full(out)
-    assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
+    assert card_leads.HEALTHCHECK_LEAD in str(out["context"])
     assert out["recommendation"] == "A"
-    assert healthcheck.VERDICT_LEAD in full and "directly from the EDR" in full
+    assert card_leads.VERDICT_LEAD in full and "directly from the EDR" in full
     assert healthcheck.apply_errors(out, _ERROR, payload=payload) == out
 
 
@@ -53,7 +54,7 @@ def test_no_or_unknown_source_keeps_it_and_warns() -> None:
         ask = {**_ASK, "context": "The re-test follows yesterday's fix."}
         out = healthcheck.apply_errors(ask, _ERROR, payload=payload)
         assert out["recommendation"] == "A"
-        assert healthcheck.VERDICT_LEAD not in _full(out)
+        assert card_leads.VERDICT_LEAD not in _full(out)
         assert healthcheck.take_warnings() == [healthcheck.run_warning("A", _ERROR)]
 
 

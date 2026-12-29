@@ -130,9 +130,9 @@ def test_every_platform_line_stands_alone() -> None:
         if line.startswith(leads):
             # A platform line holds no sentence of the agent's text.
             assert _SECOND not in line and _WHY_NOW not in line, line
-    partial = next(line for line in _lines(_card()) if line.startswith(scenario_mod.PARTIAL_LEAD))
+    partial = next(line for line in _lines(_card()) if line.startswith(card_leads.PARTIAL_LEAD))
     assert partial.endswith("techniques are playable; 1 will not be tested: 1 without a payload.") or (
-        partial.startswith(f"{scenario_mod.PARTIAL_LEAD} 3 of 4 techniques are playable") and partial.count(".") == 1
+        partial.startswith(f"{card_leads.PARTIAL_LEAD} 3 of 4 techniques are playable") and partial.count(".") == 1
     ), partial
 
 

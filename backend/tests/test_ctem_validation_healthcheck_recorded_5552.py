@@ -22,6 +22,7 @@ import pytest
 
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.core import card_leads
 
 _NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
@@ -95,19 +96,19 @@ def _fresh(rows: list[dict[str, Any]]) -> dict[str, Any]:
 async def test_a_recorded_error_leads_and_keeps_the_recommendation(monkeypatch: pytest.MonkeyPatch) -> None:
     out = await _gate(monkeypatch, _fresh(_ERROR_ROWS))
     full = _full(out)
-    assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
+    assert card_leads.HEALTHCHECK_LEAD in str(out["context"])
     assert "security system collector" in full
-    assert healthcheck.UNREAD_LEAD not in full
+    assert card_leads.UNREAD_LEAD not in full
     assert out["recommendation"] == "A"
 
 
 async def test_recorded_warnings_are_listed_and_keep_the_recommendation(monkeypatch: pytest.MonkeyPatch) -> None:
     out = await _gate(monkeypatch, _fresh(_WARN_ROWS))
     full = _full(out)
-    assert healthcheck.WARNING_LEAD in str(out["context"])
+    assert card_leads.WARNING_LEAD in str(out["context"])
     assert "agent or executor" in full
     assert "mail sending" not in full
-    assert healthcheck.UNREAD_LEAD not in full
+    assert card_leads.UNREAD_LEAD not in full
     assert out["recommendation"] == "A"
 
 
@@ -115,7 +116,7 @@ async def test_a_recorded_ok_healthcheck_adds_nothing(monkeypatch: pytest.Monkey
     out = await _gate(monkeypatch, {"healthcheck": [{"type": "smtp", "status": "OK"}]})
     full = _full(out)
     assert not any(
-        lead in full for lead in (healthcheck.UNREAD_LEAD, healthcheck.WARNING_LEAD, healthcheck.HEALTHCHECK_LEAD)
+        lead in full for lead in (card_leads.UNREAD_LEAD, card_leads.WARNING_LEAD, card_leads.HEALTHCHECK_LEAD)
     )
     assert out["recommendation"] == "A"
 
@@ -142,15 +143,15 @@ async def test_a_fresh_recorded_healthcheck_replaces_a_previous_unread_line(monk
     # The update carries a fresh healthcheck in WARNING: the unread line goes, the card reads as the agent read.
     recovered = await _gate(monkeypatch, _fresh(_WARN_ROWS), ask={**again, "recommendation": "A"})
     full = _full(recovered)
-    assert healthcheck.UNREAD_LEAD not in full
-    assert healthcheck.WARNING_LEAD in full
+    assert card_leads.UNREAD_LEAD not in full
+    assert card_leads.WARNING_LEAD in full
     assert "85 workstations" in full
 
 
 async def test_the_platform_read_wins_over_a_record(monkeypatch: pytest.MonkeyPatch) -> None:
     out = await _gate(monkeypatch, _fresh(_ERROR_ROWS), platform=[])
     assert out["recommendation"] == "A"
-    assert healthcheck.HEALTHCHECK_LEAD not in _full(out)
+    assert card_leads.HEALTHCHECK_LEAD not in _full(out)
 
 
 def test_recorded_healthcheck_shapes() -> None:

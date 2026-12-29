@@ -21,6 +21,7 @@ from typing import Any, cast
 import pytest
 
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.core import card_leads
 
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 _URL = f"https://aev.example.com/admin/scenarios/{_SCENARIO_ID}"
@@ -76,7 +77,7 @@ def test_an_approved_inject_launch_names_its_steps_and_the_whole_scenario_figure
     context = str(out["context"])
     subject, line = context.splitlines()[:2]
     assert subject == _ASK["context"]
-    assert line.startswith(f"{scenario_mod.PARTIAL_LEAD} this launch plays the 5 approved steps only.")
+    assert line.startswith(f"{card_leads.PARTIAL_LEAD} this launch plays the 5 approved steps only.")
     assert "Whole scenario, not this launch: 14 of 16 techniques are playable" in context
     assert "2 will not be tested by any launch" in context and "T1566.002" in context
     assert scenario_mod.PARTIAL_RUN not in context
@@ -140,7 +141,7 @@ def test_a_device_count_is_unchanged_and_a_legacy_note_is_removed() -> None:
 
 def test_a_scoped_gate_with_no_approved_set_keeps_the_scenario_line() -> None:
     out = scenario_mod.complete_ask(_ASK, _found(), None, "APT-X", scoped=True)
-    assert f"\n{scenario_mod.PARTIAL_LEAD} 14 of 16 techniques are playable" in str(out["context"])
+    assert f"\n{card_leads.PARTIAL_LEAD} 14 of 16 techniques are playable" in str(out["context"])
 
 
 def test_whole_scenario_and_atomic_gates_are_unchanged() -> None:

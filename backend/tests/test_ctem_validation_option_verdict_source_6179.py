@@ -99,7 +99,7 @@ def test_an_unknown_or_default_per_option_source_declares_nothing(value: object)
     # #6185: the undeclared claim is a write warning to the filing agent, never a card line.
     assert healthcheck.take_warnings() == [healthcheck.UNDECLARED_WARNING]
     assert card_leads.UNDECLARED_LEAD not in _context(out)
-    assert healthcheck.VERDICT_LEAD not in _context(out)
+    assert card_leads.VERDICT_LEAD not in _context(out)
 
 
 def test_a_claim_on_an_undeclared_option_still_gets_the_undeclared_warning() -> None:
