@@ -732,7 +732,8 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "its first verdict; a re-sighting raises nothing. Payload: signal_id, trigger_path, lens, "
             "source_provider, subject_kind, verdict (confirmed, to_validate, watchlist, discarded, or null when "
             "the gate did not run), case_id, pir_floor_met (a PIR score reached the policy threshold), "
-            "facts (kev, epss_high, sighted, software_named, pir_flagged: yes/no); "
+            "facts (kev, epss_high, sighted, software_named, pir_flagged: true when the source's evidence says so, "
+            "false is not a check); "
             "read the signal with list_ctem_signals signal_id. Heard only when the user the "
             "subscription runs as holds a CTEM view right or more (or is an administrator), read at delivery."
         ),
@@ -742,7 +743,8 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         "description": (
             "The scope gate changed the verdict of a CTEM signal after its first sighting (an on-demand or "
             "bulk evaluation, services/ctem_scope_gate_store.py): confirmed, to_validate, watchlist or "
-            "discarded. Payload: the signal fields, verdict and previous_verdict. Heard only by readers of "
+            "discarded. Payload: the signal fields, verdict and previous_verdict; facts.kev is also true when "
+            "the gate knows the CVE as exploited from OpenCTI or OpenCRQ. Heard only by readers of "
             "the signal."
         ),
         "filter_keys": (*_CTEM_SIGNAL_KEYS, "previous_verdict"),

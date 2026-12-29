@@ -1478,7 +1478,8 @@ keys `COMPACT_SIGNAL_KEYS`), read in SQL (`list_signals(bulk=True)`) so neither
 the evidence nor the decision record is loaded:
 
 - `id`, `trigger_path`, `state`, `case_id`, `case_state`, `subject_label`,
-  `last_seen_at`, `seen_count`, and `facts`, the `routing_facts` of the evidence.
+  `last_seen_at`, `seen_count`, and `facts`, the `routing_facts` of the evidence
+  and of the decision's `exploited_in_wild` (section 6bis).
 - `decision`: the short decision of the Signals table (`reason_code`,
   `outcome`, `decided_at`, `reason_params`, `incomplete` and the two OpenCTI
   lookup states), bounded whatever wrote it. A string over 60 characters ends
@@ -1520,6 +1521,20 @@ value: `kev`, `epss_high` (EPSS at or above 0.5), `sighted`,
 `software_named`, `pir_flagged`. The agent reads the
 signal itself with `list_ctem_signals signal_id=...` under the run's
 permissions.
+
+**One reader for KEV and EPSS (#7278).** Sources write them under several
+names (`kev` or `cisa_kev`, `epss` or `epss_score`). `services/ctem/core/evidence_scores.py`
+holds the names and the readers; the scope gate, the routing facts, the cases
+and the exposure findings use it, so a new name is added there only.
+
+`facts.kev` can come from two places:
+
+| Read | `kev` is true when |
+|---|---|
+| Compact row, `ctem_signal.triaged` | the evidence flags it, or the gate's decision says `exploited_in_wild` (known from OpenCTI or OpenCRQ) |
+| `ctem_signal.recorded` | the evidence flags it: what the source delivered, so "New KEV or EPSS jump" does not start on every sighting of a CVE long known exploited |
+
+`false` means that nothing read here says yes. It is never the answer of a check.
 
 **Visibility.** Both events are viewer-checked (`VIEWER_CHECKED_EVENTS`), the
 case events' delivery check: a subscription hears one only when the user its
