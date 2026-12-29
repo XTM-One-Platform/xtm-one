@@ -14,11 +14,11 @@ from sqlalchemy import delete, select
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_accepted_risk_fill as fill
-from app.services import ctem_accepted_risks as ledger
 from app.services.ctem.cases import case_merge
+from app.services.ctem.risks import accepted_risk_fill as fill
+from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.risks.accepted_risk_facts import LATER_FACTS
 from app.services.ctem.scoping import acceptance_fill
-from app.services.ctem_accepted_risk_facts import LATER_FACTS
 from tests import test_ctem_decision_devices_6703_postgres as devices
 from tests import test_ctem_settled_devices_6685_postgres as base
 

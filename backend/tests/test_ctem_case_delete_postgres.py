@@ -21,7 +21,7 @@ from app.models.organization import Organization
 from app.models.platform_timer import PlatformTimer
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_case_delete as case_delete
+from app.services.ctem.cases import case_delete
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -42,8 +42,8 @@ def _gate(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
 
     A gate run or a case opened inside the delete itself fails the test (#1950).
     """
-    from app.services import ctem_scope_gate_store as gate_store
     from app.services.ctem.cases import case_open
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     decided: list[uuid.UUID] = []
 
@@ -443,7 +443,7 @@ async def test_sixteen_cases_and_a_thousand_signals_go_in_one_quick_delete(_gate
 
 
 async def test_a_gate_failure_after_the_delete_leaves_the_signals_new(monkeypatch):
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def broken(*_: Any, **__: Any) -> None:
         raise RuntimeError("OpenCRQ down")

@@ -29,7 +29,7 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset_record import OrganizationAssetRecord
-from app.services import ctem_case_asset_retire as retire
+from app.services.ctem.cases import case_asset_retire as retire
 from app.services.ctem.cases import case_publish
 from app.services.ctem.risks import close_reasons
 from app.services.ctem.scoping import control_signals, pending_events

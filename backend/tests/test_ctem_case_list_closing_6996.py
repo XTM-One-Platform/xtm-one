@@ -17,13 +17,12 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import REMEDIATION_KINDS, RESOLUTION_KINDS, CtemCaseIssue
-from app.services import ctem_case_routing as routing
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_version_match as version_match
-from app.services import ctem_version_missing as version_missing
 from app.services.builtin_tools.ctem_case_list import CASE_KEYS, CASE_SORTS, COMPACT_CASE_KEYS
+from app.services.ctem.assets import version_match, version_missing
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_routing as routing
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import case_history
 from tests.test_ctem_case_tools import _case, env  # noqa: F401 - fixture
 

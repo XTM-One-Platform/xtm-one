@@ -24,12 +24,6 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.llm_trace import LLMSpan, LLMTrace
 from app.models.organization import Organization
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_gate_order as order
-from app.services import ctem_merge_urgency_repair as urgency
-from app.services import ctem_settled_relevance as settled
 from app.services.ctem.cases import (
     case_facts,
     case_fold,
@@ -40,9 +34,15 @@ from app.services.ctem.cases import (
     relevance_record,
     scoping_verdicts,
 )
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases.case_scoping_origin import merged_from
 from app.services.ctem.core import clock
+from app.services.ctem.decisions import gate_order as order
+from app.services.ctem.repairs import merge_urgency_repair as urgency
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import case_relevance
-from app.services.ctem_case_scoping_origin import merged_from
+from app.services.ctem.scoping import settled_relevance as settled
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -382,6 +382,6 @@ def test_the_note_of_a_merge_gives_back_only_values_it_names() -> None:
 
 
 def test_the_repair_runs_with_the_upgrade_repairs() -> None:
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 
     assert "ctem-merge-urgency-repair" in [name for name, _ in ctem_upgrade_repairs._repairs()]

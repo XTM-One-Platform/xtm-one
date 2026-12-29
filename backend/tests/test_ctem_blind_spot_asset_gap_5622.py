@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_rescope as rescope
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, world
 from tests.test_ctem_case_rescope_blind_spot_4216 import _gap_case, _run, no_case_data
 
@@ -134,8 +134,8 @@ async def test_recording_a_real_gap_or_an_unknown_host_refuses_nothing(monkeypat
 
 
 async def test_record_signal_raises_for_a_host_named_gap(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_signals
     from app.services.ctem.cases import signal_record
+    from app.services.ctem.signals import signals as ctem_signals
 
     async def _coverage(_db: Any, _org: Any, _signals: Any) -> Any:
         return _ctx(22, 22)

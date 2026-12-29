@@ -22,7 +22,8 @@ import pytest
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 from app.agents.gate_answered import GATE_ANSWERED
 from app.agents.opencti_pir_desk import DRAFT_APPROVAL_PREFIX, ORCHESTRATOR
-from app.services import ctem_case_delete, fleet_health_cards
+from app.services import fleet_health_cards
+from app.services.ctem.cases import case_delete as ctem_case_delete
 from app.services.ctem.cases import close_cancel
 
 NOW = datetime(2026, 12, 15, 14, 0, tzinfo=UTC)
@@ -200,6 +201,6 @@ def test_the_retired_asset_and_proposed_close_resolves_hand_the_cards_over() -> 
     # _cancel_decisions serves the sweep's retired-asset resolve and apply_proposed_close (#5660 review).
     import inspect
 
-    from app.services import ctem_case_asset_retire
+    from app.services.ctem.cases import case_asset_retire as ctem_case_asset_retire
 
     assert 'ended="moved to resolved"' in inspect.getsource(ctem_case_asset_retire._cancel_decisions)

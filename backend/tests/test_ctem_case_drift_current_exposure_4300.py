@@ -15,8 +15,8 @@ from sqlalchemy import select
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.ctem_surface_observation import CtemSurfaceObservation
-from app.services import ctem_case_drift_declared as drift
-from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_drift_declared as drift
+from app.services.ctem.cases import case_rescope as rescope
 from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import case_history, pending_events
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE

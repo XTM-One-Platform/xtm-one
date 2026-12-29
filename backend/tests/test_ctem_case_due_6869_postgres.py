@@ -16,11 +16,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.organization import Organization
-from app.services import ctem_case_due as case_due
-from app.services import ctem_case_due_repair as due_repair
-from app.services import ctem_cases_store as store
-from app.services.ctem.cases import case_fold, case_merge, case_severity, case_topics
+from app.services.ctem.cases import case_due, case_fold, case_merge, case_severity, case_topics
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.core import clock
+from app.services.ctem.repairs import case_due_repair as due_repair
 from app.services.ctem.scheduling import case_sweep
 from app.services.ctem.scoping import pending_events
 from tests.scratch_database import ALL_TABLES, scratch_database

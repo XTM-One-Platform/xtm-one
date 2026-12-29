@@ -358,7 +358,7 @@ def _no_platform_event_dispatch(monkeypatch):
 
     monkeypatch.setattr(validation_state, "ACTIVE", False)
     # A sample launch's case guard (#4934) reads the database: off unless the test of the guard turns it on.
-    from app.services import ctem_copy_simulation
+    from app.services.ctem.validation import copy_simulation as ctem_copy_simulation
 
     monkeypatch.setattr(ctem_copy_simulation, "CASE_GUARD_ACTIVE", False)
     # The answer replay a committed consumer write starts (#5996) reads the platform's engine:
@@ -420,7 +420,7 @@ def _software_matcher_read_fresh() -> None:
 @pytest.fixture(autouse=True)
 def _ctem_exclusions_read_fresh() -> None:
     """Every test reads the CTEM source exclusions afresh: the recorders' cache (#2583 point 7) never leaks between tests."""
-    from app.services.ctem_signal_sources import forget_exclusions
+    from app.services.ctem.signals.signal_sources import forget_exclusions
 
     forget_exclusions()
 
@@ -428,7 +428,7 @@ def _ctem_exclusions_read_fresh() -> None:
 @pytest.fixture(autouse=True)
 def _ctem_lookup_retry_estimates_fresh() -> None:
     """The lookup retry's process-wide estimates (#5988, #6010) start empty in every test (#6134: both lanes)."""
-    from app.services import ctem_scope_gate_store as store
+    from app.services.ctem.scoping import scope_gate_store as store
 
     store._prefetch_row_cost[0] = None
     store._lookup_retry_reached[0] = None
@@ -442,7 +442,7 @@ def _ctem_lookup_retry_estimates_fresh() -> None:
     store._backlog_regime = None
     store._backlog_reason = ""
     # #6221: the process-wide CVE cache of the bulk read starts empty too.
-    from app.services import ctem_cve_software
+    from app.services.ctem.assets import cve_software as ctem_cve_software
 
     ctem_cve_software._cve_cache.clear()
     # #6221 slice 5: and the reader's OpenCTI access memo.
@@ -501,8 +501,8 @@ def _no_accepted_risk_in_the_ledger(request: pytest.FixtureRequest, monkeypatch:
     """
     if request.node.get_closest_marker("integration") is not None:
         return
-    from app.services import ctem_accepted_risk_fixed
-    from app.services import ctem_accepted_risks as ledger
+    from app.services.ctem.risks import accepted_risk_fixed as ctem_accepted_risk_fixed
+    from app.services.ctem.risks import accepted_risks as ledger
     from app.services.ctem.scoping import acceptance_cover, acceptance_restore
 
     async def nothing(*_args: object, **_kwargs: object) -> tuple[()]:
@@ -1039,14 +1039,14 @@ def _forget_ctem_read_memos():
     """
 
     def forget() -> None:
-        routing = sys.modules.get("app.services.ctem_case_routing")
+        routing = sys.modules.get("app.services.ctem.cases.case_routing")
         if routing is not None:
             routing._backlog_memo.clear()
             routing._backlog_inflight.clear()
         metrics = sys.modules.get("app.api.v1.ctem_metrics")
         if metrics is not None:
             metrics._profile_stamp_memo.clear()
-        cases_source = sys.modules.get("app.services.ctem_cases_source")
+        cases_source = sys.modules.get("app.services.ctem.cases.cases_source")
         if cases_source is not None:
             cases_source._creds_memo.clear()
             cases_source._CREDS_REFRESHES.clear()

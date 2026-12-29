@@ -5,9 +5,9 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services import ctem_case_audit as audit
-from app.services import ctem_case_gate_records as gates
+from app.services.ctem.cases import case_audit as audit
 from app.services.ctem.cases import gate_keys
+from app.services.ctem.decisions import case_gate_records as gates
 
 PERSON = "11111111-1111-1111-1111-111111111111"
 AGENT = "22222222-2222-2222-2222-222222222222"

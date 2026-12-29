@@ -16,13 +16,13 @@ from app.api.v1 import ctem_accepted_risks as api
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_accepted_risk_edit as edits
-from app.services import ctem_accepted_risk_fill as fill
-from app.services import ctem_accepted_risk_view as views
-from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_gate_answer as answers
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import acceptance_edit
+from app.services.ctem.decisions import gate_answer as answers
+from app.services.ctem.risks import accepted_risk_edit as edits
+from app.services.ctem.risks import accepted_risk_fill as fill
+from app.services.ctem.risks import accepted_risk_view as views
+from app.services.ctem.risks import accepted_risks as ledger
 from app.services.ctem.risks import corrected_reason
 from app.services.ctem.scoping import acceptance_cover, acceptance_fill
 from tests import test_ctem_accepted_risk_page_6744_postgres as pages

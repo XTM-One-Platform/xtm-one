@@ -18,7 +18,7 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_case_demo as demo
+from app.services.ctem.cases import case_demo as demo
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 NOW = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
@@ -85,8 +85,8 @@ def test_a_reset_copy_card_takes_the_production_answer_and_a_plain_copy_keeps_th
 
 
 def test_a_live_demo_frame_is_marked_for_administrators_alone() -> None:
+    from app.services.ctem.core.loop_stream import ADMINS_ONLY
     from app.services.ctem.scoping.pending_events import PendingEvents
-    from app.services.ctem_loop_stream import ADMINS_ONLY
 
     pending = PendingEvents()
     live = CtemCase(id=uuid.UUID(COPY), demo=True, demo_live=True, state="remediating")
@@ -259,8 +259,8 @@ async def test_a_reset_copy_shows_the_source_decision_as_it_was_asked_re_pointed
 
 @pytest.mark.integration
 async def test_an_answered_reset_copy_is_worked_as_in_production_and_the_source_is_untouched() -> None:
-    from app.services import ctem_case_run_start as run_start
-    from app.services import ctem_openaev_events as aev
+    from app.services.ctem.cases import case_run_start as run_start
+    from app.services.ctem.cases import openaev_events as aev
 
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
@@ -292,7 +292,7 @@ async def test_an_answered_reset_copy_is_worked_as_in_production_and_the_source_
         assert kept.changed is False and len(kept.events) == 1
         assert clone_id in {c.id for c in await aev.matching_cases(session, "aev-1")}
         # The by-ref finder matches it too; a staged copy is never matched (review of #3535).
-        from app.services import ctem_cases_store as store
+        from app.services.ctem.cases import cases_store as store
 
         org_id = (await session.get(CtemCase, clone_id)).organization_id  # type: ignore[union-attr]
         found = await store.case_ids_for_validation_ref(
@@ -311,7 +311,7 @@ async def test_an_answered_reset_copy_is_worked_as_in_production_and_the_source_
         reread_source.validations = []
         await session.commit()
         # Its platform events reach administrators alone, as its page does.
-        from app.services.ctem_cases_view import user_sees_case
+        from app.services.ctem.reporting.cases_view import user_sees_case
 
         recipient = (await session.execute(select(User).where(User.role != "admin"))).scalars().first()
         assert recipient is not None

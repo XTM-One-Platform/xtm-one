@@ -7,8 +7,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.services import ctem_attack_surface as surface
 from app.services.ctem.cases import observed_hosts
+from app.services.ctem.surface import attack_surface as surface
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 5, 20, 0, tzinfo=UTC)

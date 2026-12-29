@@ -18,8 +18,8 @@ import pytest
 
 from app.integrations.providers.aikido import repo_names as names
 from app.integrations.providers.aikido import signal_resync as aikido_resync
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 15)
@@ -154,7 +154,7 @@ def test_the_repository_name_is_the_code_inventory_s_owner_name(detail: dict[str
 
 async def test_the_resync_replay_resolves_the_same_assets_as_a_live_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
     """``providers/aikido/signal_resync.py`` delivers each exported issue through ``note_event`` with its integration."""
-    from app.services import ctem_signal_resync as resync
+    from app.services.ctem.scheduling import signal_resync as resync
 
     issue = {"id": 99, "type": "open_source", "affected_package": "lodash", "code_repo_id": 4242}
     seen: list[tuple[str, dict[str, Any], str | None]] = []

@@ -27,7 +27,7 @@ from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services import work_item as wi
 from app.services import work_item_case_decision_fold as fold
 from app.services.company_managed_writes import person_writer
-from app.services.ctem_detection_gap_merge import gap_card_title
+from app.services.ctem.cases.detection_gap_merge import gap_card_title
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner, owner_of
 

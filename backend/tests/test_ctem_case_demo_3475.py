@@ -18,10 +18,10 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_case_delete as case_delete
-from app.services import ctem_case_demo as demo
-from app.services import ctem_case_run_start as run_start
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import case_delete
+from app.services.ctem.cases import case_demo as demo
+from app.services.ctem.cases import case_run_start as run_start
+from app.services.ctem.cases import cases_store as store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 NOW = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
@@ -98,8 +98,8 @@ def test_the_enriched_case_read_answers_a_demo_case_to_administrators_alone() ->
 
 def test_a_listed_demo_case_is_on_the_page_but_in_no_count() -> None:
     """UX round 1 B2 on #3477: ``include_demo`` lists the copies, the counts by state never hold them."""
-    from app.services import ctem_cases_view as view_of
     from app.services.ctem.assets.source_issue import SourceIssue
+    from app.services.ctem.reporting import cases_view as view_of
 
     issue = SourceIssue(source="openaev", external_id="f-1", name="CVE-2026-1", assets=("web-01",))
     view = view_of.ViewerView(issues={issue.member_id: issue}, open_ids={issue.member_id})
@@ -151,7 +151,7 @@ async def test_publish_drops_the_events_of_a_demo_case(monkeypatch: pytest.Monke
         return None
 
     import app.core.database as database
-    import app.services.ctem_case_routing as routing
+    import app.services.ctem.cases.case_routing as routing
     import app.services.platform_events as platform_events
 
     monkeypatch.setattr(demo, "demo_ids", demo_ids)
@@ -206,7 +206,7 @@ def test_a_demo_case_queues_no_live_frame() -> None:
 
 
 async def test_a_demo_case_reads_creates_or_links_no_ticket(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_ticketing as tk
+    from app.services.ctem.ticketing import ticketing as tk
     from app.services.organization import profile as oc
 
     async def never(*_args: Any, **_kwargs: Any) -> Any:
@@ -220,7 +220,7 @@ async def test_a_demo_case_reads_creates_or_links_no_ticket(monkeypatch: pytest.
 
 
 async def test_a_demo_case_gate_joins_no_decision_group() -> None:
-    from app.services import ctem_decision_groups as groups
+    from app.services.ctem.decisions import decision_groups as groups
 
     staged = CtemCase(id=uuid.uuid4(), organization_id=uuid.uuid4(), demo=True, state="open")
 
@@ -439,8 +439,8 @@ async def test_deleting_a_demo_case_releases_no_signal_and_keeps_the_source_work
 
 @pytest.mark.integration
 async def test_the_signal_purge_and_the_package_repair_never_select_a_demo_case() -> None:
-    from app.services import ctem_signal_purge as purge
-    from app.services import ctem_threat_package_live as package_live
+    from app.services.ctem.scheduling import signal_purge as purge
+    from app.services.ctem.validation import threat_package_live as package_live
 
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
@@ -493,7 +493,7 @@ async def test_no_clone_is_made_while_a_signal_purge_runs(monkeypatch: pytest.Mo
 
 
 def test_a_purge_keeps_an_artifact_a_demo_case_records() -> None:
-    from app.services import ctem_signal_purge as purge
+    from app.services.ctem.scheduling import signal_purge as purge
 
     found = [
         {"case_id": "c1", "module": "opencti", "type": "draft", "id": "d-1"},
@@ -514,8 +514,8 @@ def test_a_purge_keeps_an_artifact_a_demo_case_records() -> None:
 async def test_a_purge_never_removes_the_package_or_scenario_a_demo_copy_shows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_case_artifacts as artifacts
-    from app.services import ctem_signal_purge as purge
+    from app.services.ctem.cases import case_artifacts as artifacts
+    from app.services.ctem.scheduling import signal_purge as purge
 
     async with _database() as sessions, sessions() as session:
         world = await _world(session)

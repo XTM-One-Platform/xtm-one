@@ -21,9 +21,9 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAssetSbom
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.models.user import User
-from app.services import ctem_accepted_presence as presence
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_cases_view as view
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.reporting import cases_view as view
+from app.services.ctem.risks import accepted_presence as presence
 from app.services.ctem.scoping.acceptance_fill import fill_cases
 from app.services.inventory import asset_records, asset_store
 from tests import test_ctem_unaffected_close_hold_6661_postgres as base

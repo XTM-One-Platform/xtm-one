@@ -251,7 +251,7 @@ async def test_boot_repair_refolds_a_survivor_rekeyed_on_a_below_bar_cve(monkeyp
     ]
     session = _SweepSession([fix_case, survivor], [closed], rows)
 
-    from app.services import ctem_device_case_fold_repair as repair
+    from app.services.ctem.repairs import device_case_fold_repair as repair
 
     async def flush() -> None:
         return None

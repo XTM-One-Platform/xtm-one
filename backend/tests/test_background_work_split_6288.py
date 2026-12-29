@@ -15,7 +15,7 @@ import pytest
 
 from app.services import background_process as bp
 from app.services import background_role
-from app.services import ctem_background_passes as passes
+from app.services.ctem.scheduling import background_passes as passes
 
 
 def test_the_plan_gives_the_passes_one_child_and_the_inbox_the_other_cpus() -> None:
@@ -125,8 +125,10 @@ async def test_a_side_inbox_child_drains_untracked_and_never_touches_the_heartbe
 
 @pytest.mark.asyncio
 async def test_an_untracked_drain_writes_no_pass_run_record(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_pass_runs, ctem_signal_inbox, ctem_signal_inbox_metrics
     from app.services.ctem.cases import inbox_drain
+    from app.services.ctem.reporting import signal_inbox_metrics as ctem_signal_inbox_metrics
+    from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+    from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
     tracked: list[str] = []
 

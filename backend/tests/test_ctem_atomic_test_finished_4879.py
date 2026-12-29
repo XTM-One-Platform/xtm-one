@@ -22,11 +22,11 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_atomic_test_watch as watch
-from app.services import ctem_gate_answer as answer
-from app.services import ctem_openaev_events as aev
 from app.services.ctem.cases import gate_answers, open_gates, openaev_deliveries
+from app.services.ctem.cases import openaev_events as aev
+from app.services.ctem.decisions import gate_answer as answer
 from app.services.ctem.scoping import openaev_injects
+from app.services.ctem.validation import atomic_test_watch as watch
 
 NOW = datetime(2026, 12, 11, 7, 0, tzinfo=UTC)
 END = "2026-12-11T06:56:02Z"

@@ -20,11 +20,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_status as status
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_gate_order as order
+from app.services.ctem.cases import case_status as status
 from app.services.ctem.cases import evidence_requests, evidence_waits, open_gates
-from app.services.ctem_cases import CaseRuleError
+from app.services.ctem.cases.cases import CaseRuleError
+from app.services.ctem.decisions import gate_order as order
+from app.services.ctem.reporting import cases_view as view_of
 
 _T0 = datetime(2026, 12, 11, 9, 0, tzinfo=UTC)
 _READ = "Defender Advanced Hunting hits for the threat's indicators over 30 days"

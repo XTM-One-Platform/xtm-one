@@ -17,11 +17,11 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import RESOLUTION_KINDS, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_drift_declared as drift
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_drift_declared as drift
 from app.services.ctem.cases import case_open, case_topics, observed_hosts
 from app.services.ctem.scoping import open_cases, pending_events
+from app.services.ctem.surface import attack_surface as surface
 
 NOW = datetime(2026, 12, 6, 6, 0, tzinfo=UTC)
 #: A session double for the pure paths: the inventory read is stubbed, nothing touches the database.

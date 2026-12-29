@@ -1640,7 +1640,7 @@ async def test_an_evaluated_reference_turn_sends_what_chat_sends(overrides, plat
     """
     from app.core.config import settings
     from app.services.builtin_tools import build_identity_context, format_ctem_vertical_line
-    from app.services.ctem_verticals import DEFAULT_VERTICAL
+    from app.services.ctem.core.verticals import DEFAULT_VERTICAL
     from app.services.evaluation.framing import build_autonomous_system_suffix
 
     monkeypatch.setattr(settings, "platform_mode", platform_mode)

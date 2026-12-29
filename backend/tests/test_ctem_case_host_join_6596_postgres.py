@@ -28,13 +28,13 @@ from app.models.organization_asset_owner import OrganizationAssetOwner
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.models.organization_profile import OrganizationProfileRecord
 from app.models.user import User
-from app.services import ctem_case_owner as owner_of
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view
-from app.services import ctem_cases_view as ctem_ctem_cases_view
 from app.services import exposure_findings as ef
 from app.services.ctem.assets import identifier_index
+from app.services.ctem.cases import case_owner as owner_of
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import view_generation
+from app.services.ctem.reporting import cases_view as ctem_cases_view
+from app.services.ctem.reporting import cases_view as ctem_ctem_cases_view
 from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_cases_view_cache import FakeRedis

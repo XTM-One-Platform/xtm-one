@@ -27,11 +27,12 @@ from app.models.decision import Decision
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_gate_answer, decision_answer_links, decision_router, work_item_chat_answer
+from app.services import decision_answer_links, decision_router, work_item_chat_answer
 from app.services.builtin_tools import build_ctem_case_tools
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import relevance_record
+from app.services.ctem.decisions import gate_answer as ctem_gate_answer
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import case_relevance
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database

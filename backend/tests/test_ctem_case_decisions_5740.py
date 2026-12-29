@@ -18,9 +18,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_gate_order
 from app.services import work_item as work_item_service
 from app.services import work_item_ctem_case as ctem_case
+from app.services.ctem.decisions import gate_order as ctem_gate_order
 
 CASE = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
 OTHER = "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"

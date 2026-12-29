@@ -10,12 +10,11 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_due as case_due
-from app.services import ctem_case_due_repair as repair
-from app.services import ctem_cases_list_query as lq
-from app.services import ctem_cases_store as store
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem.cases import case_merge, case_severity
+from app.services.ctem.cases import case_due, case_merge, case_severity
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.repairs import case_due_repair as repair
+from app.services.ctem.reporting import cases_list_query as lq
 
 OPENED = datetime(2026, 11, 30, 11, 16, 3, tzinfo=UTC)
 FIRST_SLA = OPENED + timedelta(hours=72)
@@ -206,7 +205,7 @@ def test_a_date_with_no_sla_is_shown_as_it_is() -> None:
 
 
 def test_the_repair_runs_after_those_that_give_a_case_its_sla() -> None:
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 
     names = [name for name, _ in ctem_upgrade_repairs._repairs()]
     assert names.index("ctem-case-due-repair") == names.index("ctem-merge-urgency-repair") + 1

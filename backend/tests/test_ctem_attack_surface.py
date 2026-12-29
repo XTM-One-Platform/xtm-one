@@ -14,11 +14,11 @@ from app.integrations.providers.gti.surface import GtiAsmSurfaceReader
 from app.integrations.providers.shodan import _BASE_URL
 from app.integrations.providers.shodan import surface as shodan_surface
 from app.integrations.providers.shodan.surface import ShodanSurfaceReader
-from app.services import ctem_attack_surface as surface
 from app.services.ctem.cases import observed_hosts
 from app.services.ctem.scheduling import attack_surface_pass
 from app.services.ctem.scoping import surface_source
-from app.services.ctem_signal_sources import SURFACE_READERS
+from app.services.ctem.signals.signal_sources import SURFACE_READERS
+from app.services.ctem.surface import attack_surface as surface
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 11, 22, 7, 0, tzinfo=UTC)
@@ -958,8 +958,8 @@ async def test_a_committed_pass_keeps_the_cadence_slot(monkeypatch: pytest.Monke
 @pytest.mark.asyncio
 async def test_pass_signals_are_recorded_by_system(monkeypatch: pytest.MonkeyPatch) -> None:
     """A pass signal is recorded by ``system``: only an administrator reads it (ctem_signals visibility)."""
-    from app.services import ctem_signals
     from app.services.ctem.cases import signal_admission, signal_record
+    from app.services.ctem.signals import signals as ctem_signals
 
     recorded: list[dict[str, Any]] = []
 

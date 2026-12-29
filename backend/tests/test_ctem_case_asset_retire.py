@@ -19,7 +19,7 @@ from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetChange, OrganizationAssetRecord
 from app.models.work_item import WorkItem
-from app.services import ctem_case_asset_retire as retire
+from app.services.ctem.cases import case_asset_retire as retire
 from app.services.ctem.cases import case_topics
 from app.services.ctem.risks import case_events, close_reasons
 from app.services.ctem.scoping import case_history, pending_events
@@ -315,7 +315,7 @@ async def test_an_archived_asset_with_a_waiting_gate_resolves_and_cancels_it_438
 @pytest.mark.integration
 async def test_an_archive_chosen_on_an_option_with_preconditions_keeps_the_case_open() -> None:
     """#2947: the archive state alone never closes a case whose chosen option names owner preconditions."""
-    from app.services import ctem_remediation_decision as rd
+    from app.services.ctem.decisions import remediation_decision as rd
 
     async with _database() as sessions:
         async with sessions() as session:

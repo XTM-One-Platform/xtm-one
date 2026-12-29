@@ -14,8 +14,9 @@ import pytest
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.providers import cloudflare
 from app.integrations.providers.cloudflare import crypto as cloudflare_crypto
-from app.services import ctem_crypto_sync, integration_tools
-from app.services.ctem_signal_sources import CRYPTO_READERS
+from app.services import integration_tools
+from app.services.ctem.signals.signal_sources import CRYPTO_READERS
+from app.services.ctem.surface import crypto_sync as ctem_crypto_sync
 
 TOKEN = "cf-api-token"
 ZONE = {"id": "z1", "name": "Acme.io.", "status": "active", "plan": {"name": "Pro"}}
@@ -167,7 +168,7 @@ async def test_a_failed_certificate_read_is_a_partial_read_not_no_certificates(
 
 def test_the_cloudflare_read_has_a_switch_in_the_drawer() -> None:
     # Review on #4007 (P2): the pass honours ``cloudflare:sync`` exclusions, so the drawer lists it.
-    from app.services import ctem_signal_sources as sources
+    from app.services.ctem.signals import signal_sources as sources
     from app.services.ctem.signals import source_paths
 
     row = source_paths.PATH_SOURCES[ctem_crypto_sync.TRIGGER_PATH]

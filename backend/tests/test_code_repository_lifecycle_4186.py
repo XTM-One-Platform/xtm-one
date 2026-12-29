@@ -20,8 +20,8 @@ import pytest
 from app.integrations.providers.github import GITHUB_API
 from app.integrations.providers.github.code_host import github_repo_row
 from app.integrations.providers.openaev import inventory_reads
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_inventory_staleness as staleness
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import inventory_staleness as staleness
 from app.services.ctem.risks import close_reasons
 from app.services.inventory import platform_import as imp
 from app.services.inventory.connectors import code

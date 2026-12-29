@@ -18,7 +18,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_delete, ctem_past_due_repair, fleet_health_cards
+from app.services import fleet_health_cards
+from app.services.ctem.cases import case_delete as ctem_case_delete
+from app.services.ctem.repairs import past_due_repair as ctem_past_due_repair
 
 NOW = datetime(2026, 12, 8, 22, 0, tzinfo=UTC)
 

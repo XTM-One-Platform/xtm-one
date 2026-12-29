@@ -141,6 +141,9 @@ class _LookupSession:
     def __init__(self, cases: list[CtemCase]) -> None:
         self.cases = cases
 
+    async def get(self, _model: object, case_id: object, **_options: object) -> CtemCase | None:
+        return next((c for c in self.cases if c.id == case_id), None)
+
     async def execute(self, _statement: object, *_a: object, **_k: object) -> SimpleNamespace:
         cases = self.cases
         return SimpleNamespace(scalars=lambda: iter(cases))
@@ -279,17 +282,14 @@ async def test_merge_open_duplicates_merges_a_seeded_pair_into_the_oldest(monkey
 
 async def _sweep_with_lock(monkeypatch: pytest.MonkeyPatch, taken: bool) -> tuple[list[str], dict[str, int]]:
     """Run the sweep on PostgreSQL with the writer lock *taken* or busy; the passes it ran."""
-    from app.services import (
-        ctem_case_asset_retire,
-        ctem_case_demo,
-        ctem_case_drift_declared,
-        ctem_case_owner,
-        ctem_case_stall,
-        ctem_case_title_count,
-        ctem_case_unaffected_close,
-    )
-    from app.services import ctem_case_opening as case_opening
-    from app.services.ctem.cases import acceptance_close
+    from app.services.ctem.cases import acceptance_close, case_opening
+    from app.services.ctem.cases import case_asset_retire as ctem_case_asset_retire
+    from app.services.ctem.cases import case_demo as ctem_case_demo
+    from app.services.ctem.cases import case_drift_declared as ctem_case_drift_declared
+    from app.services.ctem.cases import case_owner as ctem_case_owner
+    from app.services.ctem.cases import case_stall as ctem_case_stall
+    from app.services.ctem.cases import case_title_count as ctem_case_title_count
+    from app.services.ctem.cases import case_unaffected_close as ctem_case_unaffected_close
 
     ran: list[str] = []
 

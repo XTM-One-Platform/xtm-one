@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_rescope as rescope
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, world
 from tests.test_ctem_case_rescope_blind_spot_4216 import (
     _agent_record,
@@ -337,8 +337,8 @@ async def test_recording_a_real_gap_or_with_an_unreadable_inventory_refuses_noth
 
 
 async def test_record_signal_refuses_an_agent_recorded_gap_with_the_reason(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_signals
     from app.services.ctem.cases import signal_record
+    from app.services.ctem.signals import signals as ctem_signals
 
     async def _refused(*_a: Any, **_k: Any) -> str:
         return "silent_everywhere: asset aev-1: sources intune: ..."
@@ -364,8 +364,8 @@ async def test_record_signal_refuses_an_agent_recorded_gap_with_the_reason(monke
 
 
 async def test_the_edr_pass_records_no_gap_on_a_device_silent_everywhere(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_sensor_coverage as coverage
     from app.services.ctem.cases import case_publish, sensor_pass, signal_admission, signal_record
+    from app.services.ctem.cases import sensor_coverage as coverage
 
     asset = uuid.uuid4()
     record = SimpleNamespace(
@@ -408,7 +408,7 @@ async def test_the_edr_pass_records_no_gap_on_a_device_silent_everywhere(monkeyp
     monkeypatch.setattr(signal_record, "record_signal", _record_signal)
     monkeypatch.setattr(signal_admission, "evaluate_after_record", _none)
     monkeypatch.setattr(case_publish, "publish_pending", _none)
-    from app.services import ctem_signal_sources as sources
+    from app.services.ctem.signals import signal_sources as sources
 
     monkeypatch.setattr(sources, "is_excluded", lambda *_a: False)
 

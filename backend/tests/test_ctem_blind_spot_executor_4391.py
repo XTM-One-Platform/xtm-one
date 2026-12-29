@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev._common import _fmt_asset, asset_agent_facts
-from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_rescope as rescope
 from tests.test_ctem_case_rescope_4181 import NOW, _Db, world
 from tests.test_ctem_case_rescope_blind_spot_4216 import _agent_record, _agent_signal, _gap_case, _run, no_case_data
 

@@ -17,8 +17,8 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases as rules
 from app.services.ctem.cases import case_open, case_publish, case_severity, case_topics, member_close, validation_record
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.check_results import RESCAN_KIND, RUN_ORDER_MAX
 from app.services.ctem.risks import case_events
 from app.services.ctem.scheduling import case_sweep
@@ -188,7 +188,7 @@ async def test_the_opened_event_is_dated_at_the_case_creation_not_at_its_publica
 @pytest.mark.asyncio
 async def test_a_case_opened_by_a_long_read_is_stamped_when_written_not_at_the_read_start(monkeypatch):
     # ctem-case-stamps-pass-start-not-creation: the read started 11 s before the case was written.
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import cases_store as store
     from app.services.ctem.scoping import opening_pause
 
     async def on(_db, _vertical):
@@ -234,7 +234,7 @@ async def test_opening_or_joining_a_case_drops_every_cached_view_after_the_commi
     monkeypatch.setattr("app.services.ctem.cases.view_generation.forget_all_views", forget_all)
     monkeypatch.setattr("app.services.platform_events.publish", publish)
     # The demo-case filter (#3475) reads the database; this unit test has none.
-    monkeypatch.setattr("app.services.ctem_case_demo.drop_demo_events", no_demo)
+    monkeypatch.setattr("app.services.ctem.cases.case_demo.drop_demo_events", no_demo)
     events = pending_events.PendingEvents()
     await case_open.open_from_signal(FakeSession(), _signal(), events=events, now=NOW)
     assert await case_publish.publish_pending(events) == 1
@@ -274,7 +274,7 @@ async def test_an_upgrade_case_every_asset_already_runs_the_fix_of_resolves_at_o
     async def on_fixed(_db, _case):
         return {"fixed_version": "4.17.21", "assets_on_fixed": 3, "assets_below_fixed": 0, "assets_not_comparable": 0}
 
-    monkeypatch.setattr("app.services.ctem_case_versions.for_case", on_fixed)
+    monkeypatch.setattr("app.services.ctem.assets.case_versions.for_case", on_fixed)
     db = FakeSession()
     events = pending_events.PendingEvents()
     case = await case_open.open_from_signal(db, _upgrade_signal(), events=events, now=NOW)
@@ -299,7 +299,7 @@ async def test_an_upgrade_case_with_an_asset_below_or_unknown_opens_and_starts_t
     async def read(_db, _case):
         return running
 
-    monkeypatch.setattr("app.services.ctem_case_versions.for_case", read)
+    monkeypatch.setattr("app.services.ctem.assets.case_versions.for_case", read)
     db = FakeSession()
     events = pending_events.PendingEvents()
     case = await case_open.open_from_signal(db, _upgrade_signal(), events=events, now=NOW)
@@ -313,7 +313,7 @@ async def test_a_case_that_needs_its_validation_proof_is_not_resolved_on_the_inv
     async def on_fixed(_db, _case):
         raise AssertionError("the inventory is not read for a case that needs its proof")
 
-    monkeypatch.setattr("app.services.ctem_case_versions.for_case", on_fixed)
+    monkeypatch.setattr("app.services.ctem.assets.case_versions.for_case", on_fixed)
     signal = _upgrade_signal()
     signal.trigger_path = "proven_exploitable"  # its case carries a validation plan
     case = await case_open.open_from_signal(FakeSession(), signal, now=NOW)
@@ -509,22 +509,22 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
         return await real(session, signal, **kw)
 
     monkeypatch.setattr(case_open, "open_from_signal", open_or_fail)
-    from app.services import ctem_case_asset_retire
+    from app.services.ctem.cases import case_asset_retire as ctem_case_asset_retire
 
     async def none_retired(*_a, **_k) -> int:
         return 0
 
     monkeypatch.setattr(ctem_case_asset_retire, "close_retired_asset_cases", none_retired)
-    from app.services import ctem_case_drift_declared
+    from app.services.ctem.cases import case_drift_declared as ctem_case_drift_declared
 
     monkeypatch.setattr(ctem_case_drift_declared, "close_declared_drift_cases", none_retired)
-    from app.services import ctem_case_unaffected_close
+    from app.services.ctem.cases import case_unaffected_close as ctem_case_unaffected_close
 
     monkeypatch.setattr(ctem_case_unaffected_close, "close_unaffected_patch_cases", none_retired)
     from app.services.ctem.cases import acceptance_close
 
     monkeypatch.setattr(acceptance_close, "close_fixed_acceptances", none_retired)
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
 
     async def no_decider(_db):
         return None, None
@@ -538,10 +538,10 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
     monkeypatch.setattr(ctem_case_owner, "decider_owner", no_decider)
     monkeypatch.setattr(ctem_case_owner, "default_owner", no_default)  # #4963: the stored setting read
     monkeypatch.setattr(ctem_case_owner, "backfill_owners", none_owned)
-    from app.services import ctem_case_demo
+    from app.services.ctem.cases import case_demo as ctem_case_demo
 
     monkeypatch.setattr(ctem_case_demo, "expire_demo_cards", none_retired)
-    from app.services import ctem_case_title_count
+    from app.services.ctem.cases import case_title_count as ctem_case_title_count
 
     monkeypatch.setattr(ctem_case_title_count, "recount_open_titles", none_retired)
     monkeypatch.setattr("app.services.ctem.cases.drift_titles.retitle_open_drift_cases", none_retired)

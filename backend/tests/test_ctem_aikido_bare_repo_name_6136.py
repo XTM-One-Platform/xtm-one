@@ -18,9 +18,9 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.aikido import repo_names as names
-from app.services import ctem_aikido_bare_name_repair as repair
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.repairs import aikido_bare_name_repair as repair
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 18)
@@ -308,7 +308,7 @@ async def test_the_boot_repair_selects_parked_aikido_signals_only(monkeypatch: p
 
 
 def test_the_boot_repair_runs_once_per_version_among_the_upgrade_repairs() -> None:
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 
     assert repair.UPGRADE_REPAIR_VERSION == "6136.2"
     assert "ctem-aikido-bare-name-repair" in [name for name, _ in ctem_upgrade_repairs._repairs()]

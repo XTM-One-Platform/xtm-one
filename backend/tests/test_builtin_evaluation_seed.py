@@ -372,7 +372,7 @@ async def test_a_failing_benchmark_seed_never_fails_the_boot(monkeypatch, caplog
 
     monkeypatch.setattr(health_fleet_seed, "seed_health_fleet", nothing)
     # The CTEM access groups (#2441) are seeded on every xtm_one boot.
-    from app.services import ctem_groups
+    from app.services.ctem.core import groups as ctem_groups
 
     monkeypatch.setattr(ctem_groups, "seed_ctem_groups", nothing)
     # The "All users" group (#5243) is seeded on every boot.

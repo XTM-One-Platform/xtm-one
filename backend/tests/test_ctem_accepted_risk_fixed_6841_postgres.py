@@ -16,15 +16,15 @@ from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseI
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
 from app.models.user import User
-from app.services import ctem_accepted_risk_fixed as fixed
-from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_case_unaffected_close as unaffected
-from app.services import ctem_case_versions as versions
-from app.services import ctem_cases_store as store
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.cases import acceptance_close, case_open, member_close, member_reopen, validation_record
+from app.services.ctem.cases import case_unaffected_close as unaffected
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.risks import accepted_risk_fixed as fixed
+from app.services.ctem.risks import accepted_risks as ledger
 from app.services.ctem.scoping import acceptance_restore, open_cases
 from app.services.ctem.scoping.acceptance_fill import fill_cases
-from app.services.ctem_scoped_join import JOINED_SCOPED_CASE_CODE
+from app.services.ctem.scoping.scoped_join import JOINED_SCOPED_CASE_CODE
 from app.services.exposure_findings import mark_fixed_at_source
 from tests import test_ctem_accepted_flaws_6726_postgres as issues
 from tests import test_ctem_settled_devices_6685_postgres as base

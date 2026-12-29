@@ -23,10 +23,10 @@ from app.models.role import GroupRole, Role
 from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import capabilities as caps
-from app.services import ctem_accepted_risk_edit as edits
-from app.services import ctem_accepted_risks as ledger
 from app.services.builtin_tools import ctem_accepted_risks as tools
 from app.services.ctem.cases import view_generation
+from app.services.ctem.risks import accepted_risk_edit as edits
+from app.services.ctem.risks import accepted_risks as ledger
 from tests import test_ctem_accepted_risk_ledger_6744_postgres as entries
 from tests import test_ctem_decision_devices_6703_postgres as devices
 from tests import test_ctem_settled_devices_6685_postgres as base

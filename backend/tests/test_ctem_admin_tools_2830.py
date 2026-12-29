@@ -23,16 +23,7 @@ from typing import Any
 import pytest
 
 from app.core import database
-from app.services import (
-    ctem_attack_surface,
-    ctem_evidence_health,
-    ctem_inventory_staleness,
-    ctem_signal_purge,
-    ctem_signal_resync,
-    organizations,
-)
-from app.services import ctem_scope_gate_store as scope_gate
-from app.services import ctem_signals as signals
+from app.services import organizations
 from app.services.builtin_tools.ctem_admin import (
     COUNT_TOOL,
     CTEM_ADMIN_TOOL_NAMES,
@@ -45,7 +36,14 @@ from app.services.builtin_tools.ctem_admin import (
     build_ctem_admin_tools,
 )
 from app.services.ctem.cases import case_publish, intake_pause
+from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
 from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
+from app.services.ctem.scheduling import signal_purge as ctem_signal_purge
+from app.services.ctem.scheduling import signal_resync as ctem_signal_resync
+from app.services.ctem.scoping import scope_gate_store as scope_gate
+from app.services.ctem.signals import signals
+from app.services.ctem.sources import evidence_health as ctem_evidence_health
+from app.services.ctem.surface import attack_surface as ctem_attack_surface
 
 ORG = uuid.uuid4()
 

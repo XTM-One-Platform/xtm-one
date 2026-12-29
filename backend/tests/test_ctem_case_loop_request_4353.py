@@ -112,7 +112,7 @@ def test_the_dedupe_window_and_the_event_id() -> None:
 
 def test_the_event_is_registered_viewer_checked_labelled_and_heard_by_both_case_listeners() -> None:
     from app.agents.builtin_agents import CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT
-    from app.services.ctem_case_audit import CARRY_KINDS
+    from app.services.ctem.cases.case_audit import CARRY_KINDS
     from app.services.platform_events import PLATFORM_EVENTS, PLATFORM_WIDE_EVENTS, VIEWER_CHECKED_EVENTS
 
     name = loop_requests.CASE_RESCOPE_REQUESTED

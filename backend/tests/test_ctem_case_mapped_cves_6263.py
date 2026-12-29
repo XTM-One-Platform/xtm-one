@@ -19,15 +19,15 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_source as source
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_mapped_cve_repair as repair_of
 from app.services.builtin_tools.ctem_cases import _cve_rollups
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_fold, cve_mappings, mapped_cves, relevance_record
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_source as source
+from app.services.ctem.repairs import mapped_cve_repair as repair_of
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import case_relevance
-from app.services.ctem_scope_gate import case_cve_ids
+from app.services.ctem.scoping.scope_gate import case_cve_ids
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 CVE = "CVE-2026-23128"

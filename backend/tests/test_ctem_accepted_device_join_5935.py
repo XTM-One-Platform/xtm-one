@@ -12,13 +12,13 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_accepted_device as accepted
-from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_settled_devices as settled_devices
+from app.services.ctem.assets import settled_devices
+from app.services.ctem.assets.settled_devices import Devices
 from app.services.ctem.cases import case_open, device_patch_folds, opening_budget
+from app.services.ctem.risks import accepted_device as accepted
+from app.services.ctem.risks import accepted_risks as ledger
 from app.services.ctem.risks.decision_subject import Member
 from app.services.ctem.scoping import admission, case_join, case_relevance, fix_resolution, open_cases, opening_pause
-from app.services.ctem_settled_devices import Devices
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -174,12 +174,16 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def retitle(*_a: object, **_k: object) -> None:
         state["retitled"] += 1
 
-    from app.services import ctem_case_drift_declared as drift
-    from app.services import ctem_patch_case_title as title
+    async def locked(*_a: object) -> CtemCase:
+        return cast("CtemCase", state["open"])
+
+    from app.services.ctem.cases import case_drift_declared as drift
+    from app.services.ctem.cases import patch_case_title as title
 
     monkeypatch.setattr(opening_pause, "is_on", is_on)
     monkeypatch.setattr(opening_budget, "take_opening_token", take)
     monkeypatch.setattr(open_cases, "hold_key_lock", no_lock)
+    monkeypatch.setattr(open_cases, "locked_case", locked)
     monkeypatch.setattr(open_cases, "open_case_for_key", open_for_key)
     monkeypatch.setattr(device_patch_folds, "device_patch_case_reads", reads)
     monkeypatch.setattr(case_join, "flag_decisions_on_join", no_flag)

@@ -15,9 +15,9 @@ from app.api.v1 import ctem_accepted_risks as api
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
 from app.models.exposure_finding import ExposureFinding
-from app.services import ctem_accepted_risk_view as views
-from app.services import ctem_case_unaffected_close as unaffected
-from app.services import ctem_cases_view
+from app.services.ctem.cases import case_unaffected_close as unaffected
+from app.services.ctem.reporting import cases_view as ctem_cases_view
+from app.services.ctem.risks import accepted_risk_view as views
 from tests import test_ctem_accepted_risk_fixed_6841_postgres as fixes
 from tests import test_ctem_accepted_risk_page_6744_postgres as pages
 from tests import test_ctem_accepted_risk_tools_6744_postgres as agents
