@@ -493,13 +493,51 @@ async def recover_session(db: Any, exc: BaseException, *, discard_work: bool = F
     holds_work = bool(session.info.get(_HOLDS_WORK)) or _has_pending_changes(session)
     if not discard_work and (holds_work or session.in_nested_transaction()):
         raise exc
-    kept = [] if holds_work else list(session.identity_map.values())
-    if kept:
+    if holds_work:
+        await db.rollback()
+    else:
+        await rollback_keeping_rows(db)
+    return True
+
+
+async def rollback_keeping_rows(db: Any) -> None:
+    """Roll ``db`` back and leave the rows it loaded readable, with the values they hold (#7309).
+
+    A plain rollback expires them, and an async session cannot reload one on attribute access: the
+    next ``user.email`` raises ``MissingGreenlet``. For a caller whose discarded statement changed no
+    loaded row (an upsert written as SQL). With an unsaved change in the session the rows are expired
+    all the same, since they show what was discarded.
+    """
+    session = getattr(db, "sync_session", None)
+    kept: list[Any] = []
+    if isinstance(session, Session) and not _has_pending_changes(session):
+        kept = list(session.identity_map.values())
         session.expunge_all()
     try:
         await db.rollback()
     finally:
-        session.add_all(kept)
+        if session is not None and kept:
+            session.add_all(kept)
+
+
+async def recover_failed_read(db: Any, exc: BaseException) -> bool:
+    """Make ``db`` usable after an optional read that ran in no savepoint of its own failed; whether it had to be.
+
+    :func:`recover_session` leaves alone an error a savepoint contains, a statement timeout for one. Without a
+    savepoint that same error aborted the transaction: a caller that swallows it makes every later statement of the
+    request fail (#7309). Any error the database answered is rolled back here.
+
+    Never raises for the work at stake: with a write, a lock or an unsaved change in the transaction, or inside a
+    savepoint of the caller, nothing is touched and the transaction stays the caller's to settle.
+    """
+    if not session_needs_rollback(exc) and not any(isinstance(link, sa_exc.DBAPIError) for link in _cause_chain(exc)):
+        return False
+    session = getattr(db, "sync_session", None)
+    if isinstance(session, Session) and (
+        session.info.get(_HOLDS_WORK) or _has_pending_changes(session) or session.in_nested_transaction()
+    ):
+        return False
+    await rollback_keeping_rows(db)
     return True
 
 

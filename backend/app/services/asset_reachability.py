@@ -46,6 +46,8 @@ REASON_UNREACHABLE = "proven_unreachable"
 ENDPOINT_HOST_SUBCATEGORIES: frozenset[str] = frozenset({"workstation", "laptop", "thin_client"})
 #: Categories whose every asset is a user endpoint (rule 2).
 ENDPOINT_CATEGORIES: frozenset[str] = frozenset({"mobile_device"})
+#: The fields of an asset the verdict reads (:func:`asset_reachability`): a query of it needs no other.
+REACHABILITY_FIELDS: tuple[str, ...] = ("category", "subcategory", "type", "internet_facing", "group")
 
 
 def _field(asset: Any, name: str) -> str:

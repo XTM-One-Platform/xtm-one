@@ -10,6 +10,7 @@ from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import release_db_connection_before_loop
+from app.core.db_availability import recover_failed_read
 from app.core.utils import format_exception_message
 from app.models.integration import Integration
 from app.services.integration_tools import _get_token, run_as_headers
@@ -63,6 +64,7 @@ async def user_creds(
         token = await _get_token(db, str(integ.id), provider, user_id=user_id)
     except Exception as exc:  # never let one provider break the dashboard
         logger.warning("CTEM: token resolution failed for %s: %s", provider, format_exception_message(exc))
+        await recover_failed_read(db, exc)
         return None
     if not token or "||" not in token:
         logger.info(

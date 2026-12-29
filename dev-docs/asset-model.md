@@ -84,6 +84,12 @@ rule is normative:
 | any other | `unknown` | unknown (kept) | `unknown` |
 | any other | `no` | unreachable | `proven_unreachable` |
 
+The device inventory's part of the layer is read by `backend/app/services/inventory/exposed_products.py`: the
+assets proven unreachable first, one row per asset from the fields the rule reads (`REACHABILITY_FIELDS`), then one
+index probe per product that stops at its first installation elsewhere. Never join the installations to
+`organization_assets.fields`: PostgreSQL unpacks that record once per installation, and the posture build then waits
+for the statement timeout.
+
 The layer is live when the counted vulnerabilities can be joined to the profile assets (an asset reference
 matches a row on `source` and `external_id`, else on its name). The join (`_exposed_join` in
 `metrics_collector.py`) reads OpenAEV's CVE findings (`/api/findings/search`, `finding_type` `cve`,

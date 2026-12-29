@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_availability import recover_failed_read
 from app.core.utils import format_exception_message
 from app.services.ctem.assets import product_identity
 
@@ -72,6 +73,7 @@ async def organization_software(db: AsyncSession | None) -> list[dict[str, Any]]
             return []
         software = await software_store.matcher_software(db, organization_id)
     except Exception as exc:  # a bad stored profile or store never breaks the posture
-        logger.info("CTEM organization software unreadable: %s", format_exception_message(exc))
+        logger.warning("CTEM organization software unreadable: %s", format_exception_message(exc))
+        await recover_failed_read(db, exc)
         return []
     return software_store.matcher_entries(software)
