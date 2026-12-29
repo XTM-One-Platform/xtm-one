@@ -1012,13 +1012,13 @@ async def list_provider_catalog(
 
 
 @router.get("/types", response_model=list[IntegrationTypeItem])
-async def list_integration_types():
+async def list_integration_types(_user: User = Depends(get_current_user)) -> list[IntegrationTypeItem]:
     """List integration categories (email, calendar, messaging, etc.)."""
     return [IntegrationTypeItem(key=key, **val) for key, val in INTEGRATION_TYPES.items()]
 
 
 @router.get("/events")
-async def list_available_events():
+async def list_available_events(_user: User = Depends(get_current_user)) -> dict[str, list[Any]]:
     """List all available integration events grouped by provider.
 
     Returns a mapping of provider → events that can be used as
