@@ -6271,6 +6271,7 @@
   "Check that the backend is running, then click the button below to retry.": "Vérifiez que le backend est démarré, puis cliquez sur le bouton ci-dessous pour réessayer.",
   "This page reconnects by itself as soon as the server answers.": "Cette page se reconnecte d’elle-même dès que le serveur répond.",
   "Failed to load this section": "Impossible de charger cette section",
+  "Save your work, then reload the page.": "Enregistrez votre travail, puis rechargez la page.",
   "The backend returned an error. This usually means the server is experiencing issues or is still starting up.": "Le backend a renvoyé une erreur. Le serveur rencontre généralement un problème ou est encore en cours de démarrage.",
   "An unexpected error occurred while loading this page.": "Une erreur inattendue s'est produite lors du chargement de cette page.",
   "Retry connection": "Réessayer la connexion",
