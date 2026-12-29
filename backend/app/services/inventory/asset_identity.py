@@ -28,6 +28,11 @@ call; the store of later slices persists what it answers.
    One exception to "one source, two ids, two things" (#6627, :func:`replacement_chain`): the records an
    EDR lists in turn under one device id, each one's last report at or before the next one's first, are
    one computer it recorded again.
+   A website and a device are never one thing on a short host name alone (#7272): a record of category
+   ``web_application`` joins one of another category on a shared FQDN or a stronger key only, and the pair
+   is a possible match. A shared name is matched among the other records first, then its websites, so a
+   website read first never hides a machine from another. A record whose category says nothing joins
+   either side, a device before a website. Only a dotted name that is a host name carries its first label.
 2. **Fields** (:func:`resolve_fields`): each field keeps its value per
    source; the value shown follows a per-field precedence of source classes
    (:data:`DEFAULT_PRECEDENCE`, customisable). A local field (an enrichment a
@@ -46,9 +51,10 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import re
-from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from heapq import merge
 from itertools import islice, pairwise
 from typing import Any
 
@@ -93,6 +99,12 @@ MAX_VALUE_MATCHES = 10
 #: ``reason`` of a possible match kept apart because one source lists both under different ids (#6616).
 SAME_SOURCE = "same_source"
 IDENTIFIER_KINDS: tuple[str, ...] = (*DEFAULT_KEY_ORDER, *sorted(WEAK_KINDS))
+#: The key a website and a device can share by accident (#7272): only the first label of a full name.
+SHORT_NAME = "hostname"
+#: The category whose short name is a label of a public address, never the name of a machine (#7272).
+WEB_APPLICATION = "web_application"
+#: The category the inventory gives a record whose source states none: it says nothing of what the thing is.
+UNTYPED_CATEGORY = "generic_asset"
 #: Plain-language name of each kind, for the merge explanation.
 KIND_LABELS: dict[str, str] = {
     "serial": "serial",
@@ -193,13 +205,24 @@ def _fqdn(value: str) -> str:
     return name if all(_HOST_LABEL.match(part) for part in name.split(".")) else ""
 
 
+def split_host_name(value: str) -> tuple[str, str]:
+    """``(first label, full name)`` of a dotted host name, ``(value, "")`` for any other name (#7272).
+
+    A dot does not make a domain: ``sam.doe_AndroidForWork_11/2/2026`` is a display name, and read as a
+    domain it would name the device ``sam``, like another machine. An underscore is accepted in the first
+    label alone, as Windows accepts it in a computer name.
+    """
+    label, _, domain = value.partition(".")
+    return (label, value) if domain and _fqdn(f"{label.replace('_', '-')}.{domain}") else (value, "")
+
+
 def _hostname(value: str) -> str:
     name = value.strip().lower().rstrip(".")
     if "\\" in name:  # DOMAIN\HOST
         name = name.rsplit("\\", 1)[1]
     if _is_ip_shaped(name):  # an address is the weak ip key, never a hostname
         return ""
-    name = name.split(".", 1)[0]
+    name = split_host_name(name)[0]
     # A device name ("Amani’s MacBook Pro") and the hostname the OS derives from it
     # ("Amanis-MacBook-Pro") are one key: apostrophes dropped, blanks and underscores as hyphens.
     name = re.sub(r"-{2,}", "-", _HOST_BLANKS.sub("-", _APOSTROPHES.sub("", name))).strip("-")
@@ -330,6 +353,12 @@ class SourceRecord:
     def ref(self) -> RecordRef:
         return RecordRef(self.source, self.external_id)
 
+    @property
+    def category(self) -> str:
+        """What the source itself says the thing is, ``""`` when it says nothing (:data:`UNTYPED_CATEGORY`)."""
+        value = str(self.fields.get("category") or "").strip().lower()
+        return "" if value == UNTYPED_CATEGORY else value
+
     def keys(self, kind: str) -> set[str]:
         values = self.identifiers.get(kind) or []
         if isinstance(values, str):
@@ -423,6 +452,26 @@ def _picked_matches(
     return out
 
 
+def _cross_matches(
+    here: Iterable[int], there: Iterable[int], sources: Mapping[int, frozenset[str]], apart: Mapping[int, set[int]]
+) -> Iterator[tuple[int, int]]:
+    """``(thing, other)`` for each thing of *here* and at most :data:`MAX_VALUE_MATCHES` of *there*, in order (#7272).
+
+    Never two things one source lists, nor a pair an administrator split. *there* is grouped by its sources, so
+    the cost is linear in the things whatever the name they share.
+    """
+    listed = list(dict.fromkeys(there))
+    order = {thing: n for n, thing in enumerate(listed)}
+    by_sources: dict[frozenset[str], list[int]] = {}
+    for thing in listed:
+        by_sources.setdefault(sources[thing], []).append(thing)
+    for thing in dict.fromkeys(here):
+        pools = [held for listed_by, held in by_sources.items() if not listed_by & sources[thing]]
+        skip = {thing} | apart.get(thing, set())
+        others = (other for other in merge(*pools, key=order.__getitem__) if other not in skip)
+        yield from ((thing, other) for other in islice(others, MAX_VALUE_MATCHES))
+
+
 def _in_turn(records: Iterable[SourceRecord]) -> list[tuple[datetime, datetime, SourceRecord]]:
     """``(first seen, last seen, record)`` in the order their source saw them; missing or contradicting dates: left out."""
     dated = [
@@ -492,6 +541,8 @@ class _Groups:
             i: {kind: r.keys(kind) for kind in kinds} for i, r in enumerate(records)
         }
         self.ids: dict[int, dict[str, set[str]]] = {i: {r.source: {r.external_id}} for i, r in enumerate(records)}
+        #: The categories the records themselves state, never the one the merged thing shows (#7272).
+        self.categories: dict[int, set[str]] = {i: {r.category} - {""} for i, r in enumerate(records)}
 
     def find(self, i: int) -> int:
         while self.parent[i] != i:
@@ -509,6 +560,7 @@ class _Groups:
             self.keys[ra][kind] |= values
         for source, ids in self.ids.pop(rb).items():
             self.ids[ra].setdefault(source, set()).update(ids)
+        self.categories[ra] |= self.categories.pop(rb)
         return ra
 
 
@@ -543,6 +595,21 @@ def _chains(records: Sequence[SourceRecord], ordered: Sequence[int]) -> list[tup
     return out
 
 
+def _names_of_websites(
+    records: Sequence[SourceRecord], ordered: Sequence[int]
+) -> dict[str, tuple[list[int], list[int]]]:
+    """Each short name a website shares with a record of another category (#7272): its websites, its other records."""
+    held: dict[str, tuple[list[int], list[int]]] = {}
+    typed: set[str] = set()
+    for i in ordered:
+        site = records[i].category == WEB_APPLICATION
+        for name in records[i].keys(SHORT_NAME):
+            held.setdefault(name, ([], []))[0 if site else 1].append(i)
+            if records[i].category and not site:
+                typed.add(name)
+    return {name: sides for name, sides in held.items() if name in typed and sides[0]}
+
+
 def match_records(
     records: Sequence[SourceRecord],
     *,
@@ -557,7 +624,7 @@ def match_records(
     """
     weak = [k for k in weak_kinds if k not in key_order]
     ordered = sorted(range(len(records)), key=lambda i: (records[i].source, records[i].external_id))
-    groups = _Groups(records, [*dict.fromkeys([*key_order, *weak, *CHAIN_VETO_KINDS])])
+    groups = _Groups(records, [*dict.fromkeys([*key_order, *weak, *CHAIN_VETO_KINDS, "fqdn"])])
     index_of = {records[i].ref: i for i in ordered}
     position = {i: n for n, i in enumerate(ordered)}
     decisions = decisions or Decisions()
@@ -592,6 +659,13 @@ def match_records(
                 return True
         return False
 
+    def site_and_device(ra: int, rb: int) -> bool:
+        """Whether one group is a website, the other something else, and no FQDN says they are one (#7272)."""
+        kinds = groups.categories[ra], groups.categories[rb]
+        if {WEB_APPLICATION} not in kinds or not all(kinds) or kinds[0] & kinds[1]:
+            return False
+        return not groups.keys[ra]["fqdn"] & groups.keys[rb]["fqdn"]
+
     def conflict(a: int, b: int, rank: int) -> str:
         """Why *a* and *b* are not one thing: ``source``, ``key`` or ``split``; empty when nothing says so."""
         ra, rb = groups.find(a), groups.find(b)
@@ -603,6 +677,8 @@ def match_records(
             mine, theirs = groups.keys[ra][kind], groups.keys[rb][kind]
             if mine and theirs and not (mine & theirs):
                 return "key"  # a more reliable key says they differ
+        if key_order[rank] == SHORT_NAME and site_and_device(ra, rb):
+            return "key"
         if key_order[rank] in MERGE_ONLY_KINDS:
             # #5617: a shared MAC never joins two groups that each hold a device id of their own (two
             # machines behind one dock or adapter): a device id is one machine, whatever its rank.
@@ -617,6 +693,17 @@ def match_records(
     #: Per machine kind and value, every record holding it (#6616): the possible matches are chosen among all of
     #: them once the groups are final, whatever refused the match, not among the first holder alone.
     holding: dict[str, dict[str, list[int]]] = {}
+
+    def compare(i: int, j: int, rank: int, value: str) -> None:
+        """Join the records *i* and *j*, which share *value*, unless something says they are two."""
+        if j == i or groups.find(i) == groups.find(j):
+            return
+        kind = key_order[rank]
+        why = conflict(i, j, rank)
+        if why == "key" and kind not in MACHINE_KINDS:
+            refused.setdefault(kind, []).append((i, j, value))
+        if not why:
+            join(i, j, kind, value)
 
     for group in decisions.merges:
         present = sorted(index_of[ref] for ref in group if ref in index_of)
@@ -636,21 +723,30 @@ def match_records(
             if groups.find(i) != groups.find(held[0]):
                 join(held[0], i, EDR_REFERENCE, reference)
 
+    #: Per short name a website shares with a device (#7272), its websites and its other records.
+    shared = _names_of_websites(records, ordered) if SHORT_NAME in key_order else {}
     for rank, kind in enumerate(key_order):
         owner: dict[str, int] = {}
         for i in ordered:
             for value in sorted(records[i].keys(kind)):
-                j = owner.setdefault(value, i)
+                if kind == SHORT_NAME and value in shared and records[i].category == WEB_APPLICATION:
+                    continue  # compared below, once the other records of the name are matched
                 if kind in MACHINE_KINDS and value not in NO_DEVICE_IDS:
                     holding.setdefault(kind, {}).setdefault(value, []).append(i)
-                if j == i or groups.find(i) == groups.find(j):
-                    continue
-                why = conflict(i, j, rank)
-                if why == "key" and kind not in MACHINE_KINDS:
-                    refused.setdefault(kind, []).append((i, j, value))
-                if why:
-                    continue
-                join(i, j, kind, value)
+                compare(i, owner.setdefault(value, i), rank, value)
+        for value, (sites, others) in sorted(shared.items()) if kind == SHORT_NAME else ():
+            by_fqdn: dict[str, int] = {}
+            untyped: dict[int, int] = {}
+            for i in others:
+                for fqdn in records[i].keys("fqdn"):
+                    by_fqdn.setdefault(fqdn, i)
+                if groups.categories[groups.find(i)] <= {WEB_APPLICATION}:
+                    untyped.setdefault(groups.find(i), i)
+            nearest = [sites[0], *islice(untyped.values(), MAX_VALUE_MATCHES)]
+            for i in sites:
+                same = [by_fqdn[fqdn] for fqdn in sorted(records[i].keys("fqdn")) if fqdn in by_fqdn]
+                for j in (*same, *nearest):
+                    compare(i, j, rank, value)
 
     roots = sorted({groups.find(i) for i in range(len(records))})
     canon: dict[int, Canonical] = {}
@@ -683,16 +779,23 @@ def match_records(
                     if same_source(here, there):
                         hint["reason"] = SAME_SOURCE
                     canon[here].possible_matches.append(hint)
-        named: dict[tuple[int, str], set[int]] = {}
+        hints: list[tuple[int, int, str]] = []
         for i, j, value in refused.get(kind, ()):
             ra, rb = groups.find(i), groups.find(j)
-            if ra == rb or rb in apart.get(ra, ()):
-                continue
-            for here, there in ((ra, rb), (rb, ra)):
-                known = named.setdefault((here, value), set())
-                if there not in known and len(known) < MAX_VALUE_MATCHES:
-                    known.add(there)
-                    canon[here].possible_matches.append({"kind": kind, "value": value, "with": canon[there].id})
+            if ra != rb and rb not in apart.get(ra, ()):
+                hints += [(ra, rb, value), (rb, ra, value)]
+        for value, sides in sorted(shared.items()) if kind == SHORT_NAME else ():
+            # Chosen among every website and every other record of the name, whichever was compared first.
+            left, right = ([groups.find(i) for i in side] for side in sides)
+            listed_by = {root: frozenset(groups.ids[root]) - HAND_SOURCES for root in (*left, *right)}
+            for one, other in ((left, right), (right, left)):
+                hints += [(a, b, value) for a, b in _cross_matches(one, other, listed_by, apart)]
+        named: dict[tuple[int, str], set[int]] = {}
+        for here, there, value in hints:
+            known = named.setdefault((here, value), set())
+            if there not in known and len(known) < MAX_VALUE_MATCHES:
+                known.add(there)
+                canon[here].possible_matches.append({"kind": kind, "value": value, "with": canon[there].id})
 
     for kind in weak:
         seen: dict[str, int] = {}
@@ -1217,7 +1320,7 @@ def splits_on_rematch(
     naming them), so matching them alone answers what a rebuild of the organization would: more
     than one canonical thing means the asset was merged by an older rule and needs a rebuild.
     The identifiers are read again through :func:`with_hostname_fqdns`, as a stored record's
-    identifiers predate it.
+    identifiers predate it. Each record keeps its own category, which a website is told by (#7272).
     """
     if len(records) < 2:
         return False
@@ -1226,6 +1329,7 @@ def splits_on_rematch(
             source=r.source,
             external_id=r.external_id,
             identifiers=with_hostname_fqdns(r.identifiers),
+            fields={"category": r.fields.get("category")},
             last_seen=r.last_seen,
             first_seen=r.first_seen,
         )
