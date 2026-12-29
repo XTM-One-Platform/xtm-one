@@ -286,6 +286,15 @@ describe("case gates", () => {
     });
   });
 
+  it("reads the end date of an accept option, and the heads written since #4793 (#7270)", () => {
+    expect(parseRemediationOption("C. Accept the risk: accepted until 2027-06-30; residual risk: high; how: a WAF rule").facts).toEqual([
+      { kind: "accepted_until", value: "2027-06-30" },
+      { kind: "residual_risk", value: "high" },
+      { kind: "how", value: "a WAF rule" },
+    ]);
+    expect(parseRemediationOption("D. Accept the risk: accepted with no end date").facts).toEqual([{ kind: "accepted_until", value: "no end date" }]);
+  });
+
   it("reads a free-text answer's words, never as an option (#4126)", () => {
     expect(freeTextAnswer("free text: Defender executor runs the injects")).toBe("Defender executor runs the injects");
     expect(freeTextAnswer("A")).toBeNull();

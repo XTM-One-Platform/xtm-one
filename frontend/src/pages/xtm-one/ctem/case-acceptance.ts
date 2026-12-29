@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Longest accepted risk, in days: the backend's DEFAULT_MAX_ACCEPTANCE
- * (backend/app/services/ctem_cases.py). The backend accepts any expiry whose
- * UTC day is on or before today + this many days, the end of that day included
- * (#2490), so the default and the latest day of the picker are that day.
+ * The default length of an accepted risk, in days: the backend's DEFAULT_MAX_ACCEPTANCE
+ * (backend/app/services/ctem_cases.py). A default, not a limit (#6744): the backend takes any later day. The Accept
+ * risk dialog of the case page also uses it as its latest day.
  */
 export const ACCEPTANCE_MAX_DAYS = 90;
 
@@ -13,7 +12,7 @@ export function utcDayIn(days: number, now: number = Date.now()): string {
   return new Date(now + days * 86_400_000).toISOString().slice(0, 10);
 }
 
-/** The latest expiry day an acceptance may take, and the dialogs' default. */
+/** The default expiry day of an acceptance, the end of that UTC day included (#2490). */
 export function acceptanceMaxDay(now: number = Date.now()): string {
   return utcDayIn(ACCEPTANCE_MAX_DAYS, now);
 }
@@ -21,6 +20,14 @@ export function acceptanceMaxDay(now: number = Date.now()): string {
 /** A `yyyy-mm-dd` day as the end of that day in UTC: the expiry an acceptance sends (#2490). */
 export function acceptanceEndOfDay(day: string): string {
   return `${day}T23:59:59Z`;
+}
+
+/** The `accepted_until` of an option that accepts the risk with no end date (ctem_gate_answer.NO_END_DATE). */
+export const NO_END_DATE = "none";
+
+/** Whether the end day an option carries is over: it lasts to the end of that UTC day. Pure. */
+export function acceptanceDayPassed(until: string | null | undefined): boolean {
+  return !!until && until !== NO_END_DATE && until < utcDayIn(0);
 }
 
 /** The option keys that accept the risk: the backend's `_ACCEPTS_RISK` (ctem_gate_answer.py, #5170). */

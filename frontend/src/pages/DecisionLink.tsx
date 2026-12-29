@@ -40,7 +40,7 @@ import { Icon, Spinner } from "@filigran/design-system";
 
 import { DecisionCard, type DecisionOption, type DecisionView } from "@/components/decisions/DecisionCard";
 import { Button } from "@/components/ui/button";
-import { askOptions } from "@/components/work-items/WorkItemDecisionCard";
+import { askOptions, endDatePassed } from "@/components/work-items/WorkItemDecisionCard";
 import {
   TEXT_LINK_OPTION,
   linkErrorStatus,
@@ -108,6 +108,8 @@ function answerRefusal(error: unknown, t_i18n: Translate): string {
   if (message.toLowerCase().includes("needs the value typed in the text field")) {
     return t_i18n("This answer needs the value typed in the text field: type it, then send again.");
   }
+  // A link asks no date: the person picks a new one on the decision itself (#7270).
+  if (endDatePassed(message)) return t_i18n("The end date on this decision has passed, so nothing was accepted. Open the decision and pick a new end date.");
   return message.trim() || t_i18n("Your answer was not recorded. Try again.");
 }
 

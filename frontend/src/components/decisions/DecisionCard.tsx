@@ -386,10 +386,12 @@ export function DecisionCard({
   const shownDay = (value: string) => intl.formatDate(`${value}T00:00:00Z`, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
   const dayError =
     dayOutOfRange && dateField
-      ? t_i18n("Pick a day from {first} to {last}.", {
-          first: dateField.min ? shownDay(dateField.min) : shownDay(day),
-          last: dateField.max ? shownDay(dateField.max) : shownDay(day),
-        })
+      ? dateField.max
+        ? t_i18n("Pick a day from {first} to {last}.", {
+            first: dateField.min ? shownDay(dateField.min) : shownDay(day),
+            last: shownDay(dateField.max),
+          })
+        : t_i18n("The expiry date must be after today.")
       : null;
   const editValue = <T,>(set: (value: T) => void) => (value: T) => {
     set(value);

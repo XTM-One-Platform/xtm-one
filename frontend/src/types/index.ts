@@ -6780,6 +6780,8 @@ export interface WorkItemAskOption {
   keeps_waiting?: boolean;
   /** Its answer is a value the person types: refused without the text, the card requires the field (#4794). */
   needs_text?: boolean;
+  /** The end date of an option that accepts a risk: a day, or `none` for no end date (#6744, #7270). */
+  accepted_until?: string | null;
 }
 
 /** `work_items.ask` (#9437): the question a person answers, as the agent wrote it. */

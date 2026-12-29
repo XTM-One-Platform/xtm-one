@@ -138,9 +138,11 @@ export function gateReason(reason: string | null | undefined, outcome: string | 
 
 /** The facts of an option line, in words. @i18n-keys */
 export const OPTION_FACT_LABEL = {
+  accepted_until: "Expires on",
   residual_risk: "Residual risk",
   time_to_apply: "Time to apply",
   runbook: "Pre-approved runbook",
+  how: "How",
   not_priced: "Not priced",
   preconditions: "Before applying",
 } as const;
@@ -158,9 +160,14 @@ export type RemediationOptionLine = { key: string; label: string; facts: OptionF
 
 /** The heads `option_effect` (backend ctem_remediation_decision) writes, without figures. */
 const FACT_PREFIX: ReadonlyArray<[keyof typeof OPTION_FACT_LABEL, string]> = [
+  ["accepted_until", "accepted until "],
+  ["accepted_until", "accepted with "],
+  ["residual_risk", "residual risk: "],
+  // A note written before #4793.
   ["residual_risk", "residual risk "],
   ["time_to_apply", "time to apply "],
   ["runbook", "pre-approved runbook "],
+  ["how", "how: "],
   ["not_priced", "not priced: "],
   ["preconditions", "before applying: "],
 ];
