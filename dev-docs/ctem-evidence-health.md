@@ -23,7 +23,7 @@ block, not a contract field.
 
 ## 2. The pass
 
-`services/ctem_evidence_health.py`, called by the autonomous tick after the
+`services/ctem/sources/evidence_health.py`, called by the autonomous tick after the
 attack surface pass, at most once per cadence window (Redis slot
 `ctem:evidence-health:pass`, kept only by a pass that reached its end).
 

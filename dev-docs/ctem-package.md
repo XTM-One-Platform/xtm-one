@@ -60,7 +60,7 @@ The order differs from the first sketch (cases below signals, risks and validati
 
 No other layer imports `repairs` in the end; two modules still do (`ctem_scope_gate_store`, `ctem_accepted_risk_fixed`) and are in the list to cut. Outside CTEM, `main.py`, `background_role.py`, the signals API and the CTEM administration tools do, and the test holds that list; two migrations do as well.
 
-A module goes to `services/ctem/<layer>/<its name without ctem_>.py`. Two exceptions: `ctem_scanner_findings` becomes `sources/scanner_findings_sync.py`, since `sources/scanner_findings.py` exists, and `ctem/validation/contract.py` goes to `core`.
+A module goes to `services/ctem/<layer>/<its name without ctem_>.py`. Two exceptions: `ctem_scanner_findings` becomes `sources/scanner_findings_sync.py`, since `sources/scanner_findings.py` exists, and `ctem/core/validation_contract.py` goes to `core`.
 
 ## Seams to cut
 

@@ -25,7 +25,7 @@ Read on `main` 42250c43 and the fix branch of #11613. Verdicts: **segregated**,
 | 5 | OpenAEV / OpenCRQ tenant boundary | segregated (read on the target side, 21 Nov 2026) | - |
 | 6 | Admin-only surfaces | segregated after #11613; organization profile shared by design | - |
 | 7a | CTEM signals (API, agent tools, activity stream) | segregated for users; administrators read all (decision owed) | - |
-| 7b | Scope gate (`ctem_scope_gate_store`) | **leak, medium**: fixed | #933 |
+| 7b | Scope gate (`scope_gate_store`) | **leak, medium**: fixed | #933 |
 | 7c | CTEM case platform events (`ctem_case.*`) | **leak, high**: fixed | #933 |
 
 Refreshed 21 Nov 2026 after the CTEM loop audit (signals, scope gate, case
@@ -34,7 +34,7 @@ loop): rows 2a, 5, 6 updated, rows 7a to 7c added.
 ## 1. Live reads
 
 Every CTEM read resolves credentials through
-`product_credentials.user_creds` (`backend/app/services/ctem_metrics_collector.py`,
+`product_credentials.user_creds` (`backend/app/services/ctem/reporting/metrics_collector.py`,
 `user_creds`), which asks `integration_tools._get_token(..., user_id=...)`.
 For a `platform_managed` (registered) integration `_get_token` mints a short
 EdDSA JWT for the acting user, addressed to the registered platform, and
@@ -43,7 +43,7 @@ branch: "no user context available - cannot generate JWT"). The integration
 row itself is filtered by `integration_visible_filter(db, user_id)`, so an
 access-restricted row serves its grantees only.
 
-- Posture, stages, sync and the cases source (`ctem_cases_source.read_open_issues`)
+- Posture, stages, sync and the cases source (`cases_source.read_open_issues`)
   all go through `user_creds`.
 - Agent integration tools and the MCP platform server
   (`api/v1/mcp_platform.py`, `_build_platform_tools`, `context.user_id =
@@ -79,7 +79,7 @@ source products are the only judge):
   every viewer of the case. Presence stays per viewer (absent and 404 for a
   viewer who sees no member). Per-viewer rendering of those fields is a
   decision owed (shared organization data, or masked per viewer).
-- `services/ctem_cases_view.py` renders every case for the viewer from the
+- `services/ctem/reporting/cases_view.py` renders every case for the viewer from the
   viewer's own source read (their JWT), cached per user for 5 minutes: a case
   with no visible issue is absent from the list and the counts and a 404; an
   issue they cannot see is a bare `{"restricted": true}` row; priority,
@@ -221,7 +221,7 @@ who read them back; `related_signals` listed ids and verdicts of other
 recorders' signals.
 
 After: a signal is decided with its recorder's rights.
-`ctem_scope_gate_store.scenario_reader` names the recorder's own OpenCRQ
+`scope_gate_store.scenario_reader` names the recorder's own OpenCRQ
 connection (a `system` signal, read by administrators only: the evaluating
 administrator's); the bulk pass reads once per recorder. `related_signals`
 applies the signal API's rule: an administrator and a `system` signal see
@@ -239,7 +239,7 @@ severity, SLA, owner, risk scenario ids, the signal id and the validation
 entry with its note.
 
 After: they are viewer-checked (`platform_events.VIEWER_CHECKED_EVENTS`).
-Each delivery checks with `ctem_cases_view.user_sees_case` (the API's rule)
+Each delivery checks with `cases_view.user_sees_case` (the API's rule)
 that the owner and the user the run executes as see the case; an
 administrator's `scope: all` subscription running as itself hears every case,
 never through another run-as user. An unreadable view refuses the delivery.

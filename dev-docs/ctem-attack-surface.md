@@ -47,7 +47,7 @@ profile (`PROPOSABLE_EXPOSURE_PATHS` in
 
 ## 2. The pass
 
-`services/ctem_attack_surface.py`, called by the autonomous tick after the case
+`services/ctem/surface/attack_surface.py`, called by the autonomous tick after the case
 sweep, at most once per cadence window (Redis slot `ctem:attack-surface:pass`). A committed pass keeps
 the slot for the cadence window. A skipped pass (no credential yet) or a failed provider read keeps it
 for a backoff instead (#2613): 5 minutes after the first, doubling with each pass in a row that did not
@@ -95,7 +95,7 @@ host seen again clears its key, so the same change raises a signal again the
 next time it happens.
 
 A path 7 case whose host is declared since is resolved "host declared since" by the
-case sweep (`ctem_case_drift_declared.close_declared_drift_cases`), never when a
+case sweep (`case_drift_declared.close_declared_drift_cases`), never when a
 person approved its validation and the check has not run (#5144): a case in
 `validating`, or whose `ctem.validation.non_readonly` gate was answered with an
 option that starts the check and has no validation since, is left as it is; its
@@ -124,7 +124,7 @@ shape the tests record, never approximated.
 
 ## 2quinquies. TLS crypto posture and drift (#3832)
 
-`services/ctem_surface_crypto.py` reads the TLS posture a provider states per port
+`services/ctem/surface/surface_crypto.py` reads the TLS posture a provider states per port
 (`Port.tls`, a `TlsPosture`): protocol versions, the key exchange group the
 server picked, the post-quantum groups it accepts, the leaf key type and size,
 the signature algorithm and the CA keys of the presented chain (an ECDSA P-256
@@ -184,7 +184,7 @@ its evidence; the readiness roll-up counts the endpoint once per group.
 
 ### Post-quantum readiness roll-up (#3939)
 
-From the first crypto reading on, the pass (`services/ctem_pqc_readiness.py`)
+From the first crypto reading on, the pass (`services/ctem/surface/pqc_readiness.py`)
 rolls every TLS endpoint up per readiness group: the declared asset's `group`,
 else the owned domain the host sits under, else `ungrouped`. Per endpoint it
 lists `classical_kex` (a classical-only key exchange the source states),
@@ -213,7 +213,7 @@ rules above are unchanged.
 
 ### Post-quantum compliance (#3975)
 
-`services/ctem_pqc_compliance.py` maps that readiness work to dated
+`services/ctem/surface/pqc_compliance.py` maps that readiness work to dated
 requirements (`REQUIREMENTS`): NIST SP 800-52 Rev. 2 (TLS 1.2 minimum,
 `legacy_tls`), Chrome's end of trust in ECDSA P-256 authorities on 15 March 2027
 (`ca_p256`, counted apart inside `cert_debt` since #3975, marked on each listed
@@ -234,7 +234,7 @@ view, each group's listed endpoint verdicts, the measured verdicts, and the
 state, validation, gate, owner and due history of every covering case).
 
 A deadline at risk raises a decision. The hourly case sweep (`case_sweep.sweep`,
-in a savepoint) calls `ctem_pqc_compliance.sweep_deadline_risks`: for every open
+in a savepoint) calls `pqc_compliance.sweep_deadline_risks`: for every open
 readiness case that covers a requirement `at_risk` or `overdue`, it writes one
 `deadline_risk` case event (`to_value` `<requirement>:<status>`, the reason in
 plain words: deadline, days left or past, endpoints that still owe it) and
@@ -259,7 +259,7 @@ the card says so and offers no export. The card never recomputes a status.
 The discovery tools an organization already runs state more cryptography than
 the outside view: the parser of each, in its package
 (`integrations/providers/<vendor>/crypto.py`; CycloneDX in
-`services/ctem_crypto_inventory.py`, with the model and the rules, pure), gives
+`services/ctem/surface/crypto_inventory.py`, with the model and the rules, pure), gives
 `CryptoComponent` rows on the asset the source names (kind `algorithm`,
 `certificate`, `protocol` or `key`, name, key size, protocol, certificate,
 location) with a quantum verdict: `yes` for a public-key scheme Shor's algorithm
@@ -291,7 +291,7 @@ vulnerable component on a business-critical asset (criticality `high` or
 `very_high`, or supporting a primary asset) is a drift (`new_vulnerable`,
 `drift_evidence`, detail `cbom_drift`).
 
-**Storage and drift signal** (`services/ctem_crypto_store.py`, table
+**Storage and drift signal** (`services/ctem/surface/crypto_store.py`, table
 `ctem_crypto_inventories`, `models/ctem_crypto_inventory.py`): one row per
 organization, source and asset ref holds the components of that source's last
 complete read, replaced whole by the next one (`store_inventory`). The sync
@@ -330,11 +330,11 @@ unreadable (the case still reads). The "Cryptographic components" card of the
 case page (`CaseCryptoComponents`) lists them with their asset, verdict, kind
 and source, and renders nothing when there is none.
 
-**Readers**: the daily Tenable scanner sync (`ctem_scanner_findings`) stores
+**Readers**: the daily Tenable scanner sync (`scanner_findings_sync`) stores
 the components of the same export's certificate, TLS and SSH plugin outputs
 (`tenable_crypto`, open rows only) after its findings are recorded. A provider
 that declares `crypto_read` (`app/integrations/signal_sources.py`) is read by the
-daily pass of `services/ctem_crypto_sync.py`, which names none (started on the
+daily pass of `services/ctem/surface/crypto_sync.py`, which names none (started on the
 scanner sync tick, a Redis slot per provider and an hour of backoff after a read
 that did not complete); the read is `read_crypto` of
 `integrations/providers/<vendor>/crypto.py`: Wiz with a `graphSearch` on
@@ -444,7 +444,7 @@ signals an older rollback left `case_opened` on a closed case:
 
 Tombstone (#6360): the `rolled_back` evidence a rollback writes keeps the signal
 out of every recheck an inventory sync or a profile save runs
-(`ctem_scope_gate_store.not_rolled_back`), so a sync never decides it again;
+(`scope_gate_store.not_rolled_back`), so a sync never decides it again;
 only a new sighting, whose evidence replaces the tombstone, does.
 
 Per-pass cap (#3950): one pass sends at most `CTEM_SURFACE_PASS_SIGNAL_CAP`
@@ -458,7 +458,7 @@ one batch: `POST /api/v1/ctem-signals/attack-surface/release-pass-held` with
 `{"dry_run": false}` puts them back to `new` for the scheduled drain, and the
 cases the gate confirms open through the paced opener (`CTEM_CASE_OPEN_PER_MINUTE`,
 #2570) with decision grouping as usual (a P1 case whose SLA ends within 72 hours
-keeps its own card, `ctem_decision_groups.NEAR_SLA`); the rollback above
+keeps its own card, `decision_groups.NEAR_SLA`); the rollback above
 discards them instead.
 
 Baseline re-raise (#2969): `POST /api/v1/ctem-signals/attack-surface/reraise-baseline`
@@ -505,12 +505,12 @@ repair is an administrator REST route only since #2443 (section 8.2).
 ## 2ter. OpenAEV feeds (CTEM-27)
 
 OpenAEV's own outside checks reach the same paths through its provisioned
-triggers, not through the pass (`services/ctem_signal_listeners.py`):
+triggers, not through the pass (`services/ctem/signals/signal_listeners.py`):
 
 | OpenAEV event | Path | How |
 |---|---|---|
 | `asset_stale` (Asset update filtered on `asset_status` = `STALE`) | 6 `stale_asset`, outside | OpenAEV's freshness job raises one update when an asset stays unseen past the tenant's `asset_stale_after_days`. |
-| `scenario_score_degraded` on a reachability assertion (`scenario_reachability_assertion`) | 5 `new_exposure`, outside | A target that should not answer answers. The delivery does not carry the flag: the receiver reads the scenario once with the integration owner's credential (`ctem_openaev_events.stamp_reachability_assertion`) and writes `reachability_assertion` on the event and the evidence. |
+| `scenario_score_degraded` on a reachability assertion (`scenario_reachability_assertion`) | 5 `new_exposure`, outside | A target that should not answer answers. The delivery does not carry the flag: the receiver reads the scenario once with the integration owner's credential (`openaev_events.stamp_reachability_assertion`) and writes `reachability_assertion` on the event and the evidence. |
 | `scenario_score_degraded` on any other scenario, or the scenario could not be read | 8 `mitigation_regression`, inside | Unchanged. |
 
 The evidence keys of the pass (section 2) are not written by these feeds: the

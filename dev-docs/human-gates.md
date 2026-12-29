@@ -421,7 +421,7 @@ that the answer was carried out in full, so a person checks and closes the item.
 **A reminder reaches every owner (#6475).** Every agent holding the CTEM tools
 owns the decisions it files. A reminder keyed `ctem:f1:reminder:` for an owner
 without an inbox taking it is written on the decision item by the platform, in
-fixed words, and the reminder item is completed (`services/ctem_gate_reminder.py`).
+fixed words, and the reminder item is completed (`services/ctem/decisions/gate_reminder.py`).
 The filing agent must read the decision, and the decision must still wait on a
 person and belong to the agent the reminder names.
 
@@ -879,7 +879,7 @@ behind `POST /api/v1/decisions/{id}/answer` (the id is `run:<uuid>`,
 old endpoints call, so the recipient rule is theirs; a refusal is a `refused`
 event), and `app/services/decision_links.py` (I.7, every bell route).
 A card the platform widens while it waits (a re-test joins a launch approval,
-#7131, `ctem_retest_launches.join_open_launch`) counts the change in
+#7131, `retest_launches.join_open_launch`) counts the change in
 `ask.revision` and opens a new decision row in place of the open one, so a card
 or link already sent answers nothing. The web cards send the revision they
 showed as `ask_revision`, Do it included; `answer_work_item` compares it under the item's lock

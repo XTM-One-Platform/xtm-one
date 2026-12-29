@@ -20,7 +20,7 @@ feeding on the day the layer ships, and the routing keeps its meaning.
 Every reader writes first, then routes:
 
 - Sync readers (scanners, EDRs, GitLab, Defender TVM) through
-  `ctem_code_findings.record_findings(..., integration_id=...)`:
+  `code_findings.record_findings(..., integration_id=...)`:
   `exposure_findings.rows_of_read` builds the rows from the same
   `FindingSpec.fields` the signal uses, `exposure_findings.record` upserts them
   before the routing check.
@@ -174,7 +174,7 @@ device its last proven sensor data (`active_at`), its last contact of any kind
   held again at the next read. This is how rows closed on silence before this
   rule come back; it is idempotent and has no script.
 
-`ctem_code_findings.record_findings` closes no case member of a held finding
+`code_findings.record_findings` closes no case member of a held finding
 (`held_ids` reads the layer's own answer, so the two never disagree). Only
 Defender gives an activity today; a reader that gives none keeps the plain rule.
 
@@ -198,7 +198,7 @@ ever, so its own activity decides nothing: one rule, `exposure_replaced_records`
 finding is stored `fixed`, listed again or not, is not routed, and its case
 member closes. The stored state carries the answer, so no figure, count or
 destination has a filter of its own: each follows the next complete read. The
-case's asset table and `ctem_case_unaffected_close` ask the same rule
+case's asset table and `case_unaffected_close` ask the same rule
 (`current_findings`) for the time between two reads.
 
 The state follows the source both ways: `fixed` with a `fixed_at` when a
@@ -224,7 +224,7 @@ resolved is kept until the linker has tried it. A source that dates its findings
 still list one it last detected long ago: `listed_at` keeps it (#6867).
 
 The same pass then deletes the findings older builds stored on the subject of an
-OpenCTI signal (#6863, `ctem_signal_listeners.delete_subject_findings`): written
+OpenCTI signal (#6863, `signal_listeners.delete_subject_findings`): written
 by OpenCTI, no asset named in the evidence, the asset key equal to the signal's
 label (a CVE, a GHSA id, an address), and no inventory asset found by the linker.
 It runs every hour and not once at upgrade, because a process of the previous
@@ -281,7 +281,7 @@ preview and push use.
 
 `POST /intake/{integration_id}/read-now` (administrators, #5342) starts the
 findings read of one GitHub or GitLab integration now, detached, through the
-daily read's code path (`ctem_code_findings_sync.start_read_now`, then
+daily read's code path (`code_findings_sync.start_read_now`, then
 `sync_provider(..., only=integration_id)`): 202 with the job, the run recorded
 on the intake row (the Sources row) as the daily read records it. One read of a
 provider runs at a time: the running lock `ctem:code-findings:running:<provider>`

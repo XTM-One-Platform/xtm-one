@@ -86,7 +86,7 @@ rule is normative:
 
 The layer is live when the counted vulnerabilities can be joined to the profile assets (an asset reference
 matches a row on `source` and `external_id`, else on its name). The join (`_exposed_join` in
-`ctem_metrics_collector.py`) reads OpenAEV's CVE findings (`/api/findings/search`, `finding_type` `cve`,
+`metrics_collector.py`) reads OpenAEV's CVE findings (`/api/findings/search`, `finding_type` `cve`,
 at most 2,000): each names the assets a CVE was found on. Exposed counts, through OpenCTI (the names under
 the last live layer's filter), the layer's CVEs found on at least one asset not proven unreachable
 (`unreachable_keys` gives the others); a CVE found on no asset is not exposed (#2268): rule 1 is about the
@@ -409,7 +409,7 @@ records several sources hold on one thing into one canonical thing; the store of
   that keeps its key keeps its own owner, else takes the other's, and a later split gives it back. Links to primary
   assets, decisions and SBOMs sit on the records. An open sensor gap of an asset that is gone is judged on the asset
   its record is in now, and a case opened on the name of a replaced record finds the joined asset by that name
-  (`ctem_case_assets.lookup_names`).
+  (`case_assets.lookup_names`).
 - The all-zero device id is dropped by the normaliser for every source (#6627), so it never merges two records.
 - Code repositories (#1554): a row of category `source_code` and subcategory `code_repository` is keyed
   `repository`, `host/owner/repo` (GitLab `host/group/subgroup/project`) read from its URL, else from a name shaped
@@ -836,7 +836,7 @@ for `unknown`. A Software row whose sources include `manual` carries Remove, whi
 
 Next slice: the `tech_stack` profile rows migrated to manual software
 and the concept retired, every reader moved to the Software entity, the CVE matcher of the CTEM case source
-(`ctem_cases_source.read_open_issues`, `ctem_metrics_collector._profile_tech_stack`) included (3). Platform
+(`cases_source.read_open_issues`, `metrics_collector._profile_tech_stack`) included (3). Platform
 events for software writes are not raised yet: no subscriber needs them before slice 3.
 
 ## 10. OpenCRQ alignment

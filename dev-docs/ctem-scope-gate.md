@@ -6,8 +6,8 @@ signals of `ctem-signals.md` and decides, without a model call, whether each
 one is real (reconcile) and whether it lands where it matters (scope gate).
 The case step reads the outcome to open a case.
 
-Code: `backend/app/services/ctem_scope_gate.py` (pure rules, `decide`),
-`backend/app/services/ctem_scope_gate_store.py` (reads the inputs, writes the
+Code: `backend/app/services/ctem/scoping/scope_gate.py` (pure rules, `decide`),
+`backend/app/services/ctem/scoping/scope_gate_store.py` (reads the inputs, writes the
 decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
 
 ## 1. When it runs
@@ -41,7 +41,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   sweep, grouped by case key, never one case per host, and at the paced rate
   (`CTEM_CASE_OPEN_PER_MINUTE`, 10 by default). #6628:
   - It is a pass of its own, `parked_recheck`
-    (`ctem_background_passes._parked_recheck`), on the kept gate reads, never a part
+    (`background_passes._parked_recheck`), on the kept gate reads, never a part
     of the case sweep. It runs every cycle while it decides, rests 10 minutes when
     nothing is owed or while the `new` backlog is high, and 2 to 10 minutes after a
     run that decided nothing.
@@ -143,7 +143,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   unreconciled records of one device hold it) folds as the alias of the one
   candidate the same issue already names (`ambiguous_names.settle_ambiguous`);
   with none, or several, it stays unresolved, never guessed.
-- Findings that carry their source's own ids (#6672, `ctem_finding_subject`): the
+- Findings that carry their source's own ids (#6672, `finding_subject`): the
   provider declares the module that reads them (`finding_subject`, #6760). Aikido's
   (`providers/aikido/finding_subject.py`): the repository name and id and
   the image name and id of one finding are one subject. An Aikido id (of the
@@ -187,13 +187,13 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   of an asset's criticality. A watchlist signal re-enters the gate this way.
   The cases the gate opened before a policy change are never moved by it: `GET
   /api/v1/ctem-signals/vulnerability-policy/preview` (#4125, administrator,
-  `ctem_scope_gate_backfill.preview`) decides again, writing nothing, the
+  `scope_gate_backfill.preview`) decides again, writing nothing, the
   signals of every open `code_flaw` and `new_vulnerability` case and counts the
   cases whose every signal no longer opens one (`would_close`, `by_outcome`,
   `by_reason`, `by_repository`), one page per call within 60 s (`next_cursor`).
   A person reads the count before deciding a purge.
   `POST /api/v1/ctem-signals/vulnerability-policy/apply` (#4444, administrator,
-  `ctem_scope_gate_backfill.apply`) is its write side, run once per repair
+  `scope_gate_backfill.apply`) is its write side, run once per repair
   version at boot (`run_upgrade_repair`, Redis marker, advisory lock, 10 pages
   of 200 cases per organization): an open `code_flaw` / `new_vulnerability`
   case in `new`, `analyzing` or `waiting_decision` (with a validation plan too,
@@ -213,7 +213,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   adds nothing to `new_signal_recheck`.
   #4442: the boot run (repair version `4442`) first decides again, per
   organization, the `code_flaw` / `new_vulnerability` watchlist signals held
-  with `score_missing` (`ctem_scope_gate_store.recheck_score_missing`, 10
+  with `score_missing` (`scope_gate_store.recheck_score_missing`, 10
   batches of 200, oldest first, each signal in its own savepoint): before
   #4442 the gate read OpenCTI's CVSS v3 only, so a CVE scored in v4 alone was
   "no score read". They are now weighed on the effective CVSS (v4, then v3,
@@ -221,7 +221,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   waits for the case sweep. Then the open cases are re-decided as above. The
   totals add `score_missing_decided`.
   #6320: the same rows are also read again on schedule, by a pass of its own
-  (`score_recheck`, `ctem_background_passes._score_recheck`, after the case
+  (`score_recheck`, `background_passes._score_recheck`, after the case
   sweep, on the kept gate reads). The OpenCTI update that scores a CVE sights
   the vulnerability's own signal, never the `has` relationship signal keyed on
   the CVE, so without it a hold "until a score is read" never ended.
@@ -233,7 +233,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   `updated_at`, so a hold seen more than once a day never aged in. Their scores are
   read first, in bulk and without the software (`_screen_scores`: OpenCTI, then
   OpenCRQ for what it left empty). A row still unscored
-  (`ctem_scope_gate.held_for_missing_score`, the threshold order of `decide`)
+  (`scope_gate.held_for_missing_score`, the threshold order of `decide`)
   keeps `score_missing` and goes to the back of the queue in one write, counted
   `unscored`; only a row whose hold ends goes through the gate, in its own
   savepoint; a row not read in time keeps its place, `deferred`. The rules are
@@ -286,7 +286,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   so the family is `windows server 2019` and a CVE holds one signal per release
   family, not one per build. The signals split before the fix are merged by the
   one-off repair `repair_ctem_signals` kind `split_family_keys`
-  (`ctem_family_key_repair.py`): dry run unless `dry_run` is false; evidence
+  (`family_key_repair.py`): dry run unless `dry_run` is false; evidence
   merged, `seen_count` summed, nothing in a case, in `case_opened` or dismissed
   merged away; one call reads every row in pages of 20,000 (keyset on the key)
   and looks each corrected key up in the whole table, so an existing family
@@ -304,7 +304,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   that says a system and no release (`Windows`, `macOS`, its CPE included,
   `inventory/systems.py`), or a release of one numbered by releases, is compared on
   the version each device reports, by the comparison every product uses
-  (`ctem_version_verdict`, see `ctem-cases.md`). Below the fix of its line the hop is
+  (`version_verdict`, see `ctem-cases.md`). Below the fix of its line the hop is
   `version_verified` with basis `below_fix`; at or above it the device counts in
   `not_affected` of the totals. A version on a line no fix or range speaks of, or one
   whose missing number would decide (`Tahoe 26.7` against `26.7.2`, `22H2` against a
@@ -432,7 +432,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    CPE such as `google chrome 6.0.425.0`) that no installed version matches
    also falls back to the fix (#3044): below it the hop is verified, at or
    above it not; a range reference never does. Every `version_not_verified`
-   decision records `version_rule` (`ctem_scope_gate.VERSION_RULE`); the retry
+   decision records `version_rule` (`scope_gate.VERSION_RULE`); the retry
    pass decides once more any one recorded under an older rule, so a change to
    the version check reaches the held backlog, 500 per pass, oldest first.
    So are the signals an older rule discarded `version_not_affected` (#6750), except
@@ -457,7 +457,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    proves the host, not the version, so KEV never opens a case on it. Free
    text such as a title saying "version inferred" is never read. The signal
    tool documents the field. The vulnerability policy backfill
-   (`ctem_scope_gate_backfill`, repair version `4876`) closes at the next boot
+   (`scope_gate_backfill`, repair version `4876`) closes at the next boot
    an open `new`, `analyzing` or `waiting_decision` case whose every signal
    leaves on that recorded inference (a gate held by a person gets the close
    proposed instead), cancelling its pending decision.
@@ -497,7 +497,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    counts). The Signals page shows the row as New and says once, at the top,
    that OpenCTI is not answering and how many signals wait for it. A PIR desk
    hunt is complete without its threat read (its case opens on the threat id,
-   reach unproven by design). The boot repair `ctem_lookup_wait_repair` moved
+   reach unproven by design). The boot repair `lookup_wait_repair` moved
    the rows a build before #6237 left `exhausted` or incomplete back to `new`
    (count logged). A failed read is never cached
    as an answer (`_session_cached` keeps only `read` answers), so one miss does
@@ -510,7 +510,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    read are decided, the rest counted `deferred`, so a slow OpenCTI never leaves
    a pass that decided nothing (#3044). Each OpenCTI and OpenCRQ read of the
    prefetch is also bounded by the time left before that deadline
-   (`ctem_cve_software.read_deadline` / `read_timeout`): a read past it is not
+   (`cve_software.read_deadline` / `read_timeout`): a read past it is not
    taken and counts as failed, so the reads of one row never carry the pass past
    its budget into the hard cut. #4409: the prefetch also reads that deadline
    between the read steps of a row and after each row; a row it cut mid-read is
@@ -737,11 +737,11 @@ Then, in order, each check stops at the first that fails, with its reason:
 
 All pass: outcome `case`, state `confirmed`, with a severity.
 
-#3164: the store (`ctem_scope_gate_store`) runs the pure, CPU-bound `gate.resolve` (through `resolve_off_loop`, for the CVE software, threat software and fixed-version checks) and `gate.decide` in a worker thread, never on the web event loop: on a large profile and inventory one resolve held the loop 2.5 s while the signal inbox pass recorded signals, and every concurrent read (cases list, case detail, posture) stalled with it.
+#3164: the store (`scope_gate_store`) runs the pure, CPU-bound `gate.resolve` (through `resolve_off_loop`, for the CVE software, threat software and fixed-version checks) and `gate.decide` in a worker thread, never on the web event loop: on a large profile and inventory one resolve held the loop 2.5 s while the signal inbox pass recorded signals, and every concurrent read (cases list, case detail, posture) stalled with it.
 
 ### 3.1 Primary assets reached through the inventory (#1591, S3)
 
-`services/ctem_primary_assets.py` reads, once per organization and decision pass, the inventory assets that reach a primary asset through `organization_primary_asset_links` (sources `manual`, `opencrq`, `rule`; a removed link reaches nothing): directly, or as a member of a linked asset group. For each it keeps what the asset runs: its own software list, its OS family (Intune, Defender) and the installed software endpoint sources report (`organization_asset_software`). A signal's software (names, CPEs, matched tech stack products) or subject key reaching such an asset adds the primary asset to `primary_assets` with its chain (`scope.sources[].chain`: software, asset, through, through_kind, source, roles) and to `reconcile.primary_assets`; `reconcile.inventory_links_read` says the index was read. The legacy name list (`asset_names`) is still read for one release.
+`services/ctem/assets/primary_assets.py` reads, once per organization and decision pass, the inventory assets that reach a primary asset through `organization_primary_asset_links` (sources `manual`, `opencrq`, `rule`; a removed link reaches nothing): directly, or as a member of a linked asset group. For each it keeps what the asset runs: its own software list, its OS family (Intune, Defender) and the installed software endpoint sources report (`organization_asset_software`). A signal's software (names, CPEs, matched tech stack products) or subject key reaching such an asset adds the primary asset to `primary_assets` with its chain (`scope.sources[].chain`: software, asset, through, through_kind, source, roles) and to `reconcile.primary_assets`; `reconcile.inventory_links_read` says the index was read. The legacy name list (`asset_names`) is still read for one release.
 
 #6614: a link sits on one record of a merged asset, and the asset answers to the name, external id and hostname of
 every record of it: a renamed device whose link is on the record of its old name is reached by its new one, and the
@@ -760,11 +760,11 @@ that changed links or software, never because of a deployment.
 
 #2832: a scope with no primary asset criticality on a signal whose asset an OpenCRQ link should reach is a link-placement gap, not a gate defect: the gate reads the primary asset's criticality as soon as a link reaches the asset (a placed `opencrq` link on a device gives a `surface_drift` signal on it the primary asset's criticality). The OpenCRQ link sync (`organization_context_opencrq_links`, see `dev-docs/asset-model.md`) places a supporting asset by its OpenCRQ id on any record, its name, derived name, identity hostname / FQDN keys and the hostname / FQDN / URL its OpenCRQ detail names, and reports each unplaced one with its id, reason and the keys tried (`links.unplaced`). Once a sync writes links, `recheck_held` decides again the signals held by `primary_asset_below_policy`: no purge is needed. A name-only threat hop (#2780) still sets no criticality.
 
-#2711: a software reference that is one joined package name (`mail-mcp-bridge 1.3.0`, `xcode_mcp_server`) names an inventory label only by its full name; a long title (more than `LONG_TITLE_WORDS` = 3 name words, versions left out) by its full name, its words after the vendor, or a run of two words or more at its start (vendor and product), the label compared with its version kept (`Windows Server 2022` does not open `Windows Server 2019 Standard Edition`) and a bare family or generic label (`Microsoft Windows`, `Client`) by the full name alone (#2628, #2685); never by one of its words (`Mail`, `mcp`, `analytics`), in the device and the repository branches alike, so such a word match is never `version_verified` either (`reference_names` in `ctem_primary_assets.py`). A `reach` hop's `software` is the inventory label the asset runs; the software reference that named it is in `reference`.
+#2711: a software reference that is one joined package name (`mail-mcp-bridge 1.3.0`, `xcode_mcp_server`) names an inventory label only by its full name; a long title (more than `LONG_TITLE_WORDS` = 3 name words, versions left out) by its full name, its words after the vendor, or a run of two words or more at its start (vendor and product), the label compared with its version kept (`Windows Server 2022` does not open `Windows Server 2019 Standard Edition`) and a bare family or generic label (`Microsoft Windows`, `Client`) by the full name alone (#2628, #2685); never by one of its words (`Mail`, `mcp`, `analytics`), in the device and the repository branches alike, so such a word match is never `version_verified` either (`reference_names` in `primary_assets.py`). A `reach` hop's `software` is the inventory label the asset runs; the software reference that named it is in `reference`.
 
 #2711 (reopened after the 28 Nov 2026 reset retest): a reference's version range (`hermes-agent >= 0.21.6, < 0.23.2`) is not part of its name, so the package is still compared by its full name; an inventory label that is one joined package name (`hermes-estree`, `@apollo/server-gateway-interface`) is never reduced to one of its words in the reverse direction either (`label_names`), a distribution package of the product itself (`openssl-libs`, `python3-requests`) excepted, and only for the product part it packages (`requests` names `python3-requests`, `Python` never names `python-dateutil`). A hop is `version_verified` only when an installed row of the label reports a version that is the one the reference names or inside its range (`version_in_reference`): `FFmpeg 8.0` verifies 8.0 and 8.0.2, never 9.0; a label that names the release itself (`Microsoft SharePoint Server 2019`) keeps the former rule.
 
-#2747: a reference that names no version (`Firefox`, `VirtualBox`, `Orion`, the usual shape of the software OpenCTI links to a CVE) is no longer verified by any versioned row. It is compared with the CVE's fixed version the signal evidence carries (`fixed_version`, else `case_fix.fixed_version`, read by `evidence_fixed_version` in `ctem_scope_gate.py` and passed to `reach`): an installed version below the fix verifies the hop, one at or above it does not. With no fixed version, nothing is compared and the hop is not `version_verified`, so a name-only reach goes `to_validate` with `version_not_verified` and KEV does not make it proven (#2685): a KEV CVE no longer opens a P1 case on a version nobody placed.
+#2747: a reference that names no version (`Firefox`, `VirtualBox`, `Orion`, the usual shape of the software OpenCTI links to a CVE) is no longer verified by any versioned row. It is compared with the CVE's fixed version the signal evidence carries (`fixed_version`, else `case_fix.fixed_version`, read by `evidence_fixed_version` in `scope_gate.py` and passed to `reach`): an installed version below the fix verifies the hop, one at or above it does not. With no fixed version, nothing is compared and the hop is not `version_verified`, so a name-only reach goes `to_validate` with `version_not_verified` and KEV does not make it proven (#2685): a KEV CVE no longer opens a P1 case on a version nobody placed.
 
 #2685: a bare generic product word (`GENERIC_PRODUCT_WORDS`: `client`, `agent`, `server`, `updater`...) as a CVE software reference names only an equal label, is never `version_verified`, and never reaches a code repository through its SBOM rows; a CPE whose product is such a word (`cpe:2.3:a:trueconf:client:...`) names only a label that also names its vendor. KEV proves exploitation in the wild (`exploited_in_wild`), not that the organization runs the product: a reach by a software name alone (no versioned row, no asset key, no typed software row) is never `proven` by the KEV flag.
 
@@ -814,7 +814,7 @@ or below-threshold one keeps its own reason):
 | a scan of 1,000 TCP ports or more, host up, none open | discarded, `no_open_port` (`reason_params`: `count`, `protocols`) |
 | a port open | the table above; a `WEB_APPLICATION` open on 80 or 443 alone is capped at P3, `severity_capped_by` `web_application_web_ports` |
 
-`ctem_exposure_hold` reads the asset, matched on its OpenAEV id, never on a name
+`exposure_hold` reads the asset, matched on its OpenAEV id, never on a name
 or an address. A port finding writes `ports` on the signal and decides it again,
 whether it was recorded before the asset, while it waits or after it was settled.
 Its protocol is the one of its scan; when that is not known the port is written
@@ -825,7 +825,7 @@ the traces scoped to the asset. Each result is kept on `port_scan_reads` with it
 protocols and ports. A host with no answer, a scan cut by a timeout, a UDP, FIN
 or narrower scan settles nothing. A settled signal is still read once a day. On
 an open case, an asset with nothing read open on it is `listed` at its source
-(`ctem_exposure_hold.flag_listed`): its row reads `to_check`, never `exposed`,
+(`exposure_hold.flag_listed`): its row reads `to_check`, never `exposed`,
 until a check, another source or a port finding speaks for it. The
 `new_host` of the attack-surface pass and the cases already open are unchanged.
 
@@ -870,7 +870,7 @@ of one family opens one case; the title names the weakness and the host, then
 counts the hosts (`Classical-only TLS key exchange on 12 hosts`). A CVE keeps
 its patch case.
 
-Boot repair `ctem_openaev_finding_class_repair` (version `4557-2`, one replica,
+Boot repair `openaev_finding_class_repair` (version `4557-2`, one replica,
 a Redis marker): over the open cases no person decided whose members are all
 OpenAEV findings, a member stored without `finding_type` or
 `finding_observation` is read again (at most 1,000 per organization and boot;
@@ -957,7 +957,7 @@ the discarded ones: every GitHub `assets` sync run that wrote takes, beside its
 `repository_not_imported` signals of a kind some enabled sync now includes
 (`repository_kinds_included`); a kind still left out is never read again. The signals recorded before the
 flags are repaired once by `POST /api/v1/ctem-signals/repair-repository-scope`
-(administrators, `dry_run` by default; `ctem_repository_scope_repair`), which
+(administrators, `dry_run` by default; `repository_scope_repair`), which
 reads each named repository once with the administrator's GitHub credential.
 
 `reason` is the English line agents and logs read. The UI never draws it: it

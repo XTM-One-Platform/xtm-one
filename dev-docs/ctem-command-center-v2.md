@@ -297,11 +297,11 @@ person may read); the runs, findings and hours saved of the page follow it.
   stages: the hero's ribbon of circles is gone; moving particles run along the
   band's tiles (decorative, hidden under reduced motion).
 - Every score is shown twice, labelled: **Quantitative** (the metric score of
-  `ctem_scoring.py`) and **Qualitative** (read against the organization
+  `scoring.py`) and **Qualitative** (read against the organization
   context). The hero gauge draws the qualitative one as its inner
   ring and both as a labelled pair; each lifecycle tile and each stage page
   show the pair.
-- Qualitative formula (`services/ctem_context_scoring.py`, pinned by
+- Qualitative formula (`services/ctem/core/context_scoring.py`, pinned by
   `tests/test_ctem_context_scoring.py`): each stage reads a set of context
   fields (scoping: primary assets, software, sector, regions; discovery: PIRs,
   sector, regions; prioritization: software, primary assets, PIRs; validation:
