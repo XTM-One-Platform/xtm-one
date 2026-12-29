@@ -213,7 +213,7 @@ def keep_composed_ask_readable(
     goes back to the agent's, an option text to the agent's option of the same key
     or the option is dropped. Never an unreadable card stored silently. *also* is a further
     check of the same kind on the platform's text (a CTEM gate's internal names,
-    ``ctem_card_quality.internal_name_check``, #4818): what it finds is cleaned the same way,
+    ``card_quality.internal_name_check``, #4818): what it finds is cleaned the same way,
     never refused. Pure.
     """
     if not isinstance(composed, dict) or composed is written:

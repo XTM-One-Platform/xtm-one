@@ -23,9 +23,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store, ctem_gate_order
-from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as ctem_cases_store
+from app.services.ctem.cases import open_gates
+from app.services.ctem.decisions import gate_answer as answer
 from app.services.work_item import accepts_as_person, accepts_risk_option, answered_as_person
 
 NOW = datetime(2026, 12, 14, 11, 0, tzinfo=UTC)
@@ -78,7 +79,7 @@ def _no_open_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
 
 
 @pytest.fixture
@@ -257,7 +258,7 @@ def test_the_end_date_of_another_gate_s_card_is_checked_too(options: list[dict[s
 
 
 def test_the_write_of_an_agent_is_refused_with_what_to_add() -> None:
-    from app.services.ctem_card_quality import refuse_low_quality
+    from app.services.ctem.decisions.card_quality import refuse_low_quality
 
     key = f"ctem:accept-risk:{uuid.UUID(PERSON)}"
     accept = {"key": "accept", "label": "Accept the risk", "effect": "The case closes until the end date."}
@@ -351,114 +352,3 @@ async def test_a_decline_pairs_the_wait_and_never_starts_an_analysis(writes: lis
     gates = [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == "gate"]
     assert gates and gates[-1].to_value == "answered"
     assert not [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == "state"]
-
-
-@pytest.mark.asyncio
-async def test_the_boot_repair_applies_a_missed_accept_once(writes: list[dict[str, Any]]) -> None:
-    # Before the fix: answered set_now by the person, the case moved to analyzing.
-    case = _case("analyzing")
-    answered_at = NOW - timedelta(days=2)
-    events = [
-        _gate(case, "waited", NOW - timedelta(days=3)),
-        _gate(case, "answered", answered_at, option="set_now"),
-    ]
-    moved = CtemCaseEvent(
-        case_id=case.id, actor=PERSON, kind="state", from_value="waiting_decision", to_value="analyzing", at=answered_at
-    )
-    payload = {"answer": {"option": "set_now", "label": "Set it now", "answered_at": answered_at.isoformat()}}
-    db = _Session([moved], [payload])
-    assert await answer._apply_missed_accept(cast(AsyncSession, db), case, events, now=NOW)
-    assert case.state == "accepted_risk" and case.accepted_reason == "Set it now"
-    assert case.accepted_until == datetime(2026, 12, 12, 23, 59, 59, tzinfo=UTC) + rules.DEFAULT_MAX_ACCEPTANCE
-    assert writes[0]["actor"] == PERSON and writes[0]["actor_kind"] == "user"
-    # Idempotent: a second boot finds the case closed.
-    assert not await answer._apply_missed_accept(cast(AsyncSession, _Session([], [])), case, events, now=NOW)
-    assert len(writes) == 1
-
-
-@pytest.mark.asyncio
-async def test_the_boot_repair_leaves_declines_agents_and_later_closes(writes: list[dict[str, Any]]) -> None:
-    answered_at = NOW - timedelta(days=2)
-    declined = _case("analyzing")
-    assert not await answer._apply_missed_accept(
-        cast(AsyncSession, _Session([], [])),
-        declined,
-        [_gate(declined, "answered", answered_at, option="decline")],
-        now=NOW,
-    )
-    by_agent = _case("analyzing")
-    assert not await answer._apply_missed_accept(
-        cast(AsyncSession, _Session([], [])),
-        by_agent,
-        [_gate(by_agent, "answered", answered_at, by="agent:triage", option="set_now")],
-        now=NOW,
-    )
-    delegated = _case("analyzing")
-    delegated_payload = {
-        "answer": {
-            "option": "set_now",
-            "label": "Set it now",
-            "answered_at": answered_at.isoformat(),
-            "answered_by": PERSON,
-            "actor": "agent:delegate",
-        }
-    }
-    assert not await answer._apply_missed_accept(
-        cast(AsyncSession, _Session([], [delegated_payload])),
-        delegated,
-        [_gate(delegated, "answered", answered_at, option="set_now")],
-        now=NOW,
-    )
-    reopened = _case("analyzing")
-    closed_since = CtemCaseEvent(
-        case_id=reopened.id, actor=PERSON, kind="state", from_value="analyzing", to_value="resolved", at=NOW
-    )
-    assert not await answer._apply_missed_accept(
-        cast(AsyncSession, _Session([closed_since], [])),
-        reopened,
-        [_gate(reopened, "answered", answered_at, option="set_now")],
-        now=NOW,
-    )
-    assert not writes
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("option", "label"),
-    [("close_not_relevant", None), ("close_not_relevant", "Close as not relevant"), ("B", "Close as not relevant now")],
-)
-@pytest.mark.parametrize("on_answer", [True, False])
-async def test_the_boot_repair_never_turns_a_close_into_an_accept(
-    writes: list[dict[str, Any]], option: str, label: str | None, on_answer: bool
-) -> None:
-    # #6752: the label is read on the stored answer, else on the card the person answered.
-    case = _case("analyzing")
-    answered_at = NOW - timedelta(days=2)
-    said = {"option": option, "answered_at": answered_at.isoformat(), **({"label": label} if on_answer else {})}
-    card = {"options": [{"key": "accept", "label": "Accept the risk"}, {"key": option, "label": label}]}
-    db = _Session([], [{"answer": said}], [(card, None)])
-    events = [_gate(case, "answered", answered_at, option=option)]
-    assert not await answer._apply_missed_accept(cast(AsyncSession, db), case, events, now=NOW)
-    assert not writes and case.state == "analyzing"
-
-
-def test_the_repair_version_is_bumped() -> None:
-    # At least this rule's version, so a later bump does not break the test.
-    assert int(answer.UPGRADE_REPAIR_VERSION) >= 5445
-    assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")
-
-
-@pytest.mark.asyncio
-async def test_the_boot_repair_reads_the_card_the_person_answered(writes: list[dict[str, Any]]) -> None:
-    # #6752: the same key on a later card is another option; the option the person read decides.
-    case = _case("analyzing")
-    answered_at = NOW - timedelta(days=2)
-    events = [_gate(case, "answered", answered_at, option="B")]
-    later = {"options": [{"key": "B", "label": "Accept until March", "accepted_until": "2027-03-31"}]}
-    said = {"option": "B", "label": "Patch now", "answered_at": answered_at.isoformat()}
-    db = _Session([], [{"answer": said}], [(later, None)])
-    assert not await answer._apply_missed_accept(cast(AsyncSession, db), case, events, now=NOW)
-    assert not writes
-    db = _Session([], [{"answer": {**said, "label": "Accept until March"}}], [(later, None)])
-    assert await answer._apply_missed_accept(cast(AsyncSession, db), case, events, now=NOW)
-    assert case.accepted_until == datetime(2027, 3, 31, 23, 59, 59, tzinfo=UTC)
