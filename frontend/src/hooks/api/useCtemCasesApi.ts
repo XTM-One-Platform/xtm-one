@@ -108,6 +108,10 @@ export interface CtemCaseSummary {
   members_facts_unread?: number;
   facts_reason?: string | null;
   asset_count: number | null;
+  /** What counted them: `issues` when the issues of the case name them. */
+  asset_count_source?: string;
+  /** The devices an open issue still names (#6596): 0 on a closed case, null when some are not readable. Absent on an older API. */
+  open_asset_count?: number | null;
   /** The primary assets a manual or OpenCRQ link proves (#2396). */
   primary_asset_count: number | null;
   /** The primary assets only an inventory rule, a name match or the evidence infers (#2396, #2635). */
@@ -873,6 +877,8 @@ export type CtemCaseAssetRowState =
   | "no_data"
   | "mitigated"
   | "accepted"
+  /** #7240: every issue of the open case on the device is closed; it proves no fix. Only on a case its checks close. */
+  | "closed"
   | "fixed"
   | "not_exposed"
   | "not_affected";
@@ -895,6 +901,10 @@ export interface CtemCaseAssetClosingChecks {
   checked: number;
   tested: number;
   unnamed: number;
+  /** #7240: the devices whose open issues the daily inventory evaluation, the read of the control, or a validation ends. Absent on an older API. */
+  evaluation?: number;
+  control_read?: number;
+  validation?: number;
   to_check: number;
   mitigated: number;
   closed: boolean;
@@ -1020,6 +1030,8 @@ export interface CtemCaseAssetRow {
   /** #6581, #6839: the check that speaks for the asset, and whether the row's state rests on it, on a case its versions close too. */
   check?: CtemCaseAssetCheck | null;
   by_check?: boolean;
+  /** #7240: when and why the last issue of the case on the device closed; null while one is open, absent on an older API. */
+  closed_on_case?: { at: string; reason: string | null } | null;
   /** #6723: what an Old reading row rests on; null on a current reading, absent on an older API. */
   old_reading?: CtemCaseAssetOldReading | null;
   /** #6721: the Windows build lines of a Fix unknown row the case holds no fix for (`10.0.26300`). */
