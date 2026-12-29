@@ -88,6 +88,8 @@ logger = logging.getLogger(__name__)
 
 #: The trigger paths a rule decides again today.
 RESCOPED_PATHS: tuple[str, ...] = ("stale_asset", "surface_drift", "blind_spot")
+#: The path of the cases the daily inventory evaluation re-scopes by itself (:func:`daily_blind_spot_pass`).
+DAILY_PATH = "blind_spot"
 #: Open cases one call reads at most, oldest id first; ``next_cursor`` continues.
 PAGE = 200
 #: The seconds one call spends before it answers what it counted and the next cursor.
@@ -932,6 +934,52 @@ def _decide_drift_asset(
     return Verdict(True, STILL_DRIFTING)
 
 
+def has_rule(signal: Any) -> bool:
+    """Whether a rule decides *signal* again (pure): :func:`decide_member` answers :data:`NO_RULE` for any other."""
+    key, path = str(signal.dedupe_key or ""), signal.trigger_path
+    if path not in RESCOPED_PATHS:
+        return False
+    if path == "blind_spot":
+        from app.services.ctem_signal_sources import signal_provider_named_as_inventory_gap
+
+        evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+        # OpenCRQ evidence health and every other coverage gap keep their own path.
+        return bool(
+            signal_provider_named_as_inventory_gap(path, getattr(signal, "subject_ref", None))
+            or _sensor_device(key)[0]
+            or _asset_host(key)
+            or _agent_refs(key, evidence) != ([], "")
+        )
+    if path == "surface_drift":
+        return (key.startswith(_DRIFT_HOST) and key.endswith(_NEW_HOST)) or key.startswith(_DRIFT_ASSET)
+    return key.startswith(_INVENTORY) or (key.startswith(_SURFACE) and key.endswith(":unseen"))
+
+
+#: What ends an open member of a case (#7240), the one that asks the most of a person first.
+ENDS_BY_VALIDATION = "validation"
+ENDS_BY_CONTROL_READ = "control_read"
+ENDS_BY_EVALUATION = "evaluation"
+MEMBER_ENDS = (ENDS_BY_VALIDATION, ENDS_BY_CONTROL_READ, ENDS_BY_EVALUATION)
+
+
+def member_end(case: Any, signal: Any) -> str | None:
+    """What ends the open member *signal* of *case* (pure, #7240), ``None`` when only a check or a person does.
+
+    A validation plan leaves the whole case to its validation (:func:`case_outcome`). The read of its control closes a
+    ``control_decay`` member (``ctem_case_loop.control_read_ends``), never the last open one. The daily inventory
+    evaluation closes a coverage gap a rule decides, on the cases it reads (:func:`daily_blind_spot_pass`).
+    """
+    from app.services import ctem_case_loop as loop
+
+    if getattr(case, "validation_plan", False):
+        return ENDS_BY_VALIDATION
+    if loop.control_read_ends(signal, case):
+        return ENDS_BY_CONTROL_READ
+    if case.trigger_path == signal.trigger_path == DAILY_PATH and has_rule(signal):
+        return ENDS_BY_EVALUATION
+    return None
+
+
 def decide_member(
     signal: Any,
     *,
@@ -957,7 +1005,7 @@ def decide_member(
     member holds (``no_rescope_rule``), so the case stays open.
     """
     key = str(signal.dedupe_key or "")
-    if signal.trigger_path not in RESCOPED_PATHS:
+    if not has_rule(signal):
         return Verdict(True, NO_RULE)
     if record_sources and not key.startswith(_INVENTORY):
         return Verdict(True, NO_RULE)
@@ -975,20 +1023,14 @@ def decide_member(
                 f"{named} is bound as a signal source, not an inventory source: what it sees and the "
                 "inventory lacks is no coverage gap (#4815)",
             )
-        if not _sensor_device(key)[0] and not _asset_host(key) and _agent_refs(key, evidence) == ([], ""):
-            # OpenCRQ evidence health and every other coverage gap keep their own path.
-            return Verdict(True, NO_RULE)
         if coverage is None:
             return Verdict(True, NOT_READABLE)
         return _decide_blind_spot(signal, key, evidence, coverage, now - timedelta(days=stale_days), stale_days)
     if signal.trigger_path == "surface_drift":
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
-        is_host = key.startswith(_DRIFT_HOST) and key.endswith(_NEW_HOST)
-        if not (is_host or key.startswith(_DRIFT_ASSET)):
-            return Verdict(True, NO_RULE)
         if drift is None:
             return Verdict(True, NOT_READABLE)
-        if is_host:
+        if key.startswith(_DRIFT_HOST):
             return _decide_drift_host(key, evidence, hosts, drift, signal=signal, validations=validations, now=now)
         return _decide_drift_asset(key, evidence, drift, signal=signal, validations=validations, now=now)
     limit = now - timedelta(days=stale_days)
@@ -2068,7 +2110,7 @@ async def daily_blind_spot_pass(
             out = await rescope(
                 db,
                 organization_id=organization_id,
-                trigger_paths=["blind_spot"],
+                trigger_paths=[DAILY_PATH],
                 dry_run=False,
                 cursor=cursor,
                 seconds=seconds,

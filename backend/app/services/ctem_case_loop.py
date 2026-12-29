@@ -7857,6 +7857,14 @@ def control_read_measures(signal: Any, case: Any, key: str) -> bool:
     return own.startswith(PER_ASSET_CONTROL_PREFIX) and own in (getattr(case, "keys", None) or [])
 
 
+def control_read_ends(signal: Any, case: Any) -> bool:
+    """Whether the read of a control of *case* closes its member *signal* once healthy (pure, #7240)."""
+    from app.services import ctem_control_source_members as source_members
+
+    keys = getattr(case, "keys", None) or []
+    return any(source_members.member_evidence(k) is not None and control_read_measures(signal, case, k) for k in keys)
+
+
 async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> int:
     """Close the members *answer* (a control read) shows healthy, reopen those it lists again; how many (#5987).
 

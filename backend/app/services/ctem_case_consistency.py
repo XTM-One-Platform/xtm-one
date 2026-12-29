@@ -9,7 +9,8 @@ contradicts (#6749), a row counted affected while its state says it is not, a he
 count, a closing line that says "every device is fixed" over an exposed row, and a case resolved while a source
 still reports the finding open. #6581: on a
 case its checks close (an exposed port, a control to restore), a row that contradicts the newest check that
-speaks for its asset (:func:`contradicts_check`). #6839: a patch or upgrade case resolved as fixed whose own device
+speaks for its asset (:func:`contradicts_check`), or still to check while the case closed its every issue
+(:func:`to_check_over_closed`, #7240). #6839: a patch or upgrade case resolved as fixed whose own device
 reads exposed with no newer evidence (:func:`fixed_over_exposed`).
 
 :func:`report` runs them over the cases of a live platform, read only (no write, no commit), and
@@ -45,6 +46,8 @@ ROW_CONTRADICTIONS = (
     "fix_not_a_version",
     "contradicts_check",
     "rests_on_old_check",
+    "closed_over_open_issue",
+    "to_check_over_closed",
 )
 #: Every contradiction a table (a case) can carry.
 TABLE_CONTRADICTIONS = (
@@ -55,7 +58,7 @@ TABLE_CONTRADICTIONS = (
     "fixed_over_exposed",
 )
 #: The states that say the device needs nothing more.
-_DONE = frozenset({"fixed", "not_exposed", "not_affected", "accepted"})
+_DONE = frozenset({"fixed", "closed", "not_exposed", "not_affected", "accepted"})
 #: #6581: the state a row whose state rests on its check must show, per what that check says.
 _STATE_OF_CHECK = {
     "failed": "exposed",
@@ -138,6 +141,9 @@ def row_contradictions(row: Mapping[str, Any]) -> list[str]:
         or (row.get("check") or {}).get("result") == "failed"
     ):
         out.append("exposed_without_input")
+    if state == "closed" and (open_sources or row.get("open_issue_count")):
+        # #7240: a device is closed on the case only with none of its issues open and no source reporting it.
+        out.append("closed_over_open_issue")
     if state in {"fixed", "not_affected"} and open_sources:
         # A source open after the reading the state rests on contradicts it; an older one was overruled.
         at = str(row.get("state_at") or "")
@@ -182,8 +188,13 @@ def contradicts_check(row: Mapping[str, Any], check: Mapping[str, Any] | None) -
     A risk accepted, an open source, a finding not proven fixed (#6632), another product still open or a version
     read has its own rule and is left to it, except that a proven exposure is never shown as anything but exposed
     by a row nothing else speaks for. A row no check settles never reads exposed, mitigated or cleared on its own.
+    #7240: a device closed on the case is contradicted by a check that is not older than the close.
     """
+    from app.services import ctem_case_check_evidence as evidence
+
     state = row.get("state")
+    if state == "closed":
+        return bool(check) and not evidence.is_before((check or {}).get("at"), row.get("state_at"))
     version_told = row.get("version_status") in {"below_fixed", "fixed", "not_affected"}
     if (
         state in {"accepted", "not_proven"}
@@ -261,6 +272,24 @@ def _check_contradictions(answer: Mapping[str, Any], validations: Any, kind: str
     }
 
 
+def to_check_over_closed(answer: Mapping[str, Any], row: Mapping[str, Any], case_state: str | None) -> bool:
+    """Whether *row* asks for a check while every issue of its open case on it is closed (pure, #7240).
+
+    A newer check that settles nothing asks for one all the same. Hidden issues prove nothing.
+    """
+    from app.services.ctem_case_asset_table import works_devices
+
+    return bool(
+        answer.get("led_by_checks")
+        and not answer.get("issues_hidden")
+        and works_devices(case_state)
+        and row.get("state") == "to_check"
+        and not row.get("by_check")
+        and row.get("issue_count")
+        and not row.get("open_issue_count")
+    )
+
+
 def table_contradictions(
     answer: Mapping[str, Any],
     *,
@@ -282,7 +311,13 @@ def table_contradictions(
     per_row = {
         str(r.get("name")): codes
         for i, r in enumerate(rows)
-        if (codes := [*row_contradictions(r), *(["contradicts_check"] if i in against else [])])
+        if (
+            codes := [
+                *row_contradictions(r),
+                *(["contradicts_check"] if i in against else []),
+                *(["to_check_over_closed"] if to_check_over_closed(answer, r, case_state) else []),
+            ]
+        )
     }
     out: list[str] = []
     whole = not answer.get("more") and not (answer.get("added") or {}).get("more")
@@ -387,13 +422,20 @@ async def _assets_of(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     """
     if case.remediation_kind in VERSION_KINDS and (case.state, case.resolution_kind) != ("resolved", "fixed"):
         return None
+    from app.models.ctem_case import CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_asset_table as table
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_case_signal_devices import signal_names
 
     signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
     named = await signal_names(db, case.organization_id, signals)
-    return await table.affected_for_case(db, case, {"issues": named.issues()})
+    member = select(CtemCaseIssue.external_id).where(
+        CtemCaseIssue.case_id == case.id, CtemCaseIssue.source == SIGNAL_SOURCE, CtemCaseIssue.open.is_(False)
+    )
+    closed = set((await db.execute(member)).scalars().all())
+    issues = [{**issue, "source": SIGNAL_SOURCE} for issue in named.issues(closed)]
+    return await table.affected_for_case(db, case, {"issues": issues})
 
 
 async def report(

@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.models.ctem_case import CASE_STATES, OPEN_STATES
+from app.services.ctem.core.check_results import VERSION_REMEDIATIONS
 from app.services.ctem_case_due import deadline_of
 from app.services.ctem_scoring import STAGE_KEYS
 
@@ -340,6 +341,20 @@ def _wait_sort(row: dict[str, Any]) -> str:
     return str(row.get("stalled_since") or "") if is_stalled(row) else ""
 
 
+def assets_shown(row: dict[str, Any]) -> int | None:
+    """The devices the Assets column sorts by (``caseAssets``, #7240): the open ones where the case closes them one by one.
+
+    An open case no version closes, counted from its issues; any other row keeps its ``asset_count``.
+    """
+    left, total = row.get("open_asset_count"), row.get("asset_count")
+    by_device = (
+        row.get("state") in OPEN_STATES
+        and row.get("remediation_kind") not in VERSION_REMEDIATIONS
+        and row.get("asset_count_source") == "issues"
+    )
+    return left if by_device and left is not None else total
+
+
 def sort_value(key: str, row: dict[str, Any], now: datetime, names: dict[str, str]) -> Any:
     """The value one column sorts a case by (each column's ``sortValue``); ``None`` or ``""`` is empty."""
     if key == "priority":
@@ -353,7 +368,7 @@ def sort_value(key: str, row: dict[str, Any], now: datetime, names: dict[str, st
     if key == "kev":
         return row.get("kev_count")
     if key == "assets":
-        return row.get("asset_count")
+        return assets_shown(row)
     if key == "signals":
         return row.get("signal_count") or 0
     if key == "owner":

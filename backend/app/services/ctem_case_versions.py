@@ -2773,6 +2773,12 @@ async def inventory_sources(db: AsyncSession, organization_id: uuid.UUID) -> lis
     return sorted({str(name) for (name,) in result.all() if name})
 
 
+def naming_issues(issues: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The visible issues that say which devices a case is about (pure, #6724): see :func:`affected_assets`."""
+    visible = [issue for issue in issues if not issue.get("restricted")]
+    return [i for i in visible if i.get("assets") and i.get("assets_from") != ASSETS_FROM_INVENTORY] or visible
+
+
 def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """The assets the visible issues of a case name, one row per asset (pure).
 
@@ -2787,9 +2793,13 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
 
     #6724: a list filled from the inventory (:func:`attribute_assets`) says where the product runs, not what the case
     is about: once an issue names a device itself, the filled lists add no row and raise no count.
+
+    #7240: ``issues_hidden`` when this reader cannot see which device an issue names, so 0 open issues proves nothing;
+    ``more_open_assets``: the devices past the cap that still have an open issue.
     """
+    issues = list(issues)
+    hidden = any(issue.get("restricted") or issue.get("details_unavailable") for issue in issues)
     visible = [issue for issue in issues if not issue.get("restricted")]
-    naming = [i for i in visible if i.get("assets") and i.get("assets_from") != ASSETS_FROM_INVENTORY]
     cve_kev: dict[str, bool] = {}
     cve_cvss: dict[str, float] = {}
     #: #4442: the CVSS version of the score kept per CVE, when the issue giving it names one.
@@ -2804,7 +2814,7 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             cve_cvss[cve] = float(cvss)
             cve_version[cve] = issue.get("cvss_version") or None
     rows: dict[str, dict[str, Any]] = {}
-    for issue in naming or visible:
+    for issue in naming_issues(issues):
         cve = str(issue.get("cve") or "").strip().upper()
         kev = bool(issue.get("kev")) or cve_kev.get(cve, False)
         cvss = cve_cvss.get(cve, issue.get("cvss")) if cve else issue.get("cvss")
@@ -2841,6 +2851,12 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         "assets": ordered[:MAX_ASSETS],
         "asset_count": len(ordered),
         "more_assets": max(0, len(ordered) - MAX_ASSETS),
+        **({"issues_hidden": True} if hidden else {}),
+        **(
+            {"more_open_assets": sum(1 for r in past if r["open_issue_count"])}
+            if (past := ordered[MAX_ASSETS:])
+            else {}
+        ),
     }
 
 

@@ -133,7 +133,7 @@ function StateTipBody({ row }: { row: CtemCaseAssetRow }) {
   );
   // A check carries its date in its own facts below; a fix not proven and an old reading name their own dates.
   const check = row.by_check ? row.check : null;
-  const dated = row.state_at && !check && row.state !== "not_proven" && row.state !== "old_reading" && reason.key !== DATED_REASON ? date(row.state_at) : null;
+  const dated = row.state_at && !check && row.state !== "not_proven" && row.state !== "old_reading" && row.state !== "closed" && reason.key !== DATED_REASON ? date(row.state_at) : null;
   return (
     <span className="flex max-w-[22rem] flex-col gap-2 text-left" data-testid="ctem-case-asset-state-tip">
       <span data-testid="ctem-case-asset-state-tip-why">
@@ -364,7 +364,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
       );
     if (checks)
       for (const kind of Object.keys(CHECK_CONDITION) as (keyof typeof CHECK_CONDITION)[])
-        if (checks[kind] > 0) conditions.push(t_i18n(CHECK_CONDITION[kind], { count: checks[kind], shown: n(checks[kind]) }));
+        if ((checks[kind] ?? 0) > 0) conditions.push(t_i18n(CHECK_CONDITION[kind], { count: checks[kind] ?? 0, shown: n(checks[kind] ?? 0) }));
     const blockers: string[] = [];
     if (fixUnknown > 0)
       blockers.push(t_i18n("{count, plural, one {{shown} device has no known fix} other {{shown} devices have no known fix}}", { count: fixUnknown, shown: n(fixUnknown) }));
@@ -390,7 +390,10 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
     let text: string;
     if (conditions.length === 0 && blockers.length === 0)
       text =
-        waits > 0
+        // #7240: a device the case closed proves no fix, so "fixed" is never said of it.
+        (table.closing?.counts.closed ?? 0) > 0
+          ? t_i18n("No device of the case is left to act on.")
+          : waits > 0
           ? t_i18n("Every device of the case is fixed, not affected or accepted.")
           : left > 0
             ? t_i18n("Every device of the case is fixed, not affected or accepted: the case closes at its next check.")
@@ -398,7 +401,9 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
               ? t_i18n("Every other device is fixed, not affected or accepted: the case closes at its next check.")
               : t_i18n("Every device is fixed, not affected or accepted: the case closes at its next check.");
     else if (conditions.length > 0) {
-      text = t_i18n("Closes when {conditions}.", { conditions: formatList(conditions, intl.locale) });
+      // Nobody has anything to do when the daily evaluation ends every open issue (#7240).
+      const alone = (checks?.evaluation ?? 0) > 0 && conditions.length === 1 && blockers.length === 0 && waits === 0;
+      text = t_i18n(alone ? "Closes by itself when {conditions}." : "Closes when {conditions}.", { conditions: formatList(conditions, intl.locale) });
       // One catalog sentence joins the two, so each language sets its own spacing (#6338, UX round 2).
       if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
     } else if (unreadAlone) text = t_i18n("No device listed here is left to fix, but {blockers}: the case stays open.", { blockers: blockers[0] });
@@ -775,7 +780,7 @@ export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAsse
                       {view.everyRow ? (
                         <span>{switchLabel}</span>
                       ) : (
-                        <InfoLabel content={settledTip(t_i18n("Assets with nothing left to do: fixed, not exposed, not affected or accepted."))}>{switchLabel}</InfoLabel>
+                        <InfoLabel content={settledTip(t_i18n("Assets with nothing left to do: fixed, closed on the case, not exposed, not affected or accepted."))}>{switchLabel}</InfoLabel>
                       )}
                       <Switch
                         checked={showSettled || view.everyRow}

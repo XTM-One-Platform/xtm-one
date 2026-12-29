@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
@@ -245,16 +245,20 @@ class SignalNames:
         known = {"pinned": self.asset_ids} if self.asset_ids else {}
         return {**known, "unknown": self.unknown} if self.unknown else known
 
-    def issues(self) -> list[dict[str, Any]]:
-        """One open issue row per signal that names an asset, as ``ctem_case_versions.affected_assets`` reads them."""
+    def issues(self, closed: Container[str] = ()) -> list[dict[str, Any]]:
+        """One issue row per signal that names an asset, as ``ctem_case_versions.affected_assets`` reads them.
+
+        Open, but for the signals whose member of the case is closed: *closed* holds their ids (#7240).
+        """
         return [
             {
+                "external_id": ref,
                 "assets": list(names),
                 "asset_ids": {n: self.asset_ids[n] for n in names if n in self.asset_ids},
                 "asset_aliases": {n: list(self.aliases[n]) for n in names if n in self.aliases},
-                "open": True,
+                "open": ref not in closed,
             }
-            for names in self.names.values()
+            for ref, names in self.names.items()
             if names
         ]
 

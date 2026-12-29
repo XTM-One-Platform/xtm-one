@@ -30,6 +30,7 @@ export const ROW_STATE_LABEL = {
   no_data: "No data (asset state)",
   mitigated: "Mitigated (asset state)",
   accepted: "Accepted (asset state)",
+  closed: "Closed (asset state)",
   fixed: "Fixed (asset state)",
   not_exposed: "Not exposed (asset state)",
   not_affected: "Not affected (asset state)",
@@ -45,9 +46,10 @@ export const ROW_STATE_RANK: Record<CtemCaseAssetRowState, number> = {
   no_data: 5,
   mitigated: 6,
   accepted: 7,
-  fixed: 8,
-  not_exposed: 9,
-  not_affected: 10,
+  closed: 8,
+  fixed: 9,
+  not_exposed: 10,
+  not_affected: 11,
 };
 
 export const ROW_STATE_TONE: Record<CtemCaseAssetRowState, HotTone> = {
@@ -59,6 +61,8 @@ export const ROW_STATE_TONE: Record<CtemCaseAssetRowState, HotTone> = {
   no_data: "neutral",
   mitigated: "blue",
   accepted: "blue",
+  // #7240: neutral, never the green of a proven fix.
+  closed: "neutral",
   fixed: "green",
   not_exposed: "green",
   not_affected: "neutral",
@@ -296,7 +300,34 @@ export const STATE_REASON = {
   checkUnsettled: "A test by {source} failed, which does not say whether the asset is still exposed",
   notChecked: "Not checked yet: no conclusive check covers this asset",
   listed: "{source} lists it, no open port read on it yet",
+  closed: "Every issue of the case on this device is closed, which does not prove a fix",
+  closedOn: "Every issue of the case on this device is closed since {date}, which does not prove a fix",
 } as const;
+
+/**
+ * Why the case closed its last issue on a device (#7240), by how the reason of the `issue_closed` event starts
+ * (`ctem_case_rescope`, `ctem_case_loop`). Any other reason reads the sentence with the date alone. @i18n-keys
+ */
+const CLOSED_REASON = {
+  sensor_reporting: "Closed on {date}: a sensor reports the device again",
+  sensor_on_possible_match: "Closed on {date}: a sensor reports on an asset that may be the same device",
+  agent_reporting: "Closed on {date}: its agent reports again",
+  executor_reaches: "Closed on {date}: another executor reaches the device",
+  silent_everywhere: "Closed on {date}: no source sees the device, it is offline, which does not prove a fix",
+  handed_to_stale: "Closed on {date}: the device is followed as a stale asset",
+  pair_split: "Closed on {date}: the two assets were confirmed as two devices",
+  seen_again: "Closed on {date}: its source saw the device again",
+  "recovered on the control read": "Closed on {date}: the read of the control no longer lists the device",
+  "left the case on the control read": "Closed on {date}: the read of the control no longer lists the device",
+} as const;
+
+/** The sentence of a device the case closed: its reason in words when it is known, never the stored text. */
+function closedReason(closed: { at: string; reason: string | null } | null | undefined, date: (iso: string) => string): StateReason {
+  if (!closed) return { key: STATE_REASON.closed };
+  const why = (closed.reason ?? "").replace(/^no longer holds: /, "");
+  const known = (Object.keys(CLOSED_REASON) as (keyof typeof CLOSED_REASON)[]).find((lead) => why.startsWith(lead));
+  return { key: known ? CLOSED_REASON[known] : STATE_REASON.closedOn, values: { date: date(closed.at) } };
+}
 
 /** A catalog key and its values: the sentence the page writes for a row's state. */
 export interface StateReason {
@@ -436,6 +467,8 @@ export function stateReason(
       const listed = row.sources.find((s) => s.state === "listed");
       return listed ? { key: STATE_REASON.listed, values: { source: source(listed.provider) } } : { key: STATE_REASON.notChecked };
     }
+    case "closed":
+      return closedReason(row.closed_on_case, date);
     case "mitigated":
     case "not_exposed":
       return { key: STATE_REASON.notChecked };
@@ -494,6 +527,10 @@ export const CHECK_CONDITION = {
   tested: "{count, plural, one {a new test passes on {shown} device} other {a new test passes on {shown} devices}}",
   unnamed:
     "{count, plural, one {a new check clears {shown} device (the last one failed without naming which is exposed)} other {a new check clears {shown} devices (the last one failed without naming which is exposed)}}",
+  evaluation: "{count, plural, one {the daily inventory evaluation finds the gap ended on {shown} device} other {the daily inventory evaluation finds the gap ended on {shown} devices}}",
+  control_read:
+    "{count, plural, one {the read of the control no longer lists {shown} device and a validation confirms it} other {the read of the control no longer lists {shown} devices and a validation confirms it}}",
+  validation: "{count, plural, one {a validation passes on {shown} device} other {a validation passes on {shown} devices}}",
   to_check: "{count, plural, one {a check clears {shown} device still to check} other {a check clears {shown} devices still to check}}",
   mitigated: "{count, plural, one {the permanent fix is proven on {shown} device, only mitigated today} other {the permanent fix is proven on {shown} devices, only mitigated today}}",
 } as const satisfies Record<Exclude<keyof CtemCaseAssetClosingChecks, "closed" | "unproven">, string>;
@@ -546,7 +583,7 @@ export function closingCounts(table: CtemCaseAssetTable): ClosingCounts {
  * The states that ask nothing more of anyone, the backend's `SETTLED_STATES`: the only ones the table opens without.
  * Everything else is left to act on, so a state added later is in view until it is listed here (#6693).
  */
-const SETTLED_ROW_STATES: ReadonlySet<CtemCaseAssetRowState> = new Set<CtemCaseAssetRowState>(["accepted", "fixed", "not_exposed", "not_affected"]);
+const SETTLED_ROW_STATES: ReadonlySet<CtemCaseAssetRowState> = new Set<CtemCaseAssetRowState>(["accepted", "closed", "fixed", "not_exposed", "not_affected"]);
 
 /** What the reader asked of the table: its switch, its search and its filters, read from the URL. */
 export interface AssetRowsAsk {

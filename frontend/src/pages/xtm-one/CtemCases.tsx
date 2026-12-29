@@ -75,6 +75,7 @@ import { ListPageHeader } from "@/components/ui/list-page-header";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { primaryAssetsCell } from "./ctem/case-primary-assets";
+import { caseAssetsCell, caseAssetsSort, openCaseAssets } from "./ctem/case-open-assets";
 import {
   CASE_PRIORITY_LABEL,
   CASE_PRIORITY_RANK,
@@ -314,13 +315,15 @@ export default function CtemCases() {
       key: "assets",
       header: "Assets",
       align: "right",
-      cell: (c) => formatCount(intl.locale, c.asset_count),
-      sortValue: (c) => c.asset_count,
+      hint: t_i18n("On an open case that closes its devices one by one: the devices still open, of all its devices."),
+      cell: (c) => <span className="whitespace-nowrap">{caseAssetsCell(c, t_i18n, (n) => formatCount(intl.locale, n))}</span>,
+      sortValue: caseAssetsSort,
       csv: (c) => c.asset_count,
       firstSort: "desc",
       hideBelow: "6xl",
       hideable: true,
     },
+    { key: "open_assets", header: "Assets still open", cell: () => null, csv: openCaseAssets, exportOnly: true },
     {
       key: "signals",
       header: "Signals",
