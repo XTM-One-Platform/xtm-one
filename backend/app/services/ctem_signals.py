@@ -33,7 +33,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.models.ctem_signal import INTAKES, LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
+from app.services.ctem.core import evidence_scores
 from app.services.ctem.signals import listed_assets
+from app.services.ctem.signals.case_link import SIGNAL_HELD_CLOSED
+from app.services.ctem.signals.rollback import seen_since_rollback
 
 #: Largest page one list answers.
 MAX_PAGE = 200
@@ -927,13 +930,9 @@ def _merge_products(before: dict[str, Any], incoming: dict[str, Any], merged: di
 
 #: #4282: the evidence keys the scope gate reads: a sighting that changes one of them is decided again.
 GATE_EVIDENCE_KEYS: tuple[str, ...] = (
-    "cvss",
-    "cvss_base_score",
-    "cvss_score",
-    "epss",
-    "epss_score",
-    "kev",
-    "cisa_kev",
+    *evidence_scores.CVSS_KEYS,
+    *evidence_scores.EPSS_KEYS,
+    *evidence_scores.KEV_KEYS,
     "cpe",
     "software",
     "fixed_version",
@@ -1208,6 +1207,9 @@ async def record_signal(
     #6728: a sighting of a member of a closed case that names a device the case did not hold is recorded as a
     signal of its own, which is the row answered (:mod:`app.services.ctem_member_devices`). #6739: so is one of a
     member of an open case, unless the source sent its whole list (:mod:`app.services.ctem_open_devices`).
+
+    #7277: a sighting of a signal the rollback of a provider-added pass discarded sends it back to the gate
+    (:func:`_rolled_back_to_gate`).
     """
     if recorded_via not in INTAKES:
         raise SignalError(f"recorded_via must be one of: {', '.join(INTAKES)}")
@@ -1378,14 +1380,17 @@ async def record_signal(
     # Transient too, reset: one session may answer the same row twice (a bulk record).
     setattr(stored, "joined_case", None)  # noqa: B010
     back_to_gate = False
+    rolled_back = seen != 1 and seen_since_rollback(stored)
     if seen != 1 and stored.case_id is not None:
         from app.services.ctem_decision_devices import note_covered
 
         # #6703: the closed case keeps the devices its decision covered, not those this sighting names.
-        await note_covered(db, stored, before, at=at, leaves=claim is not None)
+        await note_covered(db, stored, before, at=at, leaves=claim is not None or rolled_back)
     if claim is not None and seen != 1 and stored.case_id is not None:
         earlier, fresh = claim
         back_to_gate = await _note_changed_evidence(db, stored, earlier=earlier, fresh=fresh, actor=recorder, at=at)
+    if rolled_back:
+        await _rolled_back_to_gate(db, stored, at=at)
     # #4282: transient, read by evaluate_after_record; never a column.
     setattr(stored, "gate_fields_changed", (changed or back_to_gate) and seen != 1)  # noqa: B010
     return stored, seen == 1
@@ -1512,9 +1517,44 @@ async def _note_changed_evidence(
         row, "joined_case", {"case_id": str(case_row.id), "case_state": case_row.state, "back_to_gate": closed}
     )
     if closed:
-        row.state = "new"
-        row.case_id = None
+        _leave_closed_case(row)
     return closed
+
+
+def _leave_closed_case(row: Any) -> None:
+    """*row* goes back to the gate with no case; the closed case keeps its history and its member row."""
+    row.state = "new"
+    row.case_id = None
+
+
+#: #7277: the reason of the ``signal`` event a closed case gets when a pass sees its rolled-back signal again.
+ROLLED_BACK_SEEN_REASON = "signal seen again after the rollback closed this case: it goes back to the scope gate"
+
+
+async def _rolled_back_to_gate(db: AsyncSession, row: Any, *, at: datetime) -> None:
+    """#7277: a signal a rollback discarded, seen again, is judged like a new one.
+
+    It leaves its case when that case is closed. On a case another member keeps open it stays named there: the
+    gate's decision comes first, and a confirmed signal then joins it again (``ctem_case_loop.open_from_signal``).
+    """
+    from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
+
+    case_row = await db.get(CtemCase, row.case_id) if row.case_id is not None else None
+    if case_row is None or case_row.state in OPEN_STATES:
+        row.state = "new"
+        return
+    db.add(
+        CtemCaseEvent(
+            case_id=case_row.id,
+            actor=SYSTEM_ACTOR,
+            kind="signal",
+            at=at,
+            issue=f"signal:{row.id}",
+            to_value=SIGNAL_HELD_CLOSED,
+            reason=ROLLED_BACK_SEEN_REASON,
+        )
+    )
+    _leave_closed_case(row)
 
 
 #: A whole CVE id: 4 to 19 digits after the year, as the CVE record format bounds it.
@@ -2730,7 +2770,13 @@ COMPACT_SIGNAL_KEYS: tuple[str, ...] = (
     "software",
 )
 #: The evidence keys :func:`routing_facts` reads.
-ROUTING_FACT_KEYS: tuple[str, ...] = ("cisa_kev", "epss_score", "stix_type", "software", "pir")
+ROUTING_FACT_KEYS: tuple[str, ...] = (
+    *evidence_scores.KEV_KEYS,
+    *evidence_scores.EPSS_KEYS,
+    "stix_type",
+    "software",
+    "pir",
+)
 #: What a compact row keeps of a stored value: characters of a string, items of a list, and the
 #: characters of ``reason_params`` in all. The whole record is a ``signal_id`` read.
 COMPACT_TEXT_CHARS = 60
@@ -2755,6 +2801,7 @@ _COMPACT_SUMMARY: dict[str, Any] = {
         )
     },
     **{f"evidence_{key}": CtemSignal.evidence[key] for key in ROUTING_FACT_KEYS},
+    "exploited_in_wild": CtemSignal.decision[("reconcile", "exploited_in_wild")],
     "software_ref": CtemSignal.decision[("reconcile", "software_refs", 0)].as_string(),
     "software_refs": case(
         (func.json_typeof(_SOFTWARE_REFS) == "array", func.json_array_length(_SOFTWARE_REFS)), else_=0
@@ -2830,7 +2877,10 @@ def to_compact(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
         "subject_label": signal.subject_label,
         "last_seen_at": _iso(signal.last_seen_at),
         "seen_count": signal.seen_count,
-        "facts": routing_facts({key: summary.get(f"evidence_{key}") for key in ROUTING_FACT_KEYS}),
+        "facts": routing_facts(
+            {key: summary.get(f"evidence_{key}") for key in ROUTING_FACT_KEYS},
+            exploited=summary.get("exploited_in_wild"),
+        ),
         "software": _compact_software(summary),
     }
 
@@ -2844,23 +2894,21 @@ def verdict_of(state: str | None) -> str | None:
 EPSS_JUMP = 0.5
 
 
-def routing_facts(evidence: Any) -> dict[str, bool]:
+def routing_facts(evidence: Any, *, exploited: Any = None) -> dict[str, bool]:
     """The yes/no facts a fleet routes a signal on (#2434), read from its evidence; no value travels.
 
     ``kev`` (CISA KEV), ``epss_high`` (EPSS at or above :data:`EPSS_JUMP`), ``sighted``
     (an OpenCTI sighting of the vulnerability), ``software_named`` (the delivery names the
     software or asset it starts from) and ``pir_flagged`` (an organization PIR flags it).
+    #7278: KEV and EPSS are read as the scope gate reads them (``evidence_scores``). *exploited* is the
+    ``exploited_in_wild`` of the gate's decision, which also knows a CVE from OpenCTI or OpenCRQ: ``kev`` is
+    true when either says so. A false fact says that nothing read here says yes, never that it was checked.
     """
     ev = evidence if isinstance(evidence, dict) else {}
-    epss = ev.get("epss_score")
-    try:
-        epss_high = not isinstance(epss, bool) and float(epss) >= EPSS_JUMP
-    except (TypeError, ValueError):
-        epss_high = False
-    kev = ev.get("cisa_kev")
+    epss = evidence_scores.score(ev, evidence_scores.EPSS_KEYS)
     return {
-        "kev": kev is True or (isinstance(kev, str) and kev.strip().lower() == "true"),
-        "epss_high": epss_high,
+        "kev": evidence_scores.known_exploited(ev) or exploited is True,
+        "epss_high": epss is not None and epss >= EPSS_JUMP,
         "sighted": ev.get("stix_type") == "sighting",
         "software_named": bool(ev.get("software")),
         "pir_flagged": bool(ev.get("pir")),
@@ -2878,8 +2926,14 @@ def signal_event_data(
     *verdict* is the gate's verdict when the state already moved on (a case opened
     from a confirmed signal); else the signal's own. A ``triaged`` payload always
     carries ``previous_verdict`` (``null``: the signal had none yet).
+    #7278: ``facts.kev`` of a ``triaged`` payload is also true when the gate's decision says exploited, as in
+    a compact row; a ``recorded`` one says what the source delivered, so a subscription to a new KEV flag
+    does not start on every sighting of a CVE long known exploited.
     """
     evidence = getattr(signal, "evidence", None) or {}
+    decision = getattr(signal, "decision", None) if triaged else None
+    reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
+    exploited = reconcile.get("exploited_in_wild") if isinstance(reconcile, dict) else None
     data: dict[str, Any] = {
         "signal_id": str(signal.id),
         "trigger_path": signal.trigger_path,
@@ -2892,7 +2946,7 @@ def signal_event_data(
         # whose PIR score at delivery reached the policy threshold); no evidence value travels.
         "pir_floor_met": evidence.get("pir_floor_met") is True,
         # #2434: the routing facts a fleet filters on instead of a provisioned trigger of its own.
-        "facts": routing_facts(evidence),
+        "facts": routing_facts(evidence, exploited=exploited),
         "object_type": "ctem_signal",
         "object_id": str(signal.id),
         "participant_agent_ids": [],

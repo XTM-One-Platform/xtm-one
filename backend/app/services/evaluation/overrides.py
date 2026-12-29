@@ -154,3 +154,27 @@ async def agent_turn_max_iterations(
     return configured_turn_max_iterations(
         agent.max_iterations, await fleet_run_defaults(db, agent), platform_max_iterations, overrides
     )
+
+
+async def turn_reasoning_effort(
+    db: AsyncSession,
+    agent: Agent,
+    overrides: EvaluationOverrides = EMPTY_OVERRIDES,
+    call_override: str | None = None,
+) -> str | None:
+    """A turn's reasoning effort: a replayed value, else the caller's pin
+    (*call_override*, a flow's agent node), else the agent's own, else the
+    platform default. A replayed blank stands for "unset when the run was
+    created": the platform default, not the agent's current value. The one
+    resolution ``run_agent_chat`` and the run state share."""
+    if overrides.has("reasoning_effort"):
+        replayed = overrides.get("reasoning_effort")
+        if isinstance(replayed, str) and replayed.strip():
+            return replayed
+    elif call_override and call_override.strip():
+        return call_override
+    elif agent.reasoning_effort:
+        return str(agent.reasoning_effort)
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+
+    return (await get_platform_settings(db)).default_reasoning_effort

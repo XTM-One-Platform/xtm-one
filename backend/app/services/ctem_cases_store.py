@@ -21,7 +21,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -36,7 +36,7 @@ from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions
 from app.services import ctem_cases as rules
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem.core import check_results
+from app.services.ctem.core import check_results, evidence_scores
 from app.services.ctem.core.case_tickets import split_listed, unlisted_text, with_unanswered
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.signals.case_link import SIGNAL_HELD
@@ -785,7 +785,11 @@ def _accepted_flaws(
 
 #: #6726: the flaws one recompute sends from accepted cases back to the scope gate at most; the next takes the rest.
 LEAVE_MAX = 25
-#: The note the accepted case's history gets for each of them.
+#: The note an accepted case's history gets for what the answered decision card did not list (#7282).
+NOT_LISTED_NOTE = "not on the decision card the person accepted. It is decided on its own."
+#: The devices that note names at most.
+NOTED_DEVICES = 10
+#: The note the accepted case's history gets for each flaw sent back.
 LEFT_NOTE = "not among the flaws accepted on this case. It is decided on its own; the acceptance is unchanged."
 
 
@@ -1351,7 +1355,23 @@ async def _write_accepted_risk(
         accepted = ledger.Acceptance(person, now, *(("case", None, "person") if person else ()))
     if was_accepted and await ledger.follow_case(db, case, actor=actor, at=now, accepted=accepted):
         return
-    await ledger.accept_case(db, case, actor=actor, at=now, accepted=accepted)
+    left = await ledger.accept_case(db, case, actor=actor, at=now, accepted=accepted)
+    if left:
+        # #7282: what the decision card did not list is not accepted: the gate decides it on its own.
+        from app.services.ctem_case_title_count import follow_devices
+
+        notes = {one.signal.id: not_listed_note(one.signal, one.devices) for one in left}
+        await _send_back(db, case, [one.signal for one in left], now=now, notes=notes)
+        await follow_devices(db, case, now=now)
+
+
+def not_listed_note(signal: Any, devices: Sequence[str]) -> str:
+    """The history note of a signal sent back because the answered decision card did not list it (#7282). Pure."""
+    name = signal.subject_label or signal.subject_ref
+    shown = ", ".join(devices[:NOTED_DEVICES])
+    more = f" and {len(devices) - NOTED_DEVICES} more" if len(devices) > NOTED_DEVICES else ""
+    where = f" on {shown}{more}" if devices and list(devices) != [name] else ""
+    return f"{name}{where}: {NOT_LISTED_NOTE}"
 
 
 def edit_accepted_reason(
@@ -1954,10 +1974,17 @@ async def _open_signals(db: AsyncSession, case_ids: list[uuid.UUID]) -> list[Any
     return list((await db.execute(query)).scalars())
 
 
-async def _send_back(db: AsyncSession, case: CtemCase, left: list[Any], *, now: datetime) -> list[dict[str, Any]]:
+async def _send_back(
+    db: AsyncSession,
+    case: CtemCase,
+    left: list[Any],
+    *,
+    now: datetime,
+    notes: Mapping[uuid.UUID, str] | None = None,
+) -> list[dict[str, Any]]:
     """Take from an accepted *case* the signals *left* outside its entry, each back through the scope gate.
 
-    Answers what each is about: its name and its devices.
+    Answers what each is about: its name and its devices. *notes*: what the history says of a signal, by its id.
     """
     from app.services.ctem_accepted_risks import source_issue_of
     from app.services.ctem_settled_devices import named_devices
@@ -1977,7 +2004,8 @@ async def _send_back(db: AsyncSession, case: CtemCase, left: list[Any], *, now: 
         signal.case_id, signal.state, signal.updated_at = None, "new", now
         name = signal.subject_label or signal.subject_ref
         ref = f"signal:{signal.id}"
-        db.add(_event(case.id, SYSTEM_ACTOR, "note", issue=ref, reason=f"{name}: {LEFT_NOTE}", at=now))
+        said = (notes or {}).get(signal.id) or f"{name}: {LEFT_NOTE}"
+        db.add(_event(case.id, SYSTEM_ACTOR, "note", issue=ref, reason=said[:2000], at=now))
     await db.flush()
     for signal in left:
         await _gate(db, signal, now)
@@ -2390,11 +2418,10 @@ def _signal_severity(signal: Any) -> str | None:
 def _own_issue(signal: Any) -> SourceIssue | None:
     """A signal as the default priority policy reads it, from its own KEV, CVSS and EPSS; None when it has none."""
     from app.services.ctem_cases_source import signal_own_facts
-    from app.services.ctem_scope_gate import _kev
 
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
     facts = signal_own_facts(evidence, signal.decision)
-    kev = _kev(evidence)
+    kev = evidence_scores.known_exploited(evidence)
     if not kev and facts.get("cvss") is None and facts.get("epss") is None:
         return None
     return SourceIssue(

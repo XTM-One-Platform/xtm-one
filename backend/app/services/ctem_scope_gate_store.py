@@ -75,6 +75,7 @@ from app.services.ctem.core import cpu_lanes
 from app.services.ctem.core.cpu_lanes import CPU_LANE_SIZE, EVALUATE_TIMINGS
 from app.services.ctem.scoping.same_finding import FindingMarks
 from app.services.ctem.signals import gate_clock
+from app.services.ctem.signals.rollback import ROLLED_BACK_EVIDENCE, seen_since_rollback
 
 logger = logging.getLogger(__name__)
 
@@ -3163,8 +3164,10 @@ def no_open_port(row: CtemSignal) -> bool:
 
 
 def re_decided_on_sighting(row: CtemSignal) -> bool:
-    """Whether a new sighting of *row* decides it again (#1505, #2581, #5238, #5777, #6698)."""
-    return row.state in RE_DECIDED_ON_SIGHTING or version_not_affected(row) or asset_not_seen(row) or no_open_port(row)
+    """Whether a new sighting of *row* decides it again (#1505, #2581, #5238, #5777, #6698, #7277)."""
+    if row.state in RE_DECIDED_ON_SIGHTING or seen_since_rollback(row):
+        return True
+    return version_not_affected(row) or asset_not_seen(row) or no_open_port(row)
 
 
 def _scores_unread(profile: Any, facts: gate.SignalFacts) -> bool:
@@ -3525,7 +3528,9 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
     gate_changed = gate_changed and row.state in GATED_STATES and not dismissed(row)
     # #5238: a ``version_not_affected`` discard too: the asset may now report a version below the fix.
     if not created and not re_decided_on_sighting(row) and not gate_changed:
-        return pending  # any other re-sighting raises nothing (#1409)
+        # Any other re-sighting raises nothing (#1409), but for a device the check that closed its case left out (#7279).
+        await ctem_case_loop.reopen_on_sighting(db, row, events=pending)
+        return pending
 
     def recorded(verdict: str | None) -> None:
         # ctem_signal.recorded first (#1409), with the gate's first verdict, then the case events.
@@ -5354,8 +5359,6 @@ def _adaptive_batch(size: int, previous: LookupRetryProgress | None) -> int:
 
 #: The watchlist reasons an inventory link or a software change can lift (#1591 S3).
 HELD_BY_SCOPE: tuple[str, ...] = ("primary_asset_below_policy", "criticality_unknown", "below_scope_threshold")
-#: #6360: the evidence key a rollback writes on each signal it retracts (``ctem_attack_surface.rollback_provider_added_pass``).
-ROLLED_BACK_EVIDENCE = "rolled_back"
 
 
 def not_rolled_back() -> Any:

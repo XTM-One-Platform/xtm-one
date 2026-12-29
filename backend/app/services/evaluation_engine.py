@@ -140,6 +140,7 @@ from app.services.evaluation.run_ownership import (
     runs_owned_by_nobody,
     runs_this_execution_may_touch,
 )
+from app.services.evaluation.run_state import capture_run_state
 from app.services.evaluation.sandbox_cases import SANDBOX_KEY, agent_sandbox_case
 from app.services.evaluation.sandbox_cases import case_ref as sandbox_case_ref
 from app.services.evaluation.scorers.registry import judge_enabled
@@ -3755,6 +3756,29 @@ async def execute_evaluation_run(
                 )
                 reuse_enabled = False
 
+        # The rest of what the agent runs with (``evaluation/run_state.py``),
+        # read once like the KB state and stored on the run as its record. A
+        # flow or an external subject has none. A resumed run fingerprints its
+        # remaining entries with the state read now, and keeps the record of
+        # its first start, as it keeps its other stamped settings; one with no
+        # record and entries already settled (started before the column, or
+        # whose first read failed) gets none: those entries never ran with it.
+        run_state: dict | None = None
+        if run_execution_mode in ("full_loop", "skip_llm") and agent is not None and flow is None and external is None:
+            run_state = await capture_run_state(
+                db,
+                agent,
+                EvaluationOverrides.of(evaluation_overrides, evaluation_mode=True),
+                owner_id=evaluation_owner_id(evaluation),
+                require_tool_approval=run_require_tool_approval,
+                prompt_pins=run.prompt_versions,
+            )
+            if run_state is None:
+                reuse_enabled = False
+            elif run.run_state is None and not settled_entries:
+                run.run_state = run_state
+                await db.commit()
+
         if execution_mode_default == "full_loop" and agent is not None:
             try:
                 integration_tools_bundle = await _build_evaluation_integration_tools(
@@ -3869,6 +3893,7 @@ async def execute_evaluation_run(
                     prompt_versions=run.prompt_versions,
                     agent_config_versions=run.agent_config_versions,
                     kb_state=kb_state,
+                    run_state=run_state,
                     skill_versions=run.skill_versions,
                     floored_max_iterations=run_floored_max_iterations,
                     apply_prompt_guards=run_apply_prompt_guards,

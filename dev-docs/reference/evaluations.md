@@ -56,6 +56,7 @@ evaluation_runs.placebo_comparison_id ··> evaluation_placebo_comparisons
 | `metric_suite_version`, `scorer_selection` | What produced the stored scores; a rescore restamps both. |
 | `execution_mode`, `apply_prompt_guards`, `require_tool_approval` | Stamped at start; NULL on older runs. |
 | `persona_version_number`, `prompt_versions`, `agent_config_versions`, `skill_versions`, `pinned_dataset_versions` | Snapshot at creation. `pinned_dataset_versions` is `{dataset_id: version_number}`; NULL on an older run, rendered from live entries. |
+| `run_state` | What else the agent ran with, read when the run starts (`load_agent_run_state`, `services/evaluation/run_state.py`, #3275), the run's overrides applied: the agent's name, description, slug, owner, `is_company_managed`, `is_builtin`; the attached prompts the run sends, in the order it sends them, with their names and descriptions: those it pins, with a digest of the fragment sent (`prompt_fragment_digest`), else those sent live (`load_attached_prompts`: oldest first, empty ones dropped) with a digest of their content; each skill that resolves (id, pinned version, a digest of its name, description, compatibility and body as the run sends them, its files' paths and `sha256`, its load mode); each bound knowledge base, in the agent's order: name, description, write grant and content lock; `config` (less `builtin_tools_dismissed`, the notice dismissals of the agent page); the budget merged with the home fleet's; the effective reasoning effort (`turn_reasoning_effort`) and iteration cap; the organization context mode, and a digest of the organization block that opens the prompt (identity and category index, rendered without the item and asset counts) when it is sent; a digest of the fleet blocks of the prompt (autonomy level and instructions, the source holders) for a fleet member; a digest of the organization notes when the turn sends them (not under a pinned persona); the output format when not `markdown`; `approve_tool_calls` (effective) when the run holds tool calls for approval. Folded into the fingerprint (§7). A resumed run keeps the record of its first start and fingerprints its remaining entries with the state read on resume. NULL: LLM Only, a flow, an external subject, a run before the column, or a state that could not be read (the run then reuses nothing). Served on the run. |
 | `rescore_error` | Why the last rescore failed; cleared by the next success. A rescore never writes `error`. |
 | `anomaly_count` | Results with an `execution_anomaly_kind`. |
 | `arm`, `trial_index`, `placebo_*` | Placebo only; `real`, 0, NULL outside a comparison. |
@@ -509,11 +510,14 @@ Every result stores `input_fingerprint`, whether or not its run reuses, except a
 - `agent_id` (a flow: `flow_id` and its version; an external subject: `external_subject` = its id, system prompt and temperature), `model_id`, `execution_mode` (default `full_loop`), the entry's input and its sorted file ids;
 - the run's `persona_version_number`, `prompt_versions`, `agent_config_versions`;
 - `full_loop` only: `kb_state` (each bound knowledge base's id, `revision`, `embedding_model`); the run's `skill_versions` when not empty; `floored_max_iterations` when the chat floor raised the cap (the agent's own, else its home fleet's, else the platform's, as `configured_turn_max_iterations` resolves it for the turn); `apply_prompt_guards` and `require_tool_approval` when on;
+- `full_loop` and `skip_llm`: the run's `run_state` (§1), so an edit no version number tracks (a skill's body or files, a name, the output format, a platform default) executes the next run;
 - a JSON producer only (`output_format == "json"`, an agent or a bare model declared JSON): the output schema (none for a bare model);
 - a placebo control arm only: `placebo` (`{arm, trial, placebo}`, the run's snapshot);
 - a variant run only: `variant` (its changes as applied, a skill's text with the name and description it is shown with; neither the variant's nor a Prompt's name: `fingerprint_part`, `services/evaluation/variants/apply.py`), so a variant's answer is never the reference's reuse source.
 
-Not inputs: scoring settings, scorer selection, the expected answer. `kb_state` is read once per `full_loop` run, whether or not it reuses, so a reuse-off run's results are reused by a later reuse-on run while the bound knowledge bases are unchanged.
+Not inputs: scoring settings, scorer selection, the expected answer. `kb_state` (`full_loop`) and `run_state` (`full_loop` and `skip_llm` agent runs) are read once per run, whether or not it reuses, so a reuse-off run's results are reused by a later reuse-on run while the agent and its bound knowledge bases are unchanged.
+
+`services/evaluation/run_state.py` classifies every `Agent` column: read by the run state, already in the fingerprint, left to a later issue (#3276 provider, #3277 tools, #3279 handover chain), or not affecting the answer (sharing, catalog, display, memory, other surfaces). `tests/test_evaluation_run_state.py` fails on a column in no list.
 
 ### Candidates
 
@@ -737,7 +741,7 @@ evaluation-<slug>.zip
                     "datasets": [{ index, position, path }] },
   "evaluation_runs": [{ index, results_path, agent_index, model_id, is_default_model, status,
                         trigger_reason, execution_mode, apply_prompt_guards, require_tool_approval,
-                        persona_version_number, prompt_versions, agent_config_versions, skill_versions,
+                        persona_version_number, prompt_versions, agent_config_versions, skill_versions, run_state,
                         metric_suite_version, scorer_selection, score,
                         f1_score, duration_seconds, completed_entries, total_entries, error,
                         started_at, completed_at, created_at, launch_id,
