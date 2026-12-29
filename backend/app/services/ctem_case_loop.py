@@ -1860,19 +1860,39 @@ async def _open_cases(db: AsyncSession, organization_id: uuid.UUID, vertical: st
     rows = list(
         (
             await db.execute(
-                select(CtemCase).where(
+                select(CtemCase)
+                .where(
                     CtemCase.organization_id == organization_id,
                     CtemCase.vertical == vertical,
                     CtemCase.state.in_(OPEN_STATES),
                     # A demo case (#3475) takes no signal and no loop step.
                     CtemCase.demo.is_(False),
                 )
+                # #7243: a case this session loaded earlier shows the keys it holds now, not the ones it had then.
+                .execution_options(populate_existing=True)
             )
         ).scalars()
     )
     if held is not None:
         held[(organization_id, vertical)] = rows
     return list(rows)
+
+
+async def _add_keys(db: AsyncSession, case: CtemCase, *keys: str) -> bool:
+    """Add *keys* to an open *case*, to the keys its row holds now, read again under its lock (#7243).
+
+    ``keys`` is written back whole, so a copy read before another transaction committed (a merge, a pass that
+    holds its open cases) would erase what that one added. False when the case was merged away or closed
+    meanwhile: nothing was written, and the pass reads its open cases again.
+    """
+    held = await locked_case(db, case.id)
+    if held is None or held.state not in OPEN_STATES:
+        _forget_open_cases(case.organization_id, case.vertical)
+        return False
+    missing = [k for k in dict.fromkeys(keys) if k not in (held.keys or [])]
+    if missing:
+        held.keys = [*(held.keys or []), *missing]
+    return True
 
 
 async def _open_case_for_key(
@@ -1886,13 +1906,15 @@ async def _open_case_for_key(
     wanted = {canonical_key(key), *aliases}
     for case in rows:
         if any(k in wanted or canonical_key(k) in wanted for k in join_keys(case)):
-            case.keys = [*(case.keys or []), key]
+            if not await _add_keys(db, case, key):  # its keys are on another case now, or on none
+                return await _open_case_for_key(db, organization_id, vertical, key, aliases)
             return case
     # The same fix of the same product under another spelling (vendor present or absent, label case)
     # joins the open case and adds its key there, so one fix never holds two SLAs (#2037).
     for case in rows:
         if any(rules.same_product_key(key, k) for k in join_keys(case)):
-            case.keys = [*(case.keys or []), key]
+            if not await _add_keys(db, case, key):
+                return await _open_case_for_key(db, organization_id, vertical, key, aliases)
             return case
     return None
 
@@ -1927,8 +1949,8 @@ async def _open_case_for_family(
     for case in candidates:
         if case.remediation_kind != "upgrade" or not any(k.startswith(fix.family) for k in case.keys or []):
             continue
-        if fix.key not in (case.keys or []):
-            case.keys = [*(case.keys or []), fix.key]
+        if fix.key not in (case.keys or []) and not await _add_keys(db, case, fix.key):
+            return await _open_case_for_family(db, organization_id, vertical, fix, now=now, events=events)
         held, offered = case.fixed_version or "", fix.fixed_version or ""
         higher = compare_versions(offered, held)
         if higher is None:
@@ -2171,11 +2193,17 @@ async def open_from_signal(
 
     if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
         return None
-    case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
-    if case is not None and await upgrade_join_refused(db, signal, case):
-        # #6328: an upgrade case is joined only by a signal whose assets run its product.
-        park_not_running(signal, case)
-        return None
+    while True:
+        case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
+        if case is not None and await upgrade_join_refused(db, signal, case):
+            # #6328: an upgrade case is joined only by a signal whose assets run its product.
+            park_not_running(signal, case)
+            return None
+        # #5572: the fix a single-CVE device signal names stays on its case, so the next CVE of that fix joins it.
+        # #7243: added before the join writes anything, so a case merged away or closed meanwhile is looked up again.
+        extra = [k for k in fix.extra_keys if case is not None and k not in (case.keys or [])]
+        if case is None or not extra or await _add_keys(db, case, *extra):
+            break
     if case is None and fix.family:
         case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
     if case is None and hold_unjoined_hits(signal):
@@ -2184,8 +2212,8 @@ async def open_from_signal(
     if case is None and fix.kind == "manual":
         # #2700: an exposure an open patch or upgrade case already holds joins that case, its key added there.
         case = await _exposure_case(db, signal, vertical)
-        if case is not None and fix.key not in (case.keys or []):
-            case.keys = [*(case.keys or []), fix.key]
+        while case is not None and fix.key not in (case.keys or []) and not await _add_keys(db, case, fix.key):
+            case = await _exposure_case(db, signal, vertical)
     if case is None:
         # #6400: a blind spot or control decay keyed on its device alone, whose primary asset or asset group an open
         # restore_control or restore_coverage case already works, joins that case (no case opens, no Loop run). A key
@@ -2228,7 +2256,7 @@ async def open_from_signal(
             vertical=vertical,
             title=fix.title,
             remediation_kind=fix.kind if fix.kind in REMEDIATION_KINDS else "manual",
-            keys=[fix.key],
+            keys=list(dict.fromkeys((fix.key, *fix.extra_keys))),
             pinned_issues=[],
             state="new",
             state_since=now,
@@ -2295,10 +2323,6 @@ async def open_from_signal(
                 if not shares_one_fix(merged):
                     case.fixed_version = None
                 case.product_label = products_label(merged, case.product_label)
-    for extra in fix.extra_keys:
-        # #5572: the fix a single-CVE device signal names stays on its case, so the next CVE of that fix joins it.
-        if extra not in (case.keys or []):
-            case.keys = [*(case.keys or []), extra]
     folded = await _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
     if not created and not folded:
         await flag_decisions_on_join(db, signal, case, events=events, now=now)
@@ -2517,8 +2541,8 @@ async def join_held_signal(
         return None
     cve_join = case.remediation_kind == "patch"
     # A CVE case keeps its own keys (#5760): a device's patch key would title nothing on it.
-    if not cve_join and fix.key not in (case.keys or []):
-        case.keys = [*(case.keys or []), fix.key]
+    if not cve_join and fix.key not in (case.keys or []) and not await _add_keys(db, case, fix.key):
+        return None  # merged away or closed meanwhile: the signal stays held, the next pass joins it
     held_key = (case.keys or [fix.key])[0]
     extra: dict[str, Any] = {}
     if cve_join and (scores := await case_scores(db, case)):
@@ -5468,6 +5492,8 @@ async def merge_coverage_cases(
                         reason=COVERAGE_MERGE_REASON,
                         now=now,
                     )
+                elif not await _held_for_rekey(db, survivor):
+                    continue
                 # The per-device keys leave the roll-up: a device's own later gap joins by the cause key.
                 keys = [
                     k
@@ -5590,6 +5616,8 @@ async def merge_first_measurement_cases(
                         reason=FIRST_MEASUREMENT_MERGE_REASON,
                         now=now,
                     )
+                elif not await _held_for_rekey(db, survivor):
+                    continue
                 # The per-asset keys and the keys of the groups folded away leave the roll-up.
                 keys = [
                     k
@@ -7426,6 +7454,8 @@ async def _fold_device_controls(
         if rekey:
             # No open case of the control: the oldest per-device case becomes it, its device keys kept.
             await hold_key_lock(db, organization_id, vertical, fix.key)
+            if not others and not await _held_for_rekey(db, survivor):
+                continue
             survivor.keys = [fix.key, *(k for k in survivor.keys or [] if k != fix.key)]
             old = survivor.title or ""
             survivor.title = fix.title
@@ -8323,6 +8353,23 @@ async def _fold_keeping_urgency(
     if (moved := case_due.moved_event(survivor, urgency, now)) is not None:
         db.add(moved)
     return True
+
+
+async def _held_for_rekey(db: AsyncSession, case: CtemCase) -> bool:
+    """Lock and read again an open case a sweep re-keys with no other case folded into it (#7243).
+
+    A fold does it in ``merge_cases``. False (logged) leaves the case to the next sweep: another transaction
+    holds it past the lock wait, merged it away or closed it. In a savepoint, so the pass goes on.
+    """
+    from app.services import ctem_cases_store as store
+
+    try:
+        async with db.begin_nested():
+            held = await store.locked_cases(db, [case.id], organization_id=case.organization_id, vertical=case.vertical)
+    except Exception:
+        logger.warning("CTEM case %s not re-keyed; the next sweep retries", case.id, exc_info=True)
+        return False
+    return case.id in held and case.state in OPEN_STATES
 
 
 async def _fold_cases(

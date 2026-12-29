@@ -73,7 +73,9 @@ def test_the_incompatible_reason_is_kept_whole() -> None:
     out = scenario_mod.complete_ask(
         {"question": "Launch?", "context": "Ready.", "options": [], "recommendation": ""}, found, None, "APT-X"
     )
-    assert _REASON in str(out["context"])
+    # #6185: the card names the techniques, the reason is read whole under Full context.
+    assert "3 not runnable (T1586.002, T1199, T1110.003)" in str(out["context"])
+    assert _REASON in str(out["context_full"])
 
 
 def test_a_reason_past_its_cap_is_cut_on_a_word_with_the_mark() -> None:

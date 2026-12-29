@@ -81,8 +81,7 @@ def test_a_second_fold_rebuilds_the_full_context_from_the_decisions_own_text(own
     assert twice["context_full"] == fold._with_folded_line(ask, DRAFTS)["context_full"]  # type: ignore[index]
     assert twice["context_full"].count("Folded draft gap:1:") == 1
     assert twice["context_full"].count("Folded draft gap:2:") == 1
-    if own:
-        assert own in twice["context_full"]
+    assert all(paragraph in twice["context_full"] for paragraph in own.split("\n\n"))
 
 
 # --- The desk keys -------------------------------------------------------------

@@ -43,6 +43,8 @@ from datetime import UTC, datetime
 from difflib import SequenceMatcher
 from typing import Any
 
+from app.services.ctem.core.card_leads import PLATFORM_LEADS, UNANSWERED_LINE
+
 #: Two labels or effects at least this similar (normalized) are one option written twice.
 NEAR_DUPLICATE_RATIO = 0.9
 #: A context this similar to the question repeats it.
@@ -146,29 +148,8 @@ def _check_labels(ask: Mapping[str, Any]) -> None:
             )
 
 
-def _platform_leads() -> tuple[str, ...]:
-    """How the lines the platform writes on a gate card begin (version match, proofs, assets, measurement)."""
-    from app.services import ctem_case_assets, ctem_control_measurement, ctem_validation_scenario
-    from app.services import ctem_version_match as vm
-    from app.services.ctem_held_close import PREVIOUS_ANSWER_LEAD
-
-    return (
-        PREVIOUS_ANSWER_LEAD,
-        vm.LINE_LEAD,
-        vm.BLIND_LEAD,
-        vm.BELOW_FIXED_LEAD,
-        vm.NONE_BELOW_FIXED_LEAD,
-        vm.EXPOSURE_LEAD,
-        ctem_case_assets.LINE_LEAD,
-        ctem_control_measurement.LINE_LEAD,
-        ctem_validation_scenario.NOT_PLAYABLE_LEAD,
-        ctem_validation_scenario.PARTIAL_LEAD,
-    )
-
-
 def _is_platform_line(line: str) -> bool:
-    leads = tuple(lead.casefold() for lead in _platform_leads())
-    return line.strip().casefold().startswith(leads)
+    return line.strip().casefold().startswith(tuple(lead.casefold() for lead in PLATFORM_LEADS))
 
 
 def _platform_line_of(text: str, name: str) -> str:
@@ -397,10 +378,6 @@ def _check_answers(ask: Mapping[str, Any]) -> None:
         _refuse("options", "is empty", "Give the choices, each with what it does")
 
 
-#: The line the platform writes on a gate card that does not say what happens without an answer (#6185 fix 5).
-UNANSWERED_LINE = "If nobody answers, nothing runs and the case waits for this decision."
-
-
 def with_unanswered_line(correlation_key: object, ask: Any) -> Any:
     """*ask* whose visible context says what happens if nobody answers, on a CTEM gate card (pure, #6185 fix 5).
 
@@ -410,10 +387,9 @@ def with_unanswered_line(correlation_key: object, ask: Any) -> Any:
     from app.services.ctem_gate_order import gate_of
     from app.services.decision_ask import (
         MAX_CONTEXT_CHARS,
-        fit_sentences,
+        compose_context,
         full_context,
         is_attestation,
-        lead_full_context,
         with_full_context,
     )
 
@@ -421,24 +397,10 @@ def with_unanswered_line(correlation_key: object, ask: Any) -> Any:
         return ask
     if is_attestation(dict(ask)) or IF_UNANSWERED not in missing_answers(ask):
         return ask
-    context = str(ask.get("context") or "").strip()
-    if len(context) + 1 + len(UNANSWERED_LINE) <= MAX_CONTEXT_CHARS:
-        out = dict(ask)
-        out["context"] = f"{context}\n{UNANSWERED_LINE}" if context else UNANSWERED_LINE
-        full = full_context(ask)
-        if full and full != context:
-            out["context_full"] = f"{full}\n{UNANSWERED_LINE}"
-        return out
-    # No room left: the agent's opening lines keep their place (subject and why-now first, #6217), its last
-    # sentences move under Full context, and the line still closes the card.
-    whole = full_context(ask) or context
-    kept = fit_sentences(context, MAX_CONTEXT_CHARS - 1 - len(UNANSWERED_LINE), lambda _sentence: False)
-    if kept:
-        out = dict(ask)
-        out["context"] = f"{kept}\n{UNANSWERED_LINE}"
-        return with_full_context(out, f"{whole}\n{UNANSWERED_LINE}")
-    # Not even the agent's first sentence fits beside it: the line leads, the agent's text is fitted after it.
-    return lead_full_context(dict(ask), UNANSWERED_LINE, whole, MAX_CONTEXT_CHARS)
+    # The card is cut from what it shows, never from Full context: some of that text is kept off it on purpose.
+    shown, _ = compose_context("", f"{ask.get('context') or ''}\n{UNANSWERED_LINE}", MAX_CONTEXT_CHARS)
+    _, whole = compose_context("", f"{full_context(ask)}\n{UNANSWERED_LINE}", MAX_CONTEXT_CHARS)
+    return with_full_context({**ask, "context": shown}, whole)
 
 
 def refuse_low_quality(

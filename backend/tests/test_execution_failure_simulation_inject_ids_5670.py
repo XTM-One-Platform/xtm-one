@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import openaev_detection_desk
 from app.services import ctem_execution_failure_link as link
+from app.services.ctem.core import card_leads
 
 CASE = "0b6e0f6a-4c55-4f0b-9b8e-5670a0c0ffee"
 INJECTOR = "injector-defender"
@@ -126,7 +127,7 @@ def test_an_unresolved_failed_inject_is_never_offered_as_an_accept_removing_noth
     out = link.accept_effects_at_create(KEY, {**ASK, "recommendation": "accept"}, stored)
     keys = [o["key"] for o in out["options"]]
     assert "accept" not in keys and "accept_injector" in keys
-    assert link.ACCEPT_UNAVAILABLE_LINE in out["context"]
+    assert card_leads.ACCEPT_UNAVAILABLE_LINE in out["context"]
     assert out["recommendation"] == "route"
     assert all("0 injects removed" not in o.get("effect", "") for o in out["options"])
     # The answer, had it been given, excludes nothing and never the whole injector.
@@ -143,14 +144,14 @@ def test_one_unresolved_failed_step_among_several_drops_the_accept() -> None:
     out = link.accept_effects_at_create(KEY, ASK, stored)
     # S2 would stay in the re-run while the option says the failed steps leave it.
     assert "accept" not in [o["key"] for o in out["options"]]
-    assert link.ACCEPT_UNAVAILABLE_LINE in out["context"]
+    assert card_leads.ACCEPT_UNAVAILABLE_LINE in out["context"]
 
 
 def test_a_failed_id_outside_a_known_scope_with_no_scenario_read_is_not_offered() -> None:
     payload = {"failed_inject_ids": ["S1"], "scenario_inject_ids": [f"C{n}" for n in range(1, 21)]}
     out = link.accept_effects_at_create(KEY, ASK, payload)
     assert "accept" not in [o["key"] for o in out["options"]]
-    assert link.ACCEPT_UNAVAILABLE_LINE in out["context"]
+    assert card_leads.ACCEPT_UNAVAILABLE_LINE in out["context"]
 
 
 def test_accept_injector_counts_every_enabled_scenario_inject_on_the_injector() -> None:

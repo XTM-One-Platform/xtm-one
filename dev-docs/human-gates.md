@@ -118,15 +118,26 @@ widened):
 }
 ```
 
-- `context_full` is never lost evidence: when the agent's context, or the
-  context a platform line (a CTEM version match, a control measurement, the
-  hosts in scope, a scenario that is not playable) leads, does not fit the
+- `context_full` is never lost evidence: when the agent's context, with the
+  lines the platform adds (a CTEM version match, a control measurement, the
+  hosts in scope, a scenario that is not playable), does not fit the
   card's 800 characters, the card shows the cut text and every card surface
   folds the whole text under "Full context"; the write result says the context
   was cut and that the rest lives in `ask.context_full` (`decision_ask.cut_warnings`).
   A context that fits carries no `context_full`. The line naming the cards folded
-  into a CTEM decision leads the same way (#6517): whole sentences after it, read
+  into a CTEM decision is added the same way (#6517): whole sentences after it, read
   again from the uncut text at each further fold.
+- One function orders a card, `decision_ask.compose_context` (#6185): the agent's
+  subject (its first sentence, and the next line's when that sentence is a
+  question), the platform's lines, the rest of the agent's text in the room left,
+  then what happens without an answer. A platform line too long is cut, the
+  subject never makes room for it. A line on the card states counts and ids; its
+  reasons are passed as `detail` and stored in `context_full` only, after
+  `Detail:`. A module that writes a new line declares its first words in
+  `services/ctem/core/card_leads.py` (`PLATFORM_LEADS`): a stored card is text, so
+  these words are what tells the platform's lines from the agent's. When the card
+  shows no sentence of the context the agent wrote, the write succeeds with a
+  warning (`hidden_context_warning`), never a refusal.
 - One deadline per work-item decision (#2924): a `due_at` earlier than
   `ask.deadline` (an agent's margin before a CTEM case SLA) becomes
   `ask.deadline` at the create or update write

@@ -26,7 +26,7 @@ import { Label } from "@/components/ui/label";
 import { BackButton } from "@/components/ui/back-button";
 import { Badge } from "@/components/ui/badge";
 import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
-import { NeedsFamilyBadge } from "@/components/ui/needs-family-badge";
+import { NeedsFamilyBadge } from "@/components/evaluation/needs-family-badge";
 import { Tip } from "@/components/ui/tooltip";
 import { EVALUATION_TERMS } from "@/lib/evaluation-glossary";
 import { useToast } from "@/components/ui/toast";

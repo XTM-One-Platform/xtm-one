@@ -186,7 +186,7 @@ class _Db:
     async def execute(self, _query: Any) -> _Result:
         return _Result([s for s in self.signals if finding_ref_id(s.subject_ref)])
 
-    async def get(self, _model: Any, ident: uuid.UUID) -> Any:
+    async def get(self, _model: Any, ident: uuid.UUID, **_options: Any) -> Any:
         return self.cases.get(ident)
 
     async def flush(self) -> None:

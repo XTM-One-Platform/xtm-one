@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { PersistedMetricResult } from "@/types";
-import { CoverageReasons, QualityNotes } from "./EvaluationRunDetail";
+import { CoverageReasons, QualityNotes } from "@/components/evaluation/run-detail/quality-notes";
 
 describe("CoverageReasons", () => {
   it("lists each reason with its entry count, a code as its sentence", () => {

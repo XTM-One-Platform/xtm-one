@@ -69,6 +69,8 @@ const CONTENT = [
   "pages/EvaluationCompare.tsx",
   // ONE evaluation's configurations against its launches, each cell one run's figure (#2): a statistics grid; its ranked runs list is a DataTable.
   "components/evaluation/compare/leaderboard-tab.tsx",
+  // Inline per-case score grid inside one case, moved from the run detail page (#3288); confirmed or migrated by slice 5.
+  "components/evaluation/run-detail/run-metrics-panel.tsx",
   // A fleet's approval gates as a level matrix (#9769 S4, design round 2 A2): the grid is the content.
   "components/fleets/FleetAutonomyCatalog.tsx",
   // The same gate catalog read at ONE level in the setup step (#1373): each gated action and whether it waits, a fixed grid, not a list of records.
@@ -79,8 +81,6 @@ const CONTENT = [
   // Field-by-field default vs current of ONE customization (#9836 R3b), not a list of records.
   "components/roi/RoiDefaultDiff.tsx",
   "pages/agent-detail/MemoryTab.tsx",
-  // Inline per-case score grid inside one case; confirmed or migrated by slice 5.
-  "pages/EvaluationRunDetail.tsx",
   // The fixed field mapping of ONE source and section in the import stepper (#11780): source field to profile field, read from a constant, not a list of records.
   "pages/settings/InventoryImportDialog.tsx",
   // The fixed retention categories (#396, six rows read from the policy) with their figures: a settings grid, not a list of records (UX r2 on #405, s.3 n/a).

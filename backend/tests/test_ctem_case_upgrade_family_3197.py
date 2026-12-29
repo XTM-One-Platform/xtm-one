@@ -73,6 +73,9 @@ class _Session:
     async def flush(self) -> None:
         return None
 
+    async def get(self, _model: object, case_id: object, **_options: object) -> CtemCase | None:
+        return next((c for c in self.cases if c.id == case_id), None)
+
     def begin_nested(self) -> contextlib.AbstractAsyncContextManager[None]:
         """A savepoint that keeps nothing apart: the fake has no transaction."""
         return contextlib.nullcontext()

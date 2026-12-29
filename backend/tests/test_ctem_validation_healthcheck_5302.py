@@ -20,6 +20,7 @@ import pytest
 
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.core import card_leads
 
 _NOW = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
@@ -56,7 +57,7 @@ def test_a_broad_card_with_a_healthcheck_error_keeps_the_recommendation_and_warn
     (warning,) = healthcheck.take_warnings()
     assert "option A" in warning and "security system collector" in warning
     context = str(out["context"])
-    assert healthcheck.HEALTHCHECK_LEAD in context
+    assert card_leads.HEALTHCHECK_LEAD in context
     assert "security system collector check failed" in context
     assert "unscored" in context
     # The agent's own context follows the platform line, and every option stays.
@@ -153,13 +154,13 @@ async def test_the_gate_write_reads_the_healthcheck_as_the_item_user(monkeypatch
     out, read = await _gate(monkeypatch, _ERROR_ROWS)
     assert read == [("u-1", _SCENARIO_ID)]
     assert out["recommendation"] == "A"
-    assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
+    assert card_leads.HEALTHCHECK_LEAD in str(out["context"])
 
 
 async def test_the_gate_write_keeps_the_default_on_a_healthy_scenario(monkeypatch: pytest.MonkeyPatch) -> None:
     out, _ = await _gate(monkeypatch, [{"type": "smtp", "status": "WARNING"}])
     assert out["recommendation"] == "A"
-    assert healthcheck.HEALTHCHECK_LEAD not in str(out["context"])
+    assert card_leads.HEALTHCHECK_LEAD not in str(out["context"])
 
 
 @pytest.mark.parametrize("figures", ["0/2", "1/2", "2/2"])
@@ -174,9 +175,9 @@ async def test_a_re_completed_card_is_unchanged_whatever_its_platform_lines(
     assert twice["context"] == once["context"]
     assert thrice == twice
     full = str(twice.get("context_full") or twice["context"])
-    assert full.count(healthcheck.HEALTHCHECK_LEAD) == 1
-    assert full.count(scenario_mod.NOT_PLAYABLE_LEAD) <= 1
-    assert full.count(scenario_mod.PARTIAL_LEAD) <= 1
+    assert full.count(card_leads.HEALTHCHECK_LEAD) == 1
+    assert full.count(card_leads.NOT_PLAYABLE_LEAD) <= 1
+    assert full.count(card_leads.PARTIAL_LEAD) <= 1
 
 
 @pytest.mark.parametrize("figures", ["1/2", "2/2"])
@@ -184,7 +185,7 @@ async def test_a_recovered_healthcheck_drops_its_line(monkeypatch: pytest.Monkey
     errored, _ = await _gate(monkeypatch, _ERROR_ROWS, figures=figures)
     recovered, _ = await _gate(monkeypatch, [{"type": "smtp", "status": "OK"}], figures=figures, ask=errored)
     full = str(recovered.get("context_full") or recovered["context"])
-    assert healthcheck.HEALTHCHECK_LEAD not in full
+    assert card_leads.HEALTHCHECK_LEAD not in full
     assert "85 workstations" in full
 
 
