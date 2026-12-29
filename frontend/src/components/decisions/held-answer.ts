@@ -100,7 +100,7 @@ export function changedDecisionToast(
   };
 }
 
-/** Whether the server refused an accept because the end date it carries has passed (ctem_gate_answer.ACCEPT_DATE_PASSED, #7270). Pure. */
+/** Whether the server refused an accept because the end date it carries has passed (gate_answer.ACCEPT_DATE_PASSED, #7270). Pure. */
 export function endDatePassed(message: string | null | undefined): boolean {
   return /the end date on this decision, [\d-]+, has passed/i.test(message ?? "");
 }

@@ -15,9 +15,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases as rules
-from app.services import ctem_gate_answer as answer
-from app.services import ctem_remediation_decision as decision
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.decisions import gate_answer as answer
+from app.services.ctem.decisions import remediation_decision as decision
 from tests.test_ctem_case_tools import SUMMARY, _remediation_env, env  # noqa: F401 - fixture
 
 NOW = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)

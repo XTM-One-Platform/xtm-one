@@ -38,12 +38,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.services.ctem.cases import case_severity, decision_notes
-from app.services.ctem.decisions import card_quality
+from app.services.ctem.decisions import card_quality, gate_answer
 
 MAX_OPTIONS = 6
 #: The room of each option text on the card (#2174): a longer text is refused, never cut,
@@ -113,6 +113,13 @@ class RemediationOption:
     irreversible: bool = False
     #: What the organization requires before the option is applied, in plain words (#2947).
     preconditions: tuple[str, ...] = ()
+    #: The end date of the option that accepts the risk: a day, ``none`` for no end date (#7270).
+    accepted_until: str = ""
+
+    @property
+    def accepts_risk(self) -> bool:
+        """Whether choosing this option accepts the risk on the card, as the answer reads it."""
+        return gate_answer.option_accepts(gate_answer.REMEDIATION_GATE, self.key, self.label)
 
     @property
     def needs_person(self) -> bool:
@@ -331,6 +338,48 @@ def _preconditions(item: dict[str, Any], key: str, problems: list[str]) -> tuple
     return tuple(out)
 
 
+def _accepted_until(item: dict[str, Any], key: str) -> str:
+    """The end date the option carries (#7270): a day, ``none``, or empty when it gives none."""
+    from app.services.decision_ask import accept_until
+
+    try:
+        return accept_until(item.get("accepted_until"))
+    except ValueError as exc:
+        raise DecisionInputError(
+            f"option {key or '?'} accepted_until is a day (YYYY-MM-DD), or none for no end date"
+        ) from exc
+
+
+def with_accept_dates(options: list[RemediationOption], *, now: datetime) -> list[RemediationOption]:
+    """*options* whose accept option carries its end date, the default when it gave none (#7270).
+
+    Called when the decision is filed, so the card and the case note show the day that will be stored. A date
+    that has passed is refused.
+    """
+    out: list[RemediationOption] = []
+    for option in options:
+        if option.accepts_risk and not option.accepted_until:
+            day = gate_answer.default_accept_day({"key": option.key, "label": option.label}, now)
+            option = replace(option, accepted_until=day.isoformat())
+        until = gate_answer.option_until({"accepted_until": option.accepted_until})
+        if until is not None and until <= now:
+            raise DecisionInputError(
+                f"option {option.key} accepted_until {option.accepted_until} has passed: give a date to come"
+            )
+        out.append(option)
+    return out
+
+
+def dated_as_card(options: list[RemediationOption], ask: Any) -> list[RemediationOption]:
+    """*options* with the end dates of the card the person reads (#7270): an open card keeps its own."""
+    offered = (ask or {}).get("options") if isinstance(ask, dict) else None
+    dates = {str(o.get("key") or "").casefold(): str(o.get("accepted_until") or "") for o in offered or []}
+    return [
+        replace(o, accepted_until=dates[o.key.casefold()]) if o.accepts_risk and dates.get(o.key.casefold()) else o
+        for o in options
+    ]
+
+
 def parse_options(raw: Any) -> list[RemediationOption]:
     """The options as given, checked: 1 to 6, unique keys, a label each, figures as sourced numbers.
 
@@ -370,9 +419,12 @@ def parse_options(raw: Any) -> list[RemediationOption]:
             tenant_wide=bool(item.get("tenant_wide")),
             irreversible=bool(item.get("irreversible")),
             preconditions=_preconditions(item, key, problems),
+            accepted_until=_accepted_until(item, key),
         )
         sourced = _sources(item, key, problems)
-        _check_effect_room(option, problems)
+        # Measured with the end date the filing writes on an accept option that gives none (#7270).
+        dated = option.accepted_until or not option.accepts_risk
+        _check_effect_room(option if dated else replace(option, accepted_until="2000-01-01"), problems)
         parsed.append((option, sourced))
     if problems:
         raise _length_refusal(problems)
@@ -388,6 +440,8 @@ def parse_options(raw: Any) -> list[RemediationOption]:
 def _check_declared_reach(option: RemediationOption) -> None:
     """Refuse an option whose label says more than its flags (#2937, #2947; barrier restored by #3024).
 
+    An end date on an option that does not accept the risk is refused too (#7270): it would be shown, never stored.
+
     A label that archives, decommissions or deletes, or that records or rates a
     control in OpenCRQ outside the case's scope, tells the person an effect the
     card would not state (``not undone by reopening the case``, ``applies beyond this case``) and the
@@ -395,6 +449,11 @@ def _check_declared_reach(option: RemediationOption) -> None:
     the flag (the decision then waits for a person) or rewords the label. The
     platform never sets the flag in the agent's place.
     """
+    if option.accepted_until and not option.accepts_risk:
+        raise DecisionInputError(
+            f"option {option.key} gives accepted_until, but choosing it does not accept the risk: give the option "
+            "that accepts the risk the key accept_risk, or leave accepted_until out"
+        )
     if is_irreversible_text(option.label) and not option.irreversible:
         raise DecisionInputError(
             f"option {option.key} label {option.label!r} archives, decommissions or deletes, but the option does "
@@ -559,8 +618,6 @@ def price_from_case_risk(
     an estimate. When no risk read is on the case at all, the unpriced options read
     :data:`RISK_STEP_SKIPPED` instead of the caller's reason. Nothing is ever refused here.
     """
-    from dataclasses import replace
-
     if not risk:
         skipped = [o if o.priced else replace(o, not_priced_reason=RISK_STEP_SKIPPED) for o in options]
         return CasePricing(skipped, currency, risk_step_skipped=True)
@@ -757,6 +814,9 @@ def option_effect(option: RemediationOption, *, figures: bool, currency: str = "
 def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> str:
     """The effect line of *option*, whole, before any room is applied."""
     parts: list[str] = []
+    if option.accepted_until:
+        # First, so no channel cuts it: the date shown is the date stored (#7270).
+        parts.append(gate_answer.accept_date_words(option.accepted_until))
     # Nothing to print as figures: what the option leaves and takes leads, and "not priced" with its
     # reason follows them, never "cost unknown" three times (#2174, #4793).
     unpriced = figures and not option.priced
@@ -876,7 +936,12 @@ def decision_ask(
             800,
         ),
         "options": [
-            {"key": o.key, "label": o.label, "effect": option_effect(o, figures=figures, currency=currency)}
+            {
+                "key": o.key,
+                "label": o.label,
+                "effect": option_effect(o, figures=figures, currency=currency),
+                "accepted_until": o.accepted_until,
+            }
             for o in options
         ],
         "recommendation": choice.key,

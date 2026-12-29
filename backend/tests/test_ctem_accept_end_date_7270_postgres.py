@@ -15,7 +15,7 @@ from app.api.v1 import work_items as work_items_api
 from app.models.ctem_case import CtemCaseEvent
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_gate_answer
+from app.services.ctem.decisions import gate_answer
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_accept_card_close_6752_postgres import (
     PATCH,
@@ -46,7 +46,7 @@ async def _remediation_card(sessions: Any, world: Any, until: str) -> SimpleName
         waited = await session.scalar(
             select(CtemCaseEvent).where(CtemCaseEvent.case_id == ids.case, CtemCaseEvent.kind == "gate")
         )
-        waited.from_value = ctem_gate_answer.REMEDIATION_GATE
+        waited.from_value = gate_answer.REMEDIATION_GATE
         await session.commit()
     return ids
 
