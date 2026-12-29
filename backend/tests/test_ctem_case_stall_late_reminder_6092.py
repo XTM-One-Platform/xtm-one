@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_stall as stall
+from app.services.ctem.cases import case_stall as stall
 from app.services.ctem.scoping import pending_events
 from tests.test_ctem_case_stall import NOW, _case
 

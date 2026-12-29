@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime(2026, 12, 12, 9, 0, tzinfo=UTC)
 

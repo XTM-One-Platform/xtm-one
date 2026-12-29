@@ -25,8 +25,8 @@ from app.models.ctem_case import CtemCase
 from app.models.orchestration import OrchestrationExecution
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import ctem_case_stall as stall
 from app.services.assignment_dispatch import ORDERING_KEY_CONTEXT
+from app.services.ctem.cases import case_stall as stall
 from app.services.ctem.scoping import pending_events
 from tests.scratch_database import ALL_TABLES, scratch_database
 

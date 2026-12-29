@@ -21,8 +21,8 @@ from app.agents.builtin_agents import (
     CTEM_F1_CASE_ASSIGNMENT,
     CTEM_F2_CASE_ASSIGNMENT,
 )
-from app.services import ctem_openaev_events as aev
 from app.services import platform_events
+from app.services.ctem.cases import openaev_events as aev
 from app.services.ctem.cases import validation_state
 from app.services.integration_event_filters import payload_filter_reason
 

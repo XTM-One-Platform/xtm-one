@@ -12,11 +12,11 @@ import pytest
 
 from app.integrations.providers.github.code_findings import GITHUB
 from app.integrations.providers.gitlab.code_findings import GITLAB
-from app.services import ctem_code_findings as ccf
-from app.services import ctem_code_findings_sync as sync
-from app.services import ctem_signal_sources as sources
 from app.services import exposure_findings as ef
 from app.services import integration_tools as it
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.sources import code_findings as ccf
+from app.services.ctem.sources import code_findings_sync as sync
 from app.services.inventory.connectors import code
 
 ORG = uuid.uuid4()

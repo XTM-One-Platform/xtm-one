@@ -14,9 +14,10 @@ import pytest
 
 from app.core.config import settings
 from app.integrations.providers.gitlab.code_findings import GITLAB, signal_fields
-from app.services import ctem_code_findings, ctem_source_reopen
 from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
+from app.services.ctem.cases import source_reopen as ctem_source_reopen
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.sources import code_findings as ctem_code_findings
 
 ORG = uuid.uuid4()
 

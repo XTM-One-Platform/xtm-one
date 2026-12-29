@@ -17,10 +17,10 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from app.services import ctem_case_audit as audit
-from app.services import ctem_case_stall as stall
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_gate_order as gate_order
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import case_stall as stall
+from app.services.ctem.decisions import gate_order
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import pending_events
 
 if TYPE_CHECKING:

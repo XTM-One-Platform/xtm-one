@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.reporting import cases_view as view_of
 
 
 class _Db:

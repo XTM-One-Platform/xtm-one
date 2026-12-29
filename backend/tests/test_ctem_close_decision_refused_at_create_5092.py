@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_gate_order as order
 from app.services import work_item as wi
+from app.services.ctem.decisions import gate_order as order
 from app.services.ctem.scoping import case_history
 
 _CASE = uuid.UUID("5e0c9a12-3b4d-4e5f-8a6b-7c8d9e0f1a2b")

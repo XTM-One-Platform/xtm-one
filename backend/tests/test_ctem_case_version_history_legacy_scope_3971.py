@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_version_history as history
+from app.services.ctem.assets import case_version_history as history
 
 T0 = datetime(2026, 12, 5, 19, 0, tzinfo=UTC)
 CASE = SimpleNamespace(id="00000000-0000-0000-0000-000000000001")

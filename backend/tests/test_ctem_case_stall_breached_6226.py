@@ -20,7 +20,7 @@ from sqlalchemy import cast as sql_cast
 from sqlalchemy.dialects import postgresql
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_stall as stall
+from app.services.ctem.cases import case_stall as stall
 from app.services.ctem.scoping import pending_events
 from tests.test_ctem_case_stall import NOW
 

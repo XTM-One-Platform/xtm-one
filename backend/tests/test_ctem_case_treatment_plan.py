@@ -15,9 +15,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import change_record
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime(2026, 11, 22, 3, 0, tzinfo=UTC)
 PLAN_ID = "4f1c2a8e-6b7d-4e1a-9c3b-2d5e8f7a1b90"

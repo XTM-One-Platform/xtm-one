@@ -17,9 +17,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import threat_package
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime(2026, 11, 22, 7, 0, tzinfo=UTC)
 GROUPING = "8a3e2f10-4c5d-4b6e-9f70-1a2b3c4d5e6f"

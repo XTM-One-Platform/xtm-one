@@ -14,9 +14,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_refresh as refresh
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import cases_refresh as refresh
 from app.services.ctem.cases import view_generation
+from app.services.ctem.reporting import cases_view as view_of
 
 
 @pytest.mark.asyncio

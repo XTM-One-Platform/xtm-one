@@ -47,7 +47,7 @@ async def test_a_stale_step_run_again_is_marked_running_again(monkeypatch: pytes
     seen: list[Any] = []
     ran: list[str] = []
     _steps(monkeypatch, ran)
-    from app.services import ctem_case_drift_declared as drift
+    from app.services.ctem.cases import case_drift_declared as drift
 
     async def cursor_while_declared(*_a: Any, **_k: Any) -> int:
         seen.append(redis.kv.get(KEY))
@@ -93,7 +93,7 @@ async def test_a_step_cancelled_twice_is_never_the_last_step_of_the_next_sweep(
 async def test_the_retired_and_merge_steps_read_the_step_deadline(
     monkeypatch: pytest.MonkeyPatch, redis: _Redis
 ) -> None:
-    from app.services import ctem_case_asset_retire as retire
+    from app.services.ctem.cases import case_asset_retire as retire
 
     seen: dict[str, list[Any]] = {"retired": [], "merge": [], "merge first": []}
 
@@ -117,7 +117,7 @@ async def test_the_retired_and_merge_steps_read_the_step_deadline(
 async def test_close_retired_asset_cases_past_its_deadline_reads_no_inventory(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_case_asset_retire as retire
+    from app.services.ctem.cases import case_asset_retire as retire
 
     reads: list[object] = []
 

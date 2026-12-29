@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.services.ctem_context_scoring import (
+from app.services.ctem.core.context_scoring import (
     CONTEXT_FIELDS,
     STAGE_CONTEXT_FIELDS,
     context_state,

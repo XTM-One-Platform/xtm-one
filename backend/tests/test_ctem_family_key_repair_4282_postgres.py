@@ -23,7 +23,7 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_family_key_repair as repair
+from app.services.ctem.repairs import family_key_repair as repair
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

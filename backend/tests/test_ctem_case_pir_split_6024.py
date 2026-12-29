@@ -15,9 +15,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services.ctem.cases import case_severity
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime(2026, 12, 17, 9, 26, tzinfo=UTC)
 

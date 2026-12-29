@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from app.api.v1 import ctem_cases as api
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import TRIGGER_PATHS
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime.now(UTC)
 

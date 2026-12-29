@@ -12,11 +12,11 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from app.services import ctem_decision_groups as groups
-from app.services import ctem_gate_options as gate_options
-from app.services import ctem_validation_scenario as scenario
 from app.services import work_item
 from app.services.ctem.cases import decision_group_cards
+from app.services.ctem.decisions import decision_groups as groups
+from app.services.ctem.validation import gate_options
+from app.services.ctem.validation import validation_scenario as scenario
 from app.services.organization import profile as org_context
 
 _DO_NOT_RUN = {

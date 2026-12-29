@@ -20,8 +20,8 @@ from typing import Any
 import pytest
 
 from app.services import work_item
+from app.services.ctem.decisions.card_quality import internal_name_check, refuse_low_quality
 from app.services.ctem.signals import version_card
-from app.services.ctem_card_quality import internal_name_check, refuse_low_quality
 from app.services.decision_ask import keep_composed_ask_readable, normalize_ask
 
 _BELOW = {
@@ -64,7 +64,7 @@ class _Db:
 
 async def _file_gate(monkeypatch: pytest.MonkeyPatch, provider: str) -> tuple[dict[str, Any], list[str]]:
     """The gate card the create path stores for a case proven by *provider*, and its warnings."""
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     async def _inventory(_db: Any, _case: Any) -> dict[str, Any]:
         return dict(_BELOW)

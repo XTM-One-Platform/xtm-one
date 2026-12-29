@@ -14,8 +14,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_opening as case_opening
-from app.services.ctem.cases import view_generation
+from app.services.ctem.cases import case_opening, view_generation
 
 
 class FakeRedis:
@@ -120,7 +119,7 @@ async def test_a_busy_vertical_lock_backs_off_and_the_drain_goes_on(monkeypatch:
         sleeps.append(seconds)
 
     monkeypatch.setattr(case_opening, "drain_pass", drain_pass)
-    monkeypatch.setattr("app.services.ctem_case_opening.asyncio.sleep", sleep)
+    monkeypatch.setattr("app.services.ctem.cases.case_opening.asyncio.sleep", sleep)
     totals = await case_opening.drain("cyber", session_factory=_Session)
     assert totals == {"passes": 2, "opened": 3, "joined": 1, "skipped": 0}
     # Two busy answers back off 0.5 then 1.0 s; the second pass waits the pass pause.
@@ -134,7 +133,7 @@ async def test_a_lock_busy_past_the_budget_stops_the_drain_with_a_log(
         return None
 
     monkeypatch.setattr(case_opening, "drain_pass", busy)
-    monkeypatch.setattr("app.services.ctem_case_opening.asyncio.sleep", _no_sleep)
+    monkeypatch.setattr("app.services.ctem.cases.case_opening.asyncio.sleep", _no_sleep)
     monkeypatch.setattr(case_opening, "DRAIN_BUSY_BUDGET_SECONDS", 0.0)
     totals = await case_opening.drain("cyber", session_factory=_Session)
     assert totals == {"passes": 0, "opened": 0, "joined": 0, "skipped": 0}

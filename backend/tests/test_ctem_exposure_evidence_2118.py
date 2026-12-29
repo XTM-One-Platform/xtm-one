@@ -14,8 +14,8 @@ import pytest
 
 from app.api.v1.ctem_cases import CaseValidation
 from app.models.ctem_case import CtemCase
-from app.services import ctem_cases as rules
 from app.services.builtin_tools import ctem_cases as ctem_tools
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import validation_record
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)

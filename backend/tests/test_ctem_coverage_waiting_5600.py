@@ -15,11 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_scope_gate_store as scope_gate
 from app.services.ctem.cases import case_open, coverage_cases, member_close
+from app.services.ctem.cases.cases_store import update_case
 from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import pending_events, same_upgrade
-from app.services.ctem_cases_store import update_case
+from app.services.ctem.scoping import scope_gate_store as scope_gate
 from tests.test_ctem_coverage_rollup_5587 import (  # noqa: F401 - _quiet is a fixture
     NOW,
     _database,

@@ -18,8 +18,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_signal_inbox as inbox
 from app.services.ctem.scoping import gate_reads
+from app.services.ctem.signals import signal_inbox as inbox
 
 
 def _doubles(monkeypatch: pytest.MonkeyPatch, release: asyncio.Event, builds: list[Any]) -> Any:

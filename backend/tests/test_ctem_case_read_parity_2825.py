@@ -26,10 +26,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as asset_table
-from app.services import ctem_case_routing as routing
-from app.services import ctem_case_version_history as version_history
 from app.services import work_item as work_item_service
+from app.services.ctem.assets import case_version_history as version_history
+from app.services.ctem.cases import case_asset_table as asset_table
+from app.services.ctem.cases import case_routing as routing
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 from tests.test_ctem_case_whole_history_2429 import busy  # noqa: F401 (fixture)
 

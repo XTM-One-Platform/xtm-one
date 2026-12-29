@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import _common as openaev_common
-from app.services import ctem_cases_source as source
+from app.services.ctem.cases import cases_source as source
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 

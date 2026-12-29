@@ -9,9 +9,9 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import _common as aev
-from app.services import ctem_exposure_rescan as rescan
-from app.services import ctem_openaev_events as events
+from app.services.ctem.cases import openaev_events as events
 from app.services.ctem.cases import rescan_plans
+from app.services.ctem.scoping import exposure_rescan as rescan
 from app.services.ctem.scoping import openaev_injects
 
 HOST = "web-01.example.com"

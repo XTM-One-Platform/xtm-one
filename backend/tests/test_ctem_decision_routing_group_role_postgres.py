@@ -14,8 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_decision_routing as routing
 from app.services.ctem.cases import decision_route
+from app.services.ctem.decisions import decision_routing as routing
 from tests.test_work_item_company_recipient_2367_postgres import _decide_group
 from tests.test_work_item_workspace_scope_postgres import _make_user, _temp_database
 

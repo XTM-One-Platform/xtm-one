@@ -27,11 +27,11 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_case_versions
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import ctem_cases as tools_module
 from app.services.builtin_tools.ctem import build_ctem_tools
+from app.services.ctem.assets import case_versions as ctem_case_versions
 from app.services.ctem.cases import review_gate
+from app.services.ctem.reporting import cases_view as view_of
 from app.tools.base import ToolCall
 from tests.test_ctem_case_tools import AGENT, ISSUE, _case, env  # noqa: F401 (fixture)
 

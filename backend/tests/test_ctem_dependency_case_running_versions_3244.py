@@ -19,9 +19,8 @@ from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 
 from app.models.organization_asset import OrganizationAssetSoftware
-from app.services import ctem_case_versions as versions
-from app.services import ctem_version_match as version_match
-from app.services.ctem.assets import inventory_rows
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import inventory_rows, version_match
 
 
 def _sql(*conditions: object) -> str:

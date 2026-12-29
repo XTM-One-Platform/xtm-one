@@ -11,10 +11,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_data_context as dc
-from app.services import ctem_data_context_loop as loop
+from app.services.ctem.cases import data_context_loop as loop
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.scheduling import case_sweep
+from app.services.ctem.scoping import data_context as dc
 
 NOW = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
 

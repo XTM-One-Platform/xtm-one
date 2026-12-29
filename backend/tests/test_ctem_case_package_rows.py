@@ -17,11 +17,11 @@ from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-from app.services import ctem_cases as rules
-from app.services import ctem_product_identity as identity
-from app.services import ctem_source_signals as source_signals
 from app.services.ctem.assets import inventory_rows
+from app.services.ctem.assets import product_identity as identity
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import source_signals
 
 
 def _sql(*conditions: object) -> str:

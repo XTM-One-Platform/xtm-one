@@ -20,9 +20,9 @@ import pytest
 
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
+from app.services.ctem.assets import primary_assets as pa
 from app.services.ctem.cases import case_cves, product_labels
+from app.services.ctem.scoping import scope_gate as gate
 
 TODAY = date(2026, 12, 5)
 CVE = "CVE-2025-66666"

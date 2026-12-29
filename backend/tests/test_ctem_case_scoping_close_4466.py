@@ -17,10 +17,10 @@ from typing import Any, cast
 import pytest
 
 from app.integrations.providers.opencti import cve_reads
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
-from app.services import ctem_scope_gate_backfill as backfill
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases import close_cancel
+from app.services.ctem.repairs import scope_gate_backfill as backfill
 from app.services.ctem.scoping import same_upgrade
 
 NOW = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)

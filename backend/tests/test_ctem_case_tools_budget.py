@@ -16,9 +16,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import ctem_cases as tools_module
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import case_history
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 

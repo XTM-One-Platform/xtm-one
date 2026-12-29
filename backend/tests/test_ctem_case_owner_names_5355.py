@@ -7,8 +7,8 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
-from app.services import ctem_case_audit_view as view
-from app.services import ctem_case_owner as owner
+from app.services.ctem.cases import case_owner as owner
+from app.services.ctem.reporting import case_audit_view as view
 
 TEAM = "7a1b2c3d-0000-4000-8000-000000000001"
 PERSON = "7a1b2c3d-0000-4000-8000-000000000002"

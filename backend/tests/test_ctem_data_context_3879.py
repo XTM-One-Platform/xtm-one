@@ -2,7 +2,7 @@
 
 """The data context of post-quantum prioritization (#3879): label to lifetime, matching, suggestions."""
 
-from app.services import ctem_data_context as dc
+from app.services.ctem.scoping import data_context as dc
 
 SECRET = dc.DataLabel(id="s-hc", name="Highly Confidential", kind="sensitivity", priority=4)
 GENERAL = dc.DataLabel(id="s-gen", name="General", kind="sensitivity", priority=1)

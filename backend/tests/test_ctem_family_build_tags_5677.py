@@ -18,11 +18,10 @@ import pytest
 
 from app.integrations.providers.opencti import deliveries as opencti
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_family_key_repair as repair
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
-from app.services.ctem.signals import listener
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.repairs import family_key_repair as repair
+from app.services.ctem.signals import listener, signals
+from app.services.ctem.signals import signal_listeners as listeners
 
 CVE = "CVE-2024-58400"
 

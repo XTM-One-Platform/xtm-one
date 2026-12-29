@@ -9,8 +9,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_gate_order as order
 from app.services.ctem.cases import evidence_requests
+from app.services.ctem.decisions import gate_order as order
 
 _T0 = datetime(2026, 12, 19, 9, 0, tzinfo=UTC)
 _LONG = (
