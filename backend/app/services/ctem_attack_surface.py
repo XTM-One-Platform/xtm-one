@@ -8,7 +8,7 @@ profile declares (``SURFACE_READERS``: each reader is in its vendor's package), 
 them into one observation per public host
 (``models/ctem_surface_observation.py``) and diffs it, in code, against the
 previous pass and against the profile. Each difference is a signal of the
-outside lens (``services/ctem_signals.record_signal``, recorded by ``system``):
+outside lens (``services/signal_record.record_signal``, recorded by ``system``):
 
 - path 5, new exposure: a declared asset that is not internet-facing answers,
   or a declared asset answers on a port it did not answer on before;
@@ -845,7 +845,7 @@ async def run_pass(
     The caller commits.
 
     Answers the counts and the case events to raise after the commit
-    (``ctem_case_loop.publish_pending``) under ``pending``.
+    (``case_publish.publish_pending``) under ``pending``.
     """
     at = now or datetime.now(UTC)
     domains = list(getattr(profile, "owned_domains", []) or [])
@@ -1049,9 +1049,11 @@ async def _record_findings(
     *hold* (#3950, the per-pass cap): a new signal is put on the watchlist with the reason code
     :data:`CAP_HELD_REASON_CODE`, no gate run and no case opened, counted under ``pass_cap_held`` and
     ``pass_cap_held_by_path``; :func:`release_pass_held` sends them to the gate."""
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import ctem_signals
+    from app.services.ctem.cases import signal_admission, signal_record
+    from app.services.ctem.scoping import pending_events
 
-    pending = ctem_case_loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     counts.setdefault("recorded", 0)
     for finding in findings:
         # The providers an administrator took off a path (#1445): a finding only they saw records nothing there.
@@ -1060,7 +1062,7 @@ async def _record_findings(
             counts["excluded"] = counts.get("excluded", 0) + 1
             continue
         source, source_keys = signal_source(saw, provider)
-        signal, created = await ctem_signals.record_signal(
+        signal, created = await signal_record.record_signal(
             db,
             organization_id=organization_id,
             signal=ctem_signals.SignalInput(
@@ -1100,7 +1102,7 @@ async def _record_findings(
                 by_path[finding.trigger_path] = by_path.get(finding.trigger_path, 0) + 1
             events = None
         else:
-            events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+            events = await signal_admission.evaluate_after_record(db, signal, created=created)
         if events:
             pending.items.extend(events.items)
             pending.verticals |= events.verticals
@@ -1251,16 +1253,17 @@ async def _close_ready_groups(
     """A group whose every endpoint now reads hybrid closes its open readiness case on a passing retest."""
     if not ready:
         return 0
-    from app.services import ctem_case_loop
     from app.services import ctem_pqc_readiness as readiness
+    from app.services.ctem.cases import validation_record
     from app.services.ctem.core.check_results import RESCAN_KIND
+    from app.services.ctem.scoping import open_cases
 
     closed = 0
     for name in ready:
-        case = await ctem_case_loop._open_case_for_key(db, organization_id, "cyber", readiness.case_key(name))
+        case = await open_cases.open_case_for_key(db, organization_id, "cyber", readiness.case_key(name))
         if case is None:
             continue
-        await ctem_case_loop.record_validation(
+        await validation_record.record_validation(
             db,
             case,
             provider=surface_source.SOURCE,
@@ -1914,12 +1917,13 @@ async def rollback_provider_added_pass(
     """
     from app.models.ctem_case import OPEN_STATES, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.cases import case_topics
+    from app.services.ctem.cases.close_cancel import answer_open_evidence_requests
     from app.services.ctem.core import system_actor
+    from app.services.ctem.risks import case_events
+    from app.services.ctem.scoping import case_history, open_cases, pending_events, same_upgrade
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_case_delete import cancel_case_work
-    from app.services.ctem_cases_store import answer_open_evidence_requests
     from app.services.ctem_signals import SYSTEM_ACTOR
 
     at = now or datetime.now(UTC)
@@ -1952,7 +1956,7 @@ async def rollback_provider_added_pass(
     rolled = {str(s.id) for s in signals}
     by_state = dict(Counter(s.state for s in signals).most_common())
     case_ids = list(dict.fromkeys(s.case_id for s in signals if s.case_id))
-    pending = loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     closed: list[str] = []
     kept_open: list[str] = []
     cancelled_items = 0
@@ -1972,13 +1976,13 @@ async def rollback_provider_added_pass(
         if dry_run:
             (kept_open if others else closed).append(str(case_id))
             continue
-        case = await loop.locked_case(db, case_id)
+        case = await open_cases.locked_case(db, case_id)
         if case is None or case.state not in OPEN_STATES:
             continue
         for member in ours:
             member.open = False
             db.add(
-                loop._event(
+                case_events.case_event(
                     case.id,
                     system_actor.SYSTEM_ACTOR,
                     "issue_closed",
@@ -1991,8 +1995,8 @@ async def rollback_provider_added_pass(
         if others:
             kept_open.append(str(case.id))
             continue
-        db.add(loop._transition(case, "resolved", at, reason=reason, evidence=ROLLBACK_EVIDENCE))
-        case.resolution_kind = rules.NOT_RELEVANT
+        db.add(case_history.transition(case, "resolved", at, reason=reason, evidence=ROLLBACK_EVIDENCE))
+        case.resolution_kind = same_upgrade.NOT_RELEVANT
         items, _ = await cancel_case_work(
             db,
             case,
@@ -2004,9 +2008,9 @@ async def rollback_provider_added_pass(
         await answer_open_evidence_requests(db, case, now=at)
         closed.append(str(case.id))
         pending.add(
-            loop.CASE_RESOLVED,
-            loop.case_data(case),
-            loop._event_id(loop.CASE_RESOLVED, case, f"rollback:{at.isoformat()}"),
+            case_topics.CASE_RESOLVED,
+            pending_events.case_data(case),
+            pending_events.event_id_of(case_topics.CASE_RESOLVED, case, f"rollback:{at.isoformat()}"),
         )
         pending.verticals.add(case.vertical)
         pending.frame(case, "state", at)
@@ -2314,7 +2318,7 @@ async def _clear_failures() -> None:
 
 async def run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> dict[str, Any]:
     """The pass once its slot is taken: read, diff, record, commit (``attack_surface_pass.scheduled_pass``)."""
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
 
     surface = profile.attack_surface
     completed = False
@@ -2339,6 +2343,6 @@ async def run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: An
             wait = await back_off_pass_slot(surface.cadence_hours)
             logger.info("CTEM attack surface pass did not complete: next try in %s s", wait)
     await _clear_failures()
-    await ctem_case_loop.publish_pending(result["pending"])
+    await case_publish.publish_pending(result["pending"])
     counts: dict[str, Any] = result["counts"]
     return counts

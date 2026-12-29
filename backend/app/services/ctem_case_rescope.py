@@ -3,7 +3,7 @@
 """Re-scope the open CTEM cases against the current profile and inventory (#4181).
 
 A case opened on a subject that later stops being true stays open: the gate never moves a
-``case_opened`` signal, and the passes only open. :func:`rescope` decides again every member
+``case_opened`` signal, and the passes only open. :func:`~app.services.ctem.cases.case_rescope_run.rescope` decides again every member
 signal of the matched open cases and closes as ``not_relevant`` the cases whose every member
 no longer holds, through the close path of the #3950 rollback (pending gates and timers
 cancelled, decision groups pruned, open evidence requests answered, ``ctem_case.resolved``
@@ -53,7 +53,7 @@ decisions cancelled with the evidence line. A verdict that rests on doubt or on 
 (``exposure_gone``, ``exposure_not_current``, ``not_surface_drift``) keeps the proposal.
 
 A case another member keeps open closes, one by one, the members a fact read from their own source ended
-(#6854, :data:`SOURCE_EVIDENCE`, :func:`_close_ended_members`): the same rule on every path. A judgement, an
+(#6854, :data:`SOURCE_EVIDENCE`, :func:`~app.services.ctem.cases.case_rescope_run._close_ended_members`): the same rule on every path. A judgement, an
 unreadable record or a member the filter leaves out closes nothing, the case and its decisions stay as they
 are, and its title follows its devices. A case with a validation plan is left whole to its validation.
 
@@ -69,10 +69,8 @@ from __future__ import annotations
 
 import logging
 import re
-import time
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from datetime import UTC, datetime, timedelta
@@ -81,7 +79,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
+from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 
 logger = logging.getLogger(__name__)
@@ -1180,9 +1178,9 @@ async def _propose_close(db: AsyncSession, case: Any, *, reason: str, resolution
 
 def close_resolution(why: str) -> str:
     """The resolution a re-scope close writes (pure): ``fixed`` when the exposure is gone (#4300), else not relevant."""
-    from app.services import ctem_cases as rules
+    from app.services.ctem.scoping import same_upgrade
 
-    return "fixed" if why == EXPOSURE_GONE else rules.NOT_RELEVANT
+    return "fixed" if why == EXPOSURE_GONE else same_upgrade.NOT_RELEVANT
 
 
 def _surface_host(key: str) -> str:
@@ -1607,7 +1605,8 @@ async def _executor_mode(db: AsyncSession) -> ExecutorMode:
     integration, or no answer, keeps the agent mode (the #4216 rule, unchanged).
     """
     from app.models.integration import Integration
-    from app.services.ctem_openaev_events import GONE, _read_object
+    from app.services.ctem.scoping.openaev_injects import GONE
+    from app.services.ctem_openaev_events import _read_object
 
     try:
         rows = await db.execute(
@@ -1666,15 +1665,15 @@ async def _refile_for_executor(
     One history row per case names the executor (``loop_requested``, the #4353 path), so the owner's
     ruling applies to every sibling case in one pass; a decision already flagged writes nothing.
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases.agent_decisions import flag_agent_decisions, refile_reason
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem_decision_executor import flag_agent_decisions, refile_reason
+    from app.services.ctem.scoping import loop_requests
 
     flagged = await flag_agent_decisions(db, case, executors=mode.executors, now=now)
     if not flagged:
         return 0
     names = ", ".join(mode.executors) or "another executor"
-    loop.request_loop(
+    loop_requests.request_loop(
         db,
         pending,
         case,
@@ -1703,7 +1702,7 @@ def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days:
 
     Since #4210 the label carries no day count and no threshold (they are in the evidence).
     """
-    from app.services.ctem_inventory_staleness import _reason
+    from app.services.ctem.cases.device_lifecycle import reason as _reason
 
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
     if record is None or evidence.get("detail") != "unseen" or not str(signal.dedupe_key).startswith(_INVENTORY):
@@ -1745,373 +1744,12 @@ def refreshed_title(title: str) -> str | None:
     return None if new == title else new
 
 
-async def rescope(
-    db: AsyncSession,
-    *,
-    organization_id: uuid.UUID,
-    trigger_paths: list[str] | None = None,
-    states: list[str] | None = None,
-    case_ids: list[uuid.UUID] | None = None,
-    dry_run: bool = True,
-    cursor: str | None = None,
-    limit: int | None = None,
-    seconds: float | None = None,
-    reason: str | None = None,
-    actor: str | None = None,
-    clock: Any = time.monotonic,
-    now: datetime | None = None,
-    record_sources: tuple[str, ...] = (),
-) -> dict[str, Any]:
-    """Re-scope the matched open cases; see the module rule. ``ValueError`` on a bad filter or cursor.
-
-    *record_sources* (#4210): only inventory records of those sources may close a case.
-    """
-    from app.services import ctem_case_loop as loop
-    from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-    from app.services.ctem_case_delete import cancel_case_work
-    from app.services.ctem_cases_store import answer_open_evidence_requests
-    from app.services.organization import profile as org_context
-
-    paths = list(dict.fromkeys(trigger_paths or RESCOPED_PATHS))
-    unknown = [p for p in paths if p not in RESCOPED_PATHS]
-    if unknown:
-        raise ValueError(f"trigger_path {unknown[0]!r} has no re-scope rule yet: one of {', '.join(RESCOPED_PATHS)}")
-    wanted = list(dict.fromkeys(states or OPEN_STATES))
-    closed_states = [s for s in wanted if s not in OPEN_STATES]
-    if closed_states:
-        raise ValueError(f"state {closed_states[0]!r} is not an open state: one of {', '.join(OPEN_STATES)}")
-    after = _cursor(cursor)
-    size = max(1, min(int(limit or PAGE), PAGE))
-    at = now or datetime.now(UTC)
-    deadline = clock() + (DEADLINE_SECONDS if seconds is None else max(0.0, float(seconds)))
-    version, profile = await org_context.current_profile(db, organization_id)
-    surface = getattr(profile, "attack_surface", None)
-    stale_days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
-    total, cases = await _case_page(
-        db,
-        organization_id=organization_id,
-        paths=paths,
-        states=wanted,
-        case_ids=list(case_ids or []),
-        after=after,
-        size=size + 1,
-    )
-    more = len(cases) > size
-    cases = cases[:size]
-    members = await _open_members(db, [c.id for c in cases])
-    signal_ids: list[uuid.UUID] = []
-    for rows in members.values():
-        for m in rows:
-            if m.source == SIGNAL_SOURCE:
-                try:
-                    signal_ids.append(uuid.UUID(m.external_id))
-                except ValueError:
-                    continue
-    signals = await _signals(db, signal_ids)
-    every = list(signals.values())
-    records = await _records(db, organization_id, every)
-    hosts = await _hosts(db, organization_id, every)
-    sync_ids = await _sync_ids(db)
-    drift = await _drift_context(db, organization_id, profile) if "surface_drift" in paths else None
-    coverage = await _coverage_context(db, organization_id, every) if "blind_spot" in paths else None
-    live = await _live_devices(db, organization_id, records, at, stale_days) if "stale_asset" in paths else {}
-    pending = loop.PendingEvents()
-    closing: list[str] = []
-    proposing: list[str] = []
-    #: #4381: the closes made through a gate held by a person, on source evidence (counted in closing too).
-    through_held: list[str] = []
-    kept: list[str] = []
-    #: #6854: the cases kept open that lost members, and how many members.
-    thinned: list[str] = []
-    members_closed = 0
-    by_reason: Counter[str] = Counter()
-    kept_by_reason: Counter[str] = Counter()
-    by_path: Counter[str] = Counter()
-    gates_cancelled = labels_refreshed = read = refiled = 0
-    version_no = getattr(version, "version", None)
-    lead = clip_at_word(f"{EVIDENCE_LEAD}: {(reason or '').strip()}".rstrip(": "), 200)
-    for index, case in enumerate(cases):
-        if index and clock() >= deadline:
-            break
-        read += 1
-        rows = members.get(case.id, [])
-        mine = [signals[m.external_id] for m in rows if m.source == SIGNAL_SOURCE and m.external_id in signals]
-        others = len(rows) - len(mine)
-        verdicts = [
-            decide_member(
-                s,
-                records=records,
-                sync_ids=sync_ids,
-                hosts=hosts,
-                now=at,
-                stale_days=stale_days,
-                drift=drift,
-                coverage=coverage,
-                record_sources=record_sources,
-                validations=getattr(case, "validations", None),
-                live=live,
-            )
-            for s in mine
-        ]
-        closes, why = case_outcome(bool(getattr(case, "validation_plan", False)), verdicts, others)
-        by_path[case.trigger_path] += 1
-        if not closes:
-            kept.append(str(case.id))
-            kept_by_reason[why] += 1
-            ended = ended_members(why, mine, verdicts)
-            gone = len(ended)
-            if ended and not dry_run:
-                gone = await _close_ended_members(
-                    db, organization_id, case.id, ended, actor=actor or SYSTEM_ACTOR, at=at, pending=pending
-                )
-            if gone:
-                members_closed += gone
-                thinned.append(str(case.id))
-            if not dry_run:
-                labels_refreshed += _relabel(mine, records, at, stale_days)
-                title = refreshed_title(case.title)
-                if title:
-                    case.title = title
-                    labels_refreshed += 1
-                if coverage is not None and any(v.reason == AGENT_NOT_IN_USE for v in verdicts):
-                    refiled += await _refile_for_executor(db, pending, case, coverage.mode, actor=actor, now=at)
-            continue
-        lines = [v.evidence for v in verdicts if v.evidence]
-        held = await _gate_holds(db, case)
-        if held and not proven_by_source(verdicts):
-            # #4201: a gate that waits for a person is never bypassed on a judgement (the sweep's rule,
-            # #3802 / #4194): the close is proposed in the case history, the person decides. A close every
-            # member's own source proves resolves through the held gate (#4381).
-            proposing.append(str(case.id))
-            if not dry_run:
-                await _propose_close(
-                    db,
-                    case,
-                    reason=f"{EVIDENCE_LEAD}: no longer holds: {why}; " + "; ".join(lines),
-                    resolution=close_resolution(why),
-                    now=at,
-                )
-            continue
-        by_reason[why] += 1
-        closing.append(str(case.id))
-        if held:
-            through_held.append(str(case.id))
-        if dry_run:
-            continue
-        locked = await loop.locked_case(db, case.id)
-        if locked is None or locked.state not in OPEN_STATES or locked.validation_plan:
-            closing.pop()
-            by_reason[why] -= 1
-            if held:
-                through_held.pop()
-            continue
-        # #4994: the case's side findings become signals before the close; one that cannot be recorded
-        # turns the close into a proposed close, the reason in the history.
-        from app.services import ctem_case_side_findings as side
-
-        recorded: list[Any] = []
-        unrecorded = await side.record_pending_before_close(
-            db, locked, actor=actor or SYSTEM_ACTOR, now=at, pending=recorded
-        )
-        side.merge_pending(pending, recorded)
-        if unrecorded:
-            closing.pop()
-            by_reason[why] -= 1
-            if held:
-                through_held.pop()
-            proposing.append(str(case.id))
-            await _propose_close(
-                db,
-                locked,
-                reason=f"{side.held_close_message(unrecorded)}; {EVIDENCE_LEAD}: no longer holds: {why}",
-                resolution=close_resolution(why),
-                now=at,
-            )
-            continue
-        evidence_text = clip_at_word(
-            f"{lead}; threshold {stale_days} days (profile version {version_no}); decided {at.isoformat()}: "
-            + "; ".join(lines),
-            4000,
-        )
-        member_reason = f"no longer holds: {why}"
-        mine_ids = {str(s.id) for s in mine}
-        for member in (m for m in rows if m.external_id in mine_ids):
-            member.open = False
-            db.add(
-                loop._event(
-                    locked.id,
-                    actor or SYSTEM_ACTOR,
-                    "issue_closed",
-                    at,
-                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
-                    evidence=EVIDENCE_LEAD,
-                    reason=member_reason,
-                )
-            )
-        db.add(
-            loop._transition(
-                locked, "resolved", at, reason=member_reason, evidence=evidence_text, actor=actor or SYSTEM_ACTOR
-            )
-        )
-        # #4300: newer evidence that no longer shows the exposure is a fix, not a re-scope.
-        locked.resolution_kind = close_resolution(why)
-        item_result = f"Cancelled: CTEM case {locked.id} closed as not relevant ({why}, #4181)."
-        if held:
-            # #4381: the person's decision is cancelled with the evidence that made it moot.
-            item_result = clip_at_word(
-                f"Cancelled: CTEM case {locked.id} {SOURCE_CLOSE_LEAD}: {why}, read {at.isoformat()}: "
-                + "; ".join(lines),
-                1000,
-            )
-        items, _ = await cancel_case_work(
-            db,
-            locked,
-            item_result=item_result,
-            timer_outcome=f"cancelled: CTEM case {locked.id} closed as not relevant ({REASON_CODE})",
-            now=at,
-            count_decision=True,
-        )
-        gates_cancelled += len(items)
-        await answer_open_evidence_requests(db, locked, now=at)
-        # #4308: the released signals and the closed case lose the old day count and threshold too.
-        labels_refreshed += _relabel(mine, records, at, stale_days)
-        title = refreshed_title(locked.title)
-        if title:
-            locked.title = title
-            labels_refreshed += 1
-        await _release(db, organization_id, mine, at=at, why=why)
-        pending.add(
-            loop.CASE_RESOLVED,
-            loop.case_data(locked),
-            loop._event_id(loop.CASE_RESOLVED, locked, f"rescope:{at.isoformat()}"),
-        )
-        pending.verticals.add(locked.vertical)
-        pending.frame(locked, "state", at)
-    if dry_run:
-        await db.rollback()
-    else:
-        await db.flush()
-    deferred = len(cases) - read
-    next_cursor = str(cases[read - 1].id) if cases and (deferred or more) else None
-    out: dict[str, Any] = {
-        "dry_run": dry_run,
-        "stale_after_days": stale_days,
-        "profile_version": version_no,
-        "matched": total,
-        "cases_read": read,
-        "would_close" if dry_run else "closed": len(closing),
-        "kept_open": len(kept),
-        # #4201: cases that no longer hold but whose gate waits for a person: the close is proposed, never made.
-        "would_propose_close" if dry_run else "close_proposed": len(proposing),
-        "case_ids_close_proposed": proposing[:ID_CAP],
-        # #4381: of the closes, those made through a gate held by a person on their source's evidence.
-        "would_close_through_held_gate" if dry_run else "closed_through_held_gate": len(through_held),
-        # #6854: the members closed one by one in cases another member keeps open.
-        "would_close_members" if dry_run else "members_closed": members_closed,
-        "case_ids_members_closing" if dry_run else "case_ids_members_closed": thinned[:ID_CAP],
-        "by_reason": dict(by_reason),
-        "kept_open_by_reason": dict(kept_by_reason),
-        "by_path": dict(by_path),
-        "case_ids_closing" if dry_run else "case_ids_closed": closing[:ID_CAP],
-        "case_ids_kept_open": kept[:ID_CAP],
-        "deferred": deferred,
-        "next_cursor": next_cursor,
-        "truncated": next_cursor is not None,
-    }
-    if not dry_run:
-        out["gates_cancelled"] = gates_cancelled
-        # #4391: agent-based decisions flagged for a refile with executor options.
-        out["decisions_flagged_for_executor"] = refiled
-        out["labels_refreshed"] = labels_refreshed
-        out["pending"] = pending
-    return out
 
 
 #: Pages the daily pass walks at most (:data:`PAGE` cases each); the rest waits for the next day.
 DAILY_PAGES = 25
 
 
-async def daily_blind_spot_pass(
-    db: AsyncSession,
-    *,
-    organization_id: uuid.UUID,
-    now: datetime | None = None,
-    clock: Any = time.monotonic,
-    deadline: float | None = None,
-    resume: dict[str, Any] | None = None,
-    keep: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
-) -> dict[str, Any]:
-    """#4216: the ``blind_spot`` re-scope at the end of the daily inventory evaluation, committed page by page.
-
-    A case whose coverage gap is gone resolves ``not_relevant``, through a gate held by a person too when
-    the sensor or agent record proves it (#4381); the counts of every page are summed. A failure is logged and answered, never raised into
-    the evaluation that called it.
-
-    #6834: past *deadline* (a *clock* value) it stops after the case it is on and answers ``complete`` False.
-    *keep* is given the position after each commit (the last case read, the counts so far), *resume* is that
-    position. The daily cap and ``pages`` count the cases read, so a page cut in two counts once.
-    """
-    from app.services import ctem_case_loop as loop
-
-    counts = resume["counts"] if resume else {}
-    totals: Counter[str] = Counter(counts.get("totals") or {})
-    by_reason: Counter[str] = Counter(counts.get("by_reason") or {})
-    kept_by_reason: Counter[str] = Counter(counts.get("kept_open_by_reason") or {})
-    cursor: str | None = resume["after"] if resume else None
-    try:
-        while totals["cases_read"] < DAILY_PAGES * PAGE:
-            seconds = None if deadline is None else deadline - clock()
-            if seconds is not None and seconds <= 0:
-                return {**totals, "complete": False}
-            out = await rescope(
-                db,
-                organization_id=organization_id,
-                trigger_paths=["blind_spot"],
-                dry_run=False,
-                cursor=cursor,
-                seconds=seconds,
-                reason="daily coverage re-scope",
-                clock=clock,
-                now=now,
-            )
-            await db.commit()
-            pending = out.pop("pending", None)
-            if pending is not None:
-                await loop.publish_pending(pending)
-            for name in (
-                "cases_read",
-                "closed",
-                "kept_open",
-                "close_proposed",
-                "closed_through_held_gate",
-                "members_closed",
-                "gates_cancelled",
-            ):
-                totals[name] += int(out.get(name) or 0)
-            by_reason.update(out.get("by_reason") or {})
-            kept_by_reason.update(out.get("kept_open_by_reason") or {})
-            cursor = out.get("next_cursor")
-            if not cursor:
-                break
-            if keep is not None:
-                reached = {"totals": totals, "by_reason": by_reason, "kept_open_by_reason": kept_by_reason}
-                await keep({"after": cursor, "counts": reached})
-    except Exception:
-        logger.warning("CTEM re-scope: the daily blind_spot pass of %s failed", organization_id, exc_info=True)
-        try:
-            await db.rollback()
-        except Exception:
-            logger.debug("CTEM re-scope: rollback after the failed pass failed too", exc_info=True)
-        return {**totals, "failed": True}
-    return {
-        **totals,
-        "by_reason": dict(by_reason),
-        "kept_open_by_reason": dict(kept_by_reason),
-        "pages": max(1, -(-totals["cases_read"] // PAGE)),
-        "truncated": bool(cursor),
-    }
 
 
 def ended_members(why: str, signals: list[CtemSignal], verdicts: list[Verdict]) -> list[tuple[CtemSignal, Verdict]]:
@@ -2124,59 +1762,6 @@ def ended_members(why: str, signals: list[CtemSignal], verdicts: list[Verdict]) 
     return [(s, v) for s, v in zip(signals, verdicts, strict=True) if proven_by_source([v])]
 
 
-async def _close_ended_members(
-    db: AsyncSession,
-    organization_id: uuid.UUID,
-    case_id: uuid.UUID,
-    ended: list[tuple[CtemSignal, Verdict]],
-    *,
-    actor: str,
-    at: datetime,
-    pending: Any,
-) -> int:
-    """Close the *ended* members of a case that stays open; how many (#6854).
-
-    The case is locked and its state and open members are read again: one closed or moved since is left alone, and
-    so is a case they would leave with no open member (the next pass closes it whole). Each close is one history
-    row with the verdict's own reason, its signal is released, and the title follows the devices once. The open
-    decisions are neither answered nor cancelled.
-    """
-    from app.services import ctem_case_loop as loop
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-    from app.services.ctem_case_title_count import follow_devices
-
-    locked = await loop.locked_case(db, case_id)
-    if locked is None or locked.state not in OPEN_STATES or locked.validation_plan:
-        return 0
-    current = (await _open_members(db, [case_id])).get(case_id, [])
-    held = {m.external_id: m for m in current if m.source == SIGNAL_SOURCE}
-    closing = [(held[str(s.id)], s, v) for s, v in ended if str(s.id) in held]
-    if not closing or len(closing) == len(current):
-        return 0
-    released: dict[str, list[CtemSignal]] = defaultdict(list)
-    for member, signal, verdict in closing:
-        member.open = False
-        released[verdict.reason].append(signal)
-        db.add(
-            loop._event(
-                case_id,
-                actor,
-                "issue_closed",
-                at,
-                issue=f"{SIGNAL_SOURCE}:{member.external_id}",
-                evidence=clip_at_word(f"{EVIDENCE_LEAD}: {verdict.evidence}", 1000),
-                reason=f"no longer holds: {verdict.reason}",
-            )
-        )
-    for why, signals in released.items():
-        await _release(db, organization_id, signals, at=at, why=why, lead=CASE_STAYS_OPEN)
-    if loop._cause_of_key(getattr(locked, "keys", None) or []) is None:
-        await follow_devices(db, locked, now=at)
-    else:
-        await loop.settle_coverage_case(db, locked, now=at)
-    pending.verticals.add(locked.vertical)
-    pending.frame(locked, "issue_closed", at)
-    return len(closing)
 
 
 async def _release(

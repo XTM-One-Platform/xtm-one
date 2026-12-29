@@ -7,7 +7,7 @@ signals and too many cases are opened. An administrator starts over with one job
 run in a strict order, one job at a time on the platform:
 
 1. **Pause intake.** :func:`pause_intake` sets one flag that
-   ``ctem_signals.record_signal`` reads: while it is set every source (the OpenCTI
+   ``signal_record.record_signal`` reads: while it is set every source (the OpenCTI
    live trigger and PIR playbook, the OpenAEV, Aikido, GitHub and GitLab
    deliveries, webhook sources, every scheduled pass, the API and the agent tools)
    is refused with :class:`ctem_signals.SignalIntakePausedError` (a neutral, retryable
@@ -15,7 +15,7 @@ run in a strict order, one job at a time on the platform:
    is kept (``ctem_signal_refused``, #2821) and recorded once the pause lifts. The pause
    covers step 2 only: it is lifted as soon as step 2 ends (#2820), the kept signals are
    replayed then, and live intake runs during the resync; the scheduled passes skip
-   their tick for the whole job (:func:`job_running`).
+   their tick for the whole job (:func:`~app.services.ctem.cases.intake_pause.job_running`).
 2. **Purge.** The cases a signal opened or joined (a signal names it, or its
    history or members say a signal did) are deleted :data:`CASE_BATCH` at a time
    through ``ctem_case_delete.delete_cases``: members, history, open work items,
@@ -50,12 +50,9 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
-import socket
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Collection
-from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
@@ -65,6 +62,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.ctem_surface_observation import CtemSurfaceObservation
+from app.services.ctem.cases import intake_pause
 from app.services.ctem.core import redis_connection
 
 logger = logging.getLogger(__name__)
@@ -77,8 +75,6 @@ CASE_BATCH = 200
 SIGNAL_BATCH = 1000
 #: How often one case batch is tried again when a recompute held its signal rows.
 LOCK_RETRIES = 3
-#: The Redis key of the intake pause; its TTL ends a pause a lost pod never lifted.
-PAUSE_KEY = "ctem:signals:intake-paused"
 #: The life of the pause and of the job lock without a heartbeat (#2652): the running job refreshes
 #: both every third of it (:func:`_heartbeat`), so a resync longer than this keeps them; a job whose
 #: process died stops refreshing, and both end within one TTL (the status then reads interrupted).
@@ -87,25 +83,7 @@ PAUSE_TTL_SECONDS = 2 * 3600
 PROGRESS_WRITE_SECONDS = 5.0
 #: How long the job replays the refused signals before it leaves the rest to the background pass (#2959).
 REFUSED_REPLAY_BUDGET_SECONDS = 300.0
-#: The Redis key that keeps a second job out, and the one that holds the job status.
-JOB_LOCK_KEY = "ctem:signals:purge-job"
-#: The liveness key of the job's process (#3129): set with the job lock to this process's
-#: :data:`_OWNER` token and refreshed every :data:`ALIVE_REFRESH_SECONDS`; a job lock or a pause
-#: whose owner's liveness key is gone belongs to a dead process, read as interrupted at once.
-ALIVE_KEY = "ctem:signals:purge-alive"
-ALIVE_TTL_SECONDS = 90
 ALIVE_REFRESH_SECONDS = 30
-#: The value of the job lock, the pause and the liveness key this process writes. A lock or a pause
-#: valued ``1`` was written by an older build: no liveness key, so it is live only while the job's
-#: status keeps being written (#3140, :data:`LEGACY_STALE_SECONDS`).
-_OWNER = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
-_LEGACY = "1"
-STATUS_KEY = "ctem:signals:purge-status"
-STATUS_TTL_SECONDS = 7 * 24 * 3600
-#: A legacy lock or pause whose job status has not been written for longer than this is dead (#3140):
-#: a live job of an older build writes its progress every few seconds while it reads, so its status
-#: left still for one liveness TTL is read like a lost liveness key.
-LEGACY_STALE_SECONDS = ALIVE_TTL_SECONDS
 #: The word the administrator types to clear the lock of a dead job (#3140).
 CLEAR_LOCK_CONFIRM_WORD = "UNLOCK"
 #: The audit action of a cleared lock.
@@ -117,11 +95,6 @@ BUSY_DETAIL = "A purge of the signals is already running: wait for it to end."
 #: The platform event of a finished job (live refresh of the Signals and Cases pages).
 PURGE_FINISHED = "ctem_signal.purge_finished"
 
-#: The pause and the job of this process, read first (a Redis outage never lets intake through mid-purge here).
-_LOCAL: dict[str, Any] = {"paused": False, "status": None}
-_JOBS: set[asyncio.Task[Any]] = set()
-#: Set by the job for its own resync step: ``record_signal`` records through the pause there only.
-RESYNC_BYPASS: ContextVar[bool] = ContextVar("ctem_signal_purge_resync", default=False)
 
 
 class PurgeBusyError(RuntimeError):
@@ -131,80 +104,21 @@ class PurgeBusyError(RuntimeError):
 # ── the intake pause ────────────────────────────────────────────────────
 
 
-async def intake_paused() -> bool:
-    """True while a purge job holds signal intake paused (this process, or any pod through Redis).
-
-    Fails open on a Redis error: an unreachable store never stops intake for good.
-    """
-    if _LOCAL["paused"]:
-        return True
-    try:
-        client = await redis_connection.connect()
-        return await _held(client, await client.get(PAUSE_KEY))
-    except Exception:
-        return False
 
 
-async def _held(client: Any, owner: Any) -> bool:
-    """True when a job lock or pause valued *owner* belongs to a live process (#3129).
-
-    Absent: False. ``1`` (an older build): True while the job status was written within
-    :data:`LEGACY_STALE_SECONDS` (#3140). A token: True while its liveness key still holds that
-    token, or while this process runs the job.
-    """
-    if not owner:
-        return False
-    if owner == _LEGACY:
-        return await _legacy_live(client)
-    if owner == _OWNER and any(not task.done() for task in _JOBS):
-        return True
-    return bool(await client.get(ALIVE_KEY) == owner)
 
 
-async def status_age_seconds(client: Any) -> float | None:
-    """Seconds since the job status was last written, read off its TTL (every write resets it to
-    :data:`STATUS_TTL_SECONDS`, an older build's included); None when unknown."""
-    ttl = await client.ttl(STATUS_KEY)
-    if ttl is None or int(ttl) < 0:
-        return None
-    return float(max(STATUS_TTL_SECONDS - int(ttl), 0))
 
 
-async def _legacy_live(client: Any) -> bool:
-    """Whether a lock or pause valued ``1`` belongs to a live job of an older build (#3140).
-
-    Live while its status keeps moving; dead once it was not written for :data:`LEGACY_STALE_SECONDS`
-    (the job's process stopped in a rollout). An unknown age keeps the TTL rule.
-    """
-    try:
-        age = await status_age_seconds(client)
-    except Exception:
-        return True
-    return age is None or age <= LEGACY_STALE_SECONDS
 
 
-async def job_running() -> bool:
-    """True while a purge job runs on any pod: a job of this process, the intake pause or the job lock.
-
-    The scheduled CTEM passes skip their tick on it for the whole job (#2820: intake itself reopens
-    after the delete step). A Redis error answers False for the lock: a lost store never stops them for good.
-    """
-    if any(not task.done() for task in _JOBS):
-        return True
-    if await intake_paused():
-        return True
-    try:
-        client = await redis_connection.connect()
-        return await _held(client, await client.get(JOB_LOCK_KEY))
-    except Exception:
-        return False
 
 
 async def pause_intake() -> None:
-    _LOCAL["paused"] = True
+    intake_pause.LOCAL["paused"] = True
     try:
         client = await redis_connection.connect()
-        await client.set(PAUSE_KEY, _OWNER, ex=PAUSE_TTL_SECONDS)
+        await client.set(intake_pause.PAUSE_KEY, intake_pause.OWNER, ex=PAUSE_TTL_SECONDS)
     except Exception:
         logger.warning("CTEM signal purge: intake pause not shared through Redis", exc_info=True)
 
@@ -215,13 +129,13 @@ async def _sleep(seconds: float) -> None:
 
 async def _refresh_keys() -> None:
     """One heartbeat: the job lock, and the pause while this process holds intake paused, live for one more
-    TTL; the liveness key for one more :data:`ALIVE_TTL_SECONDS` (#3129)."""
+    TTL; the liveness key for one more :data:`~app.services.ctem.cases.intake_pause.ALIVE_TTL_SECONDS` (#3129)."""
     try:
         client = await redis_connection.connect()
-        await client.set(ALIVE_KEY, _OWNER, ex=ALIVE_TTL_SECONDS)
-        await client.set(JOB_LOCK_KEY, _OWNER, ex=PAUSE_TTL_SECONDS)
-        if _LOCAL["paused"]:
-            await client.set(PAUSE_KEY, _OWNER, ex=PAUSE_TTL_SECONDS)
+        await client.set(intake_pause.ALIVE_KEY, intake_pause.OWNER, ex=intake_pause.ALIVE_TTL_SECONDS)
+        await client.set(intake_pause.JOB_LOCK_KEY, intake_pause.OWNER, ex=PAUSE_TTL_SECONDS)
+        if intake_pause.LOCAL["paused"]:
+            await client.set(intake_pause.PAUSE_KEY, intake_pause.OWNER, ex=PAUSE_TTL_SECONDS)
     except Exception:
         logger.info("CTEM signal purge: job lock and pause not refreshed in Redis", exc_info=True)
 
@@ -240,10 +154,10 @@ async def _heartbeat() -> None:
 
 
 async def resume_intake() -> None:
-    _LOCAL["paused"] = False
+    intake_pause.LOCAL["paused"] = False
     try:
         client = await redis_connection.connect()
-        await client.delete(PAUSE_KEY)
+        await client.delete(intake_pause.PAUSE_KEY)
     except Exception:
         logger.warning("CTEM signal purge: intake pause not lifted in Redis (its TTL ends it)", exc_info=True)
 
@@ -254,10 +168,10 @@ async def _replay_refused(
     """#2821: record the signals refused during the pause; their counts (``replayed``, ``dropped``, ``left`` when any
     stays kept for the next replay, #2849). Never raises, never blocks the job (#2959): bounded by
     :data:`REFUSED_REPLAY_BUDGET_SECONDS` and a deadline per entry, the rest left to the background pass."""
-    from app.services import ctem_signal_refused
+    from app.services.ctem.cases import refused_replay
 
     try:
-        done = await ctem_signal_refused.replay(sessions, progress=progress, budget=REFUSED_REPLAY_BUDGET_SECONDS)
+        done = await refused_replay.replay(sessions, progress=progress, budget=REFUSED_REPLAY_BUDGET_SECONDS)
     except Exception:
         logger.warning("CTEM signal purge: the refused signals were not replayed (the passes retry)", exc_info=True)
         return {}
@@ -289,7 +203,7 @@ def _signal_cases(*, keep_manual: bool = False) -> Any:
     but no signal points to it; only the demo-case delete removes it. A case that only held a
     signal never is on that event alone (#6729), as ``ctem_case_delete.origin`` reads it.
     """
-    from app.services.ctem_cases_store import signal_joined_clause
+    from app.services.ctem.cases.signal_joins import signal_joined_clause
 
     named = select(CtemSignal.case_id).where(CtemSignal.case_id.is_not(None))
     member = exists().where(CtemCaseIssue.case_id == CtemCase.id, CtemCaseIssue.source == "signal")
@@ -598,8 +512,9 @@ async def _replay_manual(sessions: Any) -> dict[str, int]:
     A signal a route already brought back is the same row (same recorder and dedupe key), never a second one.
     """
     from app.services import ctem_signal_refused as kept_store
+    from app.services.ctem.cases import refused_replay
 
-    counts = await kept_store.replay(sessions, key=kept_store.MANUAL_KEY)
+    counts = await refused_replay.replay(sessions, key=kept_store.MANUAL_KEY)
     return {
         "manual_replayed": int(counts.get("recorded") or 0),
         "manual_not_replayed": int(counts.get("dropped") or 0),
@@ -751,7 +666,7 @@ async def read_status() -> dict[str, Any] | None:
     """The running or last job: ``{id, state, resync, step, steps: {name: {state, counts}}, error, ...}``.
 
     A ``running`` status whose job lock is gone, or whose lock owner's liveness key is gone
-    (#3129: the owner died, read within :data:`ALIVE_TTL_SECONDS` instead of the lock's 2 h), is
+    (#3129: the owner died, read within :data:`~app.services.ctem.cases.intake_pause.ALIVE_TTL_SECONDS` instead of the lock's 2 h), is
     read back as interrupted (#2539): the process that ran it restarted mid-job, so its
     ``finally`` never wrote the end. It is a ``failed`` status with ``interrupted`` true and a
     reason, the counts reached kept, so a new purge or a resume can start and the progress
@@ -759,18 +674,18 @@ async def read_status() -> dict[str, Any] | None:
     """
     try:
         client = await redis_connection.connect()
-        raw = await client.get(STATUS_KEY)
+        raw = await client.get(intake_pause.STATUS_KEY)
         if raw:
             stored: dict[str, Any] = json.loads(raw)
-            if stored.get("state") == "running" and not await _held(client, await client.get(JOB_LOCK_KEY)):
-                paused = _LOCAL["paused"] or await _held(client, await client.get(PAUSE_KEY))
+            if stored.get("state") == "running" and not await intake_pause.held_by_live_process(client, await client.get(intake_pause.JOB_LOCK_KEY)):
+                paused = intake_pause.LOCAL["paused"] or await intake_pause.held_by_live_process(client, await client.get(intake_pause.PAUSE_KEY))
                 return _interrupted(stored, paused=paused)
             return stored
     except Exception:
         logger.info("CTEM signal purge: status read from this process only", exc_info=True)
-    local: dict[str, Any] | None = _LOCAL["status"]
-    if local and local.get("state") == "running" and not any(not t.done() for t in _JOBS):
-        return _interrupted(local, paused=bool(_LOCAL["paused"]))
+    local: dict[str, Any] | None = intake_pause.LOCAL["status"]
+    if local and local.get("state") == "running" and not any(not t.done() for t in intake_pause.JOBS):
+        return _interrupted(local, paused=bool(intake_pause.LOCAL["paused"]))
     return local
 
 
@@ -787,20 +702,20 @@ async def clear_dead_lock(actor: Any, *, sessions: Any = None) -> dict[str, Any]
     a ``running`` status is written back as interrupted (resumable when its resync was cut), and one
     ``audit_logs`` row is written. Answers ``{lock, pause, job}``: the values removed and the job now.
     """
-    if any(not task.done() for task in _JOBS):
+    if any(not task.done() for task in intake_pause.JOBS):
         raise ClearLockRefusedError("A purge job runs in this process: its lock is live.")
     client = await redis_connection.connect()
-    if await client.get(ALIVE_KEY):
+    if await client.get(intake_pause.ALIVE_KEY):
         raise ClearLockRefusedError("A live purge job holds the lock (its liveness key is fresh): wait for it to end.")
-    lock = await client.get(JOB_LOCK_KEY)
-    pause = await client.get(PAUSE_KEY)
-    if await _held(client, lock) or await _held(client, pause):
+    lock = await client.get(intake_pause.JOB_LOCK_KEY)
+    pause = await client.get(intake_pause.PAUSE_KEY)
+    if await intake_pause.held_by_live_process(client, lock) or await intake_pause.held_by_live_process(client, pause):
         raise ClearLockRefusedError(
             "The lock was written by an older build whose job still writes its progress: wait for it to end."
         )
-    await client.delete(JOB_LOCK_KEY)
-    await client.delete(PAUSE_KEY)
-    _LOCAL["paused"] = False
+    await client.delete(intake_pause.JOB_LOCK_KEY)
+    await client.delete(intake_pause.PAUSE_KEY)
+    intake_pause.LOCAL["paused"] = False
     job = await read_status()
     if job and job.get("interrupted") and job.get("state") == "failed":
         await _write_status(job)
@@ -835,29 +750,29 @@ async def _audit_clear(sessions: Any, actor: Any, answer: dict[str, Any]) -> Non
 async def _write_status(status: dict[str, Any]) -> None:
     # #4290: the last write is when a job a dead process left was last seen alive.
     status["written_at"] = _now()
-    _LOCAL["status"] = status
+    intake_pause.LOCAL["status"] = status
     try:
         client = await redis_connection.connect()
-        await client.set(STATUS_KEY, json.dumps(status), ex=STATUS_TTL_SECONDS)
+        await client.set(intake_pause.STATUS_KEY, json.dumps(status), ex=intake_pause.STATUS_TTL_SECONDS)
     except Exception:
         logger.info("CTEM signal purge: status kept in this process only", exc_info=True)
 
 
 async def _take_job() -> bool:
-    if any(not t.done() for t in _JOBS):
+    if any(not t.done() for t in intake_pause.JOBS):
         return False
     try:
         client = await redis_connection.connect()
-        if await client.set(JOB_LOCK_KEY, _OWNER, nx=True, ex=PAUSE_TTL_SECONDS):
-            await client.set(ALIVE_KEY, _OWNER, ex=ALIVE_TTL_SECONDS)
+        if await client.set(intake_pause.JOB_LOCK_KEY, intake_pause.OWNER, nx=True, ex=PAUSE_TTL_SECONDS):
+            await client.set(intake_pause.ALIVE_KEY, intake_pause.OWNER, ex=intake_pause.ALIVE_TTL_SECONDS)
             return True
         # #3129: the lock of a dead process is taken over at once. Its liveness key is gone, so the
         # nx write of a new one lets exactly one taker win when two pods race for it.
-        if await _held(client, await client.get(JOB_LOCK_KEY)):
+        if await intake_pause.held_by_live_process(client, await client.get(intake_pause.JOB_LOCK_KEY)):
             return False
-        if not await client.set(ALIVE_KEY, _OWNER, nx=True, ex=ALIVE_TTL_SECONDS):
+        if not await client.set(intake_pause.ALIVE_KEY, intake_pause.OWNER, nx=True, ex=intake_pause.ALIVE_TTL_SECONDS):
             return False
-        await client.set(JOB_LOCK_KEY, _OWNER, ex=PAUSE_TTL_SECONDS)
+        await client.set(intake_pause.JOB_LOCK_KEY, intake_pause.OWNER, ex=PAUSE_TTL_SECONDS)
         return True
     except Exception:
         return True  # no Redis: this process's own guard above
@@ -866,8 +781,8 @@ async def _take_job() -> bool:
 async def _release_job() -> None:
     try:
         client = await redis_connection.connect()
-        await client.delete(JOB_LOCK_KEY)
-        await client.delete(ALIVE_KEY)
+        await client.delete(intake_pause.JOB_LOCK_KEY)
+        await client.delete(intake_pause.ALIVE_KEY)
     except Exception:
         logger.info("CTEM signal purge: job lock not released in Redis (its TTL ends it)", exc_info=True)
 
@@ -1152,7 +1067,7 @@ async def _resync_step(
     spans = status.get("spans")
     if spans is not None and kept:
         spans = {key: value for key, value in spans.items() if key not in kept}
-    token = RESYNC_BYPASS.set(True)
+    token = intake_pause.RESYNC_BYPASS.set(True)
     try:
         if reraise and "held" not in counts:
             # The outside signals the last pass held come back first (#2634): the pass itself
@@ -1175,7 +1090,7 @@ async def _resync_step(
         tracker._store()
         raise
     finally:
-        RESYNC_BYPASS.reset(token)
+        intake_pause.RESYNC_BYPASS.reset(token)
     if kept:
         before = counts.get("routes") or {}
         routes = {**(result.get("routes") or {}), **{key: before[key] for key in kept if key in before}}
@@ -1470,7 +1385,7 @@ async def _audit(sessions: Any, actor_id: uuid.UUID, status: dict[str, Any]) -> 
 
 async def _announce(status: dict[str, Any]) -> None:
     try:
-        from app.services.ctem_cases_view import forget_all_views
+        from app.services.ctem.cases.view_generation import forget_all_views
         from app.services.ctem_verticals import CTEM_VERTICALS
 
         for vertical in CTEM_VERTICALS:
@@ -1510,8 +1425,8 @@ async def start(
     )
     await _write_status(status)
     task = asyncio.create_task(run_job(status, actor.id), name=f"ctem-signal-purge:{status['id']}")
-    _JOBS.add(task)
-    task.add_done_callback(_JOBS.discard)
+    intake_pause.JOBS.add(task)
+    task.add_done_callback(intake_pause.JOBS.discard)
     return status
 
 
@@ -1610,8 +1525,8 @@ async def start_routes_resync(actor: Any, planned: dict[str, Any]) -> dict[str, 
         status["steps"][name]["state"] = "skipped"
     await _write_status(status)
     task = asyncio.create_task(run_routes_resync(status, actor.id), name=f"ctem-signal-resync-routes:{status['id']}")
-    _JOBS.add(task)
-    task.add_done_callback(_JOBS.discard)
+    intake_pause.JOBS.add(task)
+    task.add_done_callback(intake_pause.JOBS.discard)
     return status
 
 
@@ -1799,8 +1714,8 @@ async def resume_resync(actor: Any, job_id: str) -> dict[str, Any]:
     status = _reopen_resync(job, actor, routes)
     await _write_status(status)
     task = asyncio.create_task(run_resume(status, actor.id), name=f"ctem-signal-resync-resume:{status['id']}")
-    _JOBS.add(task)
-    task.add_done_callback(_JOBS.discard)
+    intake_pause.JOBS.add(task)
+    task.add_done_callback(intake_pause.JOBS.discard)
     return status
 
 

@@ -602,7 +602,7 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     },
     "ctem_case.opened": {
         "description": (
-            "A CTEM case was opened from a confirmed, in-scope exposure signal (services/ctem_case_loop.py): "
+            "A CTEM case was opened from a confirmed, in-scope exposure signal (services/ctem/cases/case_open.py): "
             "start a fleet run from the case. Payload: case_id, vertical, state, trigger_path, owner_fleet "
             "(the fleet that runs it); read the "
             "case with get_ctem_case. Heard only when the user the subscription runs as sees the case "
@@ -1526,7 +1526,7 @@ async def publish(name: str, data: Mapping[str, Any], *, event_id: str | None = 
         "event": name,
         "event_id": event_id,
         # A publisher that raises an event after its commit may name when the fact happened (a case's
-        # creation, ctem_case_loop.case_data): that time wins over the time it is raised.
+        # creation, pending_events.case_data): that time wins over the time it is raised.
         "occurred_at": str(data.get("occurred_at") or datetime.now(UTC).isoformat()),
     }
     try:

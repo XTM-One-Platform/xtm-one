@@ -14,7 +14,7 @@ test), and the platform states it on the ``ctem.validation.non_readonly`` card:
   playability figures); the same scenario again writes nothing;
 - :func:`scenario_of` / :func:`scenario_for`: the newest scenario, and the case
   page's ``scenario`` (link and figures), name and link to an OpenAEV reader only;
-- :func:`complete_gate_ask`: the validation card keyed by the case carries the
+- :func:`~app.services.ctem.validation.scenario_ask.complete_gate_ask`: the validation card keyed by the case carries the
   scenario and the threat package in ``links``. A scenario playable in part (#4817:
   at least one playable technique, some untested) keeps a launch of the playable
   part, says what it will not test, and offers the completion only while one can
@@ -49,10 +49,11 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.cases import decision_notes
+from app.services.ctem.decisions import validation_leads
+
 logger = logging.getLogger(__name__)
 
-#: The case history kind of the scenario record.
-SCENARIO_KIND = "scenario"
 #: The validation provider whose simulations run the case scenario (#4817).
 SCENARIO_PROVIDER = "openaev"
 #: The payload key, and its value, of a validation gate that re-runs or reads one existing atomic test (#4913):
@@ -81,8 +82,6 @@ SAFETY_FINGERPRINTS_KEY = "safety_disabled_fingerprints"
 SCENARIO_ID_KEY = "validation_scenario_id"
 #: The first words of the card line saying the gate re-tests a scenario other than the case's newest (#5639).
 OTHER_SCENARIO_LEAD = "This gate re-tests"
-#: The first words of the card of a scenario that is not playable.
-NOT_PLAYABLE_LEAD = "Scenario not playable:"
 #: The question of a card whose scenario is not playable: none of its options launches it (#2468).
 NOT_PLAYABLE_QUESTION = "The scenario cannot test this threat: how should the case be validated?"
 _MAX_CONTEXT_CHARS = 800
@@ -220,8 +219,6 @@ _TECHNIQUE_IN_TEXT = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 _CVE = re.compile(r"^CVE-\d{4}-\d+$", re.I)
 #: The ``from`` column of a case event holds at most this many characters.
 _MAX_FIGURES_CHARS = 300
-#: The first words of the card of a scenario that is playable in part (#4817).
-PARTIAL_LEAD = "Partial scenario:"
 #: The question of a card whose scenario is playable in part: the launch of the playable part is kept (#4817).
 PARTIAL_QUESTION = "The scenario tests part of the threat: how should the case be validated?"
 #: What a partial launch says it is (#4817): never a full validation of the threat.
@@ -282,7 +279,7 @@ VERSION_CHECK_FAILED_EFFECT = (
 )
 #: A validation result that says nothing ran yet: a check written ``pending`` is no executed check (#4590).
 _PENDING_RESULT = "pending"
-#: The stored result of a pass that proves nothing (``ctem_case_loop.record_validation``, #1692).
+#: The stored result of a pass that proves nothing (``validation_record.record_validation``, #1692).
 _INCONCLUSIVE_RESULT = "inconclusive"
 
 
@@ -497,8 +494,8 @@ def record_scenario(
     enabled inject carrying a payload, and what the playable injects test. The same
     scenario with the same figures again writes nothing; never moves the case state.
     """
-    from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.risks import case_events
 
     if not isinstance(scenario, dict):
         raise rules.CaseRuleError(
@@ -600,10 +597,10 @@ def record_scenario(
     tail = (_WHY_MARK + why if why else "") + (_DISABLED_MARK + disabled_why if disabled_why else "")
     tail += _UNSAFE_MARK + unsafe if unsafe else ""
     db.add(
-        loop._event(
+        case_events.case_event(
             case.id,
             actor,
-            SCENARIO_KIND,
+            decision_notes.SCENARIO_KIND,
             now or datetime.now(UTC),
             from_value=stored["figures"],
             to_value=scenario_id,
@@ -642,7 +639,7 @@ def _figures(raw: object) -> tuple[dict[str, Any], str | None]:
 
 def scenario_of(events: list[Any]) -> dict[str, Any] | None:
     """The newest ``scenario`` event of the case as a dict, else ``None`` (pure)."""
-    rows = [row for row in events if row.kind == SCENARIO_KIND and row.at is not None and row.to_value]
+    rows = [row for row in events if row.kind == decision_notes.SCENARIO_KIND and row.at is not None and row.to_value]
     if not rows:
         return None
     newest = max(rows, key=lambda row: row.at)
@@ -777,7 +774,7 @@ def not_playable_line(
     # #5093: an inject disabled for safety carries a payload: never counted as one without.
     missing = max(int(found.get("techniques_missing") or 0) - disabled, 0)
     total = found.get("techniques_total") or 0
-    line = f"{NOT_PLAYABLE_LEAD} {missing} of {total} techniques have no payload"
+    line = f"{validation_leads.NOT_PLAYABLE_LEAD} {missing} of {total} techniques have no payload"
     if disabled:
         line += f"; {disabled} {'is' if disabled == 1 else 'are'} disabled for safety"
     items = [item for item in playable_items(found.get("playable_tests")) if _plain(item)]
@@ -999,7 +996,7 @@ def partial_line(found: Mapping[str, Any]) -> str:
     playable = found.get("techniques_playable") or 0
     total = found.get("techniques_total") or 0
     gap = untested(found)
-    line = f"{PARTIAL_LEAD} {playable} of {total} techniques are playable"
+    line = f"{validation_leads.PARTIAL_LEAD} {playable} of {total} techniques are playable"
     if gap["count"]:
         line += f"; {gap['count']} will not be tested: {gap['text']}"
     return f"{line}."
@@ -2211,7 +2208,7 @@ def gate_scenario(events: list[Any], payload: object) -> tuple[dict[str, Any] | 
     rows = [
         row
         for row in events
-        if getattr(row, "kind", None) == SCENARIO_KIND
+        if getattr(row, "kind", None) == decision_notes.SCENARIO_KIND
         and str(row.to_value or "").strip().casefold() == wanted.casefold()
     ]
     own = scenario_of(rows) if rows else None
@@ -2223,7 +2220,7 @@ def _scenario_ids(events: list[Any]) -> set[str]:
     return {
         str(row.to_value).strip().casefold()
         for row in events
-        if getattr(row, "kind", None) == SCENARIO_KIND and getattr(row, "to_value", None)
+        if getattr(row, "kind", None) == decision_notes.SCENARIO_KIND and getattr(row, "to_value", None)
     }
 
 
@@ -2234,17 +2231,17 @@ def gate_package(events: list[Any], found: Mapping[str, Any] | None, latest: Map
     recorded with it is the newest ``threat_package`` event at or before that scenario; else, or when
     none precedes it, the case's newest package as before.
     """
-    from app.services import ctem_cases_view as view_of
+    from app.services.ctem.cases import case_facts
 
     at = str((found or {}).get("at") or "")
     if latest is None or not at:
-        return view_of.threat_package_of(events)
+        return case_facts.threat_package_of(events)
     try:
         cutoff = datetime.fromisoformat(at)
     except ValueError:
-        return view_of.threat_package_of(events)
+        return case_facts.threat_package_of(events)
     earlier = [row for row in events if getattr(row, "kind", None) == "threat_package" and row.at and row.at <= cutoff]
-    return view_of.threat_package_of(earlier) or view_of.threat_package_of(events)
+    return case_facts.threat_package_of(earlier) or case_facts.threat_package_of(events)
 
 
 def other_scenario_line(found: Mapping[str, Any], latest: Mapping[str, Any]) -> str:
@@ -2374,7 +2371,7 @@ async def _earlier_safety_fingerprints(db: AsyncSession, case_id: object) -> dic
     from sqlalchemy import select
 
     from app.models.work_item import WorkItem
-    from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
+    from app.services.ctem.cases.gate_keys import GATE_ITEM_PREFIXES
 
     keys = [prefix + str(case_id) for prefix in GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
     try:
@@ -2421,10 +2418,10 @@ async def with_filed_activations(
     case_id = measurement.case_id_of(correlation_key)
     if case_id is None or is_atomic_gate(given):
         return payload
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.scoping import case_history
 
     try:
-        events = (await store.events_of(db, [case_id])).get(case_id, [])
+        events = (await case_history.events_of(db, [case_id])).get(case_id, [])
         # #5639: the scenario the gate names, not the case's newest on a merged case.
         found, _latest = gate_scenario(events, given)
         scenario_id = (found or {}).get("scenario_id")
@@ -2537,7 +2534,7 @@ def complete_ask(
         # what will not be tested, and the completion is offered only while it can still add a payload.
         head = partial_line(found)
         rest = full_context(out)
-        if not has_lead(rest, PARTIAL_LEAD):
+        if not has_lead(rest, validation_leads.PARTIAL_LEAD):
             # #5507: the agent's question, where it states the blocker, is never lost to the stock one.
             rest = _with_agent_question(ask, rest)
         out["question"] = PARTIAL_QUESTION
@@ -2547,14 +2544,14 @@ def complete_ask(
             )
         else:
             out["options"], out["recommendation"] = _threat_options(ask, found)
-        if not has_lead(rest, PARTIAL_LEAD):
+        if not has_lead(rest, validation_leads.PARTIAL_LEAD):
             out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
     elif found and found.get("techniques_total") is not None and not found.get("playable"):
         named_package = bool(package and package.get("name") and package.get("name") == threat)
         head = not_playable_line(found, threat, checks_ran=checks_ran, package=named_package)
         # The agent's whole context, its part the card cut included (#2800).
         rest = full_context(out)
-        if not has_lead(rest, NOT_PLAYABLE_LEAD):
+        if not has_lead(rest, validation_leads.NOT_PLAYABLE_LEAD):
             rest = _with_agent_question(ask, rest)
         out["question"] = NOT_PLAYABLE_QUESTION
         if patch_case:
@@ -2563,7 +2560,7 @@ def complete_ask(
             )
         else:
             out["options"], out["recommendation"] = _threat_options(ask, scenario=found)
-        if not has_lead(rest, NOT_PLAYABLE_LEAD):
+        if not has_lead(rest, validation_leads.NOT_PLAYABLE_LEAD):
             keep = _keeps_sentence if patch_case else None
             out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=keep)
     return out
@@ -2594,13 +2591,13 @@ def _scoped_card(
         out["options"] = [_guard_unsafe(dict(o), o, found) if isinstance(o, Mapping) else o for o in out["options"]]
     if found is not None and is_partial(found):
         head = scoped_partial_line(found, approved) if approved else partial_line(found)
-        lead = PARTIAL_LEAD
+        lead = validation_leads.PARTIAL_LEAD
         # #6110: an agent count of untested techniques that differs from the scenario record names it.
         out = _reconciled_counts(out, untested(found)["count"])
     elif found and found.get("techniques_total") is not None and not found.get("playable"):
         named_package = bool(package and package.get("name") and package.get("name") == threat)
         head = not_playable_line(found, threat, checks_ran=checks_ran, package=named_package)
-        lead = NOT_PLAYABLE_LEAD
+        lead = validation_leads.NOT_PLAYABLE_LEAD
     else:
         return out
     rest = full_context(out)
@@ -2691,7 +2688,7 @@ def scoped_partial_line(found: Mapping[str, Any], approved: int) -> str:
     gap = untested(found)
     noun = "step" if approved == 1 else "steps"
     line = (
-        f"{PARTIAL_LEAD} this launch plays the {approved} approved {noun} only. Whole scenario, not this launch: "
+        f"{validation_leads.PARTIAL_LEAD} this launch plays the {approved} approved {noun} only. Whole scenario, not this launch: "
         f"{playable} of {total} techniques are playable"
     )
     if gap["count"]:
@@ -2703,96 +2700,3 @@ def scoped_partial_line(found: Mapping[str, Any], approved: int) -> str:
 SCOPED_PARTIAL_RUN = "This run validates the approved steps only, never the whole threat."
 
 
-async def complete_gate_ask(
-    db: AsyncSession,
-    correlation_key: object,
-    ask: Mapping[str, Any] | None,
-    *,
-    payload: object = None,
-    user_id: object = None,
-) -> Mapping[str, Any] | None:
-    """*ask* completed from its case when it is a validation card, else as given (#2468).
-
-    Never fails a work item write: a case that cannot be read leaves the ask as given. The item's
-    *payload* says whether the gate re-tests one atomic test (:func:`is_atomic_gate`, #4913). The scenario's
-    OpenAEV healthcheck, read as *user_id* (the item's user), is said first when it reports an error
-    (:mod:`ctem_validation_healthcheck`, #5302); a healthcheck that could not be read says so too, with the
-    precondition recorded on *payload* (#5507). The recommendation stays the agent's (#7190). Every run
-    option carries an unscored sentence while a check fails under OpenAEV scoring (#6091).
-    """
-    if not ask:
-        return ask
-    from app.services import ctem_control_measurement as measurement
-    from app.services import ctem_validation_healthcheck as healthcheck
-
-    # #6091: the card is completed from the agent's own effects; the unscored sentence is written again below.
-    ask = healthcheck.without_unscored(ask)
-
-    case_id = measurement.case_id_of(correlation_key)
-    if case_id is None:
-        return ask
-    from app.models.ctem_case import CtemCase
-    from app.services import ctem_cases_store as store
-
-    try:
-        case = await db.get(CtemCase, case_id)
-        if case is None:
-            return ask
-        events = (await store.events_of(db, [case.id])).get(case.id, [])
-    except Exception:  # the card is written whatever the case answers
-        logger.info("CTEM validation scenario unavailable for %s", case_id, exc_info=True)
-        return ask
-    # #5639: the scenario the gate re-tests (named on its payload) and the package recorded with it; on a
-    # merged case the newest scenario event may be another threat's.
-    found, latest = gate_scenario(events, payload)
-    package = gate_package(events, found, latest)
-    if found is None and package is None:
-        return ask
-    atomic = is_atomic_gate(payload)
-    # #6101: a step re-test or a build-only gate keeps the agent's card; only the links and the line are added.
-    scoped = not atomic and keeps_agent_card(ask, payload)
-    if found is None and not atomic and not scoped and package and package.get("coverage_id"):
-        # #4964: the coverage built no scenario yet: never a launch card on a test nobody can open.
-        from app.services import ctem_coverage_watchdog as watchdog
-
-        return complete_ask(watchdog.scenario_missing_ask(ask, package), None, package, package.get("name"))
-    # The threat is what the scenario emulates: the threat package, else the scenario itself; never
-    # the case title, which names the remediation (UX round 1 of #2485).
-    threat = (package or {}).get("name") or (found or {}).get("name") or None
-    checks_ran, version_check_failed = case_checks(getattr(case, "validations", None), events)
-    out = complete_ask(
-        ask,
-        found,
-        package,
-        threat,
-        patch_case=getattr(case, "remediation_kind", None) in PATCH_KINDS,
-        checks_ran=checks_ran,
-        version_check_failed=version_check_failed,
-        atomic=atomic,
-        scoped=scoped,
-        approved=len(approved_inject_ids(payload) or []) if scoped else 0,
-    )
-    if atomic or not found or not found.get("scenario_id"):
-        return out
-    out = _with_other_scenario(out, found, latest)
-    errors = await healthcheck.scenario_errors(db, user_id, found["scenario_id"])
-    # #6665: read whatever the healthcheck answers: a step with no expectation fails no check and is not run.
-    rows = (
-        None
-        if launches_nothing(payload, ask)
-        else await healthcheck.scenario_injects(db, user_id, found["scenario_id"])
-    )
-    left_out = healthcheck.steps_left_out(rows, out.get("options"), payload)
-    if errors is not None:
-        # #6171: a collector error is judged per inject, against the injects each option plays.
-        coverage = (
-            await healthcheck.scenario_coverage(db, user_id, rows) if healthcheck.COLLECTOR_CHECK in errors else None
-        )
-        return healthcheck.apply_errors(out, errors, payload=payload, coverage=coverage, left_out=left_out)
-    # #5552: the platform could not read it; a healthcheck the filing agent read and recorded leads instead.
-    recorded = healthcheck.recorded_healthcheck(payload)
-    if recorded is not None:
-        failed, warned = recorded
-        return healthcheck.apply_errors(out, failed, payload=payload, warnings=warned, left_out=left_out)
-    reason = healthcheck.last_unread_reason()
-    return healthcheck.apply_errors(out, None, payload=payload, reason=reason, left_out=left_out)

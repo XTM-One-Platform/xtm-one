@@ -27,9 +27,10 @@ from app.core.database import get_db
 from app.models.ctem_signal import LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS
 from app.models.user import User
 from app.services import ctem_access
-from app.services import ctem_case_loop as case_loop
 from app.services import ctem_scope_gate_store as scope_gate
 from app.services import ctem_signals as signals
+from app.services.ctem.cases import case_publish, signal_admission, signal_record
+from app.services.ctem.scoping import pending_events
 from app.services.ctem_loop_stream import publish_signal_update
 from app.services.organizations import get_primary
 
@@ -1002,7 +1003,7 @@ async def record_ctem_signal(
         raise HTTPException(status_code=403, detail=reason)
     organization_id = await _organization_id(db)
     try:
-        row, created = await signals.record_signal(
+        row, created = await signal_record.record_signal(
             db,
             organization_id=organization_id,
             signal=signals.SignalInput(
@@ -1030,9 +1031,9 @@ async def record_ctem_signal(
         ) from exc
     except signals.SignalError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    pending = await scope_gate.evaluate_after_record(db, row, created=created)
+    pending = await signal_admission.evaluate_after_record(db, row, created=created)
     await db.commit()
-    await case_loop.publish_pending(pending)
+    await case_publish.publish_pending(pending)
     await publish_signal_update(db, row)
     return {"created": created, "signal": signals.to_dict(row)}
 
@@ -1062,7 +1063,7 @@ async def evaluate_ctem_signals(
     """
     _require_xtm_one()
     page = body or SignalEvaluatePage()
-    pending = case_loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     answer = await scope_gate.evaluate_open(
         db,
         organization_id=await _organization_id(db),
@@ -1073,7 +1074,7 @@ async def evaluate_ctem_signals(
         cursor=str(page.cursor) if page.cursor else None,
     )
     await db.commit()
-    await case_loop.publish_pending(pending)  # ctem_signal.triaged per changed verdict (#1409)
+    await case_publish.publish_pending(pending)  # ctem_signal.triaged per changed verdict (#1409)
     return answer
 
 
@@ -1133,7 +1134,7 @@ async def apply_ctem_vulnerability_policy(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     pending = answer.pop("pending", None)
     await db.commit()
-    await case_loop.publish_pending(pending)
+    await case_publish.publish_pending(pending)
     return answer
 
 
@@ -1484,7 +1485,6 @@ async def rollback_attack_surface_provider_added(
     """
     _require_xtm_one()
     from app.services import ctem_attack_surface as surface
-    from app.services import ctem_case_loop as case_loop
 
     result = await surface.rollback_provider_added_pass(
         db, await _organization_id(db), pass_at=body.pass_at, dry_run=body.dry_run
@@ -1492,7 +1492,7 @@ async def rollback_attack_surface_provider_added(
     await db.commit()
     pending = result.pop("pending", None)
     if pending is not None:
-        await case_loop.publish_pending(pending)
+        await case_publish.publish_pending(pending)
     return result
 
 
@@ -1554,7 +1554,7 @@ async def reraise_attack_surface_baseline(
     await db.commit()
     pending = result.pop("pending", None)
     if pending is not None:
-        await case_loop.publish_pending(pending)
+        await case_publish.publish_pending(pending)
     return result
 
 
@@ -1605,7 +1605,7 @@ async def relabel_openaev_finding_signals(
     _require_xtm_one()
     from app.services.ctem_openaev_finding_relabel import relabel_openaev_finding_signals as relabel
 
-    pending = case_loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     try:
         result = await relabel(
             db,
@@ -1618,7 +1618,7 @@ async def relabel_openaev_finding_signals(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     await db.commit()
-    await case_loop.publish_pending(pending)
+    await case_publish.publish_pending(pending)
     return result
 
 
@@ -1670,7 +1670,7 @@ async def evaluate_ctem_signal(
     row = await signals.get_signal(db, signal_id, organization_id=await _organization_id(db), recorded_by=None)
     if row is None:
         raise HTTPException(status_code=404, detail="No such signal")
-    pending = case_loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     try:
         decision = await scope_gate.evaluate_one(db, row, evaluator_id=admin.id, events=pending)
     except scope_gate.RelatedReadUnfinishedError as exc:
@@ -1679,7 +1679,7 @@ async def evaluate_ctem_signal(
     if decision is None:
         raise HTTPException(status_code=409, detail="This signal opened a case: the case step owns it now")
     await db.commit()
-    await case_loop.publish_pending(pending)  # ctem_signal.triaged when the verdict changed (#1409)
+    await case_publish.publish_pending(pending)  # ctem_signal.triaged when the verdict changed (#1409)
     return signals.to_dict(row)
 
 

@@ -327,7 +327,7 @@ def _has_label(labels: Iterable[str], label: str) -> bool:
 
 def _reads_already(shown: str, version: str, finding: Mapping[str, Any]) -> bool:
     """Whether a running version *shown* is *version* of the finding's own product, whatever its spelling (pure)."""
-    from app.services.ctem_case_versions import matches_case
+    from app.services.ctem.assets.inventory_rows import matches_case
 
     if not shown.endswith(f" {version}"):
         return False
@@ -1365,10 +1365,11 @@ def _status_of(
     Each version is compared with the fix of its own release line (``ctem_case_versions.status_on_own_line``, the
     rule of the inventory reads). One below its fix is below; with several lines, or on an operating system, one that cannot be
     compared keeps the device from reading fixed, and *reason* says why. The fix is the one of the version that
-    decided. ``None`` status: nothing was compared. *flaw*: ``ctem_case_versions.CaseFlaw``.
+    decided. ``None`` status: nothing was compared. *flaw*: ``case_flaw.CaseFlaw``.
     """
     from app.services import ctem_version_verdict as verdicts
-    from app.services.ctem_case_versions import NO_FLAW, status_on_own_line
+    from app.services.ctem.assets.case_flaw import NO_FLAW
+    from app.services.ctem_case_versions import status_on_own_line
 
     fixes = _fixes(fix)
     system = own_lines(product, fixes) is not None
@@ -1406,12 +1407,12 @@ def _validated_by_asset(
     *fix*, the one of *fix_product*. #6694: a version no fix can be compared with has no ``status``;
     ``status_reason`` says why.
     """
-    from app.services import ctem_version_match as matching
     from app.services import ctem_version_verdict as verdicts
-    from app.services.ctem_case_versions import FIX_NOT_KNOWN_FOR_LINE
+    from app.services.ctem.assets import validated_versions
+    from app.services.ctem.assets.inventory_rows import FIX_NOT_KNOWN_FOR_LINE
 
     out: dict[str, dict[str, Any]] = {}
-    for read in matching.validated_versions(validations):
+    for read in validated_versions.validated_versions(validations):
         name = folded_text.fold(read.get("asset"))
         if not name or name in out:
             continue
@@ -1573,6 +1574,7 @@ def fold(
     from app.services import ctem_case_check_evidence as evidence
     from app.services import ctem_case_versions as case_versions
     from app.services import ctem_version_verdict as verdicts
+    from app.services.ctem.assets import inventory_rows
     from app.services.ctem.core.check_results import VERSION_REMEDIATIONS
     from app.services.ctem_case_assets import PROVENANCE_ISSUE
 
@@ -1857,7 +1859,7 @@ def fold(
         reading = row["version_status"] if row["version_status"] in _PLACED else None
         # #6757: a build line places the system even when the case holds its fix and another product decides the row.
         on_line = by_build and any(verdicts.build_line(b) for b in builds)
-        if reading is None and (on_line or reason == case_versions.FIX_NOT_KNOWN_FOR_LINE):
+        if reading is None and (on_line or reason == inventory_rows.FIX_NOT_KNOWN_FOR_LINE):
             reading = _NO_LINE
         placed: dict[str, Any] = {
             "reading": reading if not by_source or row["reading_at"] else None,
@@ -2151,7 +2153,7 @@ async def _reference_subjects(
 ) -> list[ReferenceSubject]:
     """The signals of the case whose subject is an OpenAEV reference (#6699): one statement."""
     from app.models.ctem_signal import CtemSignal as S
-    from app.services.ctem_case_devices import listed_assets
+    from app.services.ctem.assets.listed_names import listed_assets
     from app.services.ctem_object_references import FINDING, object_reference
 
     found = await db.execute(
@@ -2336,8 +2338,8 @@ def gate_assets(decision: Any) -> list[str]:
     reached a primary asset (``reconcile.primary_assets`` and each scope source's ``chain``). A name match is
     kept: the table flags it inferred and its state stays ``no_data`` until a source reads the device.
     """
+    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
     from app.services.ctem_object_references import object_reference
-    from app.services.ctem_primary_assets import is_opaque_identifier
 
     if not isinstance(decision, Mapping):
         return []

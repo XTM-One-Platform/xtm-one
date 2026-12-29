@@ -1006,7 +1006,7 @@ class EvidenceHealthPass(BaseModel):
     cadence_hours: int = Field(default=24, ge=1, le=24 * 30)
 
 
-#: One source of a trigger path as ``provider:kind`` (``ctem_signal_sources.source_key``); the kind is
+#: One source of a trigger path as ``provider:kind`` (``source_paths.source_key``); the kind is
 #: checked against ``ctem_signal_sources.SOURCE_KINDS`` in the validator, so a new kind (``sync``,
 #: ``webhook``, ``cases_reader``) is never refused here (#3929: ``okta:sync`` and ``runzero:sync``).
 _SOURCE_KEY = re.compile(r"^[a-z0-9_-]{1,40}:([a-z_]{1,20})(:[a-z0-9_]{1,40})?$")
@@ -1041,7 +1041,8 @@ class SignalSourcesSettings(BaseModel):
     @field_validator("excluded_integrations")
     @classmethod
     def _clean_excluded_integrations(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
-        from app.services.ctem_signal_sources import OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
+        from app.services.ctem.signals.source_paths import PATH_SOURCES
+        from app.services.ctem_signal_sources import OAUTH_DEFAULT_INTEGRATION
 
         known = {s.key for sources in PATH_SOURCES.values() for s in sources}
         out: dict[str, list[str]] = {}
@@ -1086,7 +1087,8 @@ class SignalSourcesSettings(BaseModel):
     @field_validator("excluded", "included")
     @classmethod
     def _clean_excluded(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
-        from app.services.ctem_signal_sources import PATH_SOURCES, SOURCE_KINDS
+        from app.services.ctem.signals.source_paths import PATH_SOURCES
+        from app.services.ctem_signal_sources import SOURCE_KINDS
 
         out: dict[str, list[str]] = {}
         for path, keys in value.items():

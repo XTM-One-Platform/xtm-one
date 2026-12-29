@@ -54,7 +54,7 @@ whoever it is routed to (#5195). A folded card whose technique the decision alre
 another root cause says so on the decision: the person sees the contradiction, never two cards.
 
 A cancel written here carries :data:`PLATFORM_CANCEL_KEY` in its payload: it is never a
-person's cancel under #4312 (``ctem_case_loop.held_decision``, ``ctem_case_stall``).
+person's cancel under #4312 (``risk_facts.held_decision``, ``ctem_case_stall``).
 """
 
 from __future__ import annotations
@@ -738,7 +738,7 @@ class Applied:
 
 
 def _technique(value: object) -> str:
-    from app.services.ctem_cases_view import normalised_technique
+    from app.services.ctem.cases.case_facts import normalised_technique
 
     return normalised_technique(str(value or ""))
 
@@ -819,7 +819,7 @@ def applied_rule_changes(pushed: object, integration: object = None, at: object 
     no root cause (it matches any, a rule deployed for the technique is the fix whatever the cause);
     a pushed text naming no technique covers nothing.
     """
-    from app.services.ctem_cases_view import normalised_technique
+    from app.services.ctem.cases.case_facts import normalised_technique
 
     found = re.findall(r"\bT\d{4}(?:\.\d{3})?\b", str(pushed or ""), re.IGNORECASE)
     techniques = list(dict.fromkeys(normalised_technique(t) for t in found))
@@ -921,7 +921,7 @@ def mobilize_change(payload: object) -> dict[str, Any] | None:
     ``approved_artefact`` carries; its asset scope ``asset_id`` (``None``: tenant-wide). A decision
     naming no technique approved no detection change this module can match.
     """
-    from app.services.ctem_cases_view import techniques_in
+    from app.services.ctem.cases.case_facts import techniques_in
 
     if not isinstance(payload, Mapping):
         return None
@@ -991,6 +991,7 @@ async def settle_gaps_covered_by_applied(db: Any, case_id: uuid.UUID, *, now: da
     from app.models.ctem_case import CtemCaseEvent
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
     from app.services import ctem_cases_view as view_of
+    from app.services.ctem.cases import case_facts
     from app.services.ctem_detection_gap_merge import GAP_PREFIX
     from app.services.fleet_health_cards import card_in_hand
 
@@ -1018,7 +1019,7 @@ async def settle_gaps_covered_by_applied(db: Any, case_id: uuid.UUID, *, now: da
         asset = str(payload.get("asset_id") or "").strip()
         # A fix card may hold several techniques of one asset (#5659): settled only when each is covered.
         named = [t for t in [*(payload.get("techniques") or []), payload.get("technique")] if t]
-        techniques = list(dict.fromkeys(view_of.normalised_technique(str(t)) for t in named))
+        techniques = list(dict.fromkeys(case_facts.normalised_technique(str(t)) for t in named))
         per_technique = [view_of.covering_changes(changes, t, asset) for t in techniques]
         if not techniques or not all(per_technique):
             continue

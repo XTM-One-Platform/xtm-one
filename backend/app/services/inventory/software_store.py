@@ -56,7 +56,7 @@ from app.models.organization_asset import (
 )
 from app.services import ctem_product_identity as identity_match
 from app.services import software_names
-from app.services.ctem_case_versions import PUBLISHER_SUFFIXES, publisher_key
+from app.services.ctem.assets.inventory_rows import PUBLISHER_SUFFIXES, publisher_key
 from app.services.inventory import asset_identity as identity
 from app.services.inventory.asset_platforms import asset_platforms
 
@@ -234,7 +234,7 @@ def fold_software_keys(keys: Iterable[SoftwareKey]) -> dict[SoftwareKey, Softwar
     """The software each raw key belongs to, publishers folded (#4119; pure, testable).
 
     Two sources rarely spell a publisher alike (``Google``, ``Google LLC``, ``Google, LLC``):
-    the vendor is folded with ``ctem_case_versions.publisher_key``, the rule the CTEM reads
+    the vendor is folded with ``inventory_rows.publisher_key``, the rule the CTEM reads
     (``find_assets_running``) already apply. A key with no vendor joins the one software of
     the same product and ecosystem whose vendor is known; with no such software, or several
     publishers, it stays its own. Two publishers sharing a product name stay two software.

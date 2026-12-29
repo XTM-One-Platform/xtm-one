@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, and_, cast, func, or_, select, text, update
+from sqlalchemy import String, and_, cast, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -36,15 +36,24 @@ from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions
 from app.services import ctem_cases as rules
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem.core import check_results
+from app.services.ctem.cases import (
+    case_announce,
+    case_event_rows,
+    case_merge,
+    close_cancel,
+    relevance_record,
+    scoping_verdicts,
+    signal_joins,
+)
+from app.services.ctem.core import check_results, clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-from app.services.ctem.signals.case_link import SIGNAL_HELD
-from app.services.ctem_case_scoping_origin import mark_merged_scoping, not_affected_cases
+from app.services.ctem.risks import close_reasons
+from app.services.ctem.scoping import case_history, case_relevance, same_upgrade
 from app.services.ctem_fixed_version import fold_by_platform
 
 if TYPE_CHECKING:
+    from app.services.ctem.scoping.pending_events import PendingEvents
     from app.services.ctem_accepted_risks import Acceptance
-    from app.services.ctem_case_loop import PendingEvents
     from app.services.ctem_case_split_inherit import Inheritance
 
 logger = logging.getLogger(__name__)
@@ -54,39 +63,21 @@ MAX_PAGE = 200
 
 #: The scope gate severity a reader case takes from its priority (dev-docs/ctem-cases.md section 4.3).
 PRIORITY_SEVERITY: dict[str, str] = {"critical": "P1", "high": "P2", "medium": "P3", "low": "P3"}
-#: The case event that records a case was announced to the loop (``ctem_case.opened`` raised).
-ANNOUNCED = "announced"
 
 
-def announce(
-    db: AsyncSession, case: CtemCase, events: PendingEvents | None, at: datetime, *, reason: str | None = None
-) -> None:
-    """Queue ``ctem_case.opened`` for *case* and record it with an ``announced`` event, so it is raised once.
-
-    Nothing is written without *events*: the scheduled backfill
-    (``ctem_case_loop.announce_unannounced``) announces the case later.
-    """
-    if events is None:
-        return
-    from app.services import ctem_case_loop as loop
-
-    db.add(_event(case.id, SYSTEM_ACTOR, ANNOUNCED, to_value=loop.CASE_OPENED, reason=reason, at=at))
-    events.verticals.add(case.vertical)
-    events.frame(case, "created", at)
-    # The event is dated at the case's creation, whenever it is raised (the backfill runs hourly).
-    events.add(loop.CASE_OPENED, loop.opened_data(case), loop.case_event_id(loop.CASE_OPENED, case, "open"))
 
 
 def _state_event(case: CtemCase, events: PendingEvents | None, at: datetime) -> None:
     """Queue ``ctem_case.resolved`` or ``ctem_case.reopened`` for a state the recompute just wrote."""
     if events is None:
         return
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_topics
+    from app.services.ctem.scoping import pending_events
 
-    name = loop.CASE_RESOLVED if case.state == "resolved" else loop.CASE_REOPENED
+    name = case_topics.CASE_RESOLVED if case.state == "resolved" else case_topics.CASE_REOPENED
     events.verticals.add(case.vertical)
     events.frame(case, "state", at)
-    events.add(name, loop.case_data(case), loop.case_event_id(name, case, at.isoformat()))
+    events.add(name, pending_events.case_data(case), case_topics.case_event_id(name, case, at.isoformat()))
 
 
 def _rank(case: CtemCase, members: list[SourceIssue], now: datetime) -> bool:
@@ -95,17 +86,17 @@ def _rank(case: CtemCase, members: list[SourceIssue], now: datetime) -> bool:
     *members* are the open issues of the case this read sees. True when the
     severity changed.
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_severity
 
     if not members or case.state not in OPEN_STATES:
         return False
     severity = PRIORITY_SEVERITY[rules.default_priority(members)]
     current = case.severity
-    if current in loop.DEFAULT_SLA_HOURS and loop.severity_rank(current) <= loop.severity_rank(severity):
+    if current in case_severity.DEFAULT_SLA_HOURS and case_severity.severity_rank(current) <= case_severity.severity_rank(severity):
         return False
     case.severity = severity
-    due = now + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
-    sla = rules.as_utc(case.sla_due_at)
+    due = now + timedelta(hours=case_severity.DEFAULT_SLA_HOURS[severity])
+    sla = clock.as_utc(case.sla_due_at)
     if sla is None or sla > due:
         case_due.move_sla(case, due)
     return True
@@ -122,10 +113,10 @@ def _rerank(case: CtemCase, members: list[SourceIssue], now: datetime) -> bool:
     severity = PRIORITY_SEVERITY[rules.default_priority(members)]
     if case.severity == severity:
         return False
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_severity
 
     case.severity = severity
-    case_due.move_sla(case, now + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity]))
+    case_due.move_sla(case, now + timedelta(hours=case_severity.DEFAULT_SLA_HOURS[severity]))
     return True
 
 
@@ -143,18 +134,8 @@ def _reprioritize(
         db.add(moved)
 
 
-def _most_urgent(cases: Iterable[CtemCase]) -> str | None:
-    """The most urgent severity (P1 first) among *cases*, ``None`` when none holds one (#5690)."""
-    from app.services import ctem_case_loop as loop
-
-    held = [c.severity for c in cases if c.severity in loop.DEFAULT_SLA_HOURS]
-    return min(held, key=loop.severity_rank) if held else None
 
 
-def _earliest(values: Iterable[datetime | None]) -> datetime | None:
-    """The earliest of *values* in UTC, ``None`` when none is set (#5690)."""
-    found = [v for v in (rules.as_utc(x) for x in values) if v is not None]
-    return min(found) if found else None
 
 
 def _split_due(origins: Iterable[CtemCase], at: datetime) -> CtemCase | None:
@@ -162,9 +143,9 @@ def _split_due(origins: Iterable[CtemCase], at: datetime) -> CtemCase | None:
     dated = [
         (due, c)
         for c in origins
-        if (due := rules.as_utc(c.due_at)) is not None
+        if (due := clock.as_utc(c.due_at)) is not None
         and due >= at
-        and (case_due.is_chosen(c) or due != rules.as_utc(c.sla_due_at))
+        and (case_due.is_chosen(c) or due != clock.as_utc(c.sla_due_at))
     ]
     return min(dated, key=lambda pair: pair[0])[1] if dated else None
 
@@ -182,18 +163,18 @@ def _split_priority(
     #6024: a case is never born overdue on a date before its creation: an origin due date or SLA already
     past at *now* is not copied, and the case takes ``now`` plus the severity's default SLA hours.
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_severity
 
     read = [issues[m] for m in moved if issues and m in issues]
-    severity = PRIORITY_SEVERITY[rules.default_priority(read)] if read else _most_urgent(origins)
+    severity = PRIORITY_SEVERITY[rules.default_priority(read)] if read else case_merge.most_urgent(origins)
     if severity is None:
         return None, None, None
-    own = now + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
-    at = rules.as_utc(now) or now
-    held = (rules.as_utc(c.sla_due_at) for c in origins if c.severity == severity)
-    sla = _earliest(d for d in held if d is not None and d >= at) or own
+    own = now + timedelta(hours=case_severity.DEFAULT_SLA_HOURS[severity])
+    at = clock.as_utc(now) or now
+    held = (clock.as_utc(c.sla_due_at) for c in origins if c.severity == severity)
+    sla = case_merge.earliest(d for d in held if d is not None and d >= at) or own
     dated = _split_due(origins, at)
-    return severity, sla, rules.as_utc(dated.due_at) if dated is not None else sla
+    return severity, sla, clock.as_utc(dated.due_at) if dated is not None else sla
 
 
 def _split_trigger_path(signals: Iterable[Any], origins: Iterable[CtemCase]) -> str:
@@ -206,62 +187,16 @@ def _split_trigger_path(signals: Iterable[Any], origins: Iterable[CtemCase]) -> 
     floor = datetime.max.replace(tzinfo=UTC)
     named = [s for s in signals if str(getattr(s, "trigger_path", "") or "").strip()]
     if named:
-        first = min(named, key=lambda s: rules.as_utc(getattr(s, "first_seen_at", None)) or floor)
+        first = min(named, key=lambda s: clock.as_utc(getattr(s, "first_seen_at", None)) or floor)
         return str(first.trigger_path).strip()[:30]
     paths = {str(c.trigger_path).strip() for c in origins if str(getattr(c, "trigger_path", "") or "").strip()}
     return paths.pop()[:30] if len(paths) == 1 else "new_vulnerability"
 
 
-def _take_priority(target: CtemCase, merged: list[CtemCase], *, born: datetime | None = None) -> str | None:
-    """#5690: the survivor of a merge takes the most urgent severity and its earliest SLA; never relaxes.
-
-    *merged* leaves out the cases scoped ``proven not affected`` (#6450): their urgency is settled.
-
-    The severity is the most urgent of the survivor and the *merged* cases; the SLA the earliest
-    ``sla_due_at`` among the cases holding that severity, the survivor's due date with it unless someone
-    chose one (#6869); a survivor with no due date takes the earliest one chosen on a merged case, else its
-    SLA. Answers the line the merge's note records, else ``None``.
-
-    *born* is the creation of a split case its emptied source folds into: an SLA that ran out before is
-    not taken (#6024), the severity it goes with then gives its default SLA hours from *born*.
-    """
-    from app.services import ctem_case_loop as loop
-
-    undated = target.due_at is None
-    severity = _most_urgent([target, *merged])
-    changed: list[str] = []
-    if severity is not None:
-        held = [rules.as_utc(c.sla_due_at) for c in [target, *merged] if c.severity == severity]
-        dates = [d for d in held if d is not None]
-        sla = _earliest(d for d in dates if born is None or d >= born)
-        if sla is None and dates and born is not None:
-            sla = born + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
-        if loop.severity_rank(severity) < loop.severity_rank(target.severity):
-            changed.append(f"priority {target.severity or 'none'} -> {severity}")
-            target.severity = severity
-        current = rules.as_utc(target.sla_due_at)
-        if sla is not None and (current is None or sla < current):
-            changed.append(f"SLA {current.isoformat() if current else 'none'} -> {sla.isoformat()}")
-            case_due.move_sla(target, sla)
-    if undated and merged:
-        chosen = [c for c in merged if case_due.is_chosen(c)]
-        due = _earliest(c.due_at for c in chosen)
-        if due is not None:
-            target.due_set_by = next(c.due_set_by for c in chosen if rules.as_utc(c.due_at) == due)
-        else:
-            due = rules.as_utc(target.sla_due_at) or _earliest(c.due_at for c in merged)
-        if due is not None:
-            changed.append(f"due date none -> {due.isoformat()}")
-            target.due_at = due
-    return "; ".join(changed) or None
 
 
-#: #5690: the reason of the note a merge writes when the survivor takes a merged case's priority or dates.
-MERGE_PRIORITY_REASON = "taken from the merged cases (#5690)"
 
 
-def _event(case_id: uuid.UUID, actor: str, kind: str, **kw: Any) -> CtemCaseEvent:
-    return CtemCaseEvent(case_id=case_id, actor=actor, kind=kind, at=kw.pop("at", None) or datetime.now(UTC), **kw)
 
 
 def _split_member(member_id: str) -> tuple[str, str]:
@@ -269,27 +204,8 @@ def _split_member(member_id: str) -> tuple[str, str]:
     return source, external_id
 
 
-async def _scope_cases(
-    db: AsyncSession, organization_id: uuid.UUID, vertical: str, *, include_demo: bool = False
-) -> list[CtemCase]:
-    """The cases of one vertical; a demo case (#3475) only with *include_demo* (the list's filter).
-
-    The recompute, the split, the merge and the counts never see a demo case: it shares
-    its source's members and keys, so a source read must never move it.
-    """
-    query = select(CtemCase).where(CtemCase.organization_id == organization_id, CtemCase.vertical == vertical)
-    if not include_demo:
-        query = query.where(CtemCase.demo.is_(False))
-    return list((await db.execute(query)).scalars())
 
 
-async def _members(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[CtemCaseIssue]]:
-    out: dict[uuid.UUID, list[CtemCaseIssue]] = {cid: [] for cid in case_ids}
-    if not case_ids:
-        return out
-    for row in (await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id.in_(case_ids)))).scalars():
-        out.setdefault(row.case_id, []).append(row)
-    return out
 
 
 async def member_ids(db: AsyncSession, *, organization_id: uuid.UUID, vertical: str) -> list[str]:
@@ -297,7 +213,7 @@ async def member_ids(db: AsyncSession, *, organization_id: uuid.UUID, vertical: 
 
     One query of the two member columns (#4152): the read loaded every case of the vertical whole
     (its JSON columns included) and then every member row, 0.2 to 3.1 s on ctem.one (1,939 members).
-    A demo case is left out, as :func:`_scope_cases` leaves it out.
+    A demo case is left out, as :func:`~app.services.ctem.cases.case_merge.scope_cases` leaves it out.
     """
     query = (
         select(CtemCaseIssue.source, CtemCaseIssue.external_id)
@@ -353,13 +269,13 @@ async def apply_recompute(
 
     The recompute never builds a case (#1529): an issue whose fix no case
     holds is recorded as a signal (``ctem_source_signals``) and its case opens
-    through the scope gate and ``ctem_case_loop.open_from_signal`` only; an
+    through the scope gate and ``case_open.open_from_signal`` only; an
     issue joining an existing case records its signal too, joined to that case.
     ``created`` counts the cases those signals opened in this pass.
 
     *events* collects the case events (``ctem_case.opened`` on a new case,
     ``reopened`` and ``resolved`` on a state the read moved) for the caller to
-    publish after its commit (``ctem_case_loop.publish_pending``); a recompute
+    publish after its commit (``case_publish.publish_pending``); a recompute
     that changes nothing collects none. An open case takes the severity and SLA
     of the priority of the issues this read sees (:func:`_rank`).
     """
@@ -368,8 +284,8 @@ async def apply_recompute(
     # A member the declared version puts outside every affected range is closed with that reason (CTEM-11).
     not_affected = {i.member_id: i.not_affected for i in issues if i.not_affected}
     closed = list(dict.fromkeys([*closed, *not_affected]))
-    cases = await _scope_cases(db, organization_id, vertical)
-    members = await _members(db, [c.id for c in cases])
+    cases = await case_merge.scope_cases(db, organization_id, vertical)
+    members = await case_merge.members_by_case(db, [c.id for c in cases])
     by_id = {str(c.id): c for c in cases}
     # An upgrade case the asset inventory shows fixed on every asset leaves the case scope (#1252): an open
     # one resolves, a resolved one is not reopened by issues still open at source on a version nobody runs.
@@ -401,9 +317,10 @@ async def apply_recompute(
     # A resolved case closed by a decision holds while its issues stay as they were (#1646).
     decided = _decided_closures({c.id: history.get(c.id, []) for c in cases if c.state == "resolved"})
     from app.services import ctem_accepted_risks as ledger
+    from app.services.ctem.cases import acceptance_flaws
 
     flaws = {
-        e.case_id: ledger.flaws_of(e) for e in await ledger.entries_in_force(db, organization_id, vertical, now=now)
+        e.case_id: acceptance_flaws.flaws_of(e) for e in await ledger.entries_in_force(db, organization_id, vertical, now=now)
     }
     snapshots = [
         rules.CaseSnapshot(
@@ -476,7 +393,7 @@ async def apply_recompute(
                     done.add(member_id)
                     source, external_id = _split_member(member_id)
                     db.add(CtemCaseIssue(case_id=case.id, source=source, external_id=external_id, open=True))
-                    db.add(_event(case.id, actor, "issue_added", issue=member_id, at=now))
+                    db.add(case_event_rows.stamped_event(case.id, actor, "issue_added", issue=member_id, at=now))
                 if checkpoint:
                     await checkpoint()
             continue
@@ -497,18 +414,18 @@ async def apply_recompute(
                 case.fixed_versions = dict(plan.remediation.fixed_versions)
                 if case.fixed_version and case.fixed_version != held:
                     # Its open decisions were filed for the old target: each says so and is marked stale (#3484).
-                    from app.services.ctem_case_loop import queue_retargeted
-                    from app.services.ctem_decision_retarget import flag_open_decisions
+                    from app.services.ctem.cases.case_topics import queue_retargeted
+                    from app.services.ctem.cases.decision_recheck import flag_open_decisions
 
                     flagged = await flag_open_decisions(db, case, old=held, new=case.fixed_version, now=now)
                     # The flag asks for a refile; the event starts the case's run that does it (#3882).
                     queue_retargeted(events, case, old=held, new=case.fixed_version, flagged=flagged)
             for key in plan.add_keys:
-                db.add(_event(case.id, actor, "retargeted", to_value=key, at=now))
+                db.add(case_event_rows.stamped_event(case.id, actor, "retargeted", to_value=key, at=now))
         for member_id in plan.add:
             source, external_id = _split_member(member_id)
             db.add(CtemCaseIssue(case_id=case.id, source=source, external_id=external_id, open=True))
-            db.add(_event(case.id, actor, "issue_added", issue=member_id, at=now))
+            db.add(case_event_rows.stamped_event(case.id, actor, "issue_added", issue=member_id, at=now))
         # Every issue of the case this read sees is a signal too, joined to the case that holds its fix
         # (#1529); a re-read moves the signal's last sighting, never adds one.
         platform_maps: list[dict[str, str]] = []
@@ -523,9 +440,9 @@ async def apply_recompute(
             signal, created = await _source_signal(db, organization_id, seen[member_id], fix, now)
             counts["signals"] += int(created)
             if signal is not None:
-                from app.services import ctem_case_loop as loop
+                from app.services.ctem.cases import case_open
 
-                await loop.join_case(db, signal, case, events=events, now=now)
+                await case_open.join_case(db, signal, case, events=events, now=now)
         if platform_maps:
             # The fix of each platform follows what the members' source names now (#1572).
             platforms = fold_by_platform(platform_maps)
@@ -533,14 +450,14 @@ async def apply_recompute(
                 case.fixed_versions = platforms
         for member_id in plan.reopen:
             rows[member_id].open = True
-            db.add(_event(case.id, actor, "issue_reopened", issue=member_id, at=now))
+            db.add(case_event_rows.stamped_event(case.id, actor, "issue_reopened", issue=member_id, at=now))
         settled = set(plan.settled)
         for member_id in plan.resolve:
             rows[member_id].open = False
             evidence = not_affected.get(member_id) or (
-                rules.FIXED_BELOW_RUNNING if member_id in settled else rules.CLOSED_AT_SOURCE
+                close_reasons.FIXED_BELOW_RUNNING if member_id in settled else close_reasons.CLOSED_AT_SOURCE
             )
-            db.add(_event(case.id, actor, "issue_closed", issue=member_id, evidence=evidence, at=now))
+            db.add(case_event_rows.stamped_event(case.id, actor, "issue_closed", issue=member_id, evidence=evidence, at=now))
         if plan.add or plan.reopen or plan.resolve or plan.add_keys:
             counts["updated"] += 1
         if (
@@ -549,7 +466,7 @@ async def apply_recompute(
             and not await _keeps_acceptance(db, case, plan, now=now, events=events)
         ):
             db.add(
-                _event(
+                case_event_rows.stamped_event(
                     case.id,
                     SYSTEM_ACTOR,
                     "state",
@@ -578,9 +495,9 @@ async def apply_recompute(
             _state_event(case, events, now)
             if closing:
                 # A system close waits on nobody, as the loop's and a person's (#3560); a reopen cancels nothing.
-                await cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=now)
+                await close_cancel.cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=now)
         # The source issues this read sees escalate the case, never relax it; a case of signals alone
-        # keeps the severity of its decision record (ctem_case_loop.open_from_signal).
+        # keeps the severity of its decision record (case_open.open_from_signal).
         still_open = [
             seen[m] for m, row in rows.items() if m in seen and (row.open or m in plan.reopen) and m not in plan.resolve
         ]
@@ -609,16 +526,17 @@ async def _keeps_acceptance(
     An accepted case resolves only once all its entry covers is proven fixed; one resolved that way whose issues
     return with nothing new goes back under the same entry (written here).
     """
-    from app.services import ctem_accepted_risk_fixed as fixed
+    from app.services.ctem.cases import acceptance_settle
+    from app.services.ctem.scoping import acceptance_restore
 
     if case.state == "accepted_risk":
         await db.flush()
         in_inventory = plan.evidence == rules.FIXED_IN_INVENTORY
-        why = await fixed.not_proven(db, case, now=now, inventory=in_inventory)
+        why = await acceptance_settle.not_proven(db, case, now=now, inventory=in_inventory)
         if why:
             logger.info("CTEM #6841: case %s stays accepted: %s", case.id, why)
         return bool(why)
-    return case.state == "resolved" and await fixed.restore(db, case, now=now, events=events)
+    return case.state == "resolved" and await acceptance_restore.restore(db, case, now=now, events=events)
 
 
 async def remap_members(
@@ -648,8 +566,8 @@ async def remap_members(
         return counts
     from app.services import ctem_accepted_risks as ledger
 
-    cases = await _scope_cases(db, organization_id, vertical)
-    members = await _members(db, [c.id for c in cases])
+    cases = await case_merge.scope_cases(db, organization_id, vertical)
+    members = await case_merge.members_by_case(db, [c.id for c in cases])
     for case in cases:
         rows = {f"{r.source}:{r.external_id}": r for r in members.get(case.id, [])}
         had_members = bool(rows)
@@ -662,7 +580,7 @@ async def remap_members(
                 await db.delete(row)
                 rows.pop(old)
                 pinned = [p for p in pinned if p != old]
-                db.add(_event(case.id, actor, "note", issue=old, reason=retired_line, at=now))
+                db.add(case_event_rows.stamped_event(case.id, actor, "note", issue=old, reason=retired_line, at=now))
                 counts["retired"] += 1
                 continue
             kept = rows.get(new)
@@ -677,7 +595,7 @@ async def remap_members(
             rows.pop(old)
             pinned = list(dict.fromkeys(new if p == old else p for p in pinned))
             db.add(
-                _event(
+                case_event_rows.stamped_event(
                     case.id,
                     actor,
                     "note",
@@ -693,7 +611,7 @@ async def remap_members(
             case.pinned_issues = pinned
         if had_members and not rows and case.state in OPEN_STATES:
             db.add(
-                _event(
+                case_event_rows.stamped_event(
                     case.id,
                     SYSTEM_ACTOR,
                     "state",
@@ -709,7 +627,7 @@ async def remap_members(
             case.resolution_kind = rules.RETIRED_KIND
             _state_event(case, events, now)
             # Nothing is left to act on: its open items and timers end with it (#3560).
-            await cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=now)
+            await close_cancel.cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=now)
             counts["resolved"] += 1
     await db.flush()
     return counts
@@ -729,11 +647,13 @@ async def _source_signal(
     gate failure leaves the signal ``new`` for the on-demand pass.
     """
     from app.services import ctem_signals, ctem_source_signals
+    from app.services.ctem.cases import signal_record
 
     inp = ctem_source_signals.signal_of(issue, fix)
     if inp is None:
         return None, False
-    from app.services.ctem_signal_sources import excluded_sources, reader_excluded, source_key
+    from app.services.ctem.signals.source_paths import source_key
+    from app.services.ctem_signal_sources import excluded_sources, reader_excluded
 
     # #2583 note of 27 Nov 2026: the reader honours the source switches, read once per session.
     cache = db.info.setdefault("ctem_excluded_sources", {})
@@ -743,7 +663,7 @@ async def _source_signal(
         return None, False
     inp.evidence[ctem_signals.SOURCE_KEY_EVIDENCE] = source_key(inp.source_provider, "cases_reader")
     async with db.begin_nested():
-        row, created = await ctem_signals.record_signal(
+        row, created = await signal_record.record_signal(
             db,
             organization_id=organization_id,
             signal=inp,
@@ -752,24 +672,10 @@ async def _source_signal(
             now=now,
         )
     if created:
-        await _gate(db, row, now)
+        await case_merge.gate(db, row, now)
     return row, created
 
 
-async def _gate(db: AsyncSession, row: Any, now: datetime) -> None:
-    """Run the scope gate on a source signal; a failure leaves it ``new`` for the on-demand pass (logged)."""
-    import logging
-
-    from app.services import ctem_scope_gate_store as gate_store
-
-    try:
-        async with db.begin_nested():
-            # #1953: this pass holds signal row locks: no remote read (#2171).
-            await gate_store.evaluate(db, row, now=now, remote_reads=False)
-    except Exception:
-        logging.getLogger(__name__).warning(
-            "CTEM scope gate not run on source signal %s; it stays new", row.id, exc_info=True
-        )
 
 
 def _accepted_flaws(
@@ -784,8 +690,6 @@ def _accepted_flaws(
 
 #: #6726: the flaws one recompute sends from accepted cases back to the scope gate at most; the next takes the rest.
 LEAVE_MAX = 25
-#: The note the accepted case's history gets for each of them.
-LEFT_NOTE = "not among the flaws accepted on this case. It is decided on its own; the acceptance is unchanged."
 
 
 async def _leave_acceptance(
@@ -833,10 +737,10 @@ async def _leave_acceptance(
             await db.delete(row)
             rows.remove(row)
         name = leaving[member_id].cve or leaving[member_id].name
-        db.add(_event(case.id, SYSTEM_ACTOR, "note", issue=member_id, reason=f"{name}: {LEFT_NOTE}", at=now))
+        db.add(case_event_rows.stamped_event(case.id, SYSTEM_ACTOR, "note", issue=member_id, reason=f"{name}: {case_merge.LEFT_NOTE}", at=now))
         await db.flush()
         for signal in recorded.get(member_id, []):
-            await _gate(db, signal, now)
+            await case_merge.gate(db, signal, now)
     if going and checkpoint:
         await checkpoint()
     return len(going), waiting
@@ -846,20 +750,20 @@ async def _case_of_signal(
     db: AsyncSession, signal: Any, *, vertical: str, events: PendingEvents | None, now: datetime
 ) -> CtemCase | None:
     """The case a source signal opened or joined: ``open_from_signal`` is the only way in (#1529)."""
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_open
 
     if signal.case_id is not None:
         return await db.get(CtemCase, signal.case_id)
-    from app.services import ctem_case_opening
+    from app.services.ctem.scoping import opening_pause
 
     # #1951: while case opening is paused the signal waits, confirmed with no case.
-    if not await ctem_case_opening.is_on(db, vertical):
+    if not await opening_pause.is_on(db, vertical):
         return None
     # A case opened here is stamped when it is written, not at the start of the read (*now*), which
     # can be minutes earlier on a long source read (ctem-case-stamps-pass-start-not-creation).
     opened_at = max(now, datetime.now(UTC))
     async with db.begin_nested():
-        return await loop.open_from_signal(db, signal, vertical=vertical, events=events, now=opened_at)
+        return await case_open.open_from_signal(db, signal, vertical=vertical, events=events, now=opened_at)
 
 
 async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None, events: Any = None) -> int:
@@ -867,7 +771,8 @@ async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None, e
 
     How many moved. The caller commits, then publishes *events*.
     """
-    from app.services.ctem_accepted_risk_fixed import EXPIRED, close_if_fixed
+    from app.services.ctem.cases.acceptance_settle import close_if_fixed
+    from app.services.ctem_accepted_risk_fixed import EXPIRED
 
     now = now or datetime.now(UTC)
     rows = (
@@ -891,7 +796,7 @@ async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None, e
             expired += 1
             continue
         db.add(
-            _event(
+            case_event_rows.stamped_event(
                 case.id,
                 SYSTEM_ACTOR,
                 "state",
@@ -910,20 +815,20 @@ async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None, e
 async def close_without_retest_answered(db: AsyncSession, case: CtemCase) -> bool:
     """Whether a person decided to close the case without its passing re-test (#1675, #4636, #6601).
 
-    The newest answer on the close decides (``ctem_close_decision.newest_close_answer``): the
+    The newest answer on the close decides (``close_answers.newest_close_answer``): the
     ``ctem.close_without_retest`` card, or the option ``close_not_exposed`` on another ``ctem.`` gate (one card
     per intent, #4636). An answer that declined the close, or words nobody read yet, is no close.
     """
-    from app.services import ctem_close_decision as close_decision
+    from app.services.ctem.cases import close_answers
 
-    newest = await close_decision.newest_close_answer(db, case)
-    return newest is not None and newest.verdict == close_decision.CLOSES
+    newest = await close_answers.newest_close_answer(db, case)
+    return newest is not None and newest.verdict == close_answers.CLOSES
 
 
 async def dismissal_answer(db: AsyncSession, case_id: uuid.UUID) -> CtemCaseEvent | None:
     """The newest gate of the case a person answered with the close option (#2252), ``None`` when none.
 
-    Read from the case's gate events (``ctem_case_loop.record_gate``: kind ``gate``,
+    Read from the case's gate events (``threat_package.record_gate``: kind ``gate``,
     the outcome in ``to_value``, who answered in ``reason``, the option in ``evidence``).
     """
     rows = await db.scalars(
@@ -998,14 +903,14 @@ async def update_case(
     (the side findings it records keep that agent, never the person, as ``recorded_by_agent_id``).
 
     *decided_in_words_by* (#6279): the caller checked that this person answered a decision of this case in their
-    own words (``ctem_gate_answer.person_answered_decision``: answered, a user id, no component on their behalf)
+    own words (``gate_answers.person_answered_decision``: answered, a user id, no component on their behalf)
     and the agent read a close in them: a dismissal or a close without its re-test is that person's decision, as
     the option ``reject_and_close`` or ``close_not_exposed`` would be. The words are never re-read here. On a
     ``resolved`` close it is also the person who chose the close option of any decision of this case (#6506, #6601,
     ``ctem_gate_answer.answered_close``).
 
     *decision_item_id* (#6646) names that decision. An agent's ``not_relevant`` close the scoping or a proven
-    exposure holds reads what the person answered and when on it (``ctem_not_relevant_close.held``).
+    exposure holds reads what the person answered and when on it (``not_relevant_hold.held``).
 
     *closed_by_level* (#6601) is the level or the pin, and the fleet, the platform found lets this ``resolved``
     close run without its re-test (``ctem_close_decision.level_close``); *close_held* why it does not, for the
@@ -1020,24 +925,23 @@ async def update_case(
     is written then.
     """
     now = now or datetime.now(UTC)
-    due_at = rules.as_utc(due_at)
-    accepted_until = rules.as_utc(accepted_until)
+    due_at = clock.as_utc(due_at)
+    accepted_until = clock.as_utc(accepted_until)
     relevance_evidence: str | None = None
     new_relevance: dict[str, Any] | None = None
     if relevance is not None:
-        from app.services import ctem_case_loop as scoping
 
-        if scoping.scoping_verdict(note) is None:
-            raise rules.CaseRuleError(scoping.scoping_verdict_required("relevance"))
-        new_relevance = scoping.relevance_record(relevance)
+        if scoping_verdicts.scoping_verdict(note) is None:
+            raise rules.CaseRuleError(scoping_verdicts.scoping_verdict_required("relevance"))
+        new_relevance = relevance_record.relevance_record(relevance)
         relevance_evidence = json.dumps(new_relevance, sort_keys=True)
     exposure_evidence: str | None = None
     if exposure_read is not None:
-        from app.services import ctem_case_loop as scoping
+        from app.services.ctem.cases import exposure_read_record
 
-        if scoping.scoping_verdict(note) is None:
-            raise rules.CaseRuleError(scoping.scoping_verdict_required("exposure_read"))
-        exposure_evidence = json.dumps(scoping.exposure_read_record(exposure_read), sort_keys=True)
+        if scoping_verdicts.scoping_verdict(note) is None:
+            raise rules.CaseRuleError(scoping_verdicts.scoping_verdict_required("exposure_read"))
+        exposure_evidence = json.dumps(exposure_read_record.exposure_read_record(exposure_read), sort_keys=True)
     previous_team = getattr(case, "owner_group_id", None)
     if clear_owner:
         new_owner, new_team = None, None
@@ -1074,12 +978,12 @@ async def update_case(
                 or await close_without_retest_answered(db, case)
             )
         not_relevant_held: str | None = None
-        if state == "resolved" and resolution_kind == rules.NOT_RELEVANT and actor_kind == "agent":
-            from app.services import ctem_not_relevant_close as not_relevant
+        if state == "resolved" and resolution_kind == same_upgrade.NOT_RELEVANT and actor_kind == "agent":
+            from app.services.ctem.cases import not_relevant_hold
 
             # #6415, #6646: the scoping (this write's note first) or a proven exposure holds an agent's close until
             # a person decided it.
-            not_relevant_held = await not_relevant.held(
+            not_relevant_held = await not_relevant_hold.held(
                 db, case, now=now, note=note, relevance=new_relevance, decision_item_id=decision_item_id
             )
         rules.check_transition(
@@ -1104,12 +1008,13 @@ async def update_case(
         )
         if case.state in OPEN_STATES and state in CLOSED_STATES:
             from app.services import ctem_case_side_findings as side
+            from app.services.ctem.cases import side_finding_record
 
             # #4994: the side findings of the case become signals before any close; one that cannot
             # be recorded holds the close, with the reason. #6375: through the closer's own intake (an
             # agent's tool, a person's API), each outcome in *side_report* for the close's response.
             outcomes: list[Any] = []
-            failed = await side.record_pending_before_close(
+            failed = await side_finding_record.record_pending_before_close(
                 db,
                 case,
                 actor=actor,
@@ -1133,7 +1038,7 @@ async def update_case(
         # team is no change a reader sees: never a "Samuel Hassine -> Samuel Hassine" row).
         if owner_from != owner_to:
             db.add(
-                _event(
+                case_event_rows.stamped_event(
                     case.id,
                     actor,
                     "owner",
@@ -1146,15 +1051,15 @@ async def update_case(
         case.owner_user_id = new_owner
         case.owner_group_id = new_team
         # #5151: the pending decision cards follow the new owner (damped), else its fallback chain.
-        from app.services import ctem_decision_routing as decision_routing
+        from app.services.ctem.cases import decision_route
 
         # No flush here: the routing savepoint (begin_nested) flushes the new owner first, and a
         # failure there is logged, never raised, so the owner change cannot fail on routing.
-        await decision_routing.move_pending_cards(db, case, now=now)
+        await decision_route.move_pending_cards(db, case, now=now)
     # #6869: confirming the date shown (the SLA) chooses it too: it no longer moves with the SLA.
     if due_at is not None and (due_at != (shown_due := case_due.due_of(case)) or not case_due.is_chosen(case)):
         db.add(
-            _event(
+            case_event_rows.stamped_event(
                 case.id,
                 actor,
                 "due",
@@ -1172,18 +1077,17 @@ async def update_case(
 
             # Written for a person (#4361): ids, keys and tool names to the References line, a headline first.
             text_ = readable_note(text_, now=now) or text_
-        db.add(_event(case.id, actor, "note", reason=text_, at=now))
-        from app.services import ctem_case_loop as loop
+        db.add(case_event_rows.stamped_event(case.id, actor, "note", reason=text_, at=now))
 
         if relevance_evidence is not None:
             # The figures the header shows (#5329), at the note's instant, never parsed from its words.
-            db.add(_event(case.id, actor, loop.RELEVANCE_KIND, evidence=relevance_evidence, at=now))
+            db.add(case_event_rows.stamped_event(case.id, actor, case_relevance.RELEVANCE_KIND, evidence=relevance_evidence, at=now))
         if exposure_evidence is not None:
             # What the agent read for its exposure verdict (#5355), at the note's instant.
-            db.add(_event(case.id, actor, loop.EXPOSURE_READ_KIND, evidence=exposure_evidence, at=now))
+            db.add(case_event_rows.stamped_event(case.id, actor, scoping_verdicts.EXPOSURE_READ_KIND, evidence=exposure_evidence, at=now))
 
         # The SLA follows the newest scoping verdict (#4312): unproven keeps it indicative.
-        loop.apply_scoping_verdict(case, loop.scoping_verdict(note))
+        scoping_verdicts.apply_scoping_verdict(case, scoping_verdicts.scoping_verdict(note))
     if state is None and case.state == "accepted_risk" and (new_owner, new_team) != (previous_owner, previous_team):
         from app.services import ctem_accepted_risks as ledger
 
@@ -1211,7 +1115,7 @@ async def update_case(
             reason_text = reason_text or rules.NO_REASON_GIVEN
             evidence_text = evidence_text or f"dismissed by {who}: not relevant, no action"
         db.add(
-            _event(
+            case_event_rows.stamped_event(
                 case.id,
                 actor,
                 "state",
@@ -1226,7 +1130,7 @@ async def update_case(
             # A scoping close owes no re-test (#4466): the plan ends, named in the history.
             case.validation_plan = False
             ended = f"{rules.VALIDATION_PLAN_ENDED}: {evidence_text}" if evidence_text else rules.VALIDATION_PLAN_ENDED
-            db.add(_event(case.id, actor, "note", reason=ended[:2000], at=now))
+            db.add(case_event_rows.stamped_event(case.id, actor, "note", reason=ended[:2000], at=now))
         if case.state != state:
             # #6001: an edit of an accepted case's reason or date keeps the time it was accepted.
             case.state_since = now
@@ -1247,9 +1151,9 @@ async def update_case(
             case.accepted_until = None
         await _write_accepted_risk(db, case, was_accepted, accepted, actor=actor, actor_kind=actor_kind, now=now)
         if closing:
-            await cancel_on_close(db, case, state=state, actor=actor, actor_kind=actor_kind, now=now)
-            if state == "resolved" and case.resolution_kind in (rules.NOT_RELEVANT, rules.DISMISSED):
-                from app.services.ctem_case_loop import settle_waiting_of_closed_cause
+            await close_cancel.cancel_on_close(db, case, state=state, actor=actor, actor_kind=actor_kind, now=now)
+            if state == "resolved" and case.resolution_kind in (same_upgrade.NOT_RELEVANT, rules.DISMISSED):
+                from app.services.ctem.cases.coverage_cases import settle_waiting_of_closed_cause
 
                 # #5600: a coverage roll-up closed with no action takes its cause's waiting blind spots
                 # with it, else the next case-opening pass opens the cause's case again.
@@ -1260,15 +1164,15 @@ async def update_case(
             # "Case opened or reopened" automation runs the case again and files fresh gates.
             _state_event(case, events, now)
     if new_owner != previous_owner or new_team != previous_team:
-        from app.services import ctem_case_loop as loop
+        from app.services.ctem.cases import case_topics
 
         # Queued last, so the payload carries the state this same write set (Start: remediating).
-        loop.queue_owner_changed(
+        case_topics.queue_owner_changed(
             events,
             case,
             from_owner=str(previous_owner) if previous_owner else None,
             to_owner=str(new_owner) if new_owner else None,
-            owner_kind=loop.OWNER_KIND_PERSON,
+            owner_kind=case_topics.OWNER_KIND_PERSON,
             at=now,
             from_team=str(previous_team) if previous_team else None,
             to_team=str(new_team) if new_team else None,
@@ -1276,8 +1180,6 @@ async def update_case(
     return case
 
 
-#: The history kind of an edit of an accepted case's reason (#6126).
-ACCEPTED_REASON_KIND = "accepted_reason"
 #: The refusal of a reason sent with no state on a case that is not accepted (#6126).
 REASON_NEEDS_STATE = (
     "a reason alone edits only the reason of a case in accepted_risk; this case is {state}: "
@@ -1297,19 +1199,19 @@ async def set_priority(
     the next read would raise it back (:func:`_rank`). Raises :class:`ctem_cases.CaseRuleError` when refused; the
     caller holds the case and commits.
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_severity
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.organization import profile as org_context
 
-    if priority not in loop.DEFAULT_SLA_HOURS:
-        raise rules.CaseRuleError(f"unknown priority {priority!r}: one of {', '.join(loop.DEFAULT_SLA_HOURS)}")
+    if priority not in case_severity.DEFAULT_SLA_HOURS:
+        raise rules.CaseRuleError(f"unknown priority {priority!r}: one of {', '.join(case_severity.DEFAULT_SLA_HOURS)}")
     if not reason.strip():
         raise rules.CaseRuleError("a priority needs a reason (what you read that makes it right)")
     if case.state not in OPEN_STATES:
         raise rules.CaseRuleError(f"the priority of a closed case ({case.state}) does not change")
     if case.severity == priority:
         return False
-    if loop.severity_rank(priority) > loop.severity_rank(case.severity):
+    if case_severity.severity_rank(priority) > case_severity.severity_rank(case.severity):
         reported = select(CtemCaseIssue.id).where(
             CtemCaseIssue.case_id == case.id, CtemCaseIssue.source != SIGNAL_SOURCE, CtemCaseIssue.open.is_(True)
         )
@@ -1322,7 +1224,7 @@ async def set_priority(
     case.severity = priority
     case_due.move_sla(case, now + timedelta(hours=hours))
     line = f"Priority {before[0] or 'none'} -> {priority}: {reason.strip()}"
-    db.add(_event(case.id, actor, "note", reason=line[:2000], at=now))
+    db.add(case_event_rows.stamped_event(case.id, actor, "note", reason=line[:2000], at=now))
     if (moved := case_due.moved_event(case, before, now)) is not None:
         db.add(moved)
     return True
@@ -1340,6 +1242,7 @@ async def _write_accepted_risk(
 ) -> None:
     """Keep the accepted-risk ledger (#6744) with the state *case* was just given: written, corrected or ended."""
     from app.services import ctem_accepted_risks as ledger
+    from app.services.ctem.scoping import acceptance_cover
 
     if case.state != "accepted_risk":
         if was_accepted:
@@ -1350,7 +1253,7 @@ async def _write_accepted_risk(
         accepted = ledger.Acceptance(person, now, *(("case", None, "person") if person else ()))
     if was_accepted and await ledger.follow_case(db, case, actor=actor, at=now, accepted=accepted):
         return
-    await ledger.accept_case(db, case, actor=actor, at=now, accepted=accepted)
+    await acceptance_cover.accept_case(db, case, actor=actor, at=now, accepted=accepted)
 
 
 def edit_accepted_reason(
@@ -1381,10 +1284,10 @@ def edit_accepted_reason(
         return False
     evidence = json.dumps({"previous": previous or None, "relayed_by": relayed_by or None}, ensure_ascii=False)
     db.add(
-        _event(
+        case_event_rows.stamped_event(
             case.id,
             person,
-            ACCEPTED_REASON_KIND,
+            close_reasons.ACCEPTED_REASON_KIND,
             reason=text_,
             evidence=evidence,
             at=now or datetime.now(UTC),
@@ -1397,7 +1300,7 @@ def edit_accepted_reason(
 def note_accepted_change(db: AsyncSession, case: CtemCase, *, actor: str, reason: str, now: datetime) -> None:
     """Record on an accepted *case* that its accepted risk was corrected from the ledger (#6744)."""
     until = f"{case.accepted_until:%Y-%m-%d}" if case.accepted_until else "no end date"
-    db.add(_event(case.id, actor, "note", reason=f"Accepted risk corrected, ends: {until}. {reason}"[:2000], at=now))
+    db.add(case_event_rows.stamped_event(case.id, actor, "note", reason=f"Accepted risk corrected, ends: {until}. {reason}"[:2000], at=now))
 
 
 async def follow_accepted_reason(db: AsyncSession, case: CtemCase, *, person: str, now: datetime) -> None:
@@ -1408,121 +1311,12 @@ async def follow_accepted_reason(db: AsyncSession, case: CtemCase, *, person: st
     await ledger.follow_case(db, case, actor=person, at=now, accepted=accepted)
 
 
-#: The result written on a work item a close cancelled (#2494).
-CLOSED_ITEM_RESULT = "Cancelled: CTEM case {case_id} moved to {state} by {who}: nothing is left to decide."
-#: The outcome written on a timer a close cancelled (#2494).
-CLOSED_TIMER_OUTCOME = "cancelled: CTEM case {case_id} moved to {state}"
-#: The result written on a work item of a case a merge folded away (#4379).
-MERGED_ITEM_RESULT = (
-    "Cancelled: CTEM case {case_id} was merged into {survivor_id}: this item ended with it; "
-    "the survivor's own loop decides again."
-)
-#: The outcome written on a timer of a case a merge folded away (#4379).
-MERGED_TIMER_OUTCOME = "cancelled: CTEM case {case_id} merged into {survivor_id}"
 
 
-async def cancel_on_close(
-    db: AsyncSession,
-    case: CtemCase,
-    *,
-    state: str,
-    actor: str,
-    actor_kind: str,
-    now: datetime,
-    closed_at: datetime | None = None,
-) -> int:
-    """Cancel the open work items and armed timers of a case a person, an agent or the loop just closed (#2494, #3337).
-
-    A closed case waits on nobody: its pending gates leave the bell and its loop
-    items and reminders stop, as a delete and a retired-asset resolve already do
-    (one helper, ``ctem_case_delete.cancel_case_work``). An agent closing the case
-    from the run that answers one of its items keeps that held item, to complete it
-    itself. A reopen (an expired acceptance, a manual reopen) files fresh items.
-    *closed_at* (the cleanup of an earlier close, #3560): only the items, timers and
-    evidence requests filed at or before it end; what came after is new work.
-    Every gate still waiting gets its closing answer, option ``closed_with_case``
-    (``ctem_gate_answer.pair_waits_on_close``, #4677), whoever closed it.
-    Answers how many items were cancelled.
-    """
-    from app.services.ctem_case_delete import cancel_case_work
-
-    if actor_kind == "user":
-        who = f"a person ({actor})"
-    elif actor_kind == "system":
-        # The loop's own close (a rescan at source, a passing validation, #3337).
-        who = "the platform"
-    else:
-        who = f"{actor_kind} {actor}"
-    items, _ = await cancel_case_work(
-        db,
-        case,
-        item_result=CLOSED_ITEM_RESULT.format(case_id=case.id, state=state, who=who),
-        timer_outcome=CLOSED_TIMER_OUTCOME.format(case_id=case.id, state=state),
-        now=now,
-        keep_held=actor_kind != "user",
-        # The close is the decision: its cancelled loop item counts (#3251).
-        count_decision=True,
-        filed_before=closed_at,
-        # A PIR desk draft card goes to the desk, never cancelled with the case (#5660).
-        ended=f"moved to {state}",
-    )
-    if actor_kind == "system":
-        # A case the platform closed asks no more facts (#3560): a reopen files fresh requests.
-        await answer_open_evidence_requests(db, case, now=now, asked_before=closed_at)
-    from app.services.ctem_gate_answer import pair_waits_on_close
-
-    # A closed case waits on nobody (#4677): every gate still waiting is answered closed_with_case.
-    await pair_waits_on_close(db, case, now=now)
-    return len(items)
 
 
-#: The answer written on an evidence request a system close made obsolete (#3560).
-OBSOLETE_EVIDENCE_REQUEST = "obsolete: case closed by the platform"
 
 
-async def answer_open_evidence_requests(
-    db: AsyncSession, case: CtemCase, *, now: datetime, asked_before: datetime | None = None
-) -> int:
-    """Answer every open evidence request of *case* as obsolete (#3560); answers how many.
-
-    One ``evidence_request`` event ``answered`` per open request, naming the same thing
-    (``ctem_gate_order.open_evidence_requests`` then lists none), its evidence
-    :data:`OBSOLETE_EVIDENCE_REQUEST`. With *asked_before*, a request last opened after it
-    is new and stays open. The caller commits.
-    """
-    from app.services.ctem_gate_order import open_evidence_requests
-
-    rows = await db.execute(
-        select(CtemCaseEvent)
-        .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
-        .order_by(CtemCaseEvent.at.asc())
-    )
-    history = list(rows.scalars())
-    pending = open_evidence_requests(history)
-    if asked_before is not None:
-        bound = rules.as_utc(asked_before)
-        opened: dict[str, datetime | None] = {}
-        for event in history:
-            if event.to_value != "answered":
-                opened[" ".join(str(event.reason or "").lower().split())] = rules.as_utc(event.at)
-        pending = [
-            what
-            for what in pending
-            if (at := opened.get(" ".join(what.lower().split()))) is None or bound is None or at <= bound
-        ]
-    for what in pending:
-        db.add(
-            _event(
-                case.id,
-                SYSTEM_ACTOR,
-                "evidence_request",
-                to_value="answered",
-                reason=what,
-                evidence=OBSOLETE_EVIDENCE_REQUEST,
-                at=now,
-            )
-        )
-    return len(pending)
 
 
 #: Most closed cases one sweep heals (#3560).
@@ -1537,7 +1331,7 @@ async def cancel_orphaned_close_work(
     The closes before #3337 and #3563 cancelled nothing, so a case already in a closed state
     can still carry open ``ctem:`` items (a gate on the bell, a loop item going overdue). A
     closed case with an open item filed (created, or requeued) at or before its close (``state_since``) gets
-    :func:`cancel_on_close` as the system actor: its open items and armed timers end, a held
+    :func:`~app.services.ctem.cases.close_cancel.cancel_on_close` as the system actor: its open items and armed timers end, a held
     item (a run's or an active flow's) stays with it, its open evidence requests are answered.
     An item, a timer or an evidence request filed after the close is new work: it never
     selects the case and the heal leaves it open. Idempotent: a healed case has no such
@@ -1590,10 +1384,10 @@ async def cancel_orphaned_close_work(
     for case in cases:
         if healed >= batch:
             break
-        closed_at = rules.as_utc(case.state_since)
+        closed_at = clock.as_utc(case.state_since)
         if closed_at is None or oldest[case.id] > closed_at:
             continue
-        await cancel_on_close(
+        await close_cancel.cancel_on_close(
             db, case, state=case.state, actor=SYSTEM_ACTOR, actor_kind="system", now=now, closed_at=closed_at
         )
         healed += 1
@@ -1614,9 +1408,9 @@ async def answer_orphaned_evidence_requests(
     evidence requests left open, so no open item selects it for :func:`cancel_orphaned_close_work`.
     A closed case whose newest ``state`` event is the platform's close (system actor, to its
     current state) and whose request's newest event is ``open`` and at or before that close
-    (``state_since``) gets :func:`answer_open_evidence_requests` bounded by that close, as the
+    (``state_since``) gets :func:`~app.services.ctem.cases.close_cancel.answer_open_evidence_requests` bounded by that close, as the
     system actor: a request opened after the close is new and stays open, and never selects the
-    case. A case a person or an agent closed keeps its requests open, as :func:`cancel_on_close`
+    case. A case a person or an agent closed keeps its requests open, as :func:`~app.services.ctem.cases.close_cancel.cancel_on_close`
     does, and is never selected. Idempotent: an answered request has a newer event. At most
     *batch* cases per call. The caller commits.
     """
@@ -1677,7 +1471,7 @@ async def answer_orphaned_evidence_requests(
     )
     healed = 0
     for case in cases:
-        if await answer_open_evidence_requests(db, case, now=now, asked_before=rules.as_utc(case.state_since)):
+        if await close_cancel.answer_open_evidence_requests(db, case, now=now, asked_before=clock.as_utc(case.state_since)):
             healed += 1
     return healed
 
@@ -1720,14 +1514,14 @@ async def create_manual_case(
     ``signal:<id>`` members), and the new case takes the fix keys those signals name that no
     member left behind still carries (a key both sides carry stays with the source: one owner
     per key). A source case left with no open member is folded into the new case in the same
-    transaction (:func:`merge_cases`): an emptied case never stays open with its keys, SLA and
+    transaction (:func:`~app.services.ctem.cases.case_merge.merge_cases`): an emptied case never stays open with its keys, SLA and
     decisions, and never takes a new signal.
 
     #5690: the new case takes a severity, SLA and due date (:func:`_split_priority`): the priority of the
     moved members the splitter's read holds (*issues*, ``member id -> SourceIssue``), else the most urgent
     severity of the origin cases with its earliest SLA. A source that keeps open members is re-ranked from
     the ones that read holds (:func:`_rerank`); a source that folds hands its own to the merge
-    (:func:`merge_cases`), which never relaxes the new case's.
+    (:func:`~app.services.ctem.cases.case_merge.merge_cases`), which never relaxes the new case's.
     """
     now = now or datetime.now(UTC)
     title = (title or "").strip()
@@ -1736,8 +1530,8 @@ async def create_manual_case(
     wanted = list(dict.fromkeys(m.strip() for m in member_ids if m and m.strip()))
     if not wanted:
         raise rules.CaseRuleError("a case needs at least one issue")
-    cases = {c.id: c for c in await _scope_cases(db, organization_id, vertical)}
-    members = await _members(db, list(cases))
+    cases = {c.id: c for c in await case_merge.scope_cases(db, organization_id, vertical)}
+    members = await case_merge.members_by_case(db, list(cases))
     rows = [r for held in members.values() for r in held if r.open]
     by_member = {f"{r.source}:{r.external_id}": r for r in rows if f"{r.source}:{r.external_id}" in visible}
     unknown = [m for m in wanted if m not in by_member]
@@ -1745,11 +1539,11 @@ async def create_manual_case(
         raise rules.CaseRuleError(f"not an open issue of a case: {', '.join(unknown[:5])}")
     moved = [by_member[m] for m in wanted]
     origins = [cases[cid] for cid in dict.fromkeys(r.case_id for r in moved)]
-    history = await events_of(db, [c.id for c in origins]) if inherit else {}
+    history = await case_history.events_of(db, [c.id for c in origins]) if inherit else {}
     signals, signal_rows = await _moved_signals(db, moved, members)
     keys = await _split_keys(db, origins, signals)
     severity, sla_due_at, due_at = _split_priority(origins, wanted, issues, now)
-    dated = _split_due(origins, rules.as_utc(now) or now) if due_at is not None else None
+    dated = _split_due(origins, clock.as_utc(now) or now) if due_at is not None else None
     case = CtemCase(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -1782,7 +1576,7 @@ async def create_manual_case(
     for signal in signals:
         signal.case_id = case.id
         signal.updated_at = now
-    db.add(_event(case.id, actor, "created", to_value="manual", reason=reason, at=now))
+    db.add(case_event_rows.stamped_event(case.id, actor, "created", to_value="manual", reason=reason, at=now))
     gone = {id(r) for r in [*moved, *signal_rows]}
     emptied = [c.id for c in origins if not any(r.open for r in members.get(c.id, []) if id(r) not in gone)]
     if inherit:
@@ -1795,14 +1589,14 @@ async def create_manual_case(
             report.sources, report.inherited, report.not_inherited = done.sources, done.inherited, done.not_inherited
     elif report is not None:
         report.enabled = False
-    announce(db, case, events, now, reason="manual split")
+    case_announce.announce(db, case, events, now, reason="manual split")
     for source_id, ids in left.items():
         source = cases[source_id]
         source.pinned_issues = [p for p in (source.pinned_issues or []) if p not in wanted]
         # #5672: a source keeps only the keys its remaining members still carry.
         source.keys = [k for k in source.keys or [] if not _same_key(k, case.keys or [])]
         for member_id in ids:
-            db.add(_event(source_id, actor, "split", issue=member_id, to_value=str(case.id), reason=reason, at=now))
+            db.add(case_event_rows.stamped_event(source_id, actor, "split", issue=member_id, to_value=str(case.id), reason=reason, at=now))
         if source_id not in emptied and issues:
             # #5690: a source that keeps open members is re-ranked from what it keeps, as the splitter reads it.
             kept = [
@@ -1814,7 +1608,7 @@ async def create_manual_case(
     if emptied:
         # #5672: an emptied source folds into the new case now: keys, signals, events and tickets move.
         await db.flush()
-        await merge_cases(
+        await case_merge.merge_cases(
             db,
             organization_id=organization_id,
             vertical=vertical,
@@ -1840,7 +1634,7 @@ SPLIT_FOLD_REASON = "emptied by a manual split: folded into the case its issues 
 
 def _same_key(key: str, keys: Iterable[str]) -> bool:
     """Whether *key* is one of *keys*, under its own spelling or its canonical one (#2558, #5672)."""
-    from app.services.ctem_case_loop import canonical_key
+    from app.services.ctem.risks.case_keys import canonical_key
 
     wanted = canonical_key(key)
     return any(k == key or canonical_key(k) == wanted for k in keys)
@@ -1891,7 +1685,7 @@ async def _split_keys(db: AsyncSession, origins: list[CtemCase], signals: list[A
     left behind still carry stays with the source alone: a recompute maps a key to one case.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_case_loop import fix_of
+    from app.services.ctem.scoping.fix_resolution import fix_of
 
     if not signals:
         return []
@@ -1915,259 +1709,21 @@ async def _split_keys(db: AsyncSession, origins: list[CtemCase], signals: list[A
     return keys
 
 
-async def _open_signals(db: AsyncSession, case_ids: list[uuid.UUID]) -> list[Any]:
-    """The signals that are open members of *case_ids*."""
-    from app.models.ctem_signal import CtemSignal
-
-    member = select(CtemCaseIssue.id).where(
-        CtemCaseIssue.case_id == CtemSignal.case_id,
-        CtemCaseIssue.source == "signal",
-        CtemCaseIssue.external_id == cast(CtemSignal.id, String),
-        CtemCaseIssue.open.is_(True),
-    )
-    query = select(CtemSignal).where(CtemSignal.case_id.in_(case_ids), member.exists())
-    return list((await db.execute(query)).scalars())
 
 
-async def _send_back(db: AsyncSession, case: CtemCase, left: list[Any], *, now: datetime) -> list[dict[str, Any]]:
-    """Take from an accepted *case* the signals *left* outside its entry, each back through the scope gate.
-
-    Answers what each is about: its name and its devices.
-    """
-    from app.services.ctem_accepted_risks import source_issue_of
-    from app.services.ctem_settled_devices import named_devices
-
-    if not left:
-        return []
-    refs = {f"signal:{s.id}" for s in left} | {i for s in left if (i := source_issue_of(s))}
-    for row in (await _members(db, [case.id]))[case.id]:
-        if f"{row.source}:{row.external_id}" in refs:
-            await db.delete(row)
-    case.pinned_issues = [p for p in case.pinned_issues or [] if p not in refs]
-    devices: dict[str, list[str]] = {}
-    for signal in left:
-        await db.refresh(signal)
-        found = named_devices(signal.subject_kind, signal.subject_ref, signal.evidence, signal.decision).names
-        devices.setdefault(signal.subject_label or signal.subject_ref, []).extend(found)
-        signal.case_id, signal.state, signal.updated_at = None, "new", now
-        name = signal.subject_label or signal.subject_ref
-        ref = f"signal:{signal.id}"
-        db.add(_event(case.id, SYSTEM_ACTOR, "note", issue=ref, reason=f"{name}: {LEFT_NOTE}", at=now))
-    await db.flush()
-    for signal in left:
-        await _gate(db, signal, now)
-    return [{"name": name, "devices": sorted(set(found) - {name})} for name, found in sorted(devices.items())]
 
 
-async def merge_cases(
-    db: AsyncSession,
-    *,
-    organization_id: uuid.UUID,
-    vertical: str,
-    target_id: uuid.UUID,
-    source_ids: Iterable[uuid.UUID],
-    actor: str,
-    reason: str | None = None,
-    now: datetime | None = None,
-    audit_user: Any = None,
-    actor_kind: str = "system",
-    not_covered: list[dict[str, Any]] | None = None,
-    born: datetime | None = None,
-) -> CtemCase:
-    """Merge cases into *target_id* (``dev-docs/ctem-cases.md`` section 5, manual merge).
-
-    *audit_user*, the person the merge is made for (a ``User``), gets one audit row per
-    merged-away case (#2880): its id, title, path, the survivor, the actor and the reason.
-
-    #4379: each merged-away case's work ends with it (:func:`_cancel_merged_work`): its open
-    items (decision cards included), the items waiting on them and its armed timers are
-    cancelled with a result naming the survivor, whose own loop decides again. *actor_kind*
-    ``user`` (a person's merge) cancels an item a run holds too; an agent's or the loop's
-    merge leaves a held item to its run.
-
-    #5690: the survivor takes the most urgent severity of itself and the merged cases with the earliest
-    SLA of that severity, its due date with it unless someone chose one (:func:`_take_priority`); never
-    relaxes. *born* is given when the survivor is a split case taking its emptied source. One ``note`` event records what it took. #6450: a merged case
-    whose scoping verdict is ``proven not affected`` gives none of them, and the scoping events of every
-    merged case are marked with their case, so the survivor's own verdict stays the current one
-    (``ctem_case_scoping_origin``).
-
-    The surviving case keeps its state, owner and chosen due date; it takes every key,
-    pinned issue, member and history event of the merged cases, so a recompute
-    maps all of their keys to it. The merged cases are removed; the survivor
-    records one ``merge`` event per merged case (its id as ``from``, its keys as
-    ``to``). Raises :class:`ctem_cases.CaseRuleError` when the target is among
-    the sources, a case is unknown in this organization and vertical, or
-    nothing is left to merge.
-
-    #6726, #6744: a target accepted as a risk takes the merged cases, and what its ledger entry does not cover goes
-    back through the scope gate (:func:`_send_back`); *not_covered* receives the name and devices of each. A merged
-    case the entry does not cover whole gives it no priority. The entry of a merged case that was accepted stays in
-    force with no case.
-    """
-    now = now or datetime.now(UTC)
-    wanted = list(dict.fromkeys(source_ids))
-    if target_id in wanted:
-        raise rules.CaseRuleError("the surviving case cannot also be merged into itself")
-    if not wanted:
-        raise rules.CaseRuleError("a merge needs at least one other case")
-    cases = {c.id: c for c in await _scope_cases(db, organization_id, vertical)}
-    unknown = [str(c) for c in [target_id, *wanted] if c not in cases]
-    if unknown:
-        raise rules.CaseRuleError(f"not a case of this organization: {', '.join(unknown[:5])}")
-    target = cases[target_id]
-    # #5690: read before the merged cases are removed: a merged P1 and its SLA are never dropped.
-    settled = await not_affected_cases(db, wanted)
-    leaving: list[Any] = []
-    if target.state == "accepted_risk":
-        from app.services import ctem_accepted_risks as ledger
-
-        brought = await _open_signals(db, wanted)
-        leaving = [s for s in brought if not await ledger.takes(db, target, s, now=now)]
-        # #6726: only a case the acceptance covers whole gives it a priority.
-        settled = {*settled, *(set(wanted) - {s.case_id for s in brought}), *(s.case_id for s in leaving)}
-    taken = _take_priority(target, [cases[s] for s in wanted if s not in settled], born=rules.as_utc(born))
-    if taken:
-        db.add(_event(target_id, actor, "note", reason=f"Priority {MERGE_PRIORITY_REASON}: {taken}", at=now))
-    await mark_merged_scoping(db, wanted)
-    from app.services import ctem_case_owner
-
-    # #5460: the survivor's own owner event, read before the merged cases' events join its history.
-    kept_owner = await ctem_case_owner.newest_owner_event(db, target_id)
-    members = await _members(db, [target_id, *wanted])
-    held = {f"{r.source}:{r.external_id}" for r in members[target_id]}
-    keys = list(target.keys or [])
-    pinned = list(target.pinned_issues or [])
-    tickets = [dict(t) for t in (target.tickets or []) if isinstance(t, dict)]
-    for source_id in wanted:
-        source = cases[source_id]
-        for key in source.keys or []:
-            if key not in keys:
-                keys.append(key)
-        # The merged case's tickets move to the survivor with their sync records (#3112): the sync keeps them.
-        held_tickets = {(t.get("integration"), t.get("key")) for t in tickets if t.get("key")}
-        for ticket in source.tickets or []:
-            if not isinstance(ticket, dict) or not ticket.get("key"):
-                continue
-            if (ticket.get("integration"), ticket.get("key")) not in held_tickets:
-                tickets.append(dict(ticket))
-        for member_id in source.pinned_issues or []:
-            if member_id not in pinned:
-                pinned.append(member_id)
-        for row in members[source_id]:
-            member_id = f"{row.source}:{row.external_id}"
-            if member_id not in held:
-                held.add(member_id)
-                db.add(CtemCaseIssue(case_id=target_id, source=row.source, external_id=row.external_id, open=row.open))
-            await db.delete(row)
-        # The merged case's history moves to the survivor: nothing of it is lost.
-        await db.execute(update(CtemCaseEvent).where(CtemCaseEvent.case_id == source_id).values(case_id=target_id))
-        # So do the signals that opened or joined it (#1529): a signal never outlives its case.
-        from app.models.ctem_signal import CtemSignal
-
-        await db.execute(update(CtemSignal).where(CtemSignal.case_id == source_id).values(case_id=target_id))
-        db.add(
-            _event(
-                target_id,
-                actor,
-                "merge",
-                from_value=str(source_id),
-                to_value=(", ".join(source.keys or []) or source.title)[:300],
-                reason=reason,
-                at=now,
-            )
-        )
-        if audit_user is not None:
-            from app.services.audit import log_audit
-
-            await log_audit(
-                db,
-                user=audit_user,
-                action="merge",
-                entity_type="ctem_case",
-                entity_id=source_id,
-                entity_name=source.title[:255] if source.title else None,
-                summary=f"Merged CTEM case {source.title!r} into {target_id}",
-                details={
-                    "into": str(target_id),
-                    "actor": actor,
-                    "reason": reason,
-                    "trigger_path": source.trigger_path,
-                    "merged_at": now.isoformat(),
-                },
-            )
-        await _cancel_merged_work(db, source, target, now=now, keep_held=actor_kind != "user")
-        await db.delete(source)
-    target.keys = keys
-    target.pinned_issues = pinned
-    target.tickets = tickets[-20:]
-    await db.flush()
-    # #6744: an accepted case takes no flaw or device its entry does not cover: the gate decides it on its own.
-    left = await _send_back(db, target, leaving, now=now)
-    if not_covered is not None:
-        not_covered.extend(left)
-    # #5460: the moved owner events keep their time, so the newest one may be a merged case's: the survivor
-    # re-states its own basis (recomputed over the union when the routing gave the owner), owner unchanged.
-    restated = await ctem_case_owner.merged_owner_event(db, target, kept_owner, now=now)
-    if restated is not None:
-        db.add(restated)
-    # #5640: a patch survivor's title names every CVE and the device count it now holds; open decisions follow.
-    # #6683: any other title that ends with a device count follows it.
-    from app.services.ctem_case_title_count import follow_devices
-
-    await follow_devices(db, target, now=now)
-    return target
 
 
-def _merged_view(source: Any, target: Any) -> Any:
-    """*source* as the work cleanup reads it: its id, and only the simulations *target* does not record (#4379).
-
-    A simulation both cases record names the survivor's work too: its items stay.
-    """
-    from types import SimpleNamespace
-
-    from app.services.ctem_case_delete import case_simulations
-
-    kept = set(case_simulations(target))
-    own = [{"ref": sim} for sim in case_simulations(source) if sim not in kept]
-    return SimpleNamespace(id=source.id, demo=getattr(source, "demo", False), validations=own, attack_path=None)
 
 
-async def _cancel_merged_work(
-    db: AsyncSession, source: Any, target: Any, *, now: datetime, keep_held: bool
-) -> tuple[list[Any], list[Any]]:
-    """Cancel the open items and armed timers of *source*, merged into *target* (#4379); answers both lists.
-
-    No decision is counted: a merge is not a close. #5672: a card waiting for a person that names
-    *source* in its payload only (a PIR desk draft card: the draft lives in OpenCTI) is handed to
-    *target* instead, kept open, so a merge never strands it.
-    """
-    from app.services.ctem_case_delete import cancel_case_work
-    from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY, UPGRADE_REPAIR_VERSION
-
-    names = {"case_id": source.id, "survivor_id": target.id}
-    items, timers = await cancel_case_work(
-        db,
-        _merged_view(source, target),
-        item_result=MERGED_ITEM_RESULT.format(**names),
-        timer_outcome=MERGED_TIMER_OUTCOME.format(**names),
-        now=now,
-        keep_held=keep_held,
-        survivor_id=target.id,
-    )
-    # #5572: a merge is the platform's cancel, never a person's (#4312): the card is not read as a hold.
-    for item in items:
-        payload = dict(getattr(item, "payload", None) or {})
-        payload.setdefault(PLATFORM_CANCEL_KEY, UPGRADE_REPAIR_VERSION)
-        item.payload = payload
-    return items, timers
 
 
 async def cancel_merged_away_work(db: AsyncSession, *, now: datetime | None = None) -> dict[str, int]:
     """#4379: cancel the open items and armed timers left on cases merged away before the fix; the counts.
 
     Every case a ``merge`` event names as merged away and that no longer exists has its
-    open work cancelled with :data:`MERGED_ITEM_RESULT` (the survivor read from the
+    open work cancelled with :data:`~app.services.ctem.cases.case_merge.MERGED_ITEM_RESULT` (the survivor read from the
     event, a survivor merged in turn followed). An item a run holds is left to its run.
     Idempotent: a second pass finds nothing. The caller commits.
     """
@@ -2193,7 +1749,7 @@ async def cancel_merged_away_work(db: AsyncSession, *, now: datetime | None = No
         if merged_id in live:
             continue
         source = SimpleNamespace(id=merged_id, demo=False, validations=None, attack_path=None)
-        items, timers = await _cancel_merged_work(
+        items, timers = await case_merge.cancel_merged_work(
             db, source, SimpleNamespace(id=survivor_id, validations=None, attack_path=None), now=now, keep_held=True
         )
         if items or timers:
@@ -2208,7 +1764,7 @@ async def fold_emptied_split_sources(db: AsyncSession, *, now: datetime | None =
 
     An open case whose newest ``split`` event names a live open case, and whose open members are
     none or only signals that joined it after that split (they belong to the fix the split moved),
-    is merged into that case (:func:`merge_cases`, reason :data:`SPLIT_FOLD_REASON`): its keys,
+    is merged into that case (:func:`~app.services.ctem.cases.case_merge.merge_cases`, reason :data:`SPLIT_FOLD_REASON`): its keys,
     signals, events and tickets move, its PIR desk draft cards follow the survivor. Idempotent: a
     folded case is gone, so a second pass finds nothing. The caller commits.
     """
@@ -2237,10 +1793,10 @@ async def fold_emptied_split_sources(db: AsyncSession, *, now: datetime | None =
             continue
         if (source.organization_id, source.vertical) != (target.organization_id, target.vertical):
             continue
-        open_rows = [r for r in (await _members(db, [source_id]))[source_id] if r.open]
+        open_rows = [r for r in (await case_merge.members_by_case(db, [source_id]))[source_id] if r.open]
         if open_rows and not await _all_joined_after(db, source_id, open_rows, _utc(split.at)):
             continue
-        await merge_cases(
+        await case_merge.merge_cases(
             db,
             organization_id=source.organization_id,
             vertical=source.vertical,
@@ -2257,19 +1813,9 @@ async def fold_emptied_split_sources(db: AsyncSession, *, now: datetime | None =
 
 def _utc(value: datetime | None) -> datetime:
     """*value* in UTC; the earliest time for none, so an undated event never reads as newer (#5672)."""
-    return rules.as_utc(value) or datetime.min.replace(tzinfo=UTC)
+    return clock.as_utc(value) or datetime.min.replace(tzinfo=UTC)
 
 
-def signal_joined_clause() -> Any:
-    """SQL: the ``signal`` events of a signal that joined its case, never of one it only held (#6729).
-
-    The same reading as ``case_link.signal_joined``. A join leaves ``to_value`` empty, which ``NOT IN``
-    alone would drop.
-    """
-    return and_(
-        CtemCaseEvent.kind == "signal",
-        or_(CtemCaseEvent.to_value.is_(None), CtemCaseEvent.to_value.not_in(SIGNAL_HELD)),
-    )
 
 
 async def _all_joined_after(db: AsyncSession, case_id: uuid.UUID, rows: list[CtemCaseIssue], after: datetime) -> bool:
@@ -2280,7 +1826,7 @@ async def _all_joined_after(db: AsyncSession, case_id: uuid.UUID, rows: list[Cte
         return False
     wanted = {f"{SIGNAL_SOURCE}:{r.external_id}" for r in rows}
     query = select(CtemCaseEvent).where(
-        CtemCaseEvent.case_id == case_id, signal_joined_clause(), CtemCaseEvent.issue.in_(wanted)
+        CtemCaseEvent.case_id == case_id, signal_joins.signal_joined_clause(), CtemCaseEvent.issue.in_(wanted)
     )
     joined = {e.issue for e in (await db.execute(query)).scalars() if _utc(e.at) > after}
     return wanted <= joined
@@ -2339,9 +1885,9 @@ PRIORITY_FILL_REASON = "priority restored from its members and its split history
 
 def _signal_severity(signal: Any) -> str | None:
     """#5690: a signal's severity: its scope gate decision's, else the priority its own KEV / CVSS give."""
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_severity
 
-    severity, _, _ = loop.severity_of(signal.decision if isinstance(signal.decision, dict) else None)
+    severity, _, _ = case_severity.severity_of(signal.decision if isinstance(signal.decision, dict) else None)
     if severity:
         return severity
     issue = _own_issue(signal)
@@ -2350,7 +1896,7 @@ def _signal_severity(signal: Any) -> str | None:
 
 def _own_issue(signal: Any) -> SourceIssue | None:
     """A signal as the default priority policy reads it, from its own KEV, CVSS and EPSS; None when it has none."""
-    from app.services.ctem_cases_source import signal_own_facts
+    from app.services.ctem.risks.signal_facts import signal_own_facts
     from app.services.ctem_scope_gate import _kev
 
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
@@ -2373,7 +1919,7 @@ async def shown_priority(db: AsyncSession, case: CtemCase) -> str:
 
     try:
         async with db.begin_nested():
-            rows = [r for r in (await _members(db, [case.id])).get(case.id, []) if r.open]
+            rows = [r for r in (await case_merge.members_by_case(db, [case.id])).get(case.id, []) if r.open]
             signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
     except Exception:  # the store never breaks a ticket
         return ""
@@ -2394,7 +1940,7 @@ async def fill_missing_priority(db: AsyncSession, *, now: datetime | None = None
     with a severity is never read again. The caller commits.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_severity
 
     now = now or datetime.now(UTC)
     out = {"cases": 0}
@@ -2405,7 +1951,7 @@ async def fill_missing_priority(db: AsyncSession, *, now: datetime | None = None
     if not cases:
         return out
     ids = [c.id for c in cases]
-    members = await _members(db, ids)
+    members = await case_merge.members_by_case(db, ids)
     sources: dict[uuid.UUID, list[CtemCase]] = {}
     split_query = (
         select(CtemCaseEvent.to_value, CtemCase)
@@ -2424,20 +1970,20 @@ async def fill_missing_priority(db: AsyncSession, *, now: datetime | None = None
     for case in cases:
         open_signals = {r.external_id for r in members.get(case.id, []) if r.open and r.source == "signal"}
         found = [s for s in (_signal_severity(x) for x in signals.get(case.id, []) if str(x.id) in open_signals) if s]
-        found += [s.severity for s in sources.get(case.id, []) if s.severity in loop.DEFAULT_SLA_HOURS]
+        found += [s.severity for s in sources.get(case.id, []) if s.severity in case_severity.DEFAULT_SLA_HOURS]
         if not found:
             continue
-        severity = min(found, key=loop.severity_rank)
-        sla = _earliest(s.sla_due_at for s in sources.get(case.id, []) if s.severity == severity)
-        created = rules.as_utc(case.created_at) or now
-        due = sla or created + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
+        severity = min(found, key=case_severity.severity_rank)
+        sla = case_merge.earliest(s.sla_due_at for s in sources.get(case.id, []) if s.severity == severity)
+        created = clock.as_utc(case.created_at) or now
+        due = sla or created + timedelta(hours=case_severity.DEFAULT_SLA_HOURS[severity])
         case.severity = severity
         undated = case.due_at is None
         case_due.move_sla(case, due)
         line = f"priority none -> {severity}; SLA none -> {due.isoformat()}"
         if undated:
             line += "; due date set to the SLA"
-        db.add(_event(case.id, SYSTEM_ACTOR, "note", reason=f"Priority {PRIORITY_FILL_REASON}: {line}", at=now))
+        db.add(case_event_rows.stamped_event(case.id, SYSTEM_ACTOR, "note", reason=f"Priority {PRIORITY_FILL_REASON}: {line}", at=now))
         out["cases"] += 1
     return out
 
@@ -2545,13 +2091,13 @@ async def list_cases(
 
     *include_demo* adds the demo cases (#3475): the list's "Show demo cases" filter only.
     """
-    cases = await _scope_cases(db, organization_id, vertical, include_demo=include_demo)
-    members = await _members(db, [c.id for c in cases])
+    cases = await case_merge.scope_cases(db, organization_id, vertical, include_demo=include_demo)
+    members = await case_merge.members_by_case(db, [c.id for c in cases])
     return [(c, members[c.id]) for c in cases]
 
 
 #: The evidence of the resolutions recompute itself writes: they are not a decision (#1646).
-_RECOMPUTE_EVIDENCE = (rules.CLOSED_AT_SOURCE, rules.FIXED_IN_INVENTORY)
+_RECOMPUTE_EVIDENCE = (close_reasons.CLOSED_AT_SOURCE, rules.FIXED_IN_INVENTORY)
 
 
 def _decided_closures(history: dict[uuid.UUID, list[Any]]) -> dict[uuid.UUID, str]:
@@ -2574,7 +2120,7 @@ async def _recompute_history(db: AsyncSession, cases: list[CtemCase]) -> dict[uu
     """What :func:`apply_recompute` reads of its cases' history (#6299): the newest ``versions`` record of each
     case, then the transitions to ``resolved`` of the resolved ones, oldest first, as rows.
 
-    It read every event of every case as whole ORM rows (:func:`events_of`) and held them for the pass, 5 to
+    It read every event of every case as whole ORM rows (:func:`~app.services.ctem.scoping.case_history.events_of`) and held them for the pass, 5 to
     9 minutes on ctem.one: 35,206 events, their notes and device snapshots, in the worker's memory.
     """
     out = await latest_versions_of(db, [c.id for c in cases])
@@ -2592,23 +2138,12 @@ async def _recompute_history(db: AsyncSession, cases: list[CtemCase]) -> dict[uu
     return out
 
 
-async def events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[CtemCaseEvent]]:
-    """The history of several cases, oldest first (the loop measures, CTEM-30 #937)."""
-    out: dict[uuid.UUID, list[CtemCaseEvent]] = {cid: [] for cid in case_ids}
-    if not case_ids:
-        return out
-    rows = await db.execute(
-        select(CtemCaseEvent).where(CtemCaseEvent.case_id.in_(case_ids)).order_by(CtemCaseEvent.at.asc())
-    )
-    for row in rows.scalars():
-        out.setdefault(row.case_id, []).append(row)
-    return out
 
 
 async def measure_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
     """The history the loop measures read (#3164): ``kind``, ``to_value`` and ``at`` per event, oldest first.
 
-    :func:`events_of` with four columns instead of whole rows: the measures never read an
+    :func:`~app.services.ctem.scoping.case_history.events_of` with four columns instead of whole rows: the measures never read an
     event's reason, evidence or payload, and loading them for every visible case held the
     measures read at 0.8 s to 1.1 s on ctem.one.
     """
@@ -2636,7 +2171,7 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     """The history a case's position and origin are read from (#4152), oldest first.
 
     ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor`` and ``at`` per event, as rows: what
-    ``ctem_cases_view.case_position`` and ``ctem_case_delete.origin`` read. :func:`events_of` loads
+    ``ctem_cases_view.case_position`` and ``ctem_case_delete.origin`` read. :func:`~app.services.ctem.scoping.case_history.events_of` loads
     whole rows: for every case of a list page and of the overview that was each note's body, each
     evidence and every device snapshot of the ``versions`` records, materialised on the web event
     loop. Those records are left out (:func:`latest_versions_of` reads the newest one where a row
@@ -2922,11 +2457,6 @@ def busy_answer(case_id: object, *, recompute: bool = False) -> str:
     )
 
 
-async def busy_answer_now(case_id: object) -> str:
-    """:func:`busy_answer`, naming the source recompute when one holds its lock now (#4592)."""
-    from app.services.ctem_cases_refresh import recompute_running
-
-    return busy_answer(case_id, recompute=await recompute_running())
 
 
 async def _bound_case_lock_wait(db: AsyncSession) -> None:

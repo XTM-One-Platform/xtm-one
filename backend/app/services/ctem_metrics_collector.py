@@ -39,6 +39,7 @@ from app.integrations.providers.opencti import posture_reads as octi_posture
 from app.integrations.providers.opencti import stack_reads
 from app.integrations.providers.opencti.capabilities import attach_probe
 from app.integrations.providers.opencti.filters import filter_group
+from app.services.ctem.cases import stack_matcher
 from app.services.ctem.core import product_credentials
 from app.services.ctem_funnel import EPSS_THRESHOLD as FUNNEL_EPSS_THRESHOLD
 from app.services.ctem_funnel import build_funnel
@@ -57,11 +58,6 @@ _ATTACK_SCAN_SIMS = 20
 # finished simulations of the window are probed. Drift is a slow-moving
 # content-hygiene signal - a sample is enough to tell "clean" from "stale".
 _AEV_DRIFT_SAMPLE = 10
-# Validation donuts mirror the OpenAEV home dashboard, which aggregates
-# expectation results over a selectable time window. Default to ~3 months so the
-# Prevention / Detection / Vulnerability / Human-response success rates and
-# donuts line up with what the home shows for its default range.
-_AEV_VALIDATION_WINDOW_DAYS = 90
 
 # A live posture build is dominated by ~13 OpenCTI / ~12 OpenAEV round-trips that
 # used to run strictly one-after-another (~20-30s on a large instance). They are
@@ -258,37 +254,6 @@ def _stack_matches(node: dict[str, Any], stack: list[dict[str, Any]]) -> str | N
     return None
 
 
-class StackMatcher:
-    """:func:`_stack_matches` over one stack, indexed once (#4152).
-
-    The stack is folded by CPE and by product name a single time, so a match reads the few
-    entries sharing the node's CPE or name instead of scanning every entry: a view build of an
-    organization with 8,000 software matched 3,000 remediating Software and spent 6-23 s in
-    that scan. The answer is the one :func:`_stack_matches` gives, first entry in stack order.
-    """
-
-    def __init__(self, stack: list[dict[str, Any]]) -> None:
-        self._stack = stack
-        self._by_cpe: dict[str, list[int]] = {}
-        self._by_name: dict[str, list[int]] = {}
-        for i, entry in enumerate(stack):
-            cpe = (entry.get("cpe") or "").lower()
-            if cpe:
-                self._by_cpe.setdefault(cpe, []).append(i)
-            self._by_name.setdefault((entry.get("product") or "").lower(), []).append(i)
-
-    def __call__(self, node: dict[str, Any]) -> str | None:
-        """The stack product *node* stands for, or ``None`` (:func:`_stack_matches`)."""
-        from app.services import ctem_product_identity as product_identity
-
-        cpe = (node.get("cpe") or "").strip().lower()
-        name = (node.get("name") or "").strip().lower()
-        by_cpe = set(self._by_cpe.get(cpe, ())) if cpe else set()
-        for i in sorted(by_cpe | set(self._by_name.get(name, ()))):
-            entry = self._stack[i]
-            if i in by_cpe or product_identity.conflict(entry, node) is None:
-                return str(entry["label"])
-        return None
 
 
 async def _octi_kev_tailored(
@@ -313,7 +278,7 @@ async def _octi_kev_tailored(
         return None
     ids: list[str] = []
     matched: list[str] = []
-    match = StackMatcher(stack)
+    match = stack_matcher.StackMatcher(stack)
     for node in software:
         label = match(node)
         if label and node.get("id"):
@@ -431,7 +396,7 @@ async def _octi_scope_counts(
         logger.info("CTEM funnel scope software unavailable for user %s: %s", user_id, err)
         return {}
     by_label: dict[str, list[str]] = {}
-    match = StackMatcher(sub)
+    match = stack_matcher.StackMatcher(sub)
     for node in software:
         label = match(node)
         if label and node.get("id"):
@@ -457,28 +422,6 @@ async def _octi_scope_counts(
     return out
 
 
-async def _organization_software(db: AsyncSession | None) -> list[dict[str, Any]]:
-    """What the primary organization runs, as the CVE matcher reads it (#1495), ``[]`` when nothing.
-
-    The Software entities of the asset store (synced and hand-typed, the one
-    store since #5261), with the installed version when only one known version
-    runs (``organization_software_store.matcher_entries``).
-    """
-    if db is None:
-        return []
-    from app.services.inventory import software_store
-    from app.services.organizations import primary_organization_id
-
-    try:
-        # The organization id alone (#6276): the whole profile row with its settings was read here.
-        organization_id = await primary_organization_id(db)
-        if organization_id is None:
-            return []
-        software = await software_store.matcher_software(db, organization_id)
-    except Exception as exc:  # a bad stored profile or store never breaks the posture
-        logger.info("CTEM organization software unreadable: %s", format_exception_message(exc))
-        return []
-    return software_store.matcher_entries(software)
 
 
 async def _profile_asset_rows(db: AsyncSession | None) -> tuple[list[Any], list[Any]] | None:
@@ -663,7 +606,7 @@ async def _inventory_software_ids(
     if err:
         logger.info("CTEM exposed inventory software unavailable for user %s: %s", user_id, err)
         return None
-    match = StackMatcher(sub)
+    match = stack_matcher.StackMatcher(sub)
     return sorted({node["id"] for node in software if node.get("id") and match(node)})
 
 
@@ -1368,7 +1311,7 @@ async def _collect_openaev(
     # active collectors, and the global ATT&CK coverage matrix.
     # Window the validation expectation results to the last ~3 months so the
     # donuts + success rates match the OpenAEV home dashboard's time filter.
-    validation_since = (datetime.now(UTC) - timedelta(days=_AEV_VALIDATION_WINDOW_DAYS)).strftime(
+    validation_since = (datetime.now(UTC) - timedelta(days=stack_matcher.AEV_VALIDATION_WINDOW_DAYS)).strftime(
         "%Y-%m-%dT%H:%M:%S.000Z"
     )
     (
@@ -1702,7 +1645,7 @@ async def build_posture_for_user(
     # max(OpenCTI, OpenAEV) instead of their sum.
     # The organization profile's software inventory (cyber): read in the same DB phase,
     # it narrows the KEV count to what the organization runs (#11213).
-    stack = await _organization_software(db) if vertical == VERTICAL_CYBER else []
+    stack = await stack_matcher.organization_software(db) if vertical == VERTICAL_CYBER else []
     asset_rows = await _profile_asset_rows(db) if vertical == VERTICAL_CYBER else None
     reachability = _profile_reachability(asset_rows)
     scope = await _funnel_scope(db, stack) if vertical == VERTICAL_CYBER else None

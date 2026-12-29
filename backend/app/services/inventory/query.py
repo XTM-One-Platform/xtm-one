@@ -49,7 +49,7 @@ from app.models.organization_asset_record import (
     OrganizationAssetRecord,
     OrganizationPrimaryAssetLink,
 )
-from app.services.ctem_case_versions import PACKAGE_ID, keys_match, publisher_key
+from app.services.ctem.assets.inventory_rows import PACKAGE_ID, keys_match, publisher_key
 from app.services.ctem_fixed_version import compare_versions
 from app.services.inventory import asset_store as store
 from app.services.inventory import software_store, systems
@@ -606,7 +606,7 @@ async def _software_named(
 
     A software id (the id :func:`search_software` answers) names that software. A name matches
     a software whose product key is the name, or by the rule a CTEM case reads
-    (``ctem_case_versions.keys_match``): behind its publisher (``thunderbird`` is vendor
+    (``inventory_rows.keys_match``): behind its publisher (``thunderbird`` is vendor
     ``Mozilla`` product ``Mozilla Thunderbird``) and without the trailing architecture, locale
     and version qualifiers device inventories write (``Mozilla Thunderbird (x64 fr)``,
     ``Oracle VirtualBox 7.2.6``). An edition word is not a qualifier: ``Mozilla Thunderbird ESR``
