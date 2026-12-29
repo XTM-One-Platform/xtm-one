@@ -430,11 +430,13 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   };
   // #6721: the Windows releases the case holds no fix for, named by their build line.
   const missingLines = table.closing?.missing_fix_lines ?? [];
+  // Recording those fixes is the whole decision only when no other device waits for its fix to be confirmed (#7280).
+  const recordLines = missingLines.length > 0 && unconfirmed === 0;
   // The Fix unknown devices those fixes do not settle: the sentence never promises more than its action does.
-  const withoutLine = missingLines.length > 0 ? (table.closing?.fix_unknown_without_line ?? 0) : 0;
+  const withoutLine = recordLines ? (table.closing?.fix_unknown_without_line ?? 0) : 0;
   const decision =
     fixUnknown > 0
-      ? missingLines.length > 0
+      ? recordLines
         ? t_i18n(
             "{count, plural, one {Record the fix of Windows build line {lines}, or accept the risk on those devices.} other {Record the fixes of Windows build lines {lines}, or accept the risk on those devices.}}",
             { count: missingLines.length, lines: formatList(missingLines, intl.locale) },

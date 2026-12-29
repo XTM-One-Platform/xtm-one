@@ -641,6 +641,25 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toBe(`Decision needed: ${decision}`);
   });
 
+  it("asks for what each device lacks when a build line has no fix and another fix is not confirmed (#7280)", () => {
+    const counts = { exposed: 0, fix_unknown: 3, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
+    const rows = [
+      row("a", "fix_unknown", { fixed_version: null, missing_fix_lines: ["10.0.26300"] }),
+      row("b", "fix_unknown", { unconfirmed_fix: { kind: "build", systems: ["Windows 23H2"] } }),
+      row("c", "fix_unknown", { fixed_version: null }),
+    ];
+    const closing = { counts, closable: false, missing_fix_lines: ["10.0.26300"], fix_unknown_without_line: 1 };
+    const decision = () => screen.getByTestId("ctem-case-asset-closing-decision").textContent;
+    const { unmount } = draw(table(rows, { closing: { ...closing, fix_unconfirmed: { build: 1, range: 0, reading: 0 } } }));
+    expect(decision()).toBe("Decision needed: Give what the state of each device says is missing, or accept the risk on those devices.");
+    unmount();
+    // Nothing left to confirm: the fix of the build line is named, with what it leaves out.
+    draw(table(rows, { closing: { ...closing, fix_unconfirmed: { build: 0, range: 0, reading: 0 } } }));
+    expect(decision()).toBe(
+      "Decision needed: Record the fix of Windows build line 10.0.26300, or accept the risk on those devices. Once recorded, 1 device still has no known fix.",
+    );
+  });
+
   it("writes a fix and its record with one Japanese term each on the card (#6721)", () => {
     const onCard = Object.entries(ja as Record<string, string>).filter(([key]) => cardSource.includes(key) || rowsSource.includes(key));
     const fix = onCard.filter(([key]) => /\b(no fix|known fix|(below|above|reach(es)?|record) the fix(es)?)\b/i.test(key));
