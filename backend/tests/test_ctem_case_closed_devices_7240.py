@@ -12,14 +12,13 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseIssue
-from app.services.ctem.assets import case_versions as versions
+from app.services import ctem_case_asset_table as table
+from app.services import ctem_case_consistency as consistency
+from app.services import ctem_case_rescope as rescope
+from app.services import ctem_case_versions as versions
+from app.services import ctem_cases_list_query as list_query
+from app.services import ctem_cases_store as store
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem.cases import case_asset_table as table
-from app.services.ctem.cases import cases_store as store
-from app.services.ctem.cases import member_ends
-from app.services.ctem.reporting import case_consistency as consistency
-from app.services.ctem.reporting import cases_list_query as list_query
-from app.services.ctem.scoping import control_signals
 from tests.test_ctem_cases_api import _case, _view, api  # noqa: F401  (the shared fixture)
 
 CLOSED_AT = "2026-12-20T09:30:00+00:00"
@@ -193,19 +192,21 @@ GAP = _signal("blind_spot", "blind_spot:asset:host-000")
 
 
 def test_what_ends_a_member_follows_the_rules_that_close_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_case_loop as loop
+
     coverage = SimpleNamespace(trigger_path="blind_spot", validation_plan=False, keys=["restore_coverage:x"])
-    assert member_ends.member_end(coverage, GAP) == "evaluation"
+    assert rescope.member_end(coverage, GAP) == "evaluation"
     planned = SimpleNamespace(trigger_path="blind_spot", validation_plan=True, keys=[])
-    assert member_ends.member_end(planned, GAP) == "validation"
+    assert rescope.member_end(planned, GAP) == "validation"
     # A gap no rule decides, and one on a case the daily pass never reads.
-    assert member_ends.member_end(coverage, _signal("blind_spot", "blind_spot:opencrq:evidence")) is None
-    assert member_ends.member_end(SimpleNamespace(**{**vars(coverage), "trigger_path": "manual"}), GAP) is None
-    key = f"{control_signals.CONTROL_KEY_PREFIX}sensor-health-inactive"
+    assert rescope.member_end(coverage, _signal("blind_spot", "blind_spot:opencrq:evidence")) is None
+    assert rescope.member_end(SimpleNamespace(**{**vars(coverage), "trigger_path": "manual"}), GAP) is None
+    key = f"{loop.CONTROL_KEY_PREFIX}sensor-health-inactive"
     control = SimpleNamespace(trigger_path="control_decay", validation_plan=False, keys=[key])
-    monkeypatch.setattr(control_signals, "control_fix_of", lambda _s: SimpleNamespace(key=key))
-    assert member_ends.member_end(control, _signal("control_decay")) == "control_read"
+    monkeypatch.setattr(loop, "control_fix_of", lambda _s: SimpleNamespace(key=key))
+    assert rescope.member_end(control, _signal("control_decay")) == "control_read"
     # The read of a control says nothing of a coverage gap (#6544).
-    assert member_ends.member_end(control, GAP) is None
+    assert rescope.member_end(control, GAP) is None
 
 
 def test_the_report_flags_a_closed_device_still_to_check() -> None:

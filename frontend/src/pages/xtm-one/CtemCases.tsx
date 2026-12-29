@@ -69,6 +69,8 @@ import { ListPageHeader } from "@/components/ui/list-page-header";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { primaryAssetsCell } from "./ctem/case-primary-assets";
+import { CaseAssetsCell } from "./ctem/CaseAssetsCell";
+import { caseAssetsSort, openCaseAssets } from "./ctem/case-open-assets";
 import {
   CASE_PRIORITY_LABEL,
   CASE_PRIORITY_RANK,
@@ -82,7 +84,7 @@ import {
 } from "./ctem/cases-shared";
 import { CTEM_STAGE_CONFIG, CTEM_STAGE_KEYS } from "@/lib/constants";
 
-/** The "Opened by" filter values (#1723), as `case_delete.origin` answers them. */
+/** The "Opened by" filter values (#1723), as `ctem_case_delete.origin` answers them. */
 const CASE_OPENED_BY = ["signal", "split", "legacy"] as const satisfies readonly CtemCaseOpenedBy[];
 /** Filter option labels. @i18n-keys */
 const CASE_OPENED_BY_LABEL = {
@@ -310,8 +312,8 @@ export default function CtemCases() {
       key: "assets",
       header: "Assets",
       align: "right",
-      cell: (c) => formatCount(intl.locale, c.asset_count),
-      sortValue: (c) => c.asset_count,
+      cell: (c) => <CaseAssetsCell kase={c} />,
+      sortValue: caseAssetsSort,
       csv: (c) => c.asset_count,
       firstSort: "desc",
       // Steps aside at 1728 with KEV and Created: on a list of mixed priorities and statuses the default columns
@@ -319,6 +321,7 @@ export default function CtemCases() {
       hideBelow: "9xl",
       hideable: true,
     },
+    { key: "open_assets", header: "Assets still open", cell: () => null, csv: openCaseAssets, exportOnly: true },
     {
       key: "signals",
       header: "Signals",

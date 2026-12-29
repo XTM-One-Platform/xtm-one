@@ -62,7 +62,7 @@ function row(name: string, state: CtemCaseAssetRowState, extra: Partial<CtemCase
     cvss_version: "3.1",
     epss: 0.97,
     kev: true,
-    // The backend invariant (case_asset_table.fold): a settled row (fixed, not affected, accepted) is never affected.
+    // The backend invariant (ctem_case_asset_table.fold): a settled row (fixed, not affected, accepted) is never affected.
     affected: state !== "not_affected" && state !== "fixed" && state !== "accepted",
     apart_reason: null,
     restricted: false,
@@ -757,10 +757,10 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
 
     it("keeps every state that still needs work in view, a state it does not know included", () => {
       const open = ["exposed", "not_proven", "old_reading", "fix_unknown", "to_check", "no_data", "mitigated", "added_later" as CtemCaseAssetRowState] as const;
-      const settled = ["accepted", "fixed", "not_exposed", "not_affected"] as const;
+      const settled = ["accepted", "closed", "fixed", "not_exposed", "not_affected"] as const;
       const view = assetRowsView(table([...open, ...settled].map((s) => row(s, s))), ASK);
       expect(view.rows.map((r) => r.state)).toEqual([...open]);
-      expect(view.settled).toBe(4);
+      expect(view.settled).toBe(settled.length);
     });
 
     it.each(["fixed", "accepted", "not_exposed", "not_affected"] as const)("shows every row and no switch when all are %s", (state) => {
@@ -1085,6 +1085,34 @@ describe("CaseAssetsCard on a case no version closes (#6581)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing").textContent).toContain(
       "Closes when a new check no longer finds the exposure on 1 device and a check clears 1 device still to check.",
     );
+  });
+
+  it("settles a device the case closed, says why, and never calls it fixed (#7240)", async () => {
+    const at = "2026-12-20T09:30:00Z";
+    const closed = (name: string, reason: string | null) => checkRow(name, "closed", null, { state_at: at, closed_on_case: { at, reason } });
+    const rows = [checkRow("srv-01", "to_check", null), closed("srv-02", "no longer holds: silent_everywhere")];
+    draw({ ...checkTable(rows, { evaluation: 1 }), state_counts: { to_check: 1, closed: 1 } });
+    expect(screen.queryByText("srv-02")).toBeNull();
+    expect(screen.getByTestId("ctem-case-asset-closing").textContent).toBe(
+      "What closes this case: Closes by itself when the daily inventory evaluation finds the gap ended on 1 device.",
+    );
+    const key = (r: CtemCaseAssetRow) => stateReason(r, provider).key;
+    expect(key(rows[1])).toBe("Closed on {date}: no source sees the device, it is offline, which does not prove a fix");
+    expect(key(closed("a", "recovered on the control read: Defender read at 2026"))).toBe("Closed on {date}: the read of the control no longer lists the device");
+    expect(key(closed("b", "closed at source: x 1"))).toBe("Every issue of the case on this device is closed since {date}, which does not prove a fix");
+    expect(key(checkRow("c", "closed", null))).toBe("Every issue of the case on this device is closed, which does not prove a fix");
+  });
+
+  it("names each thing that ends the open issues, and promises no close by itself then (#7240)", () => {
+    draw(checkTable([checkRow("srv-01", "to_check", null), checkRow("srv-02", "to_check", null)], { evaluation: 1, control_read: 1 }));
+    const text = screen.getByTestId("ctem-case-asset-closing").textContent;
+    expect(text).toContain("Closes when the daily inventory evaluation finds the gap ended on 1 device and the read of the control no longer lists 1 device and a validation confirms it.");
+  });
+
+  it("never says every device is fixed once the case closed one (#7240)", () => {
+    const t = checkTable([checkRow("srv-01", "closed", null)], {});
+    draw({ ...t, closing: { ...t.closing!, counts: { closed: 1 } } });
+    expect(screen.getByTestId("ctem-case-asset-closing").textContent).toBe("What closes this case: No device of the case is left to act on.");
   });
 
   it("says a resolved case is closed, and names what no check proves", () => {
