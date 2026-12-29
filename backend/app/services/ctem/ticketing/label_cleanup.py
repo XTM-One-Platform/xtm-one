@@ -30,11 +30,11 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_ticket_ownership as ownership
 from app.services.ctem.scoping import open_cases
+from app.services.ctem.ticketing import ticket_ownership as ownership
 from app.services.ctem.ticketing import ticket_state
-from app.services.ctem_ticket_contract import KeepsLabels, TicketingError
-from app.services.ctem_ticketing_targets import correlation_for
+from app.services.ctem.ticketing.ticket_contract import KeepsLabels, TicketingError
+from app.services.ctem.ticketing.ticketing_targets import correlation_for
 
 logger = logging.getLogger(__name__)
 

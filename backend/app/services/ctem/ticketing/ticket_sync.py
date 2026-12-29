@@ -10,10 +10,10 @@ from typing import cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_ticketing
 from app.services.ctem.cases import case_publish
 from app.services.ctem.scoping import pending_events
-from app.services.ctem_ticket_contract import TicketingAdapter
+from app.services.ctem.ticketing import ticketing as ctem_ticketing
+from app.services.ctem.ticketing.ticket_contract import TicketingAdapter
 
 
 async def sync_cases(
@@ -50,9 +50,9 @@ async def sync_cases(
     if row is None:
         counts["not_connected"] = 1
         return counts
-    from app.services import ctem_ticket_behaviors as tb
     from app.services.ctem.ticketing import case_cleanup, label_cleanup
-    from app.services.ctem_ticketing_targets import uses_team_behaviors
+    from app.services.ctem.ticketing import ticket_behaviors as tb
+    from app.services.ctem.ticketing.ticketing_targets import uses_team_behaviors
 
     behaviors = await tb.load(db, row.organization_id)
     routed = uses_team_behaviors(behaviors)

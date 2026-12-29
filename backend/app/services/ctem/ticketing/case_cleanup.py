@@ -10,10 +10,10 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticketing as tk
 from app.services import platform_builds
 from app.services.ctem.ticketing import label_cleanup, ticket_state
-from app.services.ctem_ticket_contract import KeepsLabels
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing.ticket_contract import KeepsLabels
 
 
 async def clean_case(

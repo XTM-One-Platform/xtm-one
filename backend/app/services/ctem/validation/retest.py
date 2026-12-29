@@ -28,8 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from app.services.ctem.decisions.validation_leads import LAUNCH_KEY
-from app.services.ctem.validation.contract import (
+from app.services.ctem.core.validation_contract import (
     INCONCLUSIVE,
     RetestError,
     RetestLaunch,
@@ -39,7 +38,8 @@ from app.services.ctem.validation.contract import (
     platform_of,
     platforms,
 )
-from app.services.ctem_copy_simulation import CaseGate
+from app.services.ctem.decisions.validation_leads import LAUNCH_KEY
+from app.services.ctem.validation.copy_simulation import CaseGate
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -216,7 +216,7 @@ def retestable(signals: Iterable[CtemSignal]) -> list[CtemSignal]:
 
 def known_assets(case: CtemCase, signals: Iterable[CtemSignal]) -> list[str]:
     """The machines *case* names, from its signals and its validations (pure)."""
-    from app.services.ctem_case_assets import attached_assets
+    from app.services.ctem.assets.case_assets import attached_assets
 
     names = [str(a) for s in signals for a in (s.evidence or {}).get("assets") or [] if isinstance(a, str)]
     names += [str(row.get("name") or "") for row in attached_assets(case.validations)]
@@ -301,8 +301,8 @@ async def is_spent(db: AsyncSession, case: CtemCase, item: str) -> bool:
 
 async def authorise(db: AsyncSession, case: CtemCase, wanted: Wanted) -> Decision:
     """:func:`decide` for *case*, its gates, its fleet's level and its spent answers read now."""
-    from app.services import ctem_copy_simulation as gates
-    from app.services.ctem_case_asset_retire import autonomy_waits
+    from app.services.ctem.cases.case_asset_retire import autonomy_waits
+    from app.services.ctem.validation import copy_simulation as gates
 
     gate = await gates.case_gate(str(case.id), "Re-test gate (#6849)", every_platform=True)
     spent = False
@@ -455,12 +455,12 @@ async def report(case_id: uuid.UUID, ref: str, provider: str, found: RetestResul
     """Raise ``ctem_case.validation_finished`` for one finished run, once; how many events were raised."""
     from app.core.database import async_session
     from app.models.ctem_case import CtemCase
-    from app.services import ctem_openaev_events as case_events
+    from app.services.ctem.cases import openaev_events as case_events
+    from app.services.ctem.cases.case_routing import stamp_owners
+    from app.services.ctem.core.loop_stream import publish_case_updates
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem.risks.case_events import case_event
     from app.services.ctem.scoping.pending_events import case_data
-    from app.services.ctem_case_routing import stamp_owners
-    from app.services.ctem_loop_stream import publish_case_updates
     from app.services.platform_events import publish
 
     async with async_session() as db:
@@ -517,7 +517,7 @@ async def watch(deadline: float) -> dict[str, int]:
     from app.core.config import settings
     from app.core.database import async_session
     from app.models.ctem_case import CtemCase
-    from app.services.ctem_openaev_events import WAITING_STATES
+    from app.services.ctem.cases.openaev_events import WAITING_STATES
 
     counts = {"runs": 0, "read": 0, "finished": 0}
     if settings.is_copilot_like:

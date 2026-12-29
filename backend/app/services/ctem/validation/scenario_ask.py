@@ -10,7 +10,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_validation_scenario
+from app.services.ctem.validation import validation_scenario as ctem_validation_scenario
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +34,9 @@ async def complete_gate_ask(
     """
     if not ask:
         return ask
-    from app.services import ctem_control_measurement as measurement
-    from app.services import ctem_validation_healthcheck as healthcheck
     from app.services.ctem.validation import card_warnings
+    from app.services.ctem.validation import control_measurement as measurement
+    from app.services.ctem.validation import validation_healthcheck as healthcheck
 
     # #6091: the card is completed from the agent's own effects; the unscored sentence is written again below.
     ask = healthcheck.without_unscored(ask)

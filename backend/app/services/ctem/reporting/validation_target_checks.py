@@ -11,7 +11,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_validation_targets
+from app.services.ctem.validation import validation_targets as ctem_validation_targets
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +23,10 @@ async def case_assets(db: AsyncSession, case_id: uuid.UUID, reader: object = Non
     """
     from app.models.ctem_case import CtemCase
     from app.models.user import User
-    from app.services import ctem_cases_store as store
-    from app.services import ctem_cases_view as view_of
-    from app.services.ctem_case_assets import resolve_case_rows
-    from app.services.ctem_verticals import normalize_vertical
+    from app.services.ctem.assets.case_assets import resolve_case_rows
+    from app.services.ctem.cases import cases_store as store
+    from app.services.ctem.core.verticals import normalize_vertical
+    from app.services.ctem.reporting import cases_view as view_of
 
     try:
         user_id = uuid.UUID(str(reader))
