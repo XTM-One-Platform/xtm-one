@@ -29,6 +29,7 @@ from app.models.user import User
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services import ctem_execution_failure_link as link
 from app.services import work_item_case_decision_fold as fold
+from app.services.ctem.core import card_leads
 from app.services.decision_ask import FULL_CONTEXT_FIELD
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner
@@ -64,7 +65,7 @@ def test_a_folded_card_keeps_its_whole_draft_on_the_decision() -> None:
     assert made.note is not None and "whole text in this decision's payload folded_artefacts" in made.note
     [kept] = decision.payload[fold.FOLDED_ARTEFACTS_KEY]
     assert LONG_RULE in kept["text"] and kept["technique"] == "T1046" and kept["root_cause"] == "no_rule"
-    assert decision.ask["context"].startswith(fold.FOLDED_CONTEXT_LEAD + "1 folded card (T1046 no_rule)")
+    assert card_leads.FOLDED_CONTEXT_LEAD + "1 folded card (T1046 no_rule)" in decision.ask["context"]
     assert "The case's rule change." in decision.ask["context"]
     # The rule is an artifact of the card (#5742): Full context names it in one line, never repeats it.
     assert LONG_RULE[:200] not in decision.ask[FULL_CONTEXT_FIELD]
@@ -81,7 +82,7 @@ def test_a_folded_card_keeps_its_whole_draft_on_the_decision() -> None:
         now=NOW,
     )
     assert len(decision.payload[fold.FOLDED_ARTEFACTS_KEY]) == 2
-    assert decision.ask["context"].count(fold.FOLDED_CONTEXT_LEAD) == 1
+    assert decision.ask["context"].count(card_leads.FOLDED_CONTEXT_LEAD) == 1
     assert "2 folded cards" in decision.ask["context"]
 
 

@@ -121,8 +121,9 @@ def test_the_card_offers_the_sample_and_a_rescope_and_states_why() -> None:
     assert labels[-2:] == ["Run on the sample (Windows sample, 1 device)", "Run on another scope"]
     assert ask["options"][-1]["needs_text"] is True
     assert ask["recommendation"] == "A"
-    assert ask["context"].startswith(
-        "Validation scope: the platform suggests a run on the case's own assets (2 devices) because"
+    assert ask["context"].startswith(_ask()["context"])
+    assert (
+        "\nValidation scope: the platform suggests a run on the case's own assets (2 devices) because" in ask["context"]
     )
     assert "Sample group not offered: Linux sample (Linux), not in the inventory." in ask["context"]
     # Completed again (an update re-runs the completion): nothing doubles.

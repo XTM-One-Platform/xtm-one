@@ -139,8 +139,8 @@ def test_not_playable_card_states_it_and_keeps_the_agent_recommendation() -> Non
     _record(db, case, techniques_playable=0, playable_tests="")
     found = scenario_mod.scenario_of([_event(r) for r in db.added])
     out = scenario_mod.complete_ask(_ASK, found, _PACKAGE, "APT-X")
-    assert str(out["context"]).startswith(
-        "Scenario not playable: 12 of 12 techniques have no payload; no inject of the scenario can run."
+    assert str(out["context"]).endswith(
+        "\nScenario not playable: 12 of 12 techniques have no payload; no inject of the scenario can run."
     )
     assert [o["label"] for o in out["options"]] == [
         "Launch",
@@ -164,7 +164,7 @@ def test_partly_playable_card_keeps_a_launch_of_the_playable_part() -> None:
     _record(db, case)
     found = scenario_mod.scenario_of([_event(r) for r in db.added])
     out = scenario_mod.complete_ask(_ASK, found, _PACKAGE, "APT-X")
-    assert str(out["context"]).startswith("Partial scenario: 1 of 12 techniques are playable; 11 will not be tested")
+    assert "\nPartial scenario: 1 of 12 techniques are playable; 11 will not be tested" in str(out["context"])
     assert out["question"] == scenario_mod.PARTIAL_QUESTION
     launch = next(o for o in out["options"] if o["label"] == "Launch")
     assert scenario_mod.PARTIAL_RUN in launch["effect"]

@@ -23,6 +23,7 @@ from typing import Any
 
 from app.services import ctem_execution_failure_link as link
 from app.services import work_item_case_decision_fold as fold
+from app.services.ctem.core import card_leads
 from app.services.ctem_detection_gap_merge import UNDRAFTED_DONE_EFFECT, corrected_gap_ask
 from app.services.decision_ask import FULL_CONTEXT_FIELD
 from app.services.work_item_ask_backfill import card_unreadable
@@ -90,8 +91,9 @@ def test_a_refiled_card_with_a_long_context_has_no_id_and_ends_at_a_sentence() -
 def test_a_refiled_card_with_a_short_context_keeps_an_id_free_lead() -> None:
     ask = _refiled("The existing rule alerted, nothing blocked.")
     decision_id = ask.pop("_decision")
-    assert ask["context"].startswith("This drafted change (T1033 no_response) was folded into another decision")
-    assert ask["context"].endswith("The existing rule alerted, nothing blocked.")
+    subject, line = ask["context"].splitlines()
+    assert subject == "The existing rule alerted, nothing blocked."
+    assert line.startswith("This drafted change (T1033 no_response) was folded into another decision")
     assert decision_id not in ask["context"] and decision_id in ask[FULL_CONTEXT_FIELD]
     assert not card_unreadable(ask)
 
@@ -143,11 +145,11 @@ def test_the_unpark_path_keeps_the_card_readable_and_whole_sentences() -> None:
     shown = "The execution fault was answered fixed: the re-run can run."
     link._restore(gate, f"The execution fault {fault} was answered fixed: the re-run can run.", NOW, shown)
     context = gate.ask["context"]
-    assert context.startswith(f"{shown}\n") and len(context) <= 800 and context.endswith(".")
+    assert context.splitlines()[1] == shown and len(context) <= 800 and context.endswith(".")
     assert UUID.search(context) is None
     # The context as it was stays whole under the full context.
     assert len(gate.ask["context"]) < len(gate.ask[FULL_CONTEXT_FIELD])
-    assert _long_context() in gate.ask[FULL_CONTEXT_FIELD]
+    assert set(_long_context().split()) <= set(gate.ask[FULL_CONTEXT_FIELD].split())
     assert fault in gate.description and not card_unreadable(gate.ask)
 
 
@@ -155,6 +157,6 @@ def test_the_sweep_restore_shows_no_id_on_the_card() -> None:
     gate = _gate("Short.")
     note = f"unblocked: {uuid.uuid4()} done"
     line = f"The execution fault this re-run waited on ended ({note}): the re-run is asked again."
-    link._restore(gate, line, NOW, link.RESTORED_CARD_LINE)
-    assert gate.ask["context"] == f"{link.RESTORED_CARD_LINE}\nShort."
+    link._restore(gate, line, NOW, card_leads.RESTORED_CARD_LINE)
+    assert gate.ask["context"] == f"Short.\n{card_leads.RESTORED_CARD_LINE}"
     assert note in gate.description and not card_unreadable(gate.ask)

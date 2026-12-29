@@ -390,6 +390,16 @@ def dialect_for(transport: str | None, version: str) -> str:
     return DIALECT_PROTO_V10
 
 
+def is_collect(message: str | None, continue_task_id: str | None) -> bool:
+    """Whether a delegation only asks after a task: it names one and has nothing to say.
+
+    Such a call reads the task's state at the partner and sends it no work, so
+    it can be made again. The one rule for the tool's declaration, its handler
+    and :func:`app.a2a.client.delegation.delegate`.
+    """
+    return bool(continue_task_id) and not (message or "").strip()
+
+
 def outbound_message(
     text: str,
     *,

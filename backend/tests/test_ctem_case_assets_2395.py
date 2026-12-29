@@ -163,7 +163,8 @@ async def test_the_remediation_gate_names_the_attached_hosts_as_inferred() -> No
     ask = {"question": "Upgrade?", "context": "Both backends are exposed."}
     out = await case_assets.complete_gate_ask(cast(Any, db), f"ctem:remediation:{case.id}", ask)
     assert out is not None
-    first = str(out["context"]).splitlines()[0]
+    subject, first = str(out["context"]).splitlines()[:2]
+    assert subject == ask["context"]
     assert first.startswith("Assets:")
     assert "web-1.example (inferred from a name match)" in first
     assert "api-1.example (inferred from a name match)" in first
