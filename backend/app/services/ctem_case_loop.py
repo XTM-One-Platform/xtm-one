@@ -3212,13 +3212,18 @@ async def reopen_on_sighting(db: AsyncSession, signal: CtemSignal, *, events: Pe
     """
     from app.services import ctem_case_opening as case_opening
 
-    if signal.case_id is None or signal.state != "case_opened":
+    if signal.state != "case_opened" or signal.case_id is None:
         return False
     try:
+        case = await db.get(CtemCase, signal.case_id)
+        # Most sightings stop here: their case is open, or no pass closed it.
+        if case is None or case.demo or case.state not in ("resolved", "mitigated_watching"):
+            return False
+        if not any(pass_coverage.proves(v, mitigation=True) for v in case.validations or []):
+            return False
         async with db.begin_nested():
-            case = await db.get(CtemCase, signal.case_id)
-            left = await _listed_since_close(db, case, signal) if case is not None else None
-            if case is None or not left or not await case_opening.take_opening_token(case.vertical):
+            left = await _listed_since_close(db, case, signal)
+            if not left or not await case_opening.take_opening_token(case.vertical):
                 return False
             closed_at = case.state_since
             if await locked_case(db, case.id) is None or case.state in OPEN_STATES or case.state_since != closed_at:
@@ -3241,10 +3246,6 @@ async def reopen_on_sighting(db: AsyncSession, signal: CtemSignal, *, events: Pe
 
 async def _listed_since_close(db: AsyncSession, case: CtemCase, signal: CtemSignal) -> dict[str, Any] | None:
     """The devices the pass that closed *case* left out and a source lists since, ``None`` when there is none."""
-    if case.demo or case.state not in ("resolved", "mitigated_watching"):
-        return None
-    if not any(pass_coverage.proves(v, mitigation=True) for v in case.validations or []):
-        return None
     from app.models.user import User
     from app.services import ctem_case_asset_table as table
     from app.services.ctem_accepted_risks import person_id

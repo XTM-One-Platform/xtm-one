@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_accepted_risks as risks
 from app.services import ctem_case_loop as loop
@@ -24,6 +24,7 @@ from app.services import ctem_case_opening as opening
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signals as signals
 from app.services.ctem.cases import pass_coverage
+from app.services.ctem_accepted_risk_fill import fill_cases
 from tests import test_ctem_case_consistency_e2e_6338_postgres as estate
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_workspace_scope_postgres import _make_user
@@ -114,7 +115,7 @@ class World:
         return pending
 
     async def case(self) -> CtemCase:
-        found = await self.session.get(CtemCase, self.case_id, populate_existing=True)
+        found: CtemCase | None = await self.session.get(CtemCase, self.case_id, populate_existing=True)
         assert found is not None
         return found
 
@@ -220,7 +221,7 @@ async def test_only_a_risk_accepted_for_this_flaw_frees_the_device(world: World,
         )
     )
     await world.session.flush()
-    await estate.fill_cases(world.session, now=NOW)
+    await fill_cases(world.session, now=NOW)
     await world.session.commit()
     assert await risks.entries_in_force(world.session, world.org, "cyber", now=NOW)
     await world.check(A)
@@ -346,7 +347,7 @@ async def test_a_new_sighting_of_a_device_left_out_reopens_the_case_once(world: 
     _row, pending = await world.sight(B, at=later)
     assert _names(pending) == [loop.CASE_REOPENED]
     case = await world.case()
-    assert case.state in loop.OPEN_STATES and case.resolution_kind is None
+    assert case.state in OPEN_STATES and case.resolution_kind is None
     assert B in str((await world.events("state"))[-1].reason)
     _row, again = await world.sight(B, at=later + HOUR)
     assert _names(again) == [] and len(await world.events("state")) == 2
