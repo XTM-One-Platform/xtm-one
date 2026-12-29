@@ -5,7 +5,7 @@
 An opt-in, scheduled pass reads from OpenCRQ, per risk scenario, the evidence
 health of its in-scope supporting assets (``riskScenarios.getEvidenceHealth``)
 and records each gap as a CTEM signal of the inside lens, recorded by
-``system`` (``services/ctem_signals.record_signal``):
+``system`` (``services/signal_record.record_signal``):
 
 - path 9, control or evidence decay (``evidence_expired``): the newest
   evidence is older than ``evidence_health.max_age_days`` (``expired``), only a
@@ -348,7 +348,10 @@ async def run_pass(
     on from there with the same ``at`` and counts. Without a deadline the pass
     reads every scenario.
     """
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import ctem_signals
+    from app.services.ctem.cases import case_topics, coverage_cases, member_close, signal_admission, signal_record
+    from app.services.ctem.risks import case_events
+    from app.services.ctem.scoping import pending_events
     from app.services.ctem_signal_sources import excluded_sources, is_excluded
 
     scenarios = (await reader.scenarios())[:MAX_SCENARIOS]
@@ -396,7 +399,7 @@ async def run_pass(
     if covered is None:
         covered = await inventory_cover(db, organization_id)
     opened = counts.get("cases_opened", 0)
-    pending = ctem_case_loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     batch = 0
     # The deadline is checked only once this call handled a gap or a whole scenario: every call moves the cursor.
     progressed = False
@@ -430,7 +433,7 @@ async def run_pass(
                 counts["covered"] = counts.get("covered", 0) + 1
                 covered_ids.update(str(i) for i in gap.evidence.get("opencrq_asset_ids") or ())
                 continue
-            signal, created = await ctem_signals.record_signal(
+            signal, created = await signal_record.record_signal(
                 db,
                 organization_id=organization_id,
                 signal=ctem_signals.SignalInput(
@@ -464,9 +467,9 @@ async def run_pass(
                     counts["deferred"] = counts.get("deferred", 0) + 1
                     events = None
                 else:
-                    events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+                    events = await signal_admission.evaluate_after_record(db, signal, created=created)
                 if events:
-                    opened += sum(1 for item in events.items if item[0] == ctem_case_loop.CASE_OPENED)
+                    opened += sum(1 for item in events.items if item[0] == case_topics.CASE_OPENED)
                     counts["cases_opened"] = opened
                     pending.items.extend(events.items)
                     pending.verticals |= events.verticals
@@ -477,12 +480,12 @@ async def run_pass(
             batch += 1
             if checkpoint is not None and batch >= COMMIT_BATCH:
                 await checkpoint(pending)
-                pending, batch = ctem_case_loop.PendingEvents(), 0
+                pending, batch = pending_events.PendingEvents(), 0
                 if keep_cursor is not None:
                     await keep_cursor(_cursor(index, offset + 1))
         progressed = True
     # #3202: an asset measured for the first time leaves its first-measurement case; the last one resolves it.
-    first = await ctem_case_loop.close_first_measured(
+    first = await member_close.close_first_measured(
         db,
         organization_id=organization_id,
         measured_asset_ids=measured - unmeasured,
@@ -493,7 +496,7 @@ async def run_pass(
     if first:
         counts["first_measured"] = first
     # #5587: a device the inventory now covers leaves its coverage case; the last one resolves it.
-    covered_closed = await ctem_case_loop.close_covered(
+    covered_closed = await member_close.close_covered(
         db,
         organization_id=organization_id,
         covered_asset_ids=covered_ids,
@@ -504,19 +507,19 @@ async def run_pass(
     if covered_closed:
         counts["covered_closed"] = covered_closed
     # #6497: a device whose version OpenCRQ now reads itself (XTM One's push, a connector) leaves the case too.
-    read_closed = await ctem_case_loop.close_covered(
+    read_closed = await member_close.close_covered(
         db,
         organization_id=organization_id,
         covered_asset_ids=version_read - version_missing - covered_ids,
         provider=evidence_pass.PROVIDER,
-        reason=ctem_case_loop.VERSION_READ_BY_SOURCE,
+        reason=case_events.VERSION_READ_BY_SOURCE,
         events=pending,
         now=at,
     )
     if read_closed:
         counts["version_read_closed"] = read_closed
     # #6497: one open member per device, and the title counts the devices, on the cases already open too.
-    replaced = await ctem_case_loop.settle_coverage_members(
+    replaced = await coverage_cases.settle_coverage_members(
         db, organization_id=organization_id, provider=evidence_pass.PROVIDER, events=pending, now=at
     )
     if replaced:
@@ -768,7 +771,7 @@ async def run_due_pass(
     committed batch moves it) instead of redoing every gap or waiting a whole cadence. Without a
     deadline (the purge resync, ``run_ctem_pass``) the pass starts from the first scenario.
     """
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
 
     completed = False
     try:
@@ -781,7 +784,7 @@ async def run_due_pass(
         async def _checkpoint(pending: Any) -> None:
             # A batch is committed and its case events raised at once (see run_pass).
             await db.commit()
-            await ctem_case_loop.publish_pending(pending)
+            await case_publish.publish_pending(pending)
 
         resume = await _load_cursor() if deadline is not None else None
         try:
@@ -807,7 +810,7 @@ async def run_due_pass(
         # pass (the deadline, no credential yet, an OpenCRQ error) goes on next tick.
         if not completed:
             await release_pass_slot()
-    await ctem_case_loop.publish_pending(result["pending"])
+    await case_publish.publish_pending(result["pending"])
     counts: dict[str, Any] = result["counts"]
     kept = {
         "at": datetime.now(UTC).isoformat(),

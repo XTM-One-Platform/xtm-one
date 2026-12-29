@@ -15,9 +15,9 @@ Redis lock (:data:`LOCK_KEY`), so one replica runs them at a time and no CTEM
 backlog ever delays schedule evaluation. Each pass keeps the cadence slot it
 had (``recheck_new_due``, ``paced_pass_due``, ``sweep_due``, ``sync_due``, the
 profile cadences) and its intake-paused rule (#2528), opens its own session and
-is given a deadline (:data:`PASS_BUDGET_SECONDS`): the batch passes stop at it
+is given a deadline (:data:`~app.services.ctem.scheduling.pass_budget.PASS_BUDGET_SECONDS`): the batch passes stop at it
 row by row and commit what they did; a pass still running past the deadline and
-:data:`PASS_GRACE_SECONDS` is cancelled (its open transaction rolls back) and the
+:data:`~app.services.ctem.scheduling.pass_budget.PASS_GRACE_SECONDS` is cancelled (its open transaction rolls back) and the
 next pass runs. What it did not reach waits for its next due run: the next cycle
 for a pass without a slot, the next cadence window for one that keeps a slot,
 except the case sweep, which gives its slot back when it does not complete
@@ -41,6 +41,7 @@ from typing import Any
 
 from app.core.utils import format_exception_message
 from app.services import ctem_pass_runs
+from app.services.ctem.scheduling import pass_budget as ctem_pass_budget
 
 logger = logging.getLogger(__name__)
 
@@ -50,13 +51,9 @@ LOOP_SECONDS = 60.0
 #: never less than this: a 60 s drain made the cycle ~90 s, and a whole :data:`LOOP_SECONDS` of sleep after it
 #: put the passes ~150 s apart (~2,400 decided an hour against a 4,500 target).
 BACKLOG_LOOP_MIN_SECONDS = 5.0
-#: Seconds one pass may work before it stops at its next row and commits.
-PASS_BUDGET_SECONDS = 20.0
-#: Past its budget, how long a pass is given to commit before it is cancelled.
-PASS_GRACE_SECONDS = 10.0
 #: #4293 reopen: past its budget, when the lookup retry stops itself (inside the grace), keeping what it committed.
 #: #4349: the new-signal recheck stops itself at the same point.
-LOOKUP_RETRY_STOP_SECONDS = PASS_GRACE_SECONDS / 2
+LOOKUP_RETRY_STOP_SECONDS = ctem_pass_budget.PASS_GRACE_SECONDS / 2
 #: The Redis lock that keeps the passes to one replica at a time.
 LOCK_KEY = "ctem:background-passes:lock"
 #: #4524 slice 6: the lock's lifetime without a refresh. A replica stopped mid-cycle (a rollout) never runs its
@@ -94,7 +91,7 @@ Pass = Callable[[float], Awaitable[Any]]
 
 async def _paused() -> bool:
     """#2528: a purge job runs; #2820: for the whole job, its resync included, though intake reopens after the delete."""
-    from app.services.ctem_signal_purge import job_running
+    from app.services.ctem.cases.intake_pause import job_running
 
     return bool(await job_running())
 
@@ -103,7 +100,9 @@ async def _case_expiry(_deadline: float) -> None:
     """#11545: an accepted risk past its expiry returns to needs attention."""
     from app.core.database import async_session
     from app.services import ctem_accepted_risk_fill, ctem_accepted_risk_notice, ctem_accepted_risks
-    from app.services.ctem_case_loop import PendingEvents, publish_pending
+    from app.services.ctem.cases.case_publish import publish_pending
+    from app.services.ctem.scoping import acceptance_fill
+    from app.services.ctem.scoping.pending_events import PendingEvents
     from app.services.ctem_cases_store import expire_acceptances
 
     events = PendingEvents()
@@ -112,8 +111,8 @@ async def _case_expiry(_deadline: float) -> None:
         # #6744: the ledger follows, then takes the acceptances it does not hold yet, a few a cycle.
         settled = await ctem_accepted_risks.settle(db, now=datetime.now(UTC))
         moved = await ctem_accepted_risk_fill.fill_policy(db)
-        filled = await ctem_accepted_risk_fill.fill_cases(db)
-        repaired = await ctem_accepted_risk_fill.repair_entries(db)
+        filled = await acceptance_fill.fill_cases(db)
+        repaired = await acceptance_fill.repair_entries(db)
         await ctem_accepted_risk_fill.correct_reason_sources(db)
         await ctem_accepted_risks.complete_facts(db)
         await ctem_accepted_risk_notice.tell_if_due(db, now=datetime.now(UTC))
@@ -137,7 +136,7 @@ async def _decide_within(
     """#4349: a decide pass (the new-signal recheck, the lookup retry) run under its own stop, on kept gate reads.
 
     The organization's software profile, link index and OpenCRQ reads come from the signal inbox's
-    kept copy (:func:`app.services.ctem_signal_inbox.gate_reads_ready`): rebuilt in a background task
+    kept copy (:func:`app.services.ctem.scoping.gate_reads.gate_reads_ready`): rebuilt in a background task
     that outlives the pass, never inside the pass's budget, so the decision step keeps its time. While
     no usable copy exists the pass selects nothing and ends ``partial`` (``gate_reads_pending``).
     The work stops itself :data:`LOOKUP_RETRY_STOP_SECONDS` past the budget, inside the grace: what
@@ -146,11 +145,12 @@ async def _decide_within(
     """
     from app.core.database import async_session
     from app.services import ctem_signal_inbox
+    from app.services.ctem.scoping import gate_reads
     from app.services.ctem_scope_gate_store import DECIDE_RESERVE_SECONDS, shared_reads
 
     started = time.monotonic()
     with shared_reads(ctem_signal_inbox.shared_gate_reads()):
-        ready = await ctem_signal_inbox.gate_reads_ready(deadline - DECIDE_RESERVE_SECONDS)
+        ready = await gate_reads.gate_reads_ready(deadline - DECIDE_RESERVE_SECONDS)
         progress.phases["gate_reads"] = round(time.monotonic() - started, 3)
         if not ready:
             logger.info("CTEM %s waits for the gate reads still building", name)
@@ -353,10 +353,11 @@ async def _signal_inbox(deadline: float) -> None:
 async def _drain_inbox(deadline: float) -> dict[str, int]:
     """One drain of the signal inbox up to *deadline*, tracked as the ``signal_inbox`` pass; its counts."""
     from app.services import ctem_signal_inbox
+    from app.services.ctem.cases import inbox_drain
 
     # #4172: its last run (counts recorded, retried, dropped, coalesced, deferred) is read by get_ctem_pass_outcomes.
     # #6288 slice 2: kept by one inbox process only (:func:`drain_signal_inbox_untracked`).
-    work = ctem_signal_inbox.drain_within(deadline=deadline)
+    work = inbox_drain.drain_within(deadline=deadline)
     if _tracks_signal_inbox:
         drained = await ctem_pass_runs.track("signal_inbox", ctem_pass_runs.signal_inbox_settings(), work)
     else:
@@ -393,7 +394,7 @@ def signal_inbox_loop_sleep(drained: dict[str, Any]) -> float:
 async def run_signal_inbox_loop() -> None:
     """#4671 slice 4b: the signal inbox drained on a loop of its own, in the worker.
 
-    In the cycle the inbox drained :data:`PASS_BUDGET_SECONDS` once per cycle, behind twenty other passes:
+    In the cycle the inbox drained :data:`~app.services.ctem.scheduling.pass_budget.PASS_BUDGET_SECONDS` once per cycle, behind twenty other passes:
     on ctem.one (10 Dec 2026) one pass every ~80 s recorded 35 to 144 deliveries while 95,792 waited. Here it
     drains pass after pass under the same budget, grace and tracking (:func:`run_pass`), sleeping
     :func:`signal_inbox_loop_sleep` between two, on its own database engine (``intake_session``) and its own
@@ -499,12 +500,13 @@ async def _case_sweep(deadline: float) -> None:
     """
     from app.core.database import async_session
     from app.services import (
-        ctem_case_loop,
         ctem_cases_store,
         ctem_decision_groups,
         ctem_retest_launches,
     )
+    from app.services.ctem.cases import case_publish
     from app.services.ctem.scheduling import case_sweep
+    from app.services.ctem.scoping import pending_events
     from app.services.ctem_case_routing import catch_up
 
     # #2528: no case sweep while a purge of every signal runs.
@@ -519,14 +521,14 @@ async def _case_sweep(deadline: float) -> None:
         # on a large backlog never leaves the cases the queue room left behind unasked for a cadence.
         caught_up = await catch_up(deadline=deadline)
         async with async_session() as db:
-            pending = ctem_case_loop.PendingEvents()
+            pending = pending_events.PendingEvents()
             # #4063: each step of the sweep commits as it ends and the sweep stops at the deadline,
             # its next step kept in a cursor the next sweep resumes from.
             # #4084: at least one step per call, whatever the steps before it spent.
             counts = await case_sweep.sweep(db, events=pending, deadline=deadline, min_steps=1, progress=progress)
             await db.commit()
             progress["step"] = "after the steps"
-            await ctem_case_loop.publish_pending(pending)
+            await case_publish.publish_pending(pending)
             counts["caught_up"] = caught_up
             stopped = "stopped_at_step" in counts
             if not stopped and time.monotonic() < deadline:
@@ -601,6 +603,7 @@ async def _parked_recheck(deadline: float) -> None:
     decided 0 or 1 row a run, and the seconds it took were the sweep's steps'.
     """
     from app.services import ctem_scope_gate_store
+    from app.services.ctem.scoping import parked_recheck
 
     if not ctem_scope_gate_store.parked_recheck_due() or await _paused():
         return
@@ -610,7 +613,7 @@ async def _parked_recheck(deadline: float) -> None:
 
         async def _recheck(db: Any) -> dict[str, int]:
             # #4282: every parked signal, whatever its age (no retention window bounds it any more).
-            return await ctem_scope_gate_store.recheck_parked(
+            return await parked_recheck.recheck_parked(
                 db, seen_within_days=0, deadline=deadline, progress=progress
             )
 
@@ -675,7 +678,7 @@ async def _cases_refresh(_deadline: float) -> None:
 
 
 #: The seconds one external attack surface scan may take. The provider reads of a scan take minutes on a real
-#: perimeter: under the cycle's :data:`PASS_BUDGET_SECONDS` every scan was cancelled at 30 s, its slot backed off
+#: perimeter: under the cycle's :data:`~app.services.ctem.scheduling.pass_budget.PASS_BUDGET_SECONDS` every scan was cancelled at 30 s, its slot backed off
 #: (to a day), and no scan completed for days. The scan now runs beside the cycle, bounded by these seconds.
 ATTACK_SURFACE_SCAN_SECONDS = 900.0
 #: The scan this process runs beside the cycle (``None``: none started), so a tick never starts a second one.
@@ -754,15 +757,15 @@ async def _exposure_rescan_plans(deadline: float) -> None:
     #6698: first, the listed assets with no case yet are settled on the scans that read them.
     """
     from app.core.database import async_session
-    from app.services import ctem_exposure_hold, ctem_exposure_rescan
+    from app.services.ctem.cases import exposure_settle, rescan_plans
 
     if await _paused():
         return
-    counts = await ctem_exposure_hold.settle_held(deadline=deadline)
+    counts = await exposure_settle.settle_held(deadline=deadline)
     if counts:
         logger.info("CTEM listed assets read on their port scans: %s", counts)
     async with async_session() as db:
-        planned = await ctem_exposure_rescan.attach_rescan_plans(db, deadline=deadline)
+        planned = await rescan_plans.attach_rescan_plans(db, deadline=deadline)
         await db.commit()
         if planned:
             logger.info("CTEM exposure rescan plans: %s case(s) linked to a covering OpenAEV scan", planned)
@@ -798,15 +801,18 @@ async def _ticketing_sync(deadline: float) -> None:
     """#917: the ticket of a mobilized case, its status pulled, the case state pushed."""
     from app.core.config import settings as app_settings
     from app.core.database import async_session
-    from app.services import ctem_case_loop, ctem_ticketing
+    from app.services import ctem_ticketing
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
+    from app.services.ctem.ticketing import ticket_sync
 
     if not await ctem_ticketing.sync_due():
         return
     async with async_session() as db:
-        pending = ctem_case_loop.PendingEvents()
+        pending = pending_events.PendingEvents()
         # #5415: each case commits as it is synced and the pass stops before its deadline, so a pass cut at its
         # budget keeps the pulls already done; the next pass resumes after the last case committed.
-        counts = await ctem_ticketing.sync_cases(
+        counts = await ticket_sync.sync_cases(
             db,
             events=pending,
             base_url=app_settings.frontend_url,
@@ -814,7 +820,7 @@ async def _ticketing_sync(deadline: float) -> None:
             commit_each=True,
         )
         await db.commit()
-        await ctem_case_loop.publish_pending(pending)
+        await case_publish.publish_pending(pending)
         if not counts.get("not_connected"):
             # #5456: the throughput of every pass (walked, skipped_no_ticket, deferred, lap_complete, pass_ms).
             logger.info("CTEM ticketing sync: %s", counts)
@@ -822,12 +828,12 @@ async def _ticketing_sync(deadline: float) -> None:
     from app.services import ctem_mobilize_premise
 
     async with async_session() as db:
-        pending = ctem_case_loop.PendingEvents()
+        pending = pending_events.PendingEvents()
         # Commits after each decision and stops at the pass deadline: a ticket created is never rolled back.
         lifted = await ctem_mobilize_premise.sweep(
             db, events=pending, base_url=app_settings.frontend_url, deadline=deadline
         )
-        await ctem_case_loop.publish_pending(pending)
+        await case_publish.publish_pending(pending)
         if lifted["lifted"] or lifted["errors"] or lifted["deferred"]:
             logger.info("CTEM Mobilize premise sweep: %s", lifted)
 
@@ -835,12 +841,13 @@ async def _ticketing_sync(deadline: float) -> None:
 async def _refused_signal_replay(_deadline: float) -> None:
     """#2821: the signals refused while intake was paused, recorded once it reopens (a pause a lost pod left too)."""
     from app.services import ctem_signal_refused
+    from app.services.ctem.cases import refused_replay
 
     if await _paused():
         return
-    await ctem_signal_refused.replay()
+    await refused_replay.replay()
     # #2880: a purge's snapshot of manual signals its job could not replay (its process restarted).
-    await ctem_signal_refused.replay(key=ctem_signal_refused.MANUAL_KEY)
+    await refused_replay.replay(key=ctem_signal_refused.MANUAL_KEY)
 
 
 async def _scanner_sync(deadline: float) -> None:
@@ -853,10 +860,9 @@ async def _scanner_sync(deadline: float) -> None:
     """
     from app.services import (
         ctem_code_findings_sync,
-        ctem_crypto_sync,
         ctem_scanner_findings,
     )
-    from app.services.ctem.sources import reads
+    from app.services.ctem.sources import crypto_schedule, reads
 
     if await _paused():
         return
@@ -867,7 +873,7 @@ async def _scanner_sync(deadline: float) -> None:
     code = await ctem_code_findings_sync.scheduled_pass(deadline)
     if code:
         logger.info("CTEM code findings sync started: %s", code)
-    crypto = await ctem_crypto_sync.scheduled_pass(deadline)
+    crypto = await crypto_schedule.scheduled_pass(deadline)
     if crypto:
         logger.info("CTEM crypto sync started: %s", crypto)
     if await reads.start("entra"):
@@ -1084,13 +1090,13 @@ async def cancelled_passes(names: tuple[str, ...] | None = None) -> dict[str, di
 
 
 def pass_budget(name: str) -> float:
-    """#4524: the seconds pass *name* may work: :data:`PASS_BUDGET_SECONDS`, longer for the new-signal recheck
+    """#4524: the seconds pass *name* may work: :data:`~app.services.ctem.scheduling.pass_budget.PASS_BUDGET_SECONDS`, longer for the new-signal recheck
     while its backlog is high (``ctem_scope_gate_store.new_recheck_budget``); every other pass keeps its own."""
     if name != "new-signal recheck":
-        return PASS_BUDGET_SECONDS
+        return ctem_pass_budget.PASS_BUDGET_SECONDS
     from app.services import ctem_scope_gate_store
 
-    return ctem_scope_gate_store.new_recheck_budget(PASS_BUDGET_SECONDS)
+    return ctem_scope_gate_store.new_recheck_budget(ctem_pass_budget.PASS_BUDGET_SECONDS)
 
 
 async def run_pass(name: str, call: Pass) -> float:
@@ -1103,13 +1109,13 @@ async def run_pass(name: str, call: Pass) -> float:
     db_stats = None
     try:
         # #6248: the statements the pass sent and the database time they took, logged with its duration.
-        with db_stats_scope() as db_stats, ctem_pass_runs.hard_limit(deadline + PASS_GRACE_SECONDS):
-            await asyncio.wait_for(call(deadline), timeout=budget + PASS_GRACE_SECONDS)
+        with db_stats_scope() as db_stats, ctem_pass_runs.hard_limit(deadline + ctem_pass_budget.PASS_GRACE_SECONDS):
+            await asyncio.wait_for(call(deadline), timeout=budget + ctem_pass_budget.PASS_GRACE_SECONDS)
     except TimeoutError:
         logger.warning(
             "CTEM pass '%s' cancelled past its %ds budget: %s",
             name,
-            int(budget + PASS_GRACE_SECONDS),
+            int(budget + ctem_pass_budget.PASS_GRACE_SECONDS),
             cancel_note(name),
         )
         await _record_cancel(name)

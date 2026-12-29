@@ -52,7 +52,6 @@ import logging
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -62,17 +61,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.integrations.signal_sources import ProviderSignals
 from app.services.ctem.core import declared_signals
 from app.services.ctem.core.declared_signals import DeclaredView
+from app.services.ctem.signals import source_paths
 
 if TYPE_CHECKING:
     from app.models.oauth_default import OAuthDefault
 
 logger = logging.getLogger(__name__)
 
-#: The providers the evidence health pass reads (:func:`attack_surface_providers`: the other pass).
-EVIDENCE_HEALTH_PROVIDERS: tuple[str, ...] = ("opencrq",)
 
 #: ``webhook``: a generic signed webhook source an administrator creates on one path
-#: (``ctem_webhook_sources``, #2506); never in :data:`PATH_SOURCES`, read from its table.
+#: (``ctem_webhook_sources``, #2506); never in :data:`~app.services.ctem.signals.source_paths.PATH_SOURCES`, read from its table.
 #: ``cases_reader``: the scheduled cases recompute's reader of a provider's open issues (#2583 note of
 #: 27 Nov 2026), its own source so the row lists it and its switch stops it.
 #: ``sync``: the findings an asset sync of the provider reads with its devices (#3927, Defender
@@ -123,51 +121,12 @@ class BoundSources(set[tuple[str, str]]):
 OAUTH_DEFAULT_INTEGRATION = "oauth_default"
 
 
-def source_key(provider: str, kind: str, name: str = "") -> str:
-    """The key of one source in ``signal_sources.excluded``: ``provider:kind``, ``provider:kind:name`` when named."""
-    return f"{provider}:{kind}:{name}" if name else f"{provider}:{kind}"
 
 
-def _key_tuple(key: str) -> tuple[str, ...]:
-    return tuple(key.split(":", 2))
 
 
-@dataclass(frozen=True)
-class Source:
-    """One way a trigger path is fired; ``event`` is the English line the UI translates.
-
-    ``name`` tells apart two sources of one provider and kind on one path (#2436);
-    ``default_on`` false: the source records nothing until an administrator includes it.
-    ``measures``: what it reads is a scan of a weakness (#5173), as its provider declares.
-    """
-
-    provider: str
-    kind: str
-    event: str
-    name: str = ""
-    default_on: bool = True
-    measures: bool = False
-
-    @property
-    def key(self) -> str:
-        return source_key(self.provider, self.kind, self.name)
 
 
-#: One plain sentence per path: what fires it, as the dialog says it.
-PATH_DESCRIPTIONS: dict[str, str] = {
-    "new_vulnerability": "A new or updated vulnerability that may affect what you run",
-    "relevant_threat": "A threat actor, campaign or malware relevant to your sector or stack",
-    "code_flaw": "A flaw in your code or dependencies, before it reaches production",
-    "proven_exploitable": "A simulation proved an attack path to a critical asset",
-    "new_exposure": "Something you own answers on the internet when it should not",
-    "stale_asset": "An asset that no longer resolves or has not been seen for days",
-    "surface_drift": "A host or port on your attack surface that nobody declared",
-    "mitigation_regression": "A security control that used to block an attack no longer does",
-    "control_decay": "Evidence that a control works is older than its re-test delay",
-    "credential_leak": "A secret or an account of yours found in a leak",
-    "third_party_event": "A report or incident naming a supplier or sub-processor you track",
-    "blind_spot": "An asset that supports a risk scenario with no evidence at all",
-}
 
 #: The fleet capabilities (``fleet_capability_slots.CAPABILITIES``) whose tools fire a
 #: path, so a fleet without them says why the path is silent (#1434).
@@ -176,99 +135,7 @@ PATH_CAPABILITIES: dict[str, tuple[str, ...]] = {
     "credential_leak": ("application_security",),
 }
 
-#: The inventory evaluation of path 6 (#2642): XTM One's own records, on wherever XTM One runs.
-INVENTORY_PASS: tuple[str, str] = ("xtm_one", "pass")
 
-#: What XTM One and its own platforms feed, per path, each with its place among the providers'
-#: (``ProviderSignals.order``). Every other provider declares its sources in its own package.
-_OWN_SOURCES: dict[str, tuple[tuple[int, Source], ...]] = {
-    "new_vulnerability": (
-        (0, Source("opencti", "listener", "A vulnerability is created or updated, or linked to one of your assets")),
-        (0, Source("opencti", "pir_playbook", "The PIR playbook flags a vulnerability in one of your PIRs")),
-        (0, Source("opencti", "cases_reader", "The cases recompute reads a vulnerability on your inventory software")),
-    ),
-    "relevant_threat": (
-        (0, Source("opencti", "listener", "An intrusion set, threat actor, campaign or malware is created or updated")),
-        (0, Source("opencti", "pir_playbook", "The PIR playbook flags a threat in one of your PIRs")),
-        (
-            0,
-            Source(
-                "opencti",
-                "listener",
-                "An indicator is sighted in your data",
-                name="indicator_sighting",
-                default_on=False,
-            ),
-        ),
-    ),
-    "proven_exploitable": (
-        (0, Source("openaev", "listener", "A finished simulation reached a high or very high criticality asset")),
-        (0, Source("openaev", "cases_reader", "The cases recompute reads a CVE finding on one of your assets")),
-    ),
-    "new_exposure": (
-        (0, Source("openaev", "listener", "A reachability assertion failed: a target that should not answer answers")),
-        (
-            0,
-            Source(
-                "openaev",
-                "listener",
-                "A finding is created on one of your assets",
-                name="finding_created",
-                default_on=False,
-            ),
-        ),
-    ),
-    "stale_asset": (
-        (0, Source("openaev", "listener", "An asset turned stale in OpenAEV")),
-        # #2642: the inventory as it stands, daily and at the resync of a purge (ctem_inventory_staleness).
-        (
-            155,
-            Source(
-                *INVENTORY_PASS, "The inventory evaluation finds an asset unseen past the threshold or no longer synced"
-            ),
-        ),
-    ),
-    "surface_drift": (
-        (
-            155,
-            Source(
-                "openaev",
-                "listener",
-                "An OpenAEV scan finds a new asset",
-                name="asset_created",
-                default_on=False,
-            ),
-        ),
-    ),
-    "mitigation_regression": ((0, Source("openaev", "listener", "A scenario's score degraded")),),
-    "control_decay": tuple(
-        (0, Source(p, "pass", "The evidence health pass finds evidence past its re-test delay"))
-        for p in EVIDENCE_HEALTH_PROVIDERS
-    ),
-    "credential_leak": (
-        (
-            15,
-            Source("opencti", "listener", "An account or an email address of your domains is written by a leak source"),
-        ),
-    ),
-    "third_party_event": (
-        (0, Source("opencti", "listener", "A report or incident names one of your tracked organizations")),
-    ),
-    "blind_spot": (
-        *(
-            (0, Source(p, "pass", "The evidence health pass finds a supporting asset with no evidence"))
-            for p in EVIDENCE_HEALTH_PROVIDERS
-        ),
-        # #3927 slice 4b: the daily inventory evaluation (ctem_sensor_coverage) finds a device no EDR sensor
-        # reports. New after #2436 and mirrors no default-on source: off until an administrator includes it.
-        (
-            0,
-            Source(
-                *INVENTORY_PASS, "The inventory evaluation finds a device that no EDR sensor reports", default_on=False
-            ),
-        ),
-    ),
-}
 
 
 def _in_order(declared: Mapping[str, ProviderSignals]) -> list[str]:
@@ -276,25 +143,8 @@ def _in_order(declared: Mapping[str, ProviderSignals]) -> list[str]:
     return sorted(declared, key=lambda provider: (declared[provider].order, provider))
 
 
-def _path_table(declared: Mapping[str, ProviderSignals]) -> dict[str, tuple[Source, ...]]:
-    """The sources of each path, by declared order then provider key; a provider keeps the order of its own (pure)."""
-    rows = {path: list(_OWN_SOURCES.get(path, ())) for path in PATH_DESCRIPTIONS}
-    for provider, signals in declared.items():
-        for s in signals.sources:
-            if s.path not in rows:
-                # Never a KeyError: ``Mapping.get`` would swallow it and every path would read empty.
-                raise ValueError(f"{provider} declares a signal source on an unknown trigger path: {s.path}")
-            source = Source(provider, s.kind, s.event, name=s.name, default_on=s.default_on, measures=s.measures)
-            rows[s.path].append((signals.order, source))
-    return {
-        path: tuple(source for _order, source in sorted(row, key=lambda r: (r[0], r[1].provider)))
-        for path, row in rows.items()
-    }
 
 
-#: The sources of each path. Keep in step with ``ctem_signal_listeners.LISTENERS``
-#: (``test_ctem_signal_sources.py`` fails on a listener with no source row).
-PATH_SOURCES: Mapping[str, tuple[Source, ...]] = DeclaredView(_path_table)
 
 
 #: #6849: the module that reads each provider on the CTEM schedule (``services/ctem/sources/reads``).
@@ -308,10 +158,6 @@ PASS_READERS: Mapping[str, str] = DeclaredView(
 )
 ASSET_WRITE_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: signals.after_asset_writes for p, signals in declared.items() if signals.after_asset_writes}
-)
-#: #7208: the module that reads each provider's webhook deliveries (``services/ctem/signals/deliveries``).
-DELIVERY_READERS: Mapping[str, str] = DeclaredView(
-    lambda declared: {p: signals.deliveries for p, signals in declared.items() if signals.deliveries}
 )
 #: #7208: the module that reads the cryptography of each provider (``ctem_crypto_sync``), in the order the reads start:
 #: the highest ``order`` first.
@@ -364,7 +210,7 @@ _PROVIDER_SEPARATORS = re.compile(r"[^a-z0-9]+")
 
 
 def signal_provider_key(name: str | None) -> str:
-    """#5161: the :data:`PATH_SOURCES` provider key a provider name stands for, ``""`` when none (pure).
+    """#5161: the :data:`~app.services.ctem.signals.source_paths.PATH_SOURCES` provider key a provider name stands for, ``""`` when none (pure).
 
     The name is lower-cased and split on any separator; the key is the exact name, an alias of
     :data:`SIGNAL_PROVIDER_ALIASES`, or the longest run of its words that spells a key, with or without
@@ -374,7 +220,7 @@ def signal_provider_key(name: str | None) -> str:
     words = [w for w in _PROVIDER_SEPARATORS.split(str(name or "").lower()) if w]
     if not words:
         return ""
-    providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
+    providers = {s.provider for sources in source_paths.PATH_SOURCES.values() for s in sources}
     for size in range(len(words), 0, -1):
         for start in range(len(words) - size + 1):
             run = words[start : start + size]
@@ -388,7 +234,7 @@ def signal_provider_key(name: str | None) -> str:
 def signal_provider_named_as_inventory_gap(trigger_path: str, subject_ref: str | None) -> str:
     """#4815: the provider a ``blind_spot`` names as a missing inventory source when it is a signal source.
 
-    A provider listed in :data:`PATH_SOURCES` feeds signals; "seen by that source, absent from the
+    A provider listed in :data:`~app.services.ctem.signals.source_paths.PATH_SOURCES` feeds signals; "seen by that source, absent from the
     inventory" is not a coverage gap (owner ruling on #4815). The name in the subject is read through
     :func:`signal_provider_key`, so a vendor or product form of the key matches too (#5161).
     ``""`` for any other signal (pure).
@@ -481,9 +327,9 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
     from app.services.ctem_signal_listeners import webhook_events
 
     out: list[dict[str, Any]] = []
-    for s in PATH_SOURCES.get(path, ()):
+    for s in source_paths.PATH_SOURCES.get(path, ()):
         pair = (s.provider, s.kind)
-        own = _key_tuple(s.key)
+        own = source_paths.key_tuple(s.key)
         events = webhook_events(s.provider, path, s.name) if s.kind == "listener" else []
         out.append(
             {
@@ -510,7 +356,7 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
                 # The paths this source also feeds (a pass is organization-wide: one switch feeds them all).
                 "also_feeds": [
                     other
-                    for other, sources in PATH_SOURCES.items()
+                    for other, sources in source_paths.PATH_SOURCES.items()
                     if other != path and any(o.key == s.key for o in sources)
                 ],
                 # #2736: each integration this source reads, by name, with its own state and switch.
@@ -575,12 +421,12 @@ def parse_excluded(profile: Any) -> dict[str, set[tuple[str, ...]]]:
     included = getattr(settings, "included", None) or {}
     out: dict[str, set[tuple[str, ...]]] = {}
     for path, keys in raw.items():
-        tuples = {_key_tuple(k) for k in keys if ":" in k}
+        tuples = {source_paths.key_tuple(k) for k in keys if ":" in k}
         if tuples:
             out[path] = tuples
-    for path, sources in PATH_SOURCES.items():
+    for path, sources in source_paths.PATH_SOURCES.items():
         on = set(included.get(path) or ())
-        off = {_key_tuple(s.key) for s in sources if not s.default_on and s.key not in on}
+        off = {source_paths.key_tuple(s.key) for s in sources if not s.default_on and s.key not in on}
         if off:
             out.setdefault(path, set()).update(off)
     return out
@@ -636,7 +482,7 @@ async def routed_maps(
     Raises on a read failure: the caller keeps its own fallback.
     """
     from app.services.ctem.signals import stored_routes
-    from app.services.ctem.signals.route_maps import maps_from_routes
+    from app.services.ctem.signals.routed_maps import maps_from_routes
 
     if organization_id is None:
         from app.services.organizations import get_primary
@@ -649,7 +495,7 @@ async def routed_maps(
     sources = await stored_routes.load_sources(db, organization_id)
     if not routes and not sources:
         return None
-    providers = tuple(sorted({s.provider for row in PATH_SOURCES.values() for s in row}))
+    providers = tuple(sorted({s.provider for row in source_paths.PATH_SOURCES.values() for s in row}))
     connected = await connected_integration_ids(db, providers)
     flags = {(ref.provider, ref.integration_id): paused for ref, paused in sources.items()}
     excluded, taken_off = maps_from_routes(routes, flags, connected)
@@ -659,7 +505,7 @@ async def routed_maps(
     profile = await org_context.settings_profile(db, version)
     settings = getattr(profile, "signal_sources", None)
     for path, keys in (getattr(settings, "excluded", None) or {}).items():
-        tuples = {_key_tuple(k) for k in keys if ":" in k}
+        tuples = {source_paths.key_tuple(k) for k in keys if ":" in k}
         if tuples:
             excluded.setdefault(path, set()).update(tuples)
     for key, ids in parse_excluded_integrations(profile).items():
@@ -759,7 +605,7 @@ def integration_excluded(
     """Whether the delivery of *integration_id* records nothing for the source ``provider:kind[:name]`` (#2736)."""
     if not integration_id:
         return False
-    return str(integration_id).lower() in excluded.get(source_key(provider, kind, name), set())
+    return str(integration_id).lower() in excluded.get(source_paths.source_key(provider, kind, name), set())
 
 
 #: Seconds between two writes of one integration's last delivery: a catch-up storm writes it once a minute.
@@ -837,7 +683,7 @@ async def _added_integration_ids(db: AsyncSession, organization_id: Any) -> list
     """
     from app.services.ctem.signals import stored_routes
 
-    providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
+    providers = {s.provider for sources in source_paths.PATH_SOURCES.values() for s in sources}
     out: list[uuid.UUID] = []
     try:
         for ref in await stored_routes.load_sources(db, organization_id):
@@ -867,7 +713,7 @@ async def provider_integrations(db: AsyncSession, user_id: Any) -> dict[str, lis
     from app.services.organizations import get_primary
     from app.services.trigger_provisioning import webhook_secret_state
 
-    providers = sorted({s.provider for sources in PATH_SOURCES.values() for s in sources})
+    providers = sorted({s.provider for sources in source_paths.PATH_SOURCES.values() for s in sources})
     primary = await get_primary(db)
     added = await _added_integration_ids(db, primary.id) if primary is not None else []
     visible = await integration_visible_filter(db, user_id)
@@ -911,7 +757,7 @@ async def provider_integrations(db: AsyncSession, user_id: Any) -> dict[str, lis
 
 def is_excluded(excluded: dict[str, set[tuple[str, ...]]], path: str, provider: str, kind: str, name: str = "") -> bool:
     """Whether ``provider:kind`` (``provider:kind:name`` for a named source, #2436) is excluded from *path*."""
-    return _key_tuple(source_key(provider, kind, name)) in excluded.get(path, set())
+    return source_paths.key_tuple(source_paths.source_key(provider, kind, name)) in excluded.get(path, set())
 
 
 def reader_excluded(excluded: dict[str, set[tuple[str, ...]]], path: str, provider: str) -> bool:
@@ -922,7 +768,7 @@ def reader_excluded(excluded: dict[str, set[tuple[str, ...]]], path: str, provid
     """
     if is_excluded(excluded, path, provider, "cases_reader"):
         return True
-    others = [s for s in PATH_SOURCES.get(path, ()) if s.provider == provider and s.kind != "cases_reader"]
+    others = [s for s in source_paths.PATH_SOURCES.get(path, ()) if s.provider == provider and s.kind != "cases_reader"]
     return bool(others) and all(is_excluded(excluded, path, s.provider, s.kind, s.name) for s in others)
 
 
@@ -933,7 +779,7 @@ def reader_pairs(connected: Any) -> set[tuple[str, str]]:
     platform, so its reader is on as soon as the provider is connected; only an exclusion on a
     path turns it off there ("Not used here"). It never reads Not set up (UX round 1 on #2592, B1).
     """
-    readers = {s.provider for row in PATH_SOURCES.values() for s in row if s.kind == "cases_reader"}
+    readers = {s.provider for row in source_paths.PATH_SOURCES.values() for s in row if s.kind == "cases_reader"}
     return {(provider, "cases_reader") for provider in connected if provider in readers}
 
 
@@ -943,7 +789,7 @@ def sync_pairs(connected: Any) -> set[tuple[str, str]]:
     An asset sync's findings need nothing set up in the provider: the source is on once the
     provider is connected, and only an exclusion on a path turns it off there.
     """
-    syncs = {s.provider for row in PATH_SOURCES.values() for s in row if s.kind == "sync"}
+    syncs = {s.provider for row in source_paths.PATH_SOURCES.values() for s in row if s.kind == "sync"}
     return {(provider, "sync") for provider in connected if provider in syncs}
 
 
@@ -987,7 +833,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
-    providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
+    providers = {s.provider for sources in source_paths.PATH_SOURCES.values() for s in sources}
     primary = await get_primary(db)
     added = await _added_integration_ids(db, primary.id) if primary is not None else []
     rows = (
@@ -1004,11 +850,11 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     bound.update(reader_pairs(connected))
     bound.update(sync_pairs(connected))
     # #2642: the inventory evaluation reads XTM One's own records: no integration, always on.
-    bound.add(INVENTORY_PASS)
+    bound.add(source_paths.INVENTORY_PASS)
 
     if primary is not None:
         attack_surface = attack_surface_providers()
-        platform = await platform_connected_ids(db, attack_surface + EVIDENCE_HEALTH_PROVIDERS)
+        platform = await platform_connected_ids(db, attack_surface + source_paths.EVIDENCE_HEALTH_PROVIDERS)
         version = await org_context.current_version(db, primary.id)
         profile = await org_context.settings_profile(db, version)
         bound.excluded = parse_excluded(profile)
@@ -1040,7 +886,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
             if state == evidence_pass.PASS_ON
             else None
         )
-        for provider in EVIDENCE_HEALTH_PROVIDERS:
+        for provider in source_paths.EVIDENCE_HEALTH_PROVIDERS:
             if refusal and picked in platform.get(provider, set()):
                 from app.services.ctem.signals.source_status import error_detail
 
@@ -1091,10 +937,10 @@ def measuring_source_keys(connected: Any, excluded: dict[str, set[tuple[str, ...
     excluded = excluded or {}
     keys: set[str] = set()
     for path in MEASURING_PATHS:
-        for s in PATH_SOURCES.get(path, ()):
+        for s in source_paths.PATH_SOURCES.get(path, ()):
             if not s.measures or s.kind not in {"listener", "sync"} or s.provider not in connected:
                 continue
-            if _key_tuple(s.key) in excluded.get(path, set()):
+            if source_paths.key_tuple(s.key) in excluded.get(path, set()):
                 continue
             keys.add(s.key)
     return sorted(keys)
@@ -1108,7 +954,7 @@ async def measuring_sources(db: AsyncSession) -> list[str]:
     """
     from app.services.organization import profile as org_context
 
-    providers = tuple(sorted({s.provider for p in MEASURING_PATHS for s in PATH_SOURCES.get(p, ())}))
+    providers = tuple(sorted({s.provider for p in MEASURING_PATHS for s in source_paths.PATH_SOURCES.get(p, ())}))
     connected = set(await platform_connected_ids(db, providers))
     connected |= {default.provider for default in await _default_apps(db, providers)}
     if not connected:

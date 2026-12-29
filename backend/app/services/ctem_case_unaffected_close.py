@@ -53,7 +53,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -63,6 +63,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_old_reading as old_reading
+from app.services.ctem.cases import set_apart
+from app.services.ctem.risks import close_reasons
 
 if TYPE_CHECKING:
     from app.services.ctem_case_signal_devices import SignalNames
@@ -70,8 +72,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The verdicts of a member (pure :func:`member_verdict`).
-NOT_AFFECTED = "not_affected"
 STALE = "stale"
 EXPOSED = "exposed"
 #: #6723: a device the inventory alone added, last read below the fix, that no source returns or sees any more: it says
@@ -94,33 +94,6 @@ HELD_UNSETTLED = (
 HELD_CHECK = "a check proved the exposure and not every member is read on the fix since"
 
 
-@dataclass(frozen=True)
-class Verdict:
-    """What one member of a patch case is, and the line that says why."""
-
-    name: str
-    verdict: str
-    line: str
-    asset_id: str = ""
-    #: Whether the inventory reads every product of the case on the fix, and since when at the latest.
-    on_fix: bool = False
-    read_at: datetime | None = None
-    #: When its sources last said the case product's finding fixed, none of them holding it open (#6749).
-    source_fixed_at: datetime | None = None
-    #: The Windows builds the inventory reads, and the newest date of its readings (#6749).
-    builds: tuple[str, ...] = ()
-    newest_at: datetime | None = None
-    #: The other names the case gives it (#6688).
-    aliases: tuple[str, ...] = ()
-    #: Exposed only because the inventory lists no software on it (#6772): unknown, not proven.
-    never_read: bool = False
-    #: Not affected only because the inventory reads no product of the case on it, and what proves that one it listed
-    #: was removed (#6862, asked of an accepted case alone).
-    not_seen: bool = False
-    removed: str = ""
-    #: Exposed only by the version its own signal reports, and when a signal last reported it (#6862).
-    by_signal: bool = False
-    reported_at: datetime | None = None
 
 
 def _aware(value: Any) -> datetime | None:
@@ -142,7 +115,7 @@ def member_verdict(
     seen: Mapping[str, tuple[str, datetime]] | None = None,
     live: Iterable[str] = (),
     signal_id: str = "",
-) -> Verdict:
+) -> close_reasons.Verdict:
     """The verdict of one affected-asset *row* of a patch case read by :func:`read_case_rows` (pure).
 
     *seen* maps an asset id to the source and time that saw it last, *live* holds the asset ids
@@ -159,21 +132,21 @@ def member_verdict(
     # #6705: a name several assets carry, read on the fix on every one of them.
     every_one = bool(row.get("ambiguous")) and not asset_id and row.get("status") == "fixed"
     if not every_one and (not asset_id or not row.get("in_inventory")):
-        return Verdict(name, EXPOSED, f"{name}: exposed, not held by the inventory{tail}")
+        return close_reasons.Verdict(name, EXPOSED, f"{name}: exposed, not held by the inventory{tail}")
     # #6302: a source that still reports the finding open on the asset outweighs every inventory read.
     open_at = str(row.get("open_at_source") or "")
     if open_at:
-        return Verdict(name, EXPOSED, f"{name}: exposed, finding open at {open_at}{tail}", asset_id)
+        return close_reasons.Verdict(name, EXPOSED, f"{name}: exposed, finding open at {open_at}{tail}", asset_id)
     if every_one:
         # No date: the last contact of each asset is not read here, so it never answers a hold of the close.
         line = f"{name}: not affected, every inventory asset of this name is on the fix{tail}"
-        return Verdict(name, NOT_AFFECTED, line, on_fix=True)
+        return close_reasons.Verdict(name, close_reasons.NOT_AFFECTED, line, on_fix=True)
     signal_version = str(row.get("signal_version") or "")
     # #6264: "product not seen" is the inventory's read only; a member whose own signal reports the
     # product running is exposed, never not affected (the disagreement counts as doubt).
     if row.get("apart_reason") == "product_not_seen" and not signal_version:
         line = f"{name}: not affected, product not seen; {seen_text}{tail}"
-        return Verdict(name, NOT_AFFECTED, line, asset_id, not_seen=True)
+        return close_reasons.Verdict(name, close_reasons.NOT_AFFECTED, line, asset_id, not_seen=True)
     status = row.get("status")
     if status == "fixed":
         line = f"{name}: not affected, on the fix; {seen_text}{tail}"
@@ -189,26 +162,26 @@ def member_verdict(
         if newest and contact:
             newest = min(newest, contact)
         builds = tuple(b for v in row.get("versions") or () if (b := system_reading(v)[1]))
-        return Verdict(name, NOT_AFFECTED, line, asset_id, True, read_at, source_fixed, builds, newest)
+        return close_reasons.Verdict(name, close_reasons.NOT_AFFECTED, line, asset_id, True, read_at, source_fixed, builds, newest)
     # #6721: the device runs a system build the case holds no fix for. Its source's word alone never settles it: only
     # a build above the one the finding was closed on does (the rule of the case's table, ``moved_past``).
     if row.get("moved_past") and not row.get("affected_no_fix"):
         line = f"{name}: not affected, runs a build above the one its source closed the finding on; {seen_text}{tail}"
-        return Verdict(name, NOT_AFFECTED, line, asset_id)
+        return close_reasons.Verdict(name, close_reasons.NOT_AFFECTED, line, asset_id)
     # #6688: every finding of the member is on a record its EDR replaced, and the current one settles it. #6757: never
     # while a product the gate proved affected has no fix on the case.
     settled = row.get("settled_by_current") if not (build_gap(row) or row.get("affected_no_fix")) else None
     if settled and status != "below_fixed":
         line = f"{name}: not affected, {settled[0]} no longer finds it on the current record; {seen_text}{tail}"
-        return Verdict(name, NOT_AFFECTED, line, asset_id, True, _aware(settled[1]))
+        return close_reasons.Verdict(name, close_reasons.NOT_AFFECTED, line, asset_id, True, _aware(settled[1]))
     old = row.get("old_reading") if status == "below_fixed" else None
     if old and not old["holds_close"] and not signal_version:
-        return Verdict(name, LEFT_ASIDE, f"{name}: {old_reading.reason(old)}; {seen_text}", asset_id)
+        return close_reasons.Verdict(name, LEFT_ASIDE, f"{name}: {old_reading.reason(old)}; {seen_text}", asset_id)
     # #6143: a running version the member's own signal reports is a version reading.
     unread = not status and not row.get("version_reading") and not signal_version
     limit = now - timedelta(days=stale_days)
     if unread and last is not None and last[1] < limit and asset_id not in set(live):
-        return Verdict(name, STALE, f"{name}: stale past {stale_days} days, {seen_text}{tail}")
+        return close_reasons.Verdict(name, STALE, f"{name}: stale past {stale_days} days, {seen_text}{tail}")
     never_read = unread and row.get("unread_reason") == "no_software_listed"
     unknown = "no software listed in the inventory" if never_read else "version not read"
     read = status or (f"version {signal_version} read by its signal" if signal_version else unknown)
@@ -216,7 +189,7 @@ def member_verdict(
         read = old_reading.reason({**old, "holds_close": True})
     by_signal = bool(signal_version) and not status and not row.get("affected_no_fix")
     line = f"{name}: exposed ({read}){tail}"
-    return Verdict(name, EXPOSED, line, asset_id, never_read=never_read, by_signal=by_signal)
+    return close_reasons.Verdict(name, EXPOSED, line, asset_id, never_read=never_read, by_signal=by_signal)
 
 
 def build_gap(row: Mapping[str, Any]) -> bool:
@@ -226,14 +199,15 @@ def build_gap(row: Mapping[str, Any]) -> bool:
     return row.get("status") == "not_comparable" and any(placed_by_build(v) for v in row.get("versions") or ())
 
 
-def unweighed_hosts(events: Iterable[Any], verdicts: Iterable[Verdict]) -> list[str]:
+def unweighed_hosts(events: Iterable[Any], verdicts: Iterable[close_reasons.Verdict]) -> list[str]:
     """The hosts an open evidence request of the case asks about that no member verdict weighed (#6306, pure).
 
     *events* are the case's ``evidence_request`` events. A case whose decision waits on a fact about such a
     host is never resolved on its members alone: the pass keeps it open and names the host.
     """
-    from app.services.ctem_case_assets import asset_key, decision_hosts
-    from app.services.ctem_gate_order import open_evidence_requests
+    from app.services.ctem.assets.asset_keys import asset_key
+    from app.services.ctem.cases.evidence_requests import open_evidence_requests
+    from app.services.ctem_case_assets import decision_hosts
 
     events = list(events)
     pending = {" ".join(w.lower().split()) for w in open_evidence_requests(events)}
@@ -256,17 +230,18 @@ def question_answered(rows: list[Any], since: datetime, read: Mapping[str, datet
     hosts the question is about only when evidence requests asked since name them all, no source was recorded
     unreadable with the verdict and no decision was left without an answer. Otherwise it is not answered.
     """
-    from app.services import ctem_cases_view as view
-    from app.services.ctem_case_assets import asset_key, hosts_asked
+    from app.services.ctem.assets.asset_keys import asset_key
+    from app.services.ctem.cases import case_facts
+    from app.services.ctem.cases.gate_answers import WITHDRAWN
+    from app.services.ctem_case_assets import hosts_asked
     from app.services.ctem_case_scoping_origin import event_time
-    from app.services.ctem_gate_answer import WITHDRAWN
 
     gates: dict[str, str] = {}
     for row in rows:
         # A wait the platform ended (a close, a withdrawn card) got no answer.
         if row.kind == "gate" and row.to_value != WITHDRAWN:
             gates[str(row.from_value)] = str(row.to_value)
-    if "waited" in gates.values() or (view.exposure_read_of(rows) or {}).get("unreadable"):
+    if "waited" in gates.values() or (case_facts.exposure_read_of(rows) or {}).get("unreadable"):
         return False
     asked = [r for r in rows if r.kind == "evidence_request" and r.to_value != "answered" and event_time(r) >= since]
     for request in asked:
@@ -276,25 +251,26 @@ def question_answered(rows: list[Any], since: datetime, read: Mapping[str, datet
     return bool(asked)
 
 
-async def _read_times(db: AsyncSession, case: Any, verdicts: list[Verdict]) -> dict[str, datetime | None]:
+async def _read_times(db: AsyncSession, case: Any, verdicts: list[close_reasons.Verdict]) -> dict[str, datetime | None]:
     """By asset key, when the inventory read behind each not affected member was made (#6661).
 
     A member on the fix carries its product reading's date. An operating system build has none: its date is the
-    last time the record that gave the build saw the device (``ctem_case_versions.build_record``, the date the case's
+    last time the record that gave the build saw the device (``inventory_rows.build_record``, the date the case's
     table shows). A product not seen is dated by the asset's software reading.
     """
     from app.models.organization_asset import OrganizationAsset as Asset
     from app.models.organization_asset import OrganizationAssetSource as Src
     from app.services import ctem_case_versions as versions
-    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem.assets import inventory_rows
+    from app.services.ctem.assets.asset_keys import asset_key
     from app.services.ctem_case_gate_products import software_read_at
 
-    settled = [v for v in verdicts if v.verdict == NOT_AFFECTED and v.asset_id]
+    settled = [v for v in verdicts if v.verdict == close_reasons.NOT_AFFECTED and v.asset_id]
     builds: dict[str, datetime] = {}
     undated = [uuid.UUID(v.asset_id) for v in settled if v.on_fix and v.read_at is None]
     if undated and versions.os_product_fixes(versions.patch_products(case)):
         found = await db.execute(
-            select(Asset.id, Src.last_seen_at).join(Src, versions.build_record()).where(Asset.id.in_(undated))
+            select(Asset.id, Src.last_seen_at).join(Src, inventory_rows.build_record()).where(Asset.id.in_(undated))
         )
         builds = {str(asset_id): at for asset_id, seen in found.all() if (at := _aware(seen)) is not None}
     unseen = await software_read_at(db, case.organization_id, [v.asset_id for v in settled if not v.on_fix])
@@ -306,23 +282,22 @@ async def _read_times(db: AsyncSession, case: Any, verdicts: list[Verdict]) -> d
 
 
 async def close_hold(
-    db: AsyncSession, case: Any, rows: list[Any], verdicts: list[Verdict], *, now: datetime
+    db: AsyncSession, case: Any, rows: list[Any], verdicts: list[close_reasons.Verdict], *, now: datetime
 ) -> str | None:
     """What holds the not-relevant close of a *case* no member of which is exposed, ``None`` when nothing does (#6661).
 
-    The holds are those of an agent's close (``ctem_not_relevant_close.holds_of``) on the case's events *rows*,
+    The holds are those of an agent's close (``not_relevant_hold.holds_of``) on the case's events *rows*,
     oldest first. This pass has a read an agent's word does not: each member's inventory state. A person's
     decision that chose this close on the current facts lifts them, as it does an agent's.
     """
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_not_relevant_close as not_relevant
+    from app.services.ctem.assets.asset_keys import asset_key
+    from app.services.ctem.assets.validated_versions import validated_versions
+    from app.services.ctem.cases import not_relevant_hold, scoping_verdicts
+    from app.services.ctem.cases.close_answers import not_relevant_answer
     from app.services.ctem_case_asset_table import _device_build
-    from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_close_decision import not_relevant_answer
     from app.services.ctem_fixed_version import compare_versions
-    from app.services.ctem_version_match import validated_versions
 
-    found = not_relevant.holds_of(case, rows, now=now)
+    found = not_relevant_hold.holds_of(case, rows, now=now)
     if not found:
         return None
     # #6723: what holds the close is weighed on the case's members, never on a device left aside.
@@ -339,7 +314,7 @@ async def close_hold(
         # #6862: a product proven removed is as gone as a fixed one.
         return all((v.on_fix or v.removed) and _newer(read.get(asset_key(v.name)), bound) for v in verdicts)
 
-    def answered(v: Verdict, bound: datetime) -> bool:
+    def answered(v: close_reasons.Verdict, bound: datetime) -> bool:
         """Whether *v* is on the fix and read, or reported fixed by its source, since the check of *bound*."""
         check = next((checked[k] for n in (v.name, *v.aliases) if (k := asset_key(n)) in checked), None)
         at = read.get(asset_key(v.name)) if check is None else v.read_at
@@ -350,10 +325,10 @@ async def close_hold(
             _newer(at, bound) or _newer(v.source_fixed_at, bound) or (higher and _newer(v.newest_at, bound))
         )
 
-    affected = (not_relevant.scoping_of(rows) or {}).get("verdict") == loop.SCOPING_AFFECTED
+    affected = (not_relevant_hold.scoping_of(rows) or {}).get("verdict") == scoping_verdicts.SCOPING_AFFECTED
     left: list[tuple[str, datetime]] = []
     for hold in found:
-        if hold.fact == not_relevant.CHECK_FACT:
+        if hold.fact == not_relevant_hold.CHECK_FACT:
             since = max(hold.since, hold.proven_at or hold.since)
             if not all(answered(v, since) for v in verdicts):
                 left.append((HELD_CHECK, hold.since))
@@ -372,8 +347,8 @@ async def close_hold(
 
 async def _note_held(db: AsyncSession, case: CtemCase, why: str, *, now: datetime) -> None:
     """One history line per reason that holds the close, never one per sweep (#6661)."""
-    from app.services import ctem_case_loop as loop
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.risks import case_events
 
     text = f"{HELD}: {why}"
     known = await db.execute(
@@ -382,16 +357,16 @@ async def _note_held(db: AsyncSession, case: CtemCase, why: str, *, now: datetim
         .limit(1)
     )
     if known.first() is None:
-        db.add(loop._event(case.id, SYSTEM_ACTOR, "note", now, reason=text))
+        db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, reason=text))
 
 
-def settles(verdicts: list[Verdict]) -> bool:
+def settles(verdicts: list[close_reasons.Verdict]) -> bool:
     """Whether a case with these member verdicts has nothing left to fix (pure): one member at least, none exposed.
 
     A device left aside (#6723) is no member: alone, it settles nothing.
     """
     members = [v for v in verdicts if v.verdict != LEFT_ASIDE]
-    return bool(members) and all(v.verdict in (NOT_AFFECTED, STALE) for v in members)
+    return bool(members) and all(v.verdict in (close_reasons.NOT_AFFECTED, STALE) for v in members)
 
 
 async def _last_seen(db: AsyncSession, asset_ids: list[str]) -> dict[str, tuple[str, datetime]]:
@@ -444,62 +419,8 @@ async def _live_assets(
     return {str(s.asset_id) for s in sources if live_devices.live_twin(s, live, since) is not None}
 
 
-async def _read_members(db: AsyncSession, case: Any, named: SignalNames) -> dict[str, Any]:
-    """The inventory's answer on the members of a patch case, ready for ``ctem_case_versions.set_apart_unaffected``."""
-    from app.services import ctem_case_assets as case_assets
-    from app.services import ctem_case_versions as versions
-
-    answer = await versions.assets_for_case(db, case, named.issues())
-    rows = answer.get("assets") or []
-    await case_assets.resolve_named_rows(
-        db,
-        getattr(case, "organization_id", None),
-        rows,
-        # #6688: resolved as the case page resolves them (#5987), so both judge the same device.
-        device_ids=await case_assets.case_device_ids(db, getattr(case, "id", None)),
-    )
-    case_assets.mark_inventory_rows(rows)
-    # #6772: nor is one the inventory lists no software on.
-    await versions.mark_software_known(db, case, answer)
-    return answer
 
 
-async def set_apart_members(db: AsyncSession, case: Any, signals: list[Any]) -> list[str] | None:
-    """The inventory names of the members the table of a patch case sets apart (#7056), the "set apart" note's list.
-
-    One rule for the table and the note: ``ctem_case_versions.set_apart_unaffected`` with the versions *signals* report,
-    then the case's table, where a finding still open keeps its device affected. ``None`` when the case names no asset
-    or when a read is not whole: the note then says nothing, never a device the next read takes back. Raises when the
-    devices of the signals cannot be told.
-    """
-    from app.models.organization_asset import OrganizationAsset
-    from app.services import ctem_case_asset_table as asset_table
-    from app.services import ctem_case_versions as versions
-
-    named = await _names_of(db, case, signals)
-    if not named.issues():
-        return None
-    answer = await _read_members(db, case, named)
-    if not versions.set_apart_is_whole(answer):
-        return None
-    versions.set_apart_unaffected(answer, versions.signal_versions_of(signals, named))
-    apart = {
-        str(row["asset_id"]): str(row["name"])
-        for row in answer.get("assets") or ()
-        if row.get("apart_reason") == versions.APART_PRODUCT_NOT_SEEN
-    }
-    if not apart:
-        return []
-    table = (await asset_table.read(db, case, answer))["asset_table"]
-    if table["findings_unread"]:
-        return None
-    for row in table["rows"]:
-        if row["apart_reason"] != versions.APART_PRODUCT_NOT_SEEN:
-            apart.pop(str(row["asset_id"]), None)
-    asset = OrganizationAsset
-    shown = await db.execute(select(asset.id, asset.name).where(asset.id.in_([uuid.UUID(a) for a in apart])))
-    apart |= {str(asset_id): str(name) for asset_id, name in shown.all() if name}
-    return sorted(apart.values())
 
 
 async def read_case_rows(
@@ -511,10 +432,10 @@ async def read_case_rows(
     """
     from app.services import ctem_case_versions as versions
 
-    named = named or await _names_of(db, case, signals)
+    named = named or await close_reasons.names_of(db, case, signals)
     if not named.issues():
         return []
-    answer = await _read_members(db, case, named)
+    answer = await set_apart.read_members(db, case, named)
     # #6264: a member whose own signal reports a running version is never set apart.
     versions.set_apart_unaffected(answer, versions.signal_versions_of(signals, named))
     if int(answer.get("more_assets") or 0):
@@ -523,11 +444,6 @@ async def read_case_rows(
     return list(answer.get("assets") or [])
 
 
-async def _names_of(db: AsyncSession, case: Any, signals: list[Any]) -> SignalNames:
-    """The names of the case's *signals* (#6688, #6773); raises when a device cannot be told: nothing closes on a guess."""
-    from app.services.ctem_case_signal_devices import signal_names
-
-    return await signal_names(db, getattr(case, "organization_id", None), signals, strict=True, former=True)
 
 
 def _given(signal: Any, named: SignalNames | None) -> Iterable[str]:
@@ -545,8 +461,8 @@ def _signal_sightings(
     ``(provider, newest observed_at / last_seen_at, running version)``: a signal that names a device
     proves its source saw that device then, whatever the inventory sync last wrote.
     """
+    from app.services.ctem.assets.asset_keys import asset_key
     from app.services.ctem.assets.signal_facts import signal_running_version
-    from app.services.ctem_case_assets import asset_key
 
     out: dict[str, tuple[str, datetime | None, str]] = {}
     for signal in signals:
@@ -575,7 +491,7 @@ def fold_sightings(
     sightings: Mapping[str, tuple[str, datetime | None, str]],
 ) -> list[dict[str, Any]]:
     """The *rows* with their signal's running version; *seen* takes the newest of inventory and signal reads (#6143)."""
-    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem.assets.asset_keys import asset_key
 
     out: list[dict[str, Any]] = []
     for row in rows:
@@ -613,8 +529,8 @@ async def _open_at_source(
     """
     from app.models.exposure_finding import UNFIXED_STATES
     from app.models.exposure_finding import ExposureFinding as F
+    from app.services.ctem.assets.asset_keys import asset_key
     from app.services.ctem.assets.case_products import is_case_product
-    from app.services.ctem_case_assets import asset_key
     from app.services.exposure_finding_issues import views
     from app.services.exposure_findings import of_signals
     from app.services.exposure_replaced_records import current_findings
@@ -673,7 +589,7 @@ async def _moved_past(
     """
     from app.models.exposure_finding import UNFIXED_STATES
     from app.models.exposure_finding import ExposureFinding as F
-    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem.assets.asset_keys import asset_key
     from app.services.ctem_case_versions import system_reading
     from app.services.ctem_version_verdict import moved_past
     from app.services.exposure_finding_issues import views
@@ -713,7 +629,7 @@ async def _moved_past(
 
 def fold_open_at_source(rows: list[dict[str, Any]], open_at: Mapping[str, str]) -> list[dict[str, Any]]:
     """#6302: the *rows* with ``open_at_source`` set where a source still reports the finding open (pure)."""
-    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem.assets.asset_keys import asset_key
 
     return [
         {**row, "open_at_source": open_at[key]} if (key := asset_key(row.get("name"))) in open_at else row
@@ -722,7 +638,7 @@ def fold_open_at_source(rows: list[dict[str, Any]], open_at: Mapping[str, str]) 
 
 
 def _signal_of_name(signals: list[Any], named: SignalNames | None = None) -> dict[str, str]:
-    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem.assets.asset_keys import asset_key
 
     out: dict[str, str] = {}
     for signal in signals:
@@ -733,12 +649,12 @@ def _signal_of_name(signals: list[Any], named: SignalNames | None = None) -> dic
 
 async def decide_case(
     db: AsyncSession, case: Any, signals: list[Any], *, now: datetime, stale_days: int
-) -> list[Verdict]:
+) -> list[close_reasons.Verdict]:
     """The verdict of every member of a patch case (one per affected-asset row)."""
-    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem.assets.asset_keys import asset_key
     from app.services.ctem_case_versions import flaw_of_case, patch_products
 
-    named = await _names_of(db, case, signals)
+    named = await close_reasons.names_of(db, case, signals)
     rows = await read_case_rows(db, case, signals, named)
     # #6723: how old each reading below the fix is, the rule of the case's table.
     await old_reading.mark(db, case, rows, now=now, stale_days=stale_days)
@@ -783,7 +699,7 @@ async def decide_case(
     return [*verdicts, *await _open_beside(db, case, rows)] if settles(verdicts) else verdicts
 
 
-async def _open_beside(db: AsyncSession, case: Any, rows: list[dict[str, Any]]) -> list[Verdict]:
+async def _open_beside(db: AsyncSession, case: Any, rows: list[dict[str, Any]]) -> list[close_reasons.Verdict]:
     """#6724: the devices no member names that a finding of the case is still open on, each exposed.
 
     The rows of the case's own table, so its closing line and this pass wait for the same devices. Findings that cannot
@@ -793,9 +709,9 @@ async def _open_beside(db: AsyncSession, case: Any, rows: list[dict[str, Any]]) 
 
     answer = (await table.read(db, case, {"assets": rows}))["asset_table"]
     if answer["findings_unread"]:
-        return [Verdict("findings of the case", EXPOSED, "findings of the case: exposed, not read")]
+        return [close_reasons.Verdict("findings of the case", EXPOSED, "findings of the case: exposed, not read")]
     return [
-        Verdict(r["name"], EXPOSED, f"{r['name']}: exposed, a finding of the case is open on it", r["asset_id"] or "")
+        close_reasons.Verdict(r["name"], EXPOSED, f"{r['name']}: exposed, a finding of the case is open on it", r["asset_id"] or "")
         for r in answer["rows"]
         if r["added_by"] == table.ADDED_BY_FINDING and table.holds_close(r)
     ]
@@ -819,7 +735,7 @@ async def close_unaffected_patch_cases(
 ) -> int:
     """Resolve the open patch cases no member of which is exposed (#5772); how many were resolved.
 
-    The caller commits and publishes *events* (a ``ctem_case_loop.PendingEvents``). With *deadline*
+    The caller commits and publishes *events* (a ``pending_events.PendingEvents``). With *deadline*
     (a ``time.monotonic()`` value) the pass stops before the next case past it. The cases are read in
     id order, PASS_BATCH at a time, each batch after the last id read (as #4335 does for the retired
     close), so the cases a pass leaves open never hide the ones past the first batch. *run* (#6914) says
@@ -876,15 +792,16 @@ def _open_patch_cases(after: uuid.UUID | None) -> Select[tuple[CtemCase]]:
 
 async def case_history(db: AsyncSession, case_id: uuid.UUID) -> list[CtemCaseEvent]:
     """The events of a case :func:`close_hold` and :func:`unweighed_hosts` read, oldest first."""
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import scoping_verdicts
+    from app.services.ctem.scoping import case_relevance
     from app.services.ctem_case_scoping_origin import event_time
 
-    kinds = ("note", loop.RELEVANCE_KIND, loop.EXPOSURE_READ_KIND, "gate", "validation", "evidence_request")
+    kinds = ("note", case_relevance.RELEVANCE_KIND, scoping_verdicts.EXPOSURE_READ_KIND, "gate", "validation", "evidence_request")
     query = select(CtemCaseEvent).where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind.in_(kinds))
     return sorted((await db.execute(query)).scalars().all(), key=event_time)
 
 
-async def _accepted_hold(db: AsyncSession, case: CtemCase, verdicts: list[Verdict], *, now: datetime) -> str | None:
+async def _accepted_hold(db: AsyncSession, case: CtemCase, verdicts: list[close_reasons.Verdict], *, now: datetime) -> str | None:
     """What keeps an accepted *case* no member of which is exposed (#6841), ``None`` when the fix is proven.
 
     Every device must be read whole after the acceptance, and seen by a source since: a stale device, one its source
@@ -892,10 +809,11 @@ async def _accepted_hold(db: AsyncSession, case: CtemCase, verdicts: list[Verdic
     either unless a source listed it there before (#6862, :mod:`app.services.ctem_accepted_presence`).
     """
     from app.services import ctem_accepted_risk_fixed as fixed
-    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem.assets.asset_keys import asset_key
+    from app.services.ctem.scoping import acceptance_restore
 
     since = _aware(case.state_since)
-    if since is None or any(v.verdict != NOT_AFFECTED or not v.asset_id for v in verdicts):
+    if since is None or any(v.verdict != close_reasons.NOT_AFFECTED or not v.asset_id for v in verdicts):
         return "a device is not proven fixed"
     if unproven := next((v.name for v in verdicts if v.not_seen and not v.removed), None):
         return f"no source that listed the product on {unproven} was read without it since"
@@ -906,7 +824,7 @@ async def _accepted_hold(db: AsyncSession, case: CtemCase, verdicts: list[Verdic
         bound = max(since, v.reported_at or since)
         if not _newer(read.get(asset_key(v.name)), bound) or contact is None or not _newer(contact[1], bound):
             return f"{v.name} was not read since the risk was accepted"
-    return await fixed.left_open(db, case, now=now, checked=True) or await fixed.unproven_closes(db, case)
+    return await acceptance_restore.left_open(db, case, now=now, checked=True) or await fixed.unproven_closes(db, case)
 
 
 async def _settle_case(
@@ -914,9 +832,12 @@ async def _settle_case(
 ) -> bool:
     from app.services import ctem_accepted_presence as presence
     from app.services import ctem_case_asset_retire as retire
-    from app.services import ctem_case_loop as loop
     from app.services import ctem_case_side_findings as side
+    from app.services.ctem.cases import case_topics, side_finding_record
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.risks import case_events
+    from app.services.ctem.scoping import case_history as ctem_case_history
+    from app.services.ctem.scoping import open_cases, pending_events
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_case_rescope import clip_at_word
 
@@ -963,7 +884,7 @@ async def _settle_case(
     lines = [v.line for v in verdicts]
     aside = sum(v.verdict == LEFT_ASIDE for v in verdicts)
     reason = clip_at_word(
-        f"{EVIDENCE}: {sum(v.verdict == NOT_AFFECTED for v in verdicts)} not affected, "
+        f"{EVIDENCE}: {sum(v.verdict == close_reasons.NOT_AFFECTED for v in verdicts)} not affected, "
         f"{sum(v.verdict == STALE for v in verdicts)} stale past {stale_days} days"
         # #6723: said on the close: these devices were never read on the fix.
         + (f", {aside} last read below the fix and no longer returned by their source" if aside else ""),
@@ -975,13 +896,13 @@ async def _settle_case(
         # #3802: a staleness inference never bypasses a gate that waits for a person: the close is proposed.
         await retire.propose_close(db, case, reason=reason, evidence=EVIDENCE, resolution=RESOLUTION, now=now)
         return False
-    locked = await loop.locked_case(db, case.id)
+    locked = await open_cases.locked_case(db, case.id)
     if locked is None or locked.validation_plan:
         return False
     if locked.state not in OPEN_STATES and not (accepted and locked.state == "accepted_risk"):
         return False
     recorded: list[Any] = []
-    unrecorded = await side.record_pending_before_close(db, locked, actor=SYSTEM_ACTOR, now=now, pending=recorded)
+    unrecorded = await side_finding_record.record_pending_before_close(db, locked, actor=SYSTEM_ACTOR, now=now, pending=recorded)
     side.merge_pending(events, recorded)
     if unrecorded and accepted:
         return False  # #6841: an accepted risk files no card; the next sweep tries again.
@@ -998,7 +919,7 @@ async def _settle_case(
     for member in members:
         member.open = False
         db.add(
-            loop._event(
+            case_events.case_event(
                 locked.id,
                 SYSTEM_ACTOR,
                 "issue_closed",
@@ -1008,7 +929,7 @@ async def _settle_case(
                 reason=reason,
             )
         )
-    db.add(loop._transition(locked, "resolved", now, reason=reason, evidence=evidence))
+    db.add(ctem_case_history.transition(locked, "resolved", now, reason=reason, evidence=evidence))
     locked.resolution_kind = RESOLUTION
     if accepted:
         from app.services.ctem_accepted_risk_fixed import end_entry
@@ -1018,9 +939,9 @@ async def _settle_case(
     logger.info("CTEM case %s resolved: %s, %d decision(s) cancelled", locked.id, reason, cancelled)
     if events is not None:
         events.add(
-            loop.CASE_RESOLVED,
-            loop.case_data(locked),
-            loop._event_id(loop.CASE_RESOLVED, locked, f"unaffected:{now.isoformat()}"),
+            case_topics.CASE_RESOLVED,
+            pending_events.case_data(locked),
+            pending_events.event_id_of(case_topics.CASE_RESOLVED, locked, f"unaffected:{now.isoformat()}"),
         )
         events.verticals.add(locked.vertical)
         events.frame(locked, "state", now)

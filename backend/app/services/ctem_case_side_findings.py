@@ -7,12 +7,12 @@ subject (an identity, an IP, another asset). It used to live only as free text i
 history, so a close (a person's, an agent's, the re-scope sweep's) lost it. Now:
 
 * the case write carries it structured (``side_findings`` on ``update_ctem_case``): each one is
-  recorded at once as a signal through :func:`ctem_signals.record_signal` (the signal's dedupe key
+  recorded at once as a signal through :func:`signal_record.record_signal` (the signal's dedupe key
   joins a subject already recorded, never a duplicate) and one ``side_finding`` history event links
   the signal (``issue`` ``signal:<id>``);
 * every close first records the side findings of the case not recorded yet
-  (:func:`record_pending_before_close`); one that still cannot be recorded holds the close;
-* a one-off pass at upgrade (:func:`run_upgrade_repair`, dry run first) reads the notes of the cases
+  (:func:`~app.services.ctem.cases.side_finding_record.record_pending_before_close`); one that still cannot be recorded holds the close;
+* a one-off pass at upgrade (:func:`~app.services.ctem.cases.side_finding_record.run_upgrade_repair`, dry run first) reads the notes of the cases
   closed in the last :data:`BACKFILL_DAYS` days and records the side findings an agent marked there.
 
 A side finding keeps its CVE (#5572): ``cves`` (and ``fixed_version``) on the write go to the signal's
@@ -45,10 +45,10 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
@@ -86,7 +86,7 @@ MAX_VERSIONS = 20
 MAX_IGNORED = 20
 #: A CVE id anywhere in a text (#5572).
 _CVE_ID = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
-#: The evidence keys a signal names its CVEs under (``ctem_case_loop.signal_cves`` reads the same).
+#: The evidence keys a signal names its CVEs under (``case_keys.signal_cves`` reads the same).
 _CVE_KEYS = ("cve", "cve_id", "cves")
 #: The trigger paths of a vulnerability exposure: a device finding on them is the same exposure as its CVE case.
 _VULNERABILITY_PATHS = frozenset({"new_vulnerability", "proven_exploitable"})
@@ -311,6 +311,7 @@ def signal_input(finding: SideFinding, *, case_id: uuid.UUID | None) -> Any:
     ``source`` as before, so a finding recorded again after the change is the same signal, never a second.
     """
     from app.services import ctem_signals as signals
+    from app.services.ctem.scoping import control_findings
 
     evidence = dict(finding.evidence)
     if case_id is not None:
@@ -329,7 +330,7 @@ def signal_input(finding: SideFinding, *, case_id: uuid.UUID | None) -> Any:
         # subject are two signals; the key without it is kept as the legacy one, met for the same finding.
         key = signals.default_dedupe_key(*parts, cves, signals.finding_discriminator(evidence))
         legacy = signals.default_dedupe_key(*parts, cves)
-        control = signals.control_member_finding(finding.trigger_path, evidence)
+        control = control_findings.control_member_finding(finding.trigger_path, evidence)
         if control and finding.subject_kind == "asset":
             # #6543: a member of a control reading is one signal per device and control; the key it had before
             # is the legacy one, met only for the same control on the same case.
@@ -368,92 +369,6 @@ def _identity(finding: SideFinding) -> tuple[str, str, str]:
     return (finding.trigger_path, finding.source.lower(), finding.subject.lower())
 
 
-async def record(
-    db: AsyncSession,
-    case: Any,
-    finding: SideFinding,
-    *,
-    actor: str,
-    now: datetime,
-    recorded_via: str = "listener",
-    agent_id: str | None = None,
-    recorded_by: str | None = None,
-    pending: list[Any] | None = None,
-    held: Any | None = None,
-    report: list[dict[str, Any]] | None = None,
-) -> tuple[Any, str | None]:
-    """Record *finding* as a signal and write its history event; ``(event, why not recorded)``.
-
-    #6375: a ``blind_spot`` finding the #4803 premise check refuses is written :data:`REFUSED_PREMISE`, a
-    verdict the close guard never retries; *why* still carries the reason. *report* collects one
-    :func:`outcome_of` per call for the write's response.
-
-    The record runs in a savepoint: a refusal leaves the event :data:`UNRECORDED` with the reason, for
-    the next close to record. A signal kept for the replay at resume (#2821) counts as recorded.
-    *pending* collects the case events to raise after the caller's commit. *held* is the finding's
-    :data:`UNRECORDED` event a retry starts from: a retry that fails again refreshes its reason instead
-    of adding one more event, so a held close retried daily keeps one event per finding.
-
-    *recorded_by* (#5723) is the person the signal is recorded for (the user an agent's tool acts for),
-    whose OpenCTI and OpenCRQ access the scope gate reads with; *actor* (the agent) stays the actor of the
-    history event and *agent_id* goes to ``recorded_by_agent_id``. Without it the signal is recorded for
-    *actor*, as before.
-    """
-    from app.services import ctem_scope_gate_store
-    from app.services import ctem_signals as signals
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-
-    why: str | None = None
-    ref: str | None = None
-    opened: Any = None
-    joined: dict[str, Any] | None = None
-    refused = False
-    decided: dict[str, Any] | None = None
-    # #5572: a device finding of a vulnerability path keeps the CVE of the case it was found on.
-    finding = inherited(finding, case)
-    try:
-        async with db.begin_nested():
-            row, created = await signals.record_signal(
-                db,
-                organization_id=case.organization_id,
-                signal=signal_input(finding, case_id=case.id),
-                recorded_via=recorded_via,
-                recorded_by=recorded_by or actor or SYSTEM_ACTOR,
-                now=now,
-                recorded_by_agent_id=agent_id,
-                # #6375: a side finding is a claim an agent or a person wrote: the #4803 premise check
-                # applies whatever the intake, a close guard's or a sweep's retry included.
-                check_premise=True,
-            )
-            ref = f"{SIGNAL_REF}:{row.id}"
-            # #6416: a re-sighting names the case it joined (read before the gate moves it), so the agent can split it.
-            joined = None if created else await joined_case(db, row)
-            earlier = None if created else getattr(row, "decision", None)
-            outcome = await ctem_scope_gate_store.evaluate_after_record(db, row, created=created)
-            opened = getattr(row, "case_id", None)
-            decided = gate_answer(row, earlier)
-            if pending is not None:
-                pending.append(outcome)
-    except signals.SignalIntakePausedError as exc:
-        if not exc.kept:
-            why = str(exc)
-    except signals.SignalPremiseRefusedError as exc:
-        why, refused = str(exc), True
-    except signals.SignalError as exc:
-        why = str(exc)
-    if why and held is not None and getattr(held, "to_value", None) == UNRECORDED:
-        held.evidence = why[:2000]
-        if refused:
-            held.to_value = REFUSED_PREMISE
-        event = held
-    else:
-        event = _event(case.id, actor, finding, now=now, ref=ref, why=why, refused=refused)
-        db.add(event)
-    if report is not None:
-        report.append(
-            outcome_of(finding, ref=ref, case_id=opened, why=why, refused=refused, joined=joined, decided=decided)
-        )
-    return event, why
 
 
 #: #6622: what a write answers when the scope gate has not decided the signal.
@@ -624,46 +539,6 @@ def _held(history: list[Any]) -> list[tuple[SideFinding, Any]]:
     return list(out.values())
 
 
-async def record_pending_before_close(
-    db: AsyncSession,
-    case: Any,
-    *,
-    actor: str,
-    now: datetime,
-    pending: list[Any] | None = None,
-    recorded_by: str | None = None,
-    agent_id: str | None = None,
-    recorded_via: str = "listener",
-    report: list[dict[str, Any]] | None = None,
-) -> list[str]:
-    """The close guard (#4994): record every side finding of *case* not recorded yet; the ones that still fail.
-
-    Answers one line per finding that could not be recorded: the caller holds the close on it
-    (a person's or an agent's close is refused with the lines, the sweep proposes the close).
-    *recorded_by* and *agent_id* as :func:`record` (#5723): an agent's close records for its user.
-    *recorded_via* (#6375) is the closer's intake: ``tool`` for an agent, ``api`` for a person, the sweep's
-    own. A finding the #4803 premise check refuses is a verdict: written, never a failure, never a hold.
-    *report* collects each finding's outcome for the close's response.
-    """
-    waiting = _held(await history_of(db, case.id))
-    failed: list[str] = []
-    for finding, held in waiting:
-        event, why = await record(
-            db,
-            case,
-            finding,
-            actor=actor,
-            now=now,
-            pending=pending,
-            held=held,
-            recorded_by=recorded_by,
-            agent_id=agent_id,
-            recorded_via=recorded_via,
-            report=report,
-        )
-        if why and getattr(event, "to_value", None) != REFUSED_PREMISE:
-            failed.append(f"{finding.subject} ({finding.trigger_path}): {why}")
-    return failed
 
 
 def held_close_message(failed: list[str]) -> str:
@@ -707,55 +582,6 @@ def marked_findings(note: str) -> list[SideFinding]:
     return list(found.values())
 
 
-async def backfill(
-    db: AsyncSession,
-    *,
-    dry_run: bool,
-    now: datetime | None = None,
-    days: int = BACKFILL_DAYS,
-    pending: list[Any] | None = None,
-) -> dict[str, int]:
-    """Record the side findings marked in the notes of the cases closed in the last *days*; the counts.
-
-    Idempotent: a finding whose subject the case already holds as a ``side_finding`` event is skipped,
-    and the signal's dedupe key joins a subject recorded elsewhere. The caller commits.
-    """
-    from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
-
-    now = now or datetime.now(UTC)
-    counts = {"cases_read": 0, "findings_found": 0, "already_held": 0, "recorded": 0, "unrecorded": 0}
-    cases = (
-        await db.execute(
-            select(CtemCase).where(
-                CtemCase.state.in_(CLOSED_STATES), CtemCase.state_since >= now - timedelta(days=days)
-            )
-        )
-    ).scalars()
-    for case in list(cases):
-        counts["cases_read"] += 1
-        read = (
-            await db.execute(
-                select(CtemCaseEvent)
-                .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind.in_(("note", EVENT_KIND)))
-                .order_by(CtemCaseEvent.at.asc())
-            )
-        ).scalars()
-        events = list(read)
-        held = {_identity(f) for e in events if (f := finding_of(e))}
-        for event in events:
-            if event.kind != "note":
-                continue
-            for finding in marked_findings(event.reason or ""):
-                counts["findings_found"] += 1
-                if _identity(finding) in held:
-                    counts["already_held"] += 1
-                    continue
-                held.add(_identity(finding))
-                if dry_run:
-                    continue
-                _, why = await record(db, case, finding, actor="system", now=now, pending=pending)
-                counts["unrecorded" if why else "recorded"] += 1
-    return counts
 
 
 async def _marker(write: bool) -> bool | None:
@@ -772,39 +598,3 @@ async def _marker(write: bool) -> bool | None:
         return None
 
 
-async def run_upgrade_repair() -> dict[str, int]:
-    """#4994: the backfill once per repair version, a dry run logged first, one replica at a time. Never raises."""
-    from app.core.database import async_session
-    from app.services import ctem_case_loop
-
-    totals: dict[str, int] = {}
-    pending: list[Any] = []
-    try:
-        if await _marker(write=False):
-            return totals
-        async with async_session() as lock_db:
-            taken = await lock_db.scalar(
-                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY}
-            )
-            if not taken:
-                return totals
-            try:
-                async with async_session() as db:
-                    planned = await backfill(db, dry_run=True)
-                    logger.info("CTEM #4994 side-finding backfill, dry run: %s", planned)
-                    await db.rollback()
-                if planned.get("findings_found", 0) - planned.get("already_held", 0) > 0:
-                    async with async_session() as db:
-                        totals = await backfill(db, dry_run=False, pending=pending)
-                        await db.commit()
-                    for outcome in pending:
-                        await ctem_case_loop.publish_pending(outcome)
-                else:
-                    totals = planned
-                await _marker(write=True)
-            finally:
-                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
-        logger.info("CTEM #4994 side-finding backfill at upgrade: %s", totals)
-    except Exception as exc:
-        logger.error("CTEM side-finding backfill at upgrade not run: %s", format_exception_message(exc))
-    return totals

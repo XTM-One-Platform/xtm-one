@@ -29,7 +29,7 @@ This module holds the rules, no model call:
   recommendation) when it waits. Figures are left out for a user who cannot
   read OpenCRQ.
 
-The case keeps the outcome in its event trail (``ctem_case_loop.record_gate``
+The case keeps the outcome in its event trail (``threat_package.record_gate``
 plus one ``note`` naming the option). Every viewer of the case reads that
 trail, so it never carries an OpenCRQ figure (cost, expected loss, threshold).
 """
@@ -42,7 +42,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-GATE_KEY = "ctem.remediation.decision"
+from app.services.ctem.cases import decision_notes
+
 MAX_OPTIONS = 6
 #: The room of each option text on the card (#2174): a longer text is refused, never cut,
 #: so the decider reads what the agent meant and the agent rewrites it shorter.
@@ -926,7 +927,7 @@ def decision_deadline(
     current = current if current.tzinfo else current.replace(tzinfo=UTC)
     if sla > current:
         return sla, None
-    from app.services.ctem_case_loop import DEFAULT_SLA_HOURS
+    from app.services.ctem.cases.case_severity import DEFAULT_SLA_HOURS
 
     hours = DEFAULT_SLA_HOURS.get(str(severity or "").strip().upper())
     return (current + timedelta(hours=hours) if hours else None), sla
@@ -955,7 +956,7 @@ def decision_description(summary: str, case_url: str, case_id: Any, decision: De
     lines.append(f"The case: {case_url}" if case_url else f"The case: CTEM case {case_id}")
     if decision.ask_reason != decision.reason:
         lines.append(decision.ask_reason)
-    lines.append(f"References: CTEM case {case_id}; gate {GATE_KEY}; {decision.reason}.")
+    lines.append(f"References: CTEM case {case_id}; gate {decision_notes.GATE_KEY}; {decision.reason}.")
     return "\n\n".join(lines)
 
 
@@ -971,7 +972,7 @@ def outcome_note(decision: Decision, options: list[RemediationOption]) -> str:
     """
     chosen = next((o for o in options if o.key == decision.chosen), None)
     if decision.chosen:
-        head = f"{OUTCOME_DECIDED_HEAD} {chosen.label if chosen is not None else decision.chosen}**"
+        head = f"{decision_notes.OUTCOME_DECIDED_HEAD} {chosen.label if chosen is not None else decision.chosen}**"
     else:
         head = f"{OUTCOME_WAITS_HEAD}**"
     lines = [head]
@@ -980,28 +981,13 @@ def outcome_note(decision: Decision, options: list[RemediationOption]) -> str:
         lines.append(reason[:1].upper() + reason[1:] + ".")
     if chosen is not None and chosen.preconditions:
         # Written whoever decided (#2947): the ticket and every viewer read what must be done first.
-        lines.append(f"{PRECONDITIONS_NOTE_HEAD} {'; '.join(chosen.preconditions)}")
+        lines.append(f"{decision_notes.PRECONDITIONS_NOTE_HEAD} {'; '.join(chosen.preconditions)}")
     lines.append("")
     lines += [f"- **{o.label}:** {option_effect(o, figures=False)}" for o in options]
     return "\n".join(lines)[:2000]
 
 
-#: The opening words of the outcome note of a decided remediation (#4361), and of a waiting one.
-OUTCOME_DECIDED_HEAD = "**Remediation decided:"
 OUTCOME_WAITS_HEAD = "**Remediation decision waits for a person"
-#: The SQL LIKE patterns of a decided outcome note.
-DECIDED_NOTE_LIKE = (OUTCOME_DECIDED_HEAD + " %",)
-
-#: The line of the outcome note that names the chosen option's preconditions (#2947, #4361);
-#: :func:`preconditions_of_note` reads it back for the mobilize ticket.
-PRECONDITIONS_NOTE_HEAD = "**Before applying:**"
 
 
-def preconditions_of_note(text: str | None) -> list[str]:
-    """The preconditions an outcome note names for its chosen option (#2947), else empty."""
-    for line in (text or "").splitlines():
-        if not line.startswith(PRECONDITIONS_NOTE_HEAD):
-            continue
-        rest = line[len(PRECONDITIONS_NOTE_HEAD) :]
-        return [p.strip() for p in rest.split("; ") if p.strip()]
-    return []
+

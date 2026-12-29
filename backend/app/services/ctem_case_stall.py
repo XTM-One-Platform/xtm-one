@@ -67,12 +67,13 @@ from sqlalchemy.orm import aliased
 
 from app.core.json_sql import when_json_parseable
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
+from app.services.ctem.cases import gate_keys as ctem_gate_keys
 from app.services.ctem_case_due import SLA_KIND
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from app.services.ctem_case_loop import PendingEvents
+    from app.services.ctem.scoping.pending_events import PendingEvents
 
 #: The platform event a stalled case raises (registered in ``platform_events.PLATFORM_EVENTS``).
 CASE_STALLED = "ctem_case.stalled"
@@ -82,8 +83,6 @@ STALLED = "stalled"
 DEFAULT_STALL_HOURS = 6
 #: Most stalled cases one sweep raises.
 STALL_BATCH = 100
-#: Every key a CTEM loop mints starts with it (``builtin_agents.CTEM_KEY_PREFIX``).
-GATE_KEY_PREFIX = "ctem:"
 #: The key prefix of a case's remediation decision; a person's cancel of it holds (#4312).
 REMEDIATION_KEY_PREFIX = "ctem:remediation:"
 #: The timer prefix of the loop (``builtin_agents.CTEM_LOOP_REMINDER_PREFIX``).
@@ -132,7 +131,7 @@ def reminder_keys(case_id: str) -> list[str]:
 
 def waiting_on(case_id: str, gate_keys: Iterable[str], timer_keys: Iterable[str]) -> str:
     """``person`` when an open gate item of the case waits, ``time`` when a reminder is armed, else ``nobody``."""
-    if any(key.startswith(GATE_KEY_PREFIX) and key.endswith(case_id) for key in gate_keys):
+    if any(key.startswith(ctem_gate_keys.GATE_KEY_PREFIX) and key.endswith(case_id) for key in gate_keys):
         return PERSON
     reminders = set(reminder_keys(case_id))
     if any(key in reminders for key in timer_keys):
@@ -301,7 +300,7 @@ def _pir_hunt_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     PostgreSQL cannot parse reads as no card (``when_json_parseable``).
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem_gate_order import PIR_FILING_SCOPE, PIR_HUNT_SCOPE
+    from app.services.ctem.cases.open_gates import PIR_FILING_SCOPE, PIR_HUNT_SCOPE
 
     payload = WorkItem.payload
     scope = func.lower(func.trim(func.coalesce(payload["draft_scope"].as_string(), "")))
@@ -352,9 +351,9 @@ def _waits_on_someone(case_id_text: ColumnElement[str], now: datetime | None = N
     """
     from app.models.platform_timer import TIMER_ARMED, PlatformTimer
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
-    from app.services.ctem_decision_retarget import STALE_EVIDENCE_KEY, STALE_KEY
-    from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
+    from app.services.ctem.cases.decision_notes import PARKED_REASON_LEAD
+    from app.services.ctem.cases.decision_recheck import STALE_KEY
+    from app.services.ctem.scoping.stale_decisions import GROUPED_REASON_LEAD, STALE_EVIDENCE_KEY
 
     stale = WorkItem.payload[STALE_KEY].as_string()
     outdated = WorkItem.payload[STALE_EVIDENCE_KEY].as_string()
@@ -371,7 +370,7 @@ def _waits_on_someone(case_id_text: ColumnElement[str], now: datetime | None = N
         or_(stale.is_(None), stale != "true"),
         # Nor on one a joined signal outdated (#6580): a close on it is held, so the loop has to run.
         or_(outdated.is_(None), outdated != "true"),
-        WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
+        WorkItem.correlation_key.like(f"{ctem_gate_keys.GATE_KEY_PREFIX}%"),
         WorkItem.correlation_key.like(literal("%", String) + case_id_text),
     )
     # #5875: a PIR desk hunt card is a decision of its hunting case (the rule of ``pir_card_scope``, legacy
@@ -426,7 +425,7 @@ def _retest_open(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
 
     return exists().where(
         WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
-        WorkItem.correlation_key.like(literal(f"{GATE_KEY_PREFIX}%{RETEST_SEGMENT}", String) + case_id_text),
+        WorkItem.correlation_key.like(literal(f"{ctem_gate_keys.GATE_KEY_PREFIX}%{RETEST_SEGMENT}", String) + case_id_text),
     )
 
 
@@ -443,7 +442,7 @@ def _run_of_case(run: Any, case_id_text: ColumnElement[str]) -> ColumnElement[bo
     key = run.trigger_context[ORDERING_KEY_CONTEXT].as_string()
     return or_(
         key == case_id_text,
-        key.like(literal(f"{GATE_KEY_PREFIX}%", String) + case_id_text),
+        key.like(literal(f"{ctem_gate_keys.GATE_KEY_PREFIX}%", String) + case_id_text),
         *(key == literal(prefix, String) + case_id_text for prefix in REMINDER_PREFIXES),
         and_(
             run.trigger_context["object_type"].as_string() == "ctem_case",
@@ -576,12 +575,12 @@ def _unworked_since(case_id_text: ColumnElement[str], cutoff: datetime) -> Colum
 def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: a person cancelled the case's remediation decision and no fact changed since (#4312)."""
     from app.models.work_item import WorkItem
-    from app.services.ctem_case_loop import FACT_EVENT_KINDS, RISK_FACT_KIND
-    from app.services.ctem_decision_executor import FLAG_KEY
+    from app.services.ctem.cases.agent_decisions import FLAG_KEY
+    from app.services.ctem.cases.risk_facts import FACT_EVENT_KINDS, RISK_FACT_KIND
     from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY
 
     # #6037: a risk record is a fact change at a scenario and stage the case had no earlier record for,
-    # the rule of ``ctem_case_loop.last_fact_change``.
+    # the rule of ``risk_facts.last_fact_change``.
     earlier = aliased(CtemCaseEvent)
     priced_before = (
         exists()
@@ -636,7 +635,8 @@ async def sweep_stalled(
     The gate and reminder exclusion runs in the candidate query, before the batch limit, so open cases idle
     behind a gate or a reminder never fill the batch and hide a case that waits on nobody.
     """
-    from app.services.ctem_case_loop import _event, _event_id, case_data
+    from app.services.ctem.risks.case_events import case_event
+    from app.services.ctem.scoping.pending_events import case_data, event_id_of
 
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(hours=stall_hours())
@@ -700,9 +700,9 @@ async def sweep_stalled(
             reason = f"waits on nobody since {since}: no open gate, no armed reminder"
         if case.state == VALIDATING:
             reason += ", no open re-test item"
-        db.add(_event(case.id, actor, STALLED, now, from_value=marker, to_value=NOBODY, reason=reason))
+        db.add(case_event(case.id, actor, STALLED, now, from_value=marker, to_value=NOBODY, reason=reason))
         raised += 1
         if events is not None:
-            events.add(CASE_STALLED, case_data(case), _event_id(CASE_STALLED, case, now.isoformat()))
+            events.add(CASE_STALLED, case_data(case), event_id_of(CASE_STALLED, case, now.isoformat()))
             events.frame(case, STALLED, now)
     return raised

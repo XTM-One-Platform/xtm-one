@@ -9,7 +9,7 @@ Two things happen there, whatever assignment the delivery reaches:
 - the signal table (``services/ctem_signal_listeners.py``) records a path 8
   signal for ``scenario_score_degraded`` (a mitigation that was proven no
   longer holds);
-- :func:`note_event` (this module) finds the cases a result is about, a
+- :func:`~app.services.ctem.cases.openaev_deliveries.note_event` (this module) finds the cases a result is about, a
   case whose validation reference or OpenAEV member names the delivered
   resource, writes one ``source_event`` entry in each case's history and
   raises ``ctem_case.validation_finished`` once per case and occurrence. The
@@ -36,7 +36,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.providers.openaev import paths
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services.ctem_validation_window import caseless_data, finish_data, read_window
+from app.services.ctem.cases.validation_state import caseless_data, finish_data, read_window
+from app.services.ctem.scoping import openaev_injects
 
 logger = logging.getLogger(__name__)
 
@@ -294,7 +295,7 @@ async def read_asset_facts(integration_id: str, asset_id: str) -> dict[str, Any]
         if body is None:
             unread = True
             continue
-        facts = asset_facts(body) if body is not GONE else {}
+        facts = asset_facts(body) if body is not openaev_injects.GONE else {}
         if facts:
             return facts
     return None if unread else facts
@@ -391,7 +392,7 @@ async def stamp_scenario_targets(event: str, payload: dict[str, Any], *, integra
     except Exception:
         logger.warning("OpenAEV scenario %s not read for its inject targets", scenario_id, exc_info=True)
         body = None
-    if body is None or body is GONE:
+    if body is None or body is openaev_injects.GONE:
         meta[SCENARIO_TARGETS_READ] = False
         return False
     asset_ids, group_ids = scenario_target_ids(scenario_inject_rows(body))
@@ -434,9 +435,6 @@ async def _read_assertion_flag(integration_id: str, scenario_id: str) -> bool | 
     return value if isinstance(value, bool) else None
 
 
-#: What :func:`_read_object` answers when OpenAEV says the object does not exist (a 404):
-#: told apart from ``None`` (unread: unreachable, 5xx, no credential), which fails open.
-GONE: Any = object()
 
 #: #4292: the identity OpenAEV last accepted for an integration's receiver reads, by integration id
 #: (process-local): tried first, so a read pays the refused identities once per process.
@@ -573,7 +571,7 @@ async def _read_object(integration_id: str, path: str, *, method: str = "get", b
             continue
         _ACCEPTED_READER[integration_id] = user_id
         if err and is_not_found_error(err):
-            return GONE
+            return openaev_injects.GONE
         if err or resp is None:
             return None
         return resp.json()
@@ -642,10 +640,10 @@ async def claim_occurrence(
     except Exception:
         logger.warning("OpenAEV %s %s not read for its occurrence", event, resource_id, exc_info=True)
         return False, None
-    if body is GONE:
+    if body is openaev_injects.GONE:
         logger.info("OpenAEV %s %s: object gone, delivery dropped", event, resource_id)
         return True, None
-    occurrence = _field(body, field)
+    occurrence = openaev_injects.body_field(body, field)
     if not isinstance(occurrence, str) or not occurrence.strip():
         return False, None
     marker = "\n".join((assignment_id, event, resource_id, occurrence.strip()))
@@ -661,14 +659,6 @@ async def claim_occurrence(
     return (False, key) if claimed else (True, None)
 
 
-def _field(body: Any, field: str) -> Any:
-    """The value of a dotted *field* of an OpenAEV read, ``None`` when a level is missing."""
-    value = body
-    for part in field.split("."):
-        if not isinstance(value, dict):
-            return None
-        value = value.get(part)
-    return value
 
 
 async def release_occurrence(claim: str | None) -> None:
@@ -716,27 +706,14 @@ def event_id(case: CtemCase, event: str, facts: Mapping[str, str]) -> str:
 
 #: #4879: the OpenAEV read of an atomic test (an inject run outside a simulation).
 ATOMIC_TEST_PATH = paths.ATOMIC_TEST
-#: #4879: the inject statuses of a finished run (OpenAEV ``ExecutionStatus.isClosed``; ``SUCCESS`` is the
-#: legacy name of ``EXECUTED``, the two ``MAYBE_*`` are deprecated error statuses still stored).
-CLOSED_INJECT_STATUSES: frozenset[str] = frozenset(
-    {"EXECUTED", "PARTIAL", "ERROR", "SUCCESS", "MAYBE_PREVENTED", "MAYBE_PARTIAL_PREVENTED"}
-)
 #: #4879: how long a case moved by one run of an atomic test is remembered (a later move of that run is a no-op).
 MOVED_TTL_SECONDS = REPEAT_TTL_SECONDS
 
 
-def atomic_test_end(body: Any) -> tuple[str | None, str | None]:
-    """#4879: ``(status, end date)`` of an atomic test read, each ``None`` when absent. Pure."""
-    status = _field(body, "inject_status.status_name")
-    end = _field(body, "inject_status.tracking_end_date")
-    return (
-        str(status).strip().upper() if isinstance(status, str) and status.strip() else None,
-        end.strip() if isinstance(end, str) and end.strip() else None,
-    )
 
 
 async def read_atomic_test(integration_id: str, inject_id: str) -> Any:
-    """#4879: the atomic test *inject_id* read in OpenAEV: its body, :data:`GONE` or ``None``. Never raises."""
+    """#4879: the atomic test *inject_id* read in OpenAEV: its body, :data:`~app.services.ctem.scoping.openaev_injects.GONE` or ``None``. Never raises."""
     from urllib.parse import quote
 
     try:
@@ -836,7 +813,7 @@ async def route(
     cases planned on that scenario (``scenario:<id>``) move on each of its runs.
     """
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem_case_loop import case_data
+    from app.services.ctem.scoping.pending_events import case_data
 
     if event not in CASE_EVENT_KEYS:
         return []
@@ -852,7 +829,7 @@ async def route(
     scenario_id = await simulation_scenario(integration_id, resource_id) if event == "simulation_finished" else None
     if event == "atomic_test_finished" and not facts.get("occurrence") and integration_id:
         # #4879: the run's end date keys the event, so the webhook and the platform's read raise one.
-        _status, end = atomic_test_end(await read_atomic_test(integration_id, resource_id))
+        _status, end = openaev_injects.atomic_test_end(await read_atomic_test(integration_id, resource_id))
         if end:
             facts["occurrence"] = end
     occurrence = facts.get("occurrence") if event == "atomic_test_finished" else None
@@ -912,75 +889,5 @@ def case_frames(
     return frames
 
 
-async def note_finding_state(event: str, finding_id: str, integration_id: str) -> None:
-    """#6858: close or reopen the finding a verified delivery says changed, on what OpenAEV reads of it now.
-
-    Never raises. One that cannot be read keeps its state: the hourly check (``exposure_finding_states``) reads it again.
-    """
-
-    from app.integrations.providers.openaev._common import parse_finding
-    from app.services.ctem_signal_listeners import end_at_source, reopen_at_source
-
-    if not finding_id:
-        return
-    try:
-        body = await _read_object(integration_id, paths.finding(finding_id))
-    except Exception:
-        logger.warning("OpenAEV finding %s not read for its state", finding_id, exc_info=True)
-        return
-    if body is GONE:
-        if event == "finding_deleted":
-            await end_at_source(PROVIDER, finding_id, state="deleted", integration_id=integration_id)
-        return
-    finding = parse_finding(body) if isinstance(body, dict) else None
-    if finding is None or finding.id != finding_id:
-        return
-    if finding.closed:
-        await end_at_source(PROVIDER, finding_id, integration_id=integration_id)
-    elif finding.status == "OPEN":
-        await reopen_at_source(PROVIDER, finding_id, integration_id=integration_id)
 
 
-async def note_event(
-    event: str, payload: Mapping[str, Any], *, verified: bool, integration_id: str | None = None
-) -> int:
-    """Move the cases an OpenAEV delivery is about; never raises. How many case events were raised.
-
-    XTM One mode only, and only for a delivery verified against the
-    integration's webhook secret (a forged delivery never moves a case).
-    """
-    from app.core.config import settings
-
-    if not verified or settings.is_copilot_like or event not in CASE_EVENT_KEYS:
-        return 0
-    from app.core.database import async_session
-    from app.services import ctem_exposure_hold
-    from app.services.ctem_loop_stream import publish_case_updates
-    from app.services.platform_events import publish
-
-    if integration_id and event in ("finding_updated", "finding_deleted"):
-        await note_finding_state(event, delivered(payload).get("resource_id", ""), integration_id)
-    # #6698: a held signal has no case, so a finished scan is noted on it apart from the cases below.
-    await ctem_exposure_hold.note_finished_scan(event, payload, integration_id=integration_id)
-    try:
-        now = datetime.now(UTC)
-        demo_ids: set[str] = set()
-        async with async_session() as db:
-            pending = await route(db, event, payload, now=now, demo_ids=demo_ids, integration_id=integration_id)
-            if not pending:
-                return 0
-            await db.commit()
-        # The case page, the board and Act now re-read at once (live, no poll).
-        await publish_case_updates(case_frames(pending, now, demo_ids))
-        from app.services.ctem_case_routing import stamp_owners
-
-        # Exactly one fleet hears each case event: its owner (#1390).
-        await stamp_owners(data for _name, data, _eid in pending)
-        raised = 0
-        for name, data, eid in pending:
-            if await publish(name, data, event_id=eid):
-                raised += 1
-        return raised
-    except Exception:
-        logger.warning("CTEM cases not moved by an OpenAEV %s delivery", event, exc_info=True)
-        return 0

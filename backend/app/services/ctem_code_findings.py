@@ -32,7 +32,6 @@ stops it. Nothing is written to Defender.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import logging
 import uuid
@@ -44,6 +43,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.cases import code_finding_events
 from app.services.exposure_finding_holds import DeviceActivity
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 class FindingSpec:
     """How a sync's findings become signals: the provider, path, lens, subject kind and the pure reading of one.
 
-    ``source_kind`` names the signal source (``ctem_signal_sources.PATH_SOURCES``) whose exclusion on the
+    ``source_kind`` names the signal source (``source_paths.PATH_SOURCES``) whose exclusion on the
     path stops the recording; empty for a source the signal sources dialog does not list (GitLab).
     """
 
@@ -183,19 +183,6 @@ async def _ids_in_a_case(db: AsyncSession, organization_id: uuid.UUID, provider:
     return {key for key in rows.scalars().all() if key}
 
 
-def _publish_after_commit(db: AsyncSession, pending: Any) -> None:
-    """Raise the case events and live frames once the caller's commit lands."""
-    from sqlalchemy import event
-
-    from app.services import ctem_case_loop
-
-    def _after_commit(_session: Any) -> None:
-        try:
-            asyncio.get_running_loop().create_task(ctem_case_loop.publish_pending(pending))
-        except RuntimeError:  # no loop: the scheduled sweep raises them
-            logger.debug("CTEM sync finding events left to the sweep")
-
-    event.listen(db.sync_session, "after_commit", _after_commit, once=True)
 
 
 async def _commit_batch(
@@ -211,7 +198,8 @@ async def _commit_batch(
     Returns the fresh :class:`PendingEvents` the next batch collects into. The identity map is emptied after the
     commit, so a read of 150,000 findings holds at most one batch of signals in memory, never the whole read.
     """
-    from app.services import ctem_case_loop, exposure_findings
+    from app.services import exposure_findings
+    from app.services.ctem.scoping import pending_events
 
     await exposure_findings.mark_used(
         db,
@@ -219,10 +207,10 @@ async def _commit_batch(
         provider=provider,
         finding_keys=(layer_keys[i] for i in routed_ids if i in layer_keys),
     )
-    _publish_after_commit(db, pending)
+    code_finding_events.publish_after_commit(db, pending)
     await db.commit()
     db.expunge_all()
-    return ctem_case_loop.PendingEvents()
+    return pending_events.PendingEvents()
 
 
 async def _routed_since(db: AsyncSession, organization_id: uuid.UUID, provider: str, since: datetime) -> set[str]:
@@ -482,7 +470,9 @@ async def record_findings(
     counts: dict[str, Any] = {"recorded": 0, "closed": 0}
     if settings.is_copilot_like or not findings:
         return counts
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_source_reopen, exposure_finding_holds
+    from app.services import ctem_scope_gate_store, ctem_source_reopen, exposure_finding_holds
+    from app.services.ctem.cases import member_close, source_contradiction
+    from app.services.ctem.scoping import pending_events
     from app.services.organizations import get_primary
 
     try:
@@ -524,7 +514,7 @@ async def record_findings(
         chunks = asset_chunks(findings)
         totals: dict[str, Any] = {"written": 0, "skipped": 0, "errors": 0, "error": ""}
         batched = route and batch_size > 0
-        pending = ctem_case_loop.PendingEvents()
+        pending = pending_events.PendingEvents()
         current: set[str] = set()
         in_batch: list[str] = []
         done_before: set[str] = set()
@@ -634,7 +624,7 @@ async def record_findings(
             held = await _still_pinned(db, organization_id, spec.provider, key, rows) if rows else None
             if held is not None:
                 logger.info("CTEM %s finding %s gone but still pinned: kept open", spec.provider, key)
-                await ctem_case_loop.record_source_contradiction(
+                await source_contradiction.record_source_contradiction(
                     db,
                     organization_id=organization_id,
                     provider=spec.provider,
@@ -643,10 +633,10 @@ async def record_findings(
                     evidence=held[1],
                 )
                 continue
-            counts["closed"] += await ctem_case_loop.close_signal_members(
+            counts["closed"] += await member_close.close_signal_members(
                 db, organization_id=organization_id, provider=spec.provider, external_id=key, events=pending
             )
-        _publish_after_commit(db, pending)
+        code_finding_events.publish_after_commit(db, pending)
     except Exception as exc:
         logger.warning("CTEM %s sync findings not recorded", spec.provider, exc_info=True)
         counts.pop("_pending", None)
@@ -677,11 +667,12 @@ async def _route(
     #5403: called once per chunk; *routed_before* is what the earlier chunks routed, and a batch left open at the
     end of a chunk is committed with it, so no finding of a released chunk stays held.
     """
-    from app.services import ctem_scope_gate_store, ctem_signals
+    from app.services import ctem_signals
+    from app.services.ctem.cases import signal_admission, signal_record
 
     source = ""
     if spec.source_kind:
-        from app.services.ctem_signal_sources import source_key
+        from app.services.ctem.signals.source_paths import source_key
 
         source = source_key(spec.provider, spec.source_kind, spec.source_name)
     routed = routed_before
@@ -702,7 +693,7 @@ async def _route(
                 # #6860: a source the deliveries feed too says which integration saw it, as they do (#3040).
                 fields["evidence"][ctem_signals.INTEGRATION_EVIDENCE] = str(integration_id)
             async with db.begin_nested():
-                signal, created = await ctem_signals.record_signal(
+                signal, created = await signal_record.record_signal(
                     db,
                     organization_id=organization_id,
                     signal=ctem_signals.SignalInput(
@@ -719,7 +710,7 @@ async def _route(
                     recorded_via="listener",
                     recorded_by=ctem_signals.SYSTEM_ACTOR,
                 )
-            found = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+            found = await signal_admission.evaluate_after_record(db, signal, created=created)
             pending.items.extend(found.items)
             pending.verticals |= found.verticals
             pending.frames.extend(found.frames)

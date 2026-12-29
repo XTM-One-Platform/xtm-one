@@ -4,10 +4,10 @@
 
 OpenCTI never retries a webhook: a signal-source delivery answered 429/503, or held
 past the sender's timeout, is lost. During a case-opened storm the recorders
-(``ctem_signal_listeners.note_event``, ``ctem_analyst_mark.note_event``,
-``ctem_openaev_events.note_event``) waited on a saturated pool and loop while the
+(``source_events.note_event``, ``ctem_analyst_mark.note_event``,
+``openaev_deliveries.note_event``) waited on a saturated pool and loop while the
 request held its slot. The webhook now writes the verified delivery here in one
-short transaction and answers ``202`` at once (:func:`accept`); :func:`drain`, run by
+short transaction and answers ``202`` at once (:func:`accept`); :func:`~app.services.ctem.cases.inbox_drain.drain`, run by
 the autonomous tick, records the rows oldest first, a bounded batch per pass, and
 deletes each once recorded. A row whose recording raises is kept and retried up to
 :data:`MAX_ATTEMPTS`, then dead-lettered (#4280): kept out of the claim with its last
@@ -16,7 +16,6 @@ error, replayable by an administrator, never deleted unrecorded.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from collections.abc import Mapping
@@ -27,7 +26,6 @@ from typing import Any
 from prometheus_client import Gauge
 from sqlalchemy import delete, func, or_, select, update
 
-from app.core.utils import format_exception_message
 from app.services.ctem.core import cpu_lanes
 from app.services.ctem.core.cpu_lanes import LANE_CPU_PREFIX
 
@@ -117,7 +115,7 @@ def settles_as_noop(provider: str, event_key: str, payload: Any, integration_id:
 
     An OpenCTI delivery that no listener row matches (no listener exists for that entity type or
     event), or whose source or integration an administrator excluded (the cached exclusion maps),
-    and that names no tracked organization and is no analyst mark: :func:`record` would do nothing
+    and that names no tracked organization and is no analyst mark: :func:`~app.services.ctem.cases.inbox_drain.record` would do nothing
     with it but stamp the integration's last delivery. It is settled ``recorded_noop`` before the
     scope gate, with no session. No relevance judgment is made here (#4282: one gate only); an
     OpenAEV or other delivery, or one the exclusion maps are not cached for, always records.
@@ -132,7 +130,7 @@ def settles_as_noop(provider: str, event_key: str, payload: Any, integration_id:
     named = payload.get(TRACKED_KEY)
     if isinstance(named, list) and named:
         return False
-    from app.services.ctem_analyst_mark import MARKED_TYPE
+    from app.services.ctem.signals.analyst_mark import MARKED_TYPE
 
     data = payload.get("data")
     if isinstance(data, Mapping) and str(data.get("type") or "").casefold() == MARKED_TYPE:
@@ -160,7 +158,7 @@ async def _settle_noops(batch: list[tuple[Any, ...]]) -> list[Any]:
     """#4280: the rows of *batch* no recorder can use (:func:`settles_as_noop`); their integrations stamped.
 
     Each integration's last delivery is stamped once for the batch (``note_delivery``, itself written
-    at most once a minute), as :func:`record` would have; the row ids are returned for deletion.
+    at most once a minute), as :func:`~app.services.ctem.cases.inbox_drain.record` would have; the row ids are returned for deletion.
     """
     noop: list[Any] = []
     stamp: set[str] = set()
@@ -214,67 +212,6 @@ async def accept(
         await db.commit()
 
 
-async def record(
-    provider: str, integration_id: str, event_key: str, payload: dict[str, Any], *, verified: bool
-) -> bool:
-    """What the webhook used to do inline: hand one delivery to its recorders. ``True`` when a signal was recorded.
-
-    #2584: the signal is recorded on the intake engine (``database.intake_session``), its own
-    connection budget, so draining an OpenCTI catch-up never takes the web pool the UI waits on.
-    """
-    from app.core.database import intake_session
-    from app.services import ctem_analyst_mark, ctem_openaev_events, ctem_signal_listeners
-
-    lap = time.monotonic()
-    if provider == "openaev":
-        await ctem_openaev_events.stamp_reachability_assertion(
-            event_key, payload, integration_id=str(integration_id), verified=verified
-        )
-        # #5318: a degraded scenario's inject targets, so its regression resolves on them.
-        await ctem_openaev_events.stamp_scenario_targets(
-            event_key, payload, integration_id=str(integration_id), verified=verified
-        )
-        # #3208: a finding's host, IP and assets, so the scope gate resolves it on them.
-        await ctem_openaev_events.stamp_finding_facts(
-            event_key, payload, integration_id=str(integration_id), verified=verified
-        )
-        # #3509: a created asset's hostname, MACs and external reference, so the scope gate
-        # matches it on an inventory row the same way the assignment delivery path does.
-        await ctem_openaev_events.stamp_asset_facts(
-            event_key, payload, integration_id=str(integration_id), verified=verified
-        )
-        lap = record_step("openaev facts", lap)
-    recorded = await ctem_signal_listeners.note_event(
-        provider,
-        event_key,
-        payload,
-        verified=verified,
-        session_factory=intake_session,
-        integration_id=str(integration_id) if integration_id else None,
-    )
-    lap = time.monotonic()
-    if provider == "opencti":
-        await ctem_analyst_mark.note_event(provider, payload, verified=verified)
-        lap = record_step("analyst mark", lap)
-        named = payload.get(TRACKED_KEY)
-        if isinstance(named, list) and named:
-            # #2583 point 5: path 11, one signal per tracked organization the report or incident names.
-            recorded = bool(
-                await ctem_signal_listeners.note_tracked_organizations(
-                    payload, [str(n) for n in named], verified=verified, session_factory=intake_session
-                )
-            ) or bool(recorded)
-            lap = record_step("tracked organizations", lap)
-    if provider == "openaev":
-        await ctem_openaev_events.note_event(
-            event_key,
-            payload,
-            verified=verified,
-            # #4301: read for the scenario of a finished simulation.
-            integration_id=str(integration_id) if integration_id else None,
-        )
-        record_step("openaev event", lap)
-    return bool(recorded)
 
 
 #: Where the receiver records the tracked organizations an OpenCTI delivery names (#2583 point 5).
@@ -566,134 +503,6 @@ def phase_line(
     return line
 
 
-async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> dict[str, int]:
-    """Record up to *limit* waiting deliveries; the counts recorded, retried, dead-lettered, coalesced, deferred.
-
-    The claim (#4280) takes the fresh lane first: deliveries accepted in the last
-    :data:`FRESH_WINDOW_SECONDS`, newest first, up to :data:`FRESH_SHARE` of the batch, so a new
-    detection records within one pass while a backlog drains; then the backlog by the fewest
-    attempts and the oldest (#4152), on the partial index ``ix_ctem_signal_inbox_claim``. The
-    batch is recorded oldest first, so :func:`coalesce` always keeps the latest update of an object.
-
-    Rows are read with ``SKIP LOCKED`` and claimed with a lease (``claimed_until``): another pod
-    skips them until it expires, and a pod killed mid-batch spends no attempt (#4280). An attempt
-    is counted only when a recording raises or times out. The rows recorded, folded or settled
-    ``recorded_noop`` are deleted together in one short transaction per batch (#4671: one delete a
-    row was one round trip and one commit a delivery, half of what a pass spent on ctem.one); no
-    connection is held while a recorder works. A row past an attempt cap is dead-lettered, never
-    deleted. A batch cut by a cancellation deletes what it recorded and gives the rest back.
-
-    *deadline* (a ``time.monotonic()`` value, #2774) sizes the claim to the rows the time left can
-    record (#4280) and is read before every row: past it the batch stops and the rows left get their
-    lease back (counted ``deferred``).
-
-    #4671: inside a pass of :func:`drain_within`, the seconds the batch spends claiming, folding,
-    settling no-ops, recording and deleting are added to the pass's phases (:data:`PASS_PHASES`).
-    """
-    from app.core.database import async_session
-
-    counts = _counts()
-    phases = cpu_lanes.PASS_PHASES.get()
-    if deadline is not None:
-        left = deadline - time.monotonic()
-        if left < RECORD_TIMEOUT_SECONDS:
-            # #4172: no time left to record one delivery: claim nothing, so nothing is given back or cancelled.
-            return counts
-        # #4280: never claim more rows than the time left can record at the measured pace.
-        limit = max(1, min(limit, int(left / max(_record_seconds, 0.001))))
-    lap = time.monotonic()
-    async with async_session() as db:
-        rows = await claim(db, limit)
-        await db.commit()
-    lap = _lap(phases, "claim", lap)
-    if not rows:
-        return counts
-    batch = [
-        (
-            row.id,
-            row.provider,
-            row.integration_id,
-            row.event_key,
-            row.payload,
-            row.verified,
-            row.attempts,
-            row.created_at,
-        )
-        for row in sorted(rows, key=lambda row: row.created_at)
-    ]
-    # #4172: the rows claimed and not yet settled; a cancellation gives every one its lease back.
-    unsettled = [row[0] for row in batch]
-    # #4671: the rows settled for deletion (recorded, folded, recorded_noop), deleted in one statement.
-    settled: list[Any] = []
-    try:
-        # #4888: the versions of one software signal first (CVE and product family), into one recording.
-        batch, folded = fold_signals(batch)
-        batch, same_object = coalesce(batch)
-        folded.extend(same_object)
-        # #6359: the backlog reads below end by a share of the time left, so the batch always reaches its recordings;
-        # under an OpenCTI create burst they ran past the budget and grace, and the cancelled batch settled nothing.
-        until = fold_until(deadline)
-        # #4671: and the backlog's waiting deliveries of the batch's signals, absorbed into this batch's one.
-        batch, absorbed = await absorb_waiting(batch, until=until)
-        counts["absorbed"] = absorbed
-        # #4280: and across the backlog: a row whose object has a later update waiting is folded into it.
-        superseded = await _superseded(batch, until=until)
-        # #4888: a signal's row whose signal has a later delivery waiting gives it its versions and is folded.
-        superseded |= await _fold_into_later(batch, until=until)
-        if superseded:
-            folded.extend(superseded)
-            batch = [row for row in batch if row[0] not in superseded]
-        for row_id in folded:
-            settled.append(row_id)
-            unsettled.remove(row_id)
-        counts["coalesced"] = len(folded)
-        lap = _lap(phases, "fold", lap)
-        # #4280: a delivery no recorder can use is settled before the scope gate, with no recording.
-        noop = await _settle_noops(batch)
-        if noop:
-            settled_noop = set(noop)
-            for row_id in noop:
-                settled.append(row_id)
-                unsettled.remove(row_id)
-            batch = [row for row in batch if row[0] not in settled_noop]
-            counts["recorded_noop"] = len(noop)
-        lap = _lap(phases, "noop", lap)
-        for row in batch:
-            # #4172: a recording is started only with RECORD_TIMEOUT_SECONDS left before the deadline, so
-            # the pass ends inside its budget instead of running into the grace and its cancellation.
-            if deadline is not None and deadline - time.monotonic() < RECORD_TIMEOUT_SECONDS:
-                counts["deferred"] = len(unsettled)
-                await _give_back(list(unsettled))
-                unsettled.clear()
-                break
-            try:
-                recorded = await _record_row(row, counts)
-            except Exception:
-                # #5235: a write that failed around one row (a DB connect timeout on its retry) fails that row
-                # only: it keeps its attempts and gets its lease back with the rest, the batch goes on.
-                logger.warning("CTEM signal inbox: delivery %s not settled, left for its lease", row[0], exc_info=True)
-                continue
-            if recorded:
-                settled.append(row[0])
-            unsettled.remove(row[0])
-        lap = _lap(phases, "record", lap)
-    except asyncio.CancelledError:
-        # #4172: a cancelled pass never counts as an attempt: the claimed rows it did not settle, the one
-        # being recorded included, get their lease back (shielded, the cancellation is already under way).
-        # #4671: the rows it recorded before the cancellation are deleted in the same shielded step.
-        if settled or unsettled:
-            await asyncio.shield(_settle_cut_batch(list(settled), list(unsettled)))
-        raise
-    try:
-        await _delete_many(settled)
-        # #5235: the rows whose settling failed (left in ``unsettled`` by the loop) get their lease back.
-        if unsettled:
-            await _give_back(list(unsettled))
-    except Exception:
-        # #5235: never fails the drain's worker group; a recorded row left behind records again past its lease.
-        logger.warning("CTEM signal inbox: batch of %d rows not settled", len(settled), exc_info=True)
-    _lap(phases, "settle", lap)
-    return counts
 
 
 #: #6359: the share of a batch's time left its backlog reads (:func:`absorb_waiting`, :func:`_superseded`,
@@ -1017,66 +826,6 @@ async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any
     return rows
 
 
-async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> bool:
-    """Record one claimed row within :data:`RECORD_TIMEOUT_SECONDS`; ``True`` once recorded.
-
-    A recorded row is deleted by the caller with the rest of its batch (#4671); a row that raised or
-    timed out is kept for a retry or dead-lettered here, never deleted.
-    """
-    row_id, provider, integration_id, event_key, payload, verified, attempts = row[:7]
-    started = time.monotonic()
-    try:
-        await asyncio.wait_for(
-            record(provider, integration_id, event_key, payload or {}, verified=verified),
-            timeout=RECORD_TIMEOUT_SECONDS,
-        )
-    except TimeoutError:
-        # #4152: a slow recording spends an attempt, so it goes behind the fresh deliveries of the next
-        # batch; past MAX_SLOW_ATTEMPTS it is dead-lettered (#4280), never retried forever ahead of the rest.
-        _note_record_time(time.monotonic() - started)
-        error = f"recording took over {RECORD_TIMEOUT_SECONDS:.0f}s"
-        if attempts + 1 >= MAX_SLOW_ATTEMPTS:
-            logger.error(
-                "CTEM signal inbox: delivery %s (%s %s) dead-lettered after %d attempts over %.0fs each",
-                row_id,
-                provider,
-                event_key,
-                attempts + 1,
-                RECORD_TIMEOUT_SECONDS,
-            )
-            counts["dead_lettered"] += 1
-            await _dead_letter(row_id, error)
-            return False
-        logger.warning(
-            "CTEM signal inbox: delivery %s (%s %s) took over %.0fs to record; left for a retry",
-            row_id,
-            provider,
-            event_key,
-            RECORD_TIMEOUT_SECONDS,
-        )
-        counts["retried"] += 1
-        await _retry(row_id, error)
-        return False
-    except Exception as exc:
-        error = format_exception_message(exc)
-        if attempts + 1 >= MAX_ATTEMPTS:
-            logger.error(
-                "CTEM signal inbox: delivery %s (%s %s) dead-lettered after %d attempts: %s",
-                row_id,
-                provider,
-                event_key,
-                attempts + 1,
-                error,
-            )
-            counts["dead_lettered"] += 1
-            await _dead_letter(row_id, error)
-        else:
-            counts["retried"] += 1
-            await _retry(row_id, error)
-        return False
-    _note_record_time(time.monotonic() - started)
-    counts["recorded"] += 1
-    return True
 
 
 def _note_record_time(seconds: float) -> None:
@@ -1085,101 +834,12 @@ def _note_record_time(seconds: float) -> None:
     _record_seconds += _RECORD_SECONDS_WEIGHT * (max(seconds, 0.0) - _record_seconds)
 
 
-async def drain_within(
-    budget_seconds: float = DRAIN_BUDGET_SECONDS, limit: int = DRAIN_BATCH, *, deadline: float | None = None
-) -> dict[str, int]:
-    """Drain batch after batch until the inbox is empty or the deadline has passed; the summed counts.
-
-    The deadline is *deadline* when given, else now plus *budget_seconds*. It is read before
-    every row (#2774), so a slow recorder never holds the pass past it by more than one row.
-    #4280: :func:`drain_workers` workers drain side by side, each its own claimed batch, over the
-    same kept gate reads; one worker that finds the inbox empty stops, the others go on.
-    #4671: a pass that settled or deferred anything logs where its time went (``pass phases``).
-    """
-    totals = _counts()
-    started = time.monotonic()
-    stop = deadline if deadline is not None else started + budget_seconds
-    if len(_SHARED_GATE_READS) > SHARED_GATE_READS_MAX:
-        _SHARED_GATE_READS.clear()
-    # #4671: where the pass spends its time, logged once per pass that settled or deferred anything.
-    phases = _phases()
-    token = cpu_lanes.PASS_PHASES.set(phases)
-    try:
-        return await _drain_pass(limit, stop, started, totals, phases, (time.process_time(), time.thread_time()))
-    finally:
-        cpu_lanes.PASS_PHASES.reset(token)
 
 
-async def _drain_pass(
-    limit: int,
-    stop: float,
-    started: float,
-    totals: dict[str, int],
-    phases: dict[str, float],
-    cpu_started: tuple[float, float],
-) -> dict[str, int]:
-    """The body of :func:`drain_within`, its phases bound to the context.
-
-    *cpu_started*: the process CPU and the CPU of this (the event loop's) thread when the pass began.
-    """
-    from app.services.ctem_scope_gate_store import local_record_time_gate, shared_reads
-
-    # #4152: each delivery records in its own session, so the scope gate rebuilt the organization's
-    # software profile and link index for every one (seconds each on a large inventory: every
-    # delivery ran past RECORD_TIMEOUT_SECONDS). One pass shares them, as the purge resync does (#3139).
-    # #4172: and the passes keep them from one to the next, built ahead of any recording.
-    # #4280: and no delivery waits on an OpenCTI read at record time: a signal that needs one is
-    # recorded ``new`` and decided by the scope gate's bulk pass (``drain_new``), reads taken up front.
-    with shared_reads(_SHARED_GATE_READS), local_record_time_gate():
-        ready = await _gate_reads_ready(stop)
-        _lap(phases, "gate", started)
-        if not ready:
-            return totals
-        workers = drain_workers()
-        if workers == 1:
-            await _drain_worker(limit, stop, totals)
-        else:
-            # #4280: the tasks copy this context, so every worker records under the same kept reads and gate.
-            async with asyncio.TaskGroup() as group:
-                for _ in range(workers):
-                    group.create_task(_drain_worker(limit, stop, totals))
-    if any(totals.values()):
-        logger.info(
-            "CTEM signal inbox: pass phases: %s",
-            phase_line(
-                phases,
-                totals,
-                workers=workers,
-                wall=time.monotonic() - started,
-                cpu=time.process_time() - cpu_started[0],
-                loop_cpu=time.thread_time() - cpu_started[1],
-            ),
-        )
-    return totals
 
 
-async def _drain_worker(limit: int, stop: float, totals: dict[str, int]) -> None:
-    """One drain worker: batch after batch until the inbox is empty, only retries are left or *stop* passed."""
-    while True:
-        try:
-            counts = await drain(limit, deadline=stop)
-        except Exception:
-            # #5235: one DB connect timeout (the claim's session) ends this worker alone, never the pass's
-            # TaskGroup: the other workers go on, the rows of a failed claim keep their lease and attempts.
-            logger.warning("CTEM signal inbox: drain worker stopped on an error", exc_info=True)
-            return
-        for key, value in counts.items():
-            totals[key] = totals.get(key, 0) + value
-        handled = sum(
-            counts.get(key, 0) for key in ("recorded", "recorded_noop", "dead_lettered", "coalesced", "absorbed")
-        )
-        # Empty, or only retries left (a batch that recorded nothing): wait for the next pass.
-        if handled == 0 or counts.get("deferred") or time.monotonic() >= stop:
-            return
 
 
-#: #4172: the build of the gate reads under way, kept across passes so a build longer than one pass completes.
-_prepare_task: asyncio.Task[Any] | None = None
 
 
 def shared_gate_reads() -> dict[tuple[Any, ...], tuple[float, Any]]:
@@ -1189,92 +849,12 @@ def shared_gate_reads() -> dict[tuple[Any, ...], tuple[float, Any]]:
     return _SHARED_GATE_READS
 
 
-async def gate_reads_ready(deadline: float) -> bool:
-    """#4349: :func:`_gate_reads_ready` for the decide passes (``new_signal_recheck``, ``lookup_retry``), ended by *deadline*.
-
-    Called inside ``shared_reads(shared_gate_reads())``. A wait cut by *deadline* answers ``False``;
-    the build it started keeps running in its own task and serves the next pass.
-    """
-    try:
-        return await asyncio.wait_for(_gate_reads_ready(deadline), timeout=max(0.0, deadline - time.monotonic()))
-    except TimeoutError:
-        return False
 
 
-async def refresh_gate_reads() -> None:
-    """#6628: build the kept gate reads again in the background, unless a build is under way.
-
-    For a caller that knows the kept copy predates a profile save. The copy serves until the new one lands.
-    """
-    global _prepare_task
-    organization_id = await _primary_organization_id()
-    if organization_id is not None and (_prepare_task is None or _prepare_task.done()):
-        _prepare_task = asyncio.ensure_future(_prepare(organization_id))
 
 
-async def _gate_reads_ready(deadline: float) -> bool:
-    """#4172: whether the drain may record: the kept gate reads are fresh, built again ahead of expiry.
-
-    The build (the organization's software profile, link index and OpenCRQ reads) runs in a task of
-    its own, never under a delivery's :data:`RECORD_TIMEOUT_SECONDS`: a build cancelled with the
-    delivery that started it was lost, and the next delivery started it again, so on a large
-    inventory no delivery recorded. A refresh ahead of expiry runs in the background while the kept
-    copy is still usable (under ``READ_CACHE_SECONDS``): the pass records on that copy and never waits.
-    Without a usable copy, a build still running at the pass deadline keeps running; the pass records
-    nothing (claims nothing) and the next pass takes the result. ``True`` without an organization.
-    """
-    from app.services import ctem_scope_gate_store as gate_store
-
-    global _prepare_task
-    organization_id = await _primary_organization_id()
-    if organization_id is None:
-        return True
-    if _prepare_task is not None and _prepare_task.done():
-        _prepare_task = None
-    kept = _SHARED_GATE_READS.get(("profile", organization_id))
-    age = time.monotonic() - kept[0] if kept is not None else None
-    if age is not None and age < gate_store.READ_CACHE_SECONDS - PREPARE_MARGIN_SECONDS:
-        return True
-    if _prepare_task is None:
-        _prepare_task = asyncio.ensure_future(_prepare(organization_id))
-    # The build this call waits on, held locally (#4671): a concurrent caller (a drain worker, the lookup
-    # retry) clears the module's handle once it sees the build done, while this one is still waiting.
-    task = _prepare_task
-    if age is not None and age < gate_store.READ_CACHE_SECONDS:
-        # A usable copy records while the refresh builds in the background: never wait on it.
-        return True
-    left = deadline - time.monotonic()
-    if left > 0 and not task.done():
-        await asyncio.wait({task}, timeout=left)
-    if not task.done():
-        # No usable copy and still building: this pass claims nothing, the next one takes the result.
-        return False
-    if _prepare_task is task:
-        _prepare_task = None
-    return True
 
 
-async def _prepare(organization_id: Any) -> None:
-    """Build the gate reads of *organization_id* into the kept cache, in a session of its own; never raises."""
-    from app.core.database import intake_session
-    from app.services import ctem_scope_gate_store as gate_store
-
-    started = time.monotonic()
-    try:
-        async with intake_session() as db:
-            unread = await gate_store.prepare_shared_reads(db, organization_id)
-    except Exception:
-        logger.error("CTEM signal inbox: gate reads not prepared", exc_info=True)
-        return
-    if unread:
-        # #6248: never a silent partial build; the values not read are read again per signal.
-        logger.error(
-            "CTEM signal inbox: gate reads prepared in %.1fs without %s; each signal reads them again",
-            time.monotonic() - started,
-            ", ".join(unread),
-        )
-        return
-    logger.info("CTEM signal inbox: gate reads prepared in %.1fs", time.monotonic() - started)
 
 
 async def _primary_organization_id() -> Any:

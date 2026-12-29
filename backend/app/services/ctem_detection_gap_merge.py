@@ -6,7 +6,7 @@ Before #4380 the detection desk keyed a gap by the simulation's inject and the a
 (``openaev:detection-desk:gap:<inject>:<asset>``). Inject ids are per simulation, so every new
 simulation of the same techniques on the same host filed a second decision item for one fix. A
 gap is now keyed by what a person fixes, ``<asset>:<technique>:<root cause>``
-(:func:`app.services.ctem_cases_view.detection_gap_key`), and this repair collapses what the old
+(:func:`app.services.ctem.cases.case_facts.detection_gap_key`), and this repair collapses what the old
 key left behind:
 
 - the open desk gap items that share an asset, a technique and a root cause (read from the item's
@@ -318,7 +318,7 @@ def gap_done_effect(payload: dict[str, Any] | None, remediation: object = "") ->
 
 def _rule_slot(entry: dict[str, Any]) -> str:
     """Which gap of a card a drafted rule belongs to: its technique, else its inject. Pure."""
-    from app.services.ctem_cases_view import normalised_technique
+    from app.services.ctem.cases.case_facts import normalised_technique
 
     return normalised_technique(entry.get("technique")) or f"inject-{str(entry.get('inject_id') or '').strip()}"
 
@@ -367,7 +367,7 @@ def item_identity(
     title or description (they hold the drafted rule and remediation prose): an item without one is
     unreadable and stays apart, as the tool keeps a gap without a technique apart (``inject-<id>``).
     """
-    from app.services.ctem_cases_view import normalised_technique
+    from app.services.ctem.cases.case_facts import normalised_technique
 
     if not correlation_key.startswith(GAP_PREFIX) or correlation_key.startswith(CONFIGURATION_PREFIX):
         return None
@@ -457,7 +457,7 @@ def plan_event_rekeys(events: list[Any], merged_into: dict[str, str]) -> list[tu
     ``<asset>:<technique>:<root cause>``; an answer under the same old key follows the newest
     proposal before it. An event naming a merged-away item names the item it was merged into.
     """
-    from app.services.ctem_cases_view import detection_gap_key
+    from app.services.ctem.cases.case_facts import detection_gap_key
 
     out: list[tuple[Any, str, str | None]] = []
     newest: dict[tuple[Any, str], str] = {}

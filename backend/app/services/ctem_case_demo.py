@@ -15,7 +15,7 @@ A demo case is outside the loop:
   routing, the acceptance expiry and the recompute skip it (``CtemCase.demo``
   in their reads, :data:`NOT_DEMO`);
 - no ``ctem_case.*`` platform event is raised for it
-  (``ctem_case_loop.publish_pending`` drops them, :func:`drop_demo_events`), and
+  (``case_publish.publish_pending`` drops them, :func:`drop_demo_events`), and
   a run started on one is skipped (``ctem_case_run_start.case_start``);
 - it is in no count and not in the Cases list or board unless the
   ``include_demo`` filter is on;
@@ -53,7 +53,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services.ctem_decision_retarget import FILED_FOR_KEY, RETARGETED_TO_KEY, STALE_KEY
+from app.services.ctem.cases.decision_notes import FILED_FOR_KEY, RETARGETED_TO_KEY
+from app.services.ctem.cases.decision_recheck import STALE_KEY
 
 #: The read clause every loop pass adds: a demo case is never worked.
 NOT_DEMO = CtemCase.demo.is_(False)
@@ -261,9 +262,9 @@ async def _refuse_during_purge() -> None:
     (``ctem_signal_purge.demo_held_artifact_ids``); a clone committed while it
     runs could miss that read, so none is made then.
     """
-    from app.services import ctem_signal_purge as purge
+    from app.services.ctem.cases import intake_pause
 
-    if await purge.job_running():
+    if await intake_pause.job_running():
         raise CloneBusyError(PURGE_BUSY)
 
 
@@ -368,7 +369,7 @@ async def _reset(
     actor, reason and evidence, re-pointed at the copy (#3528).
     """
     from app.models.work_item import WorkItem
-    from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
+    from app.services.ctem.cases.gate_keys import GATE_ITEM_PREFIXES
 
     clone.state = "waiting_decision"
     clone.state_since = at
@@ -500,7 +501,7 @@ def go_live(case: CtemCase) -> None:
 
 async def demo_case_of_key(db: AsyncSession, correlation_key: object) -> CtemCase | None:
     """The demo case a CTEM gate item's key names, else ``None`` (a live case, another key)."""
-    from app.services.ctem_gate_options import is_gate_key
+    from app.services.ctem.cases.gate_keys import is_gate_key
 
     if not is_gate_key(correlation_key):
         return None

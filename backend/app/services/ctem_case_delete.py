@@ -715,7 +715,8 @@ async def cancel_case_work(
     the survivor and kept open instead of cancelled; the case's own decisions end as before.
     """
     from app.models.platform_timer import TIMER_CANCELLED
-    from app.services.ctem_decision_groups import GROUPED_REASON_LEAD, prune_groups
+    from app.services.ctem.cases.decision_group_cards import prune_groups
+    from app.services.ctem.scoping.stale_decisions import GROUPED_REASON_LEAD
 
     # The cleanup of an earlier close (bounded) reads the rows locked and fresh: a requeue it races is seen.
     open_items = await (_open_items(db, case, lock=True) if filed_before is not None else _open_items(db, case))
@@ -780,7 +781,7 @@ async def _signals(db: AsyncSession, case_id: uuid.UUID) -> list[Any]:
 
 async def plan(db: AsyncSession, case: CtemCase, history: list[CtemCaseEvent]) -> CaseDeletion:
     """What deleting *case* removes, read without writing."""
-    from app.services.ctem_cases_view import threat_package_of
+    from app.services.ctem.cases.case_facts import threat_package_of
 
     members = (await db.execute(select(CtemCaseIssue.id).where(CtemCaseIssue.case_id == case.id))).all()
     created = getattr(case, "created_at", None)
@@ -983,10 +984,10 @@ def hand_off_released(result: dict[str, Any]) -> dict[str, Any]:
 
 def _package_draft(url: Any) -> str:
     """The draft id of a package recorded with its OpenCTI draft page, ``""`` otherwise (#2397)."""
-    from app.services.ctem_case_loop import _DRAFT_URL
+    from app.services.ctem.cases.threat_package import DRAFT_URL
 
     page = str(url or "").strip()
-    if not page or _DRAFT_URL.match(page) is None:
+    if not page or DRAFT_URL.match(page) is None:
         return ""
     return page.rstrip("/").split("/data/import/draft/", 1)[1].split("/", 1)[0].lower()
 

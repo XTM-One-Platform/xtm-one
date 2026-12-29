@@ -21,7 +21,7 @@ record of the organization seen within the threshold (any source: the same machi
 re-onboarded under a new source id) raises nothing and is counted apart as
 ``superseded_by_live_record``. The match is on the device id alone, never on a hostname or a MAC.
 
-Each finding goes through ``ctem_signals.record_signal`` like every other source
+Each finding goes through ``signal_record.record_signal`` like every other source
 (same exclusions, dedupe key, scope gate). The outcome of the last evaluation is
 kept so the signal sources view says why the path records nothing
 (:func:`last_outcome`, ``ctem_signals.silent_reason``).
@@ -43,10 +43,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets import live_devices as ctem_live_devices
 from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS, LiveRecord
+from app.services.ctem.cases import device_lifecycle
 
 logger = logging.getLogger(__name__)
 
-#: The source of this pass in ``ctem_signal_sources.PATH_SOURCES``.
+#: The source of this pass in ``source_paths.PATH_SOURCES``.
 PROVIDER = "xtm_one"
 KIND = "pass"
 PATH = "stale_asset"
@@ -75,17 +76,8 @@ def _failed(sync: Any) -> bool:
     return bool(sync.paused_reason or result.get("error"))
 
 
-#: The inventory tags that state a lifecycle end (``ctem_case_asset_retire.LIFECYCLE_TAGS``).
-LIFECYCLE_TAGS: frozenset[str] = frozenset({"archived", "decommissioned", "retired"})
 
 
-def _lifecycle_ended(record: Any) -> bool:
-    """Whether *record* carries a lifecycle tag (#4186): such a record never raises ``stale_asset``."""
-    fields = getattr(record, "fields", None)
-    tags = fields.get("tags") if isinstance(fields, dict) else None
-    if not isinstance(tags, list):
-        return False
-    return any(str(t).strip().lower() in LIFECYCLE_TAGS for t in tags)
 
 
 def findings(
@@ -115,7 +107,7 @@ def findings(
         "superseded_by_live_record": 0,
     }
     for record in records:
-        if _lifecycle_ended(record):
+        if device_lifecycle.lifecycle_ended(record):
             # #4186: an archived, retired or decommissioned asset is decommissioned, not stale.
             counts["lifecycle_ended"] = counts.get("lifecycle_ended", 0) + 1
             continue
@@ -155,12 +147,6 @@ def _unseen(records: list[Any], limit: datetime) -> list[Any]:
     return out
 
 
-def _reason(detail: str, evidence: dict[str, Any], stale_days: int) -> str:
-    if detail == "orphaned":
-        return "no sync owns this asset any more: the sync that wrote it was deleted"
-    # #4210: the day count and the threshold live in the evidence, never in the label the case
-    # title is built from, so a case keeps a true title when the threshold moves.
-    return "not seen by its source"
 
 
 async def _read_syncs(db: AsyncSession) -> list[Any]:
@@ -192,12 +178,8 @@ async def _count(db: AsyncSession, organization_id: uuid.UUID) -> int:
     return int(total or 0)
 
 
-def _clock() -> float:
-    return time.monotonic()
 
 
-def _past(deadline: float | None) -> bool:
-    return deadline is not None and _clock() >= deadline
 
 
 def _final_part(value: Any) -> dict[str, Any] | None:
@@ -277,7 +259,9 @@ async def evaluate(
     #6834: the final part (:func:`_coverage_passes`) honours the same deadline and keeps its position in the
     same cursor, under ``final``.
     """
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services import ctem_signals
+    from app.services.ctem.cases import case_publish, signal_admission, signal_record
+    from app.services.ctem.scoping import pending_events
     from app.services.ctem_signal_sources import excluded_for, is_excluded
 
     surface = getattr(profile, "attack_surface", None)
@@ -328,7 +312,7 @@ async def evaluate(
         if counts["evaluated"] >= MAX_RECORDS:
             complete = True
             break
-        if _past(deadline):
+        if device_lifecycle.past(deadline):
             break
         size = min(PAGE_SIZE, MAX_RECORDS - counts["evaluated"])
         page = await _read_page(db, organization_id, after, size)
@@ -340,9 +324,9 @@ async def evaluate(
             found, batch_counts = findings(batch, syncs, now=at, stale_days=stale_days, live=live)
             for key in _COUNT_KEYS:
                 counts[key] += batch_counts[key]
-            pending = ctem_case_loop.PendingEvents()
+            pending = pending_events.PendingEvents()
             for record, detail, evidence in found:
-                signal, created = await ctem_signals.record_signal(
+                signal, created = await signal_record.record_signal(
                     db,
                     organization_id=organization_id,
                     signal=ctem_signals.SignalInput(
@@ -351,7 +335,7 @@ async def evaluate(
                         subject_kind="asset",
                         subject_ref=str(record.name)[:300],
                         lens="outside",
-                        subject_label=f"{record.name}: {_reason(detail, evidence, stale_days)}",
+                        subject_label=f"{record.name}: {device_lifecycle.reason(detail, evidence, stale_days)}",
                         observed_at=at,
                         evidence={
                             **evidence,
@@ -367,7 +351,7 @@ async def evaluate(
                     recorded_by=ctem_signals.SYSTEM_ACTOR,
                     now=at,
                 )
-                events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+                events = await signal_admission.evaluate_after_record(db, signal, created=created)
                 if events:
                     pending.items.extend(events.items)
                     pending.verticals |= events.verticals
@@ -375,9 +359,9 @@ async def evaluate(
                 recorded += 1
             after = batch[-1].id
             await db.commit()
-            await ctem_case_loop.publish_pending(pending)
+            await case_publish.publish_pending(pending)
             await _keep_position()
-            if start + BATCH_SIZE < len(page) and _past(deadline):
+            if start + BATCH_SIZE < len(page) and device_lifecycle.past(deadline):
                 stopped = True
                 break
         if stopped:
@@ -440,7 +424,7 @@ async def _coverage_passes(
     *deadline*; one that stops at it answers ``complete`` False and so does this. *keep* is given ``results`` (the
     ended steps) and ``position`` (where the current one is) after each commit; *resume* is what it was last given.
     """
-    from app.services import ctem_case_rescope, ctem_sensor_coverage
+    from app.services.ctem.cases import case_rescope_run, sensor_pass
 
     results: dict[str, Any] = dict(resume["results"]) if resume else {}
     position: dict[str, Any] | None = resume["position"] if resume else None
@@ -450,8 +434,8 @@ async def _coverage_passes(
             await keep({"results": results, "position": reached})
 
     steps: tuple[tuple[str, Callable[..., Awaitable[dict[str, Any]]]], ...] = (
-        ("sensor_coverage", partial(ctem_sensor_coverage.evaluate, profile=profile, stale_days=stale_days)),
-        ("blind_spot_rescope", partial(ctem_case_rescope.daily_blind_spot_pass, clock=_clock)),
+        ("sensor_coverage", partial(sensor_pass.evaluate, profile=profile, stale_days=stale_days)),
+        ("blind_spot_rescope", partial(case_rescope_run.daily_blind_spot_pass, clock=device_lifecycle.clock)),
         ("coverage_cases", _settle_coverage_cases),
     )
     for name, step in steps:
@@ -480,23 +464,25 @@ async def _settle_coverage_cases(
     Only a joining or closing signal retitled them, so a case that counted signals kept its number. A failure is
     logged and answered, never raised into the evaluation: the next one settles them.
     """
-    from app.services import ctem_case_loop, ctem_sensor_coverage
+    from app.services import ctem_sensor_coverage
+    from app.services.ctem.cases import case_publish, coverage_cases
+    from app.services.ctem.scoping import pending_events
 
     replaced = int(resume["counts"]["replaced"]) if resume else 0
     try:
-        waiting = await ctem_case_loop.coverage_case_ids(
+        waiting = await coverage_cases.coverage_case_ids(
             db,
             organization_id=organization_id,
             provider=ctem_sensor_coverage.PROVIDER,
             after=uuid.UUID(resume["after"]) if resume else None,
         )
         for case_id in waiting:
-            if _past(deadline):
+            if device_lifecycle.past(deadline):
                 return {"replaced": replaced, "complete": False}
-            pending = ctem_case_loop.PendingEvents()
-            replaced += await ctem_case_loop.settle_coverage_member(db, case_id, events=pending, now=now)
+            pending = pending_events.PendingEvents()
+            replaced += await coverage_cases.settle_coverage_member(db, case_id, events=pending, now=now)
             await db.commit()
-            await ctem_case_loop.publish_pending(pending)
+            await case_publish.publish_pending(pending)
             if keep is not None:
                 await keep({"after": str(case_id), "counts": {"replaced": replaced}})
     except Exception:
@@ -621,9 +607,8 @@ async def close_observed_code_repositories(
     repository seen within the threshold. Records of any other source are left to an explicit
     re-scope. Answers the cases closed; a failure is logged, never raised into the pass.
     """
-    import time
 
-    from app.services import ctem_case_loop, ctem_case_rescope
+    from app.services.ctem.cases import case_publish, case_rescope_run
     from app.services.inventory.connectors import code
 
     closed = 0
@@ -631,7 +616,7 @@ async def close_observed_code_repositories(
     try:
         while True:
             seconds = None if deadline is None else max(1.0, deadline - time.monotonic())
-            out = await ctem_case_rescope.rescope(
+            out = await case_rescope_run.rescope(
                 db,
                 organization_id=organization_id,
                 trigger_paths=[PATH],
@@ -644,10 +629,10 @@ async def close_observed_code_repositories(
             await db.commit()
             pending = out.pop("pending", None)
             if pending is not None:
-                await ctem_case_loop.publish_pending(pending)
+                await case_publish.publish_pending(pending)
             closed += int(out.get("closed") or 0)
             cursor = out.get("next_cursor")
-            if not cursor or _past(deadline):
+            if not cursor or device_lifecycle.past(deadline):
                 return closed
     except Exception as exc:  # the pass outcome stands; the next pass tries again
         await db.rollback()

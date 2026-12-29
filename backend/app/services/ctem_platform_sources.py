@@ -941,7 +941,7 @@ def fed_paths(provider: str, kind: str) -> list[dict[str, str]]:
     One provisioned object can feed several paths (the OpenCTI live listener): turning it off stops
     them all, so the source row names them before an administrator switches it.
     """
-    from app.services.ctem_signal_sources import PATH_SOURCES
+    from app.services.ctem.signals.source_paths import PATH_SOURCES
 
     return [
         {"path": path, "label": path_label(path)}

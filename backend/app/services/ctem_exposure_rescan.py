@@ -7,7 +7,7 @@ An exposure case (an unexpected open port or service on a host, opened from a
 OpenAEV port scan that runs on the host every day never reached it, so every case needed a
 manual recheck.
 
-- :func:`attach_rescan_plans` (a CTEM background pass) reads, for each open
+- :func:`~app.services.ctem.cases.rescan_plans.attach_rescan_plans` (a CTEM background pass) reads, for each open
   ``close_exposure`` case with no scenario reference yet, the OpenAEV asset of its host,
   the injects played against it and the scenarios behind them; a recurring scenario whose
   inject is a port or service scan (:func:`is_exposure_scan`) is written on the case as one
@@ -35,14 +35,14 @@ import logging
 import re
 import time
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.providers.openaev import asset_reads, paths
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
+from app.models.ctem_case import CtemCase, CtemCaseEvent
 
 logger = logging.getLogger(__name__)
 
@@ -322,16 +322,6 @@ async def covering_scenarios(
     ][:MAX_SCENARIOS]
 
 
-async def _identity_reader(integration_id: str, method: str, path: str, body: Any) -> Any:
-    """One OpenAEV read with the first identity OpenAEV accepts (#4292 reader); ``None`` when unread.
-
-    #4558: it read with the owner's credential through a helper #4292 removed, so every
-    coverage read failed on an import error and no case got its covering scan.
-    """
-    from app.services.ctem_openaev_events import GONE, _read_object
-
-    found = await _read_object(integration_id, path, method=method, body=body)
-    return None if found is GONE else found
 
 
 async def _openaev_integrations(db: AsyncSession) -> list[str]:
@@ -343,63 +333,6 @@ async def _openaev_integrations(db: AsyncSession) -> list[str]:
     return [str(i) for i in rows.scalars()]
 
 
-async def attach_rescan_plans(
-    db: AsyncSession,
-    *,
-    now: datetime | None = None,
-    deadline: float | None = None,
-    batch: int = BATCH,
-    reader: asset_reads.Reader | None = None,
-    integration_ids: list[str] | None = None,
-) -> int:
-    """Link the open exposure cases with no scenario reference to the OpenAEV scan covering their host.
-
-    Pages through the open ``close_exposure`` cases (newest first), skips the ones already
-    naming a scenario and the ones found uncovered within :data:`RECHECK_AFTER`, reads OpenAEV
-    for at most *batch* cases and writes the plan of :func:`plan_case` with one ``note`` event
-    each. Stops before the next case past *deadline*. How many cases were planned. The caller
-    commits.
-    """
-    now = now or datetime.now(UTC)
-    reader = reader or _identity_reader
-    integrations = integration_ids if integration_ids is not None else await _openaev_integrations(db)
-    if not integrations:
-        return 0
-    _forget_aged_checks()
-    planned = 0
-    tried = 0
-    page = batch * 5
-    offset = 0
-    while tried < batch:
-        cases = (
-            (
-                await db.execute(
-                    select(CtemCase)
-                    .where(
-                        CtemCase.remediation_kind == CLOSE_EXPOSURE,
-                        CtemCase.state.in_(OPEN_STATES),
-                        CtemCase.demo.is_(False),
-                    )
-                    .order_by(CtemCase.created_at.desc(), CtemCase.id)
-                    .offset(offset)
-                    .limit(page)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        for case in cases:
-            if tried >= batch or (deadline is not None and time.monotonic() >= deadline):
-                return planned
-            outcome = await _plan_one(db, case, integrations, reader, now)
-            if outcome is None:
-                continue
-            tried += 1
-            planned += int(outcome)
-        if len(cases) < page:
-            break
-        offset += page
-    return planned
 
 
 def _forget_aged_checks() -> None:

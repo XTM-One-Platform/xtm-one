@@ -71,6 +71,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.validation import card_warnings
+
 logger = logging.getLogger(__name__)
 
 #: The first words of the card line of a scenario whose healthcheck reports an error (plain words, #6185).
@@ -135,10 +137,6 @@ _LEGACY_LEADS = (
     # The move of the recommendation, never written since #7190.
     "Recommendation moved by the platform:",
     "Agent recommended",
-)
-#: The warnings of the last :func:`apply_errors` of this task, for the work item write (#6185).
-_LAST_WARNINGS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
-    "ctem_healthcheck_warnings", default=()
 )
 #: Agent text that reads the verdict outside OpenAEV scoring (#6112): "verdicts will be read directly in
 #: the EDR", "each step is judged from an alert", "an EDR alert read two hours later".
@@ -233,8 +231,6 @@ def _type_words(kind: str) -> str:
     return _TYPE_NAMES.get(kind, kind.replace("_", " "))
 
 
-#: The healthcheck type OpenAEV raises for an expectation no collector answers (#6171).
-COLLECTOR_CHECK = "security_system_collector"
 #: The option fields that bound a run to named injects, judged per inject under a collector error (#6171).
 _INJECT_FIELDS = ("approved_inject_ids", "inject_ids")
 
@@ -426,8 +422,8 @@ def healthcheck_line(
     collector that ran recently is said to run, never "not in error" next to the ERROR row.
     """
     types = list(types)
-    uncovered = coverage.uncovered(scope) if coverage is not None and COLLECTOR_CHECK in types else []
-    outside = _outside_words(coverage, scope) if coverage is not None and COLLECTOR_CHECK in types else ""
+    uncovered = coverage.uncovered(scope) if coverage is not None and card_warnings.COLLECTOR_CHECK in types else []
+    outside = _outside_words(coverage, scope) if coverage is not None and card_warnings.COLLECTOR_CHECK in types else ""
     if coverage is None or not uncovered:
         names = ", ".join(_type_words(t) for t in types) or "unknown"
         return (
@@ -436,7 +432,7 @@ def healthcheck_line(
         )
     from app.integrations.providers.openaev.expectation_coverage import coverage_words
 
-    others = [t for t in types if t != COLLECTOR_CHECK]
+    others = [t for t in types if t != card_warnings.COLLECTOR_CHECK]
     line = f"{HEALTHCHECK_LEAD} {coverage_words(uncovered, coverage.tenant.registered)}, so a run playing them comes back unscored"
     if others:
         line += f"; the {', '.join(_type_words(t) for t in others)} check failed in OpenAEV too"
@@ -711,7 +707,7 @@ def _mark_unscored(
     from app.services.ctem_validation_scenario import _runs
 
     lead = unscored_sentence(types)
-    collector_only = list(types) == [COLLECTOR_CHECK]
+    collector_only = list(types) == [card_warnings.COLLECTOR_CHECK]
     out: list[Any] = []
     for option in options:
         if collector_only and isinstance(option, Mapping) and _covered_bounded(option, coverage, payload):
@@ -735,8 +731,9 @@ _SUBJECT_SENTENCE = re.compile(r"^.*?[.!?](?=\s|$)")
 
 
 def _platform_leads() -> tuple[str, ...]:
-    from app.services import ctem_case_assets, ctem_control_measurement, ctem_validation_scenario
+    from app.services import ctem_case_assets, ctem_validation_scenario
     from app.services import ctem_version_match as vm
+    from app.services.ctem.decisions import validation_leads
 
     return (
         *_LEADS,
@@ -746,9 +743,9 @@ def _platform_leads() -> tuple[str, ...]:
         vm.NONE_BELOW_FIXED_LEAD,
         vm.EXPOSURE_LEAD,
         ctem_case_assets.LINE_LEAD,
-        ctem_control_measurement.LINE_LEAD,
-        ctem_validation_scenario.NOT_PLAYABLE_LEAD,
-        ctem_validation_scenario.PARTIAL_LEAD,
+        validation_leads.LINE_LEAD,
+        validation_leads.NOT_PLAYABLE_LEAD,
+        validation_leads.PARTIAL_LEAD,
         ctem_validation_scenario.OTHER_SCENARIO_LEAD,
         "Overlap:",  # A line the platform wrote on cards filed before #6381, never the agent's subject.
     )
@@ -809,15 +806,12 @@ def _subject_first(
     return with_full_context(led, whole)
 
 
-def add_warning(text: str) -> None:
-    """Leave a write warning for the filing agent, read by :func:`take_warnings`."""
-    _LAST_WARNINGS.set((*_LAST_WARNINGS.get(), text))
 
 
 def take_warnings() -> list[str]:
     """The write warnings the card completion left for the filing agent in this task, cleared (#6185)."""
-    found = list(_LAST_WARNINGS.get())
-    _LAST_WARNINGS.set(())
+    found = list(card_warnings.LAST_WARNINGS.get())
+    card_warnings.LAST_WARNINGS.set(())
     return found
 
 
@@ -831,7 +825,7 @@ def repair_cannot_clear(
     names security tool types the tenant never registered. Repairing the collector changes neither.
     #6280: judged on the injects of *scope* (the card's launch) when given.
     """
-    if list(types or []) != [COLLECTOR_CHECK] or coverage is None:
+    if list(types or []) != [card_warnings.COLLECTOR_CHECK] or coverage is None:
         return False
     # #6665: a step only its findings answer fails the check too, and no repair changes that.
     uncovered = coverage.uncovered(scope, findings_only=True)
@@ -929,14 +923,14 @@ def apply_errors(
     rest = _without_healthcheck_line(whole)
     # #6280: the injects the launch plays; the line and the repair judgement read only those.
     scope = card_scope(out.get("options"), payload)
-    collector_failed = COLLECTOR_CHECK in (types or []) and coverage is not None and _runs_now(out.get("options"))
+    collector_failed = card_warnings.COLLECTOR_CHECK in (types or []) and coverage is not None and _runs_now(out.get("options"))
     findings = coverage.findings_only(scope) if collector_failed and coverage is not None else []
     # #6665: the collector error of this launch comes from steps only their findings answer: no fault to repair.
     explained = bool(findings) and coverage is not None and not coverage.uncovered(scope)
-    if explained and types != [COLLECTOR_CHECK]:
-        types = [t for t in types or [] if t != COLLECTOR_CHECK]
+    if explained and types != [card_warnings.COLLECTOR_CHECK]:
+        types = [t for t in types or [] if t != card_warnings.COLLECTOR_CHECK]
     read_only = [str(r.get("inject_title") or "") for r in findings]
-    if types == [COLLECTOR_CHECK] and coverage is not None:
+    if types == [card_warnings.COLLECTOR_CHECK] and coverage is not None:
         running = [
             o for o in (out.get("options") or []) if isinstance(o, Mapping) and _runs(o) and not runs_after_repair(o)
         ]
@@ -988,7 +982,7 @@ def apply_errors(
     )
     if undeclared:
         # #6185: a lint for the filing agent, never card prose for the person.
-        add_warning(UNDECLARED_WARNING)
+        card_warnings.add_warning(UNDECLARED_WARNING)
     if types and source == OPENAEV_SCORE and isinstance(out.get("options"), list):
         # #6091: a bounded run is unscored too; no run option promises a verdict the card says is lost.
         out["options"] = _mark_unscored(
@@ -996,7 +990,7 @@ def apply_errors(
         )
         marked = next((o for o in out["options"] if isinstance(o, Mapping) and str(o.get("key")) == recommended), None)
         if marked is not None and UNSCORED_LEAD in str(marked.get("effect") or ""):
-            add_warning(run_warning(recommended, types))
+            card_warnings.add_warning(run_warning(recommended, types))
     if (
         types is None
         and source == OPENAEV_SCORE
@@ -1005,10 +999,10 @@ def apply_errors(
         and not runs_after_repair(chosen)
         and not _option_source(chosen, declared)
     ):
-        add_warning(run_warning(recommended, None, reason))
+        card_warnings.add_warning(run_warning(recommended, None, reason))
     if types is None:
         head = unread_lines(payload, reason)
-    elif explained and types == [COLLECTOR_CHECK]:
+    elif explained and types == [card_warnings.COLLECTOR_CHECK]:
         head = ""  # #6665: kept for the repair line below; the steps' own line says the rest.
     else:
         head = healthcheck_line(types, coverage, scope)
@@ -1018,7 +1012,7 @@ def apply_errors(
         line = repair_line(recommended, types, coverage, scope)
         head = f"{head}\n{line}"
         if source == OPENAEV_SCORE and repair_cannot_clear(types, coverage, scope):
-            add_warning(f"Your recommendation is kept. {line}")
+            card_warnings.add_warning(f"Your recommendation is kept. {line}")
     if source != OPENAEV_SCORE:
         head = f"{head}\n{verdict_line(source)}"
     else:

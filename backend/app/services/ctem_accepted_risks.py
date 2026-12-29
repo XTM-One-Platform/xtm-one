@@ -6,7 +6,7 @@ An entry says what a person accepted (flaws, a product, a finding, or any subjec
 account), where (devices, an asset or asset group, or everywhere), until when, who accepted it, who owns it and in
 which words. It comes from a case accepted as a risk or is entered directly, and both are read the same way.
 
-:func:`covering` is the one question the scope gate, the hold on a case and a merge ask: do the entries in force cover
+:func:`~app.services.ctem.scoping.acceptance_cover.covering` is the one question the scope gate, the hold on a case and a merge ask: do the entries in force cover
 everything a signal names? Every flaw on every device: one that is not covered sends the signal on. Entries add up, so
 two acceptances may cover one signal. Only what is exact is compared: this CVE, this device, this date. The ledger
 never says which flaw is harmless; the agents judge that, with the entries as precedents.
@@ -31,11 +31,10 @@ from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import ORIGIN_CASE, ORIGIN_DIRECT, CtemAcceptedRisk
-from app.services.ctem_settled_devices import Devices, devices_covered, named_devices
+from app.services.ctem_settled_devices import Devices, devices_covered
 
 if TYPE_CHECKING:
-    from app.services.ctem_cases import AcceptedFlaws
-    from app.services.ctem_decision_devices import Decision, Member
+    from app.services.ctem.risks.decision_subject import Decision, Member
 
 logger = logging.getLogger(__name__)
 
@@ -240,7 +239,7 @@ def weighs(entry: Entry, signal: Any) -> bool:
     a score rise goes on. A figure the entry never recorded, absent or ``None``, is no news: :func:`complete_facts`
     records it (#6885).
     """
-    from app.services.ctem_settled_relevance import new_relevance_fact
+    from app.services.ctem.risks.new_facts import new_relevance_fact
 
     known = {name: value for name, value in (entry.facts or {}).items() if value is not None}
     why = new_relevance_fact(signal, {**_UNREAD, **_UNKNOWN, **known})
@@ -262,75 +261,6 @@ def _record(signal: Any) -> Mapping[str, Any]:
     return record if isinstance(record, dict) else {}
 
 
-async def covering(
-    db: AsyncSession,
-    signal: Any,
-    *,
-    vertical: str,
-    now: datetime,
-    reach: tuple[frozenset[str], ...] | None = None,
-    entries: Sequence[Entry] | None = None,
-) -> Reading:
-    """Which entries in force cover everything *signal* names; writes nothing.
-
-    *signal* is read with its gate decision. *reach* (:func:`reach_of`) is what the gate resolved, with the asset
-    groups; without it the names its decision holds are used. *entries*: ask these instead of those in force, to
-    tell what a change would do.
-    """
-    from app.services import ctem_case_loop as loop
-    from app.services.ctem_decided_hold import subject_of
-    from app.services.ctem_decision_devices import compares_devices
-
-    if entries is None:
-        entries = await entries_in_force(db, signal.organization_id, vertical, now=now)
-    if not entries:
-        return Reading()
-    fix = loop.fix_of(signal)
-    fix_keys = {fix.key, loop.canonical_key(fix.key), *(fix.aliases or ())} - {""}
-    subject = subject_of(signal.subject_kind, signal.subject_ref)
-    record = _record(signal)
-    if reach is None:
-        named = [*(record.get(k) or [] for k in ("assets", "asset_groups", "unmatched_assets"))]
-        reach = tuple(frozenset({fold(name)}) for names in named for name in names)
-    entries = tuple(entry for entry in entries if weighs(entry, signal))
-    rows = [(entry, item) for entry in entries for item in entry.items]
-    comparing = _Comparison(
-        db, signal, named_devices(signal.subject_kind, signal.subject_ref, signal.evidence, signal.decision), reach
-    )
-
-    def naming(name: Any) -> list[tuple[Entry, Item]]:
-        wanted = (NAMED, fold(name))
-        return [(e, i) for e, i in rows if wanted in {(kind, fold(ref)) for kind, ref in i.subjects}]
-
-    # What an entry names in words covers every flaw of it: the subject itself, or each product the signal is about.
-    asked = [[naming(signal.subject_ref)], [naming(p) for p in record.get("products") or []]]
-    cves = loop.signal_cves(signal)
-    fixes = {fix.key} | ({named_fix.key} if (named_fix := loop.device_fix_of(signal)) else set())
-    fixes = {key for key in fixes if key.startswith(loop.FIX_KEY_PREFIX)}
-    if not compares_devices(signal, fix.key):
-        # A threat, a blind spot: the subject is what the person decided on, for this fix.
-        about = [(e, i) for e, i in rows if subject[1] and subject in i.subjects and fix_keys & e.keys]
-        if about:
-            return Reading(held=(about[0][0],))
-    elif cves:
-        asked.append([[(e, i) for e, i in rows if cve in i.cves] for cve in cves])
-    else:
-        asked.append([[(e, i) for e, i in rows if subject in i.subjects or fixes & e.keys]])
-    try:
-        for groups in asked:
-            if not groups or not all(groups):
-                continue
-            held: dict[uuid.UUID, Entry] = {}
-            for group in groups:
-                by = await comparing.holding(group)
-                if not by:
-                    break
-                held.update({entry.id: entry for entry in by})
-            else:
-                return Reading(held=tuple(held.values()), compared=comparing.compared)
-    except _InventoryUnreadError:
-        return Reading(held=(rows[0][0],), compared=True, unread=True)
-    return Reading(new_device=any(groups and all(groups) for groups in asked))
 
 
 class _Comparison:
@@ -372,24 +302,11 @@ class _Comparison:
         return tuple(there[index][0] for index in dict.fromkeys(i for by in covered.values() for i in by))
 
 
-def flaws_of(entry: Entry) -> AcceptedFlaws:
-    """What *entry* covers for a source recompute: its CVEs, and the issues it was accepted on (pure)."""
-    from app.services import ctem_cases as rules
-
-    places: dict[str, frozenset[str] | None] = {}
-    for item in entry.items:
-        for cve in item.cves:
-            held = places.get(cve, frozenset())
-            if item.where == EVERYWHERE or held is None:
-                places[cve] = None
-            else:
-                places[cve] = held | {fold(name) for name in item.devices.names}
-    return rules.AcceptedFlaws(places, frozenset(issue for item in entry.items for issue in item.issues))
 
 
 def members_for(entry: Entry, cves: set[str], subject: tuple[str, str]) -> list[Member]:
     """The devices *entry* covers for all of *cves*, or for *subject* when there is none, as members (pure)."""
-    from app.services.ctem_decision_devices import Member
+    from app.services.ctem.risks.decision_subject import Member
 
     return [
         Member(subject, item.cves, item.devices, dict(entry.facts or {}))
@@ -402,11 +319,10 @@ async def decisions_on(db: AsyncSession, signal: Any, *, vertical: str, now: dat
     """The entries that cover the flaw of *signal* somewhere, beside a close by decision whose devices add up (#6703)."""
     from types import SimpleNamespace
 
-    from app.services import ctem_case_loop as loop
-    from app.services.ctem_decided_hold import subject_of
-    from app.services.ctem_decision_devices import Decision
+    from app.services.ctem.risks import case_keys
+    from app.services.ctem.risks.decision_subject import Decision, subject_of
 
-    cves, subject = set(loop.signal_cves(signal)), subject_of(signal.subject_kind, signal.subject_ref)
+    cves, subject = set(case_keys.signal_cves(signal)), subject_of(signal.subject_kind, signal.subject_ref)
     out: list[Decision] = []
     for entry in await entries_in_force(db, signal.organization_id, vertical, now=now):
         members = members_for(entry, cves, subject)
@@ -426,15 +342,15 @@ async def accepted_names(
     name it gives a device of a shared name, or a renamed one, is not the inventory's (#6688).
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services import ctem_case_loop as loop
     from app.services.ctem.core import folded_text
+    from app.services.ctem.risks import case_keys
 
-    cves = {cve for key in case.keys or [] if isinstance(key, str) and (cve := loop.cve_of_key(key))}
+    cves = {cve for key in case.keys or [] if isinstance(key, str) and (cve := case_keys.cve_of_key(key))}
     if not cves:
         return []
     entries = [e for e in await entries_in_force(db, case.organization_id, case.vertical, now=now) if e.items]
     # On its own case an acceptance says which devices are accepted only when it names each of them.
-    entries = [e for e in entries if e.case_id != case.id or any(k.startswith(loop.DEVICE_KEY_PREFIX) for k in e.keys)]
+    entries = [e for e in entries if e.case_id != case.id or any(k.startswith(case_keys.DEVICE_KEY_PREFIX) for k in e.keys)]
     if not entries:
         return []
     signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars())
@@ -576,13 +492,13 @@ def case_items(keys: Iterable[str], members: Iterable[tuple[Member, str]], cves:
 
     A CVE no signal carries (recorded on the case, or named by a key alone) is on every device of the case (pure).
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.risks import case_keys
 
     keys = [k for k in keys if isinstance(k, str)]
     items = group_items(members)
-    every = {cve.upper() for cve in cves} | {cve for k in keys if (cve := loop.cve_of_key(k))}
+    every = {cve.upper() for cve in cves} | {cve for k in keys if (cve := case_keys.cve_of_key(k))}
     every |= {cve for item in items for cve in item.cves}
-    named = [k[len(loop.DEVICE_KEY_PREFIX) :] for k in keys if k.startswith(loop.DEVICE_KEY_PREFIX)]
+    named = [k[len(case_keys.DEVICE_KEY_PREFIX) :] for k in keys if k.startswith(case_keys.DEVICE_KEY_PREFIX)]
     if every or not items:
         items += [
             Item(cves=frozenset(every), subjects=frozenset({("asset", d)}), where=DEVICES, devices=Devices((d,)))
@@ -630,12 +546,12 @@ async def write_for_case(
     accepted: Acceptance,
     facts: dict[str, Any] | None = None,
 ) -> CtemAcceptedRisk:
-    """Write the entry of *case*, accepted as a risk: what it held when it was accepted (:func:`accept_case`).
+    """Write the entry of *case*, accepted as a risk: what it held when it was accepted (:func:`~app.services.ctem.scoping.acceptance_cover.accept_case`).
 
     *facts*: what was known then, when it is not what the *members* carry.
     """
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core import clock
+    from app.services.ctem.risks import case_keys
 
     keys = [k for k in keys if isinstance(k, str)]
     items = case_items(keys, members, cves)
@@ -648,7 +564,7 @@ async def write_for_case(
         origin=ORIGIN_CASE,
         case_id=case.id,
         title=str(case.title or "")[:300],
-        keys=list(dict.fromkeys([*keys, *(loop.canonical_key(k) for k in keys), *sorted(fix_keys)])),
+        keys=list(dict.fromkeys([*keys, *(case_keys.canonical_key(k) for k in keys), *sorted(fix_keys)])),
         covers=[stored_item(item) for item in items],
         facts=facts if facts is not None else known_facts(m for m, _ in members),
         owner_user_id=case.owner_user_id,
@@ -659,8 +575,8 @@ async def write_for_case(
         accepted_via=accepted.via,
         decision_item_id=accepted.item,
         reason_source=accepted.reason_source,
-        expires_at=rules.as_utc(case.accepted_until),
-        recheck_at=rules.as_utc(case.accepted_until),
+        expires_at=clock.as_utc(case.accepted_until),
+        recheck_at=clock.as_utc(case.accepted_until),
         history=[],
         created_at=at,
         updated_at=at,
@@ -672,45 +588,6 @@ async def write_for_case(
     return row
 
 
-async def accept_case(db: AsyncSession, case: Any, *, actor: str, at: datetime, accepted: Acceptance) -> None:
-    """The entry of *case*, just accepted as a risk by a person, with the flaws and devices it holds now.
-
-    An entry still open on it, from an acceptance that ended without this module, is ended first.
-    """
-    from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
-    from app.models.ctem_signal import CtemSignal
-    from app.services import ctem_case_loop as loop
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-    from app.services.ctem_decision_devices import member_of
-
-    if getattr(case, "demo", False):
-        return
-    earlier = await entry_of_case(db, case.id)
-    if earlier is not None:
-        if status_of(earlier, at) == "expired":
-            expire(db, earlier)
-        else:
-            end(db, earlier, actor=actor, at=at, reason="the case was accepted again")
-        await db.flush()
-    signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars())
-    held = await db.execute(
-        select(CtemCaseIssue.source, CtemCaseIssue.external_id).where(CtemCaseIssue.case_id == case.id)
-    )
-    recorded = await db.execute(
-        select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == loop.CVE_RECORD_KIND)
-    )
-    await write_for_case(
-        db,
-        case,
-        actor=actor,
-        at=at,
-        members=[(member_of(s), source_issue_of(s)) for s in signals],
-        issues=[f"{source}:{ref}" for source, ref in held.all() if source != SIGNAL_SOURCE],
-        cves=loop.recorded_cves(list(recorded.scalars()))["cve_ids"],
-        keys=case.keys or [],
-        fix_keys={fix.key for s in signals if (fix := loop.device_fix_of(s))},
-        accepted=accepted,
-    )
 
 
 def named_item(subject: str, places: Sequence[str]) -> Item:
@@ -792,7 +669,7 @@ async def follow_case(
 
     *accepted* is a new acceptance of the same case: whose words its reason is then changes too.
     """
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core import clock
 
     if getattr(case, "demo", False):
         return True
@@ -806,7 +683,7 @@ async def follow_case(
         actor=actor,
         at=at,
         reason=str(case.accepted_reason or "")[:2000],
-        expires_at=rules.as_utc(case.accepted_until),
+        expires_at=clock.as_utc(case.accepted_until),
         owner_user_id=case.owner_user_id,
         owner_group_id=case.owner_group_id,
         **source,
@@ -861,12 +738,12 @@ async def complete_facts(db: AsyncSession, *, now: datetime | None = None) -> in
 
     An entry keeps every figure it has, so a later rise is still told from it. On the entry of a case, a figure first
     read after the acceptance is recorded with a doubt for a person (#6885): it may be news. An entry still to be
-    repaired waits for it (``ctem_accepted_risk_fill.repair_entries``).
+    repaired waits for it (``acceptance_fill.repair_entries``).
     """
     from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CtemSignal
     from app.services import ctem_accepted_risk_facts as figures
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem_decision_devices import member_of
+    from app.services.ctem.risks.decision_subject import member_of
 
     risk = CtemAcceptedRisk
     owed = or_(risk.facts.is_(None), *(risk.facts[name].astext.is_(None) for name in figures.FIGURES))
@@ -910,28 +787,14 @@ async def complete_facts(db: AsyncSession, *, now: datetime | None = None) -> in
     return changed
 
 
-async def takes(db: AsyncSession, case: Any, signal: Any, *, now: datetime) -> bool:
-    """Whether the accepted *case* may hold *signal*: the entry of the case alone covers everything it names.
-
-    Devices an unreadable inventory leaves uncompared are not covered: the gate waits for them.
-    """
-    entries = await entries_in_force(db, case.organization_id, case.vertical, now=now)
-    own = [entry for entry in entries if entry.case_id == case.id]
-    if not own:
-        return True  # Not in the ledger yet, or past its date: decided there, not here.
-    issue = source_issue_of(signal)
-    if issue and any(issue in item.issues for entry in own for item in entry.items):
-        return True
-    reading = await covering(db, signal, vertical=case.vertical, now=now, entries=own)
-    return bool(reading.held) and not reading.unread
 
 
 def names_flaw_of(entry: Entry, signal: Any) -> bool:
     """Whether *signal* is about something *entry* names, wherever it is (pure)."""
-    from app.services import ctem_case_loop as loop
-    from app.services.ctem_decided_hold import subject_of
+    from app.services.ctem.risks import case_keys
+    from app.services.ctem.risks.decision_subject import subject_of
 
-    cves = set(loop.signal_cves(signal))
+    cves = set(case_keys.signal_cves(signal))
     refs = {fold(signal.subject_ref), *(fold(p) for p in _record(signal).get("products") or [])}
     subject = subject_of(signal.subject_kind, signal.subject_ref)
     return any(

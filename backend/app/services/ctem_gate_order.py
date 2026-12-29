@@ -4,7 +4,7 @@
 
 A case moves scoping -> validation -> mobilization. Under human in the loop
 each phase that waits is one ``needs_human`` work item keyed by its gate
-(``ctem_case_gate_records.GATE_ITEM_PREFIXES``).
+(``gate_keys.GATE_ITEM_PREFIXES``).
 
 The order of the decisions is the agent's judgement, stated in its persona,
 never a refusal (#1675): :func:`mobilize_before_review_warning` answers a
@@ -28,7 +28,7 @@ from phase to phase by itself. Pure checks plus one read of the open items.
 One rule holds at the case write (#1954): a gate reaches ``waited`` only
 through its decision. :func:`waited_refusal` refuses a ``waited`` gate event
 while no open ``needs_human`` decision item keyed for that gate and case
-exists (:func:`open_gate_item_keys`), so a case never reads "waiting for a
+exists (:func:`~app.services.ctem.cases.open_gates.open_gate_item_keys`), so a case never reads "waiting for a
 person" with nothing in anyone's Waiting for you list. The same holds for an
 agent's bare state move to ``waiting_decision`` (#2782):
 :func:`waiting_state_refusal` refuses it while no open decision of the case,
@@ -45,15 +45,14 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
+from app.services.ctem.cases import evidence_requests, open_gates
+from app.services.ctem.cases.gate_keys import GATE_ITEM_PREFIXES
 
 logger = logging.getLogger(__name__)
 
 MOBILIZE = "ctem.mobilize"
 #: The decisions a mobilize decision waits behind, for the same case.
 MOBILIZE_PREREQUISITES: tuple[str, ...] = ("ctem.analyst_review", "ctem.validation.non_readonly")
-#: The gate keys of builtin_agents.CTEM_*_GATE_PREFIXES the case page does not draw.
-_EXTRA_GATE_PREFIXES: tuple[str, ...] = ("ctem:f1:launch:",)
 _RUN_POINTER = re.compile(
     r"\b(?:see|read|open|check|view|consult|look at|look in|refer to|details in|more in|full detail in)\s+"
     r"(?:the\s+|this\s+|that\s+|its\s+|my\s+)?(?:agent(?:'s)?\s+|assignment\s+|loop\s+|run\s+)?"
@@ -62,21 +61,8 @@ _RUN_POINTER = re.compile(
 )
 
 
-def _key(correlation_key: object) -> str:
-    return correlation_key.strip() if isinstance(correlation_key, str) else ""
 
 
-def gate_of(correlation_key: object) -> tuple[str, str] | None:
-    """``(gate key, subject id)`` of a CTEM gate item key, else ``None``. Pure."""
-    key = _key(correlation_key)
-    for gate, prefixes in GATE_ITEM_PREFIXES.items():
-        for prefix in prefixes:
-            if key.startswith(prefix) and key[len(prefix) :].strip():
-                return gate, key[len(prefix) :].strip()
-    for prefix in _EXTRA_GATE_PREFIXES:
-        if key.startswith(prefix) and key[len(prefix) :].strip():
-            return prefix.rstrip(":"), key[len(prefix) :].strip()
-    return None
 
 
 def prerequisite_keys(case_id: str) -> list[str]:
@@ -84,25 +70,19 @@ def prerequisite_keys(case_id: str) -> list[str]:
     return [prefix + case_id for gate in MOBILIZE_PREREQUISITES for prefix in GATE_ITEM_PREFIXES[gate]]
 
 
-#: Keys a gate's decision may also be filed under, past ``GATE_ITEM_PREFIXES`` (the F1 launch key of a validation).
-_WAITED_EXTRA_PREFIXES: dict[str, tuple[str, ...]] = {"ctem.validation.non_readonly": _EXTRA_GATE_PREFIXES}
 
 
-def waited_item_keys(gate: str, case_id: str) -> list[str]:
-    """The decision item keys a ``waited`` event of *gate* on *case_id* may rest on; empty: any ``ctem:`` key of the case. Pure."""
-    prefixes = (*GATE_ITEM_PREFIXES.get(gate, ()), *_WAITED_EXTRA_PREFIXES.get(gate, ()))
-    return [prefix + case_id for prefix in prefixes]
 
 
 def waited_refusal(gate: str, case_id: str, open_keys: set[str]) -> str | None:
     """Why a ``waited`` gate event of *case_id* is refused, else ``None``. Pure.
 
     *open_keys* are the correlation keys of the open ``needs_human`` items of the
-    case (:func:`open_gate_item_keys`). A gate with keys of its own (every gate of
+    case (:func:`~app.services.ctem.cases.open_gates.open_gate_item_keys`). A gate with keys of its own (every gate of
     the catalog since #2464) needs one of them, so ``decision_filed`` is per gate;
     a gate outside the catalog needs any open ``ctem:`` decision of the case.
     """
-    keys = waited_item_keys(gate, case_id)
+    keys = open_gates.waited_item_keys(gate, case_id)
     if keys and any(key in open_keys for key in keys):
         return None
     if not keys and any(key.startswith("ctem:") and key.endswith(case_id) for key in open_keys):
@@ -120,7 +100,7 @@ def waiting_state_refusal(case_id: str, open_keys: set[str]) -> str | None:
     """Why an agent may not move *case_id* to ``waiting_decision`` without a waited gate (#2782), else ``None``. Pure.
 
     The case then waits on a decision the page can show: one open ``needs_human``
-    item keyed ``ctem:<x>:<case id>`` (*open_keys*, :func:`open_gate_item_keys`).
+    item keyed ``ctem:<x>:<case id>`` (*open_keys*, :func:`~app.services.ctem.cases.open_gates.open_gate_item_keys`).
     A person moving the state by hand with a reason is not bound (UX r1 B2 on #1515).
     """
     if any(key.startswith("ctem:") and key.endswith(case_id) for key in open_keys):
@@ -154,7 +134,7 @@ def announced_wait_warning(note: object, case_id: str, open_keys: set[str]) -> s
 
     A loop run that writes "this waits for a person" and files no decision card may leave the case with
     nobody asked. The note is written as the agent wrote it; the answer says that no open ``needs_human``
-    item keyed ``ctem:<x>:<case id>`` exists (*open_keys*, :func:`open_gate_item_keys`).
+    item keyed ``ctem:<x>:<case id>`` exists (*open_keys*, :func:`~app.services.ctem.cases.open_gates.open_gate_item_keys`).
     """
     if not announces_person_wait(note):
         return None
@@ -222,7 +202,7 @@ async def pending_decisions(
     # #5875 F: a PIR desk hunt draft card is a decision of its hunting case; a filing draft card (or a legacy card
     # with no ``draft_scope``) decides an OpenCTI filing outside any case, so it never counts here.
     pir_cards = await _open_pir_desk_cards(case_id, user_id=user_id, fixed_version=fixed_version)
-    faults += [card for card in pir_cards if card.pop("scope", None) == PIR_HUNT_SCOPE]
+    faults += [card for card in pir_cards if card.pop("scope", None) == open_gates.PIR_HUNT_SCOPE]
     faults += await _open_detection_gap_cards(case_id, user_id=user_id, fixed_version=fixed_version)
     faults += await _open_rule_change_cards(case_id, user_id=user_id, fixed_version=fixed_version)
     try:
@@ -274,8 +254,8 @@ async def _open_execution_faults(
     """
     from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
     from app.services import work_item as work_item_service
+    from app.services.ctem.decisions.execution_failure_cases import failure_cases
     from app.services.ctem_decision_retarget import decision_version
-    from app.services.ctem_execution_failure_link import failure_cases
 
     try:
         found = await work_item_service.list_work_items(
@@ -304,10 +284,6 @@ async def _open_execution_faults(
 
 #: #5088: the namespace of the PIR desk's cards (``opencti_pir_desk.KEY_PREFIX``).
 PIR_DESK_PREFIX = "opencti:pir-desk:"
-#: #5875: the ``draft_scope`` of a PIR desk card about one hunted threat's package: a decision of its case.
-PIR_HUNT_SCOPE = "hunt"
-#: #5875: any other PIR desk card (a rolling filing draft, a legacy card with no ``draft_scope``): outside cases.
-PIR_FILING_SCOPE = "filing"
 
 
 #: #5875: the PIR desk keys that are about one threat by construction (a hunt rule's hits, a threat's follow-up).
@@ -330,14 +306,14 @@ def pir_card_scope(payload: object, key: object = None) -> str:
     if not isinstance(payload, Mapping):
         payload = {}
     scope = str(payload.get("draft_scope") or "").strip().lower()
-    if scope in (PIR_HUNT_SCOPE, PIR_FILING_SCOPE):
+    if scope in (open_gates.PIR_HUNT_SCOPE, open_gates.PIR_FILING_SCOPE):
         return scope
     text = str(key or "").strip()
     if text.startswith(_PIR_THREAT_CARD_PREFIXES):
-        return PIR_HUNT_SCOPE
+        return open_gates.PIR_HUNT_SCOPE
     if text.startswith(_PIR_DRAFT_CARD_PREFIX) and _legacy_single_threat(payload):
-        return PIR_HUNT_SCOPE
-    return PIR_FILING_SCOPE
+        return open_gates.PIR_HUNT_SCOPE
+    return open_gates.PIR_FILING_SCOPE
 
 
 def _legacy_single_threat(payload: Mapping[str, Any]) -> bool:
@@ -571,7 +547,7 @@ def decisions_wait(
         return dict(waiting_on)
     # #5875: a PIR desk filing card decides an OpenCTI filing outside cases: it never names what the case waits on.
     open_cards = [
-        d for d in decisions if d.get("waiting") and (d.get("family") != "pir_desk" or d.get("scope") == PIR_HUNT_SCOPE)
+        d for d in decisions if d.get("waiting") and (d.get("family") != "pir_desk" or d.get("scope") == open_gates.PIR_HUNT_SCOPE)
     ]
     if not open_cards:
         return dict(waiting_on) if waiting_on is not None else None
@@ -580,33 +556,6 @@ def decisions_wait(
     return {"gate": None, "by": by, "since": asked[0] if asked else None, "decisions": len(open_cards)}
 
 
-async def open_gate_item_keys(db: Any, case_id: str) -> set[str]:
-    """The correlation keys of the open ``needs_human`` ``ctem:`` items of *case_id*, whoever reads them.
-
-    Read without the viewer's visibility on purpose: it answers whether a decision
-    exists (a key, never its content), the same read as the stall sweep
-    (``ctem_case_stall._waits_on_someone``).
-    """
-    from sqlalchemy import or_, select
-
-    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
-    from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
-
-    rows = await db.execute(
-        select(WorkItem.correlation_key).where(
-            # A grouped decision waits on its group's card (#2451), a re-run parked behind its injector
-            # fault waits on that card (#4334): each is filed all the same.
-            or_(
-                WorkItem.needs_human.is_(True),
-                WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
-                WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
-            ),
-            WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
-            WorkItem.correlation_key.like("ctem:%" + case_id),
-        )
-    )
-    return {str(key) for key in rows.scalars().all() if key}
 
 
 async def waits_on_gate(db: Any, case: Any) -> bool:
@@ -617,7 +566,7 @@ async def waits_on_gate(db: Any, case: Any) -> bool:
     """
     if getattr(case, "state", None) != "waiting_decision":
         return False
-    return bool(await open_gate_item_keys(db, str(case.id)))
+    return bool(await open_gates.open_gate_item_keys(db, str(case.id)))
 
 
 def mobilize_blocked_message(waiting: list[str]) -> str:
@@ -643,7 +592,7 @@ async def mobilize_before_review_warning(
     """
     if not needs_human:
         return None
-    found = gate_of(correlation_key)
+    found = open_gates.gate_of(correlation_key)
     if found is None or found[0] != MOBILIZE:
         return None
     from sqlalchemy import or_, select
@@ -718,7 +667,7 @@ async def case_reference_warnings(db: Any, correlation_key: object, ask: object,
     (the card itself carries no id, #776), and that case must exist. One read of
     ``ctem_cases``; a key that is not a CTEM gate reads nothing.
     """
-    found = gate_of(correlation_key)
+    found = open_gates.gate_of(correlation_key)
     if found is None:
         return []
     try:
@@ -752,7 +701,7 @@ def _question(ask: object) -> str:
 
 def refuse_question_change(correlation_key: object, stored_ask: object, new_ask: object, *, waiting: bool) -> None:
     """``ValueError`` when the question of a waiting CTEM gate is changed in place. Pure."""
-    if not waiting or gate_of(correlation_key) is None:
+    if not waiting or open_gates.gate_of(correlation_key) is None:
         return
     before, after = _question(stored_ask), _question(new_ask)
     if before and after and before != after:
@@ -762,7 +711,6 @@ def refuse_question_change(correlation_key: object, stored_ask: object, new_ask:
         )
 
 
-SCOPING_GATE = "ctem.scoping.not_relevant"
 CLOSE_WITHOUT_RETEST = "ctem.close_without_retest"
 #: Event kinds that say a case left scoping: a validation ran or was asked, or a remediation started.
 PAST_SCOPING_KINDS: frozenset[str] = frozenset(
@@ -794,38 +742,14 @@ def close_at_scoping_refusal(gate: str, state: str | None, kinds: set[str]) -> s
     return (
         f"the gate {CLOSE_WITHOUT_RETEST} closes a case at the end of the loop (past validation or remediation); "
         "this case is still in discovery or scoping (status new or analyzing). "
-        f"Close it as not relevant with the gate {SCOPING_GATE} when the scoping "
+        f"Close it as not relevant with the gate {open_gates.SCOPING_GATE} when the scoping "
         "verdict is proven not affected (every relevance factor read); when a fact could not be read, record an "
         "evidence request on the case instead of any close gate. Nothing was changed."
     )
 
 
-def _evidence_requests(events: Iterable[Any]) -> list[Any]:
-    """The ``evidence_request`` events of *events* by date, an undated one first (#7071). Pure.
-
-    The last event replayed names a request's state, and callers hold a history in either order (the case read
-    newest first, the case list oldest first): every pairing below replays this, never the order it was given.
-    """
-    undated = datetime.min.replace(tzinfo=UTC)
-    requests = [e for e in events if getattr(e, "kind", None) == "evidence_request"]
-    return sorted(requests, key=lambda e: _utc(getattr(e, "at", None)) or undated)
 
 
-def open_evidence_requests(events: Iterable[Any]) -> list[str]:
-    """What the case's open evidence requests ask (#2798), oldest first. Pure.
-
-    *events* are the case events in any order (``kind``, ``to_value``, ``reason``, ``at``). A request ``open``
-    is cleared by a later ``answered`` one naming the same thing (case and spaces ignored).
-    """
-    pending: dict[str, str] = {}
-    for event in _evidence_requests(events):
-        what = str(getattr(event, "reason", "") or "").strip()
-        key = " ".join(what.lower().split())
-        if getattr(event, "to_value", None) == "answered":
-            pending.pop(key, None)
-        elif key:
-            pending[key] = what
-    return list(pending.values())
 
 
 def _evidence_key(what: str) -> str:
@@ -836,11 +760,11 @@ def pending_evidence_requests(events: Iterable[Any]) -> list[dict[str, str | Non
     """The case's open evidence requests with a stable id (#6286), oldest first. Pure.
 
     ``{id, what}`` each: ``id`` the id of the request's newest ``open`` event (``None`` for a row not flushed
-    yet), ``what`` its full text, paired as :func:`open_evidence_requests` pairs them. The case read serves
+    yet), ``what`` its full text, paired as :func:`~app.services.ctem.cases.evidence_requests.open_evidence_requests` pairs them. The case read serves
     them whatever its history page, so an ``answered`` request can name one by its id.
     """
     pending: dict[str, dict[str, str | None]] = {}
-    for event in _evidence_requests(events):
+    for event in evidence_requests.evidence_requests(events):
         what = str(getattr(event, "reason", "") or "").strip()
         key = _evidence_key(what)
         if getattr(event, "to_value", None) == "answered":
@@ -910,119 +834,20 @@ def answered_evidence_request(events: Iterable[Any], request: dict[str, Any]) ->
     return None, _unmatched_answer("the text answered matches no open evidence request", pending)
 
 
-#: Who answers an evidence request (#4849): a person confirms the fact (the default, a decision owed), an agent of
-#: the fleet reads it through a bound integration (a machine read, retried by the loop: no decision owed), or none:
-#: no connected source reads it (#4877), so the loop proposes a remediation whose proof a source reads instead.
-EVIDENCE_READERS: tuple[str, ...] = ("person", "agent", "none")
-#: The ``from_value`` head of an ``evidence_request`` event an agent reads: ``agent|<agent>|<next try ISO>``.
-AGENT_READER = "agent"
-#: The ``from_value`` head of a request no connected source reads (#4877): ``none|<sources checked>|<remediation>``.
-NO_READER = "none"
 
 
-def _field(value: object, size: int) -> str:
-    return " ".join(str(value or "").replace("|", " ").split())[:size]
 
 
-def evidence_reader_value(
-    reader: str,
-    agent: str | None = None,
-    next_try_at: str | None = None,
-    *,
-    sources: str | None = None,
-    remediation: str | None = None,
-) -> str | None:
-    """The ``from_value`` an ``evidence_request`` event stores for its reader (#4849); ``None`` for a person. Pure.
-
-    A request no source reads (#4877) stores the sources checked and the remediation proposed, within the column's
-    300 characters.
-    """
-    if reader == NO_READER:
-        return f"{NO_READER}|{_field(sources, 120)}|{_field(remediation, 170)}"
-    if reader != AGENT_READER:
-        return None
-    name = _field(agent, 120)
-    when = str(next_try_at or "").strip()[:40]
-    return f"{AGENT_READER}|{name}|{when}" if (name or when) else AGENT_READER
 
 
-def evidence_reader(from_value: object) -> dict[str, str | None]:
-    """The reader an ``evidence_request`` event's ``from_value`` names (#4849): ``{reader, agent, next_try_at}``. Pure.
-
-    No value (every request written before #4849) is a person, today's behaviour. A request no source reads
-    (#4877) also carries ``sources`` (checked) and ``remediation`` (proposed).
-    """
-    text = str(from_value or "").strip()
-    if text.startswith(f"{NO_READER}|"):
-        parts = [*text.split("|"), "", ""][1:3]
-        return {
-            "reader": NO_READER,
-            "agent": None,
-            "next_try_at": None,
-            "sources": parts[0] or None,
-            "remediation": parts[1] or None,
-        }
-    if text != AGENT_READER and not text.startswith(f"{AGENT_READER}|"):
-        return {"reader": "person", "agent": None, "next_try_at": None}
-    parts = [*text.split("|"), "", ""][1:3]
-    return {"reader": AGENT_READER, "agent": parts[0] or None, "next_try_at": parts[1] or None}
 
 
-def open_evidence_reads(events: Iterable[Any]) -> list[dict[str, str | None]]:
-    """The case's open evidence requests with their reader (#4849), oldest first. Pure.
-
-    ``{what, reader, agent, next_try_at}`` each; the newest ``open`` event of a request names its reader, a later
-    ``answered`` one clears it, as :func:`open_evidence_requests` pairs them.
-    """
-    pending: dict[str, dict[str, str | None]] = {}
-    for event in _evidence_requests(events):
-        what = str(getattr(event, "reason", "") or "").strip()
-        key = " ".join(what.lower().split())
-        if getattr(event, "to_value", None) == "answered":
-            pending.pop(key, None)
-        elif key:
-            pending.pop(key, None)
-            pending[key] = {"what": what, **evidence_reader(getattr(event, "from_value", None))}
-    return list(pending.values())
 
 
-def person_evidence_requests(events: Iterable[Any]) -> list[str]:
-    """What the open evidence requests a person answers ask (#4849), oldest first: the ones that park a case. Pure.
-
-    A request no connected source reads (#4877) is never a person's: it goes to a remediation, not a question.
-    """
-    return [r["what"] or "" for r in open_evidence_reads(events) if r["reader"] not in (AGENT_READER, NO_READER)]
 
 
-def agent_evidence_wait(events: Iterable[Any]) -> dict[str, Any] | None:
-    """The agent read a case waits on (#4849): every open request is an agent read; ``None`` otherwise. Pure.
-
-    ``{what, agent, next_try_at, count}``: the oldest read, its agent and next attempt, and how many reads are open.
-    """
-    reads = open_evidence_reads(events)
-    if not reads or any(r["reader"] != AGENT_READER for r in reads):
-        return None
-    first = reads[0]
-    return {"what": first["what"], "agent": first["agent"], "next_try_at": first["next_try_at"], "count": len(reads)}
 
 
-def unreadable_evidence(events: Iterable[Any]) -> dict[str, Any] | None:
-    """The open requests no connected source reads (#4877), when no person is asked any; ``None`` otherwise. Pure.
-
-    ``{what, sources, remediation, count}``: the oldest such request, the sources checked, the remediation
-    proposed and how many are open. A case holding only these waits on its remediation, never on a person.
-    """
-    reads = open_evidence_reads(events)
-    unreadable = [r for r in reads if r["reader"] == NO_READER]
-    if not unreadable or any(r["reader"] not in (AGENT_READER, NO_READER) for r in reads):
-        return None
-    first = unreadable[0]
-    return {
-        "what": first["what"],
-        "sources": first.get("sources"),
-        "remediation": first.get("remediation"),
-        "count": len(unreadable),
-    }
 
 
 def unconfirmed_exposure(events: Iterable[Any]) -> dict[str, Any] | None:
@@ -1030,7 +855,8 @@ def unconfirmed_exposure(events: Iterable[Any]) -> dict[str, Any] | None:
     below the bar (#5986), else ``None``. Pure: reads the ``note`` and ``relevance`` events given, the case's own
     before those of a case folded into it (#6450).
     """
-    from app.services.ctem_case_loop import RELEVANCE_KIND, SCOPING_UNPROVEN, relevance_of, scoping_verdict
+    from app.services.ctem.cases.scoping_verdicts import SCOPING_UNPROVEN, scoping_verdict
+    from app.services.ctem.scoping.case_relevance import RELEVANCE_KIND, relevance_of
     from app.services.ctem_case_scoping_origin import current_scoping
     from app.services.ctem_settled_relevance import settled_score
 
@@ -1060,14 +886,14 @@ def unconfirmed_warning(events: Iterable[Any]) -> str | None:
 
 async def unconfirmed_mobilize_warnings(db: Any, correlation_key: object, ask: object) -> list[str]:
     """:func:`unconfirmed_warning` of a ``ctem.mobilize`` card's case. One case events read."""
-    found = gate_of(correlation_key)
+    found = open_gates.gate_of(correlation_key)
     if found is None or found[0] != MOBILIZE or not isinstance(ask, Mapping):
         return []
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.scoping import case_history
 
     try:
         case_id = uuid.UUID(found[1])
-        events = (await store.events_of(db, [case_id])).get(case_id, [])
+        events = (await case_history.events_of(db, [case_id])).get(case_id, [])
     except Exception:  # the card is written whatever the case read answers
         logger.info("CTEM case events unavailable for %s", found[1], exc_info=True)
         return []
@@ -1075,43 +901,10 @@ async def unconfirmed_mobilize_warnings(db: Any, correlation_key: object, ask: o
     return [warning] if warning else []
 
 
-def unreadable_reason(read: dict[str, Any]) -> str:
-    """The plain line a case holding only unreadable facts shows (#4877). Pure."""
-    what = str(read.get("what") or "").strip()[:200]
-    sources = str(read.get("sources") or "").strip() or "none named"
-    remediation = str(read.get("remediation") or "").strip() or "none named"
-    return (
-        f"{what}: not readable by any connected source (sources checked: {sources}); "
-        f"remediation proposed: {remediation}"
-    )
 
 
-def open_evidence_requests_asked_by(events: Iterable[Any], bound: datetime | None) -> list[str]:
-    """The open evidence requests of *events* last asked at or before *bound* (#3560, #4847). Pure.
-
-    :func:`open_evidence_requests`, less every request whose newest ``open`` event is after *bound*:
-    a question asked later is new and stays open. *bound* ``None``: every open request.
-    """
-    history = list(events)
-    pending = open_evidence_requests(history)
-    if bound is None:
-        return pending
-    limit = _utc(bound)
-    opened: dict[str, datetime | None] = {}
-    for event in _evidence_requests(history):
-        if getattr(event, "to_value", None) != "answered":
-            opened[" ".join(str(getattr(event, "reason", "") or "").lower().split())] = _utc(getattr(event, "at", None))
-    return [
-        what
-        for what in pending
-        if (at := opened.get(" ".join(what.lower().split()))) is None or limit is None or at <= limit
-    ]
 
 
-def _utc(value: Any) -> datetime | None:
-    if not isinstance(value, datetime):
-        return None
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def evidence_pending_refusal(gate: str, state: str | None, pending: list[Any]) -> str | None:
@@ -1121,7 +914,7 @@ def evidence_pending_refusal(gate: str, state: str | None, pending: list[Any]) -
     the refusal holds there too. *pending* is :func:`pending_evidence_requests` (or texts): every request is
     named by its id and its full text (#6286), never a cut, so the answer can name it.
     """
-    if gate not in (SCOPING_GATE, CLOSE_WITHOUT_RETEST) or (state or "") not in EVIDENCE_HOLD_STATES or not pending:
+    if gate not in (open_gates.SCOPING_GATE, CLOSE_WITHOUT_RETEST) or (state or "") not in EVIDENCE_HOLD_STATES or not pending:
         return None
     return (
         f"this case waits on {len(pending)} open evidence request(s) ({_listed(pending)}); "
@@ -1147,8 +940,8 @@ async def refuse_close_out_of_phase(db: Any, correlation_key: object, needs_huma
     """
     if not needs_human:
         return
-    found = gate_of(correlation_key)
-    if found is None or found[0] not in (CLOSE_WITHOUT_RETEST, SCOPING_GATE):
+    found = open_gates.gate_of(correlation_key)
+    if found is None or found[0] not in (CLOSE_WITHOUT_RETEST, open_gates.SCOPING_GATE):
         return
     try:
         case_id = uuid.UUID(found[1])
@@ -1157,12 +950,12 @@ async def refuse_close_out_of_phase(db: Any, correlation_key: object, needs_huma
     from sqlalchemy import select
 
     from app.models.ctem_case import CtemCase
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.scoping import case_history
 
     state = (await db.execute(select(CtemCase.state).where(CtemCase.id == case_id))).scalars().first()
     if state is None:
         return
-    events = (await store.events_of(db, [case_id])).get(case_id, [])
+    events = (await case_history.events_of(db, [case_id])).get(case_id, [])
     refusal = close_at_scoping_refusal(found[0], state, {str(getattr(e, "kind", "")) for e in events})
     refusal = refusal or evidence_pending_refusal(found[0], state, pending_evidence_requests(events))
     if refusal:
@@ -1171,7 +964,7 @@ async def refuse_close_out_of_phase(db: Any, correlation_key: object, needs_huma
 
 def refuse_run_pointer(correlation_key: object, ask: object) -> None:
     """``ValueError`` when a CTEM gate card sends the person to a run instead of carrying its evidence. Pure."""
-    if gate_of(correlation_key) is None or not isinstance(ask, Mapping):
+    if open_gates.gate_of(correlation_key) is None or not isinstance(ask, Mapping):
         return
     texts = [ask.get("question"), ask.get("context")]
     texts += [o.get(f) for o in ask.get("options") or [] if isinstance(o, Mapping) for f in ("label", "effect")]
@@ -1190,7 +983,6 @@ __all__ = [
     "MOBILIZE_PREREQUISITES",
     "NOTHING_SENT",
     "PAST_SCOPING_KINDS",
-    "SCOPING_GATE",
     "SCOPING_STATES",
     "UNCHECKED_CASE_CLAIM_MESSAGE",
     "answered_evidence_request",
@@ -1198,12 +990,9 @@ __all__ = [
     "claims_other_case",
     "close_at_scoping_refusal",
     "evidence_pending_refusal",
-    "gate_of",
     "missing_case_message",
     "mobilize_before_review_warning",
     "mobilize_blocked_message",
-    "open_evidence_requests",
-    "open_gate_item_keys",
     "pending_decisions",
     "pending_evidence_requests",
     "prerequisite_keys",
@@ -1214,7 +1003,6 @@ __all__ = [
     "unconfirmed_exposure",
     "unconfirmed_mobilize_warnings",
     "unconfirmed_warning",
-    "waited_item_keys",
     "waited_refusal",
     "waiting_state_refusal",
 ]

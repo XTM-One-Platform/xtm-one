@@ -22,7 +22,7 @@ from app.services import ctem_accepted_risks as ledger
 from app.services.ctem_case_devices import SIGNAL_SOURCE
 
 if TYPE_CHECKING:
-    from app.services.ctem_decision_devices import Member
+    from app.services.ctem.risks.decision_subject import Member
 
 #: An entry that ends within this many days is ending soon.
 SOON_DAYS = 14
@@ -349,7 +349,7 @@ def source_issues(members: Sequence[Any]) -> list[Any]:
 
 async def _closed_by_source(db: AsyncSession, issues: Iterable[Any]) -> set[tuple[uuid.UUID, str]]:
     """Which signals of *issues* their source closed last, for :func:`is_open`: read once for the whole list."""
-    from app.services.ctem_source_reopen import source_closed
+    from app.services.ctem.risks.close_reasons import source_closed
 
     closed = {(m.case_id, f"{m.source}:{m.external_id}") for m in issues if m.source == SIGNAL_SOURCE and not m.open}
     return await source_closed(db, closed) if closed else set()
@@ -385,7 +385,7 @@ async def reported_items(db: AsyncSession, entry: CtemAcceptedRisk, view: Any) -
     """
     from app.models.ctem_case import CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_decision_devices import member_of
+    from app.services.ctem.risks.decision_subject import member_of
 
     query = select(CtemCaseIssue).where(CtemCaseIssue.case_id == entry.case_id)
     members = list((await db.execute(query)).scalars()) if entry.case_id else []

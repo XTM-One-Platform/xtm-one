@@ -75,6 +75,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.ctem.assets import signal_assets
 from app.services.ctem.assets.signal_assets import MAX_ASSETS, AffectedHosts
 from app.services.ctem.core.folded_text import fold
+from app.services.ctem.risks import team_members
 from app.services.inventory.asset_owners import FROM_ASSET as ASSET_FROM_ASSET
 from app.services.inventory.asset_owners import FROM_DEFAULT as ASSET_FROM_DEFAULT
 from app.services.inventory.asset_owners import FROM_GROUP as ASSET_FROM_GROUP
@@ -613,7 +614,7 @@ async def _default_route(db: AsyncSession, default: str) -> Route:
 
 async def route_for_signal(db: AsyncSession, signal: Any, case: Any = None) -> Route:
     """The :class:`Route` of a case opened from *signal* (#2560, its team #2577, references #5148)."""
-    from app.services.ctem_case_signal_devices import signal_names
+    from app.services.ctem.assets.signal_names import signal_names
 
     org = getattr(signal, "organization_id", None)
     named = await signal_names(db, org, [signal]) if signal is not None else None
@@ -630,27 +631,6 @@ def _team_rows(rows: Iterable[tuple[Any, Any, Any]]) -> dict[Any, Team]:
     return found
 
 
-async def team_people(db: AsyncSession, where: Any) -> list[tuple[Any, Any, Any]]:
-    """``(group id, group name, user id)`` of the active managers, then the active members, of the groups *where* selects.
-
-    The people who act for a team owner (#5271): its managers first, then its members, each by
-    account creation then id.
-    """
-    from app.models.group import Group, GroupManager, GroupMember
-    from app.models.user import User
-
-    order = (User.created_at.asc(), User.id.asc())
-    rows: list[tuple[Any, Any, Any]] = []
-    for link in (GroupManager, GroupMember):
-        result = await db.execute(
-            select(Group.id, Group.name, User.id)
-            .join(link, link.group_id == Group.id)
-            .join(User, User.id == link.user_id)
-            .where(where, User.is_active.is_(True))
-            .order_by(*order)
-        )
-        rows.extend(tuple(r) for r in result.all())
-    return rows
 
 
 async def teams_by_id(db: AsyncSession, group_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Team]:
@@ -662,7 +642,7 @@ async def teams_by_id(db: AsyncSession, group_ids: Sequence[uuid.UUID]) -> dict[
 
     if not group_ids:
         return {}
-    return _team_rows(await team_people(db, Group.id.in_(sorted(set(group_ids)))))
+    return _team_rows(await team_members.team_people(db, Group.id.in_(sorted(set(group_ids)))))
 
 
 async def team_of(db: AsyncSession, group_id: uuid.UUID) -> Team | None:
@@ -684,11 +664,6 @@ async def teams_of_person(db: AsyncSession, user_id: uuid.UUID) -> list[str]:
     return list(found)
 
 
-async def team_member_ids(db: AsyncSession, group_id: uuid.UUID) -> list[uuid.UUID]:
-    """The active managers, then the active members, of *group_id*, each once (#5271): who acts for a team owner."""
-    from app.models.group import Group
-
-    return list(dict.fromkeys(row[2] for row in await team_people(db, Group.id == group_id)))
 
 
 async def team_owners(db: AsyncSession, names: Sequence[str]) -> dict[str, Team]:
@@ -701,7 +676,7 @@ async def team_owners(db: AsyncSession, names: Sequence[str]) -> dict[str, Team]
     if not names:
         return {}
     return {
-        fold(t.name): t for t in _team_rows(await team_people(db, func.lower(Group.name).in_(list(names)))).values()
+        fold(t.name): t for t in _team_rows(await team_members.team_people(db, func.lower(Group.name).in_(list(names)))).values()
     }
 
 
@@ -1156,9 +1131,9 @@ async def route_open_cases(
         case.owner_user_id = route.owner
         case.owner_group_id = route.team_id
         # #5151: the pending decision cards follow the routed owner (damped).
-        from app.services import ctem_decision_routing as decision_routing
+        from app.services.ctem.cases import decision_route
 
-        await decision_routing.move_pending_cards(db, case, now=now)
+        await decision_route.move_pending_cards(db, case, now=now)
         count += 1
     return count
 
@@ -1191,7 +1166,7 @@ async def _routing_names(db: AsyncSession, case: Any, signals: Sequence[Any]) ->
 
     The names are those of the case page: a device its source names by id has a name of its own (#6688).
     """
-    from app.services.ctem_case_signal_devices import signal_names
+    from app.services.ctem.assets.signal_names import signal_names
 
     # #5145: the assets the case page shows, the gate decision's matched hosts included.
     named = await signal_names(db, getattr(case, "organization_id", None), signals)

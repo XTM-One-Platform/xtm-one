@@ -36,8 +36,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_added_source import ADDED_SOURCE_ORIGINS, CtemAddedSource
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, CtemSignalRoute
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
+from app.services.ctem.signals.source_paths import INVENTORY_PASS, PATH_SOURCES
 from app.services.ctem.signals.stored_routes import SourceRef
-from app.services.ctem_signal_sources import INVENTORY_PASS, OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
+from app.services.ctem_signal_sources import OAUTH_DEFAULT_INTEGRATION
 
 #: The provider of a custom webhook source (``ctem_webhook_sources.PROVIDER``).
 WEBHOOK_PROVIDER = "webhook"
@@ -338,7 +339,8 @@ def pass_runs_on(
     evidence health pass on the one ``resolve_pass`` picks). Pure.
     """
     from app.services.ctem.signals import evidence_pass
-    from app.services.ctem_signal_sources import EVIDENCE_HEALTH_PROVIDERS, attack_surface_providers
+    from app.services.ctem.signals.source_paths import EVIDENCE_HEALTH_PROVIDERS
+    from app.services.ctem_signal_sources import attack_surface_providers
 
     out: dict[str, set[str]] = {}
     surface = profile.attack_surface
@@ -354,11 +356,8 @@ def pass_runs_on(
 
 async def _pass_runs_on(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, set[str]]:
     from app.services.ctem.signals import evidence_pass
-    from app.services.ctem_signal_sources import (
-        EVIDENCE_HEALTH_PROVIDERS,
-        attack_surface_providers,
-        platform_connected_ids,
-    )
+    from app.services.ctem.signals.source_paths import EVIDENCE_HEALTH_PROVIDERS
+    from app.services.ctem_signal_sources import attack_surface_providers, platform_connected_ids
     from app.services.organization import profile as org_context
 
     platform = await platform_connected_ids(db, attack_surface_providers() + EVIDENCE_HEALTH_PROVIDERS)

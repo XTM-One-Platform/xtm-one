@@ -18,7 +18,7 @@ with one shared cap let vulnerabilities, enriched daily, fill it before any
 threat actor was read):
 
 - **World events from OpenCTI** (paths 1, 2, 10): one query and one cap per
-  entity type the live listener reads, fed to ``ctem_signal_listeners.note_event``
+  entity type the live listener reads, fed to ``source_events.note_event``
   as an ``update`` delivery. Vulnerabilities default to 7 days, the rest to 30.
 - **PIR matches** (paths 1, 2): the entities flagged in each PIR the live PIR
   playbooks listen to (enabled, selected for a PIR path), at or above that PIR's
@@ -587,7 +587,8 @@ async def reraise_held(sessions: Any) -> dict[str, Any]:
     raised again at once from the stored baseline, dated now. The pass itself runs only after every route
     (``resync_passes``), possibly 30 minutes later, and diffs against the pre-purge pass: without this, paths 5
     and 7 stay empty meanwhile and after. The counts per path; never raises (an ``error`` instead)."""
-    from app.services import ctem_attack_surface, ctem_case_loop
+    from app.services import ctem_attack_surface
+    from app.services.ctem.cases import case_publish
 
     try:
         async with sessions() as db:
@@ -598,7 +599,7 @@ async def reraise_held(sessions: Any) -> dict[str, Any]:
         return {"recorded": 0, "error": f"{type(exc).__name__}: {exc}"[:300]}
     if not held:
         return {"recorded": 0, "note": "the attack surface pass is off"}
-    await ctem_case_loop.publish_pending(held["pending"])
+    await case_publish.publish_pending(held["pending"])
     counts: dict[str, Any] = held["counts"]
     return counts
 

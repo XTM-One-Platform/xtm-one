@@ -158,7 +158,7 @@ def _member_readings(issue: Any) -> list[dict[str, Any]]:
 
 
 def _validation_readings(validations: Any) -> list[dict[str, Any]]:
-    from app.services.ctem_version_match import validated_versions
+    from app.services.ctem.assets.validated_versions import validated_versions
 
     return [
         _reading(VALIDATION, row["asset"] or None, row["version"], products=_names([row["product"]]), at=row["at"])
@@ -279,8 +279,8 @@ def _asset_of(item: Mapping[str, Any], names: Mapping[str, Any]) -> str | None:
 
 
 def _settled(names: Mapping[str, Any], aliases: Mapping[str, list[str]]) -> dict[str, str]:
-    """Per shared name, the asset the case settled it on (``ctem_case_assets.settle_ambiguous``, the page's rule; pure)."""
-    from app.services.ctem_case_assets import settle_ambiguous
+    """Per shared name, the asset the case settled it on (``ambiguous_names.settle_ambiguous``, the page's rule; pure)."""
+    from app.services.ctem.assets.ambiguous_names import settle_ambiguous
 
     assets = names.get("assets") or {}
     out: dict[str, str] = {}

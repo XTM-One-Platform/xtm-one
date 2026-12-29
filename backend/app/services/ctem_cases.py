@@ -34,13 +34,15 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from app.models.ctem_case import CASE_STATES, DEFAULT_RESOLUTION_KIND, OPEN_STATES, RESOLUTION_KINDS
+from app.services.ctem.assets.asset_keys import asset_key
 from app.services.ctem.assets.source_issue import VERSION_UNKNOWN, SourceIssue
-from app.services.ctem.core import check_results
-from app.services.ctem_case_assets import asset_key
+from app.services.ctem.core import check_results, clock
+from app.services.ctem.risks import close_reasons
+from app.services.ctem.scoping import same_upgrade
 from app.services.ctem_fixed_version import (
     compare_versions,
     fold_by_platform,
@@ -54,12 +56,8 @@ DEFAULT_MAX_ACCEPTANCE = timedelta(days=90)
 ONLY_A_PERSON_ACCEPTS = "only a person accepts risk"
 #: The states a recompute may resolve: an accepted risk too, once the store read its proof (#6841).
 _RESOLVABLE: tuple[str, ...] = (*OPEN_STATES, "accepted_risk")
-#: Evidence recorded when every member issue closed at source.
-CLOSED_AT_SOURCE = "every member issue closed at source"
 #: The evidence of an upgrade case the asset inventory shows fixed on every asset (#1252).
 FIXED_IN_INVENTORY = "every asset running the product runs the fixed version or later (asset inventory)"
-#: The evidence of one issue whose known fixed version is at or below every running version (#2047).
-FIXED_BELOW_RUNNING = "fixed version at or below every version the asset inventory shows running"
 #: The evidence of a case whose every issue is fixed below every running version (#2047).
 ALL_FIXED_BELOW_RUNNING = (
     "every issue of the case is fixed in a version at or below every version running (asset inventory)"
@@ -67,8 +65,6 @@ ALL_FIXED_BELOW_RUNNING = (
 
 #: The resolution of a case a person dropped at a gate (#2252): never an agent's own call.
 DISMISSED = "dismissed"
-#: An agent closing a case as out of scope at scoping (#2675): no validation is owed then.
-NOT_RELEVANT = "not_relevant"
 #: The source recompute closed the case because every member closed at source (#3979).
 CLOSED_AT_SOURCE_KIND = "closed_at_source"
 #: Every member of the case was retired by a source re-key (#3979).
@@ -450,7 +446,7 @@ class CasePlan:
     #: Keys an existing case takes over: a folded upgrade target that moved (CTEM-11).
     add_keys: list[str] = field(default_factory=list)
     #: Members of ``resolve`` (or seen members not added) settled because their fix is below every running
-    #: version (#2047): their ``issue_closed`` event carries :data:`FIXED_BELOW_RUNNING`.
+    #: version (#2047): their ``issue_closed`` event carries :data:`~app.services.ctem.risks.close_reasons.FIXED_BELOW_RUNNING`.
     settled: list[str] = field(default_factory=list)
     #: Open issues on a key of an accepted case that its acceptance does not cover (#6726): never added to it.
     leave: list[str] = field(default_factory=list)
@@ -490,51 +486,14 @@ def _upgrade_prefix(key: str) -> str | None:
     return key.rsplit("@", 1)[0] + "@"
 
 
-def upgrade_key_parts(key: str) -> tuple[str, str, str] | None:
-    """``(vendor, product, version)`` of an upgrade key, lower-cased as keys are; ``None`` for another key."""
-    if not key.startswith("upgrade:") or "@" not in key or "/" not in key:
-        return None
-    head, version = key[len("upgrade:") :].rsplit("@", 1)
-    vendor, product = head.split("/", 1)
-    return vendor.strip().casefold(), product.strip().casefold(), version.strip().casefold()
 
 
-def same_product_key(left: str, right: str) -> bool:
-    """Whether two upgrade keys name one fix of one product under two spellings (#2037).
-
-    Same version, and the product named the same once the vendor is set apart:
-    ``-/minio`` and ``minio/minio``, ``-/windows``, ``-/microsoft windows`` and
-    ``microsoft/windows``. Two known vendors that differ never match; two
-    vendor-less names match only when equal (nothing tells their vendor).
-    """
-    if left == right:
-        return True
-    a, b = upgrade_key_parts(left), upgrade_key_parts(right)
-    if a is None or b is None or a[2] != b[2]:
-        return False
-    (va, pa, _), (vb, pb, _) = a, b
-    if va != "-" and vb != "-" and va != vb:
-        return False
-
-    def bare(vendor: str, product: str) -> str:
-        if vendor != "-" and product.startswith(vendor + " "):
-            return product[len(vendor) + 1 :].strip()
-        return product
-
-    def full(vendor: str, product: str) -> str:
-        if vendor == "-" or product == vendor or product.startswith(vendor + " "):
-            return product
-        return f"{vendor} {product}"
-
-    if va == "-" and vb == "-":
-        return pa == pb
-    return bare(va, pa) == bare(vb, pb) or full(va, pa) == full(vb, pb)
 
 
 def _alias_owner(key: str, cases: list[CaseSnapshot]) -> CaseSnapshot | None:
     """The open case whose keys name the same fix of the same product under another spelling (#2037)."""
     for case in cases:
-        if case.state in OPEN_STATES and any(same_product_key(key, k) for k in case.keys):
+        if case.state in OPEN_STATES and any(same_upgrade.same_product_key(key, k) for k in case.keys):
             return case
     return None
 
@@ -565,7 +524,7 @@ def _holder_of(key: str, members: list[SourceIssue], cases: list[CaseSnapshot]) 
 def _of_fix(key: str, case: CaseSnapshot) -> bool:
     """Whether *case* holds *key*, another target of its upgrade product, or another spelling of it (#6726)."""
     prefix = _upgrade_prefix(key)
-    return any(k == key or (prefix and k.startswith(prefix)) or same_product_key(key, k) for k in case.keys)
+    return any(k == key or (prefix and k.startswith(prefix)) or same_upgrade.same_product_key(key, k) for k in case.keys)
 
 
 def _running_of_product(key: str, cases: list[CaseSnapshot]) -> tuple[str, ...] | None:
@@ -716,7 +675,7 @@ def plan_recompute(
                 plan.evidence = FIXED_IN_INVENTORY
         elif after and not any_open and case.state in _RESOLVABLE and not case.validation_plan:
             plan.new_state = "resolved"
-            plan.evidence = ALL_FIXED_BELOW_RUNNING if plan.settled else CLOSED_AT_SOURCE
+            plan.evidence = ALL_FIXED_BELOW_RUNNING if plan.settled else close_reasons.CLOSED_AT_SOURCE
         elif any_open and case.state == "resolved":
             if case.decided_closure is None:
                 plan.new_state = "new"
@@ -730,11 +689,6 @@ def plan_recompute(
     return plans
 
 
-def as_utc(value: datetime | None) -> datetime | None:
-    """A datetime given without an offset is read as UTC; an aware one is kept as it is."""
-    if value is None or value.tzinfo is not None:
-        return value
-    return value.replace(tzinfo=UTC)
 
 
 def check_owner(state: str, owner_user_id: object | None) -> None:
@@ -773,10 +727,10 @@ def ends_validation_plan(validation_plan: bool, target: str, resolution_kind: st
     A ``resolved`` close as ``not_relevant`` says the case is out of scope: no re-test is owed, so the
     plan ends with the close (a history note names it) and a later reopen starts without one.
     """
-    return bool(validation_plan) and target == "resolved" and resolution_kind == NOT_RELEVANT
+    return bool(validation_plan) and target == "resolved" and resolution_kind == same_upgrade.NOT_RELEVANT
 
 
-#: The scoping verdict that proves the case's threat applies (``ctem_case_loop.SCOPING_AFFECTED``).
+#: The scoping verdict that proves the case's threat applies (``scoping_verdicts.SCOPING_AFFECTED``).
 SCOPING_PROVEN_AFFECTED = "proven affected"
 #: What an agent does instead of a refused ``not_relevant`` close (#6415).
 NOT_RELEVANT_INSTEAD = (
@@ -856,7 +810,7 @@ def check_transition(
     ``accepted_risk`` is a person's decision (#6001): a person's own move, or an agent applying a gate
     decision of the case a person answered with an accept (*acceptance_answered*), never an agent on its
     own initiative. An agent's ``not_relevant`` close is refused with *not_relevant_held*, the reason
-    ``ctem_not_relevant_close.held`` gives (#6415, #6646): the newest scoping is proven affected or not settled
+    ``not_relevant_hold.held`` gives (#6415, #6646): the newest scoping is proven affected or not settled
     below the bar, or a check proved the exposure, and no person decided this close; a person's own close stays
     allowed.
     *no_end_date* (#6744): the person said the accepted risk has none; never a default.
@@ -872,7 +826,7 @@ def check_transition(
         raise CaseRuleError(f"unknown resolution kind {resolution_kind!r}")
     reason = (reason or "").strip()
     evidence = (evidence or "").strip()
-    accepted_until = as_utc(accepted_until)
+    accepted_until = clock.as_utc(accepted_until)
     if target == "remediating" and actor_kind == "user" and owner_user_id is None:
         raise CaseRuleError("a person moving a case to remediating names its owner")
     if target == "waiting_decision" and actor_kind == "user" and not reason:
@@ -890,7 +844,7 @@ def check_transition(
     proven = check_results.passing(latest_validation(validations))
     decided = actor_kind == "user" or close_without_retest_answered
     held = f"; {close_held}" if close_held else ""
-    scoping_close = target == "resolved" and resolution_kind == NOT_RELEVANT
+    scoping_close = target == "resolved" and resolution_kind == same_upgrade.NOT_RELEVANT
     if scoping_close and actor_kind == "agent" and not_relevant_held:
         raise CaseRuleError(not_relevant_held)
     if (
@@ -905,7 +859,7 @@ def check_transition(
         target == "resolved"
         and actor_kind == "agent"
         and trigger_path == CONTROL_DECAY_PATH
-        and resolution_kind != NOT_RELEVANT
+        and resolution_kind != same_upgrade.NOT_RELEVANT
         and not proven
         and not decided
     ):
