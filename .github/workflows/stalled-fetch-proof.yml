@@ -1,0 +1,62 @@
+name: Stalled fetch proof (temporary, removed before the merge)
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  GIT_FETCH_SECONDS: "60"
+
+jobs:
+  proof:
+    name: Proof (${{ matrix.mode }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [silent, keepalive]
+    steps:
+      - name: Limit the time of a git fetch
+        working-directory: /
+        run: |
+          mkdir -p "$RUNNER_TEMP/limited-git"
+          cat > "$RUNNER_TEMP/limited-git/git" <<EOF
+          #!/bin/bash
+          case " \$* " in *" fetch "*) ;; *) exec "$(command -v git)" "\$@" ;; esac
+          timeout --kill-after=10 $GIT_FETCH_SECONDS "$(command -v git)" "\$@"
+          code=\$?
+          case \$code in 124 | 137) echo "::warning::git fetch was cut after $GIT_FETCH_SECONDS s (#7210)" >&2 ;; esac
+          exit \$code
+          EOF
+          chmod +x "$RUNNER_TEMP/limited-git/git"
+          echo "$RUNNER_TEMP/limited-git" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Start the server whose first fetch hangs
+        id: server
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          timeout --version | head -1
+          mkdir "$RUNNER_TEMP/srv"
+          nohup node .github/proof/server.mjs 8101 "$MODE" 1 "$RUNNER_TEMP/srv" > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 50); do [ -f "$RUNNER_TEMP/srv/ready" ] && break; sleep 0.2; done
+          echo "sha=$(cat "$RUNNER_TEMP/srv/sha")" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          github-server-url: http://127.0.0.1:8101
+          repository: owner/repo
+          ref: ${{ steps.server.outputs.sha }}
+          token: none
+          path: probe
+          persist-credentials: false
+      - name: The retry delivered the file
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/server.log"
+          pgrep -a git || echo "no git process left"
+          cat probe/hello.txt
