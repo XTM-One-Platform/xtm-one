@@ -29,7 +29,8 @@ def _workflow_commands(job: str = "frontend") -> list[tuple[str, str]]:
     default = workflow["jobs"][job].get("defaults", {}).get("run", {}).get("working-directory", ".")
     commands: list[tuple[str, str]] = []
     for step in workflow["jobs"][job]["steps"]:
-        if "run" not in step:
+        # The limit on the runner's own checkout has no local counterpart.
+        if "run" not in step or step.get("name") == "Limit the time of a git fetch":
             continue
         directory = step.get("working-directory", default)
         for line in step["run"].splitlines():
