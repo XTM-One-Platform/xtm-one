@@ -2726,10 +2726,6 @@ async def create_work_item(
         from app.services.ctem_card_quality import with_unanswered_line
 
         structured_ask = with_unanswered_line(key, structured_ask)
-        # An option that accepts the risk carries and shows the end date its answer stores (#7270).
-        from app.services.ctem_gate_answer import with_accept_dates
-
-        structured_ask = with_accept_dates(key, structured_ask, now=datetime.now(UTC))
         named_workspace = workspace_id
         if workspace_id is None:
             workspace_id = await _default_workspace(db, user_id, creator_uuid)
@@ -2767,6 +2763,11 @@ async def create_work_item(
 
             # A card replacing one that held a person's close shows that answer and what changed (#6580).
             structured_ask, payload = await with_previous_answer(db, key, structured_ask, payload)
+        from app.services.ctem.decisions.accept_card import with_accept_covers
+
+        # A card that offers to accept the risk says what that covers, and the item keeps it as data (#7282).
+        structured_ask, payload, covers = await with_accept_covers(db, key, structured_ask, payload)
+        ask_warnings += covers
         # The agent is told when the platform's lines left none of its own text on the card (#6185).
         ask_warnings += hidden_context_warning(written_ask, structured_ask)
         if red_key and not in_partner:
@@ -3773,6 +3774,10 @@ async def update_work_item(
             # So is the requeue stamp (#3560).
             # So is the partner-task scope: kept whoever writes, taken when a
             # partner's task writes the payload (``a2a.partner_scope``).
+            # So is what accepting on its card covers (#7282).
+            from app.services.ctem_accepted_risks import carry_offer
+
+            payload = carry_offer(payload, item.payload)
             item.payload = carry_partner_scope(
                 carry_requeued_at(
                     carry_past_due_mark(
@@ -3885,14 +3890,23 @@ async def update_work_item(
 
             completed = with_unanswered_line(item.correlation_key, completed)
             asked_before = getattr(item, "ask", None)
-            # An option that accepts the risk keeps the end date its card showed (#7270).
-            from app.services.ctem_gate_answer import with_accept_dates
-
-            completed = with_accept_dates(item.correlation_key, completed, now=now, before=asked_before)
             from app.services.ctem_retest_launches import rewritten_card
 
             # A launch approval re-tests joined keeps saying what it covers, whoever rewrites it (#7131).
             completed = rewritten_card(asked_before, completed, item.payload, item.description)
+            from app.services.ctem.decisions.accept_card import with_accept_covers
+
+            # What accepting covers is read again with the card, whatever it said before (#7282).
+            waited = bool(stored_human)
+            completed, item.payload, covers = await with_accept_covers(
+                db,
+                item.correlation_key,
+                completed,
+                item.payload,
+                before=asked_before,
+                stored=item.payload if waited else None,
+            )
+            ask_warnings += covers
             # The agent is told when the platform's lines left none of its own text on the card (#6185).
             ask_warnings += hidden_context_warning(new_ask, completed)
             item.ask = with_source_links(completed, item.description, item.payload)
@@ -6524,8 +6538,7 @@ async def answer_work_item(
     the review date, and moves the case to ``accepted_risk`` (#5174,
     ``ctem_gate_answer.apply_answer``); either missing refuses the answer, nothing written. On the
     dedicated ``ctem.accept_risk`` gate what the person did not send is what the option carries
-    (``ctem_gate_answer.option_acceptance``, #5298): its date, its label; a date that has passed
-    refuses the answer (#7270); there the option
+    (``ctem_gate_answer.option_acceptance``, #5298): its date, its label; there the option
     that carries ``accepted_until`` accepts (#6752), given by a person on any channel (#5445).
 
     *held_since*: when the person gave the answer, set by the platform alone when it applies a not-relevant
@@ -6658,9 +6671,6 @@ async def answer_work_item(
         if words:
             answer["text"] = words
         if accepting and accepted_until is not None:
-            answer["accepted_until"] = accepted_until.isoformat()
-        elif accepted_until is not None and (chosen or {}).get("accepted_until"):
-            # Another decision of a case, whose accept its agent applies: the day the person picked (#7270).
             answer["accepted_until"] = accepted_until.isoformat()
         elif accepting and no_end_date:
             answer["no_end_date"] = True

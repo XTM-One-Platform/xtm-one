@@ -8,7 +8,7 @@ An accepted risk is a record of the CTEM loop: a decision a person took, with an
 - **Who**: `accepted_by_user_id` and `accepted_at`, apart from the owner (a person, a team, or a name). Unknown stays `None`; the owner is never used instead.
 - **How** (`accepted_via`): `card`, `case`, `bulk`, `agent` (applying a person's answer), `direct`, `policy` (moved from the exposure policy).
 - **Why** (`reason`, `reason_source`): the person's words, the card's text the person confirmed, or `none` when no reason was given.
-- **Until** (`expires_at`): `None` only when a person said it has no end date. 90 days is the default, not a limit. An accept option carries its date as data (`accepted_until`: a day, or `none`), so the date shown is the date stored, on every decision of a case; one that has passed is refused, never replaced by the default (`ctem-cases.md`, #7270). On the accept-risk card that field is also what makes the option the accept (`ctem-cases.md`, #6752).
+- **Until** (`expires_at`): `None` only when a person said it has no end date. 90 days is the default, not a limit. An accept option carries its date as data (`accepted_until`: a day, or `none`), so the date shown is the date stored. On the accept-risk card that field is also what makes the option the accept (`ctem-cases.md`, #6752).
 - **To confirm** (`to_confirm`): what the one-time fill could not establish. The entry does not cover it.
 - **History**: every change, with who, when, why and the values before and after.
 
@@ -28,9 +28,22 @@ Code compares only what is exact. Which flaw is harmless is the fleet's judgemen
 
 ## An entry and its case
 
-- Accepting a risk on a case writes the entry with what the case holds then. Accepting it again, or correcting its reason, date or owner, corrects the entry. Reopening the case ends it, and so does the proof that all it covers is fixed (below).
+- Accepting a risk on the case page, or in bulk, writes the entry with what the case holds then. On a decision card it is what the card listed (below). Accepting it again, or correcting its reason, date or owner, corrects the entry. Reopening the case ends it, and so does the proof that all it covers is fixed (below).
 - A merge into an accepted case is never refused: what its entry does not cover, a flaw or a device, goes back to the scope gate, and the answer names it (`not_covered`, on the page and in `merge_ctem_cases`). A merged case the entry does not cover whole gives it no priority, and a pin a merge brought is no acceptance (#6726). The entry of an accepted case that is merged or deleted stays in force with no case.
 - An accepted case takes no flaw its entry does not cover (`takes`, #6726).
+
+## What a decision card accepts (#7282)
+
+`services/ctem/decisions/accept_card.py`. A card of a case with an option that accepts the risk (the accept-risk card, a remediation decision, any other gate) says what accepting covers, and the answer covers that.
+
+- **The line**: `Accepting covers 4 devices: srv-a, lap-b, lap-c, lap-d.` The counts come first and no cut takes them; past five names, or 120 characters, the rest is counted. Two names of one asset are one device. The flaws are named when there is more than one. With no device it names the threat, the account or the product. It comes from `case_items`, the function that writes the entry. It is never the reason of the acceptance.
+- **The data**: `payload.accept_covers` of the decision item (`OFFER_KEY`). The answer reads it, never the line. Only the platform writes it: a payload an agent sends keeps the stored one.
+- **Each write of the card** computes both again and replaces the earlier ones, whatever its agent wrote. When the card then covers more, its `revision` goes up, so an answer to the card as it was is refused. The filing agent gets the same list, longer, in the warnings of its write (`notes` on `decide_ctem_case_remediation`).
+- **At the answer**, the entry covers what was listed **and** is still held: each flaw on its own devices. Anything else, a device, a flaw on a listed device or a case merged in, is not accepted: its open signals leave the case for the scope gate and the history names each. A source issue with no signal leaves at the next recompute. If the inventory cannot be read, only a name written the same is a listed device.
+- The same rule holds however the answer is applied: at once, in free text, later by an agent (`answered_acceptance`), or by the boot repair (`_apply_missed_accept`).
+- **A threat, or another subject that is no device**, is held on its subject whatever the device, so its line says it is accepted on any other device too.
+- **On a case accepted already** the line lists the entry as it is: an accept renews its reason, date and owner. An agent that asks to add to it says so in its text and applies the answer with `update_ctem_accepted_risk`.
+- **A card filed before #7282** has no such data: its answer covers what the case holds then.
 
 ## When the flaw is fixed (#6841)
 

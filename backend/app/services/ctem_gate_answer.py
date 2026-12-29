@@ -60,6 +60,7 @@ from sqlalchemy import and_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.core.card_leads import ACCEPT_COVERS_LEAD
 
 if TYPE_CHECKING:
     from app.services.ctem_accepted_risks import Acceptance
@@ -220,16 +221,6 @@ ACCEPT_CARD_DATE_PASSED = "ask.options[{key}].accepted_until {day} has passed: g
 ACCEPT_CARD_NOT_AN_ACCEPT = (
     'ask.options[{key}] "{label}" carries accepted_until, so choosing it accepts the risk, but it reads as a refusal '
     "or a close: set accepted_until on the option that accepts, or reword this one; nothing was written"
-)
-#: On any other gate choosing the option starts work or closes the case: its date would be shown and stored nowhere (#7270).
-ACCEPT_CARD_DATE_UNREAD = (
-    'ask.options[{key}] "{label}" carries accepted_until, but choosing it does not accept the risk on this card: give '
-    "the option that accepts the risk the key accept_risk, or leave accepted_until out; nothing was written"
-)
-#: The refusal of an accept whose end date, given by the card or the answer, has passed (#7270): never a default instead.
-ACCEPT_DATE_PASSED = (
-    "the end date on this decision, {day}, has passed: nothing was accepted. Answer on the decision card with a new "
-    "end date, or ask for a new decision"
 )
 #: The result of a remediation decision answered with an accepted risk (#5174): the case is closed by the answer.
 ACCEPTED_RESULT = "Answered: risk accepted on CTEM case {case_id} until {until} by {who}: {reason}"
@@ -457,27 +448,19 @@ def _refuses_or_closes(option: object, label: object = None) -> bool:
 
 
 def accept_card_problem(correlation_key: object, ask: Mapping[str, Any] | None, *, now: datetime) -> str | None:
-    """What is wrong with the end dates of a gate card's options, else ``None`` (#6752, #7270). Pure.
-
-    An accept-risk card says which option accepts and until when. On every gate, a date is one to come, on an
-    option that accepts the risk.
-    """
+    """What an accept-risk card lacks to say which option accepts and until when, else ``None`` (#6752). Pure."""
     found = gate_key(correlation_key)
-    if found is None:
+    if found is None or found[0] != ACCEPT_RISK_GATE:
         return None
-    gate = found[0]
     accepts = [o for o in _offered(ask) if o.get("accepted_until")]
     if not accepts:
-        return ACCEPT_CARD_NEEDS_DATE if gate == ACCEPT_RISK_GATE else None
+        return ACCEPT_CARD_NEEDS_DATE
     for option in accepts:
         key, label = option.get("key"), option.get("label")
         until = option_until(option)
         if until is not None and until <= now:
             return ACCEPT_CARD_DATE_PASSED.format(key=key, day=option["accepted_until"])
-        if gate != ACCEPT_RISK_GATE:
-            if not option_accepts(gate, key, label):
-                return ACCEPT_CARD_DATE_UNREAD.format(key=key, label=label or key)
-        elif _refuses_or_closes(key, label) and not _names_the_acceptance(key, label):
+        if _refuses_or_closes(key, label) and not _names_the_acceptance(key, label):
             return ACCEPT_CARD_NOT_AN_ACCEPT.format(key=key, label=label or key)
     return None
 
@@ -744,7 +727,9 @@ def proposed_reason(gate: str, ask: dict[str, Any] | None, option: dict[str, Any
         return own
     if gate != ACCEPT_RISK_GATE:
         return None
-    return " ".join(str((ask or {}).get("context") or "").split()) or None
+    # What accepting covers is a fact of the entry, never why the risk is accepted (#7282).
+    lines = str((ask or {}).get("context") or "").splitlines()
+    return " ".join(" ".join(x for x in lines if not x.strip().startswith(ACCEPT_COVERS_LEAD)).split()) or None
 
 
 #: The ``accepted_until`` of an accept option that ends on no date: chosen by a person, as any option.
@@ -768,59 +753,6 @@ def option_has_no_end(option: Mapping[str, Any] | None) -> bool:
     return (option or {}).get("accepted_until") == NO_END_DATE
 
 
-def default_accept_day(option: Mapping[str, Any], now: datetime) -> date:
-    """The end day of an accept *option* that carries none: the days it names, else the acceptance horizon. Pure."""
-    from app.services import ctem_cases as rules
-
-    named = (_SEPARATORS.sub(" ", str(option.get(f) or "")).casefold() for f in ("key", "label", "effect"))
-    found = next((m for v in named if (m := _REVIEW_DAYS.search(v))), None)
-    days = int(found.group(1)) if found else rules.DEFAULT_MAX_ACCEPTANCE.days
-    return (_utc(now) + timedelta(days=days)).date()
-
-
-def accept_date_words(until: str) -> str:
-    """How a card says the end date an accept option carries (#7270). Pure."""
-    return "accepted with no end date" if until == NO_END_DATE else f"accepted until {until}"
-
-
-def with_accept_dates(correlation_key: object, ask: Any, *, now: datetime, before: Any = None) -> Any:
-    """*ask* whose accept options carry their end date and show it, so the date read is the date stored (#7270). Pure.
-
-    Written when the card of a case is filed or rewritten. An accept option with no date takes the one it had on
-    the card *before* while it is to come, else the default (:func:`default_accept_day`), and its effect opens on
-    the date unless its text says it: every channel shows the effect. The accept-risk card is left as written:
-    its agent gives the date (:func:`accept_card_problem`).
-    """
-    found = case_decision_key(correlation_key)
-    if found is None or found[0] == ACCEPT_RISK_GATE or not isinstance(ask, Mapping) or not ask.get("options"):
-        return ask
-    earlier = {str(o.get("key") or "").casefold(): o for o in _offered(before if isinstance(before, Mapping) else None)}
-    options = [
-        _with_accept_date(option, earlier.get(str(option.get("key") or "").casefold()), now)
-        if isinstance(option, Mapping) and option_accepts(found[0], option.get("key"), option.get("label"))
-        else option
-        for option in ask["options"]
-    ]
-    return {**ask, "options": options}
-
-
-def _with_accept_date(option: Mapping[str, Any], earlier: Mapping[str, Any] | None, now: datetime) -> dict[str, Any]:
-    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
-
-    until = str(option.get("accepted_until") or "")
-    if not until:
-        kept = option_until(earlier)
-        if option_has_no_end(earlier) or (kept is not None and kept > now):
-            until = str((earlier or {})["accepted_until"])
-        else:
-            until = default_accept_day(option, now).isoformat()
-    effect = str(option.get("effect") or "")
-    shown = f"{option.get('label') or ''} {effect}".casefold()
-    if ("no end date" if until == NO_END_DATE else until) not in shown:
-        effect = fit(f"Risk {accept_date_words(until)}. {effect}".strip(), MAX_EFFECT_CHARS)
-    return {**option, "effect": effect, "accepted_until": until}
-
-
 def option_acceptance(
     gate: str,
     option: dict[str, Any],
@@ -833,25 +765,18 @@ def option_acceptance(
 ) -> tuple[str | None, datetime | None]:
     """The reason and review date of a card's accept answer on *gate* (#5298). Pure.
 
-    The remediation card asks both in its panel (#5174): what the person sent is kept as is, a date not sent
-    being the one its option carries (#7270).
+    The remediation card asks both in its panel (#5174): what the person sent is kept as is.
     The dedicated :data:`ACCEPT_RISK_GATE` card shows the options alone, so what the person
     did not type is what the card carries: the reason is the typed *text*, else the reason the card
     *proposed* (:func:`proposed_reason`, #5939), else the option's label as a last resort, never its
     effect; the review date is the date sent, else the one the option carries as data (:func:`option_until`,
-    #6744), none when it says it has none (:func:`option_has_no_end`), else, for an option that carries no
-    date, the end of the UTC day N days ahead, N read from the option (``accept_90d``, "in 90 days"), else the
-    acceptance horizon. A date the option carries that has passed raises :class:`CaseRuleError` (#7270): it is
-    never replaced by a default.
+    #6744), none when it says it has none (:func:`option_has_no_end`), else the end of the UTC day N days
+    ahead, N read from the option (``accept_90d``, "in 90 days"), else the acceptance horizon.
     *carried*: the remediation answer came from a channel that asks no reason nor date (inbox, chat,
     free text, #5483): what the person did not send is carried the same way.
     """
     from app.services import ctem_cases as rules
 
-    if accepted_until is None and (stated := option_until(option)) is not None:
-        if stated <= _utc(now):
-            raise rules.CaseRuleError(ACCEPT_DATE_PASSED.format(day=stated.date()))
-        accepted_until = stated
     words = " ".join((text or "").split())
     if gate != ACCEPT_RISK_GATE and not carried:
         return words or None, accepted_until
@@ -863,51 +788,15 @@ def option_acceptance(
         else ANSWERED_ACCEPT_REASON.format(gate=gate)
     )
     reason = words or " ".join((proposed or "").split()) or fallback or None
+    if accepted_until is None and (stated := option_until(option)) is not None:
+        accepted_until = stated
     if accepted_until is None and not option_has_no_end(option):
-        day = default_accept_day(option, now)
+        named = (_SEPARATORS.sub(" ", str(option.get(f) or "")).casefold() for f in ("key", "label", "effect"))
+        found = next((m for v in named if (m := _REVIEW_DAYS.search(v))), None)
+        days = int(found.group(1)) if found else rules.DEFAULT_MAX_ACCEPTANCE.days
+        day = (_utc(now) + timedelta(days=days)).date()
         accepted_until = datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=UTC)
     return reason, accepted_until
-
-
-def _applied_acceptance(
-    gate: str,
-    option: dict[str, Any],
-    said: Mapping[str, Any],
-    *,
-    text: str | None,
-    answered_at: datetime,
-    now: datetime,
-    proposed: str | None,
-) -> tuple[str | None, datetime | None, bool]:
-    """The reason, the end date and "no end date" of an answered accept applied at *now*, after the answer. Pure.
-
-    The date is the one the stored answer *said*, else the one the option carries: passed, it raises
-    :class:`CaseRuleError` (#7270). An answer and an option with no date take the default, counted from the
-    answer, else from *now* when that day passed.
-    """
-    from app.services import ctem_cases as rules
-
-    given: datetime | None = None
-    try:
-        given = rules.as_utc(datetime.fromisoformat(str(said.get("accepted_until") or "")))
-    except ValueError:
-        given = None
-    if given is None and said.get("no_end_date") is True:
-        option = {**option, "accepted_until": NO_END_DATE}
-
-    def at(when: datetime) -> tuple[str | None, datetime | None]:
-        return option_acceptance(
-            gate, option, text=text, accepted_until=given, now=when, carried=True, proposed=proposed
-        )
-
-    reason, until = at(answered_at)
-    if until is None:
-        return reason, None, True
-    if until <= now:
-        if given is not None or option_until(option) is not None:
-            raise rules.CaseRuleError(ACCEPT_DATE_PASSED.format(day=until.date()))
-        reason, until = at(now)
-    return reason, until, False
 
 
 def check_acceptance(
@@ -942,6 +831,7 @@ async def _accept_risk(
     now: datetime,
     events: PendingEvents | None = None,
     own_words: bool = False,
+    offer: Mapping[str, Any] | None = None,
 ) -> None:
     """Move *case* to ``accepted_risk`` as the person who answered *item* (#5174); *item* ends done.
 
@@ -955,10 +845,11 @@ async def _accept_risk(
     horizon or not in the future); the caller then writes nothing. The case events the write
     queues (an owner set, the side findings' outcomes) go on *events*, which the caller publishes
     after its commit, as the case PATCH route does. No *accepted_until*: the person said there is no end date.
-    *own_words*: *reason* is what the person typed, not the text the card proposed.
+    *own_words*: *reason* is what the person typed, not the text the card proposed. *offer*: what the card of an answer
+    applied with no *item* said accepting covers; with one, its own payload says it (#7282).
     """
     from app.models.ctem_accepted_risk import VIA_CARD
-    from app.services.ctem_accepted_risks import Acceptance
+    from app.services.ctem_accepted_risks import Acceptance, offered_in
     from app.services.ctem_cases_store import update_case
 
     person = _person_id(by)
@@ -989,6 +880,7 @@ async def _accept_risk(
             item=getattr(item, "id", None),
             reason_source=_reason_source(reason, own_words),
             no_end_date=accepted_until is None,
+            offer=offered_in(getattr(item, "payload", None)) if item is not None else offer,
         ),
     )
     if item is None:
@@ -1016,8 +908,8 @@ async def answered_acceptance(
     an accept (:func:`answer_accepts`: an accept option, or words that accept the risk), and that no state
     event of the case applied already. The reason is the person's own words, else the reason the card
     proposed (:func:`proposed_reason`), else :data:`ANSWERED_ACCEPT_REASON`, never the option's label nor its
-    effect (#5939); the review date is the date the answer carries, else the option's, refused once it has passed
-    (#7270); with neither, the default (:func:`_applied_acceptance`).
+    effect (#5939); the review date is the date the answer carries, else the days the option names, else
+    ``ctem_cases.DEFAULT_MAX_ACCEPTANCE``, counted from the answer, else from *now* when that date passed.
     Since #6279 a free-text answer is checked for provenance only: the agent that applies it read the person's
     words by meaning (a typo, a paraphrase, another language), the guard never re-reads their vocabulary. An
     answer by option keeps the option rule (:func:`option_accepts`).
@@ -1060,16 +952,34 @@ async def answered_acceptance(
         raise refused(f"decision {item_id} was not answered with an accept")
     chosen = card_option or {"key": option, "label": label}
     proposed = proposed_reason(gate, ask, chosen)
-    answered_at = rules.as_utc(decision.answered_at) or now
+    given_until: datetime | None = None
     try:
-        reason, until, no_end_date = _applied_acceptance(
-            gate, chosen, said, text=words, answered_at=answered_at, now=now, proposed=proposed
+        raw_until = said.get("accepted_until")
+        given_until = rules.as_utc(datetime.fromisoformat(str(raw_until))) if raw_until else None
+    except ValueError:
+        given_until = None
+    answered_at = rules.as_utc(decision.answered_at) or now
+    reason, until = option_acceptance(
+        gate, chosen, text=words, accepted_until=given_until, now=answered_at, carried=True, proposed=proposed
+    )
+    no_end_date = given_until is None and (said.get("no_end_date") is True or option_has_no_end(chosen))
+    if no_end_date:
+        until = None
+    elif until is None or until <= now:
+        reason, until = option_acceptance(
+            gate,
+            {**chosen, "accepted_until": None},
+            text=words,
+            accepted_until=None,
+            now=now,
+            carried=True,
+            proposed=proposed,
         )
-    except rules.CaseRuleError as exc:
-        raise refused(str(exc)) from exc
     text_ = " ".join((reason or "").split()) or ANSWERED_ACCEPT_REASON.format(gate=gate)
+    if until is None and not no_end_date:
+        raise refused(f"decision {item_id} gives no review date")
     from app.models.ctem_accepted_risk import VIA_AGENT
-    from app.services.ctem_accepted_risks import Acceptance
+    from app.services.ctem_accepted_risks import Acceptance, offered_in
 
     accepted = Acceptance(
         by=person,
@@ -1078,6 +988,7 @@ async def answered_acceptance(
         item=item_id,
         reason_source=_reason_source(text_, bool((words or "").strip())),
         no_end_date=no_end_date,
+        offer=offered_in(item.payload),
     )
     return text_[:2000], until, accepted
 
@@ -1607,12 +1518,14 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
     no option the free text the person typed, read on the decision item), not given by a component on
     the person's behalf (the stored answer's ``actor``, a delegated agent), with no move to a closed
     status since. The reason and the review date are what the answer gives today
-    (:func:`_applied_acceptance`). Refused by the case rules, or on a date that has passed (#7270):
-    nothing written.
+    (:func:`option_acceptance`: the typed text, else the option's label; the days the option names,
+    else the horizon), counted from the answer, else from *now* when that date has passed. Refused by
+    the case rules: nothing written.
     """
     from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCaseEvent
     from app.models.work_item import WorkItem
     from app.services import ctem_cases as rules
+    from app.services.ctem_accepted_risks import offered_in
     from app.services.ctem_gate_order import waited_item_keys
 
     if case.state not in OPEN_STATES:
@@ -1641,6 +1554,7 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
     ):
         return False
     given: dict[str, Any] = {}
+    offer: Mapping[str, Any] | None = None
     keys = waited_item_keys(gate, str(case.id))
     if keys:
         payloads = (
@@ -1651,7 +1565,7 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
             if str(said.get("option") or "") == option and str(said.get("answered_at") or "") >= str(
                 given.get("answered_at") or ""
             ):
-                given = said
+                given, offer = said, offered_in(payload)
     text = str(given.get("text") or "") or None
     # The card's own option and proposed reason (#5939): never the option's effect nor its label as the reason.
     ask, card_option = _card_option(await _decision_asks(db, keys), option, given.get("label"))
@@ -1668,13 +1582,27 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
         return False
     chosen = card_option or {"key": option, "label": label}
     proposed = proposed_reason(gate, ask, chosen)
-    try:
-        reason, until, _ = _applied_acceptance(
-            gate, chosen, given, text=text, answered_at=answered_at, now=now, proposed=proposed
+    reason, until = option_acceptance(
+        gate, chosen, text=text, accepted_until=None, now=answered_at, carried=True, proposed=proposed
+    )
+    if until is None or until <= now:
+        reason, until = option_acceptance(
+            gate, chosen, text=text, accepted_until=None, now=now, carried=True, proposed=proposed
         )
-        words = " ".join((reason or "").split()) or f"accepted at the {gate} gate ({option or 'free text'})"
+    if until is None:
+        return False
+    words = " ".join((reason or "").split()) or f"accepted at the {gate} gate ({option or 'free text'})"
+    try:
         await _accept_risk(
-            db, case, None, by=str(person), reason=words[:2000], accepted_until=until, now=now, own_words=bool(text)
+            db,
+            case,
+            None,
+            by=str(person),
+            reason=words[:2000],
+            accepted_until=until,
+            now=now,
+            own_words=bool(text),
+            offer=offer,
         )
     except rules.CaseRuleError as exc:
         logger.warning("CTEM #5483 repair: accept of case %s not applied (%s)", case.id, exc)
@@ -2005,7 +1933,6 @@ __all__ = [
     "REMEDIATION_GATE",
     "UPGRADE_REPAIR_VERSION",
     "accept_card_problem",
-    "accept_date_words",
     "accepts_on_gate",
     "answer_accepts",
     "answered_acceptance",

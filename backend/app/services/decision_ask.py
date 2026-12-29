@@ -79,7 +79,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.integrations.page_links import PageLink, PageLinkReader, page_link_readers, reference_addresses
-from app.services.ctem.core.card_leads import DETAIL_LEAD, PLATFORM_LEADS, UNANSWERED_LINE
+from app.services.ctem.core.card_leads import ACCEPT_COVERS_LEAD, DETAIL_LEAD, PLATFORM_LEADS, UNANSWERED_LINE
 
 MAX_QUESTION_CHARS = 500
 MAX_CONTEXT_CHARS = 800
@@ -614,7 +614,7 @@ def compose_context(
 ) -> tuple[str, str]:
     """``(card context, whole context)`` of *rest* with the platform *line* added: the one order of a card (#6185). Pure.
 
-    The agent's subject opens the card, then the platform's lines, the new one first, then the rest of the
+    The agent's subject opens the card, then the platform's lines, the new one first (after what accepting covers, #7282), then the rest of the
     agent's text in the room left, in whole sentences (those *keep* accepts before the opening ones). What
     happens without an answer closes it. No platform line can push the subject off: a line too long for the
     room left is cut, never the subject for a line. *detail* is what the line leaves out: it is read under Full
@@ -622,7 +622,8 @@ def compose_context(
     """
     given = _card_lines(rest)
     lines = [part.rstrip() for part in str(line or "").splitlines() if part.strip()]
-    block = "\n".join([*lines, *(old for old in given.platform if old not in lines)])
+    ordered = [*lines, *(old for old in given.platform if old not in lines)]
+    block = "\n".join(sorted(ordered, key=lambda part: not part.strip().startswith(ACCEPT_COVERS_LEAD)))
     added = [f"{DETAIL_LEAD} {part.strip()}" for part in detail.splitlines() if part.strip()]
     details = [*added, *(old for old in given.details if old not in added)]
     subject, remainder = split_subject(given.agent) if block else (given.agent, "")
@@ -863,13 +864,13 @@ def _options(value: object) -> list[dict[str, Any]]:
         if typed:
             # The answer is the value typed in the text field: refused without it (#4794).
             option["needs_text"] = True
-        if until := accept_until(raw.get("accepted_until")):
+        if until := _accept_until(raw.get("accepted_until")):
             option["accepted_until"] = until
         out.append(option)
     return out
 
 
-def accept_until(value: object) -> str:
+def _accept_until(value: object) -> str:
     """The end date an accept option carries (#6744): a day, or ``none`` for no end date; empty when it has none."""
     raw = _text(value, 40)
     if not raw or raw == "none":
