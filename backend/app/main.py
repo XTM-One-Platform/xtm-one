@@ -363,9 +363,9 @@ STARTUP_HOLD_SECONDS = 8.0
 _startup_error: str | None = None
 _startup_retrying: str | None = None
 _scheduler_task: asyncio.Task | None = None
-# The CTEM passes, off the scheduler tick (#2774, services/ctem/scheduling/background_passes.py).
+# The CTEM passes, off the scheduler tick (#2774, services/ctem_background_passes.py).
 _ctem_passes_task: asyncio.Task[None] | None = None
-# The case view's primary asset index, read at boot and kept warm (#4671, services/ctem/cases/cases_source.py).
+# The case view's primary asset index, read at boot and kept warm (#4671, services/ctem_cases_source.py).
 _ctem_reach_warm_task: asyncio.Task[None] | None = None
 # The sweep resuming the chat turns a platform stop cut: every
 # worker, from its start, on its own short cadence.
@@ -2200,13 +2200,13 @@ async def _do_all_startup_work() -> None:
     logger.info("Assignment scheduler started")
 
     # The CTEM passes on their own cadence and lock, never on the scheduler tick (#2774).
-    from app.services.ctem.scheduling.background_passes import run_loop as run_ctem_passes
+    from app.services.ctem_background_passes import run_loop as run_ctem_passes
 
     _ctem_passes_task = asyncio.create_task(run_ctem_passes(), name="ctem-background-passes")
 
     # The first case view of a pod read the primary asset index cold, 2.7 to 4.0 s (#4671): read at
     # boot, beside the readiness gate, and kept warm while the pod lives.
-    from app.services.ctem.cases.cases_source import keep_primary_asset_reach_warm
+    from app.services.ctem_cases_source import keep_primary_asset_reach_warm
 
     _ctem_reach_warm_task = asyncio.create_task(keep_primary_asset_reach_warm(), name="ctem-primary-asset-index-warm")
 
@@ -2264,7 +2264,7 @@ async def _do_all_startup_work() -> None:
     # The CTEM one-off repairs of an upgrade (#4367, #4418, #4380, #4383, #4655, #4566, #4584, #4557,
     # #4444, #4377, #4379, #4388, #4435): the worker runs them; this web process only when no worker
     # holds the background work after a grace (#4671: the #4444 backfill held a web pod's pool 16 min).
-    from app.services.ctem.repairs.upgrade_repairs import run_in_web as run_ctem_upgrade_repairs
+    from app.services.ctem_upgrade_repairs import run_in_web as run_ctem_upgrade_repairs
 
     _ctem_repairs_task = asyncio.create_task(run_ctem_upgrade_repairs(), name="ctem-upgrade-repairs")
     _BACKGROUND_ONE_OFFS.add(_ctem_repairs_task)
@@ -3693,7 +3693,7 @@ class ConcurrencyLimitMiddleware:
 # into a clean response completion instead:
 #
 #   * response already started (SSE stream mid-flight): send the final empty
-#     body frame so uvicorn sees a COMPLETED response — EventSource clients
+#     body frame so uvicorn sees a COMPLETED response — SSE clients
 #     reconnect transparently to a live worker;
 #   * response never started: send a minimal 503 + Retry-After so the client
 #     retries against a live worker;

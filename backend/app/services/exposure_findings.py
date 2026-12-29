@@ -41,6 +41,7 @@ from sqlalchemy import String, Text, and_, cast, delete, false, func, literal, o
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import exposure_finding_issues as finding_issues
+from app.services.ctem.core import evidence_scores
 from app.services.exposure_finding_holds import DeviceActivity, settle_device
 from app.services.software_names import display_software
 
@@ -83,7 +84,7 @@ MAX_FINDINGS_PER_READ = 500_000
 #: cut it before its commit, so nothing of the read was ever kept.
 UPSERT_BATCH = 500
 #: Integration ids a complete read naming its own integration replaces on the same assets (#5062, #5173): an
-#: older build's empty id, and the provider-level webhook route's (``signal_sources.OAUTH_DEFAULT_INTEGRATION``).
+#: older build's empty id, and the provider-level webhook route's (``ctem_signal_sources.OAUTH_DEFAULT_INTEGRATION``).
 REPLACED_INTEGRATION_IDS: tuple[str, ...] = ("", "oauth_default")
 
 
@@ -93,14 +94,6 @@ def _now() -> datetime:
 
 def _text(value: Any, limit: int) -> str:
     return str(value or "").strip()[:limit]
-
-
-def _float(value: Any) -> float | None:
-    try:
-        out = float(value)
-    except (TypeError, ValueError):
-        return None
-    return out if out == out else None  # NaN is no score
 
 
 def cwe_ids(values: Any) -> tuple[str, ...]:
@@ -127,6 +120,15 @@ def _bool(value: Any) -> bool | None:
     if text in ("false", "no", "0", "n"):
         return False
     return None
+
+
+def _kev(evidence: Mapping[str, Any]) -> bool | None:
+    """Whether *evidence* says known exploited under any key; ``None`` when none answers (pure).
+
+    The words of :func:`_bool` are read, so a source's "yes" or "no" is kept as its answer.
+    """
+    said = {_bool(evidence.get(key)) for key in evidence_scores.KEV_KEYS}
+    return True if True in said else (False if False in said else None)
 
 
 def fingerprint(secret_ref: str) -> str:
@@ -324,7 +326,7 @@ def provider_key(name: str | None) -> str:
     name folded to lower case, so a reader, a destination's Sources choice and a Loop check never
     disagree on the spelling of one provider.
     """
-    from app.services.ctem.signals.signal_sources import signal_provider_key
+    from app.services.ctem_signal_sources import signal_provider_key
 
     folded = str(name or "").strip().lower()
     return (signal_provider_key(folded) or folded)[:40]
@@ -463,9 +465,10 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
         kind=kind,
         external_id=_text(fields.get("external_id"), _MAX["key"]),
         severity=normalize_severity(evidence.get("severity")),
-        cvss=_float(evidence.get("cvss") or evidence.get("cvss_score")),
-        epss=_float(evidence.get("epss") or evidence.get("epss_score")),
-        kev=_bool(evidence.get("kev") if "kev" in evidence else evidence.get("cisa_kev")),
+        # A CVSS of 0 is no score, as for the scope gate; an EPSS of 0 is one.
+        cvss=evidence_scores.score(evidence, evidence_scores.CVSS_KEYS) or None,
+        epss=evidence_scores.score(evidence, evidence_scores.EPSS_KEYS),
+        kev=_kev(evidence),
         fix_available=fix_flag if fix_flag is not None else (True if fixed else None),
         installed_version=_text(evidence.get("installed_version"), _MAX["version"]),
         fixed_version=fixed,
@@ -496,7 +499,7 @@ def software_ecosystem(evidence: Mapping[str, Any]) -> str:
     named = _text(evidence.get("ecosystem"), _MAX["ecosystem"]).lower()
     if named:
         return named
-    from app.services.ctem.assets.product_identity import purl_fields
+    from app.services.ctem_product_identity import purl_fields
 
     found = purl_fields(str(evidence.get("purl") or ""))
     return found[0][: _MAX["ecosystem"]] if found else ""
@@ -527,7 +530,7 @@ def rows_of_read(
 # ── intake switch ─────────────────────────────────────────────────────────
 
 
-#: Seconds a read intake map is trusted (as the exclusion maps, ``signal_sources.EXCLUSIONS_TTL_SECONDS``):
+#: Seconds a read intake map is trusted (as the exclusion maps, ``ctem_signal_sources.EXCLUSIONS_TTL_SECONDS``):
 #: a catch-up storm of deliveries reads it once; a switch changed here is seen at once (:func:`set_intake`).
 INTAKE_TTL_SECONDS = 30.0
 _intake_cache: tuple[float, dict[str, bool]] | None = None
@@ -743,7 +746,7 @@ def on_an_asset() -> Any:
 
     An OpenCTI vulnerability signal (the object, its ``has``, its sighting) names no asset; before #5820 it was
     stored with ``asset_key`` = its CVE. The hourly pass deletes them (#6863,
-    ``signal_listeners.delete_subject_findings``); the case page and the counts skip them until then.
+    ``ctem_signal_listeners.delete_subject_findings``); the case page and the counts skip them until then.
     """
     from app.models.exposure_finding import ExposureFinding as F
 
@@ -987,7 +990,7 @@ async def record(
     statement; an asset whose write fails is rolled back alone and counted in ``errors``, never the whole read.
 
     #5403: *written_before* is what the earlier chunks of the same read wrote (a read written chunk by chunk,
-    ``code_findings.record_findings``): the cap :data:`MAX_FINDINGS_PER_READ` counts them.
+    ``ctem_code_findings.record_findings``): the cap :data:`MAX_FINDINGS_PER_READ` counts them.
 
     #6632: with *activity* (what the read says of each asset's last data), a gone finding is marked fixed only when
     ``exposure_finding_holds.settle`` proves it gone; else it is held, open. Without it, gone is fixed as before.

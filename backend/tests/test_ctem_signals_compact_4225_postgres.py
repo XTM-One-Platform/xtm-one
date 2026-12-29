@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import event
 
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.signals import signals
+from app.services import ctem_signals as signals
 from tests.test_ctem_signals_postgres import _database, _org
 
 pytestmark = pytest.mark.integration
@@ -125,13 +125,47 @@ async def test_the_facts_equal_routing_facts_on_the_full_evidence() -> None:
         {"epss_score": 0.49, "software": ["nginx", "curl"], "pir": []},
         {"epss_score": [0.9], "software": [], "pir": {}, "stix_type": ["sighting"]},
         {"software": {"name": "nginx"}, "pir": "yes"},
+        {"kev": True, "epss": 0.9},
+        {"kev": "true", "epss": {"score": 0.7}},
+        {"kev": False, "cisa_kev": True, "epss": None, "epss_score": 0.6},
+        {"kev": False, "epss": 0.1},
     ]
     full, bulk, _sent = await _pages([(f"CVE-2026-{i}", evidence, None) for i, evidence in enumerate(evidences)])
     expected = {row["id"]: signals.routing_facts(row["evidence"]) for row in full[0]}
     assert len(expected) == len(evidences)
     assert {row["id"]: row["facts"] for row in bulk[0]} == expected
+    # The values themselves (#7278): a row and routing_facts wrong together would still be equal.
+    read = {row["subject_label"]: (row["facts"]["kev"], row["facts"]["epss_high"]) for row in bulk[0]}
+    last = len(evidences) - 1
+    assert [read[f"CVE-2026-{i} on a product"] for i in (0, 1, 2, 3)] == [
+        (False, False),
+        (True, True),
+        (True, True),
+        (False, False),
+    ]
+    assert [read[f"CVE-2026-{i} on a product"] for i in range(last - 3, last + 1)] == [
+        (True, True),
+        (True, True),
+        (True, True),
+        (False, False),
+    ]
     assert [row["id"] for row in bulk[0]] == [row["id"] for row in full[0]]
     assert all(row["decision"] is None for row in bulk[0])
+
+
+async def test_a_row_says_kev_when_the_decision_does() -> None:
+    """The gate knows a CVE as exploited from OpenCTI or OpenCRQ too: the row follows it (#7278)."""
+    decisions: list[tuple[dict[str, Any] | None, bool]] = [
+        ({"reconcile": {"exploited_in_wild": True}}, True),
+        ({"reconcile": {"exploited_in_wild": False}}, False),
+        ({"reconcile": {"exploited_in_wild": "true"}}, False),
+        ({"reconcile": []}, False),
+        ({}, False),
+        (None, False),
+    ]
+    _full, bulk, _sent = await _pages([(f"CVE-2026-{i}", {}, decision) for i, (decision, _) in enumerate(decisions)])
+    read = {row["subject_label"]: row["facts"]["kev"] for row in bulk[0]}
+    assert read == {f"CVE-2026-{i} on a product": kev for i, (_, kev) in enumerate(decisions)}
 
 
 async def test_a_reference_list_that_is_not_a_list_names_nothing() -> None:

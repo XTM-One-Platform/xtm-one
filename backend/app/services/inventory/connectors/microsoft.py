@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.failures import FailureKind, failure, kind_of
 from app.core.utils import format_exception_message
+from app.services.inventory.asset_identity import split_host_name
 from app.services.inventory.connectors.reading import READ_ALL, CredentialReader, DevicesRead
 
 logger = logging.getLogger(__name__)
@@ -166,10 +167,8 @@ def taxonomy(os_name: str, *, chassis: str = "", model: str = "") -> tuple[str, 
 
 
 def _hostname_and_fqdn(name: str) -> tuple[str, str]:
-    name = (name or "").strip().rstrip(".")
-    if "." in name:
-        return name.split(".", 1)[0][:255], name[:255]
-    return name[:255], ""
+    hostname, fqdn = split_host_name((name or "").strip().rstrip("."))
+    return hostname[:255], fqdn[:255]
 
 
 def _mac(value: Any) -> list[str]:
@@ -390,7 +389,7 @@ def defender_fixed_version(entry: Mapping[str, Any]) -> str:
     For third-party software Defender writes the vendor advisory's sentence in
     ``recommendedSecurityUpdate``; that text is kept as ``recommended_update`` and never read as a version.
     """
-    from app.services.ctem.assets.fixed_version import parse_version
+    from app.services.ctem_fixed_version import parse_version
 
     for key in ("recommendedSecurityUpdateId", "fixingKbId", "recommendedSecurityUpdate"):
         text = _text(entry.get(key), 100)

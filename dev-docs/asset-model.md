@@ -86,7 +86,7 @@ rule is normative:
 
 The layer is live when the counted vulnerabilities can be joined to the profile assets (an asset reference
 matches a row on `source` and `external_id`, else on its name). The join (`_exposed_join` in
-`metrics_collector.py`) reads OpenAEV's CVE findings (`/api/findings/search`, `finding_type` `cve`,
+`ctem_metrics_collector.py`) reads OpenAEV's CVE findings (`/api/findings/search`, `finding_type` `cve`,
 at most 2,000): each names the assets a CVE was found on. Exposed counts, through OpenCTI (the names under
 the last live layer's filter), the layer's CVEs found on at least one asset not proven unreachable
 (`unreachable_keys` gives the others); a CVE found on no asset is not exposed (#2268): rule 1 is about the
@@ -388,6 +388,22 @@ records several sources hold on one thing into one canonical thing; the store of
   administrator split is never a possible match, on a key, a name or an IP address, and neither is the null device
   id an unjoined Entra device answers (`NO_DEVICE_IDS`).
   The answer does not depend on the order of the records and says why (`merged on serial`).
+- A website and a device are two things unless more than a short name says otherwise (#7272): a record of category
+  `web_application` joins a record of any other category on a shared FQDN or a stronger key, never on the hostname
+  key, which is only the first label of the website's address (`dell` and `dell.apps.example.io`). Both assets name
+  the other as a possible match of kind `hostname`, at most `MAX_VALUE_MATCHES` each, never two that one source
+  lists. The category read is the one the record itself states, never the merged asset's; `generic_asset`, which
+  the inventory writes when a source states none, says nothing, so such a record still joins either side, a device
+  before a website. A short name both kinds share is matched among the other records first and among its websites
+  next, so the answer never depends on whether a source's name sorts before the website's. Between machines nothing
+  changed: a computer known by its short name alone joins the first machine of that name by source and id, and the
+  others are possible matches. Known limit: a server listed as `kibana` and its site `kibana.example.com` are two
+  assets until a source gives the server's FQDN or an administrator merges them.
+- A dot does not make a domain (`split_host_name`, #7272): a name is read as a first label and a domain only when it
+  is a host name. A display name such as `sam.doe_AndroidForWork_11/2/2026` has no hostname key, so the device is
+  never taken for the one named `sam`. The endpoint, scanner and cloud imports split names with the same function.
+  An open case whose stored gate decision matched such a device on that piece of its name stops listing it at the
+  next view build (`ctem_primary_assets.without_misread_names`).
 - One computer its EDR recorded again (#6627): the one case where two ids of one source are one thing. All the
   records of an EDR with the same device id are compared together (`replacement_chain`); when each one's last report
   is at or before the next one's first, they are one asset. A missing date or any overlap (two live clones of an
@@ -409,7 +425,7 @@ records several sources hold on one thing into one canonical thing; the store of
   that keeps its key keeps its own owner, else takes the other's, and a later split gives it back. Links to primary
   assets, decisions and SBOMs sit on the records. An open sensor gap of an asset that is gone is judged on the asset
   its record is in now, and a case opened on the name of a replaced record finds the joined asset by that name
-  (`case_assets.lookup_names`).
+  (`ctem_case_assets.lookup_names`).
 - The all-zero device id is dropped by the normaliser for every source (#6627), so it never merges two records.
 - Code repositories (#1554): a row of category `source_code` and subcategory `code_repository` is keyed
   `repository`, `host/owner/repo` (GitLab `host/group/subgroup/project`) read from its URL, else from a name shaped
@@ -741,7 +757,7 @@ at the end of every rebuild, and of every row write that replaces or writes an a
   ecosystems are two software, each with its own versions and asset counts. A record stored before the ecosystem
   was a key is split by the next rebuild (`ensure_built` probes for one). `get_software` takes `npm:tar` or a purl;
   an ambiguous bare name answers its candidates. The vendor key is the folded publisher (#4119,
-  `inventory_rows.publisher_key`): `Google LLC`, `Google, LLC` and `Google` are one software, and an empty
+  `ctem_case_versions.publisher_key`): `Google LLC`, `Google, LLC` and `Google` are one software, and an empty
   vendor joins the single record of the same product and ecosystem whose vendor is known (two publishers sharing
   a product name stay two). Twins synced before the fold are merged by the next rebuild (`ensure_built` probes
   with `has_unfolded_publisher_record`): a hand-typed record is kept first, else the one already keyed by the
@@ -776,7 +792,8 @@ read (`ensure_built` finds an installation without a version and rebuilds once).
 
 **The upgrade rebuild never runs in a read (#4138).** When `ensure_built` finds a store an older release built
 (`needs_upgrade_rebuild`: an installation with no version, a mixed ecosystem record, an unfolded publisher, a
-certificate publisher, assets sharing a serial, a device id or a MAC address no possible match names, #6616, a record
+certificate publisher, an asset merged on a hostname that today's rules split, #4627 and #7272, assets sharing a
+serial, a device id or a MAC address no possible match names, #6616, a record
 keyed on the all-zero device id, or an EDR's records in turn still on several assets, #6627), it
 schedules `schedule_upgrade_rebuild` and answers at once: the read serves what the store holds. The background
 task runs once per organization and process, in its own session, takes the organization lock with
@@ -836,7 +853,7 @@ for `unknown`. A Software row whose sources include `manual` carries Remove, whi
 
 Next slice: the `tech_stack` profile rows migrated to manual software
 and the concept retired, every reader moved to the Software entity, the CVE matcher of the CTEM case source
-(`cases_source.read_open_issues`, `metrics_collector._profile_tech_stack`) included (3). Platform
+(`ctem_cases_source.read_open_issues`, `ctem_metrics_collector._profile_tech_stack`) included (3). Platform
 events for software writes are not raised yet: no subscriber needs them before slice 3.
 
 ## 10. OpenCRQ alignment
