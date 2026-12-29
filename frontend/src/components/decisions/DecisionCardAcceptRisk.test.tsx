@@ -1,4 +1,7 @@
 // Accepting the risk on a CTEM remediation decision card (#5174): a reason and a review date, never sent without both.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 
@@ -91,6 +94,15 @@ describe("the accept-risk option of a remediation decision (#5174)", () => {
     expect(screen.getByTestId("rf-refusal")).toHaveTextContent("past the latest day allowed");
     fireEvent.change(screen.getByTestId("rf-needs-text"), { target: { value: "Another reason" } });
     expect(seen).toHaveBeenCalled();
+  });
+
+  // UX round 2 B1 of #7286: error-primary reads 3.77:1 on the light expanded row and 4.01:1 on the dark dialog.
+  it("draws both refusal lines in the error tone that reads 4.5:1, never error-primary", () => {
+    const source = readFileSync(resolve(process.cwd(), "src/components/decisions/DecisionCard.tsx"), "utf8");
+    const refusals = source.split("\n").filter((line) => line.includes("-refusal`}"));
+    expect(refusals).toHaveLength(2);
+    for (const line of refusals) expect(line).toContain("text-feedback-error-tertiary");
+    expect(source).not.toMatch(/(^|[\s:"])text-feedback-error-primary/);
   });
 
   it("opens on the end date the option carries, past 90 days, and sends it (#7270)", () => {

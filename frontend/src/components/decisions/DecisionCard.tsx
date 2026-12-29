@@ -507,7 +507,7 @@ export function DecisionCard({
             </div>
           )}
           {answerError && (
-            <p className="content-compact text-feedback-error-primary" role="alert" data-testid={`${testId}-refusal`}>
+            <p className="content-compact text-feedback-error-tertiary" role="alert" data-testid={`${testId}-refusal`}>
               {answerError}
             </p>
           )}
@@ -546,7 +546,7 @@ export function DecisionCard({
 
       {/* A refusal with no option panel open (a free answer) is said above the text, never lost (#5653). */}
       {answerError && !confirming && (
-        <p className="content-compact text-feedback-error-primary" role="alert" data-testid={`${testId}-refusal`}>
+        <p className="content-compact text-feedback-error-tertiary" role="alert" data-testid={`${testId}-refusal`}>
           {answerError}
         </p>
       )}
