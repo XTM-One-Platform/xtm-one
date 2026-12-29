@@ -18,8 +18,9 @@ blank: its front queries fields the tag's backend lacks. Here both halves come f
    so every page renders signed in (no sign-in form). ``/lab/theme/dark`` and ``/lab/theme/light`` set the admin's
    theme and redirect to the page named by ``?next=`` (default the dashboard).
 6. Seed (``SEED``): one label, one vocabulary entry, then one FILLED and one EMPTY entity per main type
-   (Organization, Individual, Sector, System, Report, Indicator, Malware). Each page is logged
-   ``seeded opencti page <label>: <url>`` (the service's ``session_log``: the start answer lists them).
+   (Organization, Individual, Sector, Indicator, System, Malware, Vulnerability, Report), plus one filled attack
+   pattern and one filled intrusion set. Each page is logged ``seeded opencti page <label>: <url>`` (the service's
+   ``session_log``: the start answer lists the last 12, the log lists them all).
    A PR adds its own seed in ``opencti-lab-seed.json`` at this checkout's root (``LAB_OPENCTI_SEED`` names
    another file): ``[{"label": ..., "query": "mutation ...", "variables": {...}, "path": "/dashboard/.../{id}"}]``,
    ``{id}`` being the ``id`` of the mutation's first field.
@@ -34,6 +35,11 @@ blank: its front queries fields the tag's backend lacks. Here both halves come f
    with the lab's pinned node once the backend is healthy, with ``OPENCTI_URL`` (the backend), ``OPENCTI_TOKEN``
    (the lab admin's token) and ``LAB_PREVIEW_URL`` in its environment, so no node is needed in another image and
    no seed is hand-ported to GraphQL. A non-zero exit is logged and skipped; ``path`` names the page it fills.
+9. Counterparts (``COUNTERPARTS``, #7248): OpenCTI is connected to an OpenAEV and an OpenCRQ this script serves on
+   ``XTM_STUB_PORT``, so the counterpart card and emblem (feature flag ``XTM_COUNTERPARTS``) render from fixed data.
+   The filled vulnerability is in both products, the empty one in neither (the not-found state), and OpenAEV answers
+   the filled malware with a type OpenCTI does not know. ``LAB_OPENCTI_XTM=off`` in the service's ``env`` leaves
+   both products not connected.
 """
 
 from __future__ import annotations
@@ -55,6 +61,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -127,6 +134,7 @@ def backend_env(encryption_key: str) -> dict[str, str]:
         "MINIO__ACCESS_KEY": "opencti",
         "MINIO__SECRET_KEY": "lab-only-opencti-s3",
         "MINIO__BUCKET_NAME": f"{PREFIX}-bucket",
+        **xtm_env(),
     }
 
 
@@ -140,26 +148,34 @@ FILLED_DESCRIPTION = (
 )
 INDICATOR_PATTERN = "[ipv4-addr:value = '198.51.100.7']"
 
-#: (label, mutation field, input type, route of its page, filled input, empty input). Order matters: the report
-#: links the filled organization and malware seeded before it.
-TYPES: tuple[tuple[str, str, str, str, dict, dict], ...] = (
+#: (label, mutation field, input type, route of its page, filled input, empty input or None for no empty entity).
+#: Order matters: the report links the filled organization and malware seeded before it, and the start answer lists
+#: the last 12 pages only, so the types that carry a counterpart come late.
+TYPES: tuple[tuple[str, str, str, str, dict, dict | None], ...] = (
     ("Organization", "organizationAdd", "OrganizationAddInput", "/dashboard/entities/organizations/{id}",
      {"description": FILLED_DESCRIPTION, "x_opencti_organization_type": "vendor", "x_opencti_score": 80}, {}),
     ("Individual", "individualAdd", "IndividualAddInput", "/dashboard/entities/individuals/{id}",
      {"description": FILLED_DESCRIPTION}, {}),
     ("Sector", "sectorAdd", "SectorAddInput", "/dashboard/entities/sectors/{id}",
      {"description": FILLED_DESCRIPTION}, {}),
-    ("System", "systemAdd", "SystemAddInput", "/dashboard/entities/systems/{id}",
-     {"description": FILLED_DESCRIPTION}, {}),
-    ("Malware", "malwareAdd", "MalwareAddInput", "/dashboard/arsenal/malwares/{id}",
-     {"description": FILLED_DESCRIPTION, "malware_types": ["ransomware"], "is_family": True,
-      "aliases": ["LabLocker", "LL-26"]}, {}),
     ("Indicator", "indicatorAdd", "IndicatorAddInput", "/dashboard/observations/indicators/{id}",
      {"description": FILLED_DESCRIPTION, "pattern_type": "stix", "pattern": INDICATOR_PATTERN,
       "x_opencti_main_observable_type": "IPv4-Addr", "x_opencti_score": 75, "indicator_types": ["malicious-activity"],
       "valid_from": "2026-11-01T00:00:00.000Z"},
      {"pattern_type": "stix", "pattern": "[domain-name:value = 'empty.lab.example']",
       "x_opencti_main_observable_type": "Domain-Name"}),
+    ("System", "systemAdd", "SystemAddInput", "/dashboard/entities/systems/{id}",
+     {"description": FILLED_DESCRIPTION}, {}),
+    ("Malware", "malwareAdd", "MalwareAddInput", "/dashboard/arsenal/malwares/{id}",
+     {"description": FILLED_DESCRIPTION, "malware_types": ["ransomware"], "is_family": True,
+      "aliases": ["LabLocker", "LL-26"]}, {}),
+    # Named by their CVE: a counterpart is looked up by it. The empty one is the object no product holds.
+    ("Vulnerability", "vulnerabilityAdd", "VulnerabilityAddInput", "/dashboard/arsenal/vulnerabilities/{id}",
+     {"name": "CVE-2024-3400", "description": FILLED_DESCRIPTION}, {"name": "CVE-2023-4966"}),
+    ("Attack pattern", "attackPatternAdd", "AttackPatternAddInput", "/dashboard/techniques/attack_patterns/{id}",
+     {"description": FILLED_DESCRIPTION, "x_mitre_id": "T1486"}, None),
+    ("Intrusion set", "intrusionSetAdd", "IntrusionSetAddInput", "/dashboard/threats/intrusion_sets/{id}",
+     {"description": FILLED_DESCRIPTION}, None),
     ("Report", "reportAdd", "ReportAddInput", "/dashboard/analyses/reports/{id}",
      {"description": FILLED_DESCRIPTION, "report_types": ["threat-report"], "published": "2026-11-10T09:00:00.000Z",
       "confidence": 80},
@@ -180,11 +196,13 @@ def seed_plan(label_id: str | None) -> list[dict]:
     plan: list[dict] = []
     for label, field, input_type, path, filled, empty in TYPES:
         for state, extra in (("filled", filled), ("empty", empty)):
+            if extra is None:
+                continue
             data = {"name": f"Lab {label} ({state})", **extra}
             if state == "filled" and label_id:
                 data["objectLabel"] = [label_id]
             plan.append({"label": f"{label} {state}", "query": mutation(field, input_type), "variables": {"input": data},
-                         "path": path, "kind": f"{label.lower()}-{state}"})
+                         "path": path, "kind": f"{label.lower().replace(' ', '-')}-{state}"})
     return plan
 
 
@@ -291,6 +309,132 @@ def created_id(answer: dict) -> str:
 
 def page_url(base: str, path: str, entity_id: str) -> str:
     return f"{base}{path.replace('{id}', entity_id)}" if path and entity_id else ""
+
+
+# --- Counterparts ---------------------------------------------------------------------------------------------------
+
+#: The OpenAEV and the OpenCRQ this lab connects OpenCTI to: one stub on this port answers both lookups.
+XTM_STUB_PORT = 3502
+XTM_STUB_URL = f"http://127.0.0.1:{XTM_STUB_PORT}"
+XTM_STUB_TOKEN = "lab-only-opencrq-token-never-used-outside-the-lab"
+XTM_SWITCH = "LAB_OPENCTI_XTM"
+#: OpenAEV's lookup routes (``/api/tenants/<tenant>/xtm/objects/<path>``) and the kind each one looks up.
+OPENAEV_PATHS = {"assets": "ASSET", "attack-patterns": "ATTACK_PATTERN", "vulnerabilities": "VULNERABILITY",
+                 "threats": "THREAT", "alerts": "ALERT"}
+#: A type no OpenCTI release maps to a label.
+UNKNOWN_TYPE = "lab_unknown_type"
+#: The namespace STIX derives its deterministic ids in (OASIS_NAMESPACE of OpenCTI's schema/general.js).
+STIX_NAMESPACE = uuid.UUID("00abedb4-aa42-466c-9c01-fed23315a9b7")
+#: The external reference URL an incident carries to match the inject below.
+ALERT_URL = "https://siem.lab.example/alerts/1"
+
+
+def stix_id(stix_type: str, name: str, **discriminators: str) -> str:
+    """The standard id OpenCTI gives an entity of that name (schema/identifier.js): threats are looked up by it."""
+    data = json.dumps({"name": name.strip().lower(), **discriminators}, sort_keys=True, separators=(",", ":"))
+    return f"{stix_type}--{uuid.uuid5(STIX_NAMESPACE, data)}"
+
+
+#: What each product holds: (product, kind, key, object type, name, facts). The types are the raw values the products
+#: send, and the numbers sit below, at and above 1,000. The campaign, the threat actor group and the alert have no
+#: seeded page: a PR whose seed file creates one of that name (or an incident with ALERT_URL) finds it.
+COUNTERPARTS: tuple[tuple[str, str, str, str, str, dict[str, str]], ...] = (
+    ("openaev", "ASSET", "lab system (filled)", "asset", "lab-system",
+     {"simulations": "7", "last_simulation": "2026-12-01T09:00:00Z", "findings": "999"}),
+    ("openaev", "VULNERABILITY", "CVE-2024-3400", "vulnerability", "CVE-2024-3400",
+     {"simulations": "12", "last_simulation": "2026-12-01T09:00:00Z", "findings": "12345", "affected_assets": "1000"}),
+    ("openaev", "ATTACK_PATTERN", "T1486", "attack_pattern", "Data Encrypted for Impact",
+     {"simulations": "1234", "last_simulation": "2026-12-01T09:00:00Z"}),
+    ("openaev", "THREAT", stix_id("intrusion-set", "Lab Intrusion set (filled)"), "scenario", "Lab intrusion scenario",
+     {"simulations": "4", "last_simulation": "2026-12-01T09:00:00Z"}),
+    ("openaev", "THREAT", stix_id("malware", "Lab Malware (filled)"), UNKNOWN_TYPE, "Object of an unknown type",
+     {"simulations": "1"}),
+    ("openaev", "ALERT", ALERT_URL, "inject", "Lab inject", {"last_simulation": "2026-12-01T09:00:00Z"}),
+    ("opencrq", "ASSET", "lab system (filled)", "asset", "lab-system",
+     {"annual_loss": "1000", "risk_scenarios": "2", "fix_value": "950"}),
+    ("opencrq", "VULNERABILITY", "CVE-2024-3400", "vulnerability", "CVE-2024-3400",
+     {"annual_loss": "128400000", "risk_scenarios": "3", "fix_value": "4250000"}),
+    ("opencrq", "THREAT", stix_id("intrusion-set", "Lab Intrusion set (filled)"), "intrusion-set",
+     "Lab Intrusion set", {"annual_loss": "2750000", "risk_scenarios": "5"}),
+    ("opencrq", "THREAT", stix_id("campaign", "Lab Campaign"), "campaign", "Lab Campaign", {"risk_scenarios": "1"}),
+    ("opencrq", "THREAT", stix_id("threat-actor", "Lab Threat actor", opencti_type="Threat-Actor-Group"),
+     "threat-actor", "Lab Threat actor", {"risk_scenarios": "1"}),
+)
+
+
+def xtm_connected() -> bool:
+    """Whether the lab connects OpenCTI to the stub (``LAB_OPENCTI_XTM=off``: neither product is connected)."""
+    return os.environ.get(XTM_SWITCH, "on").strip().lower() not in ("off", "0", "false", "no")
+
+
+def xtm_env() -> dict[str, str]:
+    """OpenCTI's ``xtm:*`` keys onto the stub; a release that does not know one ignores it."""
+    if not xtm_connected():
+        return {}
+    return {"XTM__OPENAEV_URL": XTM_STUB_URL, "XTM__OPENCRQ_URL": XTM_STUB_URL, "XTM__OPENCRQ_TOKEN": XTM_STUB_TOKEN}
+
+
+def counterparts(product: str, kind: object, keys: object) -> list[dict]:
+    """The objects *product* holds for *keys*, in the shape its lookup answers."""
+    wanted = {k.lower() for k in keys if isinstance(k, str)} if isinstance(keys, list) else set()
+    fact_key, fact_value = ("fact_key", "fact_value") if product == "openaev" else ("key", "value")
+    return [
+        {"object_key": key, "object_id": f"lab-{index}", "object_type": object_type, "object_name": name,
+         "object_url": f"{XTM_STUB_URL}/{product}/lab-{index}",
+         "object_facts": [{fact_key: k, fact_value: v} for k, v in facts.items()]}
+        for index, (owner, held, key, object_type, name, facts) in enumerate(COUNTERPARTS)
+        if owner == product and held == kind and key.lower() in wanted
+    ]
+
+
+def xtm_answer(method: str, target: str, body: object = None) -> object | None:
+    """The stub's JSON answer: OpenAEV's POST lookup or OpenCRQ's tRPC query; None is a 404."""
+    parts = urllib.parse.urlsplit(target)
+    route = parts.path.strip("/").split("/")
+    if method == "POST" and route[:2] == ["api", "tenants"] and route[3:5] == ["xtm", "objects"]:
+        kind = OPENAEV_PATHS.get(route[5]) if len(route) == 6 else None
+        keys = body.get("counterpart_keys") if isinstance(body, dict) else None
+        return counterparts("openaev", kind, keys) if kind else None
+    if method == "GET" and route == ["trpc", "xtm.lookup"]:
+        try:
+            query = json.loads(urllib.parse.parse_qs(parts.query).get("input", [""])[0])
+        except ValueError:
+            query = None
+        query = query if isinstance(query, dict) else {}
+        return {"result": {"data": counterparts("opencrq", query.get("kind"), query.get("keys"))}}
+    return None
+
+
+class XtmStub(http.server.BaseHTTPRequestHandler):
+    """The OpenAEV and the OpenCRQ OpenCTI is connected to."""
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - the base class's name
+        return
+
+    def _handle(self) -> None:
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"null")
+        except ValueError:
+            body = None
+        answer = xtm_answer(self.command, self.path, body)
+        data = json.dumps({"error": "not found"} if answer is None else answer).encode()
+        self.send_response(404 if answer is None else 200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = _handle
+
+
+def start_xtm_stub() -> None:
+    """Serve the stub in a thread, before the backend boots."""
+    if not xtm_connected():
+        lab.log(f"opencti-pr-head: OpenAEV and OpenCRQ not connected ({XTM_SWITCH}=off)")
+        return
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", XTM_STUB_PORT), XtmStub)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    lab.log(f"opencti-pr-head: connected to the OpenAEV and OpenCRQ stub {XTM_STUB_URL} ({len(COUNTERPARTS)} counterparts)")
 
 
 # --- GraphQL --------------------------------------------------------------------------------------------------------
@@ -871,6 +1015,7 @@ def main() -> None:
     lab.run("codegen", [str(node), str(yarn), "build:types"], cwd=graphql_dir, env=env)
     lab.run("backend-build", [str(node), "builder/builder.ts", "--development"], cwd=graphql_dir, env=env)
     encryption_key = base64.b64encode(secrets.token_bytes(32)).decode()
+    start_xtm_stub()
     lab.spawn("opencti-backend", [str(node), "--enable-source-maps", "build/back.mjs"], cwd=graphql_dir,
               env={**env, **backend_env(encryption_key)})
     lab.run("relay", [str(node), str(yarn), "relay"], cwd=front, env=env)

@@ -1574,9 +1574,26 @@ then the existing AI assessment and facts grid unchanged.
   decision, Closed, All) and the toggles (`?c_quick=`: Mine, Unassigned, Overdue,
   Critical and high; never `c_q`, the table's own search key under its `c_`
   prefix, #3319: a link that still carries the toggles in `c_q` is moved to
-  `c_quick` once). A case Waiting for decision says what it waits on, who
-  and since when (the "Waits on" column; `waiting_on` on each list row: the
-  newest unanswered waiting gate, `ctem_case_audit.open_wait`). One derivation
+  `c_quick` once). Every open case says what it waits on, never "-" (the "Waits
+  on" column, #7226): `waits_on` on each list row, on the case page and on
+  `get_ctem_case`, `{kind, facet, at, by?, gate?, ticket?}`, one reading on the
+  server (`services/ctem/reporting/case_waits.py`) that the list, the Kanban card, the
+  filter, the sort and the case page draw without deriving anything. First match
+  wins: `decision` (a gate or an open decision card, in any open state: the
+  person, else "A decision"), `read` (an agent read), `loop` (a loop run or a
+  background task it spawned: "Loop at work"), `check` (the armed reminder),
+  `ticket` (an open ticket by its key), `stalled`, `queued` or `spent` (the
+  catch-up place), then `none` ("No next check", warning tone), or `unknown` when
+  the store could not be read. The date of a `ticket` is the end of its follow-up
+  window, not an armed check: the wording says that no check is scheduled. The
+  cards and the runs are read by the stall sweep's own conditions
+  (`ctem_case_stall.open_cards`, `working_runs`), plus the cards the case page
+  lists under another key (#5740), in a fixed number of statements for a page of
+  rows, never one per case. A card is counted without the viewer's visibility: the
+  row says that a decision is waiting, never its title. `facet` is the filter's one
+  value per case: `person`, `agent`, `time`, `ticket` or `nobody`.
+  `waiting_on` stays the newest unanswered waiting gate
+  (`ctem_case_audit.open_wait`), who and since when. One derivation
   of who (#2452): `waiting_on.by` is the person the gate names (a user id),
   else the case owner, the person accountable for the case (the gate's decision
   item goes to the CTEM deciders, `ctem_access.gate_recipient`, who the owner
@@ -2971,7 +2988,7 @@ A request carries its reader (#4849): `reader` `person` (the default, every requ
 
 ### 9bis.2ter A gate's answer pairs its wait and starts the work it approves (#4655)
 
-When a person answers a CTEM gate decision (`work_item.answer_work_item`, a grouped answer per member through `ctem_decision_groups.fan_out`), `ctem_gate_answer.apply_answer` writes on the case, in the same transaction: the `answered` gate event when the newest event of that gate is an unpaired `waited` (who answered, the option), so `ctem_case_audit.open_wait` and the `waiting_on` field of the list, the overview and the case page stop naming a gate nobody owes; and, when the option starts work (any option but a decline, a park, `later` or the close option `reject_and_close`, see `ctem_gate_answer.starts_work`; on `ctem.mobilize`, any option whose key and label approve, see `ctem_gate_answer.approves_mobilize`, #6637), the move of a `waiting_decision` case to the gate's next status (`ctem_case_status.GATE_NEXT`, `validating` for `ctem.validation.non_readonly`) or `analyzing`. The case keeps `waiting_decision` while another decision of the case or an evidence request is still open. A decline, a park or a free-text answer moves nothing: the "Gate answered" run decides (#1675). The run's own `answered` gate write is then a retry of the same decision and is recorded once (`_same_gate`). A new gate the run files parks the case on it again (`after_gate`). The waits answered before the fix are paired at upgrade: `ctem_gate_answer.run_upgrade_repair` (once per `UPGRADE_REPAIR_VERSION`, one replica under an advisory lock, a Redis marker) writes the `answered` event of each open case's unpaired `waited` gate whose items are all closed and whose newest decision row is answered, dated at the answer; the case status is left as it is.
+When a person answers a CTEM gate decision (`work_item.answer_work_item`, a grouped answer per member through `ctem_decision_groups.fan_out`), `ctem_gate_answer.apply_answer` writes on the case, in the same transaction: the `answered` gate event when the newest event of that gate is an unpaired `waited` (who answered, the option), so `ctem_case_audit.open_wait` and the `waiting_on` field of the list, the overview and the case page stop naming a gate nobody owes; and, when the option starts work (any option but a decline, a park, `later` or the close option `reject_and_close`, see `ctem_gate_answer.starts_work`; on `ctem.mobilize`, any option whose key and label approve, see `ctem_gate_answer.approves_mobilize`, #6637), the move of a `waiting_decision` case to the gate's next status (`ctem_case_status.GATE_NEXT`, `validating` for `ctem.validation.non_readonly`) or `analyzing`. The case keeps `waiting_decision` while another decision of the case or an evidence request is still open. A decline, a park or a free-text answer moves nothing: the "Gate answered" run decides (#1675). The run's own `answered` gate write is then a retry of the same decision and is recorded once (`_same_gate`). A new gate the run files parks the case on it again (`after_gate`), under a gate key already answered too (#7249): a `waited` write is held back only by a wait still open on the gate (`unpaired_waited`) or when the decision it names no longer waits for an answer (`ctem_gate_order.gate_item_ended`, a late retry), and `unchanged_why.gate` says which (`_gate_unchanged`). The waits answered before the fix are paired at upgrade: `ctem_gate_answer.run_upgrade_repair` (once per `UPGRADE_REPAIR_VERSION`, one replica under an advisory lock, a Redis marker) writes the `answered` event of each open case's unpaired `waited` gate whose items are all closed and whose newest decision row is answered, dated at the answer; the case status is left as it is.
 
 **A person's answer is applied from any decision of the case (#6279, #6506).** `update_ctem_case` takes `decision_item_id` on a close or an accepted risk, and the guard checks provenance only (`ctem_gate_answer.person_answered_decision`): a decision keyed `ctem:<what it decides>:<case id>` of this same case (`case_decision_key`, no list of prefixes), answered, by a user id, with no component on the person's behalf. An answer in words is read by the agent. An answer by option must be the matching one: `option_accepts` for an accept, `ctem_cases.chooses_close` for a close. A close option chosen counts for the not-relevant scoping guard, and the history evidence names the person and the decision. Another option on a card outside the gate catalog refuses the close and is named; on a catalog gate or an evidence request it supports nothing, and the close stands on its own evidence. Tests: `tests/test_ctem_close_any_case_decision_6506.py`.
 

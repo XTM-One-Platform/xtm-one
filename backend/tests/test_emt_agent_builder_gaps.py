@@ -410,6 +410,26 @@ def test_only_an_agent_builder_agent_resolves_owned_agents():
     assert resolver.keywords == {"user_id": user}
 
 
+@pytest.mark.asyncio
+async def test_an_excluded_owned_agent_resolves_to_nothing_by_id_or_slug(monkeypatch):
+    """An evaluation variant's removed handover peer: the owned path does not reach it either."""
+    from app.services.builtin_tools import handover
+
+    user = str(uuid.uuid4())
+    peer, other = _owned(), _owned("Other")
+
+    async def _resolve(reference: str, *, user_id: str):
+        return {str(peer.id): peer, peer.slug: peer, str(other.id): other}.get(reference)
+
+    monkeypatch.setattr(handover, "resolve_owned_delegation_target", _resolve)
+    resolver = owned_target_resolver(["agent_builder"], user, excluded_ids=[str(peer.id)])
+
+    assert resolver is not None
+    assert await resolver(str(peer.id)) is None
+    assert await resolver(peer.slug) is None
+    assert await resolver(str(other.id)) is other
+
+
 def _owned(name: str = "EMT Executive Assistant", *, enabled: bool = True) -> Agent:
     return Agent(id=uuid.uuid4(), name=name, slug="emt-executive-assistant", enabled=enabled)
 

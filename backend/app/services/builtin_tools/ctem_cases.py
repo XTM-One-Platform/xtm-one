@@ -1101,20 +1101,21 @@ def _same_gate(events: list[Any], gate: dict[str, Any]) -> bool:
     (no ``waited`` after it) with the same option, or with no option (a free-text
     answer the run maps to one), is that decision; another option is a new answer. A write naming its
     decision item (``work_item_id``, #6055) is never matched against the answer of another gate of the
-    same key answered with the same option (re-tests, a refiled gate).
+    same key answered with the same option (re-tests, a refiled gate). Once an event names that item, the
+    waits of the other items are left out too (#7249): the wait of the next decision never makes the answer
+    of this one new again. A ``waited`` write is decided by :func:`_gate_unchanged`.
     """
     key = str(gate.get("key") or "").strip()
     item_id = str(gate.get("work_item_id") or "").strip()
-    newest = next(
-        (
+    of_gate = [e for e in events if e.kind == "gate" and e.from_value == key]
+    if item_id:
+        named = any(getattr(e, "work_item_id", None) == item_id for e in of_gate)
+        of_gate = [
             e
-            for e in reversed(events)
-            if e.kind == "gate"
-            and e.from_value == key
-            and not (item_id and getattr(e, "work_item_id", None) not in (None, "", item_id) and e.to_value != "waited")
-        ),
-        None,
-    )
+            for e in of_gate
+            if getattr(e, "work_item_id", None) in (None, "", item_id) or (e.to_value == "waited" and not named)
+        ]
+    newest = of_gate[-1] if of_gate else None
     if newest is None:
         return False
     outcome = str(gate.get("outcome") or "")
@@ -1127,6 +1128,39 @@ def _same_gate(events: list[Any], gate: dict[str, Any]) -> bool:
         and (newest.reason or "") == (str(gate.get("by") or "").strip()[:300])
         and (newest.evidence or "") == (str(gate.get("option") or "").strip()[:300])
     )
+
+
+async def _gate_unchanged(db: Any, case_id: str, events: list[Any], gate: dict[str, Any]) -> str | None:
+    """Why this ``gate`` write adds nothing to the case, for ``unchanged_why``; ``None`` when it is written.
+
+    A ``waited`` write (#7249) is held back by a wait still open on the gate, its own or another decision's
+    (one ask, one answer, #4839: the rule ``record_gate`` applies), or because the decision it names no
+    longer waits (a late retry after the answer). The ended wait of another decision never holds it back.
+    """
+    from app.services.ctem_gate_answer import unpaired_waited
+    from app.services.ctem_gate_order import gate_item_ended
+
+    if str(gate.get("outcome") or "") != "waited":
+        return "this decision is already recorded on the gate" if _same_gate(events, gate) else None
+    key = str(gate.get("key") or "").strip()
+    item_id = str(gate.get("work_item_id") or "").strip()
+    waited = unpaired_waited(events, key)
+    if waited is None and item_id:
+        # This decision's own wait, with the answer of another one written after it (#6055).
+        own = unpaired_waited(events, key, item_id)
+        waited = own if getattr(own, "work_item_id", None) == item_id else None
+    if waited is not None:
+        holder = str(getattr(waited, "work_item_id", None) or "")
+        if item_id and holder and holder != item_id:
+            return (
+                f"the gate already has a wait with no answer yet, recorded for the decision {holder}: "
+                "a second one is not written while it is open"
+            )
+        return "the gate already has this wait, with no answer yet"
+    item = _uuid(item_id)
+    if item is not None and await gate_item_ended(db, case_id, item):
+        return "the decision named no longer waits for an answer, so the case is not put back to wait on it"
+    return None
 
 
 def _inconclusive_why(
@@ -1211,9 +1245,11 @@ async def case_read_extra(
     per-asset table with its provenance (#6307).
     """
     from app.services import ctem_case_routing as routing
+    from app.services import ctem_case_stall as stall
     from app.services import ctem_case_versions as case_versions
     from app.services import ctem_gate_order
     from app.services import ctem_version_match as matching
+    from app.services.ctem.reporting import case_waits
 
     if case.remediation_kind == "upgrade" and (not running or not running.get("versions")):
         # No asset reports the product: the case's own signals may name the running version (#3244),
@@ -1279,6 +1315,13 @@ async def case_read_extra(
     follow_up = await _ticket_follow_up(db, case)
     if follow_up is not None:
         extra["ticket_follow_up"] = follow_up
+    # #7226: the armed reminder the case page shows, and the one reading of what the case waits on.
+    row = {**rendered, **extra, "id": str(case.id)}
+    await stall.with_next_check(db, [row])
+    if row.get("next_check"):
+        extra["next_check"] = row["next_check"]
+    await case_waits.with_waits(db, [row], getattr(case, "organization_id", None))
+    extra["waits_on"] = row["waits_on"]
     extra.update(folded)
     return extra
 
@@ -2306,9 +2349,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         )
                 if gate is not None and not isinstance(gate, dict):
                     raise rules.CaseRuleError("gate must be an object with key and outcome")
-                if gate is not None and _same_gate(before, gate):
+                gate_why = await _gate_unchanged(db, str(case.id), before, gate) if gate is not None else None
+                if gate_why:
                     # The same decision again (a retry after a timeout, #2092): recorded once.
                     unchanged.append("gate")
+                    unchanged_why["gate"] = gate_why
                 elif gate is not None:
                     case_loop.record_gate(
                         db,

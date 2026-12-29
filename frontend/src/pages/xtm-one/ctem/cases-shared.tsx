@@ -59,7 +59,8 @@ const CASE_PRIORITY_TONE: Record<CtemCasePriority, HotTone> = {
 export const CASE_PRIORITY_LABEL: Record<CtemCasePriority, string> = {
   critical: "Critical",
   high: "High",
-  medium: "Medium",
+  // Never the bare "Medium": it is a time horizon in fr / es / ja (UX round 1 on #7242, B2).
+  medium: "Medium severity",
   low: "Low",
 };
 

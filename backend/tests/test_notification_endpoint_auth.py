@@ -301,12 +301,16 @@ def test_the_refusal_warning_is_rate_limited_and_carries_no_payload(env, caplog)
     with caplog.at_level(logging.WARNING, logger="app.services.integration_notification_auth"):
         for _ in range(3):
             assert env.client.post(SLACK_URL, content=MESSAGE).status_code == 401
-    # The record of the calls says once that this suite has no Redis.
-    (warning,) = [text for text in _warnings(caplog) if not text.startswith("Webhook calls are not recorded")]
+    # Counted on the logger under test: others say their own line once per process, whichever test comes first.
+    (warning,) = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "app.services.integration_notification_auth" and record.levelno >= logging.WARNING
+    ]
     assert SLACK_URL in warning
     assert "Signing secret" in warning
     for payload_value in (INJECTED_TEXT, "U999", "C123"):
-        assert payload_value not in warning, "the warning must not carry payload content"
+        assert all(payload_value not in text for text in _warnings(caplog)), "no warning may carry payload content"
 
 
 @pytest.mark.parametrize(

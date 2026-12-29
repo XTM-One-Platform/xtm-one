@@ -1490,15 +1490,19 @@ def missing_for_run(missing: list[str], *, ctem_work: bool) -> list[str]:
     return list(missing) if ctem_work else [path for path in missing if path not in CTEM_ONLY_FIELDS]
 
 
-def holds_ctem_tools(agent: object) -> bool:
-    """Whether *agent* holds CTEM tools: a built-in CTEM case or signal agent, or the ``ctem`` group bound (stored ids are current: migration ``u5257bltnids01``)."""
+def holds_ctem_tools(agent: object, builtin_tool_ids: object = None) -> bool:
+    """Whether *agent* holds CTEM tools: a built-in CTEM case or signal agent, or the ``ctem`` group bound (stored ids are current: migration ``u5257bltnids01``).
+
+    *builtin_tool_ids*, when given, are the groups the turn wires instead of the
+    agent's stored ones (an evaluation variant's removals applied).
+    """
     from app.services.builtin_tools.ctem import CTEM_GROUP, SIGNALS_GROUP
     from app.services.builtin_tools.ctem_cases import CTEM_CASE_AGENT_SLUGS
     from app.services.builtin_tools.ctem_signals import CTEM_SIGNAL_AGENT_SLUGS
 
     if agent is None:
         return False
-    groups = getattr(agent, "builtin_tool_ids", None)
+    groups = builtin_tool_ids if builtin_tool_ids is not None else getattr(agent, "builtin_tool_ids", None)
     if isinstance(groups, (list, tuple, set, frozenset)) and {CTEM_GROUP, SIGNALS_GROUP} & {str(g) for g in groups}:
         return True
     slug = getattr(agent, "slug", None) or ""
@@ -1534,14 +1538,17 @@ async def ctem_fleet(db: AsyncSession, fleet_id: object) -> bool:
     return is_ctem_fleet(slug=row[0], is_builtin=row[1], forked_from=row[2])
 
 
-async def ctem_work_for(db: AsyncSession, agent: object, *, fleet_id: object = None) -> bool:
+async def ctem_work_for(
+    db: AsyncSession, agent: object, *, fleet_id: object = None, builtin_tool_ids: object = None
+) -> bool:
     """Whether a run of *agent* is CTEM work (#1384): it holds CTEM tools, or its home fleet is a CTEM fleet.
 
     *fleet_id* is the home fleet the caller already resolved; without it the
     home fleet is read. The one signal every organization block reads before
-    it pushes the CTEM-only fields and the brief notice.
+    it pushes the CTEM-only fields and the brief notice. *builtin_tool_ids*: as
+    :func:`holds_ctem_tools` reads them.
     """
-    if holds_ctem_tools(agent):
+    if holds_ctem_tools(agent, builtin_tool_ids):
         return True
     if agent is None:
         return False
