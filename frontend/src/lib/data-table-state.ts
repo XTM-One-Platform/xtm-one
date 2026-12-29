@@ -10,6 +10,11 @@
  * (1-based, absent on the first page), `<prefix>size` and one repeated
  * `<prefix>f_<filter>` per selected value. A value equal to its default is
  * never written, so an untouched table leaves the URL as it was.
+ *
+ * A table may open on a filter (`defaults.filters`, #7307). That filter is a value like any
+ * other: shown, counted, removed one by one or by "Clear all filters". Once removed, its key
+ * stays in the URL with no value (`<prefix>f_<filter>=`), the way a cleared sort is `none`, so
+ * a reload, Back and a shared link keep it cleared. Without a default an empty key is no filter.
  */
 import type { SortDirection } from "./table-rows.ts";
 
@@ -31,6 +36,8 @@ export interface DataTableState {
 export interface DataTableDefaults {
   sort: DataTableSort | null;
   pageSize: number;
+  /** The filters an untouched table opens with, per filter key. */
+  filters?: Record<string, string[]>;
 }
 
 /** The localStorage prefix of a table's per-user preferences (page size, hidden columns). */
@@ -53,7 +60,14 @@ export function storedPageSize(storageKey: string | undefined, fallback: number)
 }
 
 export function initialTableState(defaults: DataTableDefaults): DataTableState {
-  return { search: "", sort: defaults.sort, page: 0, pageSize: defaults.pageSize, filters: {} };
+  return { search: "", sort: defaults.sort, page: 0, pageSize: defaults.pageSize, filters: { ...defaults.filters } };
+}
+
+/** Whether two selections of one filter hold the same values, in any order. */
+export function sameFilterValues(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((value) => right.has(value));
 }
 
 /** How many filters narrow the rows (a filter with several values counts once). */
@@ -92,11 +106,13 @@ function sameSort(a: DataTableSort | null, b: DataTableSort | null): boolean {
 /** The state a table's keys of `params` describe, its defaults for the keys absent. */
 export function readTableState(params: URLSearchParams, prefix: string, defaults: DataTableDefaults): DataTableState {
   const filterPrefix = `${prefix}f_`;
-  const filters: Record<string, string[]> = {};
+  const filters: Record<string, string[]> = { ...defaults.filters };
   for (const name of new Set(params.keys())) {
     if (!name.startsWith(filterPrefix)) continue;
     const values = params.getAll(name).filter(Boolean);
-    if (values.length > 0) filters[name.slice(filterPrefix.length)] = values;
+    const key = name.slice(filterPrefix.length);
+    // An empty value says something only over a default: that filter was cleared.
+    if (values.length > 0 || defaults.filters?.[key]) filters[key] = values;
   }
   const page = Number(params.get(`${prefix}page`));
   const size = Number(params.get(`${prefix}size`));
@@ -130,8 +146,11 @@ export function writeTableState(
   set("sort", sameSort(state.sort, defaults.sort) ? null : state.sort ? `${state.sort.key}:${state.sort.direction}` : "none");
   set("page", state.page > 0 ? String(state.page + 1) : null);
   set("size", state.pageSize !== defaults.pageSize ? String(state.pageSize) : null);
-  for (const [key, values] of Object.entries(state.filters)) {
-    for (const value of values) next.append(`${filterPrefix}${key}`, value);
+  for (const key of new Set([...Object.keys(state.filters), ...Object.keys(defaults.filters ?? {})])) {
+    const values = state.filters[key] ?? [];
+    const byDefault = defaults.filters?.[key] ?? [];
+    if (sameFilterValues(values, byDefault)) continue;
+    for (const value of values.length > 0 ? values : [""]) next.append(`${filterPrefix}${key}`, value);
   }
   return next;
 }
@@ -143,13 +162,22 @@ export function writeTableState(
  * the sort, the page size, the visibility segment, an open item. A page whose filters
  * live outside the table passes this as the table's `onClearAll`, so "Clear all filters"
  * clears what its count counts (#1001: the count stayed and the button looked dead).
+ * `defaultFilters`: the filters the table opens with, written as cleared (#7307).
  */
-export function clearFilterParams(params: URLSearchParams, keys: readonly string[], prefix = ""): URLSearchParams {
+export function clearFilterParams(
+  params: URLSearchParams,
+  keys: readonly string[],
+  prefix = "",
+  defaultFilters: DataTableDefaults["filters"] = {},
+): URLSearchParams {
   const next = new URLSearchParams(params);
   const filterPrefix = `${prefix}f_`;
   for (const name of [...new Set(next.keys())]) {
     if (name.startsWith(filterPrefix)) next.delete(name);
   }
   for (const name of [...keys, `${prefix}q`, `${prefix}page`, "q", "page"]) next.delete(name);
+  for (const [key, values] of Object.entries(defaultFilters)) {
+    if (values.length > 0) next.set(`${filterPrefix}${key}`, "");
+  }
   return next;
 }

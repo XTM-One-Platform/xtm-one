@@ -71,7 +71,7 @@ vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
 
 vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useCtemCasesApi")>()),
-  useCtemCasesForAsset: () => ({ isLoading: false, isError: false, data: { cases: [] }, refetch: () => undefined }),
+  useCtemScopedCases: () => ({ isLoading: false, isError: false, data: { cases: [] }, refetch: () => undefined }),
 }));
 
 vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({

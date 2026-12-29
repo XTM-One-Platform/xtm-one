@@ -21,6 +21,11 @@ describe("data table state in the URL", () => {
     assert.equal(params.get("view"), "waiting", "the input is never changed");
   });
 
+  it("clears a filter the table opens with through the page's own clear too (#7307)", () => {
+    const next = clearFilterParams(new URLSearchParams("t_q=x&t_f_kind=a"), [], "t_", { state: ["open"] });
+    assert.equal(next.toString(), "t_f_state=");
+  });
+
   it("writes nothing for an untouched table and keeps the other keys", () => {
     const params = new URLSearchParams("tab=usage");
     const next = writeTableState(params, "", initialTableState(defaults), defaults);
@@ -64,6 +69,46 @@ describe("data table state in the URL", () => {
     assert.deepEqual(state.sort, defaults.sort);
     assert.equal(state.page, 0);
     assert.equal(state.pageSize, 25);
+  });
+});
+
+describe("a table that opens on a filter (#7307)", () => {
+  const opened: DataTableDefaults = { ...defaults, filters: { state: ["new", "doing"] } };
+  const roundTrip = (filters: Record<string, string[]>) => {
+    const url = writeTableState(new URLSearchParams("tab=x"), "c_", { ...initialTableState(opened), filters }, opened);
+    return { url: url.toString(), filters: readTableState(new URLSearchParams(url.toString()), "c_", opened).filters };
+  };
+
+  it("opens on it, with nothing in the URL", () => {
+    assert.deepEqual(initialTableState(opened).filters, { state: ["new", "doing"] });
+    assert.deepEqual(readTableState(new URLSearchParams(), "c_", opened).filters, { state: ["new", "doing"] });
+    assert.equal(roundTrip({ state: ["doing", "new"] }).url, "tab=x", "the same values in another order are the default");
+  });
+
+  it("stays cleared after a reload, whether its values or every filter were removed", () => {
+    for (const filters of [{ state: [] }, {}] as Record<string, string[]>[]) {
+      const cleared = roundTrip(filters);
+      assert.equal(cleared.url, "tab=x&c_f_state=");
+      assert.equal(activeFilterCount(cleared.filters), 0);
+    }
+  });
+
+  it("keeps another choice, and the default beside another filter", () => {
+    assert.deepEqual(roundTrip({ state: ["done"] }), { url: "tab=x&c_f_state=done", filters: { state: ["done"] } });
+    assert.deepEqual(roundTrip({ state: ["new", "doing"], kind: ["a"] }), {
+      url: "tab=x&c_f_kind=a",
+      filters: { state: ["new", "doing"], kind: ["a"] },
+    });
+  });
+
+  it("writes the default again when it is chosen after a clear", () => {
+    const url = writeTableState(new URLSearchParams("c_f_state="), "c_", initialTableState(opened), opened);
+    assert.equal(url.toString(), "");
+  });
+
+  it("reads the links of a table without a default as before", () => {
+    assert.deepEqual(readTableState(new URLSearchParams("f_state=&f_kind=a"), "", defaults).filters, { kind: ["a"] });
+    assert.equal(writeTableState(new URLSearchParams(), "", { ...initialTableState(defaults), filters: { state: [] } }, defaults).toString(), "");
   });
 });
 

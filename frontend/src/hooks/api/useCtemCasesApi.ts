@@ -1465,67 +1465,65 @@ export function useCtemCases(options?: {
   });
 }
 
-/** The open cases of one asset or of one asset group, by id, as the server pages and sorts them (#5204, #6688). */
+/** What a page's cases are about: one asset or one asset group by id (#5204, #6688), or one primary asset by name. */
 export interface CtemCasesScope {
   assetId?: string;
   assetGroup?: string;
+  primaryAsset?: string;
 }
 
 /** A page of a server-paged case table: the API's `total` counts the whole filtered read (#5204). */
-export type CtemCasePage = CtemCaseList & { total?: number };
+type CtemCasePage = CtemCaseList & { total?: number };
 
-/** The search, sort and order of a server-paged case table. */
-export interface CtemCasesTableQuery {
-  q?: string;
-  sort?: string;
-  order?: "asc" | "desc";
+/** The search, the statuses and the sort of the cases table of one inventory page. */
+export interface CtemScopedCasesQuery {
+  q: string;
+  states: readonly string[];
+  /** A sort key of the Cases list; none = by priority, the order of the cases list the API builds. */
+  sort: { key: string; direction: "asc" | "desc" } | null;
 }
 
-function scopedCasesQuery(scope: CtemCasesScope, page: CtemCasesTableQuery): string {
-  const params = new URLSearchParams({ open_only: "true" });
+/**
+ * The Cases list read (#6141) narrowed to an inventory object (#7307): the same statuses, search, sorts and counts as
+ * the Cases page, over the cases on that object alone. `open_only` is not used: it keeps accepted and mitigated cases.
+ */
+function scopedCasesParams(scope: CtemCasesScope, query: CtemScopedCasesQuery): string {
+  const params = new URLSearchParams(
+    ctemCasesListParams({
+      scope: "all",
+      toggles: [],
+      filters: { status: query.states },
+      q: query.q,
+      sort: query.sort ?? { key: "priority", direction: "desc" },
+      group: null,
+    }),
+  );
   if (scope.assetId) params.set("asset_id", scope.assetId);
   if (scope.assetGroup) params.set("asset_group", scope.assetGroup);
-  if (page.q?.trim()) params.set("q", page.q.trim());
-  if (page.sort) {
-    params.set("sort", page.sort);
-    params.set("order", page.order ?? "asc");
-  }
+  if (scope.primaryAsset?.trim()) params.set("primary_asset", scope.primaryAsset.trim());
   return params.toString();
 }
 
-const scopeReady = (scope: CtemCasesScope) => Boolean(scope.assetId || scope.assetGroup);
-
 /**
- * One page of the open cases on one asset (an issue the caller sees is about it, #1178) or on any asset of an asset
- * group, each case once (#5204): paged and sorted on the server, `total` the whole filtered set.
+ * One page of the cases on an asset (an issue the caller sees is about it, #1178), on any asset of an asset group, or
+ * reaching a primary asset (#1980 S2), each case once: filtered, sorted, counted by status and paged on the server.
  */
-export function useCtemCasesForAsset(scope: CtemCasesScope, page: CtemCasesTableQuery & { offset: number; limit: number }) {
-  const query = scopedCasesQuery(scope, page);
-  return useQuery<CtemCasePage>({
-    queryKey: ["ctem-cases", "scoped", query, page.offset, page.limit],
-    queryFn: () => api.get(`/ctem-cases?limit=${page.limit}&offset=${page.offset}&${query}`),
-    enabled: scopeReady(scope),
+export function useCtemScopedCases(scope: CtemCasesScope, query: CtemScopedCasesQuery, page: { offset: number; limit: number }) {
+  const params = scopedCasesParams(scope, query);
+  return useQuery<CtemCasesListPage>({
+    queryKey: ["ctem-cases", "scoped", params, page.offset, page.limit],
+    queryFn: () => api.get(`/ctem-cases?limit=${page.limit}&offset=${page.offset}&${params}`),
+    // Never read without its object: the answer would be every case.
+    enabled: Boolean(scope.assetId || scope.assetGroup || scope.primaryAsset?.trim()),
     placeholderData: keepPreviousData,
     retry: ctemCasesRetry,
     throwOnError: false,
   });
 }
 
-/** Every open case of the scope, in the table's sort, read page by page: the CSV export (#5204). */
-export async function readEveryScopedCase(scope: CtemCasesScope, page: CtemCasesTableQuery): Promise<CtemCaseSummary[]> {
-  return readEveryMatch(scopedCasesQuery(scope, page));
-}
-
-/** The cases one of whose issues reaches a primary asset: the primary asset page (#1980 S2). */
-export function useCtemCasesForPrimaryAsset(primaryAsset: string | undefined) {
-  const name = primaryAsset?.trim() ?? "";
-  return useQuery<CtemCaseList>({
-    queryKey: ["ctem-cases", "primary-asset", name],
-    queryFn: () => readAllCtemCases(`primary_asset=${encodeURIComponent(name)}`),
-    enabled: name !== "",
-    retry: ctemCasesRetry,
-    throwOnError: false,
-  });
+/** Every case the table's filters keep, in its sort, read page by page: the CSV export (#5204). */
+export async function readEveryScopedCase(scope: CtemCasesScope, query: CtemScopedCasesQuery): Promise<CtemCaseSummary[]> {
+  return readEveryMatch(scopedCasesParams(scope, query));
 }
 
 /**
