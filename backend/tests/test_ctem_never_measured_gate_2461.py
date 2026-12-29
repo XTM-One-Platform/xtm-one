@@ -15,8 +15,8 @@ from app.agents import builtin_agents as ba
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import work_item
-from app.services.ctem.scoping import control_signals
 from app.services.ctem.core import card_leads
+from app.services.ctem.scoping import control_signals
 from app.services.organization import profile as org_context
 
 _PERSONA = Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"

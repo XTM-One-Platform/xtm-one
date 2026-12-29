@@ -557,6 +557,7 @@ def _hand_draft_card(item: Any, case_id: str, *, ended: str, now: datetime) -> b
     the PIR standing case keeps its card open, the ended case named as closed and its
     content flagged for removal; ``ctem_case_id`` moves to a case still served.
     """
+    from app.services.decision_ask import MAX_CONTEXT_CHARS, full_context, lead_full_context
     from app.services.work_item import stamped_note
 
     payload = dict(item.payload or {})
@@ -574,11 +575,8 @@ def _hand_draft_card(item: Any, case_id: str, *, ended: str, now: datetime) -> b
         item.payload = payload
         named = [f"CTEM case {c}" for c in others] + ([f"the PIR standing case {standing}"] if standing else [])
         line = DRAFT_KEPT_NOTE.format(case_id=case_id, ended=ended, others=", ".join(named))
-        ask = dict(item.ask or {})
-        if ask:
-            context = str(ask.get("context") or "")
-            ask["context"] = f"{line}\n{context}" if context else line
-            item.ask = ask
+        if isinstance(item.ask, dict) and item.ask:
+            item.ask = lead_full_context(dict(item.ask), line, full_context(item.ask), MAX_CONTEXT_CHARS)
         note = stamped_note(line, now)
         item.description = f"{note}\n\n{item.description}" if item.description else note
         return False

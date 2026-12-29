@@ -50,7 +50,6 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.cases import decision_notes
-from app.services.ctem.decisions import validation_leads
 from app.services.ctem.core.card_leads import NOT_PLAYABLE_LEAD, OTHER_SCENARIO_LEAD, PARTIAL_LEAD, has_lead
 
 logger = logging.getLogger(__name__)
@@ -773,7 +772,7 @@ def not_playable_line(
     # #5093: an inject disabled for safety carries a payload: never counted as one without.
     missing = max(int(found.get("techniques_missing") or 0) - disabled, 0)
     total = found.get("techniques_total") or 0
-    line = f"{validation_leads.NOT_PLAYABLE_LEAD} {missing} of {total} techniques have no payload"
+    line = f"{NOT_PLAYABLE_LEAD} {missing} of {total} techniques have no payload"
     if disabled:
         line += f"; {disabled} {'is' if disabled == 1 else 'are'} disabled for safety"
     items = [item for item in playable_items(found.get("playable_tests")) if _plain(item)]
@@ -1022,7 +1021,7 @@ def partial_line(found: Mapping[str, Any]) -> str:
     playable = found.get("techniques_playable") or 0
     total = found.get("techniques_total") or 0
     gap = untested(found)
-    line = f"{validation_leads.PARTIAL_LEAD} {playable} of {total} techniques are playable"
+    line = f"{PARTIAL_LEAD} {playable} of {total} techniques are playable"
     if gap["count"]:
         line += f"; {gap['count']} will not be tested: {gap['brief']}"
     return f"{line}."
@@ -2551,7 +2550,7 @@ def complete_ask(
         # what will not be tested, and the completion is offered only while it can still add a payload.
         head = partial_line(found)
         rest = full_context(out)
-        if not has_lead(rest, validation_leads.PARTIAL_LEAD):
+        if not has_lead(rest, PARTIAL_LEAD):
             # #5507: the agent's question, where it states the blocker, is never lost to the stock one.
             rest = _with_agent_question(ask, rest)
         out["question"] = PARTIAL_QUESTION
@@ -2570,7 +2569,7 @@ def complete_ask(
         head = not_playable_line(found, threat, checks_ran=checks_ran, package=named_package)
         # The agent's whole context, its part the card cut included (#2800).
         rest = full_context(out)
-        if not has_lead(rest, validation_leads.NOT_PLAYABLE_LEAD):
+        if not has_lead(rest, NOT_PLAYABLE_LEAD):
             rest = _with_agent_question(ask, rest)
         out["question"] = NOT_PLAYABLE_QUESTION
         if patch_case:
@@ -2579,7 +2578,7 @@ def complete_ask(
             )
         else:
             out["options"], out["recommendation"] = _threat_options(ask, scenario=found)
-        if not has_lead(rest, validation_leads.NOT_PLAYABLE_LEAD):
+        if not has_lead(rest, NOT_PLAYABLE_LEAD):
             keep = _keeps_sentence if patch_case else None
             out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=keep)
     return out
@@ -2612,13 +2611,13 @@ def _scoped_card(
     if found is not None and is_partial(found):
         detail = untested_detail(found)
         head = scoped_partial_line(found, approved) if approved else partial_line(found)
-        lead = validation_leads.PARTIAL_LEAD
+        lead = PARTIAL_LEAD
         # #6110: an agent count of untested techniques that differs from the scenario record names it.
         out = _reconciled_counts(out, untested(found)["count"])
     elif found and found.get("techniques_total") is not None and not found.get("playable"):
         named_package = bool(package and package.get("name") and package.get("name") == threat)
         head = not_playable_line(found, threat, checks_ran=checks_ran, package=named_package)
-        lead = validation_leads.NOT_PLAYABLE_LEAD
+        lead = NOT_PLAYABLE_LEAD
     else:
         return out
     rest = full_context(out)
@@ -2709,7 +2708,7 @@ def scoped_partial_line(found: Mapping[str, Any], approved: int) -> str:
     gap = untested(found)
     noun = "step" if approved == 1 else "steps"
     line = (
-        f"{validation_leads.PARTIAL_LEAD} this launch plays the {approved} approved {noun} only. Whole scenario, not this launch: "
+        f"{PARTIAL_LEAD} this launch plays the {approved} approved {noun} only. Whole scenario, not this launch: "
         f"{playable} of {total} techniques are playable"
     )
     if gap["count"]:

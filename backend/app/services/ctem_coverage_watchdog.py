@@ -30,7 +30,6 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.services.ctem.validation import missing_scenario as ctem_missing_scenario
 from app.services.ctem.core.card_leads import MISSING_LEAD, has_lead
 
 logger = logging.getLogger(__name__)

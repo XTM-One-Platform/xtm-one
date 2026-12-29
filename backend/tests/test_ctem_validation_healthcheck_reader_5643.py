@@ -21,8 +21,8 @@ import pytest
 
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import work_item as work_item_mod
-from app.services.ctem.validation import scenario_ask
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import scenario_ask
 
 _NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 _SCENARIO_ID = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"

@@ -32,6 +32,8 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from app.services.ctem.core.card_leads import INACTIVE_LEAD, LEFT_OUT_LEAD, SCOPE_LEAD
+
 logger = logging.getLogger(__name__)
 
 #: The option key of the sample run the platform adds.
@@ -52,9 +54,6 @@ RESCOPE_NOTE = (
     f"'{RESCOPE_LABEL}', or answer the same close again to confirm it"
 )
 #: The leads of the platform lines this module writes, removed before each re-write.
-SCOPE_LEAD = "Validation scope:"
-LEFT_OUT_LEAD = "Sample group not offered:"
-INACTIVE_LEAD = "Executor inactive:"
 _LEADS = (SCOPE_LEAD, LEFT_OUT_LEAD, INACTIVE_LEAD)
 #: Words of a free text that ask for another scope rather than a close.
 _RESCOPE_WORDS = re.compile(

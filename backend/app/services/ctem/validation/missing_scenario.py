@@ -7,11 +7,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-#: The first words of the context of a card whose case has no scenario yet.
-MISSING_LEAD = "Scenario missing:"
+from app.services.ctem.core.card_leads import MISSING_LEAD, has_lead
 
-
-#: The question of that card: none of its options launches anything.
+#: The question of a card whose case has no scenario yet: none of its options launches anything.
 MISSING_QUESTION = "No OpenAEV scenario was built for this threat: how should the case go on?"
 
 
@@ -51,7 +49,7 @@ def missing_line(package: Mapping[str, Any]) -> str:
 
 
 def scenario_missing_ask(ask: Mapping[str, Any], package: Mapping[str, Any]) -> dict[str, Any]:
-    """*ask* rewritten to the "Scenario missing" card (pure, idempotent): the platform line, then the agent's context."""
+    """*ask* rewritten to the "Scenario missing" card (pure, idempotent): the agent's context with the platform line."""
     from app.services.decision_ask import full_context, lead_full_context
 
     out = dict(ask)
@@ -59,6 +57,6 @@ def scenario_missing_ask(ask: Mapping[str, Any], package: Mapping[str, Any]) -> 
     out["options"] = [dict(option) for option in MISSING_OPTIONS]
     out["recommendation"] = "A"
     rest = full_context(out)
-    if not rest.startswith(MISSING_LEAD):
+    if not has_lead(rest, MISSING_LEAD):
         out = lead_full_context(out, missing_line(package), rest, _MAX_CONTEXT_CHARS)
     return out

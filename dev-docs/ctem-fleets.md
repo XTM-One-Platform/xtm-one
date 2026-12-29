@@ -190,7 +190,8 @@ Common rules:
   the work done from an open case). A case never waits
   on nobody: the hourly case sweep raises `ctem_case.stalled` on an open case
   with no open needs_human `ctem:` item of the case (a decision flagged stale
-  by a retarget does not count), no armed `ctem-loop-reminder:` timer and no case event for
+  by a retarget does not count, nor one answered with a `keeps_waiting` option and
+  blocked on no item, #7227: the run applies that answer), no armed `ctem-loop-reminder:` timer and no case event for
   `CTEM_CASE_STALL_HOURS` (default 6), once per stall window, and the owning
   fleet re-runs its loop. A case no loop run worked for one window (in its
   state for as long) is raised the same way whatever its case events, so a

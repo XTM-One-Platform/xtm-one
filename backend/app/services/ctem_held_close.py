@@ -37,8 +37,8 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.services.ctem.core.card_leads import PREVIOUS_ANSWER_LEAD
 from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
+from app.services.ctem.core.card_leads import PREVIOUS_ANSWER_LEAD
 from app.services.ctem.scoping.stale_decisions import DECISION_PREFIX, JOINED_AT_KEY, joined_signals
 from app.services.ctem_decision_retarget import NOT_APPLIED_EVIDENCE
 

@@ -71,7 +71,6 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.validation import card_warnings
 from app.services.ctem.core.card_leads import (
     DETAIL_LEAD,
     FINDINGS_LEAD,
@@ -86,6 +85,7 @@ from app.services.ctem.core.card_leads import (
     VERDICT_LEAD,
     WARNING_LEAD,
 )
+from app.services.ctem.validation import card_warnings
 
 logger = logging.getLogger(__name__)
 

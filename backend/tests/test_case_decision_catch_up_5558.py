@@ -29,8 +29,8 @@ from app.models.user import User
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services import ctem_execution_failure_link as link
 from app.services import work_item_case_decision_fold as fold
-from app.services.ctem.decisions import execution_failure_cases
 from app.services.ctem.core import card_leads
+from app.services.ctem.decisions import execution_failure_cases
 from app.services.decision_ask import FULL_CONTEXT_FIELD
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner

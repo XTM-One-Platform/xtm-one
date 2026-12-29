@@ -24,8 +24,8 @@ from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services import ctem_execution_failure_link as link
 from app.services import work_item_case_decision_fold as fold
 from app.services.builtin_tools import ctem_cases
-from app.services.ctem.decisions import execution_failure_cases
 from app.services.ctem.core import card_leads
+from app.services.ctem.decisions import execution_failure_cases
 from tests.test_case_decision_catch_up_5558 import _database, _item, _world
 
 NOW = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)

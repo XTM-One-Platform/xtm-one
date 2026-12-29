@@ -20,13 +20,14 @@ from typing import Any, cast
 import pytest
 
 from app.services import ctem_card_quality as quality
-from app.services import ctem_case_assets, ctem_case_delete, ctem_control_measurement, ctem_coverage_watchdog
+from app.services import ctem_case_assets, ctem_case_delete, ctem_control_measurement
 from app.services import ctem_execution_failure_link as link
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
 from app.services import work_item_case_decision_fold as fold
 from app.services.ctem.core.card_leads import PLATFORM_LEADS, UNANSWERED_LINE
 from app.services.ctem.signals import version_card
+from app.services.ctem.validation import missing_scenario
 from app.services.decision_ask import (
     MAX_CONTEXT_CHARS,
     compose_context,
@@ -219,7 +220,7 @@ def test_the_writer_is_told_when_the_card_shows_none_of_its_context() -> None:
 def test_each_line_of_the_platform_is_known_by_its_first_words() -> None:
     lines = [
         ctem_control_measurement.card_line(10),
-        ctem_coverage_watchdog.missing_line({"name": "APT-X"}),
+        missing_scenario.missing_line({"name": "APT-X"}),
         scenario_mod.partial_line(_first_card()),
         scenario_mod.scoped_partial_line(_first_card(), 14),
         link.cases_line(2),
