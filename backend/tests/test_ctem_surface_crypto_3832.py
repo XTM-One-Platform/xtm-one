@@ -16,10 +16,12 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from app.integrations.providers.censys.crypto import censys_chain_fingerprints, from_censys
 from app.integrations.providers.censys.surface import _CENSYS_SEARCH_PAGES, CensysSurfaceReader
 from app.integrations.providers.shodan.crypto import from_shodan
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_surface_crypto as crypto
-from app.services.ctem_signal_sources import SURFACE_READERS
-from app.services.ctem_surface_crypto import TlsPosture
+from app.services.ctem.cases import observed_hosts
+from app.services.ctem.scoping import surface_source
+from app.services.ctem.signals.signal_sources import SURFACE_READERS
+from app.services.ctem.surface import attack_surface as surface
+from app.services.ctem.surface import surface_crypto as crypto
+from app.services.ctem.surface.surface_crypto import TlsPosture
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 4, 7, 0, tzinfo=UTC)
@@ -27,7 +29,7 @@ READ = "shodan|corp.example"
 # Group names, as TLS registries spell them (not secrets: kept off key= lines for the secret scan).
 GROUPS = ("x25519", "X25519MLKEM768")
 CLASSICAL_GROUP, HYBRID_GROUP = GROUPS
-PREVIOUS = surface.PreviousPass(at=NOW - timedelta(days=1), statuses={READ: "complete"})
+PREVIOUS = observed_hosts.PreviousPass(at=NOW - timedelta(days=1), statuses={READ: "complete"})
 
 
 def _profile() -> oc.OrganizationProfile:
@@ -408,7 +410,7 @@ async def test_a_failed_censys_scope_is_unread_and_a_refused_credential_stops(mo
 def test_censys_is_a_supported_reader_and_its_token_carries_the_organization() -> None:
     from app.integrations.providers.censys import censys_params, parse_censys_token
 
-    assert "censys" in surface.SUPPORTED_PROVIDERS
+    assert "censys" in surface_source.SUPPORTED_PROVIDERS
     assert import_module(SURFACE_READERS["censys"]).READER is CensysSurfaceReader
     assert parse_censys_token("org-1||p|a||t") == ("org-1", "p|a||t")
     assert parse_censys_token("pat") == ("", "pat")

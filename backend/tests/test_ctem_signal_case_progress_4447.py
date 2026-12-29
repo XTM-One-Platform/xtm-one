@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from app.services import ctem_signals as signals
+from app.services.ctem.signals import signals
 
 OPENED = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 

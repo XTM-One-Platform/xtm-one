@@ -25,10 +25,10 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-from app.services import ctem_case_loop as loop
-from app.services import ctem_scope_gate as gate
 from app.services import pir_desk_case_fold as pir
 from app.services import work_item_case_decision_fold as fold
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import threat_keys
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner
@@ -135,9 +135,9 @@ def test_a_hunt_signal_keys_its_case_on_the_opencti_id_without_a_stix_type() -> 
         evidence={"pir": "PIR-1"},
         dedupe_key=f"pir-desk:hunt:{THREAT}",
     )
-    assert loop.opencti_threat_key(signal, "manual") == f"manual:threat/opencti:{THREAT}"
+    assert threat_keys.opencti_threat_key(signal, "manual") == f"manual:threat/opencti:{THREAT}"
     signal.dedupe_key = ""
-    assert loop.opencti_threat_key(signal, "manual") == ""
+    assert threat_keys.opencti_threat_key(signal, "manual") == ""
 
 
 # -- PostgreSQL ------------------------------------------------------------------------------------

@@ -16,7 +16,7 @@ _AEV_CVE_FINDINGS_FILTER = {
 
 #: The server-side window of ``/api/findings/search``: ``finding_updated_at`` is the queryable
 #: time (OpenAEV #9233 moves it on each occurrence). Any later write moves it too, so the rows it
-#: keeps are a superset; :func:`~app.services.ctem_cases_source._seen_since` then keeps a finding by its last detection,
+#: keeps are a superset; :func:`~app.services.ctem.cases.cases_source._seen_since` then keeps a finding by its last detection,
 #: ``finding_last_seen``, when OpenAEV answers it (OpenAEV #9846).
 _AEV_FINDING_UPDATED_AT = "finding_updated_at"
 

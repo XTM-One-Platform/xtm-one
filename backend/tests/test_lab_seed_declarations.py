@@ -4124,7 +4124,7 @@ def _ctem_sample_module(monkeypatch):
 
 def test_the_ctem_sample_scores_a_blind_spot_and_a_moving_history(monkeypatch):
     """OpenAEV missing on its primary stages, Validation null, one stage up and one down, every day scored."""
-    from app.services.ctem_scoring import compute_posture
+    from app.services.ctem.core.scoring import compute_posture
 
     sample = _ctem_sample_module(monkeypatch)
     assert sample.VERTICAL == "cyber" and sample.PRESENT == ("opencti",)
@@ -4291,7 +4291,7 @@ def test_the_large_ctem_facts_lay_counts_over_the_live_cyber_facts_and_move_no_s
     """``LAB_CTEM_POSTURE_HISTORY=1`` without a CTEM sample switch: each stage shows a count of 1,000 and more."""
     import asyncio
 
-    from app.services.ctem_scoring import compute_posture
+    from app.services.ctem.core.scoring import compute_posture
 
     module, _ = _lab_asgi_module(monkeypatch)
     original = module.ctem_metrics.build_posture_for_user
@@ -4353,7 +4353,7 @@ def test_the_ctem_module_labs_answer_every_stage_card_with_no_fetch_override(mon
     import asyncio
 
     from app.api.v1.ctem_metrics import _stage_display
-    from app.services.ctem_scoring import compute_posture
+    from app.services.ctem.core.scoring import compute_posture
 
     module, _ = _lab_asgi_module(monkeypatch)
     original = module.ctem_metrics.build_posture_for_user
@@ -4426,7 +4426,7 @@ def test_the_large_ctem_facts_name_only_displayed_cyber_count_facts():
     """Every key of ``LARGE_FACTS`` is a count fact the stage card lists, so each shows on ``/ctem/<stage>``."""
     import importlib.util
 
-    from app.services.ctem_verticals import STAGE_FACTS
+    from app.services.ctem.core.verticals import STAGE_FACTS
 
     spec = importlib.util.spec_from_file_location("lab_ctem_sample_large", LAB.parent / "ctem_sample.py")
     module = importlib.util.module_from_spec(spec)
@@ -4537,7 +4537,7 @@ def test_the_ctem_sample_state_answers_no_product_only_when_asked(monkeypatch):
     import asyncio
 
     from app.api.v1 import ctem_metrics
-    from app.services.ctem_scoring import compute_posture
+    from app.services.ctem.core.scoring import compute_posture
 
     original = ctem_metrics.build_posture_for_user
     module, _ = _lab_asgi_module(monkeypatch)
@@ -4830,7 +4830,7 @@ def test_the_ctem_findings_answer_the_cyber_collection_only_when_asked(monkeypat
     import asyncio
 
     from app.api.v1 import ctem_metrics
-    from app.services.ctem_scoring import compute_posture
+    from app.services.ctem.core.scoring import compute_posture
 
     original = ctem_metrics.build_posture_for_user
     module, _ = _lab_asgi_module(monkeypatch)
@@ -4996,8 +4996,8 @@ def test_the_ctem_actions_seed_stores_a_ready_artifact_per_stage_and_a_briefing_
 
     from app.agents.builtin_agents import _EXPOSURE_BRIEFING_SCHEMA, _STAGE_ASSESSMENT_SCHEMA
     from app.api.v1.ctem_metrics import _BRIEFING_AGENT_SLUG, _parse_briefing
-    from app.services.ctem_scoring import STAGE_KEYS
-    from app.services.ctem_verticals import CTEM_STAGE_AGENT_SLUGS
+    from app.services.ctem.core.scoring import STAGE_KEYS
+    from app.services.ctem.core.verticals import CTEM_STAGE_AGENT_SLUGS
 
     module = _seed_ctem_actions_module()
     assert module.BRIEFING_SLUG == _BRIEFING_AGENT_SLUG
@@ -5163,7 +5163,7 @@ def test_lab_ctem_kev_tailored_narrows_the_cyber_kev_count_to_the_saved_stack(mo
     import asyncio
 
     from app.api.v1 import ctem_metrics
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.cases import stack_matcher
 
     original = ctem_metrics.build_posture_for_user
     module, _ = _lab_asgi_module(monkeypatch)
@@ -5182,7 +5182,7 @@ def test_lab_ctem_kev_tailored_narrows_the_cyber_kev_count_to_the_saved_stack(mo
         return stack
 
     monkeypatch.setattr(ctem_metrics, "build_posture_for_user", collect)
-    monkeypatch.setattr(ctem_metrics_collector, "_organization_software", read_stack)
+    monkeypatch.setattr(stack_matcher, "organization_software", read_stack)
     assert module.tailored_ctem_posture({"LAB_CTEM_KEV_TAILORED": "on"}) is True
     facts, present = asyncio.run(ctem_metrics.build_posture_for_user(None, "u", "cyber"))
     assert present == {"opencti", "openaev"}

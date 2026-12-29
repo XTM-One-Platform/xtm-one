@@ -17,8 +17,8 @@ from typing import Any, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization.profile import PROFILE_ASSET_CAP, AssetEntry, OrganizationProfile
 
 TODAY = date(2026, 12, 18)

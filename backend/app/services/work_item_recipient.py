@@ -33,7 +33,7 @@ The recipient is resolved at the write, in this order:
 3. the owner of the writing agent, for a personal agent; for a company-managed
    agent (#2367) its owner is the seed account that stands for the platform,
    never a decider, so the item goes instead to the CTEM ``decide`` groups
-   (``ctem_access.gate_recipient``) when the agent holds CTEM tools or its
+   (``access.gate_recipient``) when the agent holds CTEM tools or its
    home fleet is a CTEM fleet, else to the person its assignment run acts for
    (the triggering user, else the run-as user, #2422; the seed account only
    when it is that chosen person, never as the assignment owner standing in),
@@ -331,7 +331,7 @@ async def _company_agent_may_name(
     if person.id == _persons_fleet_owner(fleet):
         return True
     if _is_ctem(agent, fleet):
-        from app.services import ctem_access
+        from app.services.ctem.core import access as ctem_access
 
         return await ctem_access.group_right(db, person.id) == "decide"
     return False
@@ -370,7 +370,7 @@ async def _company_agent_recipient(
     fleet's owner is the seed account too); else ``None``: the administrators.
     A failed read is ``None``, never a widening.
     """
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     try:
         fleet = await _home_fleet(db, agent)

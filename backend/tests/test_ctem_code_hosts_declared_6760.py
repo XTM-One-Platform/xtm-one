@@ -15,9 +15,9 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.inventory import sync as osync
 from app.services.inventory.connectors import code
 

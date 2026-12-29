@@ -14,8 +14,8 @@ from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
 from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.providers.opencti import signal_resync as opencti_resync
-from app.services import ctem_signal_purge as purge
-from app.services import ctem_signal_resync as resync
+from app.services.ctem.scheduling import signal_purge as purge
+from app.services.ctem.scheduling import signal_resync as resync
 from tests.test_ctem_purge_module_artifacts_2857 import ADMIN, _sessions, job  # noqa: F401 (fixture)
 from tests.test_ctem_signal_resync import NOW, _one_source, _Session
 
@@ -94,7 +94,7 @@ async def test_a_job_cut_after_two_routes_keeps_them_and_names_the_restart(
     async def _held(_sessions: Any) -> int:
         return 0
 
-    monkeypatch.setattr("app.services.ctem_signal_resync.reraise_held", _held)
+    monkeypatch.setattr("app.services.ctem.scheduling.signal_resync.reraise_held", _held)
     first, second = WORLD[0], WORLD[1]
 
     async def _cut(*, progress: Any, on_counts: Any, **_kw: Any) -> dict[str, Any]:

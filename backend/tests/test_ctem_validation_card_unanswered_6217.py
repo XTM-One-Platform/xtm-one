@@ -11,8 +11,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from app.services import ctem_card_quality as quality
 from app.services.ctem.core import card_leads
+from app.services.ctem.decisions import card_quality as quality
 from app.services.decision_ask import MAX_CONTEXT_CHARS, normalize_ask
 from tests.test_ctem_validation_card_subject_6211 import _QUESTION, _SECOND, _WHY_NOW, _card
 

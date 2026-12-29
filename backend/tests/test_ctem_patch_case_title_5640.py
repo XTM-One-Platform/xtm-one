@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_audit as audit
-from app.services import ctem_patch_case_title as titles
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import patch_case_title as titles
 
 CVE_A, CVE_B = "CVE-2026-1001", "CVE-2026-2002"
 
@@ -102,7 +102,7 @@ class _Session:
 
 
 async def test_retitle_refreshes_the_open_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_decision_retitle
+    from app.services.ctem.cases import decision_titles
 
     case = _case()
     refreshed: list[tuple[str, str]] = []
@@ -124,7 +124,7 @@ async def test_retitle_refreshes_the_open_decisions(monkeypatch: pytest.MonkeyPa
     session: Any = _Session()
     session.begin_nested = lambda: _Nested()
     monkeypatch.setattr(titles, "_case_reads", reads)
-    monkeypatch.setattr(ctem_decision_retitle, "refresh_open_decisions", refresh)
+    monkeypatch.setattr(decision_titles, "refresh_open_decisions", refresh)
     assert await titles.retitle_patch_case(session, case) is True
     new = f"Patch {CVE_A} and {CVE_B} on 6 devices"
     assert case.title == new
@@ -132,12 +132,12 @@ async def test_retitle_refreshes_the_open_decisions(monkeypatch: pytest.MonkeyPa
 
 
 async def test_set_case_title_records_one_title_event(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_decision_retitle
+    from app.services.ctem.cases import decision_titles
 
     async def refresh(db: Any, case_id: Any, old: str, new: str, **_: Any) -> int:
         return 0
 
-    monkeypatch.setattr(ctem_decision_retitle, "refresh_open_decisions", refresh)
+    monkeypatch.setattr(decision_titles, "refresh_open_decisions", refresh)
     case = _case()
     session: Any = _Session()
     assert await titles.set_case_title(

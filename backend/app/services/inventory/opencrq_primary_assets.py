@@ -175,7 +175,7 @@ def preload() -> None:
     """#5703: import, once at the worker's start, what :func:`_opencrq_connection` and
     :func:`_list_primary_assets` import lazily.
 
-    The first CTEM signal inbox prepare reached them (``ctem_scope_gate_store.prepare_shared_reads``
+    The first CTEM signal inbox prepare reached them (``scope_gate_store.prepare_shared_reads``
     -> ``read_scenarios``) and paid the import of every integration provider on the event loop, holding
     it for seconds while the worker's other runs waited. The imports stay lazy in the functions (an
     import cycle at module load otherwise); after this call each is a dictionary lookup.

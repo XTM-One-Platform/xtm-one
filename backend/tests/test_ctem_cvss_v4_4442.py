@@ -15,11 +15,12 @@ from app.integrations.providers.github import deliveries as github
 from app.integrations.providers.github import dependabot_gone as gone
 from app.integrations.providers.opencti import vulnerability_reads
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases_source as source
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_signal_listeners as listeners
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem_scope_gate import case_cve_ids
+from app.services.ctem.cases import cases_source as source
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.risks import signal_facts
+from app.services.ctem.scoping.scope_gate import case_cve_ids
+from app.services.ctem.signals import signal_listeners as listeners
 
 NOW = datetime.now(UTC)
 
@@ -64,7 +65,7 @@ def _member(external_id: str, evidence: dict[str, Any]) -> tuple[SourceIssue, li
         name="tar",
         assets=("filigran/xtm-one",),
         first_seen_at=NOW,
-        **source.signal_own_facts(evidence),
+        **signal_facts.signal_own_facts(evidence),
     )
     return issue, case_cve_ids("tar", None, evidence)
 

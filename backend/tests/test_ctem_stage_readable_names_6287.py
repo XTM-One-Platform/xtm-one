@@ -152,7 +152,7 @@ async def test_the_stage_read_names_the_three_overdue_cases(monkeypatch: pytest.
     async def _org(_db: Any) -> uuid.UUID:
         return uuid.uuid4()
 
-    monkeypatch.setattr("app.services.ctem_access.reads_organization", _reads)
+    monkeypatch.setattr("app.services.ctem.core.access.reads_organization", _reads)
     monkeypatch.setattr("app.services.organizations.primary_organization_id", _org)
     monkeypatch.setattr(ctem_metrics, "_run_unreadable", lambda _r: False)
     monkeypatch.setattr(ctem_metrics, "_apply_auth_coverage", lambda _r, parsed: parsed)
@@ -173,7 +173,7 @@ async def test_a_reader_without_the_case_right_gets_no_titles(monkeypatch: pytes
     async def _reads(_db: Any, _user: Any) -> bool:
         return False
 
-    monkeypatch.setattr("app.services.ctem_access.reads_organization", _reads)
+    monkeypatch.setattr("app.services.ctem.core.access.reads_organization", _reads)
     monkeypatch.setattr(ctem_metrics, "_run_unreadable", lambda _r: False)
     monkeypatch.setattr(ctem_metrics, "_apply_auth_coverage", lambda _r, parsed: parsed)
     db = _Db([_remediation_run()])

@@ -17,7 +17,7 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_owner as owner_of
+from app.services.ctem.cases import case_owner as owner_of
 from tests.test_ctem_case_owner import Session, _sweep
 
 SAM = uuid.uuid4()

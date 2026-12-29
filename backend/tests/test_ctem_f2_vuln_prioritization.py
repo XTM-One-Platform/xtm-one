@@ -160,7 +160,7 @@ def test_pir_flag_run_is_held_to_the_policy_floor():
 
 
 def test_routing_facts_carry_no_value():
-    from app.services.ctem_signals import routing_facts
+    from app.services.ctem.signals.signals import routing_facts
 
     assert routing_facts({"cisa_kev": True, "epss_score": 0.5, "stix_type": "sighting", "software": ["x"]}) == {
         "kev": True,

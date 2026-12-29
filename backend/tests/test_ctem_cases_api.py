@@ -18,11 +18,13 @@ from app.api import deps
 from app.api.v1 import ctem_cases as api_module
 from app.core.database import get_db
 from app.models.ctem_case import CASE_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_ticketing as ticketing
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_merge
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.scoping import case_history
+from app.services.ctem.ticketing import ticketing
 
 ORG = uuid.uuid4()
 NOW = datetime.now(UTC)
@@ -112,7 +114,7 @@ def api(monkeypatch):
     monkeypatch.setattr(api_module, "get_primary", _primary)
     monkeypatch.setattr(store, "list_cases", _list)
     monkeypatch.setattr(store, "get_case", _get)
-    monkeypatch.setattr(store, "events_of", _events_of)
+    monkeypatch.setattr(case_history, "events_of", _events_of)
     # The list page reads the position columns and the newest versions record (#4671).
     monkeypatch.setattr(store, "position_events_of", _events_of)
     monkeypatch.setattr(store, "latest_versions_of", _events_of)
@@ -130,7 +132,7 @@ def api(monkeypatch):
         # The routing read (#1390) is covered in test_ctem_case_routing; the fake session has no execute().
         return {"slug": "ctem-loop", "name": "CTEM loop", "active": True}
 
-    from app.services import ctem_case_routing
+    from app.services.ctem.cases import case_routing as ctem_case_routing
 
     monkeypatch.setattr(ctem_case_routing, "owner_view", _owner_view)
 
@@ -138,7 +140,7 @@ def api(monkeypatch):
         # The caller's teams (#5271, "Mine"): none in this fake session.
         return []
 
-    from app.services import ctem_case_owner as case_owner
+    from app.services.ctem.cases import case_owner
 
     monkeypatch.setattr(case_owner, "teams_of_person", _teams_of_person)
 
@@ -149,7 +151,7 @@ def api(monkeypatch):
         # PostgreSQL session through work_item.list_work_items, which the unit shard does not have.
         return []
 
-    from app.services import ctem_case_gate_records_view
+    from app.services.ctem.decisions import case_gate_records_view as ctem_case_gate_records_view
 
     monkeypatch.setattr(ctem_case_gate_records_view, "gate_records", _gate_records)
 
@@ -165,31 +167,32 @@ def api(monkeypatch):
         # The open decision keys (#1954), read once by the case read for both reads above (#3164).
         return set()
 
-    from app.services import ctem_gate_order
+    from app.services.ctem.cases import open_gates
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open_gate_item_keys)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _open_gate_item_keys)
     # XTM One mode: the platform mode of the test settings already is xtm_one.
     monkeypatch.setattr(api_module, "_require_xtm_one", lambda: None)
 
     async def _decide(_db: object, _user_id: object) -> str:
         return "decide"  # no CTEM without a right (#2441): the caller holds decide unless a test says otherwise
 
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     monkeypatch.setattr(ctem_access, "group_right", _decide)
 
     # A write's case events (ctem_case.owner_changed on Start or a reassignment, #4053) are recorded,
     # never published: the publisher drops demo cases through its own PostgreSQL session (#3475).
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
     seen.published = []
 
-    async def _publish(pending: ctem_case_loop.PendingEvents | None) -> int:
+    async def _publish(pending: pending_events.PendingEvents | None) -> int:
         items = list(pending.items) if pending else []
         seen.published.extend(name for name, _data, _id in items)
         return len(items)
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
 
     @asynccontextmanager
     async def _detail_session() -> AsyncIterator[_Db]:
@@ -344,7 +347,7 @@ async def test_the_detail_reads_of_a_case_run_concurrently(
     async def _for_case(_db: object, _case: object, **_kw: Any) -> Any:
         return await _waits("versions", None)
 
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     monkeypatch.setattr(ticketing, "ticketing_target", _ticketing_target)
     monkeypatch.setattr(ctem_case_versions, "for_case", _for_case)
@@ -384,7 +387,7 @@ async def test_decide_sets_owner_and_due_date_and_view_is_refused(
     api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, right: str
 ) -> None:
     """#1748: a CTEM decide right writes the case like an administrator; view is read only (403)."""
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     async def _right(_db: object, user_id: object) -> str | None:
         return right if str(user_id) == str(api.user.id) else None
@@ -410,7 +413,7 @@ async def test_decide_sets_owner_and_due_date_and_view_is_refused(
 
 
 async def test_view_is_refused_on_bulk_split_and_merge(api: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     async def _right(_db: object, _user_id: object) -> str:
         return "view"
@@ -542,7 +545,7 @@ async def test_a_bulk_accept_risk_without_a_reason_writes_nothing(api):
 @pytest.fixture
 def closes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, str]]:
     """Records each close's cancel of the case's open work (#2494), as the store calls it."""
-    from app.services import ctem_case_delete
+    from app.services.ctem.cases import case_delete as ctem_case_delete
 
     seen: list[tuple[Any, str]] = []
 
@@ -598,7 +601,7 @@ async def test_a_merge_needs_every_case_visible_to_the_caller(api, monkeypatch):
     async def _merge(*_a, **kw):
         called.append(kw)
 
-    monkeypatch.setattr(store, "merge_cases", _merge)
+    monkeypatch.setattr(case_merge, "merge_cases", _merge)
     async with api.client as client:
         response = await client.post(
             "/api/v1/ctem-cases/merge", json={"target_id": str(api.case.id), "case_ids": [str(uuid.uuid4())]}
@@ -619,7 +622,7 @@ async def test_a_merge_into_a_visible_case_answers_the_survivor(api, monkeypatch
     async def _get(db: object, case_id: object, *, organization_id: object, **_options: object) -> object:
         return await real_get(db, api.case.id if case_id == other else case_id, organization_id=organization_id)
 
-    monkeypatch.setattr(store, "merge_cases", _merge)
+    monkeypatch.setattr(case_merge, "merge_cases", _merge)
     monkeypatch.setattr(store, "get_case", _get)
     async with api.client as client:
         response = await client.post(
@@ -665,7 +668,8 @@ async def test_a_ctem_reader_reads_the_case_routing_and_a_person_without_a_right
 ) -> None:
     """#5131: CTEM > Cases > Configuration shows the case routing read-only to every CTEM reader;
     the routing read is no longer administrators only, a person with no CTEM right still gets 403."""
-    from app.services import ctem_access, ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
+    from app.services.ctem.core import access as ctem_access
 
     async def _overview(_db: object, organization_id: object) -> dict[str, object]:
         assert organization_id == ORG
@@ -689,7 +693,7 @@ async def test_a_ctem_reader_reads_the_case_routing_and_a_person_without_a_right
 
 async def test_a_bulk_delete_as_administrator_answers_the_dry_run(api, monkeypatch):
     """#1723: the route selects with the filter and answers the service's dry run with the unknown ids."""
-    from app.services import ctem_case_delete as case_delete
+    from app.services.ctem.cases import case_delete
 
     api.user.is_admin = True
     calls: dict = {}

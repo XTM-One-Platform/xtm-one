@@ -25,8 +25,8 @@ the case itself:
   else from any ``ctem:`` correlation key whose last segment is a UUID, inside
   the gate catalog or not (``ctem:evidence:<case id>``, #2876), else from
   ``payload.ctem_case_id`` (#4950): the rule the
-  case side already reads its decisions by (``ctem_gate_order.pending_decisions``,
-  ``ctem_case_gate_records.other_key``). Pure.
+  case side already reads its decisions by (``gate_order.pending_decisions``,
+  ``case_gate_records.other_key``). Pure.
 * :func:`with_case_link`: the ask a decision card carries, with "Open the case"
   as its first link and any agent link to the same case dropped. Every card
   surface (Teams, Outlook, Slack, Google Chat, the email) reads ``ask.links``.
@@ -76,7 +76,7 @@ CTEM_CASE_KEY_PREFIXES: tuple[str, ...] = tuple(
 #: Every CTEM decision key starts with it: ``ctem:<what it decides>:<case id>``.
 CTEM_KEY_PREFIX = "ctem:"
 
-#: The payload field an agent's own card names its case by (``ctem_case_delete.CASE_LINK_FIELD``, #4950).
+#: The payload field an agent's own card names its case by (``case_delete.CASE_LINK_FIELD``, #4950).
 CASE_LINK_FIELD = "ctem_case_id"
 
 #: The ``kind`` of the derived case link in ``ask.links``: its button is worded from the catalog.
@@ -262,8 +262,8 @@ async def _visible(case_id: uuid.UUID, user: Any) -> dict[str, Any] | None:
 
     from app.api.v1.ctem_cases import demo_hidden_from, visible_case
     from app.core.database import async_session
-    from app.services import ctem_cases_view as view_of
-    from app.services.ctem_verticals import normalize_vertical
+    from app.services.ctem.core.verticals import normalize_vertical
+    from app.services.ctem.reporting import cases_view as view_of
 
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     try:

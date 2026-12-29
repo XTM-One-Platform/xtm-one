@@ -112,7 +112,7 @@ def vocabulary() -> dict[tuple[str, ...], str]:
     reported alone, its full name (``microsoft edge``) is.
     """
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
-    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS
+    from app.services.ctem.assets.product_identity import ECOSYSTEM_TARGETS
     from app.services.flow_import_n8n_apps import CTEM_CANDIDATES
     from app.services.inventory import security_products, systems
     from app.services.inventory.connectors import microsoft

@@ -19,12 +19,12 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   state: "Changed the state to",
   owner: "Changed the owner",
   due: "Changed the due date",
-  // The SLA followed the severity (#6869, `ctem_case_due.SLA_KIND`).
+  // The SLA followed the severity (#6869, `case_due.SLA_KIND`).
   sla: "Moved the SLA date",
   note: "Added a note",
   split: "Split an issue out",
   merged: "Merged cases",
-  // The store writes `merge` (ctem_cases_store.merge_cases, S5c).
+  // The store writes `merge` (cases_store.merge_cases, S5c).
   merge: "Merged cases",
   // The loop (CTEM-03, #857; shown by CTEM-03-UI, #892).
   signal: "A signal joined the case",
@@ -77,7 +77,7 @@ export const EVIDENCE_REQUEST_STATUS_LABEL: Readonly<Record<string, string>> = E
 
 /**
  * The evidence the store writes on a request a platform close made obsolete
- * (`ctem_cases_store.OBSOLETE_EVIDENCE_REQUEST`, #3560): never a fact to show as written.
+ * (`cases_store.OBSOLETE_EVIDENCE_REQUEST`, #3560): never a fact to show as written.
  */
 export const OBSOLETE_EVIDENCE_REQUEST = "obsolete: case closed by the platform";
 
@@ -189,13 +189,13 @@ export function caseEventSubject(event: CtemCaseEvent, t: Translate): string | n
   return null;
 }
 
-/** The stored reason of a set-apart note (`ctem_case_loop.SET_APART_REASON`), its `to` the device names or `none` (#4331, #7056). */
+/** The stored reason of a set-apart note (`product_fix_repair.SET_APART_REASON`), its `to` the device names or `none` (#4331, #7056). */
 const SET_APART_NOTE = "set apart #4331:";
 
-/** The `to` of a set-apart note that names no device any more (`ctem_case_loop.set_apart_note`). */
+/** The `to` of a set-apart note that names no device any more (`product_fix_repair.set_apart_note`). */
 const SET_APART_NONE = "none";
 
-/** The width the names are stored at (`ctem_case_loop.COLUMN_MAX`): a list this long may be cut. */
+/** The width the names are stored at (`case_events.COLUMN_MAX`): a list this long may be cut. */
 const SET_APART_NAMES_MAX = 300;
 
 /** The words of a set-apart note (#7056): the stored reason is a key, never words to show. @i18n-keys */

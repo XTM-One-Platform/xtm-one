@@ -17,8 +17,8 @@ from pydantic import ValidationError
 
 from app.integrations.providers.jira import ticketing as jira_tk
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticketing as tk
-from app.services.ctem_ticket_behaviors import TicketBehaviorFields
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing.ticket_behaviors import TicketBehaviorFields
 from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)

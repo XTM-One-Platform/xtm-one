@@ -422,7 +422,7 @@ _HITS = (
 #: #6413: a verdict over a sample was recorded as "benign: all rows" while most rows were never read.
 #: A triage verdict covers only the rows reviewed; the rest is reviewed or left open on the rule's
 #: hits item. ``record_ctem_signal`` refuses a full verdict the counts contradict
-#: (``ctem_signals.triage_coverage_refusal``).
+#: (``signals.triage_coverage_refusal``).
 _HITS_COVERAGE = (
     " A triage verdict covers only the rows you reviewed. On the hits signal and on the triage "
     "signal write rows_total, rows_reviewed and rows_not_reviewed. When a result was cut (a page, a "

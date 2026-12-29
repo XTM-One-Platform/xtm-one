@@ -18,7 +18,7 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.core.database import Base
 from app.models.ctem_signal import SCORES_DUE_KEY, CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scoping import scope_gate_store as store
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration

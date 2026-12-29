@@ -1,6 +1,6 @@
 """Remediation decision of a CTEM case (CTEM-17, gate B): decided by policy out of the box, configurable.
 
-``services/ctem_remediation_decision.py``: the gate's level or pin always
+``services/ctem/decisions/remediation_decision.py``: the gate's level or pin always
 wins; otherwise the approval threshold applies only when the organization set
 one; with none, the recommended option is applied by policy. A waiting
 decision is an ask of the unified decision system, never a CTEM-only card, and
@@ -12,7 +12,8 @@ from __future__ import annotations
 import pytest
 
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
-from app.services import ctem_remediation_decision as rd
+from app.services.ctem.cases import decision_notes
+from app.services.ctem.decisions import remediation_decision as rd
 
 #: Where each figure of the options below was read (#2935): a scenario run and two what-ifs.
 SOURCES = {
@@ -50,7 +51,7 @@ def _parsed() -> list[rd.RemediationOption]:
 
 
 def test_the_gate_key_is_in_the_ctem_catalog() -> None:
-    assert rd.GATE_KEY in CTEM_GATE_KEYS
+    assert decision_notes.GATE_KEY in CTEM_GATE_KEYS
 
 
 def test_no_threshold_is_decided_by_policy() -> None:

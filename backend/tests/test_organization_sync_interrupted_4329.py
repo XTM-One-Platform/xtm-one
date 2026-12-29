@@ -164,7 +164,8 @@ def _plan() -> SimpleNamespace:
 @pytest.fixture
 def run_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """An inbound GitHub assets run: the import writes three rows, then the source recheck runs."""
-    from app.services import audit, ctem_scope_gate_store, organizations
+    from app.services import audit, organizations
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
     from app.services.inventory import platform_import as imp
 
     state: dict[str, Any] = {"audit": [], "recheck_error": None, "preview_delay": 0.0}
@@ -346,7 +347,8 @@ def test_the_lock_refresh_beats_well_inside_the_lock_life() -> None:
 
 @pytest.mark.asyncio
 async def test_a_recheck_cut_by_a_closed_connection_ends_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_scope_gate_store, organizations
+    from app.services import organizations
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
     async def get_primary(_db: Any) -> Any:
         return SimpleNamespace(id=uuid.uuid4())
@@ -362,7 +364,8 @@ async def test_a_recheck_cut_by_a_closed_connection_ends_the_run(monkeypatch: py
 
 @pytest.mark.asyncio
 async def test_a_recheck_statement_timeout_still_halves_the_batch(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_scope_gate_store, organizations
+    from app.services import organizations
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
     batches: list[int] = []
 

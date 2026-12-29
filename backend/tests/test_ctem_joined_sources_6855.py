@@ -13,9 +13,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import ctem_signals as route
-from app.services import ctem_added_sources as added
-from app.services import ctem_signal_refused as refused
-from app.services import ctem_signals as signals
+from app.services.ctem.signals import signal_refused as refused
+from app.services.ctem.signals import signals
+from app.services.ctem.sources import added_sources as added
 
 OLD = "2026-12-20T06:00:00+00:00"
 NEW = "2026-12-27T06:00:00+00:00"

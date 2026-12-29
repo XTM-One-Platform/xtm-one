@@ -16,11 +16,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.organization import Organization
-from app.services import ctem_case_due as case_due
-from app.services import ctem_case_due_repair as due_repair
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import case_due, case_fold, case_merge, case_severity, case_topics
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.core import clock
+from app.services.ctem.scheduling import case_sweep
+from app.services.ctem.scoping import pending_events
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -67,9 +67,13 @@ async def _events(session: Any, case_id: uuid.UUID, kind: str) -> list[CtemCaseE
     return list(await session.scalars(query))
 
 
-def _breaches(events: loop.PendingEvents) -> list[tuple[str, str]]:
+def _breaches(events: pending_events.PendingEvents) -> list[tuple[str, str]]:
     """``(case id, event id)`` of each SLA breach queued on *events*."""
-    return [(str(data["case_id"]), event_id) for name, data, event_id in events.items if name == loop.CASE_SLA_BREACHED]
+    return [
+        (str(data["case_id"]), event_id)
+        for name, data, event_id in events.items
+        if name == case_topics.CASE_SLA_BREACHED
+    ]
 
 
 async def _choose(session: Any, case: CtemCase, due: datetime) -> None:
@@ -87,7 +91,7 @@ async def test_a_chosen_date_is_recorded_and_a_merge_brings_no_choice() -> None:
         await _choose(session, merged, CHOSEN)
         assert merged.due_set_by == "someone" and len(await _events(session, merged.id, "due")) == 1
 
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session, organization_id=org_id, vertical="cyber", target_id=survivor.id, source_ids=[merged.id], actor="a"
         )
         await session.commit()
@@ -95,7 +99,7 @@ async def test_a_chosen_date_is_recorded_and_a_merge_brings_no_choice() -> None:
         # The merged case's event is on the survivor; its date is still the SLA it took.
         assert len(await _events(session, survivor.id, "due")) == 1
         assert survivor.due_set_by is None
-        assert case_due.due_of(survivor) == rules.as_utc(survivor.sla_due_at) == NOW + timedelta(hours=9)
+        assert case_due.due_of(survivor) == clock.as_utc(survivor.sla_due_at) == NOW + timedelta(hours=9)
 
 
 async def test_confirming_the_date_shown_chooses_it() -> None:
@@ -131,9 +135,9 @@ async def test_a_full_split_past_its_sla_is_not_born_overdue() -> None:
             now=NOW,
         )
         await session.commit()
-        own = NOW + timedelta(hours=loop.DEFAULT_SLA_HOURS["P3"])
-        assert rules.as_utc(new.sla_due_at) == rules.as_utc(new.due_at) == own
-        assert not loop.breached(new, NOW)
+        own = NOW + timedelta(hours=case_severity.DEFAULT_SLA_HOURS["P3"])
+        assert clock.as_utc(new.sla_due_at) == clock.as_utc(new.due_at) == own
+        assert not case_severity.breached(new, NOW)
 
 
 async def test_a_fold_moves_the_due_date_and_writes_one_line() -> None:
@@ -144,16 +148,16 @@ async def test_a_fold_moves_the_due_date_and_writes_one_line() -> None:
         other = _case(org_id, "Other", "P3", NOW + timedelta(days=2))
         session.add_all([survivor, other])
         await session.commit()
-        assert await loop._fold_keeping_urgency(session, org_id, "cyber", survivor, [other], "fold", NOW)
+        assert await case_fold.fold_keeping_urgency(session, org_id, "cyber", survivor, [other], "fold", NOW)
         await session.commit()
-        assert rules.as_utc(survivor.due_at) == rules.as_utc(survivor.sla_due_at) == NOW + timedelta(days=2)
+        assert clock.as_utc(survivor.due_at) == clock.as_utc(survivor.sla_due_at) == NOW + timedelta(days=2)
         assert len(await _events(session, survivor.id, case_due.SLA_KIND)) == 1
 
 
 async def test_a_sweep_raises_a_bounded_number_of_breaches_the_most_urgent_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(loop, "SLA_BREACHES_PER_SWEEP", 2)
+    monkeypatch.setattr(case_sweep, "SLA_BREACHES_PER_SWEEP", 2)
     async with _database() as sessions, sessions() as session:
         org_id = await _org(session)
         cases = [_case(org_id, f"{s} {d}", s, NOW - timedelta(days=d)) for s, d in (("P3", 9), ("P1", 1), ("P2", 3))]
@@ -161,8 +165,8 @@ async def test_a_sweep_raises_a_bounded_number_of_breaches_the_most_urgent_first
         await session.commit()
         raised: list[list[tuple[str, str]]] = []
         for _ in range(3):
-            events = loop.PendingEvents()
-            await loop.sweep(session, events=events, now=NOW)
+            events = pending_events.PendingEvents()
+            await case_sweep.sweep(session, events=events, now=NOW)
             await session.commit()
             raised.append(_breaches(events))
         assert [sorted(case_id for case_id, _ in found) for found in raised] == [
@@ -173,40 +177,8 @@ async def test_a_sweep_raises_a_bounded_number_of_breaches_the_most_urgent_first
         # A later SLA that passes too is a breach of its own, with an id of its own.
         case_due.move_sla(cases[0], NOW + timedelta(minutes=30))
         await session.commit()
-        events = loop.PendingEvents()
-        await loop.sweep(session, events=events, now=NOW + timedelta(hours=1))
+        events = pending_events.PendingEvents()
+        await case_sweep.sweep(session, events=events, now=NOW + timedelta(hours=1))
         again = _breaches(events)
         assert [case_id for case_id, _ in again] == [str(cases[0].id)]
         assert again[0][1] != raised[1][0][1]
-
-
-async def test_the_boot_repair_settles_every_case_once_and_keeps_updated_at() -> None:
-    async with _database() as sessions:
-        async with sessions() as session:
-            org_id = await _org(session)
-            new_sla, old = NOW + timedelta(days=24), NOW - timedelta(days=24)
-            early = _case(org_id, "Early", "P3", new_sla, due_at=old, sla_breached_at=old)
-            owed = _case(org_id, "Owed", "P1", NOW - timedelta(days=1), due_at=old, sla_breached_at=old)
-            chosen = _case(org_id, "Chosen", "P3", new_sla, due_at=CHOSEN)
-            closed = _case(org_id, "Closed", "P3", new_sla, due_at=old, state="resolved")
-            session.add_all([early, owed, chosen, closed])
-            await session.flush()
-            session.add(
-                CtemCaseEvent(case_id=chosen.id, actor="someone", kind="due", at=old, to_value=CHOSEN.isoformat())
-            )
-            await session.commit()
-            ids = {c.title: c.id for c in (early, owed, chosen, closed)}
-        async with sessions() as session:
-            totals = await due_repair.repair(session, now=NOW)
-        assert totals == {"cases": 4, "repaired": 4, "chosen": 1, "breaches_owed": 1, "verticals": ["cyber"]}
-        async with sessions() as session:
-            held = {t: await session.get(CtemCase, i) for t, i in ids.items()}
-            assert held["Early"].due_at == new_sla and held["Early"].sla_breached_at is None
-            assert held["Chosen"].due_at == CHOSEN and held["Chosen"].due_set_by == "someone"
-            assert held["Closed"].due_at == new_sla
-            assert {c.updated_at for c in held.values()} == {NOW - timedelta(days=9)}
-            assert len(await _events(session, ids["Early"], case_due.SLA_KIND)) == 1
-            assert await _events(session, ids["Closed"], case_due.SLA_KIND) == []
-        async with sessions() as session:
-            again = await due_repair.repair(session, now=NOW)
-        assert again["repaired"] == 0

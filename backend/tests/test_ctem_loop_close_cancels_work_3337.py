@@ -3,7 +3,7 @@
 A passing validation (a rescan at source, a first measurement, a remediation
 reference) that moves an open case into ``resolved`` or ``mitigated_watching``
 cancels the case's open ``ctem:`` items (``needs_human`` cleared) and its armed
-timers through ``ctem_cases_store.cancel_on_close``, the helper of a person's
+timers through ``close_cancel.cancel_on_close``, the helper of a person's
 close (#2494). An item a run holds stays with that run. A failed re-test that
 reopens the case cancels nothing, and a closed case lists no pending decision.
 """
@@ -18,11 +18,14 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_delete, ctem_gate_order, roi_records
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_versions as case_versions
+from app.services import roi_records
 from app.services import work_item as work_item_service
+from app.services.ctem.assets import case_versions
+from app.services.ctem.cases import case_delete as ctem_case_delete
+from app.services.ctem.cases import case_open, first_measurement, member_close, validation_record
 from app.services.ctem.core.check_results import RESCAN_KIND
+from app.services.ctem.decisions import gate_order as ctem_gate_order
+from app.services.ctem.scoping import pending_events
 from tests.test_ctem_case_loop import CloseSession, _signal
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -110,7 +113,7 @@ def _assert_cancelled(work: dict[str, Any], case: CtemCase, state: str) -> None:
 async def test_a_rescan_pass_resolves_the_case_and_cancels_its_work(work: dict[str, Any]) -> None:
     case = _case()
     work["bind"](case)
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),  # type: ignore[arg-type]
         case,
         provider="github",
@@ -127,11 +130,11 @@ async def test_a_rescan_pass_resolves_the_case_and_cancels_its_work(work: dict[s
 async def test_a_first_measurement_pass_resolves_and_cancels(work: dict[str, Any]) -> None:
     case = _case(state="remediating")
     work["bind"](case)
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),  # type: ignore[arg-type]
         case,
         provider="opencrq",
-        kind=loop.FIRST_MEASUREMENT_KIND,
+        kind=first_measurement.FIRST_MEASUREMENT_KIND,
         ref="first-measurement:2026-12-01",
         result="passed",
         now=NOW,
@@ -143,7 +146,7 @@ async def test_a_first_measurement_pass_resolves_and_cancels(work: dict[str, Any
 async def test_a_mitigation_only_pass_watches_and_cancels(work: dict[str, Any]) -> None:
     case = _case(state="validating")
     work["bind"](case)
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),  # type: ignore[arg-type]
         case,
         provider="openaev",
@@ -163,7 +166,7 @@ async def test_a_held_item_stays_with_its_run(work: dict[str, Any]) -> None:
     work["bind"](case)
     held = _item(f"ctem:remediation:{case.id}", status="in_progress", run=uuid.uuid4())
     work["items"].append(held)
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),  # type: ignore[arg-type]
         case,
         provider="openaev",
@@ -183,7 +186,7 @@ async def test_a_held_item_stays_with_its_run(work: dict[str, Any]) -> None:
 async def test_a_failed_retest_reopens_and_cancels_nothing(work: dict[str, Any]) -> None:
     case = _case(state="resolved")
     work["bind"](case)
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),  # type: ignore[arg-type]
         case,
         provider="openaev",
@@ -200,7 +203,7 @@ async def test_a_failed_retest_reopens_and_cancels_nothing(work: dict[str, Any])
 async def test_an_inconclusive_pass_keeps_the_case_and_its_work(work: dict[str, Any]) -> None:
     case = _case(state="remediating")
     work["bind"](case)
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),  # type: ignore[arg-type]
         case,
         provider="openaev",
@@ -220,12 +223,12 @@ async def test_close_at_source_end_to_end_cancels_the_work(work: dict[str, Any])
     signal = _signal(case_id=case.id, organization_id=ORG, trigger_path="code_flaw", state="case_opened")
     member = CtemCaseIssue(case_id=case.id, source="signal", external_id=str(signal.id), open=True)
     db = CloseSession([signal], [member], [None], case)
-    closed = await loop.close_signal_members(
+    closed = await member_close.close_signal_members(
         db,  # type: ignore[arg-type]
         organization_id=ORG,
         provider="github",
         external_id="42",
-        events=loop.PendingEvents(),
+        events=pending_events.PendingEvents(),
         now=NOW,
     )
     assert closed == 1 and case.state == "resolved"
@@ -243,7 +246,7 @@ async def test_a_case_resolved_at_opening_cancels_any_work(
 
     monkeypatch.setattr(case_versions, "for_case", _for_case)
     monkeypatch.setattr(case_versions, "all_on_fixed", lambda _running: True)
-    assert await loop._resolved_on_inventory(_Session(), case, events=None, now=NOW)  # type: ignore[arg-type]
+    assert await case_open._resolved_on_inventory(_Session(), case, events=None, now=NOW)  # type: ignore[arg-type]
     assert case.state == "resolved"
     _assert_cancelled(work, case, "resolved")
 

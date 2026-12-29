@@ -22,7 +22,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import inventory_rows
 from app.services.inventory import query as q
 from app.services.software_names import normalize_software
 
@@ -67,7 +68,7 @@ async def _running(monkeypatch: pytest.MonkeyPatch, found: list[dict[str, Any]])
     async def read(*_a: Any, **_k: Any) -> list[dict[str, Any]]:
         return found
 
-    monkeypatch.setattr(versions, "_read_asset_rows", read)
+    monkeypatch.setattr(inventory_rows, "read_asset_rows", read)
     answer = await versions.read_running_versions(
         _Db(),  # type: ignore[arg-type]
         uuid.uuid4(),
@@ -127,21 +128,23 @@ async def test_a_side_by_side_older_install_in_one_reading_keeps_the_worst_statu
 
 def test_one_reading_needs_one_install_holding_the_highest_version() -> None:
     edge = "Microsoft Edge"
-    assert versions.one_reading_assets([_store("l", "152.0.1", SYNC), _row("l", "158.0.1", SYNC)], edge) == ["id-l"]
+    assert inventory_rows.one_reading_assets([_store("l", "152.0.1", SYNC), _row("l", "158.0.1", SYNC)], edge) == [
+        "id-l"
+    ]
     # A registration above the install, two installs beside a registration, registrations alone.
-    assert versions.one_reading_assets([_store("l", "158.0.1", SYNC), _row("l", "152.0.1", SYNC)], edge) == []
+    assert inventory_rows.one_reading_assets([_store("l", "158.0.1", SYNC), _row("l", "152.0.1", SYNC)], edge) == []
     two = [_store("l", "150.0.1", SYNC), _row("l", "152.0.1", SYNC), _row("l", "158.0.1", SYNC)]
-    assert versions.one_reading_assets(two, edge) == []
-    assert versions.one_reading_assets([_store("l", "152.0.1", SYNC), _store("l", "158.0.1", SYNC)], edge) == []
-    assert versions.one_reading_assets([_store("l", "152.0.1", SYNC), _row("l", "unknown", SYNC)], edge) == []
+    assert inventory_rows.one_reading_assets(two, edge) == []
+    assert inventory_rows.one_reading_assets([_store("l", "152.0.1", SYNC), _store("l", "158.0.1", SYNC)], edge) == []
+    assert inventory_rows.one_reading_assets([_store("l", "152.0.1", SYNC), _row("l", "unknown", SYNC)], edge) == []
 
 
 def test_rows_of_different_readings_keep_the_worst_status() -> None:
     # The grouped read (no newest-reading cut): an undated row beside a dated one, or two dates.
     rows = [_store("laptop", "152.0.4191.53", None), _row("laptop", "158.0.4370.61", SYNC)]
-    assert versions.one_reading_assets(rows, "Microsoft Edge") == []
+    assert inventory_rows.one_reading_assets(rows, "Microsoft Edge") == []
     mixed = [_store("laptop", "152.0.4191.53", OLD), _row("laptop", "158.0.4370.61", SYNC)]
-    assert versions.one_reading_assets(mixed, "Microsoft Edge") == []
+    assert inventory_rows.one_reading_assets(mixed, "Microsoft Edge") == []
     answer = versions.running_versions(
         versions.reading_rows(mixed), product_label="Microsoft Edge", fixed_version=FIX, with_devices=True
     )
@@ -152,10 +155,10 @@ def test_rows_of_different_readings_keep_the_worst_status() -> None:
 
 def test_the_highest_version_decides_only_among_parsed_versions() -> None:
     seen = [("unknown", "not_comparable", None), ("158.0.4370.61", "fixed", None), ("152.0.1", "below_fixed", None)]
-    assert versions.asset_verdict(seen, highest=True) == ("fixed", None, "158.0.4370.61")
-    assert versions.asset_verdict(seen, highest=False) == ("below_fixed", None, None)
+    assert inventory_rows.asset_verdict(seen, highest=True) == ("fixed", None, "158.0.4370.61")
+    assert inventory_rows.asset_verdict(seen, highest=False) == ("below_fixed", None, None)
     unparsed = [("unknown", "not_comparable", None)]
-    assert versions.asset_verdict(unparsed, highest=True) == ("not_comparable", None, None)
+    assert inventory_rows.asset_verdict(unparsed, highest=True) == ("not_comparable", None, None)
 
 
 def test_the_case_assets_read_the_same_rule() -> None:
@@ -166,7 +169,7 @@ def test_the_case_assets_read_the_same_rule() -> None:
         _row("side", "158.0.4370.61", SYNC),
         _row("old", "150.0.1", SYNC),
     ]
-    states = versions.patch_product_states("Microsoft Edge", FIX, rows)
+    states = inventory_rows.patch_product_states("Microsoft Edge", FIX, rows)
     assert states["laptop"]["seen"]["status"] == "fixed"
     assert states["laptop"]["seen"]["also_reported"] == ["152.0.4191.53"]
     assert states["side"]["seen"]["status"] == "below_fixed"
@@ -174,10 +177,10 @@ def test_the_case_assets_read_the_same_rule() -> None:
 
 
 def test_webview2_never_folds_into_microsoft_edge() -> None:
-    assert not versions.matches_case("Microsoft Edge", "Microsoft Corporation", "Microsoft Edge WebView2 Runtime")
-    assert not versions.matches_case("Microsoft Edge", "Microsoft", "Edge WebView2 Runtime")
+    assert not inventory_rows.matches_case("Microsoft Edge", "Microsoft Corporation", "Microsoft Edge WebView2 Runtime")
+    assert not inventory_rows.matches_case("Microsoft Edge", "Microsoft", "Edge WebView2 Runtime")
     folded = normalize_software("CN=Microsoft Corporation, O=Microsoft Corporation, C=US", "Microsoft.WebView2Runtime")
-    assert versions.keys_match("microsoft edge", "microsoft", folded["product"].casefold()) is False
+    assert inventory_rows.keys_match("microsoft edge", "microsoft", folded["product"].casefold()) is False
     rows = [
         _row("laptop", "120.0.1", SYNC, product="Edge WebView2 Runtime"),
         _row("laptop", "158.0.4370.61", SYNC),
@@ -187,7 +190,7 @@ def test_webview2_never_folds_into_microsoft_edge() -> None:
         product_label="Microsoft Edge",
         fixed_version=FIX,
         with_devices=True,
-        one_reading=versions.one_reading_assets(rows, "Microsoft Edge"),
+        one_reading=inventory_rows.one_reading_assets(rows, "Microsoft Edge"),
     )
     assert answer is not None
     assert answer["devices"]["id-laptop"]["versions"] == ["158.0.4370.61"]

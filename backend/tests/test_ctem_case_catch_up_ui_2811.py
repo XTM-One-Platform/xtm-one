@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_routing as routing
+from app.services.ctem.cases import case_routing as routing
 from tests.test_ctem_case_routing import LOOP, _case, _Db, _fleets, _loop
 
 

@@ -2,7 +2,7 @@
 
 /**
  * The save refusal of the ticketing project (#2887 UX B1): a ticket behaviour save (#5258) answers 422 with
- * `detail: {field: "project", code, project, message}` (backend ctem_ticketing.target_problem). The
+ * `detail: {field: "project", code, project, message}` (backend ticketing.target_problem). The
  * dialog draws it on the Project field in the reader's language, by its code, never the backend English,
  * the field path or the Jira permission names.
  */
@@ -27,7 +27,7 @@ export function ticketingRefusalOf(error: unknown): TicketingRefusal | null {
 /**
  * A save refusal of the CTEM case sync's Jira field map or assignee (#4899, #5258): `detail.field` is
  * `sync.field_map.<field id>[.<severity>]` or `sync.assignee` (backend
- * ctem_ticketing._jira_field_problem). Drawn on that control, by its code, in the reader's language.
+ * ticketing._jira_field_problem). Drawn on that control, by its code, in the reader's language.
  */
 export interface TicketingSyncRefusal {
   code: string;

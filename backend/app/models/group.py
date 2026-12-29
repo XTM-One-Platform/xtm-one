@@ -50,7 +50,7 @@ class Group(Base):
     ai_disabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=expression.false())
 
     # CTEM rights are role capabilities since #5157 (``models/role.py``,
-    # ``services/ctem_access.py``): the group carries roles, never a CTEM field.
+    # ``services/ctem/core/access.py``): the group carries roles, never a CTEM field.
 
     # People who sign in through single sign-on (OIDC or SAML) join the group
     # at every sign-in (``services/group_auto_join.py``, the one writer of the
@@ -62,7 +62,7 @@ class Group(Base):
     # a SAML-created one included) - ``GROUP_KINDS``.
     kind: Mapped[str] = mapped_column(String(20), nullable=False, default="auto", server_default="auto")
 
-    # The stable key of a group the platform seeds (``services/ctem_groups.py``,
+    # The stable key of a group the platform seeds (``services/ctem/core/groups.py``,
     # #2441: ``ctem_viewers``, ``ctem_operators``); NULL for any other group.
     # The seed finds its group by this key, never by name: an administrator may
     # rename it, never delete it (#5157).

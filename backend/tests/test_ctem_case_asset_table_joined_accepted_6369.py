@@ -13,7 +13,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.services import ctem_case_asset_table as table
+from app.services.ctem.cases import case_asset_table as table
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 LATE = (NOW - timedelta(days=1)).isoformat()

@@ -217,7 +217,7 @@ def test_the_opencti_threat_seeds_provision_and_only_listen(name):
 def test_the_threat_signal_run_listens_to_both_signal_events_with_an_explicit_cap():
     from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY
     from app.services.assignment_dispatch import assignment_concurrency_cap, seeded_trigger_config
-    from app.services.ctem_signals import SIGNAL_EVENTS
+    from app.services.ctem.signals.signals import SIGNAL_EVENTS
 
     run = _f1_assignments()["Threat signal recorded"]
     assert run["trigger_type"] == "platform_event"

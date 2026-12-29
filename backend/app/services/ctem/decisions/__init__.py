@@ -1,3 +1,2 @@
 # SPDX-License-Identifier: Apache-2.0
-
-"""The decisions a person takes on a CTEM case (``dev-docs/ctem-accepted-risks.md``)."""
+"""The CTEM decisions layer: the gates, their answers and the remediation decisions."""

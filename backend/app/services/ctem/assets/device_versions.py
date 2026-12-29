@@ -5,7 +5,7 @@
 The primary asset index holds the devices linked to a primary asset. "Every device is fixed" is a statement on the
 whole inventory, so it is read here: linked or not, by the installed software rows, the products a record declares and
 the operating system it reports. The devices are read grouped by what they run (the same versions, platform and kind),
-so ten thousand workstations on thirty versions are thirty groups. ``ctem_primary_assets.compare_devices`` judges a
+so ten thousand workstations on thirty versions are thirty groups. ``primary_assets.compare_devices`` judges a
 group by the very rule a linked device is judged by.
 """
 
@@ -118,7 +118,7 @@ class InventoryDevices:
     generation: float | None = None
     #: The installed products, the declared ones and the operating systems, by name.
     names_read: tuple[list[str], list[str], list[str]] = ([], [], [])
-    #: What the comparison built of them (``ctem_primary_assets``).
+    #: What the comparison built of them (``primary_assets``).
     indexes: Any = None
     cut: bool = False
     groups: OrderedDict[tuple[Any, ...], tuple[DeviceGroup, ...]] = field(default_factory=OrderedDict)

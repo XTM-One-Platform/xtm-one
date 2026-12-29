@@ -50,8 +50,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.sources.code_findings import FindingSpec
 from app.services.ctem.sources.schedule import ScheduledRead
-from app.services.ctem_code_findings import FindingSpec
 
 from . import client as prisma
 
@@ -345,13 +345,13 @@ async def sync(
     db: AsyncSession, organization_id: uuid.UUID, paths: tuple[str, ...], *, reader: Reader = read_alerts
 ) -> dict[str, int]:
     """Read every connected Prisma Cloud integration the sources keep and record its open alerts. Commits."""
-    from app.services import ctem_code_findings
-    from app.services.ctem.sources import connected
+    from app.services.ctem.sources import code_findings as ctem_code_findings
+    from app.services.ctem.surface import connected as ctem_connected
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     if not paths:
         return counts
-    async for source in connected.walk(db, PROVIDER, organization_id):
+    async for source in ctem_connected.walk(db, PROVIDER, organization_id):
         integration_id = source.integration_id
         if not source.token:
             counts["failed"] += 1

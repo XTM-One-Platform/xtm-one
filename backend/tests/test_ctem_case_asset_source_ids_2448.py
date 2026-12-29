@@ -17,8 +17,8 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_loop as loop
+from app.services.ctem.assets import case_assets
+from app.services.ctem.cases import validation_record
 
 NOW = datetime(2026, 11, 26, 6, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -93,7 +93,7 @@ async def test_a_validation_writes_the_source_ids_and_the_reads_keep_them() -> N
         fixed_version="2.0",
         resolution_kind=None,
     )
-    await loop.record_validation(
+    await validation_record.record_validation(
         cast(Any, db),
         cast(Any, case),
         provider="openaev",

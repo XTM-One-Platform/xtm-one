@@ -21,7 +21,7 @@ from app.agents import builtin_agents as ba
 from app.agents.openaev_detection_desk import RETEST_PREFIX
 from app.agents.retest_end_of_run import RETEST_RETIRED_INJECT_RULE
 from app.integrations.providers.openaev import build_tools, injects, simulations
-from app.services import ctem_copy_simulation
+from app.services.ctem.validation import copy_simulation as ctem_copy_simulation
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

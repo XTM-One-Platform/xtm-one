@@ -2,7 +2,7 @@
 
 """The objects a platform source holds, listed for the Open in links (#2583 point 2)."""
 
-from app.services.ctem_platform_sources import provisioned_objects
+from app.services.ctem.sources.platform_sources import provisioned_objects
 
 
 def test_lists_notifier_triggers_and_playbook_once_in_order() -> None:

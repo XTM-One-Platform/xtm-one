@@ -16,18 +16,14 @@
 from __future__ import annotations
 
 import json
-import uuid
-from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from app.agents import openaev_detection_desk as desk
-from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_detection_gap_merge as merge
+from app.services.ctem.cases import case_facts
+from app.services.ctem.cases import cases_store as store
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 SIMULATIONS = ("exercise-1", "exercise-2", "exercise-3")
@@ -163,9 +159,9 @@ async def test_an_answer_by_inject_finds_the_gap_it_was_seen_in(
 
 
 def test_the_technique_is_normalised_into_the_key() -> None:
-    assert view_of.normalised_technique("t1059.001 PowerShell") == "T1059.001"
-    assert view_of.normalised_technique("Credential dumping: LSASS") == "credential-dumping-lsass"
-    assert view_of.detection_gap_key("host-1", "T1003 (OS credential dumping)", "no_log") == "host-1:T1003:no_log"
+    assert case_facts.normalised_technique("t1059.001 PowerShell") == "T1059.001"
+    assert case_facts.normalised_technique("Credential dumping: LSASS") == "credential-dumping-lsass"
+    assert case_facts.detection_gap_key("host-1", "T1003 (OS credential dumping)", "no_log") == "host-1:T1003:no_log"
 
 
 def test_the_desk_prompt_keys_a_gap_by_what_a_person_fixes() -> None:
@@ -175,84 +171,3 @@ def test_the_desk_prompt_keys_a_gap_by_what_a_person_fixes() -> None:
 
 
 # --- the upgrade merge -------------------------------------------------------------------------
-
-T0 = datetime(2026, 12, 1, tzinfo=UTC)
-
-
-def _item(n: int, key: str, *, technique: str | None = "T1059.001", root: str | None = "no_rule", **kw: Any) -> dict:
-    payload = {"root_cause": root, "simulation_id": f"sim-{n}", "technique": technique}
-    identity = merge.item_identity(key, payload, ["Detection gap on case: x."], None)
-    return {
-        "id": f"item-{n}",
-        "created_at": T0 + timedelta(minutes=n),
-        "correlation_key": key,
-        "scope": ("u", "w", "desk", False),
-        "identity": identity,
-        **kw,
-    }
-
-
-def test_open_duplicates_merge_into_the_oldest_by_identity() -> None:
-    old = f"{merge.GAP_PREFIX}inj-1:host-1"
-    items = [
-        _item(3, f"{merge.GAP_PREFIX}inj-3:host-1"),
-        _item(1, old),
-        _item(2, f"{merge.GAP_PREFIX}inj-2:host-1"),
-        _item(4, f"{merge.GAP_PREFIX}inj-4:host-1", root="no_log"),
-        _item(5, f"{merge.GAP_PREFIX}inj-5:host-1", technique=None),
-    ]
-    plans = {p["keep"]["id"]: p for p in merge.plan_item_merges(items)}
-    assert set(plans) == {"item-1", "item-4"}
-    # No case named: the caseless key.
-    assert [d["id"] for d in plans["item-1"]["drop"]] == ["item-2", "item-3"]
-    assert plans["item-1"]["key"] == f"{merge.GAP_PREFIX}host-1:T1059.001:no_rule"
-    # A lone item still under the old key only takes the new key; an unreadable one is left alone.
-    assert plans["item-4"]["drop"] == []
-    # Idempotent: the merged item under its new key, alone, plans nothing.
-    again = [_item(1, plans["item-1"]["key"])]
-    assert merge.plan_item_merges(again) == []
-
-
-def test_a_technique_named_only_in_the_text_is_never_guessed() -> None:
-    key = f"{merge.GAP_PREFIX}inj-1:host-1"
-    text = ["Detection gap. Drafted rule: detect T1059.001 then T1003. Root cause: no_rule"]
-    assert merge.item_identity(key, {"root_cause": "no_rule"}, text, None) is None
-    assert merge.item_identity(key, {}, text, {"technique": "T1003"}) == ("host-1", "T1003", "no_rule")
-
-
-def test_configuration_items_are_never_merged() -> None:
-    assert merge.item_identity(f"{merge.GAP_PREFIX}no-platform-SIEM", {"root_cause": "no_platform"}, [], None) is None
-
-
-def test_old_case_events_are_rekeyed_and_follow_the_kept_item() -> None:
-    case_id = uuid.uuid4()
-
-    def ev(at: int, key: str, to: str, detail: dict[str, Any]) -> CtemCaseEvent:
-        return CtemCaseEvent(
-            case_id=case_id,
-            actor="desk",
-            kind="detection_gap",
-            at=T0 + timedelta(seconds=at),
-            from_value=key,
-            to_value=to,
-            evidence=json.dumps(detail),
-        )
-
-    events = [
-        ev(0, "inj-1:host-1", "no_rule", {"technique": "T1059.001", "item_id": "item-1", "simulation_id": "s1"}),
-        ev(1, "inj-2:host-1", "no_rule", {"technique": "t1059.001", "item_id": "item-2", "simulation_id": "s2"}),
-        ev(2, "inj-2:host-1", "answered:done", {}),
-    ]
-    rekeys = merge.plan_event_rekeys(events, {"item-2": "item-1"})
-    assert [(r.from_value, key, item) for r, key, item in rekeys] == [
-        ("inj-1:host-1", "host-1:T1059.001:no_rule", None),
-        ("inj-2:host-1", "host-1:T1059.001:no_rule", "item-1"),
-        ("inj-2:host-1", "host-1:T1059.001:no_rule", None),
-    ]
-    for row, key, item in rekeys:
-        row.from_value = key
-        if item:
-            row.evidence = json.dumps({**json.loads(row.evidence), "item_id": item})
-    [gap] = view_of.detection_gaps_of(events)
-    assert gap["decision_item_id"] == "item-1" and len(gap["sightings"]) == 2
-    assert gap["answer"]["outcome"] == "done"

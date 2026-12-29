@@ -21,14 +21,16 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_case_opening, ctem_signals
-from app.services import ctem_exposure_hold as hold
-from app.services import ctem_exposure_read as read
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.cases import exposure_settle, signal_admission, signal_record
+from app.services.ctem.scoping import exposure_codes, opening_pause
+from app.services.ctem.scoping import exposure_hold as hold
+from app.services.ctem.scoping import exposure_read as read
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.signals import listed_assets
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -81,13 +83,13 @@ def _world(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(store, "_scenarios_for", scenarios)
     monkeypatch.setattr(store, "default_scenario_reader", nothing)
     monkeypatch.setattr(store, "_drop_inventory_held", nothing)
-    monkeypatch.setattr(ctem_case_opening, "is_on", paused)
-    monkeypatch.setattr(hold, "publish", nothing)
+    monkeypatch.setattr(opening_pause, "is_on", paused)
+    monkeypatch.setattr(exposure_settle, "publish", nothing)
 
 
 async def _record(sessions: Any, org: uuid.UUID, path: str, external_id: str, evidence: dict[str, Any]) -> None:
     async with sessions() as db:
-        row, created = await ctem_signals.record_signal(
+        row, created = await signal_record.record_signal(
             db,
             organization_id=org,
             signal=ctem_signals.SignalInput(
@@ -103,7 +105,7 @@ async def _record(sessions: Any, org: uuid.UUID, path: str, external_id: str, ev
             recorded_via="listener",
             recorded_by=ctem_signals.SYSTEM_ACTOR,
         )
-        await store.evaluate_after_record(db, row, created=created)
+        await signal_admission.evaluate_after_record(db, row, created=created)
         await db.commit()
 
 
@@ -130,7 +132,7 @@ def _port(asset_id: str = ASSET, value: str = f"{IP}:443 (http)", protocol: str 
 
 async def _find_port(sessions: Any, org: uuid.UUID, evidence: dict[str, Any]) -> int:
     async with sessions() as db:
-        woken = await hold.note_port_finding(db, org, "openaev", evidence, integration_id=INTEGRATION)
+        woken = await exposure_settle.note_port_finding(db, org, "openaev", evidence, integration_id=INTEGRATION)
         await db.commit()
         return len(woken)
 
@@ -172,14 +174,16 @@ class _OpenAev:
 
 async def _finish(openaev: _OpenAev) -> int:
     payload = {"_openaev_event": {"event_type": "simulation_finished", "resource_id": "simulation-1"}}
-    return await hold.note_finished_scan("simulation_finished", payload, integration_id=INTEGRATION, reader=openaev)
+    return await exposure_settle.note_finished_scan(
+        "simulation_finished", payload, integration_id=INTEGRATION, reader=openaev
+    )
 
 
 async def test_a_listed_asset_waits_and_a_port_found_later_decides_it(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _database(monkeypatch) as (sessions, org):
         await _list_asset(sessions, org)
         held = await _signal(sessions)
-        assert (held.state, _code(held)) == ("to_validate", gate.EXPOSURE_NOT_CONFIRMED_CODE)
+        assert (held.state, _code(held)) == ("to_validate", exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE)
 
         assert await _find_port(sessions, org, _port()) == 1
         row = await _signal(sessions)
@@ -230,9 +234,9 @@ async def test_a_clean_scan_settles_the_asset_and_a_later_port_wakes_it(monkeypa
         await _list_asset(sessions, org)
         openaev = _OpenAev(f"{IP} (asset app): host up, no open port")
         assert await _finish(openaev) == 1
-        assert await hold.settle_held(now=NOW, reader=openaev) == {"settled": 1}
+        assert await exposure_settle.settle_held(now=NOW, reader=openaev) == {"settled": 1}
         settled = await _signal(sessions)
-        assert (settled.state, _code(settled)) == ("discarded", gate.NO_OPEN_PORT_CODE)
+        assert (settled.state, _code(settled)) == ("discarded", exposure_codes.NO_OPEN_PORT_CODE)
         (result,) = settled.evidence[listed_assets.SCAN_READS]
         assert (result["protocols"], result["ports"], result["wide"]) == (["tcp"], "top 1000", True)
 
@@ -262,11 +266,11 @@ async def test_a_scan_that_proves_nothing_leaves_the_asset_waiting(
         await _list_asset(sessions, org)
         openaev = _OpenAev(message, status=status, title=title)
         await _finish(openaev)
-        assert await hold.settle_held(now=NOW, reader=openaev) == {"waiting": 1}
+        assert await exposure_settle.settle_held(now=NOW, reader=openaev) == {"waiting": 1}
         row = await _signal(sessions)
         assert row.state == "to_validate" and len(row.evidence[listed_assets.SCAN_READS]) == 1
         # Read once: the next pass leaves it alone until a new scan ends or its rest is over.
-        assert await hold.settle_held(now=NOW + timedelta(minutes=30), reader=openaev) == {}
+        assert await exposure_settle.settle_held(now=NOW + timedelta(minutes=30), reader=openaev) == {}
 
 
 async def test_a_scan_that_counts_an_open_port_opens_the_asset(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -282,7 +286,7 @@ async def test_a_scan_that_counts_an_open_port_opens_the_asset(monkeypatch: pyte
             }
         ]
         await _finish(openaev)
-        assert await hold.settle_held(now=NOW, reader=openaev) == {"open": 1}
+        assert await exposure_settle.settle_held(now=NOW, reader=openaev) == {"open": 1}
         row = await _signal(sessions)
         assert row.state == "confirmed" and row.evidence["ports"] == ["53/udp"]
 
@@ -299,12 +303,12 @@ async def test_an_open_port_with_no_name_yet_is_said_until_the_scan_is_read_agai
             assert (await _signal(sessions)).state == "discarded"
         openaev = _OpenAev(f"{IP}: host up, 1 open port")
         await _finish(openaev)
-        assert await hold.settle_held(now=NOW, reader=openaev) == {"waiting": 1}
+        assert await exposure_settle.settle_held(now=NOW, reader=openaev) == {"waiting": 1}
         row = await _signal(sessions)
-        assert (row.state, _code(row)) == ("to_validate", gate.EXPOSURE_NOT_CONFIRMED_CODE)
+        assert (row.state, _code(row)) == ("to_validate", exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE)
         assert (row.decision or {})["reason_params"] == {"open_port": "unnamed"}
 
-        assert await hold.settle_held(now=NOW + timedelta(minutes=11), reader=openaev) == {"open": 1}
+        assert await exposure_settle.settle_held(now=NOW + timedelta(minutes=11), reader=openaev) == {"open": 1}
         assert (await _signal(sessions)).state == "confirmed"
 
 
@@ -314,7 +318,7 @@ async def test_a_scan_of_other_assets_or_an_unread_one_changes_nothing(monkeypat
         openaev = _OpenAev(f"{IP}: host up, no open port")
         openaev.asset = OTHER
         await _finish(openaev)
-        assert await hold.settle_held(now=NOW, reader=openaev) == {"waiting": 1}
+        assert await exposure_settle.settle_held(now=NOW, reader=openaev) == {"waiting": 1}
         row = await _signal(sessions)
         assert row.state == "to_validate" and read.due_scans(row.evidence) == []
 
@@ -323,7 +327,7 @@ async def test_a_scan_of_other_assets_or_an_unread_one_changes_nothing(monkeypat
 
         await _finish(openaev)
         later = NOW + timedelta(hours=1)
-        assert await hold.settle_held(now=later, reader=silent) == {"waiting": 1}
+        assert await exposure_settle.settle_held(now=later, reader=silent) == {"waiting": 1}
         assert read.due_scans((await _signal(sessions)).evidence) == [SCAN]
 
 

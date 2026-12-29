@@ -3,7 +3,7 @@
 """A ticketing system declares itself to the CTEM sync, which names none (#6760).
 
 An invented system, registered the way a provider package does it, gets every treatment
-the sync gives a known one, with no change in ``services/ctem_ticketing.py``. The second
+the sync gives a known one, with no change in ``services/ctem/ticketing/ticketing.py``. The second
 half pins what the three shipped systems declare, value for value.
 """
 
@@ -16,9 +16,9 @@ from typing import Any, ClassVar
 import pytest
 
 from app.integrations import ticketing as registry
-from app.services import ctem_ticket_contract as contract
-from app.services import ctem_ticketing as tk
-from app.services.ctem_ticket_behaviors import TicketBehaviorFields
+from app.services.ctem.ticketing import ticket_contract as contract
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing.ticket_behaviors import TicketBehaviorFields
 from app.services.organization.profile import TicketingSync
 
 INTEGRATION = str(uuid.uuid4())

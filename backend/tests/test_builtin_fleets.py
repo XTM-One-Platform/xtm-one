@@ -125,7 +125,7 @@ def test_a_fork_of_an_unseeded_fleet_names_the_ctem_loop_and_no_case_path_is_own
 
 def test_the_generic_loop_folds_the_posture_stage_analysts_under_its_posture_role():
     from app.agents.builtin_agents import CTEM_POSTURE_ORCHESTRATOR_SLUG
-    from app.services.ctem_verticals import CTEM_STAGE_AGENT_SLUGS
+    from app.services.ctem.core.verticals import CTEM_STAGE_AGENT_SLUGS
 
     fleet = next(f for f in BUILTIN_FLEETS if f["slug"] == "ctem-loop")
     parents = {m["agent"]: m.get("parent") for m in fleet["members"]}

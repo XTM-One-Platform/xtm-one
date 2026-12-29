@@ -14,8 +14,8 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_owner as owner_of
 from app.services.ctem.assets import signal_assets
+from app.services.ctem.cases import case_owner as owner_of
 from app.services.inventory import asset_owners
 from app.services.inventory.asset_owners import EffectiveOwner, GroupOwner, OwnerRef
 

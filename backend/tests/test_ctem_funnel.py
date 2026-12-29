@@ -14,10 +14,12 @@ from app.api.v1.ctem_metrics import _numeric_metrics, _stage_viz
 from app.integrations.providers.openaev import _common as openaev_common
 from app.integrations.providers.opencti import posture_reads as octi_posture
 from app.integrations.providers.opencti import stack_reads
-from app.services import ctem_metrics_collector as collector
 from app.services.asset_reachability import exposed_count, reachability_split
+from app.services.ctem.cases import stack_matcher
 from app.services.ctem.core import product_credentials
-from app.services.ctem_funnel import (
+from app.services.ctem.core.scoring import compute_posture
+from app.services.ctem.reporting import metrics_collector as collector
+from app.services.ctem.reporting.funnel import (
     EPSS_THRESHOLD,
     EXPOSED_NOT_LINKED,
     LAYERS,
@@ -26,7 +28,6 @@ from app.services.ctem_funnel import (
     NOT_CONFIGURED,
     build_funnel,
 )
-from app.services.ctem_scoring import compute_posture
 from app.services.organization.profile import AssetEntry
 
 
@@ -146,7 +147,7 @@ def test_exposed_never_increases_the_funnel():
 
 
 def _reacher(name, products, *links):
-    from app.services.ctem_primary_assets import Link, Reacher
+    from app.services.ctem.assets.primary_assets import Link, Reacher
 
     return Reacher(
         name=name,
@@ -156,7 +157,7 @@ def _reacher(name, products, *links):
 
 
 def _index(*reachers, truncated=False):
-    from app.services.ctem_primary_assets import PrimaryAssetIndex
+    from app.services.ctem.assets.primary_assets import PrimaryAssetIndex
 
     return PrimaryAssetIndex(loaded=True, reachers=list(reachers), truncated=truncated)
 
@@ -183,14 +184,14 @@ def _profile(**policy):
 
 
 def test_scope_without_links_or_policy_is_not_configured():
-    from app.services.ctem_funnel import funnel_scope
+    from app.services.ctem.reporting.funnel import funnel_scope
 
     scope = funnel_scope(profile=_profile(), index=_index(), stack=_STACK)
     assert scope == {"business": {"configured": False}, "policy": {"configured": False}}
 
 
 def test_business_scope_keeps_the_software_run_by_supporting_assets():
-    from app.services.ctem_funnel import funnel_scope
+    from app.services.ctem.reporting.funnel import funnel_scope
 
     index = _index(
         _reacher("laptop-1", ["Chrome"], ("payments", "asset_group", "Laptops")),
@@ -204,7 +205,7 @@ def test_business_scope_keeps_the_software_run_by_supporting_assets():
 
 
 def test_business_scope_without_software_inventory_says_why():
-    from app.services.ctem_funnel import SCOPE_NO_SOFTWARE, funnel_scope
+    from app.services.ctem.reporting.funnel import SCOPE_NO_SOFTWARE, funnel_scope
 
     index = _index(_reacher("laptop-1", ["Chrome"], ("payments", "asset", "laptop-1")))
     business = funnel_scope(profile=_profile(), index=index, stack=[])["business"]
@@ -213,7 +214,7 @@ def test_business_scope_without_software_inventory_says_why():
 
 
 def test_scope_emptied_over_a_software_inventory_is_a_live_zero():
-    from app.services.ctem_funnel import funnel_scope
+    from app.services.ctem.reporting.funnel import funnel_scope
 
     # The supporting asset runs nothing of the stack; the floor removes every primary asset.
     index = _index(_reacher("wiki-1", ["Confluence"], ("wiki", "asset", "wiki-1")))
@@ -230,7 +231,7 @@ def test_scope_emptied_over_a_software_inventory_is_a_live_zero():
 
 
 def test_policy_scope_applies_exclusions_criticality_and_scores():
-    from app.services.ctem_funnel import funnel_scope
+    from app.services.ctem.reporting.funnel import funnel_scope
 
     index = _index(
         _reacher("laptop-1", ["Chrome"], ("payments", "asset_group", "Laptops")),
@@ -256,7 +257,7 @@ def test_policy_scope_applies_exclusions_criticality_and_scores():
 
 
 def test_policy_scores_keep_unscored_vulnerabilities_only_when_missing_score_is_pass():
-    from app.services.ctem_funnel import funnel_scope
+    from app.services.ctem.reporting.funnel import funnel_scope
 
     index = _index(_reacher("db-1", ["OpenSSL"], ("payments", "asset", "db-1")))
     nil_cvss = {"key": ["x_opencti_cvss_base_score"], "values": [], "operator": "nil"}
@@ -272,7 +273,7 @@ def test_policy_scores_keep_unscored_vulnerabilities_only_when_missing_score_is_
 
 
 def test_policy_without_primary_assets_narrows_the_exploitable_layer():
-    from app.services.ctem_funnel import funnel_scope
+    from app.services.ctem.reporting.funnel import funnel_scope
 
     profile = _profile(exclusions=[{"kind": "product", "value": "nginx"}])
     policy = funnel_scope(profile=profile, index=_index(), stack=_STACK)["policy"]
@@ -321,7 +322,7 @@ def test_live_scope_layers_count_and_never_contradict_the_layer_above():
 
 
 def test_configured_scope_without_a_count_is_not_available_never_zero():
-    from app.services.ctem_funnel import SCOPE_NO_SOFTWARE, SCOPE_UNREAD
+    from app.services.ctem.reporting.funnel import SCOPE_NO_SOFTWARE, SCOPE_UNREAD
 
     funnel = build_funnel(
         known=100,
@@ -337,7 +338,7 @@ def test_configured_scope_without_a_count_is_not_available_never_zero():
 
 
 async def test_scope_counts_send_one_call_with_the_policy_filters(monkeypatch):
-    from app.services.ctem_funnel import funnel_scope
+    from app.services.ctem.reporting.funnel import funnel_scope
 
     index = _index(_reacher("db-1", ["OpenSSL"], ("payments", "asset", "db-1")))
     scope = funnel_scope(profile=_profile(cvss_min=7.0), index=index, stack=_STACK)
@@ -430,7 +431,7 @@ def _wire(monkeypatch, *, stack, tailored, openaev, reachability=None, rows=None
         return tailored
 
     collectors = [("opencti", fake_octi)] + ([("openaev", fake_aev)] if openaev else [])
-    monkeypatch.setattr(collector, "_organization_software", fake_stack)
+    monkeypatch.setattr(stack_matcher, "organization_software", fake_stack)
     monkeypatch.setattr(collector, "_profile_asset_rows", fake_rows)
     monkeypatch.setattr(collector, "_profile_reachability", fake_reachability)
     monkeypatch.setattr(product_credentials, "user_creds", fake_creds)

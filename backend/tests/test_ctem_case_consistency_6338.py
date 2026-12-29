@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_consistency as consistency
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.reporting import case_consistency as consistency
 
 
 def _finding(state: str = "open", **kw: Any) -> dict[str, Any]:

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The trailing `References:` line of a case note (`ctem_case_audit.readable_note`), read for a person
+ * The trailing `References:` line of a case note (`case_audit.readable_note`), read for a person
  * (UX round 1 on #4375, B2; #4437): each entry becomes a run, a work item, a decision, a case, a gate
  * or a tool by its keyword; the words written before the keyword name who wrote it; an entry no rule
  * reads keeps its own text, so a note never loses its provenance on display.

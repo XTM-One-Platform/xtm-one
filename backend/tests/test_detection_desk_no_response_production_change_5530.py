@@ -24,8 +24,8 @@ import pytest
 
 from app.agents import openaev_detection_desk as desk
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases_store as store
 from app.services.builtin_tools import ctem_cases
+from app.services.ctem.cases import cases_store as store
 from tests.test_ctem_case_tools import AGENT, _case, env  # noqa: F401 (env: fixture)
 
 SIM_X, SIM_Y = "exercise-x", "exercise-y"
@@ -35,7 +35,8 @@ PERSON_QUESTION = "Add a prevention or response action to the existing detection
 
 def _gate_env(monkeypatch: pytest.MonkeyPatch, *, waits: bool) -> None:
     """The case's fleet declares ctem.production_change, pinned to wait or to run."""
-    from app.services import ctem_case_routing, fleet_autonomy
+    from app.services import fleet_autonomy
+    from app.services.ctem.cases import case_routing as ctem_case_routing
 
     fleet_id = uuid.uuid4()
 
@@ -212,7 +213,7 @@ async def test_without_a_rule_the_gap_keeps_the_person_card(
 
 
 async def _pending(case_id: object) -> list[str]:
-    from app.services import ctem_gate_order as order
+    from app.services.ctem.decisions import gate_order as order
 
     return [str(p["key"]) for p in await order.pending_decisions(str(case_id), user_id="u1")]
 
@@ -237,7 +238,7 @@ async def test_the_rule_decision_waits_on_every_case_it_lists(
 
 
 def test_the_case_read_and_the_tool_share_the_rule_prefix() -> None:
-    from app.services import ctem_gate_order as order
+    from app.services.ctem.decisions import gate_order as order
 
     assert order.PRODUCTION_CHANGE_RULE_PREFIX == ctem_cases.PRODUCTION_CHANGE_RULE_PREFIX
     assert order.rule_change_cases(None) == set()

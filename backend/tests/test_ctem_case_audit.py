@@ -4,7 +4,7 @@
 
 from datetime import UTC, datetime
 
-from app.services import ctem_case_audit as audit
+from app.services.ctem.cases import case_audit as audit
 
 PERSON = "11111111-1111-1111-1111-111111111111"
 AGENT = "22222222-2222-2222-2222-222222222222"

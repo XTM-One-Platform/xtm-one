@@ -30,7 +30,7 @@ from app.services.builtin_tools.ctem_stage_assessment import (
     STAGE_ASSESSMENT_TOOL,
     build_ctem_stage_assessment_tools,
 )
-from app.services.ctem_scoring import STAGE_KEYS
+from app.services.ctem.core.scoring import STAGE_KEYS
 
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 

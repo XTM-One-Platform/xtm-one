@@ -19,10 +19,12 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_assets, ctem_cases_store
-from app.services import ctem_cases_source as source
+from app.services.ctem.assets import case_assets as ctem_case_assets
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases_source as source
+from app.services.ctem.cases import cases_store as ctem_cases_store
 from app.services.ctem.core import own_session
+from app.services.ctem.reporting import cases_view as ctem_cases_view
 from app.services.inventory import asset_store
 
 ORG = uuid.uuid4()
@@ -117,7 +119,7 @@ async def test_the_index_is_read_while_the_products_answer_and_the_fold_uses_it(
     folds: list[Any] = []
     _wire(monkeypatch, events, folds)
 
-    view = await source.read_view(NO_DB, "user-1", "cyber")
+    view = await ctem_cases_view.read_view(NO_DB, "user-1", "cyber")
 
     assert events.index("index start") < events.index("products end")
     assert events.count("index start") == 1
@@ -130,7 +132,7 @@ async def test_a_case_at_or_under_the_lookup_cap_reads_no_index(monkeypatch: pyt
     folds: list[Any] = []
     _wire(monkeypatch, events, folds, over_cap=False)
 
-    view = await source.read_view(NO_DB, "user-1", "cyber")
+    view = await ctem_cases_view.read_view(NO_DB, "user-1", "cyber")
 
     assert "index start" not in events
     assert folds == [None]
@@ -142,7 +144,7 @@ async def test_an_unreadable_index_leaves_the_fold_to_read_it_itself(monkeypatch
     folds: list[Any] = []
     _wire(monkeypatch, events, folds, index_fails=True)
 
-    view = await source.read_view(NO_DB, "user-1", "cyber")
+    view = await ctem_cases_view.read_view(NO_DB, "user-1", "cyber")
 
     assert folds == [None]
     assert "opencti:a" in view.issues
@@ -154,7 +156,7 @@ async def test_a_failed_product_read_cancels_the_index_read(monkeypatch: pytest.
     _wire(monkeypatch, events, folds, products_fail=True)
 
     with pytest.raises(RuntimeError, match="product read failed"):
-        await source.read_view(NO_DB, "user-1", "cyber")
+        await ctem_cases_view.read_view(NO_DB, "user-1", "cyber")
 
     assert "index cancelled" in events
     assert "index end" not in events

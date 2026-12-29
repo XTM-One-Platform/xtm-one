@@ -55,7 +55,7 @@ async def maintain_trigger_provisioning(db: Any) -> None:
     # First the platform signal sources adopt what enabled built-in holders provision
     # (#2434), so a holder's old objects are removed only after the new ones exist.
     try:
-        from app.services import ctem_platform_sources
+        from app.services.ctem.sources import platform_sources as ctem_platform_sources
 
         await ctem_platform_sources.adopt_from_assignments(db)
         await db.commit()
@@ -74,7 +74,7 @@ async def maintain_trigger_provisioning(db: Any) -> None:
             await db.rollback()
     # The platform signal sources (#2434): provisioned on enable, never by an assignment.
     try:
-        from app.services import ctem_platform_sources
+        from app.services.ctem.sources import platform_sources as ctem_platform_sources
 
         await ctem_platform_sources.maintain(db)
     except Exception as exc:

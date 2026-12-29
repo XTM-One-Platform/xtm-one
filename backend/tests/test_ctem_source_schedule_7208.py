@@ -18,18 +18,14 @@ import pytest
 from app.core import database
 from app.core import redis as core_redis
 from app.core.config import settings
-from app.services import (
-    ctem_background_passes,
-    ctem_code_findings_sync,
-    ctem_crypto_sync,
-    ctem_scanner_findings,
-    ctem_signal_listeners,
-    exposure_findings,
-    organizations,
-)
-from app.services import ctem_signal_sources as sources
-from app.services.ctem.signals import deliveries
-from app.services.ctem.sources import reads, schedule
+from app.services import exposure_findings, organizations
+from app.services.ctem.scheduling import background_passes as ctem_background_passes
+from app.services.ctem.signals import deliveries, source_paths
+from app.services.ctem.signals import signal_listeners as ctem_signal_listeners
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.sources import code_findings_sync as ctem_code_findings_sync
+from app.services.ctem.sources import crypto_schedule, reads, schedule
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000007c8")
 HOUR = 3600
@@ -88,7 +84,7 @@ def test_every_read_keeps_its_slot_its_cadence_and_its_retry() -> None:
     declared = [
         *(reads.declared(provider) for provider in sources.SCHEDULED_READERS),
         *(ctem_scanner_findings.schedule_of(p) for p in ctem_scanner_findings.READERS),
-        *(ctem_crypto_sync.schedule_of(p) for p in sources.CRYPTO_READERS),
+        *(crypto_schedule.schedule_of(p) for p in sources.CRYPTO_READERS),
     ]
     scanners = ("tenable", "qualys", "rapid7", "crowdstrike", "sentinelone", "defender")
     assert {r.slot: (r.cadence, r.backoff, r.lease, r.on_demand) for r in declared} == {
@@ -123,7 +119,7 @@ async def test_every_declared_read_is_started_by_one_pass(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(schedule, "start", _start)
     monkeypatch.setattr(ctem_background_passes, "_paused", _open)
-    for module in (ctem_scanner_findings, ctem_code_findings_sync, ctem_crypto_sync):
+    for module in (ctem_scanner_findings, ctem_code_findings_sync, crypto_schedule):
         monkeypatch.setattr(module, "scheduled_pass", _none)
     passes = dict(ctem_background_passes.PASSES)
     for name in ("scanner sync", "okta risk events", "snyk issues", "prisma cloud alerts", "validation platforms"):
@@ -154,9 +150,9 @@ async def test_the_pass_read_and_the_asset_write_read_run_the_module_declared(mo
 
 def test_every_module_declared_for_deliveries_serves_them() -> None:
     """A delivery reaches its provider's module through the registry; a provider that declares none acts on nothing."""
-    assert set(sources.DELIVERY_READERS) == {"aikido", "github", "openaev", "opencti", "wiz"}
-    assert set(sources.DELIVERY_READERS) == {row.provider for row in ctem_signal_listeners.LISTENERS}
-    for provider in sources.DELIVERY_READERS:
+    assert set(source_paths.DELIVERY_READERS) == {"aikido", "github", "openaev", "opencti", "wiz"}
+    assert set(source_paths.DELIVERY_READERS) == {row.provider for row in ctem_signal_listeners.LISTENERS}
+    for provider in source_paths.DELIVERY_READERS:
         declared = deliveries.of(provider)
         assert declared.signal is not None, provider
         assert (declared.act is None) is (not declared.acts_on and declared.acts_when is None), provider
@@ -178,7 +174,7 @@ def test_a_source_that_words_its_events_acts_and_queues_by_their_form() -> None:
 
 
 def test_only_a_source_xtm_one_writes_to_names_the_delivered_object() -> None:
-    named = {p for p in sources.DELIVERY_READERS if deliveries.of(p).delivered_object is not None}
+    named = {p for p in source_paths.DELIVERY_READERS if deliveries.of(p).delivered_object is not None}
     assert named == {"opencti", "openaev"}
 
 
@@ -200,8 +196,9 @@ def test_every_scanner_declared_is_read_and_recorded_under_its_own_name() -> Non
 
 async def test_a_control_is_read_with_the_bearer_of_each_connected_integration(monkeypatch: pytest.MonkeyPatch) -> None:
     """The case side reaches the source through the registry: its exchange, then its read; an intake off is skipped."""
-    from app.services import ctem_control_source_members as members
     from app.services import integration_tools
+    from app.services.ctem.cases import source_control_reads
+    from app.services.ctem.sources import control_source_members as members
 
     assert set(sources.CONTROL_READERS) == {"defender"}
     module = importlib.import_module(sources.CONTROL_READERS["defender"])
@@ -212,15 +209,15 @@ async def test_a_control_is_read_with_the_bearer_of_each_connected_integration(m
         asked.append((token, integration_id))
         return "bearer", ""
 
-    async def _devices(bearer: str, kind: str, value: str) -> members.SourceRead:
+    async def _devices(bearer: str, kind: str, value: str) -> source_control_reads.SourceRead:
         asked.append((bearer, kind, value))
-        return members.SourceRead(devices=["mac-1"])
+        return source_control_reads.SourceRead(devices=["mac-1"])
 
-    monkeypatch.setattr(module, "CONTROL", members.ControlReading(read=_devices, exchange=_exchange))
+    monkeypatch.setattr(module, "CONTROL", source_control_reads.ControlReading(read=_devices, exchange=_exchange))
     monkeypatch.setattr(sources, "platform_connected_ids", AsyncMock(return_value={"defender": {first, off}}))
     monkeypatch.setattr(exposure_findings, "intake_states", AsyncMock(return_value={off: False}))
     monkeypatch.setattr(integration_tools, "_get_token", AsyncMock(return_value=" stored "))
-    monkeypatch.setattr(members, "_CACHE", {})
+    monkeypatch.setattr(source_control_reads, "_CACHE", {})
     db = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(user_id=None)))
     assert await members.failing_devices(db, "restore_control:control/scid-5091") == ["mac-1"]  # type: ignore[arg-type]
     assert asked == [("stored", first), ("bearer", "scid", "scid-5091")]

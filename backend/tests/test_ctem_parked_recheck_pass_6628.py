@@ -21,12 +21,14 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencrq import _common as opencrq
-from app.services import ctem_background_passes as passes
-from app.services import ctem_case_loop as loop
-from app.services import ctem_pass_runs
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.cases import duplicate_merge
 from app.services.ctem.core import pass_records
+from app.services.ctem.scheduling import background_passes as passes
+from app.services.ctem.scheduling import case_sweep
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from tests.opencrq_stub import stub_trpc
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
 
@@ -220,9 +222,9 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
 
 
 async def _cancelled(progress: dict[str, Any], seconds: float = 0.2) -> dict[str, Any]:
-    run = loop.sweep(
+    run = case_sweep.sweep(
         _Db(),  # type: ignore[arg-type]
-        events=loop.PendingEvents(),
+        events=pending_events.PendingEvents(),
         deadline=time.monotonic() + 60,
         progress=progress,
     )
@@ -234,7 +236,7 @@ async def _cancelled(progress: dict[str, Any], seconds: float = 0.2) -> dict[str
 async def test_a_cancelled_sweep_names_its_step_and_the_steps_done(
     monkeypatch: pytest.MonkeyPatch, redis: _Redis
 ) -> None:
-    from app.services import ctem_case_drift_declared as drift
+    from app.services.ctem.cases import case_drift_declared as drift
 
     async def stuck(*_a: Any, **_k: Any) -> int:
         await asyncio.sleep(60)
@@ -243,13 +245,13 @@ async def test_a_cancelled_sweep_names_its_step_and_the_steps_done(
     _steps(monkeypatch, [])
     monkeypatch.setattr(drift, "close_declared_drift_cases", stuck)
     progress = await _cancelled({"step": "catch-up", "steps_done": 0})
-    assert progress == {"step": "declared", "steps_done": loop.SWEEP_STEPS.index("declared")}
+    assert progress == {"step": "declared", "steps_done": case_sweep.SWEEP_STEPS.index("declared")}
 
 
 async def test_an_owners_step_that_never_ends_still_lets_every_other_step_run(
     monkeypatch: pytest.MonkeyPatch, redis: _Redis
 ) -> None:
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
 
     async def stuck(*_a: Any, **_k: Any) -> int:
         await asyncio.sleep(60)
@@ -258,9 +260,9 @@ async def test_an_owners_step_that_never_ends_still_lets_every_other_step_run(
     _steps(monkeypatch, [])
     monkeypatch.setattr(ctem_case_owner, "backfill_owners", stuck)
     first = await _cancelled({})
-    assert first == {"step": "owners", "steps_done": loop.SWEEP_STEPS.index("owners")}
+    assert first == {"step": "owners", "steps_done": case_sweep.SWEEP_STEPS.index("owners")}
     # Cut inside it, the step runs last at the next sweep: the eleven others are done before it.
-    assert await _cancelled({}) == {"step": "owners", "steps_done": len(loop.SWEEP_STEPS) - 1}
+    assert await _cancelled({}) == {"step": "owners", "steps_done": len(case_sweep.SWEEP_STEPS) - 1}
 
 
 async def test_a_sweep_cancelled_in_the_control_fold_counts_no_step(
@@ -271,6 +273,6 @@ async def test_a_sweep_cancelled_in_the_control_fold_counts_no_step(
         return 0
 
     _steps(monkeypatch, [])
-    monkeypatch.setattr(loop, "merge_device_control_cases", stuck)
+    monkeypatch.setattr(duplicate_merge, "merge_device_control_cases", stuck)
     progress = await _cancelled({"step": "catch-up", "steps_done": 0})
     assert progress == {"step": "control fold", "steps_done": 0}

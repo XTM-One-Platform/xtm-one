@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_gate_order as gate_order
+from app.services.ctem.assets import case_assets
+from app.services.ctem.decisions import gate_order
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 
 T0 = datetime(2026, 12, 21, 8, 0, tzinfo=UTC)

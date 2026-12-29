@@ -9,8 +9,8 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_gate_records as gates
-from app.services import ctem_case_gate_records_view as view
+from app.services.ctem.cases import gate_keys
+from app.services.ctem.decisions import case_gate_records_view as view
 
 _CASE = str(uuid.UUID(int=3164))
 _VIEWER = uuid.UUID(int=1)
@@ -45,7 +45,7 @@ async def test_gate_items_read_once_and_keep_five_per_key(calls: list[dict[str, 
     found = await view._gate_items(_CASE, _VIEWER)
     assert len(calls) == 1
     # The exact keys of the catalog (an indexed IN), never a substring search on the case id.
-    assert set(calls[0]["correlation_keys"]) == set(gates.item_keys(_CASE))
+    assert set(calls[0]["correlation_keys"]) == set(gate_keys.item_keys(_CASE))
     assert "search" not in calls[0] and "correlation_key_prefix" not in calls[0]
     assert calls[0]["user_id"] == str(_VIEWER) and calls[0]["open_only"] is False
     by_gate: dict[str, list[str]] = {}
@@ -55,7 +55,7 @@ async def test_gate_items_read_once_and_keep_five_per_key(calls: list[dict[str, 
         "ctem.analyst_review": ["r1"],
         "ctem.validation.non_readonly": ["v0", "v1", "v2", "v3", "v4"],
     }
-    assert set(gates.item_keys(_CASE)) >= {f"ctem:review:{_CASE}", f"ctem:validation:{_CASE}"}
+    assert set(gate_keys.item_keys(_CASE)) >= {f"ctem:review:{_CASE}", f"ctem:validation:{_CASE}"}
 
 
 async def test_items_by_key_reads_nothing_without_keys(calls: list[dict[str, Any]]) -> None:
@@ -73,12 +73,12 @@ async def test_items_by_key_open_only_for_other_decisions(calls: list[dict[str, 
 async def test_other_decisions_reuses_the_open_keys_it_is_given(
     calls: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_gate_order
+    from app.services.ctem.cases import open_gates
 
     async def _never(*_args: Any, **_kwargs: Any) -> set[str]:
         raise AssertionError("the open keys were read again")
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _never)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _never)
 
     class _Rows:
         def scalars(self) -> list[Any]:

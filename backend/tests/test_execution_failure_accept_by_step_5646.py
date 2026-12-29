@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import builtin_agents, openaev_detection_desk
 from app.agents.retest_end_of_run import RETEST_EXCLUDED_STEP_RULE
-from app.services import ctem_execution_failure_link as link
+from app.services.ctem.validation import execution_failure_link as link
 
 CASE = "0b6e0f6a-4c55-4f0b-9b8e-5646a0c0ffee"
 INJECTOR = "injector-implant"

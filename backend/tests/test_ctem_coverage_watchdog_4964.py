@@ -12,8 +12,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_coverage_watchdog as watchdog
-from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.cases import decision_notes
+from app.services.ctem.validation import coverage_watchdog as watchdog
+from app.services.ctem.validation import missing_scenario, scenario_ask
+from app.services.ctem.validation import validation_scenario as scenario_mod
 
 _NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
 _COVERAGE = "security-coverage--8a2f7c1e-3b4d-4e5f-9a6b-7c8d9e0f1a2b"
@@ -84,8 +86,8 @@ def test_missing_scenario_reads_the_package_with_a_coverage_and_no_scenario() ->
 def test_a_launch_card_without_a_scenario_is_rewritten_to_scenario_missing() -> None:
     package = watchdog.missing_scenario([_package()])
     assert package is not None
-    out = watchdog.scenario_missing_ask(_LAUNCH, package)
-    assert out["question"] == watchdog.MISSING_QUESTION
+    out = missing_scenario.scenario_missing_ask(_LAUNCH, package)
+    assert out["question"] == missing_scenario.MISSING_QUESTION
     assert watchdog.is_missing_ask(out)
     # The agent's own context opens the card, before the platform line.
     assert str(out["context"]).startswith("Nothing is built yet")
@@ -93,7 +95,7 @@ def test_a_launch_card_without_a_scenario_is_rewritten_to_scenario_missing() -> 
     assert out["recommendation"] == "A"
     _no_launch(out)
     # Idempotent: a second write of the same card is the same card.
-    assert watchdog.scenario_missing_ask(out, package) == out
+    assert missing_scenario.scenario_missing_ask(out, package) == out
 
 
 class _Db:
@@ -109,16 +111,16 @@ def _case(**fields: Any) -> SimpleNamespace:
 
 
 async def _gate_ask(monkeypatch: pytest.MonkeyPatch, events: list[Any], payload: object = None) -> Any:
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.scoping import case_history
 
     case = _case()
 
     async def _events_of(_db: Any, ids: list[Any]) -> dict[Any, list[Any]]:
         return {ids[0]: events}
 
-    monkeypatch.setattr(store, "events_of", _events_of)
+    monkeypatch.setattr(case_history, "events_of", _events_of)
     db: Any = _Db(case)
-    return await scenario_mod.complete_gate_ask(db, f"ctem:validation:{case.id}", _LAUNCH, payload=payload)
+    return await scenario_ask.complete_gate_ask(db, f"ctem:validation:{case.id}", _LAUNCH, payload=payload)
 
 
 async def test_the_gate_write_never_files_a_launch_card_without_a_scenario(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -171,7 +173,7 @@ class _Session:
 
 
 async def test_check_case_writes_one_note_and_one_finding(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_signals
+    from app.services.ctem.cases import signal_record
 
     recorded: list[Any] = []
 
@@ -182,7 +184,7 @@ async def test_check_case_writes_one_note_and_one_finding(monkeypatch: pytest.Mo
     async def _no_gates(_db: Any, _case_id: Any) -> list[Any]:
         return []
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
     monkeypatch.setattr(watchdog, "_open_gates", _no_gates)
     db = _Session()
     case = _case(organization_id=uuid.uuid4())
@@ -222,7 +224,7 @@ def test_a_fallback_scenario_recorded_on_the_case_ends_the_missing_state() -> No
         now=_NOW,
     )
     recorded = db.added[0]
-    assert recorded.kind == scenario_mod.SCENARIO_KIND
+    assert recorded.kind == decision_notes.SCENARIO_KIND
     events = [_package(), recorded]
     assert watchdog.missing_scenario(events) is None
     recorded_scenario = scenario_mod.scenario_of(events)
@@ -246,13 +248,13 @@ def test_the_orchestrator_persona_records_a_fallback_scenario_before_the_gate() 
 
 
 async def test_a_waiting_launch_card_is_withdrawn_and_the_loop_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_mobilize_premise as premise
+    from app.services.ctem.cases import decision_cancel
+    from app.services.ctem.scoping import loop_requests
 
     launch = SimpleNamespace(id=uuid.uuid4(), ask=dict(_LAUNCH), payload={}, status="open", needs_human=True)
     missing = SimpleNamespace(
         id=uuid.uuid4(),
-        ask=watchdog.scenario_missing_ask(_LAUNCH, {"coverage_id": _COVERAGE, "name": "x"}),
+        ask=missing_scenario.scenario_missing_ask(_LAUNCH, {"coverage_id": _COVERAGE, "name": "x"}),
         payload={},
         status="open",
         needs_human=True,
@@ -271,8 +273,8 @@ async def test_a_waiting_launch_card_is_withdrawn_and_the_loop_asked_again(monke
         return True
 
     monkeypatch.setattr(watchdog, "_open_gates", _gates)
-    monkeypatch.setattr(premise, "_cancel_decision_rows", _cancel)
-    monkeypatch.setattr(loop, "request_loop", _request)
+    monkeypatch.setattr(decision_cancel, "cancel_decision_rows", _cancel)
+    monkeypatch.setattr(loop_requests, "request_loop", _request)
     case = _case()
     count = await watchdog.withdraw_stale_gates(_Session(), case, [_package()], now=_NOW)
     assert count == 1
@@ -294,7 +296,7 @@ def _loop_case() -> SimpleNamespace:
 
 
 def _patch_gates(monkeypatch: pytest.MonkeyPatch, gates: list[Any]) -> None:
-    from app.services import ctem_mobilize_premise as premise
+    from app.services.ctem.cases import decision_cancel
 
     async def _gates(_db: Any, _case_id: Any) -> list[Any]:
         return [gate for gate in gates if gate.status == "open"]
@@ -303,7 +305,7 @@ def _patch_gates(monkeypatch: pytest.MonkeyPatch, gates: list[Any]) -> None:
         return None
 
     monkeypatch.setattr(watchdog, "_open_gates", _gates)
-    monkeypatch.setattr(premise, "_cancel_decision_rows", _cancel)
+    monkeypatch.setattr(decision_cancel, "cancel_decision_rows", _cancel)
 
 
 def _launch_gate() -> SimpleNamespace:
@@ -313,21 +315,21 @@ def _launch_gate() -> SimpleNamespace:
 async def test_a_withdrawal_queues_one_rescope_event_and_a_second_pass_within_10_minutes_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.scoping import loop_requests, pending_events
 
     _patch_gates(monkeypatch, [_launch_gate()])
     case = _loop_case()
     db = _Session()
-    pending = loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     assert await watchdog.withdraw_stale_gates(db, case, [_package()], now=_NOW, pending=pending) == 1
-    rows = [row for row in db.added if row.kind == loop.LOOP_REQUESTED]
+    rows = [row for row in db.added if row.kind == loop_requests.LOOP_REQUESTED]
     assert len(rows) == 1 and rows[0].reason == watchdog.WITHDRAWN_RESULT and rows[0].actor == "system"
-    assert [name for name, _data, _eid in pending.items] == [loop.CASE_RESCOPE_REQUESTED]
+    assert [name for name, _data, _eid in pending.items] == [loop_requests.CASE_RESCOPE_REQUESTED]
     assert pending.items[0][1]["requested_by"] == "system"
     assert pending.items[0][1]["case_id"] == str(case.id)
     # Another waiting launch card 5 minutes later: withdrawn, but the 10-minute window raises nothing more.
     _patch_gates(monkeypatch, [_launch_gate()])
-    again = loop.PendingEvents()
+    again = pending_events.PendingEvents()
     history = [_package(), *rows]
     later = _NOW + timedelta(minutes=5)
     assert await watchdog.withdraw_stale_gates(_Session(), case, history, now=later, pending=again) == 1
@@ -363,8 +365,8 @@ async def test_check_raises_the_queued_events_after_the_case_commit(monkeypatch:
     import time
 
     from app.core import database
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import case_history, loop_requests
 
     log: list[str] = []
     case = _loop_case()
@@ -378,26 +380,26 @@ async def test_check_raises_the_queued_events_after_the_case_commit(monkeypatch:
         return len(events.items)
 
     monkeypatch.setattr(database, "async_session", lambda: _PassSession(case, log))
-    monkeypatch.setattr(store, "events_of", _events_of)
-    monkeypatch.setattr(loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_history, "events_of", _events_of)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     counts = await watchdog.check(time.monotonic() + 60, now=_NOW)
     assert counts["withdrawn"] == 1 and counts["published"] == 1 and counts["errors"] == 0
-    assert log == ["commit", f"publish:{loop.CASE_RESCOPE_REQUESTED}"]
+    assert log == ["commit", f"publish:{loop_requests.CASE_RESCOPE_REQUESTED}"]
 
 
 async def test_a_withdrawn_case_never_waits_with_no_open_decision(monkeypatch: pytest.MonkeyPatch) -> None:
     """The chain: the card is withdrawn, the loop is asked by event, and the gate it files again is a
     "Scenario missing" card while no scenario is recorded, or the card with the scenario link once it is."""
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.scoping import loop_requests, pending_events
 
     launch = _launch_gate()
     _patch_gates(monkeypatch, [launch])
     case = _loop_case()
-    pending = loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     await watchdog.withdraw_stale_gates(_Session(), case, [_package()], now=_NOW, pending=pending)
     assert launch.status == "cancelled"
     # The Loop Orchestrator listens on this event: it runs on the case instead of leaving it idle.
-    assert any(name == loop.CASE_RESCOPE_REQUESTED for name, _d, _e in pending.items)
+    assert any(name == loop_requests.CASE_RESCOPE_REQUESTED for name, _d, _e in pending.items)
     # The gate the run files again: never a launch card without a scenario, a "Scenario missing" card instead.
     refiled = await _gate_ask(monkeypatch, [_package()])
     assert watchdog.is_missing_ask(refiled)

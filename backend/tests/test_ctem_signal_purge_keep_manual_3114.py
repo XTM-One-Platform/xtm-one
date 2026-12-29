@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
-from app.services import ctem_signal_purge as purge
+from app.services.ctem.scheduling import signal_purge as purge
 from tests.test_ctem_signal_purge_postgres import NOW, _database, _quiet, _signal, _world  # noqa: F401
 
 pytestmark = pytest.mark.integration

@@ -19,10 +19,10 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset_record import OrganizationAssetChange, OrganizationAssetRecord
 from app.models.work_item import WorkItem
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_drift_declared as drift
-from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_drift_declared as drift
+from app.services.ctem.cases import case_topics, observed_hosts
+from app.services.ctem.scoping import pending_events
 from app.services.decision_ask import MAX_OPTIONS
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
@@ -164,7 +164,7 @@ def _declared(monkeypatch: pytest.MonkeyPatch) -> None:
     asset = SimpleNamespace(name=HOST, external_id="", fqdn="", hostname="", ip=[], owner="web team", source="openaev")
 
     async def index(_db: object, _org: object) -> Any:
-        return surface._declared(SimpleNamespace(owned_domains=["corp.example"], assets_exposure=[asset]))
+        return observed_hosts.declared_hosts(SimpleNamespace(owned_domains=["corp.example"], assets_exposure=[asset]))
 
     monkeypatch.setattr(drift, "declared_index", index)
 
@@ -320,10 +320,10 @@ async def test_the_answered_close_resolves_the_case_through_the_close_path(monke
             await session.commit()
         async with sessions() as session:
             item = await _item(session, ids[1])
-            events = loop.PendingEvents()
+            events = pending_events.PendingEvents()
             assert await retire.apply_proposed_close(session, item, answered_by="ana", now=NOW, events=events)
             await session.commit()
-            assert [name for name, _, _ in events.items] == [loop.CASE_RESOLVED]
+            assert [name for name, _, _ in events.items] == [case_topics.CASE_RESOLVED]
         async with sessions() as session:
             closed = await _case_row(session, ids[0])
             assert closed.state == "resolved" and closed.resolution_kind == drift.RESOLUTION

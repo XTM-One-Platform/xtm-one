@@ -163,7 +163,8 @@ def _plan() -> SimpleNamespace:
 @pytest.fixture
 def run_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """An inbound assets run that adds three rows, so its source recheck is due."""
-    from app.services import audit, ctem_scope_gate_store, organizations
+    from app.services import audit, organizations
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
     from app.services.inventory import platform_import as imp
 
     state: dict[str, Any] = {"recheck": None, "rounds": 0, "audits": 0}
@@ -248,7 +249,7 @@ async def test_a_run_that_changed_no_software_takes_the_version_recheck_owed(
     monkeypatch: pytest.MonkeyPatch, run_stubs: dict[str, Any], redis: _Redis
 ) -> None:
     """#6607: the flag clears only once the candidates ran out."""
-    from app.services import ctem_scope_gate_store
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
     seen: list[Any] = []
     ends = False

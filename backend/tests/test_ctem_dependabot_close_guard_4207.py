@@ -16,15 +16,18 @@ import pytest
 from app.core.config import settings
 from app.integrations.providers.github import dependabot_close_guard as guard
 from app.integrations.providers.gitlab.code_findings import GITLAB
-from app.services import (
-    ctem_case_audit,
-    ctem_case_loop,
-    ctem_code_findings,
-    ctem_scope_gate_store,
-    ctem_signals,
-    ctem_source_reopen,
+from app.services.ctem.cases import case_audit as ctem_case_audit
+from app.services.ctem.cases import (
+    code_finding_events,
+    member_close,
+    signal_admission,
+    signal_record,
+    source_contradiction,
+    source_events,
 )
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import source_reopen as ctem_source_reopen
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.ctem.sources import packages
 
 ORG = uuid.uuid4()
@@ -126,8 +129,8 @@ def wired(monkeypatch):
         seen["contradicted"].append((provider, external_id, reason, dict(facts)))
         return 1
 
-    monkeypatch.setattr(listeners, "close_at_source", _close)
-    monkeypatch.setattr(listeners, "contradict_at_source", _contradict)
+    monkeypatch.setattr(source_events, "close_at_source", _close)
+    monkeypatch.setattr(source_events, "contradict_at_source", _contradict)
 
     def use(fetch):
         monkeypatch.setattr(guard, "_fetcher", lambda _integration_id: fetch)
@@ -137,7 +140,7 @@ def wired(monkeypatch):
 
 
 async def _deliver(action: str, **kw: Any) -> bool:
-    return await listeners.note_event("github", f"dependabot_alert.{action}", _alert(action, **kw), verified=True)
+    return await source_events.note_event("github", f"dependabot_alert.{action}", _alert(action, **kw), verified=True)
 
 
 async def test_fixed_while_the_manifest_still_pins_the_vulnerable_version_keeps_it_open(wired) -> None:
@@ -228,12 +231,12 @@ async def test_a_contradiction_writes_one_event_per_open_member_and_moves_nothin
     signal = SimpleNamespace(id=uuid.uuid4(), case_id=case_id)
     member = SimpleNamespace(open=True)
     db = _Session([signal], [member, None])
-    written = await ctem_case_loop.record_source_contradiction(
+    written = await source_contradiction.record_source_contradiction(
         db, organization_id=ORG, provider="github", external_id="991:909", reason="still pinned", evidence={"a": 1}
     )
     assert written == 1 and member.open is True
     [event] = db.added
-    assert event.kind == ctem_case_loop.SOURCE_CONTRADICTION == guard.CONTRADICTION_KIND
+    assert event.kind == source_contradiction.SOURCE_CONTRADICTION == guard.CONTRADICTION_KIND
     assert event.case_id == case_id and event.issue == f"signal:{signal.id}" and '"a": 1' in event.evidence
     assert len(event.kind) <= 20
     assert ctem_case_audit.KIND_PHASE[event.kind] == "validation"
@@ -243,7 +246,7 @@ async def test_the_same_contradiction_seen_again_writes_no_second_event() -> Non
     signal = SimpleNamespace(id=uuid.uuid4(), case_id=uuid.uuid4())
     member = SimpleNamespace(open=True)
     db = _Session([signal], [member, _last("still pinned", '{"a": 1}')])
-    written = await ctem_case_loop.record_source_contradiction(
+    written = await source_contradiction.record_source_contradiction(
         db, organization_id=ORG, provider="gitlab", external_id="77:42", reason="still pinned"
     )
     assert written == 0 and db.added == []
@@ -253,7 +256,7 @@ async def test_the_same_contradiction_seen_again_writes_no_second_event() -> Non
 async def test_a_note_in_the_same_words_is_news_only_for_another_run(run: str, written: int) -> None:
     signal = SimpleNamespace(id=uuid.uuid4(), case_id=uuid.uuid4())
     db: Any = _Session([signal], [SimpleNamespace(open=True), _last("stopped on srv-1", '{"run": "run-1"}')])
-    said = await ctem_case_loop.record_source_contradiction(
+    said = await source_contradiction.record_source_contradiction(
         db,
         organization_id=ORG,
         provider="attackiq",
@@ -269,7 +272,7 @@ async def test_a_changed_contradiction_writes_a_new_event() -> None:
     signal = SimpleNamespace(id=uuid.uuid4(), case_id=uuid.uuid4())
     member = SimpleNamespace(open=True)
     db = _Session([signal], [member, _last("still pinned 4.17.20")])
-    written = await ctem_case_loop.record_source_contradiction(
+    written = await source_contradiction.record_source_contradiction(
         db, organization_id=ORG, provider="gitlab", external_id="77:42", reason="still pinned 4.17.21"
     )
     assert written == 1 and db.added[0].reason == "still pinned 4.17.21"
@@ -303,7 +306,7 @@ async def test_a_gitlab_finding_gone_but_still_pinned_is_not_closed(monkeypatch)
         return SimpleNamespace(id=uuid.uuid4()), False
 
     async def _gate(_db, _signal, *, created):
-        return ctem_case_loop.PendingEvents()
+        return pending_events.PendingEvents()
 
     async def _stored(*_a) -> set[str]:
         return {"77:9001", "77:42"}
@@ -319,14 +322,14 @@ async def test_a_gitlab_finding_gone_but_still_pinned_is_not_closed(monkeypatch)
         contradicted.append(kw["external_id"])
         return 1
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
     monkeypatch.setattr(ctem_code_findings, "_still_pinned", _pinned)
-    monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
+    monkeypatch.setattr(member_close, "close_signal_members", _close)
     monkeypatch.setattr(ctem_source_reopen, "reopen_listed", AsyncMock(return_value=0))
-    monkeypatch.setattr(ctem_case_loop, "record_source_contradiction", _contradict)
-    monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
+    monkeypatch.setattr(source_contradiction, "record_source_contradiction", _contradict)
+    monkeypatch.setattr(code_finding_events, "publish_after_commit", lambda _db, _p: None)
 
     finding = {"external_id": "77:9001", "package": "react", "repository": "acme/web", "repository_id": "77"}
     software = {"77": [{"product": "lodash", "version": "4.17.20"}]}

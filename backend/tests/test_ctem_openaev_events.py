@@ -22,10 +22,11 @@ from app.agents.builtin_agents import (
     CTEM_OPENAEV_LOOP_EVENTS,
 )
 from app.models.assignment import marked_exact
-from app.services import ctem_openaev_events as aev
-from app.services import ctem_signal_listeners as listeners
 from app.services import openaev_trigger_provisioning as prov
 from app.services import platform_events
+from app.services.ctem.cases import openaev_deliveries
+from app.services.ctem.cases import openaev_events as aev
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.integration_event_filters import payload_filter_reason
 
 NEW_EVENTS = {
@@ -334,7 +335,7 @@ def test_a_live_demo_copy_frame_is_marked_for_administrators_alone() -> None:
     """#3528 review: a live demo copy moved by an OpenAEV result refreshes on administrators' channels only."""
     from datetime import UTC, datetime
 
-    from app.services.ctem_loop_stream import ADMINS_ONLY
+    from app.services.ctem.core.loop_stream import ADMINS_ONLY
 
     at = datetime(2026, 12, 3, 3, 30, tzinfo=UTC)
     pending = [
@@ -364,7 +365,9 @@ async def test_route_names_the_live_demo_copies_it_moved(monkeypatch: pytest.Mon
 
 async def test_an_unverified_delivery_moves_nothing() -> None:
     assert (
-        await aev.note_event("simulation_finished", _delivery("simulation_finished", "SIMULATION", "s"), verified=False)
+        await openaev_deliveries.note_event(
+            "simulation_finished", _delivery("simulation_finished", "SIMULATION", "s"), verified=False
+        )
         == 0
     )
 

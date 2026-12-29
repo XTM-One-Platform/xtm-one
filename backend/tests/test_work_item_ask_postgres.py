@@ -124,7 +124,7 @@ async def test_a_recheck_goes_on_after_a_premise_read_that_committed(premise_rea
             spawn = AsyncMock(return_value=object())
             with (
                 patch("app.services.sub_agent.create_sub_agent_task", spawn),
-                patch("app.services.ctem_mobilize_premise.recheck", _recheck),
+                patch("app.services.ctem.ticketing.mobilize_premise.recheck", _recheck),
             ):
                 asked = wi_service.ask_work_item(item_id, user_id=str(person.id), action="recheck", writer=writer)
                 if premise_read == "finished_meanwhile":

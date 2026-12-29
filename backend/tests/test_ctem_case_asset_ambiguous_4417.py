@@ -15,7 +15,7 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_assets as case_assets
+from app.services.ctem.assets import case_assets
 
 ORG = uuid.uuid4()
 ONE = uuid.uuid4()

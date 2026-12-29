@@ -199,7 +199,7 @@ Common rules:
   signals keep joining it; every loop run ends on an ask to a named person with a
   deadline, an armed reminder, or a terminal state. A deferred or not-validated
   answer records when to ask again and arms `ctem-loop-reminder:<case id>`. A
-  case opened from a signal starts with an owner (`services/ctem_case_owner.py`):
+  case opened from a signal starts with an owner (`services/ctem/cases/case_owner.py`):
   the owner of an affected asset's records, else of one of their asset groups,
   else the default case owner (`case_default_owner` of the organization profile,
   seeded by `CTEM_CASE_DEFAULT_OWNER`; an account email or a platform group, #4963);
@@ -216,7 +216,7 @@ Common rules:
   declares every path, Vulnerability management `new_vulnerability`, seeded
   from `BUILTIN_FLEETS`; a fork carries its source's, an administrator sets
   one on any other fleet (section 14). The owner is computed when the event
-  is published (`services/ctem_case_routing.py` stamps `owner_fleet`: a
+  is published (`services/ctem/cases/case_routing.py` stamps `owner_fleet`: a
   built-in fleet's slug, `fleet:<id>` for any other) and each automation
   filters on its own value, so exactly one fleet runs a case. Case events
   fire once: on fleet enable, Pause all, Resume, Back to not set up, an
@@ -354,7 +354,7 @@ Assignments (on the orchestrator):
 |---|---|---|
 | New relevant threat | `integration_event` OpenCTI create on Intrusion-Set, Campaign, Report (S2), listen-only (#1580) | Provisions the OpenCTI trigger; the webhook route records the `relevant_threat` signal, no run |
 | Threat activity flagged in a PIR | `integration_event` OpenCTI PIR playbook, listen-only (#1580) | Provisions the PIR playbook; the delivery records the `relevant_threat` signal, no run |
-| Threat signal recorded | `platform_event` `ctem_signal.recorded` and `ctem_signal.triaged`, filter `trigger_path` `relevant_threat`, `source_provider` `opencti`, `pir_floor_met` true (#1678: the listener stamps it when a PIR score at delivery reaches the policy's `pir_min_score_threat`; below it the signal waits for the weekly sweep), verdict `to_validate` or none; `max_concurrent_runs` 5, ordered by `signal_id`; takes the switch of New relevant threat on upgrade | Triage of a signal the case loop does not own yet; a confirmed signal opens its case through the case loop |
+| Threat signal recorded | `platform_event` `accepted_presence.recorded` and `ctem_signal.triaged`, filter `trigger_path` `relevant_threat`, `source_provider` `opencti`, `pir_floor_met` true (#1678: the listener stamps it when a PIR score at delivery reaches the policy's `pir_min_score_threat`; below it the signal waits for the weekly sweep), verdict `to_validate` or none; `max_concurrent_runs` 5, ordered by `signal_id`; takes the switch of New relevant threat on upgrade | Triage of a signal the case loop does not own yet; a confirmed signal opens its case through the case loop |
 | Weekly threat sweep | `schedule` `30 6 * * 1` (#1832) | Catches what events missed: records a signal per relevant entity created or updated in 7 days |
 | Re-test due | `work_item` prefix `ctem:f1:retest:` | Re-runs the validated scenario after a fix |
 
@@ -744,7 +744,7 @@ Settings > Organization. Every option an agent writes on a CTEM gate card
 (an ask keyed `ctem:...`, `work_item._complete_case_ask`) is its own call,
 guided by its persona: reject and clean up, skip the validation, a ticket
 instead and do not run are never refused or dropped by the platform; every
-cleanup option carries `confirm: true` (`ctem_gate_options.confirm_cleanups`).
+cleanup option carries `confirm: true` (`gate_options.confirm_cleanups`).
 The `prioritization_policy.forbidden_gate_options` setting of #2976 was
 withdrawn (29 Nov 2026): a stored value is read and ignored
 (`PrioritizationPolicy._drop_withdrawn_keys`). `enterprise_knowledge`
@@ -888,7 +888,7 @@ the filters (`entity_type`, `objectLabel` by resolved label id,
   (`source_value` of the OpenCTI extension) names a tech stack product
   (product name or CPE) or an asset (name or external id) of the primary
   organization profile. The receiver reads it before the trigger's filter,
-  gate or run (`services/ctem_trigger_rules.py`); a drop is counted on the
+  gate or run (`services/ctem/scoping/trigger_rules.py`); a drop is counted on the
   assignment with its reason. The F2 orchestrator's "Vulnerability on
   software we run" listener uses it on `has` from Software, Infrastructure
   or System to Vulnerability, whatever KEV or EPSS. The OpenCTI signal
@@ -971,7 +971,7 @@ the filters (`entity_type`, `objectLabel` by resolved label id,
   vulnerabilities) are linked; `relevant_threat` stays flagged.
 - Legacy Threat response holders (#2583 point 4): the assignments "New
   relevant threat" and "Threat activity flagged in a PIR"
-  (`ctem_platform_sources.RETIRED_HOLDERS`) lose their OpenCTI trigger,
+  (`platform_sources.RETIRED_HOLDERS`) lose their OpenCTI trigger,
   playbook and notifier once the Signals source of the same integration
   (`listener`, `pir_playbook`) is on and connected: `maintain` passes
   `retired=True` to `provision_one`, which removes them and leaves a
@@ -1872,7 +1872,7 @@ person's decision chose that close on the current facts (#6415, #6646,
 
 The end-of-loop close (#6601) runs alone at Low and Full autonomous, or on a
 `run` pin, and only to `resolved`. The platform computes it for the fleet that
-owns the case (`ctem_close_decision.level_close`) and writes the level or the
+owns the case (`close_decision.level_close`) and writes the level or the
 pin on the history; the outcome an agent writes is never trusted. It still waits
 for a person when their newest answer declined the close, when a close card is
 open, when the newest validation failed, or when no fleet owns the case
@@ -1988,7 +1988,7 @@ as a decision until a person answers, or until the analyst sets the mark label
 on the Grouping in OpenCTI (`analyst-reviewed`, or the policy's
 `analyst_review_label`): the vulnerability fleet's listen-only assignment
 "Analyst review mark" provisions the Grouping update trigger, and the webhook
-route (`services/ctem_analyst_mark.py`) approves the coverage requests waiting
+route (`services/ctem/scoping/analyst_mark.py`) approves the coverage requests waiting
 on that Grouping and resumes their runs, the resolution naming the mark. A
 pause holding any other call is left to a person.
 The personas name no approval of their own: they apply the catalog the run
@@ -2307,7 +2307,7 @@ decides again a hunt signal parked before that rule and opens or joins its case
 (`open_parked_hunt_case`, through `open_from_signal`).
 Hits (#5178): a signal with `dedupe_key` `pir-desk:hits:<rule id>` (source opencti, subject
 the threat's OpenCTI id) keys on that id like the hunt package and joins the threat's open
-case whatever the gate resolved (`ctem_case_loop.join_threat_hits`, run by the store after the
+case whatever the gate resolved (`case_join.join_threat_hits`, run by the store after the
 decision): its accounts, IPs and hosts stay the signal's evidence and its decision reads
 `joined_open_case`. Hits never open a case: with no open case of the threat the signal waits
 `to_validate` with reason code `pir_desk_hits_no_case` (`hold_unjoined_hits` keeps one that
@@ -2321,13 +2321,13 @@ rows reviewed (#6413): both signals carry `rows_total`, `rows_reviewed` and `row
 rows left unreviewed after a re-query make the verdict `verdict_scope: partial` and keep the
 rule's hits item open. `record_ctem_signal` (tool or API) refuses a triage that is not partial
 while it or the rule's hits signal names rows not reviewed
-(`ctem_signals.triage_coverage_refusal`, `SignalCoverageRefusedError`, the counts in the
+(`signals.triage_coverage_refusal`, `SignalCoverageRefusedError`, the counts in the
 message). A signal that names a known host raises the threat's case and lists the host on it,
 whatever its verdict says (#7180), so the desk triages a rule's rows before it records them when
 the gate runs without approval: hosts of benign rows go in the words of the verdict, never under
 those four keys. When the gate waits for a person the hits are recorded first and the case takes
 their priority. The loop puts back a priority its reading contradicts with `update_ctem_case`
-`priority` and a `reason` (`ctem_cases_store.set_priority`): one `note` event, the SLA of that
+`priority` and a `reason` (`cases_store.set_priority`): one `note` event, the SLA of that
 priority counted from the change, an open case only. A more urgent signal that joins later raises
 it again, and a case with findings a source still reports is never lowered. A `pir-desk:` key the
 gate does not recognise stays `subject_unresolved` and the tool's `hint` names the forms it knows.
@@ -2360,7 +2360,7 @@ A case key `<kind>:threat/<OpenCTI id>` is written
 `<kind>:threat/opencti:<id>` (`normalize_threat_keys`, and `fix_of` at write through
 `normalized_threat_key`, the bare key kept as an alias), so one threat is one case. A case lists the
 open PIR desk cards linked to it (payload `ctem_case_id`) among its pending decisions
-(`ctem_gate_order.pending_decisions`).
+(`gate_order.pending_decisions`).
 Tests: `tests/test_pir_desk_case_fold_4968.py`, `tests/test_pir_desk_case_fold_5074.py`,
 `tests/test_pir_desk_case_fold_5088.py`.
 
@@ -2436,7 +2436,7 @@ execution-failure item, and a re-run approved before the fix timed out again.
 The loop now records a result whose injects ended `ERROR` or `TIMEOUT` as
 not executed (`result pending`, `conclusive false`, `CTEM_EXECUTION_FAILURE_RULE`),
 and the platform links the two items where they are written
-(`services/ctem_execution_failure_link.py`, called from `create_work_item`),
+(`services/ctem/validation/execution_failure_link.py`, called from `create_work_item`),
 whichever comes first: a re-run gate filed while an execution-failure item of
 the case is open (`payload.case_id` or `ctem_case_id`) is filed blocked on it
 with no card (`blocked_reason` opening with `PARKED_REASON_LEAD`); an
@@ -2734,7 +2734,7 @@ writes it on the built-in fleets (`case_ownership` of `BUILTIN_FLEETS`).
   most urgent first. `get_ctem_case` and `list_ctem_cases` give a case still
   waiting for its ask a `catch_up` block: `position` (1: the next pass asks
   it), `backlog`, `batch_size`, `passes_ahead`, `sweep_seconds` and
-  `asked_before` (`ctem_case_routing.catch_up_places`, the same order and
+  `asked_before` (`case_routing.catch_up_places`, the same order and
   filters as the pass). A case already run, asked recently, with its asks
   spent or owned by no active fleet carries none.
 
@@ -2997,7 +2997,7 @@ account there, and every call answers 401 (OpenCTI) or 403 (OpenAEV): expected,
 but the run used to spend several hundred thousand tokens before completing
 "degraded".
 
-`app.services.ctem_module_preflight` reads the member's identity once per
+`app.services.ctem.scheduling.module_preflight` reads the member's identity once per
 module before the run is charged and before any model call
 (`assignment_engine._skip_by_module_preflight`, right after the activation
 check): OpenCTI `query { me { id } }`, OpenAEV `GET /api/me`, with the same

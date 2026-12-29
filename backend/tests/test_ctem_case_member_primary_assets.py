@@ -6,10 +6,10 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_source as source
-from app.services import ctem_primary_assets as pa
+from app.services.ctem.assets import primary_assets as pa
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_source as source
 
 WORKSTATIONS = "Employee workstations (laptops and desktops)"
 NAMES = {pa.primary_asset_key(WORKSTATIONS): WORKSTATIONS}

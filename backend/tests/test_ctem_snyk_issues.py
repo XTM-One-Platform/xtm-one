@@ -12,8 +12,9 @@ import httpx
 import pytest
 
 from app.integrations.providers.snyk import signals as snyk
-from app.services import ctem_signal_sources as sources
-from app.services import ctem_signals
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.signals import source_paths
 from app.services.ctem.sources import schedule
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000cc")
@@ -117,7 +118,7 @@ def test_the_spec_records_on_path_3_lens_inside_subject_code() -> None:
 
 
 def test_the_snyk_source_is_on_path_3_off_by_default_and_bound_when_connected() -> None:
-    (source,) = [s for s in sources.PATH_SOURCES["code_flaw"] if s.provider == "snyk"]
+    (source,) = [s for s in source_paths.PATH_SOURCES["code_flaw"] if s.provider == "snyk"]
     assert source.kind == "sync" and source.default_on is False
     assert ("snyk", "sync") in sources.sync_pairs({"snyk": {"i-1"}})
     assert ctem_signals.provider_name("snyk") == "Snyk"
@@ -202,7 +203,8 @@ class _SyncDb:
 
 
 def _connected(monkeypatch: pytest.MonkeyPatch, taken_off: dict[str, set[str]]) -> list[dict[str, Any]]:
-    from app.services import ctem_code_findings, integration_tools
+    from app.services import integration_tools
+    from app.services.ctem.sources import code_findings as ctem_code_findings
 
     calls: list[dict[str, Any]] = []
     first, second = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"

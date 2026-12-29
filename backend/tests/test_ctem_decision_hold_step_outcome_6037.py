@@ -24,8 +24,8 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_stall as stall
+from app.services.ctem.cases import case_stall as stall
+from app.services.ctem.cases import change_record, risk_facts
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,9 +86,9 @@ def _risk_event(case: CtemCase, scenario: str, stage: str, at: datetime) -> Ctem
         "expected_loss_before": 120000,
         "sources": {"expected_loss_before": "scenario run 42"},
     }
-    loop.record_risk(cast("AsyncSession", db), case, risk, now=at)
+    change_record.record_risk(cast("AsyncSession", db), case, risk, now=at)
     event = cast("CtemCaseEvent", db.added[0])
-    assert event.kind == loop.RISK_FACT_KIND
+    assert event.kind == risk_facts.RISK_FACT_KIND
     return event
 
 
@@ -107,11 +107,11 @@ async def test_a_preparatory_answer_then_a_priced_risk_lets_the_follow_up_decisi
     answered_at = NOW - timedelta(hours=3)
     db = cast("AsyncSession", _HeldSession(("done", answered_at)))
     # The answer holds while the loop has not recorded the step's outcome.
-    assert await loop.held_decision(db, case, key, _history(case)) == ("done", answered_at)
+    assert await risk_facts.held_decision(db, case, key, _history(case)) == ("done", answered_at)
     # The loop creates and prices the scenario the answer asked for: the follow-up decision passes.
     priced = [*_history(case), _risk_event(case, "scenario-finance-devices", "priced", NOW - timedelta(hours=1))]
-    assert loop.last_fact_change(priced) == NOW - timedelta(hours=1)
-    assert await loop.held_decision(db, case, key, priced) is None
+    assert risk_facts.last_fact_change(priced) == NOW - timedelta(hours=1)
+    assert await risk_facts.held_decision(db, case, key, priced) is None
 
 
 @pytest.mark.asyncio
@@ -121,9 +121,9 @@ async def test_a_risk_at_a_new_stage_of_a_known_scenario_is_a_fact_change() -> N
     answered_at = NOW - timedelta(hours=3)
     db = cast("AsyncSession", _HeldSession(("done", answered_at)))
     before = [*_history(case), _risk_event(case, "scenario-a", "priced", NOW - timedelta(days=1))]
-    assert await loop.held_decision(db, case, key, before) == ("done", answered_at)
+    assert await risk_facts.held_decision(db, case, key, before) == ("done", answered_at)
     planned = [*before, _risk_event(case, "scenario-a", "planned", NOW - timedelta(hours=1))]
-    assert await loop.held_decision(db, case, key, planned) is None
+    assert await risk_facts.held_decision(db, case, key, planned) is None
 
 
 @pytest.mark.asyncio
@@ -143,7 +143,7 @@ async def test_an_approved_step_applied_lets_the_next_step_decision_pass() -> No
             evidence=json.dumps({"ids": ["policy-1"], "rollback": "remove policy-1"}),
         ),
     ]
-    assert await loop.held_decision(db, case, key, applied) is None
+    assert await risk_facts.held_decision(db, case, key, applied) is None
 
 
 @pytest.mark.asyncio
@@ -162,7 +162,7 @@ async def test_a_cancel_or_final_answer_with_no_new_fact_still_holds() -> None:
             _event(case, "note", NOW - timedelta(minutes=20)),
             _event(case, "gate", NOW - timedelta(minutes=10)),
         ]
-        assert await loop.held_decision(db, case, key, quiet) == (status, finished)
+        assert await risk_facts.held_decision(db, case, key, quiet) == (status, finished)
 
 
 def _compiled(clause: object) -> str:

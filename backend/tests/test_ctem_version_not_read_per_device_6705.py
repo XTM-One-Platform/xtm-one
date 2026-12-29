@@ -20,13 +20,11 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_versions as case_versions
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_version_match as match
-from app.services import ctem_version_missing as missing
-from app.services.ctem.assets import case_findings, signal_facts, source_issue
+from app.services.ctem.assets import case_assets, case_findings, case_versions, signal_facts, source_issue
+from app.services.ctem.assets import version_match as match
+from app.services.ctem.assets import version_missing as missing
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime(2026, 12, 26, 9, 0, tzinfo=UTC)
 CVE = "CVE-2026-1000"

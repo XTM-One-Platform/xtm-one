@@ -1,6 +1,6 @@
 """An open CTEM case never waits on nobody (#1736).
 
-Rules of ``services/ctem_case_stall.py`` with a fake session: a case waiting on
+Rules of ``services/ctem/cases/case_stall.py`` with a fake session: a case waiting on
 a gate item or an armed reminder is left alone; a case idle past the window
 that waits on neither gets one ``stalled`` event and one ``ctem_case.stalled``
 platform event; the event is registered and heard by both case listeners.
@@ -16,8 +16,9 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_stall as stall
+from app.services.ctem.cases import case_stall as stall
+from app.services.ctem.cases import case_topics, gate_keys
+from app.services.ctem.scoping import pending_events
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -106,7 +107,7 @@ def test_the_stall_window_reads_the_environment(monkeypatch: pytest.MonkeyPatch)
 async def test_a_case_waiting_on_nobody_is_raised_once() -> None:
     nobody = _case()
     db, session = _session([nobody])
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     raised = await stall.sweep_stalled(session, events=events, now=NOW)
     assert raised == 1
     written = [r for r in db.added if isinstance(r, CtemCaseEvent)]
@@ -124,7 +125,7 @@ async def test_gated_and_reminded_cases_are_excluded_before_the_batch_limit() ->
     from sqlalchemy.dialects import postgresql
 
     db, session = _session([])
-    await stall.sweep_stalled(session, events=loop.PendingEvents(), now=NOW)
+    await stall.sweep_stalled(session, events=pending_events.PendingEvents(), now=NOW)
     sql = str(cast("Any", db.statements[0]).compile(dialect=postgresql.dialect()))
     where, _, tail = sql.partition(" ORDER BY ")
     # Both exclusions sit in the WHERE clause, so 100 idle gated cases never fill the batch.
@@ -136,14 +137,14 @@ async def test_gated_and_reminded_cases_are_excluded_before_the_batch_limit() ->
 @pytest.mark.asyncio
 async def test_no_candidate_reads_nothing_more() -> None:
     db, session = _session([])
-    assert await stall.sweep_stalled(session, events=loop.PendingEvents(), now=NOW) == 0
+    assert await stall.sweep_stalled(session, events=pending_events.PendingEvents(), now=NOW) == 0
     assert len(db.statements) == 1 and db.added == []
 
 
 @pytest.mark.asyncio
 async def test_a_second_stall_window_raises_a_new_event_id() -> None:
     case = _case()
-    first, second = loop.PendingEvents(), loop.PendingEvents()
+    first, second = pending_events.PendingEvents(), pending_events.PendingEvents()
     await stall.sweep_stalled(_session([case], [], [])[1], events=first, now=NOW)
     await stall.sweep_stalled(_session([case], [], [])[1], events=second, now=NOW + timedelta(hours=6))
     assert first.items[0][2] != second.items[0][2]
@@ -153,8 +154,8 @@ def test_the_stalled_event_is_registered_viewer_checked_and_heard_by_both_case_l
     from app.agents.builtin_agents import CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT
     from app.services.platform_events import PLATFORM_EVENTS, VIEWER_CHECKED_EVENTS
 
-    assert stall.CASE_STALLED == loop.CASE_STALLED
-    assert stall.CASE_STALLED in loop.CASE_EVENTS
+    assert stall.CASE_STALLED == case_topics.CASE_STALLED
+    assert stall.CASE_STALLED in case_topics.CASE_EVENTS
     assert stall.CASE_STALLED in PLATFORM_EVENTS and stall.CASE_STALLED in VIEWER_CHECKED_EVENTS
     for assignment in (CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT):
         assert stall.CASE_STALLED in assignment["trigger_config"]["event"]
@@ -165,5 +166,5 @@ def test_the_prefixes_match_the_loop_catalog() -> None:
     from app.agents.builtin_agents import CTEM_KEY_PREFIX, CTEM_LOOP_REMINDER_PREFIX
 
     catalog = (CTEM_LOOP_REMINDER_PREFIX,)
-    assert CTEM_KEY_PREFIX == stall.GATE_KEY_PREFIX
+    assert CTEM_KEY_PREFIX == gate_keys.GATE_KEY_PREFIX
     assert catalog == stall.REMINDER_PREFIXES

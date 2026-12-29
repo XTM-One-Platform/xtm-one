@@ -64,7 +64,7 @@ def _entry(run: Any, parsed: dict[str, Any], is_stale: Any) -> dict[str, Any]:
 
 def build_ctem_stage_assessment_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The stage assessment read, acting for *user_id* on their own runs, re-read at each call."""
-    from app.services.ctem_scoring import STAGE_KEYS
+    from app.services.ctem.core.scoring import STAGE_KEYS
 
     scope = _uuid(user_id)
 

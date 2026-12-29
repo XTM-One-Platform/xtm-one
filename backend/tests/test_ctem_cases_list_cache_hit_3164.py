@@ -16,8 +16,8 @@ import pytest
 from fastapi import Response
 
 from app.api.v1 import ctem_metrics
-from app.services import ctem_case_routing as routing
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import case_routing as routing
+from app.services.ctem.reporting import cases_view as view_of
 
 
 def _backlog(monkeypatch: pytest.MonkeyPatch, cases: list[str]) -> list[int]:

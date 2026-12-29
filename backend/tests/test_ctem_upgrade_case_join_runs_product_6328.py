@@ -15,8 +15,9 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_versions
+from app.services.ctem.assets import case_versions as ctem_case_versions
+from app.services.ctem.cases import case_open
+from app.services.ctem.scoping import case_join, open_cases
 
 WINDOWS_KEY = "upgrade:microsoft/windows@latest"
 REPO = "acme/plc-cc-tools"
@@ -60,21 +61,21 @@ def running(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 async def test_a_repository_that_does_not_run_windows_never_joins_the_windows_case(running: list[str]) -> None:
-    assert await loop.upgrade_join_refused(cast(Any, None), _signal([REPO]), _case()) is True
+    assert await case_join.upgrade_join_refused(cast(Any, None), _signal([REPO]), _case()) is True
 
 
 async def test_an_asset_that_runs_the_product_joins(running: list[str]) -> None:
-    assert await loop.upgrade_join_refused(cast(Any, None), _signal(["ws-001", REPO]), _case()) is False
+    assert await case_join.upgrade_join_refused(cast(Any, None), _signal(["ws-001", REPO]), _case()) is False
 
 
 async def test_doubt_never_refuses(running: list[str]) -> None:
     # No asset named, a patch case, a dependency alert, an unreadable inventory: joined as before.
-    assert await loop.upgrade_join_refused(cast(Any, None), _signal([]), _case()) is False
-    assert await loop.upgrade_join_refused(cast(Any, None), _signal([REPO]), _case("patch")) is False
+    assert await case_join.upgrade_join_refused(cast(Any, None), _signal([]), _case()) is False
+    assert await case_join.upgrade_join_refused(cast(Any, None), _signal([REPO]), _case("patch")) is False
     dependency = _signal([REPO], evidence={"affected_package": "lodash", "repository": REPO})
-    assert await loop.upgrade_join_refused(cast(Any, None), dependency, _case()) is False
+    assert await case_join.upgrade_join_refused(cast(Any, None), dependency, _case()) is False
     running.clear()
-    assert await loop.upgrade_join_refused(cast(Any, None), _signal([REPO]), _case()) is False
+    assert await case_join.upgrade_join_refused(cast(Any, None), _signal([REPO]), _case()) is False
 
 
 async def test_a_name_match_hop_is_not_an_asset_of_the_signal(running: list[str]) -> None:
@@ -83,16 +84,16 @@ async def test_a_name_match_hop_is_not_an_asset_of_the_signal(running: list[str]
     signal.decision["reconcile"]["primary_assets"] = [
         {"asset": REPO, "software": "cc", "match": "name", "version_verified": False, "source": "opencrq"}
     ]
-    assert loop.signal_member_assets(signal) == []
-    assert await loop.upgrade_join_refused(cast(Any, None), signal, _case()) is False
+    assert case_join.signal_member_assets(signal) == []
+    assert await case_join.upgrade_join_refused(cast(Any, None), signal, _case()) is False
 
 
 def test_the_refused_signal_is_parked_with_its_reason() -> None:
     case, signal = _case(), _signal([REPO])
-    loop.park_not_running(signal, case)
+    case_open.park_not_running(signal, case)
     assert signal.state == "to_validate"
     assert signal.decision["outcome"] == "review"
-    assert signal.decision["reason_code"] == loop.UPGRADE_ASSET_NOT_RUNNING_CODE
+    assert signal.decision["reason_code"] == case_open.UPGRADE_ASSET_NOT_RUNNING_CODE
     assert signal.decision["reason_params"] == {"case_key": WINDOWS_KEY, "case_id": str(case.id)}
     assert signal.decision["reconcile"] == {"assets": [REPO]}
 
@@ -112,14 +113,15 @@ async def test_open_from_signal_keeps_the_repository_out_of_the_windows_case(
     async def found(*_a: Any, **_k: Any) -> Any:
         return case
 
-    from app.services import ctem_accepted_device, ctem_case_drift_declared, ctem_case_opening
+    from app.services.ctem.cases import case_drift_declared as ctem_case_drift_declared
+    from app.services.ctem.scoping import accepted_sightings, opening_pause
 
-    monkeypatch.setattr(ctem_case_opening, "is_on", on)
+    monkeypatch.setattr(opening_pause, "is_on", on)
     monkeypatch.setattr(ctem_case_drift_declared, "drop_if_declared", nothing)
-    monkeypatch.setattr(ctem_accepted_device, "hold_on_accepted", nothing)
-    monkeypatch.setattr(loop, "hold_key_lock", nothing)
-    monkeypatch.setattr(loop, "_open_case_for_key", found)
+    monkeypatch.setattr(accepted_sightings, "hold_on_accepted", nothing)
+    monkeypatch.setattr(open_cases, "hold_key_lock", nothing)
+    monkeypatch.setattr(open_cases, "open_case_for_key", found)
 
-    assert await loop.open_from_signal(cast(Any, None), signal) is None
+    assert await case_open.open_from_signal(cast(Any, None), signal) is None
     assert signal.case_id is None
-    assert signal.decision["reason_code"] == loop.UPGRADE_ASSET_NOT_RUNNING_CODE
+    assert signal.decision["reason_code"] == case_open.UPGRADE_ASSET_NOT_RUNNING_CODE

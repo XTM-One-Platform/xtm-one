@@ -4,7 +4,7 @@
  * What an administrator is asked for when the CTEM scores lack organization
  * context (#6843): per field, what is empty, what it changes and the page that
  * fills it. The server decides which fields are worth asking for
- * (`ctem_context_scoring.with_context_scores`: `context.gaps`, and
+ * (`context_scoring.with_context_scores`: `context.gaps`, and
  * `context_gaps` per stage); this file only words them and links them. The
  * page of a field is `profileFieldHref`'s, the one registry of where a field is
  * edited. An empty software list opens the inventory sources while none feeds it.

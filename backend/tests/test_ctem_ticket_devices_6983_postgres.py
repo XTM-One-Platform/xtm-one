@@ -21,10 +21,12 @@ from app.models.ctem_signal import CtemSignal
 from app.models.group import Group
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.models.organization_asset_owner import OrganizationAssetOwner
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
 from app.services.ctem.assets import identifier_index
+from app.services.ctem.core import case_tickets
+from app.services.ctem.ticketing import links
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 from app.services.inventory import asset_store
 from tests.test_ctem_case_host_join_6596_postgres import NOW, _alone
 from tests.test_ctem_same_name_devices_6688_postgres import HOST, World, world
@@ -130,7 +132,7 @@ class Desk:
         return str(ticket["key"])
 
     def held(self) -> dict[str, str]:
-        return {tk.ticket_target(t): str(t["status"]) for t in tk.managed_tickets(self.world.case)}
+        return {case_tickets.ticket_target(t): str(t["status"]) for t in tk.managed_tickets(self.world.case)}
 
     def body(self, target: str) -> str:
         return next(iter(self.trackers[target].issues.values())).body
@@ -181,7 +183,7 @@ async def test_a_renamed_device_is_one_entry_with_its_owner_and_its_link(desk: D
     assert [(f.name, f.asset_id, f.owner_label) for f in facts] == [("laptop", laptop, "Team X")]
     assert [r.target.id for r in tt.route(desk.behaviors, facts)] == ["x"]
     lines, _csv = tt.assets_block(facts, base_url=BASE)
-    assert lines[-1] == f"- **Team X** (1): [laptop]({tk.asset_url(BASE, laptop)})"
+    assert lines[-1] == f"- **Team X** (1): [laptop]({links.asset_url(BASE, laptop)})"
 
 
 async def test_a_former_name_with_no_device_id_is_routed_to_the_team_of_its_device(desk: Desk) -> None:
@@ -204,7 +206,7 @@ async def test_two_devices_of_one_name_are_two_entries_each_with_its_link(desk: 
     facts = await desk.facts()
     assert {f.asset_id for f in facts} == set(ids)
     text = "\n".join(tt.assets_block(facts, base_url=BASE)[0])
-    assert all(text.count(tk.asset_url(BASE, asset_id)) == 1 for asset_id in ids)
+    assert all(text.count(links.asset_url(BASE, asset_id)) == 1 for asset_id in ids)
     assert len(list(csv.reader(tt.assets_csv(facts).splitlines()))) == 3
 
 
@@ -286,7 +288,7 @@ async def test_a_corrected_name_opens_no_second_ticket_and_the_first_is_followed
     assert desk.held() == {"default": "open"} and desk.untouched()
     assert not desk.trackers["x"].issues
     # Its description lists the one device, linked, under its owner.
-    assert f"- **Team X** (1): [laptop]({tk.asset_url(BASE, laptop)})" in desk.body("default")
+    assert f"- **Team X** (1): [laptop]({links.asset_url(BASE, laptop)})" in desk.body("default")
     assert not any(name in desk.body("default") for name in FORMER)
     desk.trackers["default"].issues["ITS-1"].status = "done"
     out = await desk.sync(now=LATER + timedelta(days=2))

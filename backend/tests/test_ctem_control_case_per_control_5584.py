@@ -16,7 +16,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import control_cases
+from app.services.ctem.scoping import control_signals, fix_resolution
 
 NOW = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
 
@@ -51,7 +52,9 @@ def _case(keys: list[str], minutes: int, **kw: Any) -> Any:
 
 def test_165_macs_failing_one_check_with_one_policy_fix_are_one_case() -> None:
     fixes = [
-        loop.fix_of(_signal(f"mac-{i}", state="failed", check_id="scid-5091", fleet_fix="Intune macOS PUA block"))
+        fix_resolution.fix_of(
+            _signal(f"mac-{i}", state="failed", check_id="scid-5091", fleet_fix="Intune macOS PUA block")
+        )
         for i in range(165)
     ]
     assert len({f.key for f in fixes}) == 1
@@ -62,43 +65,49 @@ def test_165_macs_failing_one_check_with_one_policy_fix_are_one_case() -> None:
 
 
 def test_a_check_without_a_named_fix_keys_on_the_check() -> None:
-    a = loop.fix_of(_signal("mac-a", state="failed", check_id="scid-5091", check_name="PUA protection in block mode"))
-    b = loop.fix_of(_signal("mac-b", state="failed", check_id="scid-5091"))
+    a = fix_resolution.fix_of(
+        _signal("mac-a", state="failed", check_id="scid-5091", check_name="PUA protection in block mode")
+    )
+    b = fix_resolution.fix_of(_signal("mac-b", state="failed", check_id="scid-5091"))
     assert a.key == b.key == "restore_control:control/scid-5091"
     assert a.title == "Restore the control PUA protection in block mode (scid-5091)"
 
 
 def test_a_check_named_only_in_the_side_finding_prose_still_groups() -> None:
-    fix = loop.fix_of(_signal("mac-a", summary="Defender check scid-5091 fails: PUA is in audit mode"))
+    fix = fix_resolution.fix_of(_signal("mac-a", summary="Defender check scid-5091 fails: PUA is in audit mode"))
     assert fix.key == "restore_control:control/scid-5091"
 
 
 def test_expired_and_attested_only_on_n_devices_are_one_case_per_scenario_and_state() -> None:
     for state in ("expired", "attested_only"):
-        keys = {loop.fix_of(_signal(f"host-{i}", state=state, risk_scenario="Ransomware")).key for i in range(20)}
+        keys = {
+            fix_resolution.fix_of(_signal(f"host-{i}", state=state, risk_scenario="Ransomware")).key for i in range(20)
+        }
         assert keys == {f"restore_control:scenario/{state}/ransomware"}
 
 
 def test_the_never_measured_roll_up_is_unchanged() -> None:
-    fix = loop.fix_of(_signal("host-1", state="never_measured", risk_scenario="Ransomware", check_id="scid-1"))
+    fix = fix_resolution.fix_of(
+        _signal("host-1", state="never_measured", risk_scenario="Ransomware", check_id="scid-1")
+    )
     assert fix.key == "restore_control:first_measurement/ransomware"
 
 
 def test_a_control_decay_signal_naming_nothing_keeps_its_device_case() -> None:
-    fix = loop.fix_of(_signal("host-1", state="expired"))
+    fix = fix_resolution.fix_of(_signal("host-1", state="expired"))
     assert fix.key == "restore_control:asset/host-1"
 
 
 def test_other_paths_are_untouched() -> None:
-    assert loop.control_fix_of(_signal("host-1", path="mitigation_regression", check_id="scid-1")) is None
-    assert loop.control_fix_of(_signal("host-1", path="blind_spot", check_id="scid-1")) is None
+    assert control_signals.control_fix_of(_signal("host-1", path="mitigation_regression", check_id="scid-1")) is None
+    assert control_signals.control_fix_of(_signal("host-1", path="blind_spot", check_id="scid-1")) is None
 
 
 def test_no_version_text_on_a_coverage_or_control_case() -> None:
-    coverage = loop.fix_of(_signal("laptop-7", path="blind_spot", label="laptop-7: the version is unknown"))
+    coverage = fix_resolution.fix_of(_signal("laptop-7", path="blind_spot", label="laptop-7: the version is unknown"))
     assert coverage.kind == "restore_coverage"
     assert "version" not in coverage.title.lower()
-    control = loop.fix_of(_signal("laptop-7", label="laptop-7: the version is unknown"))
+    control = fix_resolution.fix_of(_signal("laptop-7", label="laptop-7: the version is unknown"))
     assert "version" not in control.title.lower()
 
 
@@ -106,29 +115,29 @@ def test_no_version_text_on_a_coverage_or_control_case() -> None:
 
 
 def test_per_device_control_cases_fold_into_the_open_control_case() -> None:
-    fix = loop.fix_of(_signal("mac-1", check_id="scid-5091"))
+    fix = fix_resolution.fix_of(_signal("mac-1", check_id="scid-5091"))
     target = _case([fix.key], 30, title=fix.title)
     devices = [_case([f"restore_control:asset/mac-{i}"], i) for i in range(20)]
-    folds = loop.device_control_folds([*devices, target], {d.id: fix for d in devices})
+    folds = control_cases.device_control_folds([*devices, target], {d.id: fix for d in devices})
     assert folds == [(target, devices, fix)]
 
 
 def test_without_a_control_case_the_oldest_device_case_becomes_it() -> None:
-    fix = loop.fix_of(_signal("mac-1", check_id="scid-5091"))
+    fix = fix_resolution.fix_of(_signal("mac-1", check_id="scid-5091"))
     a, b, c = (_case([f"restore_control:asset/mac-{i}"], i) for i in range(3))
-    assert loop.device_control_folds([c, b, a], {a.id: fix, b.id: fix, c.id: fix}) == [(a, [b, c], fix)]
+    assert control_cases.device_control_folds([c, b, a], {a.id: fix, b.id: fix, c.id: fix}) == [(a, [b, c], fix)]
 
 
 def test_a_lone_device_case_is_re_keyed_alone_on_its_control() -> None:
     # #5584 reopen: the lone PUA block-mode case stayed keyed on one Mac; it now becomes the control case.
-    fix = loop.fix_of(_signal("mac-1", check_id="scid-5091"))
+    fix = fix_resolution.fix_of(_signal("mac-1", check_id="scid-5091"))
     alone = _case(["restore_control:asset/mac-1"], 0)
-    assert loop.device_control_folds([alone], {alone.id: fix}) == [(alone, [], fix)]
-    assert loop.device_control_folds([alone], {}) == []
+    assert control_cases.device_control_folds([alone], {alone.id: fix}) == [(alone, [], fix)]
+    assert control_cases.device_control_folds([alone], {}) == []
 
 
 def test_a_first_measurement_or_patch_case_is_not_a_device_control_case() -> None:
     first = _case(["restore_control:asset/host-1"], 0, title="Measure host-1 for the first time (no test evidence yet)")
-    assert not loop.is_device_control_case(first)
+    assert not control_cases.is_device_control_case(first)
     patch = _case(["restore_control:asset/host-2"], 0, remediation_kind="patch")
-    assert not loop.is_device_control_case(patch)
+    assert not control_cases.is_device_control_case(patch)

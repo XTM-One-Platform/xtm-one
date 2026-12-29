@@ -10,14 +10,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import source_events
+from app.services.ctem.scoping.advisory_members import SOURCE_ENTRY_EVIDENCE
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.ctem.signals.deliveries import SourceDeliveries
-from app.services.ctem_case_issue_fold import SOURCE_ENTRY_EVIDENCE
 
 from . import issue_details, repo_names
 
 if TYPE_CHECKING:
-    from app.services.ctem_signal_listeners import Listener
+    from app.services.ctem.signals.listener import Listener
 
 #: The Aikido deliveries that close the members an issue's signals hold on their case.
 CLOSING_EVENTS: tuple[str, ...] = ("issue_closed",)
@@ -174,16 +175,16 @@ def signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
 async def change_state(event_key: str, payload: Mapping[str, Any], integration_id: str | None, replay: bool) -> None:
     """An issue closed, ignored or no longer ignored at Aikido: the members its signals hold follow."""
     if event_key in CLOSING_EVENTS:
-        await listeners.close_at_source("aikido", issue_id(payload))
+        await source_events.close_at_source("aikido", issue_id(payload))
         return
     # #6858: a delivery naming only an issue group says nothing of one finding. A replay may predate a later state.
     if replay or not integration_id:
         return
     named = issue_id(payload, exact=True)
     if event_key in IGNORING_EVENTS:
-        await listeners.end_at_source("aikido", named, state="ignored", integration_id=integration_id)
+        await source_events.end_at_source("aikido", named, state="ignored", integration_id=integration_id)
     else:
-        await listeners.reopen_at_source("aikido", named, integration_id=integration_id)
+        await source_events.reopen_at_source("aikido", named, integration_id=integration_id)
 
 
 DELIVERIES = SourceDeliveries(

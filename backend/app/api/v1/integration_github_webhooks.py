@@ -63,7 +63,7 @@ from app.integrations.providers.github import GITHUB_API
 from app.models.assignment import Assignment
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.ctem_signal_listeners import webhook_events
+from app.services.ctem.signals.signal_listeners import webhook_events
 from app.services.integration_credentials import require_oauth_credentials_usable
 from app.services.relays import integration_egress_route
 from app.services.vault import reveal_field, reveal_json_field

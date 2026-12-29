@@ -13,9 +13,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_check_evidence as evidence
-from app.services import ctem_case_consistency as consistency
+from app.services.ctem.assets import case_check_evidence as evidence
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.reporting import case_consistency as consistency
 
 SCAN_AT = "2026-12-11T09:30:00+00:00"
 RECORDED_AT = "2026-12-13T08:00:00+00:00"

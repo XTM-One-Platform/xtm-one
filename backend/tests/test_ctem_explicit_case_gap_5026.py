@@ -29,7 +29,7 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_delete as case_delete
+from app.services.ctem.cases import case_delete
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 from tests.test_ctem_cross_case_cancel_4802 import _matches, _sql
 from tests.test_ctem_detection_desk_on_case_2393 import SIMULATION, _propose, filed, validated  # noqa: F401

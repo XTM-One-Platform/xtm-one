@@ -12,9 +12,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_case_versions as versions
-from app.services import ctem_fixed_version as fixed_versions
-from app.services import ctem_version_match as match
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import fixed_version as fixed_versions
+from app.services.ctem.assets import inventory_rows
+from app.services.ctem.assets import version_match as match
 
 EVIDENCES: list[dict[str, Any]] = [
     {
@@ -86,8 +87,8 @@ def test_only_versions_inside_a_range_are_below_the_fix() -> None:
     rows = _by_version(answer)
     assert rows["10.2.6"]["status"] == "below_fixed" and rows["10.2.6"]["fixed_version"] == "10.2.7"
     assert rows["11.0.8"]["status"] == "below_fixed" and rows["11.0.8"]["fixed_version"] == "11.0.10"
-    assert rows["3.1.5"]["status"] == versions.NOT_AFFECTED
-    assert rows["5.1.9"]["status"] == versions.NOT_AFFECTED
+    assert rows["3.1.5"]["status"] == inventory_rows.NOT_AFFECTED
+    assert rows["5.1.9"]["status"] == inventory_rows.NOT_AFFECTED
     assert rows["11.0.10"]["status"] == "fixed"
     assert rows["10.2.6"]["manifests"] == [{"manifest_path": "apps/web/yarn.lock", "scope": "runtime"}]
     assert rows["11.0.8"]["manifests"] == [{"manifest_path": "apps/docs/package-lock.json", "scope": "development"}]
@@ -114,10 +115,10 @@ def test_a_version_past_a_range_below_the_target_is_not_affected() -> None:
     )
     assert answer is not None
     rows = _by_version(answer)
-    assert rows["10.2.8"]["status"] == versions.NOT_AFFECTED and "fixed_version" not in rows["10.2.8"]
+    assert rows["10.2.8"]["status"] == inventory_rows.NOT_AFFECTED and "fixed_version" not in rows["10.2.8"]
     assert rows["11.0.10"]["status"] == "fixed" and "fixed_version" not in rows["11.0.10"]
     assert answer["upgrade_target"] == "11.0.10"
-    assert rows["3.1.5"]["status"] == versions.NOT_AFFECTED and "fixed_version" not in rows["3.1.5"]
+    assert rows["3.1.5"]["status"] == inventory_rows.NOT_AFFECTED and "fixed_version" not in rows["3.1.5"]
 
 
 def test_assets_outside_every_range_count_as_not_exposed() -> None:
@@ -185,12 +186,12 @@ def test_one_advisory_without_a_readable_range_keeps_the_single_fix_comparison()
 
 
 def test_versions_on_assets_reads_not_affected_as_its_best_status() -> None:
-    resolver = versions.FixResolver(None, None, (), ranges=versions.signal_fix_ranges(EVIDENCES))
+    resolver = inventory_rows.FixResolver(None, None, (), ranges=versions.signal_fix_ranges(EVIDENCES))
     assert resolver.known
-    assert resolver.status("3.1.5", None) == (versions.NOT_AFFECTED, None)
+    assert resolver.status("3.1.5", None) == (inventory_rows.NOT_AFFECTED, None)
     assert resolver.status("unknown", None) == ("not_comparable", None)
-    verdict, _why, _runs = versions.asset_verdict(
-        [("3.1.5", versions.NOT_AFFECTED, None), ("10.2.6", "below_fixed", None)], highest=False
+    verdict, _why, _runs = inventory_rows.asset_verdict(
+        [("3.1.5", inventory_rows.NOT_AFFECTED, None), ("10.2.6", "below_fixed", None)], highest=False
     )
     assert verdict == "below_fixed"
 
@@ -201,15 +202,15 @@ def test_affected_assets_card_reads_the_same_ranges_as_running_versions() -> Non
         {"name": name, "asset_id": name, "vendor": "", "product": "next", "version": v, "sources": ["github"]}
         for name, v in (("vpn-gw-01", "10.2.8"), ("fs-paris-01", "3.1.5"), ("web-01", "10.2.6"), ("docs-01", "11.0.10"))
     ]
-    by_asset = versions.versions_on_assets(
+    by_asset = inventory_rows.versions_on_assets(
         rows, product_label="next", fixed_version="11.0.10", fixed_ranges=versions.signal_fix_ranges(EVIDENCES)
     )
     assert {name: entry["status"] for name, entry in by_asset.items()} == {
-        "vpn-gw-01": versions.NOT_AFFECTED,
-        "fs-paris-01": versions.NOT_AFFECTED,
+        "vpn-gw-01": inventory_rows.NOT_AFFECTED,
+        "fs-paris-01": inventory_rows.NOT_AFFECTED,
         "web-01": "below_fixed",
         "docs-01": "fixed",
     }
     # No range: the single-fix comparison is unchanged.
-    plain = versions.versions_on_assets(rows, product_label="next", fixed_version="11.0.10")
+    plain = inventory_rows.versions_on_assets(rows, product_label="next", fixed_version="11.0.10")
     assert plain["fs-paris-01"]["status"] == "below_fixed"

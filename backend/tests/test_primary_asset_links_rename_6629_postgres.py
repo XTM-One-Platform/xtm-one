@@ -24,7 +24,7 @@ from app.models.organization_asset_record import (
 )
 from app.models.organization_profile import OrganizationProfileRecord
 from app.models.user import User
-from app.services.ctem_primary_assets import primary_asset_key
+from app.services.ctem.assets.primary_assets import primary_asset_key
 from app.services.inventory import asset_store
 from app.services.organization import profile as org_context
 from tests.scratch_database import ALL_TABLES, scratch_database

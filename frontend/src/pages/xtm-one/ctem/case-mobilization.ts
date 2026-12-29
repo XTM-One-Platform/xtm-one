@@ -4,7 +4,7 @@
  * The actions of a case's Mobilize step (#2061), read from its history and its
  * tickets: each change applied through a bound integration under the gate
  * `ctem.production_change` (an `applied_change` event, backend
- * ctem_case_loop.record_applied_change) and each ticket the case holds. The
+ * change_record.record_applied_change) and each ticket the case holds. The
  * mode of the case says how its remediation is carried out: a ticket, an
  * applied change, or both.
  */

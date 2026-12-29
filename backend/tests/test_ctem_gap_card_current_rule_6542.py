@@ -22,8 +22,8 @@ from typing import Any
 import pytest
 
 from app.agents import openaev_detection_desk as desk
-from app.services import ctem_cases_store as store
 from app.services import work_item_case_decision_fold as fold
+from app.services.ctem.cases import cases_store as store
 from app.services.decision_artifacts import decision_artifacts
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 

@@ -20,12 +20,12 @@ from sqlalchemy import event, update
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAssetSoftware, OrganizationAssetSource
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_versions as versions
-from app.services import ctem_cases_store as store
-from app.services import ctem_version_match as match
-from app.services import ctem_version_missing as missing
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import version_match as match
+from app.services.ctem.assets import version_missing as missing
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_open
+from app.services.ctem.cases import cases_store as store
 from tests.test_ctem_unaffected_close_hold_6661_postgres import DECIDED, NOW, _asset, _database, _hop, _org
 
 pytestmark = pytest.mark.integration
@@ -134,7 +134,7 @@ async def _upgrade(session: Any, asset_id: str) -> None:
 
 
 async def _closes_at_opening(session: Any, case: CtemCase) -> bool:
-    return await loop._resolved_on_inventory(session, case, events=None, now=NOW)
+    return await case_open._resolved_on_inventory(session, case, events=None, now=NOW)
 
 
 async def _recomputed(session: Any, case: CtemCase) -> str:

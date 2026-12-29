@@ -126,7 +126,7 @@ async def seed(user_id: str) -> dict[str, str]:
     from app.core.database import async_session, engine
     from app.models.agent import Agent
     from app.models.assignment import AssignmentRun
-    from app.services.ctem_verticals import CTEM_STAGE_AGENT_SLUGS
+    from app.services.ctem.core.verticals import CTEM_STAGE_AGENT_SLUGS
 
     slugs = {**{stage: CTEM_STAGE_AGENT_SLUGS[stage] for stage in STAGE_ACTIONS}, "briefing": BRIEFING_SLUG}
     async with async_session() as db:

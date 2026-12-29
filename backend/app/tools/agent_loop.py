@@ -97,8 +97,8 @@ from app.services.context_usage import (
     CONTEXT_LEVEL_OVERFLOWED,
     split_tokens,
 )
-from app.services.ctem_module_preflight import refusal_answer as ctem_refusal_answer
-from app.services.ctem_module_preflight import refused_module as ctem_refused_module
+from app.services.ctem.scheduling.module_preflight import refusal_answer as ctem_refusal_answer
+from app.services.ctem.scheduling.module_preflight import refused_module as ctem_refused_module
 from app.services.langfuse_tracing import FINAL_LLM_CALL_SKIPPED_KEY as _LF_FINAL_LLM_CALL_SKIPPED_KEY
 from app.services.langfuse_tracing import USAGE_PARTS_KEY as _LF_USAGE_PARTS_KEY
 from app.services.langfuse_tracing import end_generation as _lf_end_generation
@@ -6972,7 +6972,7 @@ def _with_ctem_permission_note(tc: ToolCall, result: ToolResult, content: str) -
     """
     if not (result.is_error or result.content.startswith("Error")):
         return content
-    from app.services.ctem_module_preflight import permission_note
+    from app.services.ctem.scheduling.module_preflight import permission_note
 
     note = permission_note(tc.name, result.content)
     return f"{content}\n\n{note}" if note else content
@@ -7001,7 +7001,7 @@ def _log_tool_result(tc: ToolCall, result: ToolResult, probe: str | None = None)
         else:
             note_probe_passed(tc.name, probe)
     elif errored:
-        from app.services.ctem_module_preflight import NO_MODULE_ACCOUNT, note_tool_refusal
+        from app.services.ctem.scheduling.module_preflight import NO_MODULE_ACCOUNT, note_tool_refusal
         from app.services.frictions import note_expected_error, note_tool_error
         from app.services.integration_auth_guard import AUTH_FAILURE_RECORDED_REF
 

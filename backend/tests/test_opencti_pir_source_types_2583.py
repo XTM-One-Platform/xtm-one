@@ -7,8 +7,8 @@ import json
 import pytest
 
 from app.agents.opencti_pir_desk import PIR_DESK_ASSIGNMENTS
-from app.services import ctem_platform_sources as sources
 from app.services import opencti_trigger_provisioning as prov
+from app.services.ctem.sources import platform_sources as sources
 
 
 def test_vulnerability_and_report_are_refused_with_the_reason() -> None:

@@ -25,15 +25,14 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
 from app.models.organization import Organization
-from app.services import ctem_case_loop as loop
-from app.services import (
-    ctem_code_findings,
-    ctem_scanner_findings,
-    ctem_scope_gate_store,
-    ctem_signal_sources,
-    exposure_findings,
-)
+from app.services import exposure_findings
 from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
+from app.services.ctem.cases import case_publish, member_close, signal_admission
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
+from app.services.ctem.signals import signal_sources as ctem_signal_sources
+from app.services.ctem.sources import code_findings as ctem_code_findings
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 from app.services.exposure_finding_holds import DeviceActivity, activity_of
 from app.services.inventory.connectors.microsoft import defender_machine_row
 from tests import test_ctem_code_findings, test_ctem_identity_risk, test_ctem_scanner_findings
@@ -120,8 +119,8 @@ class World:
 async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
     clock = [START]
 
-    async def gate(_db: Any, _signal: Any, *, created: bool) -> loop.PendingEvents:
-        return loop.PendingEvents()
+    async def gate(_db: Any, _signal: Any, *, created: bool) -> pending_events.PendingEvents:
+        return pending_events.PendingEvents()
 
     async def publish(_events: Any) -> int:
         return 0
@@ -130,9 +129,9 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
         return None
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", gate)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", gate)
     monkeypatch.setattr(ctem_scope_gate_store, "prepare_shared_reads", nothing)
-    monkeypatch.setattr(loop, "publish_pending", publish)
+    monkeypatch.setattr(case_publish, "publish_pending", publish)
     monkeypatch.setattr(exposure_findings, "_now", lambda: clock[0])
     async with (
         scratch_database("ctemsilent", tables=ALL_TABLES, extensions=("vector",)) as db,
@@ -301,7 +300,9 @@ async def test_a_finding_an_older_build_closed_on_silence_is_repaired_once(world
     await world.session.execute(update(ExposureFinding).values(state="fixed", fixed_at=listed + DAY))
     proven = ExposureFinding.external_id == _record(1)["external_id"]
     await world.session.execute(update(ExposureFinding).where(proven).values(last_seen_at=contact - DAY))
-    await loop.close_signal_members(world.session, organization_id=world.org, provider="defender", external_id=KEY)
+    await member_close.close_signal_members(
+        world.session, organization_id=world.org, provider="defender", external_id=KEY
+    )
     await world.session.commit()
     assert await world.state() == "resolved"
 
@@ -354,7 +355,8 @@ async def test_a_key_with_no_finding_of_its_own_follows_the_same_rule(world: Wor
 
 
 async def test_the_statements_do_not_grow_with_the_findings(world: World) -> None:
-    from app.services import ctem_source_reopen, exposure_finding_holds
+    from app.services import exposure_finding_holds
+    from app.services.ctem.cases import source_reopen as ctem_source_reopen
 
     many = [_record(n) for n in range(60)]
     keys = [r["external_id"] for r in many]

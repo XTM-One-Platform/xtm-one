@@ -12,8 +12,9 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signals
+from app.services.ctem.scoping import parked_recheck
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals.rollback import ROLLBACK_REASON_CODE, ROLLED_BACK_EVIDENCE
 from app.services.inventory import sync as osync
 
@@ -59,7 +60,7 @@ async def test_recheck_parked_leaves_out_the_retracted_signals() -> None:
             seen.append(statement)
             return _Result()
 
-    assert await store.recheck_parked(_Db(), batch=5) == {}  # type: ignore[arg-type]
+    assert await parked_recheck.recheck_parked(_Db(), batch=5) == {}  # type: ignore[arg-type]
     dialect = postgresql.dialect()  # type: ignore[no-untyped-call]
     sql = str(seen[0].compile(dialect=dialect, compile_kwargs={"literal_binds": True}))
     assert "rolled_back" in sql

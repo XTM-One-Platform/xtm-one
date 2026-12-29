@@ -10,9 +10,9 @@ from typing import Any
 from app.integrations.providers.github import GITHUB_API
 from app.integrations.providers.github.code_findings import github_signal_fields
 from app.integrations.providers.gitlab.code_findings import GITLAB
-from app.services import ctem_code_findings as ccf
-from app.services import ctem_scanner_findings
 from app.services import exposure_findings as ef
+from app.services.ctem.sources import code_findings as ccf
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 from app.services.inventory.connectors import code
 
 REPO = {
@@ -144,7 +144,7 @@ def test_the_repository_sync_reads_no_alert() -> None:
 
 def test_a_synced_alert_is_the_same_finding_as_its_webhook_delivery() -> None:
     from app.integrations.providers.github import deliveries as github
-    from app.services import ctem_signal_listeners as listeners
+    from app.services.ctem.signals import signal_listeners as listeners
 
     repository = {"id": "4242", "full_name": "acme/api"}
     synced = github_signal_fields({"kind": "dependabot", "alert": CVE_ALERT, "repository": repository})

@@ -2,8 +2,8 @@
 
 /**
  * The default length of an accepted risk, in days: the backend's DEFAULT_MAX_ACCEPTANCE
- * (backend/app/services/ctem_cases.py). A default, not a limit (#6744): the backend takes any later day. The Accept
- * risk dialog of the case page also uses it as its latest day.
+ * (backend/app/services/ctem/cases/cases.py). A default, not a limit (#6744): the backend takes any later day. The
+ * Accept risk dialog of the case page also uses it as its latest day.
  */
 export const ACCEPTANCE_MAX_DAYS = 90;
 
@@ -22,7 +22,7 @@ export function acceptanceEndOfDay(day: string): string {
   return `${day}T23:59:59Z`;
 }
 
-/** The `accepted_until` of an option that accepts the risk with no end date (ctem_gate_answer.NO_END_DATE). */
+/** The `accepted_until` of an option that accepts the risk with no end date (gate_answer.NO_END_DATE). */
 export const NO_END_DATE = "none";
 
 /** Whether the end day an option carries is over: it lasts to the end of that UTC day. Pure. */
@@ -30,11 +30,11 @@ export function acceptanceDayPassed(until: string | null | undefined): boolean {
   return !!until && until !== NO_END_DATE && until < utcDayIn(0);
 }
 
-/** The option keys that accept the risk: the backend's `_ACCEPTS_RISK` (ctem_gate_answer.py, #5170). */
+/** The option keys that accept the risk: the backend's `_ACCEPTS_RISK` (gate_answer.py, #5170). */
 const ACCEPT_KEYS = new Set(["accept_risk", "accept", "accept_the_risk", "accepted_risk"]);
 const ACCEPT_HEADS = ["accept the risk", "accept risk"];
 
-/** Whether an option (its key, or its label) accepts the risk, as `ctem_gate_answer.accepts_risk` reads it. Pure. */
+/** Whether an option (its key, or its label) accepts the risk, as `gate_answer.accepts_risk` reads it. Pure. */
 export function acceptsRisk(key: string | null | undefined, label?: string | null): boolean {
   return [key, label].some((value) => {
     const text = (value ?? "").trim().toLowerCase().replace(/[\s_-]+/g, " ").trim();

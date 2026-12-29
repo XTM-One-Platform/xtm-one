@@ -34,7 +34,8 @@ from app.models.ctem_signal_source import CtemSignalSource
 from app.models.flow_run import FlowRun
 from app.models.integration import Integration
 from app.models.user import User
-from app.services import assignment_engine, ctem_signal_inbox, slack_events, webhook_call_store
+from app.services import assignment_engine, slack_events, webhook_call_store
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 from app.services.webhook_call_views import checked_filter
 from tests.agentic_gate_stub import stub_agentic_gate
 from tests.inbound_webhook_world import (

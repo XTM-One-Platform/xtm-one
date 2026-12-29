@@ -12,10 +12,10 @@ import pytest
 
 from app.core import database
 from app.core.config import settings
-from app.services import ctem_signals as signals
 from app.services import organizations
 from app.services.builtin_tools.ctem_admin import COUNT_TIMED_OUT, COUNT_TOOL, build_ctem_admin_tools
 from app.services.builtin_tools.ctem_signals import LIST_TIMED_OUT, build_ctem_signal_tools
+from app.services.ctem.signals import signals
 
 
 class QueryCanceledError(Exception):

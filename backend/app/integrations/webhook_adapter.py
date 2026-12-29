@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from starlette.datastructures import Headers
     from starlette.requests import Request
 
-    from app.services.ctem_signal_source_admission import SourceFacts
+    from app.services.ctem.sources.signal_source_admission import SourceFacts
 
 #: The header any sender may carry the webhook secret in, verbatim.
 SHARED_TOKEN_HEADER = "X-Webhook-Token"  # noqa: S105 - a header name, not a secret

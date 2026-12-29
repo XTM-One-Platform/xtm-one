@@ -2,7 +2,7 @@
 
 """ServiceNow as a ticketing system of the CTEM cases: what it declares to the sync, and its adapter (#917, #6760).
 
-The sync itself is ``services/ctem_ticketing.py``, its contract ``services/ctem_ticket_contract.py``.
+The sync itself is ``services/ctem/ticketing/ticketing.py``, its contract ``services/ctem/ticketing/ticket_contract.py``.
 Design: ``dev-docs/ctem-ticketing.md``.
 """
 
@@ -13,8 +13,8 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any, ClassVar
 
-from app.services import ctem_ticket_ownership as ownership
-from app.services.ctem_ticket_contract import (
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing.ticket_contract import (
     Connect,
     RemoteTicket,
     TargetCheck,

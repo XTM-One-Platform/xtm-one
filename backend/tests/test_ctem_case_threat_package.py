@@ -1,6 +1,6 @@
 """The threat package of a case (CTEM-16-UI, #1115).
 
-``ctem_case_loop.record_threat_package`` (the review step's write: the OpenCTI
+``threat_package.record_threat_package`` (the review step's write: the OpenCTI
 Grouping the orchestrator drafted and the security coverage requested on it)
 and ``ctem_cases_view.threat_package_for`` (what one viewer reads): the
 Grouping id must be an OpenCTI id and the link its Grouping page, the same
@@ -17,9 +17,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import threat_package
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime(2026, 11, 22, 7, 0, tzinfo=UTC)
 GROUPING = "8a3e2f10-4c5d-4b6e-9f70-1a2b3c4d5e6f"
@@ -45,7 +45,7 @@ def _case() -> CtemCase:
 
 def test_record_writes_one_event_with_grouping_name_link_and_coverage() -> None:
     db, case = FakeSession(), _case()
-    loop.record_threat_package(db, case, PACKAGE, actor="agent-1", now=NOW)
+    threat_package.record_threat_package(db, case, PACKAGE, actor="agent-1", now=NOW)
     (event,) = db.events()
     assert event.actor == "agent-1"
     assert (event.to_value, event.reason, event.evidence, event.from_value) == (
@@ -58,14 +58,14 @@ def test_record_writes_one_event_with_grouping_name_link_and_coverage() -> None:
 
 def test_same_package_again_writes_nothing() -> None:
     db, case = FakeSession(), _case()
-    loop.record_threat_package(db, case, PACKAGE, dict(PACKAGE), now=NOW)
+    threat_package.record_threat_package(db, case, PACKAGE, dict(PACKAGE), now=NOW)
     assert db.events() == []
 
 
 def test_coverage_added_later_writes_a_new_event() -> None:
     db, case = FakeSession(), _case()
     drafted = {**PACKAGE, "coverage_id": None}
-    loop.record_threat_package(db, case, PACKAGE, drafted, now=NOW)
+    threat_package.record_threat_package(db, case, PACKAGE, drafted, now=NOW)
     (event,) = db.events()
     assert event.from_value == COVERAGE
 
@@ -76,7 +76,7 @@ DRAFT_URL = "https://cti.example.test/dashboard/data/import/draft/0f1e2d3c-4b5a-
 def test_drafted_package_links_the_draft_page() -> None:
     """#1453: a Grouping inside an OpenCTI draft has no live page, so its link is the draft's."""
     db, case = FakeSession(), _case()
-    loop.record_threat_package(db, case, {**PACKAGE, "url": DRAFT_URL}, now=NOW)
+    threat_package.record_threat_package(db, case, {**PACKAGE, "url": DRAFT_URL}, now=NOW)
     (event,) = db.events()
     assert (event.to_value, event.evidence) == (GROUPING, DRAFT_URL)
 
@@ -84,14 +84,14 @@ def test_drafted_package_links_the_draft_page() -> None:
 def test_validated_package_switches_to_the_grouping_page() -> None:
     db, case = FakeSession(), _case()
     drafted = {**PACKAGE, "url": DRAFT_URL}
-    loop.record_threat_package(db, case, PACKAGE, drafted, now=NOW)
+    threat_package.record_threat_package(db, case, PACKAGE, drafted, now=NOW)
     (event,) = db.events()
     assert event.evidence == URL
 
 
 def test_stix_id_and_no_link_are_kept() -> None:
     db, case = FakeSession(), _case()
-    loop.record_threat_package(db, case, {"grouping_id": f"grouping--{GROUPING}"}, now=NOW)
+    threat_package.record_threat_package(db, case, {"grouping_id": f"grouping--{GROUPING}"}, now=NOW)
     (event,) = db.events()
     assert event.to_value == f"grouping--{GROUPING}"
     assert (event.evidence, event.from_value, event.reason) == (None, None, None)
@@ -112,7 +112,7 @@ def test_stix_id_and_no_link_are_kept() -> None:
 def test_bad_id_or_link_is_refused_and_nothing_written(package: object) -> None:
     db, case = FakeSession(), _case()
     with pytest.raises(rules.CaseRuleError):
-        loop.record_threat_package(db, case, package, now=NOW)  # type: ignore[arg-type]
+        threat_package.record_threat_package(db, case, package, now=NOW)  # type: ignore[arg-type]
     assert db.events() == []
 
 

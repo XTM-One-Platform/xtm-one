@@ -20,9 +20,9 @@ import pytest
 from app.agents import builtin_agents as ba
 from app.models.ctem_case import CASE_STATES, RESOLUTION_KINDS, VALIDATION_RESULTS
 from app.models.ctem_signal import SIGNAL_STATES
-from app.services import ctem_case_header_rewrite as header
-from app.services import ctem_case_stall as stall
-from app.services.ctem_case_header_text import (
+from app.services.ctem.cases import case_header_rewrite as header
+from app.services.ctem.cases import case_stall as stall
+from app.services.ctem.core.case_header_text import (
     VALUE_WORDS,
     header_text,
     needs_rewrite,

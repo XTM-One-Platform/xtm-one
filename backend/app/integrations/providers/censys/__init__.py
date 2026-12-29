@@ -12,7 +12,7 @@ free wallet. The integration stores the token as its API key and the organizatio
 ``extra_config``; ``_get_token`` hands this module ``organization_id||token`` (the id is optional).
 
 Read tools only: search (CenQL), one host, one certificate, the credits left. The outside lens of
-CTEM reads the same API through ``services/ctem_attack_surface.CensysSurfaceReader``.
+CTEM reads the same API through ``services/ctem/surface/attack_surface.CensysSurfaceReader``.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from app.integrations.http import (
 )
 from app.integrations.providers.censys.crypto import censys_key, from_censys
 from app.integrations.signal_sources import attack_surface_sources, register_signal_sources
-from app.services.ctem_surface_crypto import obj
+from app.services.ctem.surface.surface_crypto import obj
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 

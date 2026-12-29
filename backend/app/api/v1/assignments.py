@@ -3745,7 +3745,7 @@ async def list_platform_events(user: User = Depends(get_current_user)) -> list[d
     The trigger picker reads it; it is the same catalog the agent builder's
     ``list_platform_events`` tool reads, so the two never drift.
     """
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
     from app.services.platform_events import catalog
 
     # The CTEM signal and case events only for a person with a CTEM right (#2441).

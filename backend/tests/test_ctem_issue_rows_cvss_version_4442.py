@@ -14,9 +14,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_versions as versions
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime.now(UTC)
 

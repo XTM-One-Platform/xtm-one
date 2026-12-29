@@ -22,6 +22,9 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.signals import signal_sources
+from app.services.ctem.surface import source_kind
+
 logger = logging.getLogger(__name__)
 
 #: ``(session, primary organization, paths on) -> counts``; ``failed`` in the counts is a read not whole.
@@ -99,21 +102,19 @@ async def paths_on(provider: str, paths: tuple[str, ...]) -> tuple[str, ...]:
     The exclusion map is the one the recorders trust (30 s cache, else the primary organization's profile).
     """
     from app.core.database import async_session
-    from app.services.ctem.sources.contract import SOURCE_KIND
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
     from app.services.organizations import get_primary
 
-    cached = cached_exclusions()
+    cached = signal_sources.cached_exclusions()
     if cached is None:
         async with async_session() as db:
             primary = await get_primary(db)
             if primary is None:
                 return ()
-            excluded = await excluded_sources(db, primary.id)
-        remember_exclusions(primary.id, excluded)
+            excluded = await signal_sources.excluded_sources(db, primary.id)
+        signal_sources.remember_exclusions(primary.id, excluded)
     else:
         excluded = cached[1]
-    return tuple(p for p in paths if not is_excluded(excluded, p, provider, SOURCE_KIND))
+    return tuple(p for p in paths if not signal_sources.is_excluded(excluded, p, provider, source_kind.SOURCE_KIND))
 
 
 async def _due(read: ScheduledRead) -> tuple[str, ...] | None:
@@ -122,10 +123,9 @@ async def _due(read: ScheduledRead) -> tuple[str, ...] | None:
     if paths:
         return paths
     if read.on_demand:
-        from app.services.ctem.sources.contract import SOURCE_KIND
         from app.services.exposure_findings import source_in_demand
 
-        if source_in_demand(f"{read.provider}:{SOURCE_KIND}", routed=False):
+        if source_in_demand(f"{read.provider}:{source_kind.SOURCE_KIND}", routed=False):
             return ()
     return None
 

@@ -12,10 +12,11 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening as case_opening
-from app.services import ctem_resolved_sighting as sighting
-from app.services import ctem_settled_relevance as settled
+from app.services.ctem.cases import case_open, opening_budget
+from app.services.ctem.risks import new_facts
+from app.services.ctem.scoping import admission, open_cases, opening_pause, pending_events
+from app.services.ctem.scoping import resolved_sighting as sighting
+from app.services.ctem.scoping import settled_relevance as settled
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -77,9 +78,9 @@ def _settled_case(kind: str = "not_relevant") -> CtemCase:
 
 
 def test_the_same_facts_are_no_new_fact_active_or_passive() -> None:
-    assert settled.new_relevance_fact(_signal(), KNOWN) == ""
+    assert new_facts.new_relevance_fact(_signal(), KNOWN) == ""
     # A score rise under the step is no new fact.
-    assert settled.new_relevance_fact(_signal(cvss=7.5, epss=0.09), KNOWN) == ""
+    assert new_facts.new_relevance_fact(_signal(cvss=7.5, epss=0.09), KNOWN) == ""
 
 
 @pytest.mark.parametrize(
@@ -96,16 +97,16 @@ def test_the_same_facts_are_no_new_fact_active_or_passive() -> None:
     ],
 )
 def test_a_fact_that_could_change_relevance_is_new(signal: CtemSignal, word: str) -> None:
-    assert word in settled.new_relevance_fact(signal, KNOWN)
+    assert word in new_facts.new_relevance_fact(signal, KNOWN)
 
 
 def test_a_kev_or_pir_the_members_already_carried_is_not_new() -> None:
     known = {**KNOWN, "kev": True, "pir": True}
-    assert settled.new_relevance_fact(_signal(kev=True, pir_floor_met=True), known) == ""
+    assert new_facts.new_relevance_fact(_signal(kev=True, pir_floor_met=True), known) == ""
 
 
 def test_a_score_the_members_never_held_is_new() -> None:
-    assert "none recorded" in settled.new_relevance_fact(_signal(), {**KNOWN, "cvss": None})
+    assert "none recorded" in new_facts.new_relevance_fact(_signal(), {**KNOWN, "cvss": None})
 
 
 def test_the_gate_s_score_checks_stand_in_for_missing_evidence_scores() -> None:
@@ -118,7 +119,7 @@ def test_the_gate_s_score_checks_stand_in_for_missing_evidence_scores() -> None:
             {"rule": "epss_min", "value": 0.02, "source": "opencti"},
         ],
     }
-    assert settled.new_relevance_fact(signal, KNOWN) == ""
+    assert new_facts.new_relevance_fact(signal, KNOWN) == ""
 
 
 def test_a_record_settles_on_its_verdict_else_its_score_under_its_bar() -> None:
@@ -178,12 +179,12 @@ def opening(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def known(*_a: object, **_k: object) -> dict[str, Any]:
         return dict(state["known"])
 
-    from app.services import ctem_case_drift_declared as drift
+    from app.services.ctem.cases import case_drift_declared as drift
 
-    monkeypatch.setattr(case_opening, "is_on", is_on)
-    monkeypatch.setattr(case_opening, "take_opening_token", take)
-    monkeypatch.setattr(loop, "hold_key_lock", no_lock)
-    monkeypatch.setattr(loop, "_exposure_case", no_case)
+    monkeypatch.setattr(opening_pause, "is_on", is_on)
+    monkeypatch.setattr(opening_budget, "take_opening_token", take)
+    monkeypatch.setattr(open_cases, "hold_key_lock", no_lock)
+    monkeypatch.setattr(case_open, "_exposure_case", no_case)
     monkeypatch.setattr(drift, "drop_if_declared", not_declared)
     # #5618 holds passive sightings on not_exposed / fixed / closed_by_decision only: none here.
     monkeypatch.setattr(sighting, "resolved_case_for_key", no_case)
@@ -201,13 +202,15 @@ def _db(session: _Session) -> AsyncSession:
 async def test_an_active_signal_with_no_new_fact_opens_no_case(opening: dict[str, Any]) -> None:
     session = _Session()
     signal = _signal()
-    assert await loop.open_from_signal(_db(session), signal, events=loop.PendingEvents(), now=NOW) is None
+    assert (
+        await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    )
     assert opening["taken"] == 0  # no case, so no gate and no SLA
     assert signal.state == "watchlist"
     assert signal.case_id is None
     decision = signal.decision or {}
     assert decision["outcome"] == "watchlist"
-    assert decision["reason_code"] == loop.SETTLED_NOT_RELEVANT_CODE == "settled_not_relevant"
+    assert decision["reason_code"] == admission.SETTLED_NOT_RELEVANT_CODE == "settled_not_relevant"
     assert decision["reason_params"] == {
         "case_id": str(opening["case"].id),
         "score": 27,
@@ -231,7 +234,9 @@ async def test_a_signal_observed_before_the_settled_close_is_held_too(opening: d
     signal.observed_at = CLOSED - timedelta(hours=6)
     signal.last_seen_at = NOW
     session = _Session()
-    assert await loop.open_from_signal(_db(session), signal, events=loop.PendingEvents(), now=NOW) is None
+    assert (
+        await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    )
     assert opening["taken"] == 0
     assert signal.state == "watchlist" and signal.case_id is None
     assert (signal.decision or {})["reason_code"] == "settled_not_relevant"
@@ -245,7 +250,7 @@ async def test_a_signal_observed_before_the_settled_close_is_held_too(opening: d
 )
 async def test_a_new_fact_goes_on_to_open_a_case(opening: dict[str, Any], evidence: dict[str, Any]) -> None:
     signal = _signal(**evidence)
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
 
 
@@ -253,7 +258,7 @@ async def test_a_new_fact_goes_on_to_open_a_case(opening: dict[str, Any], eviden
 async def test_a_case_closed_not_relevant_without_a_relevance_record_opens_as_before(opening: dict[str, Any]) -> None:
     opening["record"] = None
     signal = _signal()
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
 
 
@@ -261,7 +266,7 @@ async def test_a_case_closed_not_relevant_without_a_relevance_record_opens_as_be
 async def test_a_relevant_record_opens_as_before(opening: dict[str, Any]) -> None:
     opening["record"] = {**RECORD, "score": 70, "relevant": True}
     signal = _signal()
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
 
 
@@ -269,7 +274,7 @@ async def test_a_relevant_record_opens_as_before(opening: dict[str, Any]) -> Non
 async def test_a_key_whose_newest_resolution_is_not_not_relevant_opens_as_before(opening: dict[str, Any]) -> None:
     opening["case"] = _settled_case("fixed")
     signal = _signal()
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
 
 
@@ -281,12 +286,12 @@ async def test_the_5618_passive_hold_still_answers_first(
 
     async def held(_db: object, signal: Any, **_k: object) -> Any:
         signal.state = "watchlist"
-        signal.decision = {**signal.decision, "reason_code": loop.RESOLVED_NO_NEW_FACT_CODE}
+        signal.decision = {**signal.decision, "reason_code": admission.RESOLVED_NO_NEW_FACT_CODE}
         return resolved
 
     monkeypatch.setattr(sighting, "hold_on_resolved", held)
     signal = _signal()
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert (signal.decision or {})["reason_code"] == "resolved_no_new_fact"
     assert opening["taken"] == 0
 

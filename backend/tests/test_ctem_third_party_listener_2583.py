@@ -14,11 +14,12 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_platform_sources as sources
-from app.services import ctem_signal_inbox as inbox
-from app.services import ctem_signal_sources as catalog
 from app.services import opencti_trigger_provisioning as prov
+from app.services.ctem.cases import inbox_drain
+from app.services.ctem.signals import signal_inbox as inbox
+from app.services.ctem.signals import signal_sources as catalog
 from app.services.ctem.signals import source_status
+from app.services.ctem.sources import platform_sources as sources
 from app.services.organization.profile import SignalSourcesSettings
 
 from .test_ctem_platform_sources import INTEGRATION, NOW, RUN_AS, FakeDb
@@ -144,7 +145,8 @@ def test_the_receiver_names_the_tracked_organizations_of_a_delivery() -> None:
 
 
 async def test_the_drain_records_path_11_for_the_named_organizations(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_analyst_mark, ctem_signal_listeners
+    from app.services.ctem.cases import source_events
+    from app.services.ctem.scoping import analyst_mark as ctem_analyst_mark
 
     seen: dict[str, Any] = {}
 
@@ -158,10 +160,10 @@ async def test_the_drain_records_path_11_for_the_named_organizations(monkeypatch
     async def mark(*_a: Any, **_k: Any) -> list[str]:
         return []
 
-    monkeypatch.setattr(ctem_signal_listeners, "note_event", note_event)
-    monkeypatch.setattr(ctem_signal_listeners, "note_tracked_organizations", note_tracked)
+    monkeypatch.setattr(source_events, "note_event", note_event)
+    monkeypatch.setattr(source_events, "note_tracked_organizations", note_tracked)
     monkeypatch.setattr(ctem_analyst_mark, "note_event", mark)
     payload = {"data": {"type": "report"}, inbox.TRACKED_KEY: ["org-1"]}
-    assert await inbox.record("opencti", str(INTEGRATION), "update", payload, verified=True) is True
+    assert await inbox_drain.record("opencti", str(INTEGRATION), "update", payload, verified=True) is True
     assert seen["ids"] == ["org-1"] and seen["verified"] is True
     assert seen["factory"] is not None, "recorded on the intake engine, never the web pool"

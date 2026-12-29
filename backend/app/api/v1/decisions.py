@@ -219,7 +219,7 @@ async def _link_item_facts(db: AsyncSession, row: Decision) -> dict[str, Any]:
     if row.source_type != "work_item" or row.status != "open":
         return {"artifacts": [], "held_answer": None}
     from app.models.work_item import WorkItem
-    from app.services.ctem_decision_retarget import held_answer
+    from app.services.ctem.decisions.decision_retarget import held_answer
     from app.services.decision_artifacts import decision_artifacts
 
     item = await db.get(WorkItem, row.source_id)

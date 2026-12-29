@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.agents.openaev_detection_desk import LAUNCH_PREFIX
-from app.services import ctem_retest_launches as launches
+from app.services.ctem.validation import retest_launches as launches
 
 NOW = datetime(2026, 12, 8, 22, 0, tzinfo=UTC)
 KEY = f"{LAUNCH_PREFIX}scenario-s:asset-h"
@@ -78,7 +78,7 @@ def test_a_launch_approval_filed_with_dedupe_skips_the_generic_dedupe() -> None:
 
 
 def test_the_case_sweep_folds_old_duplicates() -> None:
-    from app.services import ctem_background_passes
+    from app.services.ctem.scheduling import background_passes as ctem_background_passes
 
     assert "ctem_retest_launches.fold_open_launches(db)" in inspect.getsource(ctem_background_passes._case_sweep)
 

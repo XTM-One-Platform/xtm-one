@@ -5,7 +5,7 @@
 A case is one fix (upgrade a product to a fixed version, apply a course of
 action) and the open issues it closes, read from OpenCTI (vulnerabilities on
 the organization's software) and OpenAEV (CVE findings on its assets). The
-grouping and the state rules live in ``services/ctem_cases.py``; the design is
+grouping and the state rules live in ``services/ctem/cases/cases.py``; the design is
 ``dev-docs/ctem-cases.md``.
 
 - ``ctem_cases``: the case, its fix (kind, title, product, fixed version),
@@ -19,7 +19,7 @@ grouping and the state rules live in ``services/ctem_cases.py``; the design is
 
 No source content is stored (#11613): the name, CVE, scores, KEV, assets,
 primary assets, priority and counts of a case are read at display time from the
-viewer's own source read (``services/ctem_cases_view.py``), so each viewer
+viewer's own source read (``services/ctem/reporting/cases_view.py``), so each viewer
 sees exactly what the source products show them, and an issue they cannot see
 is a "Restricted" row.
 
@@ -54,7 +54,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
 #: The statuses of a case, in lifecycle (board) order (#1503). The loop moves a case through
-#: them itself (``services/ctem_case_status.py``): ``new`` (opened, triage not started),
+#: them itself (``services/ctem/cases/case_status.py``): ``new`` (opened, triage not started),
 #: ``analyzing`` (agents scope, enrich, prioritize), ``waiting_decision`` (a gate waits on a
 #: person), ``remediating`` (fix decided, ticket or change in flight), ``validating`` (re-test
 #: pending). ``mitigated_watching``: the exposure is mitigated and proven so, the permanent fix
@@ -172,11 +172,11 @@ class CtemCase(Base):
     owner_group_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("groups.id", ondelete="SET NULL"), nullable=True
     )
-    #: What the owner routing last saw (``ctem_case_owner.routed_mark``): the routing version, and for a case
+    #: What the owner routing last saw (``case_owner.routed_mark``): the routing version, and for a case
     #: routed to a fallback the fingerprint of its organization's owner texts. The sweep routes the case again
     #: only when the mark no longer matches; ``None`` before the first routing.
     owner_routed: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    #: The SLA until a person or an agent chooses another date (#6869); read it with ``ctem_case_due.due_of``.
+    #: The SLA until a person or an agent chooses another date (#6869); read it with ``case_due.due_of``.
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: Who chose ``due_at`` (the actor of the ``due`` event); ``None`` while it follows the SLA.
     due_set_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -197,7 +197,7 @@ class CtemCase(Base):
     sla_breached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: The SLA is indicative only (#4312): the newest scoping verdict of the case is ``unproven``, so the
     #: sweep raises no breach and the case shows its due date without a countdown or an escalated mark.
-    #: Set and cleared by the scoping verdict note (``ctem_cases_store.update_case``).
+    #: Set and cleared by the scoping verdict note (``cases_store.update_case``).
     sla_provisional: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     #: ``[{integration, key, url, status, at}]``.
     tickets: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)

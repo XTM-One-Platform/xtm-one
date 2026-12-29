@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_loop_stream as stream
+from app.services.ctem.core import loop_stream as stream
 
 _NO_DB = cast(AsyncSession, None)
 

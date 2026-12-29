@@ -15,8 +15,8 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.v1 import ctem_cases as api
-from app.services import ctem_case_loop
-from app.services import ctem_ticketing as tk
+from app.services.ctem.cases import case_publish, remediation_preconditions
+from app.services.ctem.ticketing import ticketing as tk
 
 
 class _Db:
@@ -58,9 +58,9 @@ def _wire(
     monkeypatch.setattr(api, "visible_case", _visible)
     monkeypatch.setattr(api, "require_acts_on", _acts_on)
     monkeypatch.setattr(tk, "sync_one", _sync_one)
-    monkeypatch.setattr(tk, "remediation_preconditions", _empty)
+    monkeypatch.setattr(remediation_preconditions, "remediation_preconditions", _empty)
     monkeypatch.setattr(tk, "mobilize_standing", _standing)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     return case
 
 

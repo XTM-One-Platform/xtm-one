@@ -1225,7 +1225,7 @@ async def fleet_card_facts(db: AsyncSession, fleets: Sequence[Fleet], *, run_sco
     return out
 
 
-#: The ``trigger_context.object_type`` of a run a CTEM case event started (``ctem_case_loop.case_data``).
+#: The ``trigger_context.object_type`` of a run a CTEM case event started (``pending_events.case_data``).
 CASE_OBJECT_TYPE = "ctem_case"
 
 

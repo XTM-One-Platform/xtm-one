@@ -6,7 +6,7 @@ Started by ``lab.py`` (``seed_ctem_posture_history``) with the backend's interpr
 trend surface (the stage History card with its 30 / 90 days switch, the command center trend and
 deltas) shows only its "no change yet" state. This writes one ``ctem_posture_snapshots`` row per
 day of ``DAYS_AGO`` (every 3 days over 90 days, plus the last 5 and today), scored by the
-platform's own :func:`app.services.ctem_scoring.compute_posture`, one shape per stage:
+platform's own :func:`app.services.ctem.core.scoring.compute_posture`, one shape per stage:
 
 - Discovery rises (``/ctem/discovery``: "Stage score +N points since <date>");
 - Prioritization falls;
@@ -59,7 +59,7 @@ def stage_facts(days_ago: int) -> dict[str, dict[str, float]]:
 
 def plan(today: date) -> list[dict]:
     """The ``CtemPostureSnapshot`` columns of every recorded day, oldest first."""
-    from app.services.ctem_scoring import compute_posture
+    from app.services.ctem.core.scoring import compute_posture
 
     rows = []
     for days_ago in DAYS_AGO:

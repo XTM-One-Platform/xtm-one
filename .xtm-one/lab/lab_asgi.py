@@ -324,14 +324,14 @@ async def profile_reachability(db) -> dict[str, int] | None:
     ``None`` when the profile holds no asset (the Exposed layer stays not configured); with assets, the sample
     funnel's Exposed layer answers not available, reason ``assets_not_linked``, with this split.
     """
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.reporting import metrics_collector as ctem_metrics_collector
 
     return ctem_metrics_collector._profile_reachability(await ctem_metrics_collector._profile_asset_rows(db))
 
 
 def modules_posture(state: str, reachability: dict[str, int] | None = None) -> tuple[dict, set[str]]:
     """The cyber facts and present products of one ``LAB_CTEM_MODULES`` state, through the collector's steps."""
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.reporting import metrics_collector as ctem_metrics_collector
 
     facts, present = ctem_sample.modules_facts(state)
     if "openaev" in present:
@@ -355,13 +355,14 @@ def tailored_ctem_posture(environ: dict) -> bool:
     """``LAB_CTEM_KEV_TAILORED=on``: the cyber KEV count is narrowed to the saved tech stack; whether it is.
 
     Nothing answers OpenCTI here, so the collector's tailoring query (``_octi_kev_tailored``) never runs: the
-    saved organization software (``ctem_metrics_collector._organization_software``, the route's own reader,
+    saved organization software (``stack_matcher.organization_software``, the route's own reader,
     #1495) is matched by ``ctem_sample.tailored_kev`` on the posture the other switches answer. No stack, no
     tailored count, as live.
     """
     if environ.get("LAB_CTEM_KEV_TAILORED", "").strip().lower() != "on":
         return False
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.reporting import metrics_collector as ctem_metrics_collector
+    from app.services.ctem.cases import stack_matcher
 
     collector = ctem_metrics.build_posture_for_user
 
@@ -369,7 +370,7 @@ def tailored_ctem_posture(environ: dict) -> bool:
         stage_facts, present = await collector(db, user_id, vertical)
         if vertical != ctem_sample.VERTICAL or "opencti" not in present:
             return stage_facts, present
-        return tailor_kev(stage_facts, await ctem_metrics_collector._organization_software(db)), present
+        return tailor_kev(stage_facts, await stack_matcher.organization_software(db)), present
 
     # The posture route calls the collector by the name it imported, so the route module's attribute is the one used.
     ctem_metrics.build_posture_for_user = collect
@@ -474,7 +475,7 @@ async def _screens_posture(db, user_id: str, vertical: str = ctem_sample.VERTICA
     """The lab's posture collection under ``LAB_CTEM_SCREENS=on``: the screens sample for cyber, live otherwise."""
     if vertical != ctem_sample.VERTICAL:
         return await _live(db, user_id, vertical)
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.reporting import metrics_collector as ctem_metrics_collector
 
     facts, present = ctem_sample.screens_facts(), set(ctem_sample.SCREENS_PRESENT)
     # The collector's own step: the funnel inputs become the prioritization ``funnel`` (live layers), the Exposed
@@ -548,7 +549,7 @@ def screens_ctem_cases(environ: dict) -> bool:
     """
     if environ.get("LAB_CTEM_SCREENS", "").strip().lower() != "on":
         return False
-    from app.services import ctem_cases_source
+    from app.services.ctem.cases import cases_source as ctem_cases_source
 
     async def read_open_issues(db, user_id, vertical, *, now=None, members=None, remap=False):  # noqa: ARG001
         out = ctem_cases_source.SourceRead()

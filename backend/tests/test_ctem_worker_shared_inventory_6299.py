@@ -21,8 +21,8 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization import profile as org_context
 
 ORG = uuid.UUID("00000000-0000-4000-8000-000000006299")

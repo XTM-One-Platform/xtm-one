@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from app.services import ctem_scope_gate as gate
+from app.services.ctem.scoping import scope_gate as gate
 
 
 def echo(

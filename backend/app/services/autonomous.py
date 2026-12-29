@@ -165,7 +165,7 @@ _quota_flush_tick_counter = 0
 
 # ── CTEM metrics: no scheduling. Collected live, per-user, on dashboard load
 # (each request mints the acting user's JWT so OpenCTI/OpenAEV return only what
-# that user can see). See services/ctem_metrics_collector.build_posture_for_user.
+# that user can see). See services/ctem/reporting/metrics_collector.build_posture_for_user.
 
 # ── Trace storage maintenance scheduling ─────────────────────────────────────
 # Both counters are SEEDED AT their interval so the first tick after every
@@ -1534,7 +1534,7 @@ async def _run_retention_pass(db: AsyncSession) -> None:
         logger.error("Run retention error: %s", format_exception_message(e), exc_info=True)
     more_signals = False
     try:
-        from app.services import ctem_signal_retention
+        from app.services.ctem.scheduling import signal_retention as ctem_signal_retention
 
         deleted_signals, more_signals = await ctem_signal_retention.run_pass()
         if any(deleted_signals.values()):
@@ -1990,7 +1990,7 @@ async def _run_autonomous_tick_inner() -> int:
         # The CTEM passes (case expiry, the new-signal recheck, the signal inbox, the
         # paced opening, the case sweep, the recompute, attack surface, evidence
         # health, inventory, ticketing) no longer run on this tick (#2774): they run
-        # in their own background task, services/ctem_background_passes.py, started
+        # in their own background task, services/ctem/scheduling/background_passes.py, started
         # by main.py, so no CTEM backlog delays schedule evaluation.
         _tick_clock.mark("3a-quater")
         # Assignments marked delete_assignment(after_run=true) whose runs
@@ -2048,7 +2048,7 @@ async def _run_autonomous_tick_inner() -> int:
         # An execution fault answered route before the routing shipped: routed now, repair item filed (#5474).
         _tick_clock.mark("3a-quater unrouted faults")
         try:
-            from app.services.ctem_execution_failure_link import route_unrouted_answers
+            from app.services.ctem.validation.execution_failure_link import route_unrouted_answers
 
             routed = await route_unrouted_answers()
             if routed:
@@ -2058,7 +2058,7 @@ async def _run_autonomous_tick_inner() -> int:
         # A routed fault card written with the repair id and the raw injector id: its line reworded (#5487).
         _tick_clock.mark("3a-quater routed card context")
         try:
-            from app.services.ctem_execution_failure_link import rewrite_routed_contexts
+            from app.services.ctem.validation.execution_failure_link import rewrite_routed_contexts
 
             reworded = await rewrite_routed_contexts()
             if reworded:
@@ -2068,7 +2068,7 @@ async def _run_autonomous_tick_inner() -> int:
         # A repair item filed before #5486 with nobody to answer it: it waits for its fault's recipients.
         _tick_clock.mark("3a-quater repair audience")
         try:
-            from app.services.ctem_execution_failure_link import give_repairs_an_audience
+            from app.services.ctem.validation.execution_failure_link import give_repairs_an_audience
 
             carried = await give_repairs_an_audience()
             if carried:
@@ -3287,7 +3287,7 @@ async def _run_autonomous_tick_inner() -> int:
         # token-minting limitation: a background job could mint each user's own
         # Ed25519 JWT via user_creds (the same per-user minting
         # assignment fan-out uses) if we ever wanted scheduled collection. See
-        # services/ctem_metrics_collector.build_posture_for_user. ---
+        # services/ctem/reporting/metrics_collector.build_posture_for_user. ---
 
         _tick_clock.mark("12")
         # --- 12. Usage telemetry export, once per install per interval ---

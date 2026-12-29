@@ -32,7 +32,9 @@ def test_no_frontend_url_serves_no_case_page(monkeypatch: pytest.MonkeyPatch) ->
 
 @pytest.mark.asyncio
 async def test_get_ctem_case_serves_the_case_page(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_routing, ctem_gate_order, ctem_validation_scopes
+    from app.services.ctem.cases import case_routing as ctem_case_routing
+    from app.services.ctem.decisions import gate_order as ctem_gate_order
+    from app.services.ctem.validation import validation_scopes as ctem_validation_scopes
 
     async def _places(_db: Any, _ids: Any) -> dict[str, Any]:
         return {}

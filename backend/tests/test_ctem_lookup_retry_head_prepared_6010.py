@@ -17,8 +17,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cve_software
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets import cve_software as ctem_cve_software
+from app.services.ctem.scoping import scope_gate_store as store
 from tests.test_ctem_lookup_retry_select_bound_6010 import _Db, _decided, _row, _run
 from tests.test_ctem_lookup_retry_slow_reads_6010 import _slow_opencti
 

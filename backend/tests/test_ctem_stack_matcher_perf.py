@@ -13,8 +13,9 @@ from typing import Any, SupportsIndex
 
 import pytest
 
-from app.services import ctem_cases_source as source
-from app.services import ctem_metrics_collector as collector
+from app.services.ctem.cases import cases_source as source
+from app.services.ctem.cases import stack_matcher
+from app.services.ctem.reporting import metrics_collector as collector
 from app.services.inventory import software_store as sw
 
 
@@ -49,13 +50,13 @@ NODES = [
 
 @pytest.mark.parametrize("node", NODES)
 def test_the_indexed_matcher_answers_what_the_scan_answers(node: dict[str, Any]) -> None:
-    assert collector.StackMatcher(SMALL_STACK)(node) == collector._stack_matches(node, SMALL_STACK)
+    assert stack_matcher.StackMatcher(SMALL_STACK)(node) == collector._stack_matches(node, SMALL_STACK)
 
 
 def test_a_cpe_match_wins_over_an_earlier_name_entry() -> None:
     stack = [_entry("tomcat", vendor="other"), _entry("tomcat", vendor="apache", cpe="cpe:2.3:a:apache:tomcat:9")]
     node = {"name": "tomcat", "vendor": "apache", "cpe": "cpe:2.3:a:apache:tomcat:9"}
-    assert collector.StackMatcher(stack)(node) == collector._stack_matches(node, stack) == stack[1]["label"]
+    assert stack_matcher.StackMatcher(stack)(node) == collector._stack_matches(node, stack) == stack[1]["label"]
 
 
 class _CountingStack(list[dict[str, Any]]):

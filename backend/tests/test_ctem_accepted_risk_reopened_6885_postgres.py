@@ -14,10 +14,11 @@ from sqlalchemy import delete, select
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_accepted_risk_fill as fill
-from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_cases_store as store
-from app.services.ctem_accepted_risk_facts import LATER_FACTS
+from app.services.ctem.cases import case_merge
+from app.services.ctem.risks import accepted_risk_fill as fill
+from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.risks.accepted_risk_facts import LATER_FACTS
+from app.services.ctem.scoping import acceptance_fill
 from tests import test_ctem_decision_devices_6703_postgres as devices
 from tests import test_ctem_settled_devices_6685_postgres as base
 
@@ -106,7 +107,7 @@ async def _other_case(world: Any, *hosts: str, days: float = 1, created: bool = 
 async def _merge(world: Any, target: uuid.UUID, *others: uuid.UUID) -> list[dict[str, Any]]:
     left: list[dict[str, Any]] = []
     async with world.sessions() as session:
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session, organization_id=world.org, vertical="cyber", target_id=target, source_ids=others, actor="agent",
             now=NOW, not_covered=left,
         )  # fmt: skip
@@ -203,7 +204,7 @@ async def test_two_acceptances_of_one_flaw_and_device_hold_it(world: Any) -> Non
 async def test_the_fill_keeps_what_the_case_held_before_a_merge_of_the_same_key(world: Any) -> None:
     accepted = await _accepted_long_ago(world, "srv-a", kev=True)
     await _merge(world, accepted, await _other_case(world, "lap-c", kev=True))
-    await _run(world, fill.fill_cases)
+    await _run(world, acceptance_fill.fill_cases)
     entry = await _entry(world)
     assert _hosts(entry) == {"srv-a"} and _known(entry)["kev"] is True and _known(entry)["cvss"] == 7.8
     assert entry.to_confirm == [{"code": fill.MERGED_LATER, "names": ["lap-c"], "count": 1}]
@@ -214,7 +215,7 @@ async def test_the_fill_keeps_what_the_case_held_before_a_merge_of_the_same_key(
 async def test_a_merged_duplicate_of_what_the_case_held_leaves_no_doubt(world: Any) -> None:
     accepted = await _accepted_long_ago(world, "srv-a")
     await _merge(world, accepted, await _other_case(world, "srv-a"))
-    await _run(world, fill.fill_cases)
+    await _run(world, acceptance_fill.fill_cases)
     entry = await _entry(world)
     assert _hosts(entry) == {"srv-a"} and entry.to_confirm == []
 
@@ -225,7 +226,7 @@ async def test_a_merged_duplicate_of_what_the_case_held_leaves_no_doubt(world: A
 async def test_a_merge_that_cannot_be_dated_leaves_the_doubt(world: Any, other: dict[str, Any]) -> None:
     accepted = await _accepted_long_ago(world, "srv-a")
     await _merge(world, accepted, await _other_case(world, "lap-c", **other))
-    await _run(world, fill.fill_cases)
+    await _run(world, acceptance_fill.fill_cases)
     entry = await _entry(world)
     assert _hosts(entry) == set() and fill.MERGED_LATER in _codes(entry)
 
@@ -234,7 +235,7 @@ async def test_a_duplicate_merged_into_the_accepted_case_opens_nothing(world: An
     accepted = await _accepted_long_ago(world, "srv-a", kev=True)
     await _merge(world, accepted, await _other_case(world, "srv-a", kev=True))
     await _old_fill(world, accepted)
-    await _run(world, fill.repair_entries)
+    await _run(world, acceptance_fill.repair_entries)
     duplicate = await _other_case(world, "srv-a", kev=True)
     assert await _merge(world, accepted, duplicate) == []
     async with world.sessions() as session:
@@ -259,7 +260,7 @@ async def test_an_entry_the_old_fill_wrote_is_repaired_once(world: Any) -> None:
     before = await _entry(world)
     waiting = world.signal("srv-a", kev=True)
     assert await world.open(waiting) is None and waiting.state == "confirmed"
-    assert await _run(world, fill.repair_entries) == 1
+    assert await _run(world, acceptance_fill.repair_entries) == 1
     after = await _entry(world)
     assert _hosts(after) == {"srv-a"} and (_known(after)["kev"], _known(after)["cvss"]) == (True, 7.8)
     assert [line["change"] for line in after.history] == ["created", "edited"]
@@ -274,7 +275,7 @@ async def test_an_entry_the_old_fill_wrote_is_repaired_once(world: Any) -> None:
         "recheck_at",
     )
     assert [getattr(after, name) for name in kept] == [getattr(before, name) for name in kept]
-    assert await _run(world, fill.repair_entries) == 0 and (await _entry(world)).history == after.history
+    assert await _run(world, acceptance_fill.repair_entries) == 0 and (await _entry(world)).history == after.history
     assert await world.open(world.signal("srv-a", kev=True)) is None
     assert await world.open(world.signal("lap-c", kev=True)) is not None
 
@@ -287,7 +288,7 @@ async def test_the_devices_somebody_changed_are_kept_and_the_figures_repaired(wo
         covers = [ledger.stored_item(ledger.named_item(A, ["lap-d"]))]
         ledger.amend(session, row, actor=actor, at=NOW, covers=covers)
         await session.commit()
-    assert await _run(world, fill.repair_entries) == 1
+    assert await _run(world, acceptance_fill.repair_entries) == 1
     entry = await _entry(world)
     assert entry.covers == covers and (_known(entry)["kev"], _known(entry)["cvss"]) == (True, 7.8)
     assert await world.open(world.signal("lap-d", kev=True)) is None
@@ -295,7 +296,7 @@ async def test_the_devices_somebody_changed_are_kept_and_the_figures_repaired(wo
 
 async def test_a_flag_that_may_have_come_later_is_recorded_with_a_doubt(world: Any) -> None:
     await _lost(world, kev=True, seen_count=2, last_seen_at=NOW)
-    await _run(world, fill.repair_entries)
+    await _run(world, acceptance_fill.repair_entries)
     entry = await _entry(world)
     assert _known(entry)["kev"] is True and LATER_FACTS in _codes(entry)
     assert "known exploited" in entry.history[-1]["reason"]
@@ -304,7 +305,7 @@ async def test_a_flag_that_may_have_come_later_is_recorded_with_a_doubt(world: A
 async def test_a_flag_the_gate_did_not_see_at_the_acceptance_stays_news(world: Any) -> None:
     decided = {"decided_at": (ACCEPTED - timedelta(days=1)).isoformat(), "reconcile": {"exploited_in_wild": False}}
     await _lost(world, seen_count=2, last_seen_at=NOW, decision=decided)
-    await _run(world, fill.repair_entries)
+    await _run(world, acceptance_fill.repair_entries)
     assert _known(await _entry(world))["kev"] is False
     assert await world.open(world.signal("srv-a", kev=True)) is not None
 
@@ -313,7 +314,7 @@ async def test_an_entry_that_says_the_truth_is_marked_and_not_changed(world: Any
     await devices._accept(world, "srv-a")
     right = await _entry(world)
     await _set(world, facts={name: _known(right)[name] for name in OLD_FACTS})
-    assert await _run(world, fill.repair_entries) == 0
+    assert await _run(world, acceptance_fill.repair_entries) == 0
     after = await _entry(world)
     assert after.facts == right.facts and after.history == right.history and after.covers == right.covers
 
@@ -321,7 +322,7 @@ async def test_an_entry_that_says_the_truth_is_marked_and_not_changed(world: Any
 async def test_an_ended_entry_is_not_repaired(world: Any) -> None:
     await _lost(world)
     await _set(world, ended_at=NOW)
-    assert await _run(world, fill.repair_entries) == 0
+    assert await _run(world, acceptance_fill.repair_entries) == 0
     assert (await _entry(world)).facts == OLD_FACTS
 
 
@@ -331,8 +332,8 @@ async def test_a_history_that_cannot_be_read_blocks_nothing(world: Any, monkeypa
     async def broken(*_: Any, **__: Any) -> Any:
         raise RuntimeError("unreadable")
 
-    monkeypatch.setattr(fill, "_held_at", broken)
-    await _run(world, fill.repair_entries)
+    monkeypatch.setattr(acceptance_fill, "_held_at", broken)
+    await _run(world, acceptance_fill.repair_entries)
     entry = await _entry(world)
     assert _hosts(entry) == set() and "kev" not in _known(entry)
     async with world.sessions() as session:

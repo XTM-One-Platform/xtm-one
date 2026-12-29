@@ -10,8 +10,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import inventory_rows, product_keys
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.risks import close_reasons
 
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
 FIXES = {
@@ -34,17 +36,17 @@ FIXES = {
     ],
 )
 def test_os_labels_fold_to_their_family(label: str) -> None:
-    assert versions.os_family_of(label) == "Windows"
+    assert product_keys.os_family_of(label) == "Windows"
 
 
 def test_other_families_and_products_keep_their_answer() -> None:
-    assert versions.os_family_of("apple_macos") == "macOS"
-    assert versions.os_family_of("iphone_os") == "iOS"
-    assert versions.os_family_of("Google Chrome") is None
-    assert versions.os_family_of("Windows Defender") is None
-    assert versions.os_family_of("Microsoft Windows Server Update Services") is None
-    assert versions.os_family_of("Windows Terminal") is None
-    assert versions.os_family_of("Cisco IOS") is None
+    assert product_keys.os_family_of("apple_macos") == "macOS"
+    assert product_keys.os_family_of("iphone_os") == "iOS"
+    assert product_keys.os_family_of("Google Chrome") is None
+    assert product_keys.os_family_of("Windows Defender") is None
+    assert product_keys.os_family_of("Microsoft Windows Server Update Services") is None
+    assert product_keys.os_family_of("Windows Terminal") is None
+    assert product_keys.os_family_of("Cisco IOS") is None
 
 
 def _asset(name: str, build: str) -> dict[str, Any]:
@@ -74,7 +76,7 @@ def test_a_single_product_without_builds_takes_every_asset() -> None:
 def _states(build: str) -> dict[str, Any]:
     product, fixed = "Windows 11 Version 25H2", FIXES["Windows 11 Version 25H2"]
     rows = versions.os_rows([_asset("lapt-fili-7618", build)], product_label=product)
-    return versions.patch_product_states(product, fixed, rows)
+    return inventory_rows.patch_product_states(product, fixed, rows)
 
 
 def test_a_windows_laptop_below_the_fix_is_read_below_it() -> None:
@@ -119,7 +121,7 @@ def test_an_open_finding_at_the_source_is_exposed_whatever_the_inventory_reads()
     verdict = close.member_verdict({**row, "open_at_source": "defender"}, now=NOW, stale_days=30)
     assert verdict.verdict == close.EXPOSED and "finding open at defender" in verdict.line
     fixed = close.member_verdict({**row, "status": "fixed", "apart_reason": None}, now=NOW, stale_days=30)
-    assert fixed.verdict == close.NOT_AFFECTED
+    assert fixed.verdict == close_reasons.NOT_AFFECTED
 
 
 def _signal(name: str) -> Any:
@@ -140,8 +142,7 @@ def _signal(name: str) -> Any:
 async def test_the_close_pass_keeps_open_a_case_with_three_findings_open_at_defender(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_case_assets as case_assets
-    from app.services.ctem.assets import signal_assets
+    from app.services.ctem.assets import case_assets, signal_assets
 
     names = [*OPEN, *FIXED]
     signals = [_signal(n) for n in names]
@@ -203,5 +204,5 @@ async def test_the_close_pass_keeps_open_a_case_with_three_findings_open_at_defe
     verdicts = await close.decide_case(db, case, signals, now=NOW, stale_days=30)
     by_name = {v.name: v.verdict for v in verdicts}
     assert [by_name[n] for n in OPEN] == [close.EXPOSED] * 3
-    assert [by_name[n] for n in FIXED] == [close.NOT_AFFECTED] * 3
+    assert [by_name[n] for n in FIXED] == [close_reasons.NOT_AFFECTED] * 3
     assert not close.settles(verdicts)

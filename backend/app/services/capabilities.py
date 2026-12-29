@@ -28,7 +28,7 @@ flag without reading the person's groups.
 Two families (#5157). The GENERAL family (:data:`GENERAL_CAPABILITIES`: what a
 person may create) and the CTEM family (:data:`CTEM_CAPABILITIES`: who reads
 and who decides on CTEM signals and cases, read through
-``services/ctem_access.py``). Each family resolves on its own: a person's
+``services/ctem/core/access.py``). Each family resolves on its own: a person's
 capabilities of a family are the union of that family's capabilities over the
 roles of their groups that carry at least one capability of it; with no such
 role, the platform default role's capabilities of that family. So the built-in
@@ -83,7 +83,7 @@ GENERAL_CAPABILITIES: dict[str, str] = {
 CTEM_SIGNALS_VIEW = "ctem.signals.view"
 CTEM_CASES_VIEW = "ctem.cases.view"
 CTEM_CASES_DECIDE = "ctem.cases.decide"
-#: The CTEM capabilities (#5157), read by ``services/ctem_access.py`` alone.
+#: The CTEM capabilities (#5157), read by ``services/ctem/core/access.py`` alone.
 CTEM_CAPABILITIES: dict[str, str] = {
     CTEM_SIGNALS_VIEW: "view the CTEM signals of the organization",
     CTEM_CASES_VIEW: "view the CTEM cases of the organization",
@@ -98,7 +98,7 @@ ALL_CTEM: frozenset[str] = frozenset(CTEM_CAPABILITIES)
 
 ADMINISTRATOR_KEY = "administrator"
 DEFAULT_KEY = "default"
-#: ``Group.seed_key`` of the built-in "All users" group (#5243, ``services/ctem_groups.py``),
+#: ``Group.seed_key`` of the built-in "All users" group (#5243, ``services/ctem/core/groups.py``),
 #: whose roles count as a fallback only (:func:`_resolve`).
 DEFAULT_MEMBERS_KEY = "default_members"
 CTEM_VIEWER_KEY = "ctem_viewer"
@@ -122,7 +122,7 @@ BUILTIN_ROLE_CAPABILITIES: dict[str, list[str]] = {
     CTEM_OPERATOR_KEY: [CTEM_SIGNALS_VIEW, CTEM_CASES_VIEW, CTEM_CASES_DECIDE],
 }
 #: The built-in CTEM roles (#5157): key -> (name, description), seeded with the
-#: CTEM groups (``services/ctem_groups.py``, XTM One and dev modes only).
+#: CTEM groups (``services/ctem/core/groups.py``, XTM One and dev modes only).
 CTEM_BUILTIN_ROLES: dict[str, tuple[str, str]] = {
     CTEM_VIEWER_KEY: ("CTEM Viewer", "View the CTEM signals and cases of the organization, read only."),
     CTEM_OPERATOR_KEY: (
@@ -257,7 +257,7 @@ def _as_uuid(value: object) -> uuid.UUID | None:
 async def capabilities_of(db: AsyncSession, user: Any) -> frozenset[str]:
     """The GENERAL capabilities of *user* (a ``User``, or an object with ``id`` and ``is_admin``).
 
-    The CTEM family is read by :func:`ctem_capabilities_of` (``services/ctem_access.py``).
+    The CTEM family is read by :func:`ctem_capabilities_of` (``services/ctem/core/access.py``).
     """
     if user is None:
         return frozenset()
@@ -275,7 +275,7 @@ async def capabilities_of(db: AsyncSession, user: Any) -> frozenset[str]:
 async def ctem_capabilities_of(db: AsyncSession, person: uuid.UUID) -> frozenset[str]:
     """The CTEM capabilities the roles of *person*'s groups carry (#5157); never cached, never widened.
 
-    An administrator is answered by the caller (``ctem_access.level``), never here.
+    An administrator is answered by the caller (``access.level``), never here.
     """
     _restricted, default_caps = await _platform_state(db)
     return _resolve(await _role_capabilities_of(db, person), default_caps, ALL_CTEM)
@@ -440,7 +440,7 @@ async def seed_builtin_roles(db: AsyncSession) -> int:
     is the platform default only when no role is, and is created with every
     general capability and both CTEM views, never decide (#5243; an upgraded
     platform gets the views by migration ``u5243defview01``). The CTEM roles
-    are seeded with their groups (``services/ctem_groups.py``).
+    are seeded with their groups (``services/ctem/core/groups.py``).
     """
     created = 0
     existing = {

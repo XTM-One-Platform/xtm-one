@@ -16,17 +16,14 @@ import pytest
 
 from app.integrations.providers.github.code_host import SECRET_SCANNING_PERMISSION
 from app.integrations.providers.tenable import findings as tenable_findings
-from app.services import (
-    ctem_code_findings,
-    ctem_code_findings_sync,
-    ctem_scanner_findings,
-    exposure_finding_inventory,
-    exposure_findings,
-    integration_tools,
-)
-from app.services import ctem_signal_sources as sources
+from app.services import exposure_finding_inventory, exposure_findings, integration_tools
 from app.services.builtin_tools.ctem_signals import signal_sources_report
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import source_paths
+from app.services.ctem.sources import code_findings as ctem_code_findings
+from app.services.ctem.sources import code_findings_sync as ctem_code_findings_sync
 from app.services.ctem.sources import scanner_findings, schedule
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 
 ORG = uuid.uuid4()
 INTEGRATION = str(uuid.uuid4())
@@ -88,11 +85,11 @@ def test_a_gap_of_an_integration_taken_off_the_source_is_not_a_failure() -> None
 def test_every_findings_reader_covers_a_source_and_no_other_provider_does() -> None:
     covered = {
         s.provider
-        for path, row in sources.PATH_SOURCES.items()
+        for path, row in source_paths.PATH_SOURCES.items()
         for s in row
         if exposure_finding_inventory.reader_covers(s.provider, path, s.name)
     }
-    listed = {s.provider for row in sources.PATH_SOURCES.values() for s in row}
+    listed = {s.provider for row in source_paths.PATH_SOURCES.values() for s in row}
     assert covered == exposure_finding_inventory.reader_providers() & listed
 
 

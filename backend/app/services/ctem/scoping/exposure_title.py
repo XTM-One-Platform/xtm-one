@@ -1,0 +1,305 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""The title of an exposure case says what was read on the asset, never an exposure nobody observed (#6700).
+
+A new asset is a reason to look, not an exposure. A case opened on one was titled ``Close the exposure of New
+internet-facing host ... seen by OpenAEV``. Here the title is built from the asset name and from what was read:
+
+- nothing read open: ``Check new host <name>: no open port seen yet``;
+- a port an active check read open: ``Close the exposure of <name>: 443/tcp open``;
+- an exposure a check proved, no port named: ``Close the exposure of <name>``;
+- a port only a passive source reported, or an exposure no conclusive check proved: ``Check new host <name>: 443/tcp
+  reported, not confirmed by an active check``.
+
+A check proves the exposure by the rule the case page reads (``case_check_evidence.proves_exposure``): a
+conclusive one does, passive or not.
+
+"Nothing read open" is the scope gate's own answer (``awaits_open_port`` and ``records_no_exposure``). A case follows
+what is read later: :func:`~app.services.ctem.cases.drift_titles.retitle_drift_case` when a check is recorded on it, :func:`~app.services.ctem.cases.drift_titles.retitle_open_drift_cases` once
+per sweep. Only a title the platform wrote is replaced: it is recognised by building it again from the signal, or by
+the platform's own ``title`` event. A title someone set, or the one of a declared host
+(``ctem_case_drift_declared``), is kept.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import case_check_evidence, object_references
+from app.services.ctem.core import check_results
+from app.services.ctem.scoping import exposure_hold
+from app.services.ctem.scoping import exposure_read as read
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import listed_assets, signal_listeners
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.signals.listed_assets import OPEN_PORT_UNNAMED
+
+if TYPE_CHECKING:
+    pass
+
+logger = logging.getLogger(__name__)
+
+DRIFT_PATH = read.LISTED_PATH
+CLOSE_EXPOSURE = "close_exposure"
+#: Why the platform wrote such a title again.
+RETITLED = "what was read open on the asset"
+#: The source of a host the attack-surface pass found.
+SURFACE_SOURCE = "attack_surface"
+TITLE_MAX = 300
+NAME_MAX = 150
+#: Ports a title names.
+PORTS_NAMED = 3
+#: Signals and cases read per statement.
+CHUNK = 500
+
+_CLOSE = "Close the exposure of "
+_NOT_CONFIRMED = "reported, not confirmed by an active check"
+#: How every title this module writes or replaces begins: narrows the sweep's read, never decides.
+_LEADS = (_CLOSE, "Check new ", "Check a new ", "Check unknown ", "Check an unknown ")
+
+
+@dataclass(frozen=True)
+class Subject:
+    """The asset a title is about."""
+
+    #: ``new host``, ``new web application``, ``unknown asset``.
+    noun: str
+    #: Its name, empty when the source gave none.
+    name: str
+    #: What the title says while nothing was read open.
+    nothing: str = "no open port seen yet"
+
+    def check(self, tail: str) -> str:
+        article = "an" if self.noun.startswith("unknown") else "a"
+        shown = f"{self.noun} {self.name}" if self.name else f"{article} {self.noun}"
+        return f"Check {shown}: {tail}"[:TITLE_MAX]
+
+    def close(self, tail: str = "") -> str:
+        article = "an" if self.noun.startswith("unknown") else "a"
+        return f"{_CLOSE}{self.name or f'{article} {self.noun}'}{f': {tail}' if tail else ''}"[:TITLE_MAX]
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What was read on the asset of a case."""
+
+    #: Ports an active check read open.
+    open_ports: tuple[str, ...] = ()
+    #: A conclusive check proved the exposure, passive or not.
+    proven: bool = False
+    #: Ports only a passive source named.
+    reported_ports: tuple[str, ...] = ()
+    #: An exposure only an inconclusive check reported.
+    reported: bool = False
+
+
+def _evidence(signal: Any) -> dict[str, Any]:
+    evidence = getattr(signal, "evidence", None)
+    return evidence if isinstance(evidence, dict) else {}
+
+
+def _name(signal: Any) -> str:
+    """The name of the asset *signal* is about, empty rather than the id of an OpenAEV object (pure)."""
+    ref = " ".join(str(getattr(signal, "subject_ref", None) or "").split())
+    if object_references.object_reference(ref) is None:
+        return ref[:NAME_MAX]
+    return next(iter(object_references.evidence_names(ref, _evidence(signal))), "")[:NAME_MAX]
+
+
+def _is_listed(signal: Any) -> bool:
+    return read.is_listed_asset(
+        getattr(signal, "source_provider", None), getattr(signal, "trigger_path", None), _evidence(signal)
+    )
+
+
+def nothing_read_open(signal: Any) -> bool:
+    """Whether no exposure is recorded on *signal*: the two tests of the scope gate (pure)."""
+    facts = gate.SignalFacts(
+        trigger_path=str(getattr(signal, "trigger_path", None) or ""),
+        lens=str(getattr(signal, "lens", None) or ""),
+        subject_kind=str(getattr(signal, "subject_kind", None) or ""),
+        subject_ref=str(getattr(signal, "subject_ref", None) or ""),
+        source_provider=str(getattr(signal, "source_provider", None) or ""),
+        subject_label=getattr(signal, "subject_label", None),
+        evidence=_evidence(signal),
+    )
+    return gate.awaits_open_port(facts) or gate.records_no_exposure(facts)
+
+
+def subject_of(signal: Any) -> Subject | None:
+    """The asset an attack-surface drift is about, ``None`` for a signal this module does not title (pure)."""
+    if getattr(signal, "trigger_path", None) != DRIFT_PATH or getattr(signal, "subject_kind", None) != "asset":
+        return None
+    evidence = _evidence(signal)
+    if read.is_unknown_asset(evidence):
+        source = ctem_signals.provider_name(getattr(signal, "source_provider", None))
+        return Subject("unknown asset", _name(signal), f"only {source or 'one source'} knows it")
+    if _is_listed(signal):
+        noun = signal_listeners.ASSET_REACHABLE.get(str(evidence.get("asset_category") or "").upper(), "asset")
+        return Subject(f"new {noun}", _name(signal))
+    if any(evidence.get(key) for key in ("new_port", "port", "crypto_change")) or "ports" not in evidence:
+        return None
+    return Subject("new host" if evidence.get("source") == SURFACE_SOURCE else "new asset", _name(signal))
+
+
+def _ports_text(ports: Sequence[str]) -> str:
+    shown = ", ".join(ports[:PORTS_NAMED])
+    return f"{shown} and {len(ports) - PORTS_NAMED} more" if len(ports) > PORTS_NAMED else shown
+
+
+def title_of(subject: Subject, reading: Reading) -> str:
+    """The title of a case on *subject* once *reading* is known (pure)."""
+    if reading.open_ports:
+        return subject.close(f"{_ports_text(reading.open_ports)} open")
+    if reading.proven:
+        return subject.close()
+    if reading.reported_ports:
+        return subject.check(f"{_ports_text(reading.reported_ports)} {_NOT_CONFIRMED}")
+    if reading.reported:
+        return subject.check(f"exposure {_NOT_CONFIRMED}")
+    return subject.check(subject.nothing)
+
+
+def reading_of(
+    signal: Any,
+    *,
+    members: Iterable[Any] = (),
+    validations: Iterable[Any] = (),
+    found: Iterable[Mapping[str, Any]] = (),
+) -> Reading:
+    """What was read on the asset of *signal* (pure).
+
+    *members*: the other signals of its case; *validations*: the checks recorded on the case; *found*: the open ports
+    of the active OpenAEV findings on the asset, as ``exposure_hold.finding_ports`` gives them. The ports on an
+    asset OpenAEV listed come from its active scans; the ports on any other surface signal from a passive source.
+    """
+    listed = _is_listed(signal)
+    active: dict[str, Any] = (
+        {listed_assets.PORTS: read.named_ports(_evidence(signal))} if listed else {listed_assets.PORTS: []}
+    )
+    proven = listed and _evidence(signal).get(OPEN_PORT_UNNAMED) is True
+    reported = False
+    checked: list[Mapping[str, Any]] = list(found)
+    for entry in validations:
+        if not isinstance(entry, Mapping) or entry.get("result") != "failed":
+            continue
+        if not case_check_evidence.proves_exposure(entry):
+            # A failed detection test says a control missed, never that the asset is exposed.
+            reported = reported or entry.get("evidence_type") != check_results.VALIDATION_EVIDENCE
+            continue
+        proven = True
+        if entry.get("source_mode") == "active":
+            # #4306: a port is said open only when an active check read it.
+            checked += [p for v in entry.get("open_ports") or [] if (p := read.parse_port_value(v)) is not None]
+    active = read.with_ports(active, checked) or active
+    open_ports = read.named_ports(active)
+    numbers = {p.split("/", 1)[0] for p in open_ports}
+    passive = [] if listed else read.named_ports(_evidence(signal))
+    for member in members:
+        if member is not signal and not _is_listed(member):
+            passive += read.named_ports(_evidence(member))
+    return Reading(
+        open_ports=tuple(open_ports),
+        proven=proven,
+        reported_ports=tuple(p for p in dict.fromkeys(passive) if p.split("/", 1)[0] not in numbers),
+        reported=reported,
+    )
+
+
+def opening_title(signal: Any) -> str | None:
+    """The title of the case *signal* opens, ``None`` when the general rule titles it (pure)."""
+    subject = subject_of(signal)
+    if subject is None:
+        return None
+    if not _is_listed(signal) and not read.is_unknown_asset(_evidence(signal)) and not nothing_read_open(signal):
+        # A host a source saw answering keeps the general title.
+        return None
+    return title_of(subject, reading_of(signal))
+
+
+def platform_titles(signal: Any, reading: Reading) -> set[str]:
+    """Every title the platform may have written on the case of *signal* up to *reading* (pure).
+
+    The general title over the signal's label, before and after a port was appended to it, and each title of this
+    module. The general title of a host a source saw answering is not one to replace.
+    """
+    subject = subject_of(signal)
+    if subject is None:
+        return set()
+    states = [Reading(), Reading(proven=True), Reading(reported=True)]
+    for ports in (reading.open_ports, reading.reported_ports):
+        for count in range(1, len(ports) + 1):
+            states += [Reading(open_ports=ports[:count]), Reading(reported_ports=ports[:count])]
+    titles = {title_of(subject, state) for state in states}
+    if opening_title(signal) is not None:
+        label = str(getattr(signal, "subject_label", None) or getattr(signal, "subject_ref", None) or "").strip()
+        # The source's own line was the label of the cases opened before #4307.
+        source_line = " ".join(str(_evidence(signal).get("openaev_message") or "").split())
+        titles |= {
+            f"{_CLOSE}{text}"[:TITLE_MAX]
+            for text in (label, exposure_hold.label_without_ports(label), source_line)
+            if text
+        }
+    return titles
+
+
+def _wanted(case: Any, signals: Sequence[Any], ports: Mapping[str, list[dict[str, Any]]]) -> tuple[str, bool] | None:
+    """``(title, recognised)`` of *case*, ``None`` when it is right or not ours (pure).
+
+    *recognised* is whether the title it carries is one the platform builds from the signal.
+    """
+    best: tuple[str, bool] | None = None
+    for signal in signals:
+        subject = subject_of(signal)
+        if subject is None:
+            continue
+        reading = reading_of(
+            signal,
+            members=signals,
+            validations=case.validations or [],
+            found=ports.get(str(getattr(signal, "id", "")), []),
+        )
+        title = title_of(subject, reading)
+        if title == case.title:
+            return None
+        if case.title in platform_titles(signal, reading):
+            return title, True
+        best = best or (title, False)
+    return best
+
+
+async def _signals_of(db: AsyncSession, case_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, list[CtemSignal]]:
+    out: dict[uuid.UUID, list[CtemSignal]] = {}
+    for start in range(0, len(case_ids), CHUNK):
+        rows = await db.execute(
+            select(CtemSignal)
+            .where(
+                CtemSignal.case_id.in_(case_ids[start : start + CHUNK]), CtemSignal.trigger_path.in_(gate.SURFACE_PATHS)
+            )
+            .order_by(CtemSignal.first_seen_at, CtemSignal.id)
+        )
+        for signal in rows.scalars():
+            if signal.case_id is not None:
+                out.setdefault(signal.case_id, []).append(signal)
+    return out
+
+
+async def _found_ports(db: AsyncSession, signals: Iterable[CtemSignal]) -> dict[str, list[dict[str, Any]]]:
+    """The open ports of the active OpenAEV findings on each listed asset, by signal id."""
+    by_org: dict[uuid.UUID, list[CtemSignal]] = {}
+    for signal in signals:
+        if _is_listed(signal) and signal.source_external_id:
+            by_org.setdefault(signal.organization_id, []).append(signal)
+    out: dict[str, list[dict[str, Any]]] = {}
+    for organization_id, listed in by_org.items():
+        for start in range(0, len(listed), CHUNK):
+            out.update(await exposure_hold.recorded_ports(db, organization_id, listed[start : start + CHUNK]))
+    return out

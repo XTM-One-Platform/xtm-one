@@ -16,7 +16,7 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_owner as owner_of
+from app.services.ctem.cases import case_owner as owner_of
 from app.services.organization import profile as oc
 
 LEAD = uuid.uuid4()

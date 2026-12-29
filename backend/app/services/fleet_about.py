@@ -383,7 +383,7 @@ _TICKETING_REASON = {
 def ticketing_state(checked: Any, project: str) -> Check:
     """``(state, reason_code, params)`` of the declared ticketing destination (#2888).
 
-    *checked* is a ``ctem_ticketing.TargetCheck``: ``ok`` true is met, false is not
+    *checked* is a ``ticket_contract.TargetCheck``: ``ok`` true is met, false is not
     met with the project or permission reason, ``None`` (the system unreachable,
     no credential) is ``unreadable``: never met silently, never a hard fail.
     """
@@ -399,10 +399,10 @@ async def _ticketing_destination(db: AsyncSession) -> tuple[str, Check] | None:
     """The declared ticketing integration id and its destination state, or ``None`` when none is declared (#2888).
 
     Reads the project (Jira) or assignment group (ServiceNow) on the system with the
-    integration's credential, through ``ctem_ticketing.check_target`` (#2887).
+    integration's credential, through ``ticketing.check_target`` (#2887).
     """
-    from app.services import ctem_ticket_behaviors as tb
-    from app.services.ctem_ticketing import check_target
+    from app.services.ctem.ticketing import ticket_behaviors as tb
+    from app.services.ctem.ticketing.ticketing import check_target
     from app.services.organization import profile as oc
 
     try:

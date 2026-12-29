@@ -20,12 +20,12 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_surface_crypto as crypto
 from app.services.builtin_tools import ctem_cases as ctem_tools
-from app.services.ctem_surface_crypto import TlsPosture
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import validation_record
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.surface import surface_crypto as crypto
+from app.services.ctem.surface.surface_crypto import TlsPosture
 from app.services.organization import profile as oc
 from tests.ctem_related import echo
 
@@ -103,11 +103,11 @@ async def _no_cancel(*_a: Any, **_k: Any) -> None:
 
 @pytest.mark.asyncio
 async def test_a_benign_confirmation_resolves_the_case_not_exposed(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_cases_store
+    from app.services.ctem.cases import close_cancel
 
-    monkeypatch.setattr(ctem_cases_store, "cancel_on_close", _no_cancel)
+    monkeypatch.setattr(close_cancel, "cancel_on_close", _no_cancel)
     case = _case()
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),  # type: ignore[arg-type]
         case,
         provider="openaev",
@@ -128,7 +128,7 @@ async def test_a_benign_confirmation_resolves_the_case_not_exposed(monkeypatch: 
 async def test_failed_with_no_weakness_is_refused_naming_not_exposed() -> None:
     case = _case()
     with pytest.raises(rules.CaseRuleError, match="not_exposed"):
-        await loop.record_validation(
+        await validation_record.record_validation(
             _Session(),  # type: ignore[arg-type]
             case,
             provider="openaev",
@@ -145,7 +145,7 @@ async def test_failed_with_no_weakness_is_refused_naming_not_exposed() -> None:
 @pytest.mark.asyncio
 async def test_a_confirmed_weakness_still_fails_into_remediation() -> None:
     case = _case()
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),  # type: ignore[arg-type]
         case,
         provider="openaev",
@@ -164,7 +164,7 @@ def test_the_tool_names_the_benign_path() -> None:
     source = inspect.getsource(ctem_tools)
     assert "Observation confirmed, no weakness: not_exposed + validation." in source
     assert '"weakness": {"type": "boolean"' in source
-    assert "weakness" in inspect.signature(loop.record_validation).parameters
+    assert "weakness" in inspect.signature(validation_record.record_validation).parameters
 
 
 # ── the gate: a passive crypto drift is never P1 on criticality alone ────

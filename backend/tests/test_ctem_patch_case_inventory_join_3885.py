@@ -9,7 +9,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_flaw, inventory_rows
+from app.services.ctem.assets import case_versions as versions
 
 
 def _row(name: str, version: str, source: str, day: int | None, product: str = "Chrome") -> dict[str, Any]:
@@ -27,31 +28,31 @@ def _row(name: str, version: str, source: str, day: int | None, product: str = "
 
 def test_the_newest_reading_of_two_connectors_wins() -> None:
     rows = [_row("laptop-1", "156.0.1", "source-a", 1), _row("laptop-1", "157.0.8103.60", "source-b", 4)]
-    kept = versions.newest_readings(rows)
+    kept = case_flaw.newest_readings(rows)
     assert [r["version"] for r in kept] == ["157.0.8103.60"]
-    by_asset = versions.versions_on_assets(
+    by_asset = inventory_rows.versions_on_assets(
         kept, product_label="Google Chrome", fixed_version="157.0.8103.50", platform_neutral=True
     )
     assert by_asset["laptop-1"]["status"] == "fixed"
     # The older connector synced later: its reading wins, whatever its name.
     rows[0]["last_seen"] = datetime(2026, 12, 5, tzinfo=UTC)
-    assert [r["version"] for r in versions.newest_readings(rows)] == ["156.0.1"]
+    assert [r["version"] for r in case_flaw.newest_readings(rows)] == ["156.0.1"]
 
 
 def test_an_undated_row_counts_only_without_a_dated_one() -> None:
     rows = [_row("laptop-1", "unknown", "source-a", None), _row("laptop-1", "157.1", "source-b", 2)]
-    assert [r["version"] for r in versions.newest_readings(rows)] == ["157.1"]
+    assert [r["version"] for r in case_flaw.newest_readings(rows)] == ["157.1"]
     alone = [_row("laptop-2", "156.0", "source-a", None)]
-    assert versions.newest_readings(alone) == alone
+    assert case_flaw.newest_readings(alone) == alone
 
 
 def test_the_provenance_names_the_newest_source_and_its_sync_date() -> None:
     rows = [_row("laptop-1", "156.0.1", "source-a", 1), _row("laptop-1", "157.0", "source-b", 4)]
-    assert versions.reading_provenance(rows) == {
+    assert inventory_rows.reading_provenance(rows) == {
         "sources": ["source-b"],
         "synced_at": datetime(2026, 12, 4, tzinfo=UTC).isoformat(),
     }
-    assert versions.reading_provenance([_row("x", "1", "s", None)]) is None
+    assert inventory_rows.reading_provenance([_row("x", "1", "s", None)]) is None
 
 
 def test_an_inventory_asset_below_the_fix_joins_the_case_and_a_fixed_one_does_not() -> None:
@@ -76,7 +77,7 @@ def test_an_inventory_asset_below_the_fix_joins_the_case_and_a_fixed_one_does_no
 
 def test_a_joined_asset_shows_its_name_not_its_name_key() -> None:
     row = {**_row("laptop-2", "150.0", "source-a", 3), "display": "LAPTOP-2"}
-    states = versions.patch_product_states("Google Chrome", "157.0.8103.50", [row])
+    states = inventory_rows.patch_product_states("Google Chrome", "157.0.8103.50", [row])
     assert states["laptop-2"]["shown"] == "LAPTOP-2"
     assert states["laptop-2"]["seen"]["status"] == "below_fixed"
     assert states["laptop-2"]["reading"] == {
@@ -131,10 +132,10 @@ async def test_the_every_asset_read_keeps_the_newest_reading_in_sql_and_is_bound
     # #6303: the read binds the organization's stored keys, read once per cache window.
     monkeypatch.setattr(software_store, "stored_product_keys", _stored)
     db = _Db()
-    rows = await versions._read_asset_rows(db, uuid.uuid4(), ("chrome",), None)  # type: ignore[arg-type]
+    rows = await inventory_rows.read_asset_rows(db, uuid.uuid4(), ("chrome",), None)  # type: ignore[arg-type]
     assert rows == []
     sql = str(db.statements[0].compile(dialect=PGDialect())).lower()  # type: ignore[no-untyped-call]
     assert "over (partition by" in sql and "limit" in sql
     named = _Db()
-    await versions._read_asset_rows(named, uuid.uuid4(), ("chrome",), ["laptop-1"])  # type: ignore[arg-type]
+    await inventory_rows.read_asset_rows(named, uuid.uuid4(), ("chrome",), ["laptop-1"])  # type: ignore[arg-type]
     assert "over (" not in str(named.statements[0].compile(dialect=PGDialect())).lower()  # type: ignore[no-untyped-call]

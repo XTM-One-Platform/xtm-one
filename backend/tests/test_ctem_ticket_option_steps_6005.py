@@ -18,8 +18,9 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
+from app.services.ctem.cases import remediation_preconditions
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticketing as tk
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
 
 SHARED = ["Take a backup of the device policy"]
@@ -64,7 +65,7 @@ def _ad(adapter: FakeAdapter) -> Any:
 
 @pytest.fixture(autouse=True)
 def _no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     async def _none(*_a: Any, **_k: Any) -> None:
         return None
@@ -76,7 +77,7 @@ def _no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
         return [*SHARED, *B_ONLY]
 
     monkeypatch.setattr(ctem_case_versions, "ticket_scope", _none)
-    monkeypatch.setattr(tk, "remediation_preconditions", _empty)
+    monkeypatch.setattr(remediation_preconditions, "remediation_preconditions", _empty)
     # The decision's flat list holds an option-only step: no rewrite may bring it back.
     monkeypatch.setattr(tk, "approved_steps", _flat)
     monkeypatch.setattr(tk, "unapproved_steps", _empty)

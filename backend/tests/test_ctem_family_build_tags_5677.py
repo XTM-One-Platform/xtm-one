@@ -18,10 +18,10 @@ import pytest
 
 from app.integrations.providers.opencti import deliveries as opencti
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_family_key_repair as repair
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.repairs import family_key_repair as repair
+from app.services.ctem.signals import listener, signals
+from app.services.ctem.signals import signal_listeners as listeners
 
 CVE = "CVE-2024-58400"
 
@@ -64,7 +64,7 @@ def test_the_earlier_families_are_unchanged(ref: str, family: str) -> None:
     assert pa.software_family(ref) == family
 
 
-def _row() -> listeners.Listener:
+def _row() -> listener.Listener:
     return next(
         r
         for r in listeners.LISTENERS
@@ -99,11 +99,6 @@ def test_two_builds_of_one_cve_give_one_signal_with_both_versions() -> None:
         merged = signals.merge_evidence(merged, r["evidence"])
     assert set(merged[signals.SOFTWARE_VERSIONS_EVIDENCE]) == set(builds)
     assert merged[signals.SOFTWARE_VERSIONS_TOTAL_EVIDENCE] == 2
-
-
-def test_the_repair_version_is_bumped_for_build_tags() -> None:
-    assert repair.UPGRADE_REPAIR_VERSION == "5677"
-    assert repair.UPGRADE_MARKER_KEY.endswith(":5677")
 
 
 def test_the_corrected_key_of_a_split_build_signal_is_the_family_key() -> None:

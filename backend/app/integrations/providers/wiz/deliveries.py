@@ -11,13 +11,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import source_events
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.ctem.signals.deliveries import SourceDeliveries
 
 from .webhooks import is_closing, trigger_type, wiz_object
 
 if TYPE_CHECKING:
-    from app.services.ctem_signal_listeners import Listener
+    from app.services.ctem.signals.listener import Listener
 
 
 def _text(value: object) -> str:
@@ -142,7 +143,7 @@ def description(body: Mapping[str, Any]) -> str:
 
 async def close(_event_key: str, payload: Mapping[str, Any], _integration_id: str | None, _replay: bool) -> None:
     """A resolved, rejected or deleted finding or issue closes the members it opened (#3925)."""
-    await listeners.close_at_source("wiz", object_id(payload))
+    await source_events.close_at_source("wiz", object_id(payload))
 
 
 DELIVERIES = SourceDeliveries(

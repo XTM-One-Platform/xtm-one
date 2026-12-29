@@ -16,8 +16,8 @@ import pytest
 from app.integrations.http import PLATFORM_USER_AGENT
 from app.integrations.providers.defender import findings as defender_findings
 from app.integrations.providers.vuln_intel import EPSS_BASE, KEV_FEED_URL
-from app.services import ctem_code_findings
 from app.services import exposure_findings as ef
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.inventory.connectors import microsoft
 
 DEVICE = "1e5bc9d7e413ddd7902c2932e418702b84d0cc07"

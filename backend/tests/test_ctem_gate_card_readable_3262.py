@@ -19,8 +19,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_version_match as matching
 from app.services import work_item
+from app.services.ctem.assets import version_match as matching
 from app.services.ctem.core import card_leads
 from app.services.ctem.signals import version_card
 from app.services.decision_ask import keep_composed_ask_readable, normalize_ask
@@ -79,7 +79,7 @@ def test_a_proof_without_provider_or_date_is_counted_not_named() -> None:
 
 async def test_a_remediation_gate_with_a_hex_ref_is_readable_once_completed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Acceptance: the composed card of ``ctem:remediation:<case>`` is never unreadable."""
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     async def _inventory(_db: Any, _case: Any) -> dict[str, Any]:
         return dict(_BELOW)

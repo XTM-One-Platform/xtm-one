@@ -18,9 +18,10 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import cve_reads
-from app.services import ctem_cve_software
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets import cve_software as ctem_cve_software
+from app.services.ctem.cases import signal_admission
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 11, 26, 14, 0, tzinfo=UTC)
@@ -117,7 +118,8 @@ async def test_a_slow_opencti_answer_is_a_failed_lookup_never_a_hang(monkeypatch
 
 async def test_a_gate_that_fails_at_record_time_is_decided_with_local_reads(fake_io, monkeypatch):
     """The first evaluation raises (a remote read broke the session); the retry without remote reads decides."""
-    from app.services import ctem_case_loop, ctem_case_opening
+    from app.services.ctem.cases import case_open
+    from app.services.ctem.scoping import opening_pause
 
     calls: list[bool] = []
     real = store.evaluate
@@ -132,12 +134,12 @@ async def test_a_gate_that_fails_at_record_time_is_decided_with_local_reads(fake
         return False
 
     monkeypatch.setattr(store, "evaluate", _flaky)
-    monkeypatch.setattr(ctem_case_opening, "is_on", _off)
-    monkeypatch.setattr(ctem_case_loop, "open_from_signal", None)
+    monkeypatch.setattr(opening_pause, "is_on", _off)
+    monkeypatch.setattr(case_open, "open_from_signal", None)
     fake_io.append("langfuse.example.com")
     row = _row("langfuse.example.com")
     db = SimpleNamespace(begin_nested=lambda: _Nested(), info={})
-    await store.evaluate_after_record(db, row, created=True)
+    await signal_admission.evaluate_after_record(db, row, created=True)
     assert calls == [True, False]
     assert row.state == "confirmed" and row.decision is not None
 
@@ -149,7 +151,7 @@ async def test_a_gate_that_fails_twice_leaves_the_signal_new_for_the_recheck(fak
     monkeypatch.setattr(store, "evaluate", _broken)
     row = _row("langfuse.example.com")
     db = SimpleNamespace(begin_nested=lambda: _Nested(), info={})
-    await store.evaluate_after_record(db, row, created=True)
+    await signal_admission.evaluate_after_record(db, row, created=True)
     assert row.state == "new" and row.decision is None
 
 
@@ -297,12 +299,12 @@ async def test_an_empty_drain_answers_nothing(fake_io):
 
 async def test_the_drain_never_opens_a_case(fake_io, monkeypatch):
     """Case opening stays with the case sweep: the drain never calls the case loop."""
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_open
 
     async def _never(*_a, **_k):
         raise AssertionError("the drain opened a case")
 
-    monkeypatch.setattr(ctem_case_loop, "open_from_signal", _never)
+    monkeypatch.setattr(case_open, "open_from_signal", _never)
     fake_io.append("langfuse.example.com")
     rows = [_row("langfuse.example.com")]
     counts = await store.drain_new(_Backlog(rows), now=NOW)

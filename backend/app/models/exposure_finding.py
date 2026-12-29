@@ -125,7 +125,7 @@ class ExposureFinding(Base):
             postgresql_where=text("ended_issues IS NOT NULL"),
         ),
         # #6303: the running versions the open endpoint findings recorded, per asset, answered from the index alone
-        # (``ctem_primary_assets._endpoint_finding_versions``).
+        # (``primary_assets._endpoint_finding_versions``).
         Index(
             "ix_exposure_findings_open_versions",
             "organization_id",
@@ -140,7 +140,7 @@ class ExposureFinding(Base):
         UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
     )
     source_provider: Mapped[str] = mapped_column(String(40), nullable=False)
-    #: ``sync``, ``listener``, ``pir_playbook``... (``ctem_signal_sources.SOURCE_KINDS``).
+    #: ``sync``, ``listener``, ``pir_playbook``... (``signal_sources.SOURCE_KINDS``).
     source_kind: Mapped[str] = mapped_column(String(20), nullable=False, default="")
     #: The integration that read it; empty when the reader does not name one.
     integration_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")

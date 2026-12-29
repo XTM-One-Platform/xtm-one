@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_consistency as consistency
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.reporting import case_consistency as consistency
 
 NODE = [("Node.js", "24.22.1")]
 TWINS = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"]

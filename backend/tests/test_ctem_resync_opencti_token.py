@@ -15,8 +15,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import signal_resync as opencti_resync
-from app.services import ctem_signal_resync as resync
 from app.services import opencti_trigger_provisioning as prov
+from app.services.ctem.scheduling import signal_resync as resync
 
 NOW = datetime(2026, 11, 27, 12, 31, tzinfo=UTC)
 
@@ -178,7 +178,7 @@ async def test_the_off_paths_are_read_from_the_profile(monkeypatch: pytest.Monke
         return {"new_vulnerability": {("opencti", "listener")}, "relevant_threat": {("opencti", "pir_playbook")}}
 
     monkeypatch.setattr("app.services.organizations.get_primary", _primary)
-    monkeypatch.setattr("app.services.ctem_signal_sources.excluded_sources", _excluded)
+    monkeypatch.setattr("app.services.ctem.signals.signal_sources.excluded_sources", _excluded)
     assert await opencti_resync._excluded_listener_paths(lambda: _Session()) == {"new_vulnerability"}
 
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Every waiting PIR desk card lands in its CTEM case, once per version at boot (#4968, slice 2).
+"""Every waiting PIR desk card lands in its CTEM case, by a pass every hour (#4968, #5122).
 
 Before #4968 the PIR desk filed its draft validation cards
 (``opencti:pir-desk:approval:draft:<draft>``) and its hunt hit cards
@@ -9,7 +9,7 @@ never a case, so the #4388 fold (``work_item_case_decision_fold``) never saw the
 the desk record each top threat's hunt package as a signal keyed on the entity's OpenCTI id, so
 the scope gate opens or joins one case per OpenCTI id (#4953).
 
-This repair ends the loose cards filed before it, whatever wrote them, never by answering one:
+The pass ends the loose cards, whatever wrote them, never by answering one:
 
 * :func:`case_of_card`: the case a card belongs to, through the OpenCTI signals of the desk that
   name the card's subject (the draft, the rule or the entity id of its key) and have a case. One
@@ -37,8 +37,8 @@ This repair ends the loose cards filed before it, whatever wrote them, never by 
   rule indicates none) is recorded ``unresolvable`` with the reason on the card and is never
   retried; it is left for a person, never cancelled.
 * No case found for a reason that can change (OpenCTI unreadable, no access, case opening paused):
-  the card is left as it is and counted ``unresolved`` with its reason; the version marker is
-  written only when none is left, so the next boot folds it once its case can exist.
+  the card is left as it is and counted ``unresolved`` with its reason; the next
+  pass folds it once its case can exist.
 
 No OpenCTI draft is applied and no card is answered: every end is a platform cancel
 (``work_item_case_decision_fold.platform_cancel``) naming the case.
@@ -71,7 +71,7 @@ UPGRADE_REPAIR_VERSION = "5088.2"
 #: Redis marker of a full pass (nothing left unresolved).
 UPGRADE_MARKER_KEY = f"ctem:pir-desk-case-fold:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-pir-desk-case-fold"
-#: #5122: the last fold report (boot or periodic pass), readable by agents through ``get_ctem_pass_outcomes``.
+#: #5122: the last fold report, readable by agents through ``get_ctem_pass_outcomes``.
 LAST_REPORT_KEY = "ctem:pir-desk-case-fold:last-report"
 #: #5122: the periodic pass runs once per window on one replica (cards that start waiting after the marker).
 PERIODIC_WINDOW_SECONDS = 3600
@@ -102,7 +102,7 @@ _OPENCTI_ID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 #: Most ids one card is resolved through, and most objects one OpenCTI read lists.
 ENTITY_CAP = 20
 ENTITY_READ_CAP = 500
-#: The OpenCTI entity types whose case a PIR desk hunt opens (``ctem_case_loop.OPENCTI_THREAT_TYPES``).
+#: The OpenCTI entity types whose case a PIR desk hunt opens (``threat_keys.OPENCTI_THREAT_TYPES``).
 _THREAT_TYPE_PREFIXES: tuple[str, ...] = ("intrusion-set", "threat-actor", "campaign", "malware")
 
 _DRAFT_STATUS = "query PirDeskFoldDraft($id: String!) { draftWorkspace(id: $id) { id draft_status } }"
@@ -122,7 +122,7 @@ _ENTITY = (
     " ... on Container { objects(first: $first) { edges { node {"
     " ... on BasicObject { id entity_type } ... on StixObject { representative { main } } } } } } } }"
 )
-#: #5088: the CTEM case title of a desk hunt (``ctem_case_loop._TITLES['manual']``).
+#: #5088: the CTEM case title of a desk hunt (``fix_resolution._TITLES['manual']``).
 HUNT_TITLE = "Respond to {subject}"
 
 #: The counts of a pass, in report order.
@@ -224,9 +224,9 @@ async def open_parked_hunt_case(db: Any, organization_id: uuid.UUID | None, card
     through ``open_from_signal``, the single way in. Case opening paused: ``None``, the card waits.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_scope_gate_store as gate_store
-    from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX
+    from app.services.ctem.cases import case_open
+    from app.services.ctem.scoping import scope_gate_store as gate_store
+    from app.services.ctem.scoping.scope_gate import PIR_DESK_HUNT_PREFIX
 
     subject = card.subject
     query = (
@@ -251,7 +251,7 @@ async def open_parked_hunt_case(db: Any, organization_id: uuid.UUID | None, card
             continue
         async with db.begin_nested():
             await gate_store.evaluate(db, signal, now=now, remote_reads=False)
-            case = await loop.open_from_signal(db, signal, now=now)
+            case = await case_open.open_from_signal(db, signal, now=now)
         if case is not None:
             return case
     return None
@@ -262,7 +262,7 @@ class EntityRead:
     """What OpenCTI says a card is about (#5074).
 
     *threats*: ``(OpenCTI id, entity type)`` of each threat, in OpenCTI's order. *gone*: why the card
-    can have no entity any more (terminal). *error*: why the read failed (retried at a next boot).
+    can have no entity any more (terminal). *error*: why the read failed (retried at the next pass).
     """
 
     threats: tuple[tuple[str, str], ...] = ()
@@ -460,7 +460,7 @@ async def lookup_as_anyone(
 
     A reader whose identity OpenCTI rejects (``AUTH_REQUIRED``) is skipped and remembered for the
     pass; any other answer (the entity, missing, another error) is the answer. Every reader refused,
-    or none: ``unavailable``, so the caller ends the read instead of retrying it at every boot.
+    or none: ``unavailable``, so the caller ends the read instead of retrying it at every pass.
     """
     refused, unreachable = "", ""
     for reader in readers:
@@ -599,10 +599,11 @@ def threats_of(nodes: Iterable[Any]) -> tuple[tuple[str, str], ...]:
 
 def name_key_tail(name: object) -> str:
     """#5122: the tail ``threat/<name>`` of a threat case keyed on the threat's name (the form before #4953), ``''``."""
-    from app.services.ctem_case_loop import _bounded_key, _norm
+    from app.services.ctem.risks.case_keys import norm as _norm
+    from app.services.ctem.scoping.pending_events import bounded_key
 
     norm = _norm(str(name or ""))
-    return _bounded_key(f"x:threat/{norm}")[2:] if norm else ""
+    return bounded_key(f"x:threat/{norm}")[2:] if norm else ""
 
 
 @dataclass(frozen=True)
@@ -785,7 +786,7 @@ async def read_card_entities(db: Any, item: Any, card: Card, *, lookup: EntityLo
             # terminal for this version, never unresolved forever.
             return EntityRead(gone=f"no reader OpenCTI accepts: {entity.error}"[:300])
         if entity.unavailable:
-            # Nobody holds an OpenCTI access yet: retried at a next boot, once someone connects one.
+            # Nobody holds an OpenCTI access yet: retried at the next pass, once someone connects one.
             return EntityRead(error=entity.error)
         if entity.error:
             return EntityRead(error=entity.error)
@@ -856,13 +857,13 @@ async def open_hunt_case(
     ``subject_label`` is the threat's *name* read with the reader's access (#5088), as the listener
     sets it, so the case is titled with the name; with no name the id is the label and the evidence
     says why (*label_error*). Intake or case opening paused: no case, the reason answered, the card
-    retried at a next boot.
+    retried at the next pass.
     """
     from app.models.ctem_case import CtemCase
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_scope_gate_store as gate_store
-    from app.services import ctem_signals as signals
-    from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX
+    from app.services.ctem.cases import case_open, signal_record
+    from app.services.ctem.scoping import scope_gate_store as gate_store
+    from app.services.ctem.scoping.scope_gate import PIR_DESK_HUNT_PREFIX
+    from app.services.ctem.signals import signals
 
     if organization_id is None:
         return Resolution(reason="no primary organization to record the hunt signal in")
@@ -881,7 +882,7 @@ async def open_hunt_case(
         evidence["label_unread"] = (label_error or "name not read")[:300]
     try:
         async with db.begin_nested():
-            row, _ = await signals.record_signal(
+            row, _ = await signal_record.record_signal(
                 db,
                 organization_id=organization_id,
                 signal=signals.SignalInput(
@@ -902,7 +903,7 @@ async def open_hunt_case(
             case = None
             if row.case_id is None and not gate_store.dismissed(row):
                 await gate_store.evaluate(db, row, now=now, remote_reads=False)
-                case = await loop.open_from_signal(db, row, now=now)
+                case = await case_open.open_from_signal(db, row, now=now)
             if case is None and row.case_id is not None:
                 case = await db.get(CtemCase, row.case_id)
     except Exception as exc:
@@ -1156,7 +1157,7 @@ async def normalize_threat_keys(db: Any, organization_id: uuid.UUID | None) -> i
     merged by the loop's duplicate sweep (one case per fix), never here.
     """
     from app.models.ctem_case import CtemCase
-    from app.services.ctem_case_loop import normalized_threat_key
+    from app.services.ctem.scoping.threat_keys import normalized_threat_key
 
     query = select(CtemCase).where(cast(CtemCase.keys, Text).contains(":threat/"))
     if organization_id is not None:
@@ -1168,17 +1169,6 @@ async def normalize_threat_keys(db: Any, organization_id: uuid.UUID | None) -> i
             case.keys = keys
             changed += 1
     return changed
-
-
-async def _upgrade_done() -> bool:
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        return bool(await client.get(UPGRADE_MARKER_KEY))
-    except Exception as exc:
-        logger.warning("PIR desk case fold: marker not read (%s)", format_exception_message(exc))
-        return False
 
 
 async def _mark_upgrade_done() -> None:
@@ -1251,11 +1241,10 @@ async def _fold_once(source: str) -> dict[str, Any]:
 
 
 async def run_periodic_pass() -> dict[str, Any]:
-    """#5122: the fold once per :data:`PERIODIC_WINDOW_SECONDS` on one replica, after the boot repair too.
+    """#5122: the fold once per :data:`PERIODIC_WINDOW_SECONDS` on one replica.
 
-    A desk card that starts waiting for a person after the marker is written (an agent-owned card
-    turned ``needs_human``), or one filed without its case, is linked at the next window, not only at a
-    new repair version. Never raises; answers the counts (``{}`` when the window is taken).
+    A desk card that starts waiting for a person (an agent-owned card turned ``needs_human``), or one
+    filed without its case, is linked at the next window. Never raises; answers the counts (``{}`` when the window is taken).
     """
     try:
         from app.core.redis import redis_client
@@ -1270,25 +1259,6 @@ async def run_periodic_pass() -> dict[str, Any]:
     except Exception as exc:
         logger.error("PIR desk case fold periodic pass not run: %s", format_exception_message(exc))
         return {}
-
-
-async def run_upgrade_repair() -> dict[str, Any]:
-    """#4968: :func:`fold_pir_desk_cards` at boot until a pass leaves no card unresolved.
-
-    One replica at a time (a session advisory lock). The marker is written only after a pass with
-    nothing unresolved (a card recorded ``unresolvable`` is terminal and does not hold it, #5074), so
-    a card whose case does not exist yet is folded at a later boot. Never
-    raises; answers the counts (the fold report, logged).
-    """
-    counts: dict[str, Any] = {}
-    try:
-        if await _upgrade_done():
-            return counts
-        counts = await _fold_once("boot")
-        logger.info("PIR desk case fold at upgrade (#4968): %s", counts)
-    except Exception as exc:
-        logger.error("PIR desk case fold at upgrade not run: %s", format_exception_message(exc))
-    return counts
 
 
 __all__ = [
@@ -1327,7 +1297,6 @@ __all__ = [
     "read_card_entities",
     "resolve_by_entities",
     "run_periodic_pass",
-    "run_upgrade_repair",
     "threat_names",
     "threat_rank",
     "threats_of",

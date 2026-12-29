@@ -19,9 +19,10 @@ from typing import Any
 import pytest
 
 from app.api.v1 import ctem_cases as api_module
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_owner as owner_of
 from app.services.builtin_tools import ctem_cases as tools_module
+from app.services.ctem.cases import case_owner as owner_of
+from app.services.ctem.cases import case_topics
+from app.services.ctem.risks import team_members
 from tests.test_ctem_case_tools import env  # noqa: F401 (the shared tools fixture)
 
 TEAM_ID = uuid.uuid4()
@@ -50,7 +51,7 @@ def teams(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> dict[str, An
         return None
 
     monkeypatch.setattr(owner_of, "team_of", _team_of)
-    monkeypatch.setattr(owner_of, "team_member_ids", _members)
+    monkeypatch.setattr(team_members, "team_member_ids", _members)
     monkeypatch.setattr(tools_module, "owner_kind_error", _kind_error)
     return seen
 
@@ -67,7 +68,7 @@ async def test_a_team_owns_the_case_alone_and_raises_the_owner_change(env, teams
     assert body["updated"]["owner_group_id"] == str(TEAM_ID)
     assert body["updated"]["owner_user_id"] is None
     assert (env.case.owner_user_id, env.case.owner_group_id) == (None, TEAM_ID)
-    assert env.published.count(loop.CASE_OWNER_CHANGED) == 1
+    assert env.published.count(case_topics.CASE_OWNER_CHANGED) == 1
 
 
 async def test_a_person_and_a_team_together_are_refused_and_nothing_changes(env, teams):  # noqa: F811

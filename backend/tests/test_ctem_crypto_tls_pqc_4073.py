@@ -10,8 +10,8 @@ import pytest
 
 from app.integrations.providers.openaev import crypto as openaev_crypto
 from app.integrations.providers.openaev.crypto import from_tls_pqc
-from app.services import ctem_crypto_inventory as inv
-from app.services.ctem_signal_sources import CRYPTO_READERS
+from app.services.ctem.signals.signal_sources import CRYPTO_READERS
+from app.services.ctem.surface import crypto_inventory as inv
 
 #: The filigran.io:443 measure: TLS 1.3, hybrid group, RSA 2048 leaf, Let's Encrypt chain.
 REPORT: dict[str, Any] = {

@@ -19,10 +19,10 @@ from sqlalchemy import update
 from app.models.ctem_case import CtemCase
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetRecord
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_versions as versions
-from app.services import ctem_version_match as match
-from app.services import ctem_version_missing as missing
+from app.services.ctem.assets import case_assets, inventory_rows
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import version_match as match
+from app.services.ctem.assets import version_missing as missing
 from app.services.ctem.assets.source_issue import SourceIssue
 from tests.test_ctem_unaffected_close_hold_6661_postgres import _asset, _org
 from tests.test_ctem_upgrade_case_one_device_list_6705_postgres import (
@@ -188,7 +188,7 @@ async def test_a_shared_name_read_in_part_proves_nothing(session: Any) -> None:
     assert await _closes_at_opening(session, case) is False
     running = await versions.for_case(session, case, with_devices=True)
     # #2047: no issue leaves the case over a version nobody read.
-    assert versions.every_running_version(running) == (FIX, versions.UNKNOWN)
+    assert versions.every_running_version(running) == (FIX, inventory_rows.UNKNOWN)
     served = versions.without_devices(running)
     assert served is not None and served[versions.SHARED_NAME_UNREAD] is True and "versions_elsewhere" not in served
     assert match._fixed_comparison(served, True) is None

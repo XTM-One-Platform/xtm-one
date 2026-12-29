@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy.dialects import postgresql
 
 from app.models.ctem_signal_inbox import OTHER_KINDS_WHERE, CtemSignalInbox
-from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.signals import signal_inbox as inbox
 
 
 def _sql(statement: Any) -> str:
@@ -105,6 +105,6 @@ def test_the_migration_builds_the_model_index() -> None:
 
 
 def test_the_pass_settings_name_the_other_share() -> None:
-    from app.services import ctem_pass_runs
+    from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 
     assert ctem_pass_runs.signal_inbox_settings()["other_share"] == inbox.OTHER_SHARE

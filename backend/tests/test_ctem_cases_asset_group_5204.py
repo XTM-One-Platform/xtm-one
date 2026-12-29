@@ -60,7 +60,7 @@ def test_list_filters_with_a_group_differ_from_the_same_filters_without() -> Non
 
 async def test_the_asset_findings_read_refuses_a_user_without_a_ctem_right(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.api.v1 import exposure_findings as findings_route
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     async def refuse(_db: Any, _user: Any, *, write: bool) -> str | None:
         return "no CTEM right"

@@ -16,8 +16,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.inventory import asset_store
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 

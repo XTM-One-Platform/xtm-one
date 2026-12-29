@@ -13,9 +13,10 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import package_reads
-from app.services import ctem_case_artifacts as artifacts
-from app.services import ctem_signal_purge as purge
+from app.services.ctem.cases import case_artifacts as artifacts
+from app.services.ctem.cases import intake_pause
 from app.services.ctem.core import redis_connection
+from app.services.ctem.scheduling import signal_purge as purge
 
 ADMIN = uuid.UUID("00000000-0000-4000-8000-000000000001")
 T0 = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
@@ -262,8 +263,8 @@ def job(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return {}
 
     monkeypatch.setattr(redis_connection, "connect", _client)
-    monkeypatch.setitem(purge._LOCAL, "paused", False)
-    monkeypatch.setitem(purge._LOCAL, "status", None)
+    monkeypatch.setitem(intake_pause.LOCAL, "paused", False)
+    monkeypatch.setitem(intake_pause.LOCAL, "status", None)
     monkeypatch.setattr(purge, "purge_cases", _cases)
     monkeypatch.setattr(purge, "purge_signals", _signals)
     monkeypatch.setattr(purge, "clear_raised_state", _raised)
@@ -312,7 +313,7 @@ async def test_a_step_cut_under_the_job_closes_with_it(job: dict[str, Any], monk
     async def _held(_sessions: Any) -> int:
         return 0
 
-    monkeypatch.setattr("app.services.ctem_signal_resync.reraise_held", _held)
+    monkeypatch.setattr("app.services.ctem.scheduling.signal_resync.reraise_held", _held)
 
     status = purge.new_status("c", SimpleNamespace(id=ADMIN), resync=True)
     with pytest.raises(asyncio.CancelledError):

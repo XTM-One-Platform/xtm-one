@@ -30,12 +30,12 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as case_loop
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
-from app.services import platform_builds
-from app.services.ctem_ticket_contract import KeepsLabels, TicketingError
-from app.services.ctem_ticketing_targets import correlation_for
+from app.services.ctem.core import case_tickets
+from app.services.ctem.scoping import open_cases
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticket_state
+from app.services.ctem.ticketing.ticket_contract import KeepsLabels, TicketingError
+from app.services.ctem.ticketing.ticketing_targets import correlation_for
 
 logger = logging.getLogger(__name__)
 
@@ -72,48 +72,10 @@ def tickets_to_check(case: CtemCase, now: datetime) -> list[dict[str, Any]]:
         if not isinstance(ticket, dict) or not ticket.get("key") or not ticket.get("sync"):
             continue
         sync = _sync(ticket)
-        waits = tk._parsed_at(sync.get("labels_retry_at"))
+        waits = ticket_state.parsed_at(sync.get("labels_retry_at"))
         if sync.get("labels_checked") != CHECKED and (waits is None or waits <= now):
             found.setdefault((str(ticket.get("integration") or ""), str(ticket["key"])), ticket)
     return list(found.values())
-
-
-async def clean_case(
-    db: AsyncSession,
-    case: CtemCase,
-    behaviors: Any,
-    adapters: dict[tuple[str, str], Any],
-    cleanup: LabelCleanup,
-    *,
-    now: datetime,
-    deadline: float | None = None,
-) -> None:
-    """Look at the tickets of *case* within what the pass may still do. Commits; nothing is left uncommitted."""
-    for ticket in tickets_to_check(case, now):
-        if cleanup.left <= 0 or cleanup.alone is False:
-            return
-        adapter = await _adapter_of(db, behaviors, ticket, adapters)
-        if not isinstance(adapter, KeepsLabels):
-            continue
-        if deadline is not None and tk._monotonic() >= deadline:
-            return
-        if cleanup.alone is None:
-            cleanup.alone = await platform_builds.runs_alone(db)
-            if not cleanup.alone:
-                return
-        cleanup.left -= 1
-        cleanup.done += int(await _clean(db, case, ticket, adapter, behaviors, cleanup, now))
-
-
-async def _adapter_of(db: AsyncSession, behaviors: Any, ticket: dict[str, Any], adapters: dict[Any, Any]) -> Any:
-    """The adapter that reaches *ticket*: its behaviour's, else another behaviour's on the same integration."""
-    integration = str(ticket.get("integration") or "")
-    behavior = behaviors.by_id(tk.ticket_target(ticket))
-    if behavior is None or behavior.integration.strip() != integration:
-        behavior = behaviors.by_integration(integration)
-    if behavior is None:
-        return None
-    return await tk._part_adapter(db, behavior, tk.parse_ticket_repository(str(ticket["key"])), adapters)
 
 
 async def _clean(
@@ -129,7 +91,7 @@ async def _clean(
     integration, key = str(ticket.get("integration") or ""), str(ticket["key"])
     holders = {
         member.id: entries
-        for member in [case, *await tk._cases_naming(db, case, key)]
+        for member in [case, *await ticket_state.cases_naming(db, case, key)]
         if (entries := [t for t in member.tickets or [] if _is(t, integration, key)])
     }
     entries = [entry for own in holders.values() for entry in own]
@@ -149,7 +111,7 @@ async def _clean(
         if origin or going:
             await _stamp(db, ids, integration, key, origin=origin, labels_going=former or None)
         writing = True
-        follows = any(not tk.is_retired(entry) and not tk.is_detached(entry) for entry in entries)
+        follows = any(not case_tickets.is_retired(entry) and not case_tickets.is_detached(entry) for entry in entries)
         if follows and ownership.TICKET_LABEL not in {label.lower() for label in labels}:
             await adapter.add_labels(key, [ownership.TICKET_LABEL])
         if going:
@@ -191,7 +153,7 @@ async def _postpone(
         await _stamp(db, ids, integration, key, labels_checked=CHECKED, **_NO_WAIT)
         return True
     logger.info("CTEM ticket %s: its labels were not changed, asked again later: %s", key, exc)
-    wait = min(tk.RETRY_FIRST * 2 ** min(tries - 1, 16), RETRY_MAX)
+    wait = min(ticket_state.RETRY_FIRST * 2 ** min(tries - 1, 16), RETRY_MAX)
     await _stamp(
         db,
         ids,
@@ -240,7 +202,7 @@ async def _stamp(
     its key.
     """
     for case_id in ids:
-        case = await case_loop.locked_case(db, case_id)
+        case = await open_cases.locked_case(db, case_id)
         if case is not None:
             tickets: list[Any] = []
             for ticket in case.tickets or []:
@@ -269,13 +231,13 @@ async def _own_names(
     organization, or a case merged into another; the team it ends with must be a ticket behaviour or one a record names.
     """
     recorded = [str(_sync(entry).get("correlation") or "") for entry in entries]
-    targets = {b.id for b in behaviors.all()} | {tk.ticket_target(entry) for entry in entries}
+    targets = {b.id for b in behaviors.all()} | {case_tickets.ticket_target(entry) for entry in entries}
     ours = {case for reference in recorded if (case := ownership.case_of_reference(reference))}
     for named in {case for label in labels if (case := ownership.case_of_reference(label))} - ours:
         found = await _case_named(db, organization_id, named)
         if found is not None:
             ours.add(named)
-            targets |= {tk.ticket_target(ticket) for ticket in found}
+            targets |= {case_tickets.ticket_target(ticket) for ticket in found}
     return {
         *(reference for reference in recorded if ownership.case_of_reference(reference)),
         *(correlation_for(case, target) for case in ours for target in targets),

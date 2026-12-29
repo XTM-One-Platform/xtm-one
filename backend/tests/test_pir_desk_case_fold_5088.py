@@ -114,12 +114,12 @@ async def test_every_reader_refused_ends_the_read_instead_of_retrying_it() -> No
 
 
 def test_a_bare_opencti_threat_key_is_written_with_its_source() -> None:
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.scoping import fix_resolution, threat_keys
 
     oid = "590027f4-e2b0-40ab-bd25-37675685cb16"
-    assert loop.normalized_threat_key(f"manual:threat/{oid}") == f"manual:threat/opencti:{oid}"
-    assert loop.normalized_threat_key(f"manual:threat/opencti:{oid}") == f"manual:threat/opencti:{oid}"
-    assert loop.normalized_threat_key("manual:threat/apt-y") == "manual:threat/apt-y"
+    assert threat_keys.normalized_threat_key(f"manual:threat/{oid}") == f"manual:threat/opencti:{oid}"
+    assert threat_keys.normalized_threat_key(f"manual:threat/opencti:{oid}") == f"manual:threat/opencti:{oid}"
+    assert threat_keys.normalized_threat_key("manual:threat/apt-y") == "manual:threat/apt-y"
     signal = SimpleNamespace(
         trigger_path="relevant_threat",
         source_provider="manual",
@@ -130,7 +130,7 @@ def test_a_bare_opencti_threat_key_is_written_with_its_source() -> None:
         dedupe_key=None,
         evidence={},
     )
-    fix = loop.fix_of(signal)  # type: ignore[arg-type]
+    fix = fix_resolution.fix_of(signal)  # type: ignore[arg-type]
     assert fix.key == f"manual:threat/opencti:{oid}" and f"manual:threat/{oid}" in fix.aliases
     assert fix.title == "Respond to APT35"
 
@@ -155,8 +155,8 @@ async def test_a_followup_card_on_a_report_with_no_threat_is_gone() -> None:
 
 
 async def test_the_case_lists_the_pir_desk_cards_linked_to_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_gate_order as order
     from app.services import work_item as work_item_service
+    from app.services.ctem.decisions import gate_order as order
 
     case_id = str(uuid.uuid4())
 

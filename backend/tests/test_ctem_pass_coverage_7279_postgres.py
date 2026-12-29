@@ -18,13 +18,15 @@ from sqlalchemy import select
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_accepted_risks as risks
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening as opening
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signals as signals
-from app.services.ctem.cases import pass_coverage
-from app.services.ctem_accepted_risk_fill import fill_cases
+from app.services.ctem.cases import case_topics, opening_budget, pass_coverage, sighting_reopen, validation_record
+from app.services.ctem.cases.signal_admission import evaluate_after_record
+from app.services.ctem.cases.signal_record import record_signal
+from app.services.ctem.risks import accepted_risks as risks
+from app.services.ctem.risks.case_keys import DEVICE_KEY_PREFIX
+from app.services.ctem.scoping.acceptance_fill import fill_cases
+from app.services.ctem.scoping.case_history import transition
+from app.services.ctem.scoping.pending_events import PendingEvents
+from app.services.ctem.signals import signals
 from tests import test_ctem_case_consistency_e2e_6338_postgres as estate
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_workspace_scope_postgres import _make_user
@@ -48,7 +50,7 @@ class World:
 
     async def sight(self, host: str, *, at: Any = NOW, provider: str = "defender") -> tuple[CtemSignal, Any]:
         """The signal of *host* seen at *at*, then the gate, as every source records one."""
-        row, created = await signals.record_signal(
+        row, created = await record_signal(
             self.session,
             organization_id=self.org,
             signal=signals.SignalInput(
@@ -66,11 +68,11 @@ class World:
             recorded_by="system",
             now=at,
         )
-        pending = loop.PendingEvents()
+        pending = PendingEvents()
         if self.case_id is None:
             assert created
         else:
-            pending = await store.evaluate_after_record(self.session, row, created=created)
+            pending = await evaluate_after_record(self.session, row, created=created)
         await self.session.commit()
         return row, pending
 
@@ -97,8 +99,8 @@ class World:
         self.case_id = case.id
         return case
 
-    async def check(self, *hosts: str, ref: str = "read-1", at: Any = NOW + HOUR, **over: Any) -> loop.PendingEvents:
-        pending = loop.PendingEvents()
+    async def check(self, *hosts: str, ref: str = "read-1", at: Any = NOW + HOUR, **over: Any) -> PendingEvents:
+        pending = PendingEvents()
         case = await self.case()
         said: dict[str, Any] = {
             "provider": "xtm_one",
@@ -110,7 +112,7 @@ class World:
             "asset_count": len(hosts) or None,
             "running_versions": [{"asset": h, "product": "Google Chrome", "version": "125.0"} for h in hosts],
         }
-        await loop.record_validation(self.session, case, **(said | over), ref=ref, now=at, events=pending)
+        await validation_record.record_validation(self.session, case, **(said | over), ref=ref, now=at, events=pending)
         await self.session.commit()
         return pending
 
@@ -139,7 +141,7 @@ class World:
         ]
         if case.state != "resolved":
             said = pass_coverage.close_evidence(case.validations[-1])
-            self.session.add(loop._transition(case, "resolved", NOW + HOUR, evidence=said, actor=actor))
+            self.session.add(transition(case, "resolved", NOW + HOUR, evidence=said, actor=actor))
             case.resolution_kind = "fixed"
         await self.session.commit()
 
@@ -168,11 +170,11 @@ async def world() -> AsyncIterator[World]:
 async def test_a_pass_that_leaves_out_an_exposed_device_closes_nothing(world: World, kind: str, result: str) -> None:
     await world.open(kind=kind)
     pending = await world.check(A, result=result)
-    assert await world.state() == "validating" and loop.CASE_RESOLVED not in _names(pending)
+    assert await world.state() == "validating" and case_topics.CASE_RESOLVED not in _names(pending)
     assert await world.left() == [B]
     history = await world.events("validation")
     assert B in str(history[-1].reason) and "kept open" in str(history[-1].reason)
-    assert loop.CASE_RESOLVED in _names(await world.check(A, B, ref="read-2", at=NOW + 2 * HOUR, result=result))
+    assert case_topics.CASE_RESOLVED in _names(await world.check(A, B, ref="read-2", at=NOW + 2 * HOUR, result=result))
     assert await world.state() == "resolved" and await world.left() == []
 
 
@@ -212,7 +214,7 @@ async def test_only_a_risk_accepted_for_this_flaw_frees_the_device(world: World,
             title="Accepted",
             owner_user_id=person.id,
             remediation_kind="patch",
-            keys=[f"patch:vulnerability/{cve.lower()}", f"{loop.DEVICE_KEY_PREFIX}{B}"],
+            keys=[f"patch:vulnerability/{cve.lower()}", f"{DEVICE_KEY_PREFIX}{B}"],
             pinned_issues=[],
             state="accepted_risk",
             state_since=NOW,
@@ -264,7 +266,7 @@ async def test_two_passes_close_the_case_together(world: World, ref: str) -> Non
     await world.open()
     await world.check(A)
     pending = await world.check(B, ref=ref, at=NOW + 2 * HOUR)
-    assert await world.state() == "resolved" and _names(pending).count(loop.CASE_RESOLVED) == 1
+    assert await world.state() == "resolved" and _names(pending).count(case_topics.CASE_RESOLVED) == 1
 
 
 async def test_a_sighting_newer_than_the_pass_of_a_device_counts_against_it(world: World) -> None:
@@ -313,7 +315,7 @@ async def test_a_device_named_with_no_version_or_past_the_cap_is_not_left_out(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await world.open()
-    monkeypatch.setattr(loop, "MAX_VALIDATION_RUNNING_VERSIONS", 1)
+    monkeypatch.setattr(validation_record, "MAX_VALIDATION_RUNNING_VERSIONS", 1)
     rows = [{"asset": "other", "product": "x", "version": "1"}, {"asset": A, "version": "2"}, {"asset": B}]
     await world.check(running_versions=rows)
     assert await world.state() == "resolved"
@@ -322,7 +324,7 @@ async def test_a_device_named_with_no_version_or_past_the_cap_is_not_left_out(
 
 async def test_devices_that_cannot_be_read_keep_the_case_open(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     await world.open()
-    from app.services import ctem_case_asset_table as table
+    from app.services.ctem.cases import case_asset_table as table
 
     async def unread(*_a: Any, **_k: Any) -> None:
         return None
@@ -345,7 +347,7 @@ async def test_a_new_sighting_of_a_device_left_out_reopens_the_case_once(world: 
     later = NOW + timedelta(days=1)
     await world.listed(B, at=later)
     _row, pending = await world.sight(B, at=later)
-    assert _names(pending) == [loop.CASE_REOPENED]
+    assert _names(pending) == [case_topics.CASE_REOPENED]
     case = await world.case()
     assert case.state in OPEN_STATES and case.resolution_kind is None
     assert B in str((await world.events("state"))[-1].reason)
@@ -384,7 +386,7 @@ async def test_a_close_that_names_no_device_or_that_a_person_made_is_never_reope
     _row, by_person = await world.sight(B, at=later)
     assert _names(by_person) == [] and await world.state() == "resolved"
     case = await world.case()
-    world.session.add(loop._transition(case, "analyzing", later))
+    world.session.add(transition(case, "analyzing", later))
     await world.session.commit()
     await world.check(running_versions=None, ref="scan", at=later)
     _row, unnamed = await world.sight(B, at=later + HOUR)
@@ -397,7 +399,7 @@ async def test_a_sync_reopens_at_most_the_opening_budget(world: World, monkeypat
     async def token(_vertical: str) -> bool:
         return spent.pop(0)
 
-    monkeypatch.setattr(opening, "take_opening_token", token)
+    monkeypatch.setattr(opening_budget, "take_opening_token", token)
     await world.open()
     await world.closed_before(A)
     later = NOW + timedelta(days=1)
@@ -405,7 +407,7 @@ async def test_a_sync_reopens_at_most_the_opening_budget(world: World, monkeypat
     await world.sight(B, at=later)
     assert await world.state() == "resolved"
     _row, pending = await world.sight(B, at=later + HOUR)
-    assert _names(pending) == [loop.CASE_REOPENED]
+    assert _names(pending) == [case_topics.CASE_REOPENED]
 
 
 async def test_a_reopening_that_fails_never_refuses_the_sighting(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -414,6 +416,6 @@ async def test_a_reopening_that_fails_never_refuses_the_sighting(world: World, m
 
     await world.open()
     await world.closed_before(A)
-    monkeypatch.setattr(loop, "_listed_since_close", broken)
+    monkeypatch.setattr(sighting_reopen, "_listed_since_close", broken)
     row, pending = await world.sight(B, at=NOW + timedelta(days=1))
     assert row.seen_count == 2 and _names(pending) == [] and await world.state() == "resolved"

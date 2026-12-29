@@ -13,10 +13,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_source as source
-from app.services import ctem_cases_view as view_of
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_facts
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_source as source
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.risks import signal_facts
 
 NOW = datetime.now(UTC)
 CVE = "CVE-2026-5323"
@@ -37,7 +39,7 @@ def _member(evidence: dict[str, Any], decision: dict[str, Any] | None, ext: str 
         name=CVE,
         assets=("web-01",),
         first_seen_at=NOW,
-        **source.signal_own_facts(evidence, decision),
+        **signal_facts.signal_own_facts(evidence, decision),
     )
 
 
@@ -90,7 +92,7 @@ def test_opencti_wins_over_opencrq() -> None:
 
 
 def test_the_evidence_wins_over_opencrq() -> None:
-    facts = source.signal_own_facts({"cve_id": CVE, "epss": 0.2}, _decision(_check("epss_min", 0.046, "opencrq")))
+    facts = signal_facts.signal_own_facts({"cve_id": CVE, "epss": 0.2}, _decision(_check("epss_min", 0.046, "opencrq")))
     assert (facts["epss"], facts["epss_source"]) == (0.2, "advisory")
 
 
@@ -109,20 +111,23 @@ def test_the_opencrq_cvss_fills_the_member_too() -> None:
 def test_only_opencrq_checks_are_read_from_the_decision() -> None:
     """A check from OpenCTI or the evidence is the case's own read, never copied from the decision."""
     decision = _decision(_check("epss_min", 0.4, "opencti"), _check("cvss_min", 9.0, "evidence"))
-    assert source.decision_opencrq_scores(decision) == {}
-    assert source.decision_opencrq_scores(None) == {}
+    assert signal_facts.decision_opencrq_scores(decision) == {}
+    assert signal_facts.decision_opencrq_scores(None) == {}
     assert (
-        source.decision_opencrq_scores({"policy_checks": [{"rule": "epss_min", "value": None, "source": "opencrq"}]})
+        signal_facts.decision_opencrq_scores(
+            {"policy_checks": [{"rule": "epss_min", "value": None, "source": "opencrq"}]}
+        )
         == {}
     )
     assert (
-        source.decision_opencrq_scores({"policy_checks": [{"rule": "epss_min", "value": 7, "source": "opencrq"}]}) == {}
+        signal_facts.decision_opencrq_scores({"policy_checks": [{"rule": "epss_min", "value": 7, "source": "opencrq"}]})
+        == {}
     )
 
 
 def test_a_member_cached_before_epss_source_still_reads() -> None:
     member = _member({"cve_id": CVE}, _decision(_check("epss_min", 0.046, "opencrq")))
-    data = view_of._issue_json(member)
+    data = case_facts.issue_json(member)
     data.pop("epss_source")
-    restored = view_of._issue_from_json(data)
+    restored = case_facts.issue_from_json(data)
     assert restored.epss == 0.046 and restored.epss_source is None

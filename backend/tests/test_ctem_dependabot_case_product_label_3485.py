@@ -17,9 +17,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_versions as versions
-from app.services import ctem_version_match as version_match
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import inventory_rows, version_match
+from app.services.ctem.cases import product_labels
+from app.services.ctem.scoping import fix_resolution
 
 
 def _dependabot(package: str = "minimatch", installed: str | None = None) -> dict[str, Any]:
@@ -46,24 +47,24 @@ def _signal(evidence: dict[str, Any]) -> SimpleNamespace:
 
 def test_a_dependabot_signal_names_the_alerted_package() -> None:
     signal = _signal(_dependabot())
-    assert loop._product_label(signal) == "minimatch"  # type: ignore[arg-type]
-    fix = loop.fix_of(signal)  # type: ignore[arg-type]
+    assert product_labels.product_label(signal) == "minimatch"  # type: ignore[arg-type]
+    fix = fix_resolution.fix_of(signal)  # type: ignore[arg-type]
     assert fix.kind == "upgrade" and fix.title == "Upgrade minimatch to 11.0.8 in acme/web"
 
 
 def test_a_scoped_package_keeps_its_scope() -> None:
-    assert loop._product_label(_signal(_dependabot("@graphql-tools/utils"))) == "@graphql-tools/utils"  # type: ignore[arg-type]
+    assert product_labels.product_label(_signal(_dependabot("@graphql-tools/utils"))) == "@graphql-tools/utils"  # type: ignore[arg-type]
 
 
 def test_a_source_label_and_a_product_still_win_over_the_package() -> None:
     named = _dependabot() | {"case_fix": {"product_label": "Minimatch"}}
-    assert loop._product_label(_signal(named)) == "Minimatch"  # type: ignore[arg-type]
+    assert product_labels.product_label(_signal(named)) == "Minimatch"  # type: ignore[arg-type]
     software = _dependabot() | {"software": ["minimatch-js"]}
-    assert loop._product_label(_signal(software)) == "minimatch-js"  # type: ignore[arg-type]
+    assert product_labels.product_label(_signal(software)) == "minimatch-js"  # type: ignore[arg-type]
 
 
 def test_a_signal_without_a_package_still_names_nothing() -> None:
-    assert loop._product_label(_signal({"repository": "acme/web"})) is None  # type: ignore[arg-type]
+    assert product_labels.product_label(_signal({"repository": "acme/web"})) is None  # type: ignore[arg-type]
     assert versions.product_label_of([{"repository": "acme/web"}, {"affected_package": "  "}]) is None
 
 
@@ -169,7 +170,7 @@ class _BackfillSession:
 async def test_the_sweep_backfills_the_label_of_an_open_dependabot_case() -> None:
     labelled, other = _case(), _case()
     db = _BackfillSession([labelled, other], [(labelled.id, _dependabot("minimatch")), (other.id, {"cve": "x"})])
-    assert await loop.backfill_product_labels(db) == 1  # type: ignore[arg-type]
+    assert await product_labels.backfill_product_labels(db) == 1  # type: ignore[arg-type]
     assert labelled.product_label == "minimatch"
     assert other.product_label is None
 
@@ -177,7 +178,7 @@ async def test_the_sweep_backfills_the_label_of_an_open_dependabot_case() -> Non
 @pytest.mark.asyncio
 async def test_the_backfill_reads_no_signal_when_no_case_waits() -> None:
     db = _BackfillSession([], [])
-    assert await loop.backfill_product_labels(db) == 0  # type: ignore[arg-type]
+    assert await product_labels.backfill_product_labels(db) == 0  # type: ignore[arg-type]
     assert db.calls == 1
 
 
@@ -186,7 +187,7 @@ async def test_the_backfill_takes_only_string_packages_oldest_case_first() -> No
     from sqlalchemy.dialects import postgresql
 
     db = _BackfillSession([], [])
-    await loop.backfill_product_labels(db)  # type: ignore[arg-type]
+    await product_labels.backfill_product_labels(db)  # type: ignore[arg-type]
     sql = str(db.statements[0].compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
     assert "json_typeof" in sql and "btrim" in sql
     assert "ORDER BY ctem_cases.created_at, ctem_cases.id" in sql
@@ -201,7 +202,7 @@ async def test_the_case_assets_of_an_unlabelled_case_read_the_signal_package(mon
         return [("acme/web#a", {"product": "minimatch"}), ("acme/web#b", {"product": "lodash"})]
 
     monkeypatch.setattr(versions, "_read_running_names", rows)
-    monkeypatch.setattr(versions, "matches_case", lambda label, _vendor, product, package: label == product)
+    monkeypatch.setattr(inventory_rows, "matches_case", lambda label, _vendor, product, package: label == product)
     names = await versions.running_asset_names(_Db([_dependabot()]), _case())  # type: ignore[arg-type]
     assert names == ["acme/web#a"]
     assert keys_read
@@ -211,8 +212,10 @@ async def test_the_case_assets_of_an_unlabelled_case_read_the_signal_package(mon
 async def test_the_agent_case_read_serves_the_signal_version_with_no_inventory_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_case_routing, ctem_gate_order, ctem_validation_scopes
     from app.services.builtin_tools import ctem_cases
+    from app.services.ctem.cases import case_routing as ctem_case_routing
+    from app.services.ctem.decisions import gate_order as ctem_gate_order
+    from app.services.ctem.validation import validation_scopes as ctem_validation_scopes
 
     async def _places(_db: object, _ids: object) -> dict[str, Any]:
         return {}

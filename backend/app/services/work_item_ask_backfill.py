@@ -399,7 +399,7 @@ async def on_release_deployed(release: dict[str, Any], *, rewriter: Rewriter | N
 
 async def _repair_close_cards(db: Any) -> list[str]:
     """The CTEM close options repaired in words (#4350); empty when the repair could not run. Never raises."""
-    from app.services.ctem_case_asset_retire import repair_close_cards
+    from app.services.ctem.cases.case_asset_retire import repair_close_cards
 
     try:
         repaired = await repair_close_cards(db)

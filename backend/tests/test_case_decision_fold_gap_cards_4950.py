@@ -98,12 +98,6 @@ async def test_four_gap_cards_fold_into_one_decision_idempotently(monkeypatch: p
     assert decision.payload[fold.FOLDED_KEYS_KEY] == [_gap_key(asset, t) for t in TECHNIQUES]
 
 
-def test_the_boot_repair_runs_again_for_4950() -> None:
-    # #5558 bumped it again (5558-2): the boot repair of 4950 runs with the wider fold.
-    assert fold.UPGRADE_REPAIR_VERSION == "5611-5558-3"
-    assert fold.UPGRADE_MARKER_KEY.endswith(":5611-5558-3")
-
-
 # -- PostgreSQL ------------------------------------------------------------------------------------
 
 
@@ -206,37 +200,3 @@ async def test_a_gap_card_on_a_case_with_no_open_decision_is_created() -> None:
         created = await _gap_card(world, TECHNIQUES[0])
         assert "folded_into" not in created
         assert created["correlation_key"] == _gap_key(world["asset"], TECHNIQUES[0])
-
-
-@pytest.mark.integration
-async def test_the_boot_repair_folds_an_open_gap_card() -> None:
-    async with _database() as sessions:
-        world = await _world(sessions)
-        async with sessions() as session:
-            card = WorkItem(
-                id=uuid.uuid4(),
-                user_id=world["user"].id,
-                title="Detection gap on case: Harden EDR",
-                description="Gap filed before the fix.",
-                payload={"ctem_case_id": str(world["case"]), "technique": TECHNIQUES[0]},
-                status="blocked",
-                priority="high",
-                correlation_key=_gap_key(world["asset"], TECHNIQUES[0]),
-                needs_human=True,
-                waits_for_user_id=world["user"].id,
-                source="agent",
-                last_activity_at=NOW,
-            )
-            card_id = card.id
-            session.add(card)
-            await session.commit()
-            counts = await fold.repair_case_decisions(session, now=NOW)
-            await session.commit()
-            assert counts["folded"] == 1
-            session.expire_all()
-            ended = await session.get(WorkItem, card_id)
-            decision = await session.get(WorkItem, world["decision"])
-            assert ended is not None and ended.status == "cancelled" and fold.is_platform_cancel(ended.payload)
-            assert decision is not None and decision.status == "blocked" and decision.needs_human
-            assert "Gap filed before the fix." in decision.description
-            assert (await fold.repair_case_decisions(session, now=NOW))["folded"] == 0

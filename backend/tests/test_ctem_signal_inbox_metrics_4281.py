@@ -17,9 +17,10 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_pass_runs, ctem_signals
-from app.services import ctem_signal_inbox_metrics as metrics
 from app.services.ctem.core import pass_records
+from app.services.ctem.reporting import signal_inbox_metrics as metrics
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+from app.services.ctem.signals import signals as ctem_signals
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 
@@ -333,13 +334,11 @@ async def test_a_steady_or_small_source_never_alerts(redis: _Redis) -> None:
 
 
 async def test_the_pass_outcomes_answer_the_inbox_summary(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import (
-        ctem_attack_surface,
-        ctem_evidence_health,
-        ctem_inventory_staleness,
-        ctem_signal_inbox,
-    )
     from app.services.builtin_tools import ctem_admin
+    from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
+    from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
+    from app.services.ctem.sources import evidence_health as ctem_evidence_health
+    from app.services.ctem.surface import attack_surface as ctem_attack_surface
 
     async def none(*_a: Any, **_k: Any) -> Any:
         return None
@@ -494,7 +493,8 @@ async def test_the_summary_of_an_empty_inbox_zeroes_the_oldest_age_gauge() -> No
 
 
 async def test_the_inbox_pass_refreshes_the_oldest_age_gauge(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_background_passes, ctem_signal_inbox
+    from app.services.ctem.cases import inbox_drain
+    from app.services.ctem.scheduling import background_passes as ctem_background_passes
 
     calls: list[str] = []
 
@@ -514,7 +514,7 @@ async def test_the_inbox_pass_refreshes_the_oldest_age_gauge(monkeypatch: pytest
         return []
 
     monkeypatch.setattr(ctem_pass_runs, "track", _track)
-    monkeypatch.setattr(ctem_signal_inbox, "drain_within", _drain)
+    monkeypatch.setattr(inbox_drain, "drain_within", _drain)
     monkeypatch.setattr(metrics, "refresh_oldest_age", _refresh)
     monkeypatch.setattr(metrics, "check_baseline", _baseline)
     await ctem_background_passes._signal_inbox(deadline=0.0)

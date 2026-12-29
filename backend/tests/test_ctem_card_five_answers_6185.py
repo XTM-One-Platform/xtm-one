@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_card_quality as quality
-from app.services.ctem_card_quality import (
+from app.services.ctem.decisions import card_quality as quality
+from app.services.ctem.decisions.card_quality import (
     ABOUT,
     IF_UNANSWERED,
     UNANSWERED_LINE,

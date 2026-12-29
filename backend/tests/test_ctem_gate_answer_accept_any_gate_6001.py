@@ -23,9 +23,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import builtin_agents
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store, ctem_gate_order
-from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as ctem_cases_store
+from app.services.ctem.cases import open_gates
+from app.services.ctem.decisions import gate_answer as answer
+from app.services.ctem.scoping import accept_answers
 from app.services.work_item import accepts_as_person, accepts_risk_option, accepts_risk_text
 
 NOW = datetime(2026, 12, 17, 9, 0, tzinfo=UTC)
@@ -71,7 +73,7 @@ def _no_open_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
 
 
 @pytest.fixture
@@ -194,7 +196,7 @@ async def test_an_accept_option_on_mobilize_accepts_as_the_person_never_with_the
     assert case.state == "accepted_risk"
     assert writes[0]["actor"] == PERSON and writes[0]["actor_kind"] == "user"
     assert case.accepted_reason not in ("Accept the risk", "accept_risk")
-    assert case.accepted_reason == answer.ANSWERED_ACCEPT_REASON.format(gate=MOBILIZE)
+    assert case.accepted_reason == accept_answers.ANSWERED_ACCEPT_REASON.format(gate=MOBILIZE)
     assert case.accepted_until == datetime(2026, 12, 17, 23, 59, 59, tzinfo=UTC) + rules.DEFAULT_MAX_ACCEPTANCE
     assert str(case.owner_user_id) == PERSON and item.status == "done"
     assert f"decision {item.id}" in str(writes[0]["evidence"])
@@ -335,36 +337,6 @@ async def test_a_persons_answer_edits_the_reason_of_an_accepted_case_with_one_hi
 
 
 # 5. The boot repair and the loop's prompt ----------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_the_repair_applies_a_mobilize_accept_left_open_once(writes: list[dict[str, Any]]) -> None:
-    case = _case("analyzing")
-    answered_at = NOW - timedelta(days=2)
-    events = [_gate(case, "waited", NOW - timedelta(days=3)), _gate(case, "answered", answered_at)]
-    payload = {"answer": {"text": WORDS, "answered_at": answered_at.isoformat(), "answered_by": PERSON}}
-    assert await answer._apply_missed_accept(cast(AsyncSession, _Session([], [payload])), case, events, now=NOW)
-    assert case.state == "accepted_risk" and case.accepted_reason == WORDS
-    assert writes[0]["actor"] == PERSON and writes[0]["actor_kind"] == "user"
-    # Idempotent: the case is closed now, a second pass writes nothing.
-    assert not await answer._apply_missed_accept(cast(AsyncSession, _Session([], [payload])), case, events, now=NOW)
-    assert len(writes) == 1
-
-
-@pytest.mark.asyncio
-async def test_the_repair_leaves_a_mobilize_approve_alone(writes: list[dict[str, Any]]) -> None:
-    case = _case("analyzing")
-    answered_at = NOW - timedelta(days=2)
-    events = [_gate(case, "answered", answered_at, option="approve")]
-    payload = {"answer": {"option": "approve", "label": "Approve", "answered_at": answered_at.isoformat()}}
-    assert not await answer._apply_missed_accept(cast(AsyncSession, _Session([], [payload])), case, events, now=NOW)
-    assert not writes and case.state == "analyzing"
-
-
-def test_the_repair_version_is_bumped_for_6001() -> None:
-    # #6279 bumped it again; the 6001 pass runs on every later version too.
-    assert int(answer.UPGRADE_REPAIR_VERSION) >= 6001
-    assert answer.UPGRADE_MARKER_KEY.endswith(f":{answer.UPGRADE_REPAIR_VERSION}")
 
 
 def test_the_gate_answered_run_files_no_second_accept_card() -> None:

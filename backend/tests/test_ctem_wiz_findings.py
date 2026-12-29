@@ -15,7 +15,8 @@ import pytest
 
 from app.integrations.providers.wiz import client as wiz_client
 from app.integrations.providers.wiz import signals as findings
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import source_paths
 
 _TOKEN = "https://api.eu1.app.wiz.io/graphql||client-id||client-secret"
 _ASSET = {
@@ -115,7 +116,7 @@ class _Redis:
 @pytest.fixture
 def recorder(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Fake signal store, case loop and Redis; what the pass recorded, closed and kept."""
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services.ctem.cases import case_publish, member_close, signal_admission, signal_record
 
     seen: dict[str, Any] = {"recorded": [], "closed": [], "published": 0, "redis": _Redis(), "fail": set()}
 
@@ -139,10 +140,10 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def _redis() -> Any:
         return seen["redis"]
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
-    monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _evaluate)
+    monkeypatch.setattr(member_close, "close_signal_members", _close)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     monkeypatch.setattr(findings, "_redis", _redis)
     return seen
 
@@ -204,7 +205,9 @@ async def test_a_graphql_refusal_names_the_scope_and_keeps_what_was_read() -> No
 
 
 async def test_record_findings_records_with_the_source_key_and_closes_resolved(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, exposure_findings
+    from app.services import exposure_findings
+    from app.services.ctem.cases import member_close, signal_admission, signal_record
+    from app.services.ctem.signals import signals as ctem_signals
 
     recorded: list[Any] = []
     closed: list[tuple[str, str]] = []
@@ -225,9 +228,9 @@ async def test_record_findings_records_with_the_source_key_and_closes_resolved(m
         closed.append((provider, external_id))
         return 1
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
-    monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _evaluate)
+    monkeypatch.setattr(member_close, "close_signal_members", _close)
     monkeypatch.setattr(exposure_findings, "mark_fixed_at_source", _fixed)
     opened, resolved = findings.split_findings([_node("vf-1"), _node("vf-2", status="RESOLVED")])
     db = _Db()
@@ -251,7 +254,7 @@ async def test_record_findings_records_with_the_source_key_and_closes_resolved(m
 
 def test_the_reader_shares_the_default_off_listener_source_of_path_1() -> None:
     # UX round 1 on #3969 (B1, B2): one Wiz source on path 1 for the delivery and the scheduled read.
-    row = [s for s in sources.PATH_SOURCES["new_vulnerability"] if s.provider == "wiz"]
+    row = [s for s in source_paths.PATH_SOURCES["new_vulnerability"] if s.provider == "wiz"]
     assert len(row) == 1 and row[0].kind == "listener" and not row[0].default_on and row[0].key == findings.SOURCE_KEY
     excluded = sources.parse_excluded(None)
     assert sources.is_excluded(excluded, "new_vulnerability", "wiz", findings.KIND, findings.NAME)

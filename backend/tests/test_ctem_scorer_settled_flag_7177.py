@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 
 from app.agents import builtin_agents
-from app.services import ctem_case_loop as loop
-from app.services import ctem_settled_relevance as settled
+from app.services.ctem.cases import relevance_record
+from app.services.ctem.scoping import settled_relevance as settled
 from tests.test_ctem_case_tools import env  # noqa: F401
 from tests.test_ctem_not_relevant_close_decision_6646 import (
     MOBILIZE,
@@ -114,7 +114,9 @@ async def test_a_person_closes_it_in_every_case(unsettled: Any, answered: tuple[
 async def test_the_settled_record_follows(run: str, flag: bool) -> None:
     """What holds the later signals of the closed case reads the same flag."""
     newest_first = [
-        SimpleNamespace(evidence=json.dumps(loop.relevance_record(_by(name, figures))), from_value=None, at=_ago(hours))
+        SimpleNamespace(
+            evidence=json.dumps(relevance_record.relevance_record(_by(name, figures))), from_value=None, at=_ago(hours)
+        )
         for name, figures, hours in ((run, SETTLED, 1), ("run-a", UNSETTLED, 5))
     ]
 

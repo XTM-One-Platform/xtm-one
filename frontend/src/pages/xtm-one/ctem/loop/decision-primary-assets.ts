@@ -10,7 +10,7 @@
  * The backend writes `reconcile.primary_assets` (one hit per primary asset key,
  * through and source), `reconcile.inventory_links_read` and, per primary asset
  * kept as a criticality source, `scope.sources[].chain`; `scope.threshold_source`
- * is "policy" or "default" (backend/app/services/ctem_scope_gate.py).
+ * is "policy" or "default" (backend/app/services/ctem/scoping/scope_gate.py).
  */
 import type { CtemDecisionRecord } from "@/hooks/api/useCtemSignalsApi";
 

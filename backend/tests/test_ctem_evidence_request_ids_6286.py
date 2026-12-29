@@ -9,7 +9,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_gate_order as order
+from app.services.ctem.cases import evidence_requests
+from app.services.ctem.decisions import gate_order as order
 
 _T0 = datetime(2026, 12, 19, 9, 0, tzinfo=UTC)
 _LONG = (
@@ -45,7 +46,7 @@ def test_answering_by_id_clears_it() -> None:
     assert why is None and what == _LONG
     events.append(_ev("evidence_request", "answered", what or "", 40))
     assert order.pending_evidence_requests(events) == []
-    assert order.open_evidence_requests(events) == []
+    assert evidence_requests.open_evidence_requests(events) == []
 
 
 def test_an_id_prefix_of_eight_characters_names_it() -> None:

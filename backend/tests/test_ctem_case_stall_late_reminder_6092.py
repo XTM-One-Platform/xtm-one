@@ -18,8 +18,8 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_stall as stall
+from app.services.ctem.cases import case_stall as stall
+from app.services.ctem.scoping import pending_events
 from tests.test_ctem_case_stall import NOW, _case
 
 if TYPE_CHECKING:
@@ -50,7 +50,7 @@ class _Session:
 
 async def _sweep(case: Any, timers: list[tuple[Any, ...]]) -> CtemCaseEvent:
     db = _Session([case], timers)
-    assert await stall.sweep_stalled(cast("AsyncSession", db), events=loop.PendingEvents(), now=NOW) == 1
+    assert await stall.sweep_stalled(cast("AsyncSession", db), events=pending_events.PendingEvents(), now=NOW) == 1
     [event] = [row for row in db.added if isinstance(row, CtemCaseEvent)]
     return event
 
@@ -86,7 +86,7 @@ async def test_a_validating_case_keeps_the_retest_clause() -> None:
 @pytest.mark.asyncio
 async def test_a_case_with_no_sla_reads_no_reminder() -> None:
     db = _Session([_case(sla_due_at=None, sla_breached_at=None)], [])
-    await stall.sweep_stalled(cast("AsyncSession", db), events=loop.PendingEvents(), now=NOW)
+    await stall.sweep_stalled(cast("AsyncSession", db), events=pending_events.PendingEvents(), now=NOW)
     assert len(db.statements) == 1
 
 
@@ -106,7 +106,7 @@ async def test_the_candidate_query_skips_a_case_already_raised_over_the_same_lat
     from sqlalchemy.dialects import postgresql
 
     db = _Session([], [])
-    await stall.sweep_stalled(cast("AsyncSession", db), events=loop.PendingEvents(), now=NOW)
+    await stall.sweep_stalled(cast("AsyncSession", db), events=pending_events.PendingEvents(), now=NOW)
     sql = str(cast("Any", db.statements[0]).compile(dialect=postgresql.dialect()))
     where, _, tail = sql.partition(" ORDER BY ")
     # The exclusion sits in the WHERE clause, before the batch limit: the marker built from the

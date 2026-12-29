@@ -180,7 +180,7 @@ async def test_the_syncs_are_read_by_every_ctem_reader_written_by_administrators
 
     from app.api.v1 import organization_profile as api
     from app.core.config import settings
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     async def fake_level(_db: Any, _user: Any) -> str | None:
         return level

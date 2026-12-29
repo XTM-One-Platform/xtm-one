@@ -5,7 +5,7 @@
  * each asset group of the case must stay confidential, suggested from the
  * classification the connected data-security sources record on the data stores,
  * with the stores behind each value. The platform reads it itself (#5473: the
- * case sweep, ctem_data_context_loop.sweep); the owner checks or changes the
+ * case sweep, data_context_loop.sweep); the owner checks or changes the
  * values and confirms: only then are they written to the case's OpenCRQ
  * harvest now, decrypt later scenario, which prices the case and orders the
  * post-quantum cases. Data stores that map to no asset are listed, never
@@ -30,10 +30,10 @@ import {
 import { useFormatter } from "@/i18n";
 import { CASE_SECTION_ICON, CaseCardTitleText, CaseIcon } from "./case-icons";
 
-/** The remediation kind whose cases price harvest now, decrypt later (backend ctem_data_context_loop.APPLIES_TO). */
+/** The remediation kind whose cases price harvest now, decrypt later (backend data_context_loop.APPLIES_TO). */
 const DATA_CONTEXT_KIND = "migrate_cryptography";
 
-/** The longest lifetime or horizon a value may take, in years (backend ctem_data_context.MAX_YEARS). */
+/** The longest lifetime or horizon a value may take, in years (backend data_context.MAX_YEARS). */
 const MAX_YEARS = 100;
 
 /** Where a suggested lifetime comes from. @i18n-keys */

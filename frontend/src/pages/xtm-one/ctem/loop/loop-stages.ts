@@ -47,7 +47,7 @@ export interface LoopStageView {
 
 /**
  * #6328 UX round 1 B1: the `to_validate` codes the case step writes AFTER the scope gate sent the signal to a
- * case (`ctem_case_loop.park_not_running`, `park_pir_desk_hits`): the signal passed Reconcile and the gate and
+ * case (`case_open.park_not_running`, `park_pir_desk_hits`): the signal passed Reconcile and the gate and
  * is parked at "Case opened", never at Reconcile. Its chip reads "Waiting for a case", never "Unmatched".
  */
 const PARKED_AFTER_GATE_CODES: ReadonlySet<string> = new Set(["upgrade_asset_not_running_product", "pir_desk_hits_no_case"]);

@@ -22,7 +22,7 @@ type DatedCase = Pick<CtemCaseSummary, "due_at"> &
 /**
  * The date an open case is late after: the earlier of its running SLA and the due date someone chose (#6869).
  * A chosen date never hides an SLA that has passed; an unproven case's SLA is indicative (#4312) and never
- * counts. Mirror of the backend `ctem_case_due.deadline_of`; the date a page shows is always `due_at`.
+ * counts. Mirror of the backend `case_due.deadline_of`; the date a page shows is always `due_at`.
  */
 export function caseDeadline(c: DatedCase): string | null {
   const sla = c.sla_provisional ? null : (c.sla_due_at ?? c.sla_breached_at ?? null);

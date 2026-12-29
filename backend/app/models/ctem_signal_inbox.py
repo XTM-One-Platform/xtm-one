@@ -6,7 +6,7 @@ The signal-source webhook (``api/v1/webhooks.py:receive_signal_source_webhook``)
 writes one row per verified delivery and answers at once: OpenCTI never retries a
 webhook, so a delivery answered 429/503 under load is lost, and one held while the
 platform records it holds a request slot and a pool connection for the whole
-recording. ``services/ctem_signal_inbox.py`` drains the rows off the request path
+recording. ``services/ctem/signals/signal_inbox.py`` drains the rows off the request path
 (the autonomous tick), oldest first, and deletes each once recorded.
 
 #4280: a row is never deleted unrecorded. A drain claims it with a lease
@@ -81,6 +81,6 @@ class CtemSignalInbox(Base):
     dead_lettered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: #4280: why the last recording failed (the error, or the timeout), bounded.
     last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    #: #4280: the key repeated updates of one OpenCTI object share (``ctem_signal_inbox._object_key``), set
+    #: #4280: the key repeated updates of one OpenCTI object share (``signal_inbox._object_key``), set
     #: at accept; ``None`` for a delivery never folded (a delete, OpenAEV, no object id) and the older rows.
     object_key: Mapped[str | None] = mapped_column(String(400), nullable=True)

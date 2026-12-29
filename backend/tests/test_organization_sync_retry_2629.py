@@ -149,7 +149,8 @@ async def test_a_sync_whose_step_times_out_retries_and_completes_within_the_hour
 
 @pytest.mark.asyncio
 async def test_the_recheck_halves_its_batch_on_a_statement_timeout(monkeypatch) -> None:
-    from app.services import ctem_scope_gate_store, organizations
+    from app.services import organizations
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
     batches: list[int] = []
 

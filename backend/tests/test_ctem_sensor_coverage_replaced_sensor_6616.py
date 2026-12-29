@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_sensor_coverage as coverage
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import sensor_coverage as coverage
 
 NOW = datetime(2026, 12, 25, 10, 0, tzinfo=UTC)
 LIMIT = NOW - timedelta(days=14)

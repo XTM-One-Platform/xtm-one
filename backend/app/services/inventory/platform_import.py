@@ -451,7 +451,7 @@ class StoredRow:
 
 def _note_os_change(plan: ImportPlan, row: dict[str, Any], before: dict[str, Any] | None) -> None:
     """#6609: keep in *plan* the OS family of *row* when its ``os_version`` is new or differs from *before*."""
-    from app.services.ctem_primary_assets import device_platform
+    from app.services.ctem.assets.primary_assets import device_platform
 
     version = str(row.get("os_version") or "").strip()
     if version and version != str((before or {}).get("os_version") or "").strip():
@@ -640,7 +640,7 @@ async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id
     # (ctem_scanner_findings for Defender, ctem_code_findings_sync for GitHub and GitLab).
     if plan.repositories and user_id:
         # Dependencies matched to OpenCTI vulnerabilities, PURL first (#1331, slice 4).
-        from app.services import ctem_dependency_matches
+        from app.services.ctem.cases import dependency_matches as ctem_dependency_matches
 
         ctem_dependency_matches.schedule_after_commit(
             db,

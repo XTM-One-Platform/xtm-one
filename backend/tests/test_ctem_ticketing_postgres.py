@@ -26,11 +26,13 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import ctem_case_loop as case_loop
-from app.services import ctem_cases_store as store
-from app.services import ctem_ticketing as tk
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem_ticket_contract import TicketingError
+from app.services.ctem.cases import case_merge
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.scoping import open_cases, pending_events
+from app.services.ctem.ticketing import ticket_sync
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing.ticket_contract import TicketingError
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_ticketing import FakeAdapter
@@ -50,7 +52,7 @@ async def _database() -> AsyncIterator[async_sessionmaker]:
 @pytest.fixture(autouse=True)
 def _gate_opens_a_case(monkeypatch: pytest.MonkeyPatch) -> None:
     """A source read's signal opens its case (#1529): the scope gate decides ``case`` here."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def evaluate(db: object, row: Any, **_: object) -> None:
         row.state = "confirmed"
@@ -99,7 +101,7 @@ async def _mobilized_case(session, *, severity: str = "P1", primary: bool = True
 
 def _declare(monkeypatch, organization_id: uuid.UUID, adapter: FakeAdapter) -> None:
     """The organization's Default ticket behaviour (#5258) is answered by *adapter*."""
-    from app.services import ctem_ticket_behaviors as tb
+    from app.services.ctem.ticketing import ticket_behaviors as tb
 
     row = type("V", (), {"organization_id": organization_id})()
     default = tb.Behavior(
@@ -144,14 +146,14 @@ async def test_the_pass_opens_nothing_and_replays_and_a_lost_case_write_keep_one
         _declare(monkeypatch, org_id, adapter)
 
         async with sessions() as session:
-            counts = await tk.sync_cases(session, now=NOW)
+            counts = await ticket_sync.sync_cases(session, now=NOW)
             await session.commit()
         assert counts["created"] == 0 and adapter.created == 0
 
         for _ in range(3):
             await _mobilize(sessions, case_id)
             async with sessions() as session:
-                await tk.sync_cases(session, now=NOW)
+                await ticket_sync.sync_cases(session, now=NOW)
                 await session.commit()
         assert adapter.created == 1
 
@@ -202,7 +204,7 @@ async def test_the_creation_is_on_the_row_before_the_tracker_is_called_and_a_los
 
         for minutes in (1, 6):
             async with sessions() as session:
-                await tk.sync_cases(session, now=NOW + timedelta(minutes=minutes))
+                await ticket_sync.sync_cases(session, now=NOW + timedelta(minutes=minutes))
                 await session.commit()
         async with sessions() as session:
             case = await session.get(CtemCase, case_id)
@@ -225,7 +227,7 @@ async def test_what_is_written_on_the_case_while_the_tracker_answers_is_kept(
 
         async def _meanwhile(draft: Any) -> Any:
             async with sessions() as other:
-                case = await case_loop.locked_case(other, case_id)
+                case = await open_cases.locked_case(other, case_id)
                 assert case is not None
                 case.tickets = [*case.tickets, reference]
                 case.state = "resolved"
@@ -236,7 +238,7 @@ async def test_what_is_written_on_the_case_while_the_tracker_answers_is_kept(
 
         monkeypatch.setattr(adapter, "create", _meanwhile)
         async with sessions() as session:
-            held = await case_loop.locked_case(session, case_id)
+            held = await open_cases.locked_case(session, case_id)
             assert held is not None
             await tk.sync_one(session, held, create=True, by_person=True, now=NOW)
             await session.commit()
@@ -255,10 +257,10 @@ async def test_ticket_done_asks_the_retest_once_and_the_case_stays_open(monkeypa
         await _mobilize(sessions, case_id)
 
         adapter.tickets["ITS-1"] = tk.RemoteTicket(key="ITS-1", url="u", status="done", external_status="Done")
-        events = case_loop.PendingEvents()
+        events = pending_events.PendingEvents()
         for minutes in (5, 10):
             async with sessions() as session:
-                await tk.sync_cases(session, events=events, now=NOW + timedelta(minutes=minutes))
+                await ticket_sync.sync_cases(session, events=events, now=NOW + timedelta(minutes=minutes))
                 await session.commit()
         assert [name for name, _data, _id in events.items] == [tk.CASE_RETEST_REQUESTED]
 
@@ -270,7 +272,7 @@ async def test_ticket_done_asks_the_retest_once_and_the_case_stays_open(monkeypa
             case.state = "resolved"
             await session.commit()
         async with sessions() as session:
-            counts = await tk.sync_cases(session, events=events, now=NOW + timedelta(minutes=15))
+            counts = await ticket_sync.sync_cases(session, events=events, now=NOW + timedelta(minutes=15))
             await session.commit()
         assert counts["pushed"] == 0 and len(events.items) == 1
 
@@ -286,7 +288,7 @@ async def test_the_sync_touches_the_declared_organization_only(monkeypatch):
         # The tool refuses a case of another organization than the declared one.
         assert (await _mobilize(sessions, other_case))["connected"] is False
         async with sessions() as session:
-            await tk.sync_cases(session, now=NOW)
+            await ticket_sync.sync_cases(session, now=NOW)
             await session.commit()
         assert adapter.created == 1
         async with sessions() as session:
@@ -361,7 +363,7 @@ async def test_the_pass_gives_an_open_ticket_the_description_of_its_changed_case
         monkeypatch.setattr(tracker, "rewrite_body", _rewrite)
         for minutes in (5, 10):
             async with sessions() as session:
-                await tk.sync_cases(session, now=NOW + timedelta(minutes=minutes))
+                await ticket_sync.sync_cases(session, now=NOW + timedelta(minutes=minutes))
                 await session.commit()
         assert written == ["ITS-1"] and "**Severity:** P3" in tracker.issues["ITS-1"].body
         async with sessions() as session:
@@ -379,7 +381,7 @@ async def test_the_shown_priority_is_known_only_when_every_open_member_is_a_scor
         case = await session.get(CtemCase, case_id)
         # Its one member is an OpenCTI vulnerability: only a reader's own view ranks it.
         assert await store.shown_priority(session, case) == ""
-        for row in (await store._members(session, [case_id]))[case_id]:
+        for row in (await case_merge.members_by_case(session, [case_id]))[case_id]:
             row.open = False
         signal = CtemSignal(
             id=uuid.uuid4(),

@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import validation_record
 from app.services.ctem.core import check_results
 
 NOW = datetime(2026, 11, 24, 6, 0, tzinfo=UTC)
@@ -53,7 +53,7 @@ def _case(state: str = "remediating") -> CtemCase:
 
 
 async def _record(db: _Session, case: CtemCase, result: str, *, at: datetime = NOW, **kw: Any) -> None:
-    await loop.record_validation(
+    await validation_record.record_validation(
         db,  # type: ignore[arg-type]
         case,
         provider="openaev",
@@ -101,7 +101,7 @@ async def test_a_different_outcome_on_the_same_reference_is_a_new_entry() -> Non
 async def test_another_reference_is_appended() -> None:
     db, case = _Session(), _case()
     await _record(db, case, "pending")
-    await loop.record_validation(
+    await validation_record.record_validation(
         db,  # type: ignore[arg-type]
         case,
         provider="openaev",

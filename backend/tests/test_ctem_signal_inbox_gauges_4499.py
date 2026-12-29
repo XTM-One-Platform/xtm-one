@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_signal_inbox as inbox
-from app.services import ctem_signal_inbox_metrics as metrics
+from app.services.ctem.reporting import signal_inbox_metrics as metrics
+from app.services.ctem.signals import signal_inbox as inbox
 
 NOW = datetime(2026, 12, 9, 14, 0, tzinfo=UTC)
 

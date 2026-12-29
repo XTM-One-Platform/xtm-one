@@ -24,9 +24,9 @@ import pytest
 
 from app.agents import openaev_detection_desk as desk
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_copy_simulation as copy_sim
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.validation import copy_simulation as copy_sim
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 ORIGINAL = "exercise-A"
@@ -153,85 +153,6 @@ async def test_a_copy_of_a_scenario_another_case_ran_is_still_a_mismatch(
     answer = await _propose(env, COPY, case_id=str(env.case.id))
     assert answer.startswith(f"Simulation {COPY} is not a validation of case {env.case.id}")
     assert filed == []
-
-
-def _item(simulation: str | None, **payload: Any) -> SimpleNamespace:
-    body = {"simulation_id": simulation, **payload} if simulation else dict(payload)
-    return SimpleNamespace(payload=body, status="open", claimed_by_run_id=None)
-
-
-def test_the_sweep_cancels_only_a_copy_of_one_closed_case() -> None:
-    closed, open_case = uuid.uuid4(), uuid.uuid4()
-    items = [_item("sim-closed"), _item("sim-open"), _item("sim-both"), _item("sim-unknown")]
-    scenarios = {"sim-closed": "s1", "sim-open": "s2", "sim-both": "s3", "sim-unknown": None}
-    owners = {
-        "s1": [(closed, "resolved")],
-        "s2": [(open_case, "remediating")],
-        "s3": [(closed, "resolved"), (open_case, "remediating")],
-    }
-    decided = copy_sim.sweep_decisions(items, scenarios, owners)
-    assert [(d[1], d[2], d[3]) for d in decided] == [(closed, "resolved", "sim-closed")]
-
-
-def test_the_sweep_leaves_an_item_that_names_its_case_or_a_run_holds() -> None:
-    assert not copy_sim._sweepable(_item("sim", ctem_case_id=str(uuid.uuid4())))
-    assert not copy_sim._sweepable(_item(None))
-    held = _item("sim")
-    held.status, held.claimed_by_run_id = "in_progress", uuid.uuid4()
-    assert not copy_sim._sweepable(held)
-    assert copy_sim._sweepable(_item("sim"))
-
-
-def test_a_sweep_pass_is_complete_only_when_it_read_every_simulation() -> None:
-    assert copy_sim.sweep_complete({"items": 2, "simulations": 2, "cancelled": 1, "unread": 0, "skipped": 0})
-    assert not copy_sim.sweep_complete({"simulations": 2, "unread": 1, "skipped": 0})
-    assert not copy_sim.sweep_complete({"simulations": 200, "unread": 0, "skipped": 3})
-
-
-@pytest.mark.parametrize(("unread", "marked"), [(0, True), (1, False)])
-async def test_the_upgrade_marker_is_written_only_after_a_complete_pass(
-    monkeypatch: pytest.MonkeyPatch, unread: int, marked: bool
-) -> None:
-    calls: list[str] = []
-
-    class _Session:
-        async def __aenter__(self) -> _Session:
-            return self
-
-        async def __aexit__(self, *exc: object) -> None:
-            return None
-
-        async def scalar(self, *args: Any, **kwargs: Any) -> bool:
-            return True
-
-        async def execute(self, *args: Any, **kwargs: Any) -> None:
-            return None
-
-        async def commit(self) -> None:
-            return None
-
-    async def _sweep(db: Any) -> dict[str, int]:
-        return {"items": 1, "simulations": 1, "cancelled": 0, "unread": unread, "skipped": 0}
-
-    async def _not_done() -> bool:
-        return False
-
-    async def _mark() -> None:
-        calls.append("marked")
-
-    import app.core.database as database
-
-    monkeypatch.setattr(database, "async_session", _Session)
-    monkeypatch.setattr(copy_sim, "sweep_copy_gap_items", _sweep)
-    monkeypatch.setattr(copy_sim, "_upgrade_done", _not_done)
-    monkeypatch.setattr(copy_sim, "_mark_upgrade_done", _mark)
-    totals = await copy_sim.run_upgrade_sweep()
-    assert totals["unread"] == unread
-    assert (calls == ["marked"]) is marked
-
-
-def test_the_gap_prefix_is_the_desks() -> None:
-    assert copy_sim.GAP_PREFIX == desk.REMEDIATION_PREFIX
 
 
 def test_the_desk_prompt_says_a_copy_counts_and_a_closed_case_files_nothing() -> None:

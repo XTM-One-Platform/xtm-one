@@ -16,8 +16,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_validation_healthcheck as healthcheck
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import validation_healthcheck as healthcheck
 
 _COLLECTOR = ["security_system_collector"]
 

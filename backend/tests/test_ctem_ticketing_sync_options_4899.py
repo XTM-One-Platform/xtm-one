@@ -14,8 +14,8 @@ import pytest
 
 from app.api.v1 import ticket_behaviors as api
 from app.integrations.providers.jira import ticketing as jira_tk
-from app.services import ctem_ticketing as tk
-from app.services.ctem_ticket_behaviors import TicketBehaviorFields
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing.ticket_behaviors import TicketBehaviorFields
 from app.services.organization.profile import TicketingSync
 
 SEVERITY = "customfield_10049"

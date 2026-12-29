@@ -25,10 +25,10 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.integrations.providers.opencti import deliveries as opencti
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_family_key_repair as repair
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.repairs import family_key_repair as repair
+from app.services.ctem.signals import listener, signals
+from app.services.ctem.signals import signal_listeners as listeners
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 CVE = "CVE-2026-443801"
@@ -63,7 +63,7 @@ def test_software_family_drops_servicing_branches_and_architectures(ref: str, fa
     assert pa.software_family(ref) == family
 
 
-def _row() -> listeners.Listener:
+def _row() -> listener.Listener:
     return next(
         r
         for r in listeners.LISTENERS
@@ -96,12 +96,6 @@ def test_two_servicing_branches_of_one_release_are_one_signal_with_both_versions
     assert first["evidence"]["software"] == ["microsoft sql server 2022"]
     merged = signals.merge_evidence(signals.merge_evidence({}, first["evidence"]), second["evidence"])
     assert merged[signals.SOFTWARE_VERSIONS_TOTAL_EVIDENCE] == 2
-
-
-def test_the_repair_version_is_bumped_for_the_new_rule() -> None:
-    # #4549 bumped it again; the rule of #4438 must never fall back to an older marker.
-    assert repair.UPGRADE_REPAIR_VERSION not in ("4367", "4282")
-    assert repair.UPGRADE_MARKER_KEY.endswith(f":{repair.UPGRADE_REPAIR_VERSION}")
 
 
 def _split(org: uuid.UUID, family: str, source: str, n: int) -> CtemSignal:

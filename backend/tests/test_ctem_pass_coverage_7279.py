@@ -4,11 +4,9 @@
 
 from __future__ import annotations
 
-import uuid
 from typing import Any
 
-from app.services import ctem_case_check_evidence as evidence
-from app.services import ctem_device_case_fold_repair as repair
+from app.services.ctem.assets import case_check_evidence as evidence
 from app.services.ctem.cases import pass_coverage
 
 
@@ -43,11 +41,3 @@ def test_a_pass_that_closed_nothing_speaks_for_the_devices_it_names_only() -> No
     assert evidence.covers(held, {"name": "b"}, total=2, case_names=["a", "b"]) is None
     closed = {k: v for k, v in held.items() if k != "left_open"}
     assert evidence.covers(closed, {"name": "b"}, total=2, case_names=["a", "b"]) == "all"
-
-
-def test_the_note_of_an_accepted_device_names_its_flaws() -> None:
-    case = uuid.uuid4()
-    note = repair.accepted_note("lap", case, ["CVE-2026-1"])
-    assert "for CVE-2026-1 only" in note and "still to be checked" in note and "never asked" not in note
-    assert "and 2 more only" in repair.accepted_note("lap", case, [f"CVE-2026-{n}" for n in range(12)])
-    assert "what that case is about" in repair.accepted_note("lap", case, [])

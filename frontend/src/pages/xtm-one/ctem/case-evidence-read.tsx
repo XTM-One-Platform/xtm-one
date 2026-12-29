@@ -3,7 +3,7 @@
 /**
  * The agent read an open case waits on (#4849): every open evidence request of the case is a
  * read a fleet member performs through a bound integration (`evidence_read` of the case reads,
- * `ctem_gate_order.agent_evidence_wait`). No decision is owed for it, so it is never said as
+ * `gate_order.agent_evidence_wait`). No decision is owed for it, so it is never said as
  * "Waiting for decision" or "A person": the read, the agent and the next attempt, in plain words.
  * Drawn by the list's "Waits on" column, the Kanban card and the case page.
  */

@@ -1,6 +1,6 @@
 """The card states the irreversible flag as what it means, never as the bare word (#3062).
 
-``services/ctem_remediation_decision.py``: the flag of #2947 means "not undone by
+``services/ctem/decisions/remediation_decision.py``: the flag of #2947 means "not undone by
 reopening the case". An archive an owner can lift on the target system carries it
 on purpose, so the card must not say "irreversible" next to a label that says
 "reversible by an org admin". Wording only: the flag, the classification of
@@ -13,7 +13,7 @@ import re
 
 import pytest
 
-from app.services import ctem_remediation_decision as rd
+from app.services.ctem.decisions import remediation_decision as rd
 from app.services.decision_ask import MAX_EFFECT_CHARS
 
 ARCHIVE = {

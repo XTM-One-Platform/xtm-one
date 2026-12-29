@@ -22,8 +22,8 @@ from typing import Any
 import pytest
 
 from app.agents import openaev_detection_desk as desk
-from app.services import ctem_cases_store as store
-from app.services.ctem_detection_gap_merge import gap_card_title, gap_done_effect, techniques_label
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases.detection_gap_merge import gap_card_title, gap_done_effect, techniques_label
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 SIMULATIONS = ("exercise-1", "exercise-2")

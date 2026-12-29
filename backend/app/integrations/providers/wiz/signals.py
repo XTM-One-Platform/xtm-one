@@ -15,12 +15,12 @@ administrator's connected Wiz integration, read-only.
   The fixed version keys the upgrade case; the vulnerable asset's graph id (the Wiz
   inventory row's external id) and name go to ``evidence.assets``.
 - A resolved finding closes the case members its signal opened
-  (``ctem_case_loop.close_signal_members``), as a ``resolved`` delivery does.
+  (``member_close.close_signal_members``), as a ``resolved`` delivery does.
 
 It shares the listener's source ``wiz:listener:vulnerability`` on path 1 (UX round 1 on
 #3969: one source, one switch, for both sides of the same findings), off by default (new
 after #2436, it mirrors no default-on source): it reads nothing until an administrator
-switches that source on (``ctem_signal_sources.is_excluded``). The mapping is pure and
+switches that source on (``signal_sources.is_excluded``). The mapping is pure and
 tested on recorded GraphQL fixtures; no live tenant.
 """
 
@@ -73,7 +73,7 @@ def _mapping(value: Any) -> dict[str, Any]:
 
 def finding_signal(node: dict[str, Any]) -> dict[str, Any] | None:
     """The signal fields of one open finding (``external_id``, ``ref``, ``label``, ``evidence``), ``None`` without a CVE."""
-    from app.services.ctem_signal_listeners import first_cve
+    from app.services.ctem.signals.signal_listeners import first_cve
 
     if not isinstance(node, dict):
         return None
@@ -182,15 +182,18 @@ async def record_findings(
     Each finding is written in its own savepoint (``db.begin_nested()``): one that fails is rolled back alone,
     counted ``failed`` and logged, and the rest of the batch is kept.
     """
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, exposure_findings
+    from app.services import exposure_findings
+    from app.services.ctem.cases import member_close, signal_admission, signal_record
+    from app.services.ctem.scoping import pending_events
+    from app.services.ctem.signals import signals as ctem_signals
 
     at = now or datetime.now(UTC)
-    pending = ctem_case_loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     for fields in opened:
         try:
             async with db.begin_nested():
-                signal, created = await ctem_signals.record_signal(
+                signal, created = await signal_record.record_signal(
                     db,
                     organization_id=organization_id,
                     signal=ctem_signals.SignalInput(
@@ -209,7 +212,7 @@ async def record_findings(
                     recorded_by=ctem_signals.SYSTEM_ACTOR,
                     now=at,
                 )
-                events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+                events = await signal_admission.evaluate_after_record(db, signal, created=created)
         except Exception:
             logger.warning("CTEM Wiz finding %s not recorded", fields["external_id"], exc_info=True)
             counts["failed"] += 1
@@ -222,7 +225,7 @@ async def record_findings(
     for external_id in resolved:
         try:
             async with db.begin_nested():
-                closed = await ctem_case_loop.close_signal_members(
+                closed = await member_close.close_signal_members(
                     db, organization_id=organization_id, provider=WIZ, external_id=external_id, events=pending, now=at
                 )
         except Exception:
@@ -310,7 +313,7 @@ async def read_and_record(
     the next cycle resumes there. The :data:`CADENCE_HOURS` slot is set only once a read reached its end (or
     :data:`MAX_FINDINGS`); a read Wiz refused holds it :data:`ERROR_RETRY_SECONDS` and keeps the cursor.
     """
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
 
     out: dict[str, Any] = {"recorded": 0, "closed": 0, "failed": 0, "read": 0, "complete": False}
     graph = _Graph(token, client)
@@ -337,7 +340,7 @@ async def read_and_record(
                     resolved=[r for kind, r in batch if kind == "resolved"],
                 )
                 await db.commit()
-                await ctem_case_loop.publish_pending(pending)
+                await case_publish.publish_pending(pending)
                 for key, value in counts.items():
                     out[key] += value
                 done += len(batch)
@@ -385,7 +388,7 @@ async def _token(db: AsyncSession, skipped: set[str] | frozenset[str] = frozense
 async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> dict[str, Any] | None:
     """The background pass: ``None`` when off, not due or not connected; else its counts (:func:`read_and_record`)."""
     from app.core.config import settings
-    from app.services.ctem_signal_sources import excluded_integrations, excluded_sources, is_excluded
+    from app.services.ctem.signals.signal_sources import excluded_integrations, excluded_sources, is_excluded
     from app.services.organizations import get_primary
 
     if settings.is_copilot_like:

@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import stack_reads
-from app.services import ctem_metrics_collector as collector
+from app.services.ctem.cases import stack_matcher
 from app.services.ctem.core import product_credentials
+from app.services.ctem.reporting import metrics_collector as collector
 
 STACK = [
     {"product": "FortiOS", "vendor": "Fortinet", "cpe": "", "label": "Fortinet FortiOS"},
@@ -118,7 +119,7 @@ def _wire(monkeypatch, stack):
     async def fake_octi(base_url, headers, user_id, client):
         return {"prioritization": {"kev_count": 1300}}
 
-    monkeypatch.setattr(collector, "_organization_software", fake_stack)
+    monkeypatch.setattr(stack_matcher, "organization_software", fake_stack)
     monkeypatch.setattr(product_credentials, "user_creds", fake_creds)
     monkeypatch.setattr(collector, "_VERTICAL_COLLECTORS", {"cyber": [("opencti", fake_octi)]})
 
@@ -155,4 +156,4 @@ async def test_build_posture_without_a_tech_stack_runs_no_tailoring(monkeypatch)
 
 
 async def test_organization_software_is_empty_without_a_session() -> None:
-    assert await collector._organization_software(None) == []
+    assert await stack_matcher.organization_software(None) == []

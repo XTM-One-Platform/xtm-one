@@ -14,15 +14,16 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_scope_gate as gate
-from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem_primary_assets import (
+from app.services.ctem.assets import case_assets
+from app.services.ctem.assets.primary_assets import (
     decision_assets,
     decision_unmatched_assets,
     decision_unmatched_assets_more,
 )
+from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_facts
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization.profile import AssetEntry, OrganizationProfile
 
 NOW = datetime.now(UTC)
@@ -155,13 +156,13 @@ def test_not_in_inventory_leaves_out_matched_and_restricted_rows() -> None:
 
 def test_a_cached_view_round_trips_the_hosts_not_in_inventory() -> None:
     issue = _signal("s-1", {"reconcile": {"unmatched_assets": ["ghost-1"]}})
-    assert view_of._issue_from_json(view_of._issue_json(issue)).assets_not_in_inventory == ("ghost-1",)
-    legacy = view_of._issue_json(issue)
+    assert case_facts.issue_from_json(case_facts.issue_json(issue)).assets_not_in_inventory == ("ghost-1",)
+    legacy = case_facts.issue_json(issue)
     legacy.pop("assets_not_in_inventory")
-    assert view_of._issue_from_json(legacy).assets_not_in_inventory == ()
+    assert case_facts.issue_from_json(legacy).assets_not_in_inventory == ()
     capped = _signal("s-2", {"reconcile": {"unmatched_assets": ["ghost-1"], "unmatched_assets_more": 4}})
-    assert view_of._issue_from_json(view_of._issue_json(capped)).assets_not_in_inventory_more == 4
-    assert view_of._issue_from_json(legacy).assets_not_in_inventory_more == 0
+    assert case_facts.issue_from_json(case_facts.issue_json(capped)).assets_not_in_inventory_more == 4
+    assert case_facts.issue_from_json(legacy).assets_not_in_inventory_more == 0
 
 
 def test_decision_unmatched_assets_more_reads_a_positive_count_only() -> None:

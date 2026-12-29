@@ -25,8 +25,9 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.core.database import Base
 from app.models.exposure_finding import ExposureFinding as F
 from app.models.organization import Organization
-from app.services import ctem_case_asset_table, ctem_primary_assets
 from app.services import exposure_findings as ef
+from app.services.ctem.assets import primary_assets as ctem_primary_assets
+from app.services.ctem.cases import case_asset_table as ctem_case_asset_table
 from app.services.inventory import outbound_opencti
 from tests.scratch_database import ScratchDatabase, scratch_database
 

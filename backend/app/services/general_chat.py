@@ -78,7 +78,7 @@ from app.tools.base import (
 from app.tools.effects import Effects
 
 if TYPE_CHECKING:
-    from app.services.ctem_case_chat import CaseChatContext
+    from app.services.ctem.reporting.case_chat import CaseChatContext
     from app.services.dashboard_studio import DashboardStudioContext
     from app.services.desktop_session import DesktopContext
     from app.services.fleet_studio import FleetStudioContext

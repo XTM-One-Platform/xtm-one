@@ -18,7 +18,7 @@ from app.integrations.providers.openaev._common import (
     _fmt_finding,
     parse_finding,
 )
-from app.services import ctem_cases_source as source
+from app.services.ctem.cases import cases_source as source
 
 SEARCH_ROW = {
     "finding_id": "8f1c",

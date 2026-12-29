@@ -22,8 +22,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signals as signals
+from app.services.ctem.cases import signal_record
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signals
 from tests.scratch_database import scratch_database, with_referenced_tables
 
 pytestmark = pytest.mark.integration
@@ -64,7 +65,7 @@ async def _record_every_minute(session: Any, org: uuid.UUID, minutes: int) -> Ct
     row: CtemSignal | None = None
     for minute in range(minutes + 1):
         at = T0 + timedelta(minutes=minute)
-        row, _ = await signals.record_signal(
+        row, _ = await signal_record.record_signal(
             session,
             organization_id=org,
             signal=_vuln(evidence={"cve": "CVE-2026-0001", "software": f"browser {minute % 3}"}),
@@ -107,7 +108,7 @@ async def test_a_signal_re_sighted_every_minute_for_an_hour_reaches_the_recheck(
 async def test_a_re_sighting_never_moves_the_recheck_clock_state_decision_or_case() -> None:
     async with _database() as sessions, sessions() as session:
         org = await _org(session)
-        first, created = await signals.record_signal(
+        first, created = await signal_record.record_signal(
             session, organization_id=org, signal=_vuln(), recorded_via="listener", recorded_by="system", now=T0
         )
         await session.commit()
@@ -138,7 +139,7 @@ async def test_no_sighting_is_lost_while_the_clock_stands_still() -> None:
 async def test_a_fresh_signal_waits_its_grace_and_an_attempt_restarts_it(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _database() as sessions, sessions() as session:
         org = await _org(session)
-        row, _ = await signals.record_signal(
+        row, _ = await signal_record.record_signal(
             session, organization_id=org, signal=_vuln(), recorded_via="listener", recorded_by="system", now=T0
         )
         await session.commit()
@@ -157,7 +158,7 @@ async def test_a_fresh_signal_waits_its_grace_and_an_attempt_restarts_it(monkeyp
 async def test_a_row_an_older_build_wrote_is_read_by_its_updated_at(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _database() as sessions, sessions() as session:
         org = await _org(session)
-        row, _ = await signals.record_signal(
+        row, _ = await signal_record.record_signal(
             session, organization_id=org, signal=_vuln(), recorded_via="listener", recorded_by="system", now=T0
         )
         await session.commit()

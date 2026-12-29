@@ -15,8 +15,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_gate_order as order
+from app.services.ctem.cases import evidence_requests
+from app.services.ctem.decisions import gate_order as order
+from app.services.ctem.reporting import cases_view as view_of
 
 _T0 = datetime(2026, 12, 23, 7, 0, tzinfo=UTC)
 _READ = "Defender Advanced Hunting hits for the threat's indicators over 30 days"
@@ -34,7 +35,7 @@ def _event(minutes: float, *, what: str = _READ, to: str = "open", reader: str =
         actor="agent",
         kind="evidence_request",
         at=_T0 + timedelta(minutes=minutes),
-        from_value=None if to == "answered" else order.evidence_reader_value(reader, _AGENT, at or None),
+        from_value=None if to == "answered" else evidence_requests.evidence_reader_value(reader, _AGENT, at or None),
         to_value=to,
         reason=what,
     )
@@ -117,10 +118,10 @@ def test_every_reader_of_the_requests_pairs_them_by_date(newest_first: bool) -> 
     owner = history[-1]
     given = list(reversed(history)) if newest_first else history
 
-    assert order.open_evidence_requests(given) == [_OTHER, "Owner of build-01"]
+    assert evidence_requests.open_evidence_requests(given) == [_OTHER, "Owner of build-01"]
     assert order.pending_evidence_requests(given) == [
         {"id": str(asked_again.id), "what": _OTHER},
         {"id": str(owner.id), "what": "Owner of build-01"},
     ]
     # Asked again after the bound: the newest ask decides, so the request stays open.
-    assert order.open_evidence_requests_asked_by(given, _T0 + timedelta(minutes=45)) == []
+    assert evidence_requests.open_evidence_requests_asked_by(given, _T0 + timedelta(minutes=45)) == []

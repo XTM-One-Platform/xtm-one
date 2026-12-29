@@ -6,7 +6,7 @@ A provider package registers its platform here when it is imported. The case loo
 watch read this list and name no provider: a rule that differs from one platform to another is a field.
 
 Light on purpose (no service import): the *module* declaring the adapter (a ``RETEST`` attribute, an
-:class:`app.services.ctem.validation.contract.RetestAdapter`) is named, and only imported when it is used.
+:class:`app.services.ctem.core.validation_contract.RetestAdapter`) is named, and only imported when it is used.
 """
 
 from __future__ import annotations

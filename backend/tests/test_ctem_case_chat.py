@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.services import ctem_case_chat as case_chat
+from app.services.ctem.reporting import case_chat
 
 
 class _Result:

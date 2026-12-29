@@ -24,7 +24,7 @@ import pytest
 
 from app.core import database
 from app.core.config import settings
-from app.services import ctem_attack_surface, organizations
+from app.services import organizations
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 from app.services.builtin_tools import (
     CTEM_REPAIR_TOOL_NAMES,
@@ -32,6 +32,7 @@ from app.services.builtin_tools import (
     ctem_repair_tools_for,
     offers_ctem_repair_tools,
 )
+from app.services.ctem.surface import attack_surface as ctem_attack_surface
 
 ORG = uuid.uuid4()
 

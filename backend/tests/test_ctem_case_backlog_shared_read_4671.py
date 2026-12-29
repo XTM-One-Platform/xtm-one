@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_routing as routing
+from app.services.ctem.cases import case_routing as routing
 
 
 def _slow_backlog(monkeypatch: pytest.MonkeyPatch, cases: list[str], gate: asyncio.Event) -> list[int]:

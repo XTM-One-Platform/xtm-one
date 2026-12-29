@@ -16,16 +16,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal_route import ALL_INTEGRATIONS
 from app.models.organization import Organization
-from app.services import ctem_signal_route_store as store
-from app.services import ctem_signal_sources as sources
-from app.services.ctem.signals import stored_routes
+from app.services.ctem.signals import source_paths, stored_routes
 from app.services.ctem.signals.stored_routes import Route
-from app.services.ctem_signal_routes import is_routed
+from app.services.ctem.sources import signal_route_store as store
+from app.services.ctem.sources.signal_routes import is_routed
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 
-def _compatible_pair() -> tuple[str, sources.Source]:
-    for path, row in sources.PATH_SOURCES.items():
+def _compatible_pair() -> tuple[str, source_paths.Source]:
+    for path, row in source_paths.PATH_SOURCES.items():
         for s in row:
             return path, s
     raise AssertionError("PATH_SOURCES is empty")
@@ -33,8 +32,8 @@ def _compatible_pair() -> tuple[str, sources.Source]:
 
 def _incompatible_pair() -> tuple[str, str]:
     path, source = _compatible_pair()
-    for other in sources.PATH_SOURCES:
-        if other != path and not any(s.key == source.key for s in sources.PATH_SOURCES[other]):
+    for other in source_paths.PATH_SOURCES:
+        if other != path and not any(s.key == source.key for s in source_paths.PATH_SOURCES[other]):
             return other, source.key
     raise AssertionError("every source feeds every path")
 

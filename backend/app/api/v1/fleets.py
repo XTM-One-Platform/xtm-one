@@ -986,7 +986,7 @@ async def _connected_integrations(
 
 async def _managed_capabilities(db: AsyncSession) -> dict[str, Any]:
     """The capabilities another surface writes (#5153): Ticketing always follows the ticket behaviours (#5258)."""
-    from app.services import ctem_ticket_behaviors as tb
+    from app.services.ctem.ticketing import ticket_behaviors as tb
     from app.services.fleet_capability_slots import ticketing_managed
     from app.services.organization import profile as org_context
 
@@ -3217,7 +3217,7 @@ async def _control_response(db: AsyncSession, fleet: Fleet, changed: int) -> Fle
 
 async def case_owners_before(db: AsyncSession, fleet: Fleet) -> list[Any] | None:
     """The CTEM case routing before *fleet*'s change, read before it is written (#4053); None for no case fleet."""
-    from app.services.ctem_case_routing import owners_before
+    from app.services.ctem.cases.case_routing import owners_before
 
     return await owners_before(db, fleet)
 
@@ -3228,7 +3228,7 @@ async def catch_up_after_change(fleet: Fleet, before: list[Any] | None = None) -
     *before* (:func:`case_owners_before`) raises ``ctem_case.owner_changed`` for each open case
     whose owning fleet the change switched (#4053).
     """
-    from app.services.ctem_case_routing import catch_up_after_change as catch_up
+    from app.services.ctem.cases.fleet_switches import catch_up_after_change as catch_up
 
     return await catch_up(fleet, before=before)
 
@@ -3318,7 +3318,8 @@ async def set_fleet_case_ownership(
     open cases it now owns to it, or the ones it gave back to their next owner.
     """
     from app.models.ctem_signal import TRIGGER_PATHS
-    from app.services import ctem_case_routing as routing
+    from app.services.ctem.cases import case_routing as routing
+    from app.services.ctem.cases import fleet_switches
 
     if not user.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
@@ -3374,7 +3375,7 @@ async def set_fleet_case_ownership(
     )
     await db.commit()
     # Every owner is caught up: the cases it took, or gave back (#1966), each switch announced (#4053).
-    await routing.raise_fleet_switches(owners)
+    await fleet_switches.raise_fleet_switches(owners)
     await routing.catch_up()
     return (await _respond(db, user, [fleet]))[0]
 
@@ -3974,15 +3975,15 @@ async def get_ctem_loop_setup_status(
     from app.api.v1.platform_settings_helpers import get_platform_settings
     from app.core.config import settings as app_settings
     from app.models.platform_registration import PlatformRegistration
-    from app.services import ctem_cases_view as view_of
     from app.services import fleet_setup_status as status_mod
+    from app.services.ctem.reporting import cases_view as view_of
     from app.services.fleet_autonomy import effective_gates, effective_level, gate_waits
     from app.services.fleet_views import opt_in_state
     from app.services.organization.profile import current_version, settings_profile, software_count
 
     if not (user.is_admin and app_settings.is_xtm_one):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
-    from app.services import ctem_ticket_behaviors as tb
+    from app.services.ctem.ticketing import ticket_behaviors as tb
 
     phases = view_of.start_timing()
     async with view_of.timed("profile"):

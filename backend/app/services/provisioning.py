@@ -117,7 +117,7 @@ async def provision_builtin_content(
             logger.info("Provisioned %d built-in role(s)", seeded_roles)
 
     # The "All users" group (#5243): the Default role, every account; every content mode.
-    from app.services.ctem_groups import seed_default_group
+    from app.services.ctem.core.groups import seed_default_group
 
     async with async_session() as db:
         if await seed_default_group(db):
@@ -125,7 +125,7 @@ async def provision_builtin_content(
 
     # The CTEM access groups (#2441): "CTEM Viewers" (every account) and an
     # empty "CTEM Operators"; xtm_one and dev only.
-    from app.services.ctem_groups import seed_ctem_groups
+    from app.services.ctem.core.groups import seed_ctem_groups
 
     async with async_session() as db:
         seeded_groups = await seed_ctem_groups(db, platform_mode=seed_mode)

@@ -63,7 +63,7 @@ const THROUGH_LABELS = {
   asset_group: "Through an asset group",
 } as const;
 
-/** The table's server sorts (`SUPPORTERS_SORTS` of backend/app/services/ctem_primary_assets.py). */
+/** The table's server sorts (`SUPPORTERS_SORTS` of backend/app/services/ctem/assets/primary_assets.py). */
 const SERVER_SORTS = new Set(["name", "criticality"]);
 
 const pick = (table: Readonly<Record<string, string>>, value: string): string | undefined => table[value.trim().toLowerCase()];

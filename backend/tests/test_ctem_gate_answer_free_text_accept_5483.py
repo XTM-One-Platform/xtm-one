@@ -23,9 +23,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store, ctem_gate_order
-from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as ctem_cases_store
+from app.services.ctem.cases import open_gates
+from app.services.ctem.decisions import gate_answer as answer
+from app.services.ctem.scoping import accept_answers
 from app.services.work_item import accepts_as_person, accepts_risk_text, answered_as_person
 
 NOW = datetime(2026, 12, 14, 11, 0, tzinfo=UTC)
@@ -67,7 +69,7 @@ def _no_open_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
 
 
 @pytest.fixture
@@ -174,7 +176,7 @@ async def _answer_text(text: str, *, uid: str | None = PERSON, acting_as: str | 
     ],
 )
 def test_free_text_accepts_only_when_its_words_accept(text: str | None, accepts: bool) -> None:
-    assert answer.text_accepts_risk(text) is accepts
+    assert accept_answers.text_accepts_risk(text) is accepts
 
 
 def test_free_text_counts_on_the_accept_gates_only() -> None:
@@ -254,78 +256,6 @@ async def test_a_free_text_with_another_decision_open_keeps_waiting(
     async def _other(_db: Any, case_id: str) -> set[str]:
         return {f"ctem:validation:{case_id}"}
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _other)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _other)
     case, _db, _item = await _answer_text("Please patch it this week.")
     assert case.state == "waiting_decision" and not writes
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("left_in", ["waiting_decision", "remediating"])
-async def test_the_repair_applies_a_pre_deploy_free_text_accept_once(
-    writes: list[dict[str, Any]], left_in: str
-) -> None:
-    case = _case(left_in)
-    answered_at = NOW - timedelta(days=2)
-    events = [_gate(case, "waited", NOW - timedelta(days=3)), _gate(case, "answered", answered_at, option=None)]
-    payload = {"answer": {"text": ACCEPT_TEXT, "answered_at": answered_at.isoformat(), "answered_by": PERSON}}
-    db = _Session([], [payload])
-    assert await answer._apply_missed_accept(cast(AsyncSession, db), case, events, now=NOW)
-    assert case.state == "accepted_risk" and case.accepted_reason == " ".join(ACCEPT_TEXT.split())
-    assert case.accepted_until == datetime(2026, 12, 12, 23, 59, 59, tzinfo=UTC) + rules.DEFAULT_MAX_ACCEPTANCE
-    assert writes[0]["actor"] == PERSON and writes[0]["actor_kind"] == "user"
-    # Idempotent: a second pass finds the case closed.
-    assert not await answer._apply_missed_accept(cast(AsyncSession, _Session([], [])), case, events, now=NOW)
-    assert len(writes) == 1
-
-
-@pytest.mark.asyncio
-async def test_the_repair_applies_an_accept_risk_option_left_remediating_before_5170(
-    writes: list[dict[str, Any]],
-) -> None:
-    case = _case("remediating")
-    answered_at = NOW - timedelta(days=3)
-    events = [
-        _gate(case, "waited", NOW - timedelta(days=4)),
-        _gate(case, "answered", answered_at, option="accept_risk"),
-    ]
-    payload = {"answer": {"option": "accept_risk", "label": "Accept the risk", "answered_at": answered_at.isoformat()}}
-    assert await answer._apply_missed_accept(cast(AsyncSession, _Session([], [payload])), case, events, now=NOW)
-    assert case.state == "accepted_risk" and writes[0]["actor"] == PERSON
-
-
-@pytest.mark.asyncio
-async def test_the_repair_leaves_refusals_delegates_and_later_closes(writes: list[dict[str, Any]]) -> None:
-    answered_at = NOW - timedelta(days=2)
-    refused = _case("waiting_decision")
-    refusal = {"answer": {"text": "We do not accept the risk", "answered_at": answered_at.isoformat()}}
-    assert not await answer._apply_missed_accept(
-        cast(AsyncSession, _Session([], [refusal])), refused, [_gate(refused, "answered", answered_at)], now=NOW
-    )
-    delegated = _case("waiting_decision")
-    by_delegate = {"answer": {"text": ACCEPT_TEXT, "answered_at": answered_at.isoformat(), "actor": "agent:delegate"}}
-    assert not await answer._apply_missed_accept(
-        cast(AsyncSession, _Session([], [by_delegate])), delegated, [_gate(delegated, "answered", answered_at)], now=NOW
-    )
-    by_agent = _case("waiting_decision")
-    assert not await answer._apply_missed_accept(
-        cast(AsyncSession, _Session([], [])),
-        by_agent,
-        [_gate(by_agent, "answered", answered_at, by="agent:triage")],
-        now=NOW,
-    )
-    reopened = _case("analyzing")
-    closed_since = CtemCaseEvent(
-        case_id=reopened.id, actor=PERSON, kind="state", from_value="analyzing", to_value="resolved", at=NOW
-    )
-    accepted = {"answer": {"text": ACCEPT_TEXT, "answered_at": answered_at.isoformat()}}
-    assert not await answer._apply_missed_accept(
-        cast(AsyncSession, _Session([closed_since], [accepted])),
-        reopened,
-        [_gate(reopened, "answered", answered_at)],
-        now=NOW,
-    )
-    assert not writes
-
-
-def test_the_repair_version_is_bumped() -> None:
-    assert int(answer.UPGRADE_REPAIR_VERSION) >= 5483

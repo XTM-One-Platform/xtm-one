@@ -23,9 +23,10 @@ from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.models.organization_profile import OrganizationProfileRecord
-from app.services import ctem_case_loop, ctem_sensor_coverage
-from app.services import ctem_inventory_staleness as staleness
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.cases import case_publish, device_lifecycle
+from app.services.ctem.cases import inventory_staleness as staleness
+from app.services.ctem.cases import sensor_coverage as ctem_sensor_coverage
+from app.services.ctem.signals import signal_sources as sources
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -70,10 +71,10 @@ async def _evaluated(
 
     with monkeypatch.context() as patched:
         patched.setattr(staleness, "_save_cursor", _save)
-        patched.setattr(staleness, "_clock", lambda: clock[0])
+        patched.setattr(device_lifecycle, "clock", lambda: clock[0])
         patched.setattr(ctem_sensor_coverage, "_read_devices", _read)
         patched.setattr(ctem_sensor_coverage, "PAGE_SIZE", PAGE)
-        patched.setattr(ctem_case_loop, "publish_pending", _quiet)
+        patched.setattr(case_publish, "publish_pending", _quiet)
         patched.setattr(sources, "is_excluded", lambda _x, path, *_a: path == staleness.PATH)
         async with scratch_database("ctemfinalpart6834", tables=ALL_TABLES, extensions=("vector",)) as db:
             async with db.sessions() as session:

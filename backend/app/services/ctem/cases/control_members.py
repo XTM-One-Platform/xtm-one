@@ -1,0 +1,669 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""The devices recorded on the case of a control."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import live_devices
+from app.services.ctem.cases import case_open, decision_titles, member_ends, side_finding_record, source_control_reads
+from app.services.ctem.cases import case_side_findings as side
+from app.services.ctem.core.deadline import past_deadline
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import case_fix, control_signals, pending_events
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.signals.case_link import SIGNAL_SOURCE
+
+logger = logging.getLogger(__name__)
+
+
+#: #5584 reopen 2: the evidence keys a control reading lists the devices failing it under, first found wins.
+_CONTROL_DEVICE_KEYS: tuple[str, ...] = (
+    "failing_devices",
+    "failing_assets",
+    "affected_devices",
+    "affected_assets",
+    "devices",
+    "machines",
+)
+
+
+#: #5584 reopen 2: most devices read from one control reading.
+CONTROL_MEMBERS_MAX = 500
+
+
+#: #5584 reopen 2: most member signals one fold records; the next sweep records the rest (each is deduped).
+CONTROL_MEMBERS_PER_FOLD = 200
+
+
+def control_devices(evidence: Any, depth: int = 0) -> list[str]:
+    """The devices a control reading lists as failing its control, in order, at most :data:`CONTROL_MEMBERS_MAX` (pure).
+
+    #5584 reopen 2: a list of names (or of objects with ``name`` / ``device`` / ``hostname``) under
+    :data:`_CONTROL_DEVICE_KEYS`, nested readings included (``reading.failing_devices``). A count alone
+    ("165 of 165 Macs") names no device: nothing is invented.
+    """
+    if not isinstance(evidence, dict) or depth > 3:
+        return []
+    for name in _CONTROL_DEVICE_KEYS:
+        raw = evidence.get(name)
+        if isinstance(raw, list):
+            names: list[str] = []
+            for item in raw:
+                if isinstance(item, dict):
+                    item = item.get("name") or item.get("device") or item.get("hostname") or item.get("asset")
+                text_ = " ".join(str(item).split())[:200] if isinstance(item, str) else ""
+                if text_:
+                    names.append(text_)
+            found = list(dict.fromkeys(names))[:CONTROL_MEMBERS_MAX]
+            if found:
+                return found
+    for value in evidence.values():
+        nested = value if isinstance(value, list) else [value]
+        for item in nested:
+            found = control_devices(item, depth + 1) if isinstance(item, dict) else []
+            if found:
+                return found
+    return []
+
+
+#: #5584 reopen: most loose control signals one control fold reads to join its case.
+LOOSE_CONTROL_BATCH = 500
+
+
+async def join_loose_control_signals(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    case: CtemCase,
+    fix: case_fix.CaseFix,
+    *,
+    events: pending_events.PendingEvents | None,
+    now: datetime,
+) -> int:
+    """Join to *case* the confirmed ``control_decay`` signals of other devices naming its control; how many.
+
+    #5584 reopen: a device whose signal waits outside any case (opening paused, a drain not run yet)
+    becomes a member of the control's case at the fold, as a new signal would by the case key. The
+    join is :func:`join_case`'s: a signal that opens no case, or a vertical whose opening is paused,
+    stays as it is. Never raises (logged); the caller commits.
+    """
+    try:
+        rows = list(
+            (
+                await db.execute(
+                    select(CtemSignal)
+                    .where(
+                        CtemSignal.organization_id == organization_id,
+                        CtemSignal.trigger_path == "control_decay",
+                        CtemSignal.state == "confirmed",
+                        CtemSignal.case_id.is_(None),
+                    )
+                    .order_by(CtemSignal.created_at.asc())
+                    .limit(LOOSE_CONTROL_BATCH)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        joined = 0
+        matching = [
+            s for s in rows if (named := control_signals.control_fix_of(s)) is not None and named.key == fix.key
+        ]
+        if not matching:
+            return 0
+        async with db.begin_nested():
+            for signal in matching:
+                if await case_open.join_case(db, signal, case, events=events, now=now):
+                    joined += 1
+        return joined
+    except Exception:
+        logger.warning("CTEM case %s: loose control signals not joined (#5584)", case.id, exc_info=True)
+        return 0
+
+
+#: #5584 reopen 2: the source of the member signals a control reading's device list records.
+CONTROL_MEMBER_SOURCE = "ctem-control-reading"
+
+
+def control_member_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
+    """The evidence of one member signal recorded from a control reading (#5584 reopen 2, pure).
+
+    The reading's evidence without its device lists (each member names itself), marked as taken
+    from the reading: :func:`control_fix_of` reads the same control, fix or health state from it,
+    so the member lands on the control's case by its key. The case the reading itself was found on is
+    left out too (#6543): the member names the case that records it.
+    """
+
+    def strip(value: Any, depth: int = 0) -> Any:
+        if isinstance(value, dict) and depth <= 3:
+            return {k: strip(v, depth + 1) for k, v in value.items() if k not in _CONTROL_DEVICE_KEYS}
+        if isinstance(value, list) and depth <= 3:
+            return [strip(v, depth + 1) for v in value]
+        return value
+
+    kept: dict[str, Any] = {k: strip(v, 1) for k, v in evidence.items() if k not in _CONTROL_DEVICE_KEYS}
+    kept.pop("found_on_case", None)
+    kept["member_of_control_reading"] = True
+    return kept
+
+
+async def _members_held_elsewhere(
+    db: AsyncSession, case: CtemCase, fix: case_fix.CaseFix, recorded: dict[str, list[uuid.UUID]]
+) -> set[str]:
+    """The devices of *recorded* (device: the signals its side findings name) to record again on *case* (#6543).
+
+    A device recorded on the case is a member of it only when its signal is: one whose every signal is
+    attached to another case, none of them under the key of this control, was taken by another control's
+    case before the key named the control. A signal in no case yet (the gate, the opening) still counts,
+    and so does one already recorded under this control's key: recording it again would change nothing
+    and add one more history event each sweep. No read when *recorded* is empty.
+    """
+    ids = {signal_id for named in recorded.values() for signal_id in named}
+    if not ids:
+        return set()
+    rows = (
+        await db.execute(
+            select(CtemSignal.id, CtemSignal.case_id, CtemSignal.dedupe_key).where(
+                CtemSignal.organization_id == case.organization_id, CtemSignal.id.in_(ids)
+            )
+        )
+    ).all()
+    stored = {signal_id: (case_id, key) for signal_id, case_id, key in rows}
+    control = fix.key.partition(":")[2]
+    out: set[str] = set()
+    for device, named in recorded.items():
+        own_key = ctem_signals.control_member_key(device, control)
+        held = [stored[signal_id] for signal_id in named if signal_id in stored]
+        if held and all(at is not None and at != case.id and key != own_key for at, key in held):
+            out.add(device)
+    return out
+
+
+def _signal_ref_id(ref: Any) -> uuid.UUID | None:
+    """The signal id of a ``signal:<id>`` history reference, else ``None`` (pure)."""
+    kind, _, value = str(ref or "").partition(":")
+    try:
+        return uuid.UUID(value) if kind == SIGNAL_SOURCE else None
+    except ValueError:
+        return None
+
+
+#: #5584 reopen 4: member records one control fold still tries past its deadline, so a late source read moves.
+CONTROL_MEMBERS_PAST_DEADLINE = 20
+
+
+#: #5584 reopen 4: the floor the member records of one control case get after its source read.
+CONTROL_MEMBER_SECONDS = 4.0
+
+
+async def record_control_members(
+    db: AsyncSession, case: CtemCase, fix: case_fix.CaseFix, *, now: datetime, deadline: float | None = None
+) -> int:
+    """Record one member signal per device the control reading of *case* lists as failing; how many (#5584 reopen 2).
+
+    The reading is the evidence of a signal of the case, or of a side finding in its history, that
+    names *fix* (:func:`control_fix_of`) and lists devices (:func:`control_devices`). Each device
+    with no signal yet is recorded as a side finding of the case (a ``control_decay`` signal on
+    the asset, the reading's control in its evidence): the gate decides it and it joins the case
+    by the control's key, as a new device of the source would. A device already recorded is a
+    re-sighting and adds nothing, unless its signal is attached to another control's case
+    (:func:`_members_held_elsewhere`, #6543): it is then recorded again, as this control's own.
+    A count with no device list adds nothing. Never raises (logged).
+
+    #5584 reopen 4: with *deadline* (a ``time.monotonic()`` value) the recording stops once it and a
+    floor of :data:`CONTROL_MEMBER_SECONDS` have passed and :data:`CONTROL_MEMBERS_PAST_DEADLINE`
+    members were tried, so the fold ends inside
+    the sweep's budget and its commit keeps them; the next sweep records the rest.
+    """
+    try:
+        readings: list[dict[str, Any]] = []
+        signals = (
+            await db.execute(select(CtemSignal.evidence, CtemSignal.subject_ref).where(CtemSignal.case_id == case.id))
+        ).all()
+        members = {str(ref or "").strip().lower() for _evidence, ref in signals}
+        readings += [e for e, _ref in signals if isinstance(e, dict)]
+        history = (
+            await db.execute(
+                select(CtemCaseEvent.reason, CtemCaseEvent.to_value, CtemCaseEvent.issue).where(
+                    CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == side.EVENT_KIND
+                )
+            )
+        ).all()
+        attached = set(members)
+        elsewhere: dict[str, list[uuid.UUID]] = {}
+        refused: dict[str, int] = {}
+        for reason, *rest in history:
+            to_value = rest[0] if rest else side.RECORDED
+            try:
+                data = json.loads(reason or "{}")
+            except ValueError:
+                continue
+            if not isinstance(data, dict):
+                continue
+            if str(data.get("source") or "") == CONTROL_MEMBER_SOURCE:
+                # #5584 reopen 4: only a RECORDED member counts; a refused one is tried again here, at
+                # most CONTROL_MEMBER_RETRIES times, so a device the intake keeps refusing adds no event each sweep.
+                subject = str(data.get("subject") or "").strip().lower()
+                if to_value != side.UNRECORDED:
+                    members.add(subject)
+                    signal_id = _signal_ref_id(rest[1] if len(rest) > 1 else None)
+                    if signal_id is not None and subject not in attached:
+                        elsewhere.setdefault(subject, []).append(signal_id)
+                else:
+                    refused[subject] = refused.get(subject, 0) + 1
+            elif isinstance(data.get("evidence"), dict):
+                readings.append(data["evidence"])
+        members -= await _members_held_elsewhere(db, case, fix, elsewhere)
+        from types import SimpleNamespace
+
+        changed = 0
+        details: dict[str, dict[str, str]] = {}
+        listed: list[tuple[list[str], dict[str, Any]]] = []
+        for evidence in readings:
+            devices = control_devices(evidence)
+            named = control_signals.control_fix_of(SimpleNamespace(trigger_path="control_decay", evidence=evidence))
+            if devices and named is not None and named.key == fix.key:
+                listed.append((devices, control_member_evidence(evidence)))
+                break
+        if not listed:
+            # #5584 reopen 3: no reading lists its devices (a count alone): they are read from the source.
+            source_evidence = source_control_reads.member_evidence(fix.key)
+            if source_evidence is not None:
+                answer = await source_control_reads.read_source(db, fix.key)
+                if answer is not None and answer.lookback_days:
+                    # #6852: the kept answer holds the activity; the threshold is this organization's own.
+                    stale_days = await live_devices.stale_after_days(db, case.organization_id)
+                    answer = source_control_reads.within_threshold(answer, fix.key, stale_days, now=now)
+                if answer is not None and not answer.pending:
+                    await _note_source_read(db, case, fix.key, answer, now=now)
+                    if answer.read:
+                        await _retitle_control_case(db, case, fix.key, answer, now=now)
+                if answer is not None and answer.read:
+                    # #5987: the read is the members' truth: recovered members close, returning ones reopen.
+                    changed += await _reconcile_control_members(db, case, fix.key, answer, now=now)
+                if answer is not None and answer.read and answer.devices:
+                    listed.append((list(answer.devices), source_evidence))
+                    details = dict(getattr(answer, "details", None) or {})
+        recorded = 0
+        tried = 0
+        # A source read can spend the fold's floor waiting: the members get a short floor of their own.
+        members_deadline = None if deadline is None else max(deadline, time.monotonic() + CONTROL_MEMBER_SECONDS)
+        for devices, member_evidence in listed:
+            for device in devices:
+                if recorded >= CONTROL_MEMBERS_PER_FOLD:
+                    break
+                if tried >= CONTROL_MEMBERS_PAST_DEADLINE and past_deadline(members_deadline):
+                    logger.info(
+                        "CTEM case %s: %s member device(s) recorded before the fold deadline; the next sweep "
+                        "records the rest (#5584)",
+                        case.id,
+                        recorded,
+                    )
+                    break
+                if device.lower() in members or refused.get(device.lower(), 0) >= CONTROL_MEMBER_RETRIES:
+                    continue
+                members.add(device.lower())
+                tried += 1
+                finding = side.SideFinding(
+                    subject=device,
+                    subject_kind="asset",
+                    trigger_path="control_decay",
+                    source=CONTROL_MEMBER_SOURCE,
+                    evidence=control_device_facts(member_evidence, details.get(device.lower()), now=now),
+                )
+                _event_row, why = await side_finding_record.record(db, case, finding, actor=SYSTEM_ACTOR, now=now)
+                if why is None:
+                    recorded += 1
+        if recorded:
+            # #5987: a device newly listed joins the case now (the gate confirmed it), not only as a side finding.
+            changed += await join_loose_control_signals(db, case.organization_id, case, fix, events=None, now=now)
+        return recorded + changed
+    except Exception:
+        logger.warning("CTEM case %s: control reading members not recorded (#5584)", case.id, exc_info=True)
+        return 0
+
+
+#: #5584 reopen 4: how many times a member the intake refused is recorded again before it is left out.
+CONTROL_MEMBER_RETRIES = 3
+
+
+#: #5987: the ``reason`` lead of a member closed because the control read shows it healthy.
+CONTROL_MEMBER_RECOVERED = "recovered on the control read"
+
+
+#: #6852: the ``reason`` lead of a sensor health member the read closed: its sensor sent activity within the
+#: threshold, or its health state changed. Neither says the sensor reports now, so it is never called recovered.
+SENSOR_MEMBER_LEFT = "left the case on the control read"
+
+
+#: #5987: the ``reason`` lead of a closed member the control read lists failing again.
+CONTROL_MEMBER_FAILING_AGAIN = "failing again on the control read"
+
+
+#: #6544: the ``reason`` lead of a coverage gap an earlier control read closed without measuring it.
+COVERAGE_GAP_NOT_MEASURED = "reopened, a control read does not measure coverage"
+
+
+def _days_since(value: str, now: datetime) -> int | None:
+    """Whole days from the ISO 8601 *value* to *now*, ``None`` when it is not a time (#5987, pure)."""
+    try:
+        at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return max(0, (now - at).days)
+
+
+def control_device_facts(evidence: dict[str, Any], info: dict[str, str] | None, *, now: datetime) -> dict[str, Any]:
+    """*evidence* with what the control read knows of one device (#5987, pure).
+
+    ``device_id`` (the source's machine id, the asset is resolved by it), ``last_seen`` (a check-in),
+    ``sensor_last_event`` (its last sensor activity), ``days_silent`` since that activity and, on a sensor
+    health control, the line saying the stale-device policy does not apply. With no activity known,
+    ``sensor_activity`` says so and no silence is counted: a check-in is no activity (#6852).
+    """
+    out = dict(evidence)
+    info = info or {}
+    for key in ("device_id", "last_seen", "sensor_last_event"):
+        if info.get(key):
+            out[key] = str(info[key])[:100]
+    since = out.get("sensor_last_event")
+    days = _days_since(str(since), now) if since else None
+    if days is not None:
+        out["days_silent"] = days
+        out.pop("sensor_activity", None)
+    elif info:
+        out.pop("days_silent", None)
+        none_in = info.get("no_activity_days")
+        out["sensor_activity"] = f"none in the last {none_in} days" if none_in else "not known"
+    if out.get("health_status"):
+        out["stale_policy"] = source_control_reads.STALE_POLICY_LINE
+    return out
+
+
+async def _closed_by_control_reconcile(db: AsyncSession, case: CtemCase, issues: list[str]) -> set[str]:
+    """The member *issues* of *case* whose latest close or reopen event is a control reconcile's close (#5987).
+
+    Only those may reopen: when a read lists their device again, or once for a coverage gap the read
+    never measured (#6544). A member another pass closed (the retired-asset pass of
+    ``ctem_case_asset_retire`` for an archived, retired or decommissioned asset, a person) stays closed
+    even when the source still lists the device. One read, none when *issues* is empty.
+    """
+    if not issues:
+        return set()
+    rows = (
+        await db.execute(
+            select(CtemCaseEvent.issue, CtemCaseEvent.reason)
+            .where(
+                CtemCaseEvent.case_id == case.id,
+                CtemCaseEvent.kind.in_(("issue_closed", "issue_reopened")),
+                CtemCaseEvent.issue.in_(issues),
+            )
+            .order_by(CtemCaseEvent.at.asc())
+        )
+    ).all()
+    latest: dict[str, str] = {}
+    for issue, reason in rows:
+        latest[str(issue)] = str(reason or "")
+    return {i for i, reason in latest.items() if reason.startswith((CONTROL_MEMBER_RECOVERED, SENSOR_MEMBER_LEFT))}
+
+
+async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> int:
+    """Close the members *answer* (a control read) shows healthy, reopen those it lists again; how many (#5987).
+
+    A member is an asset signal of *case* the read measures (``member_ends.control_read_measures``, #6544): a
+    coverage gap or a signal of another control that joined by scope is left to its own source or a
+    person, and never counts as a member. One the read no longer lists closes its member issue with the
+    read as evidence (source, time, status), and so does one whose sensor sent activity within the silence
+    threshold, with the time of that activity (#6852); a closed one the read lists again reopens. A read cut at
+    the source's page cap, or one that would close every open member (the control passing: the
+    validation decides that), closes nothing. A closed member reopens only when this reconcile closed
+    it (:func:`_closed_by_control_reconcile`): a retired asset the source still lists stays closed.
+    A ``blind_spot`` issue an earlier reconcile closed reopens once, whatever the read lists (#6544).
+    Each member listed gets the read's facts on its
+    evidence. Never raises (logged); the caller commits.
+    """
+    try:
+        failing = {str(d).strip().lower() for d in answer.devices}
+        details = dict(getattr(answer, "details", None) or {})
+        signals = (
+            (
+                await db.execute(
+                    select(CtemSignal).where(CtemSignal.case_id == case.id, CtemSignal.subject_kind == "asset")
+                )
+            )
+            .scalars()
+            .all()
+        )
+        issues = {
+            str(m.external_id): m
+            for m in (
+                await db.execute(
+                    select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.source == SIGNAL_SOURCE)
+                )
+            )
+            .scalars()
+            .all()
+        }
+        held = [(s, issues[str(s.id)]) for s in signals if str(s.id) in issues]
+        rows = [(s, m) for s, m in held if member_ends.control_read_measures(s, case, key)]
+        gaps = [(s, m) for s, m in held if s.trigger_path == "blind_spot" and not m.open]
+        recovered = [(s, m) for s, m in rows if m.open and str(s.subject_ref or "").strip().lower() not in failing]
+        open_count = sum(1 for _s, m in rows if m.open)
+        # #6852: the cap is on what the source lists, the devices left out of the members included.
+        capped = answer.listed >= source_control_reads.MAX_DEVICES
+        if capped or (recovered and len(recovered) >= open_count):
+            recovered = []
+        control = (
+            key[len(control_signals.CONTROL_KEY_PREFIX) :]
+            if key.startswith(control_signals.CONTROL_KEY_PREFIX)
+            else key
+        )
+        read_at = getattr(answer, "tried_at", "") or now.isoformat()
+        left_out = {d.strip().lower() for d in answer.left_out}
+        changed = 0
+        for signal, member in recovered:
+            member.open = False
+            changed += 1
+            name = str(signal.subject_ref or "").strip().lower()
+            read = f"{source_control_reads.SOURCE_LABEL} read at {read_at}"
+            if name in left_out:
+                reason = (
+                    f"{SENSOR_MEMBER_LEFT}: last sensor activity {details[name]['sensor_last_event']}, within the "
+                    f"{answer.threshold_days}-day silence threshold of {control}, {read}, {signal.subject_ref}"
+                )
+            elif control.startswith(source_control_reads.SENSOR_HEALTH_CONTROL):
+                reason = (
+                    f"{SENSOR_MEMBER_LEFT}: {read} no longer lists it for {control}, which alone does not show "
+                    f"sensor activity, {signal.subject_ref}"
+                )
+            else:
+                reason = f"{CONTROL_MEMBER_RECOVERED}: {read} shows {signal.subject_ref} not listed for {control}"
+            db.add(
+                case_events.case_event(
+                    case.id,
+                    SYSTEM_ACTOR,
+                    "issue_closed",
+                    now,
+                    issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                    reason=reason[:300],
+                )
+            )
+        reopenable = await _closed_by_control_reconcile(
+            db,
+            case,
+            [
+                f"{SIGNAL_SOURCE}:{s.id}"
+                for s, m in rows
+                if not m.open and str(s.subject_ref or "").strip().lower() in failing
+            ]
+            + [f"{SIGNAL_SOURCE}:{s.id}" for s, _m in gaps],
+        )
+        for signal, member in gaps:
+            if f"{SIGNAL_SOURCE}:{signal.id}" not in reopenable:
+                continue
+            member.open = True
+            changed += 1
+            reason = (
+                f"{COVERAGE_GAP_NOT_MEASURED}: the {source_control_reads.SOURCE_LABEL} read of {control} that closed "
+                f"this issue says nothing about the coverage gap of {signal.subject_ref}"
+            )
+            db.add(
+                case_events.case_event(
+                    case.id,
+                    SYSTEM_ACTOR,
+                    "issue_reopened",
+                    now,
+                    issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                    reason=reason[:300],
+                )
+            )
+        for signal, member in rows:
+            name = str(signal.subject_ref or "").strip().lower()
+            if name not in failing:
+                continue
+            evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+            refreshed = control_device_facts(evidence, details.get(name), now=now)
+            if refreshed != evidence:
+                signal.evidence = refreshed
+            if member.open or f"{SIGNAL_SOURCE}:{signal.id}" not in reopenable:
+                continue
+            member.open = True
+            changed += 1
+            reason = f"{CONTROL_MEMBER_FAILING_AGAIN}: {source_control_reads.SOURCE_LABEL} read at {read_at} lists {signal.subject_ref} for {control}"
+            db.add(
+                case_events.case_event(
+                    case.id,
+                    SYSTEM_ACTOR,
+                    "issue_reopened",
+                    now,
+                    issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                    reason=reason[:300],
+                )
+            )
+        if changed:
+            logger.info(
+                "CTEM case %s: %s member(s) reconciled with the control read of %s (#5987)", case.id, changed, control
+            )
+        return changed
+    except Exception:
+        logger.warning("CTEM case %s: control members not reconciled (#5987)", case.id, exc_info=True)
+        return 0
+
+
+#: #5584 reopen 4: the ``from_value`` of the one note a control case keeps about its source read.
+SOURCE_READ_NOTE = "control source read"
+
+
+def source_read_text(key: str, answer: Any) -> str:
+    """The plain words a control case shows about its source read (#5584 reopen 4, pure)."""
+    control = (
+        key[len(control_signals.CONTROL_KEY_PREFIX) :] if key.startswith(control_signals.CONTROL_KEY_PREFIX) else key
+    )
+    label = source_control_reads.SOURCE_LABEL
+    tried = f" Last tried {answer.tried_at}." if getattr(answer, "tried_at", "") else ""
+    if answer.read:
+        count = len(answer.devices)
+        noun = "device" if count == 1 else "devices"
+        text_ = f"{label} reports {count} {noun} failing {control}"
+        if answer.telemetry_error:
+            # In the first sentence: the history row shows that one alone.
+            return f"{text_}, none left out as the last sensor activity was not read: {answer.telemetry_error}.{tried}"
+        if not answer.threshold_days:
+            return f"{text_}.{tried}"
+        # #6852: what the source lists, what was left out and why.
+        window = min(answer.threshold_days, answer.lookback_days)
+        text_ += (
+            f": {answer.listed} listed, {len(answer.left_out)} left out with sensor activity in the last {window} days, "
+            f"{count} silent."
+        )
+        if window < answer.threshold_days:
+            text_ += (
+                f" The silence threshold is {answer.threshold_days} days, but only {window} days of activity are kept: "
+                f"a device with none in that time counts as silent."
+            )
+        return f"{text_}{tried}"
+    return f"The failing devices of {control} could not be read from {label}: {answer.error}.{tried}"
+
+
+async def _note_source_read(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> None:
+    """Keep ONE note on *case* saying how its source was last read (#5584 reopen 4). Never raises.
+
+    The note is written once and refreshed in place (its time and words), so the case page shows the
+    source, the failing count or the reason it was not read, and when it was last tried, without one
+    more history line per sweep.
+    """
+    try:
+        text_ = source_read_text(key, answer)
+        row = (
+            (
+                await db.execute(
+                    select(CtemCaseEvent).where(
+                        CtemCaseEvent.case_id == case.id,
+                        CtemCaseEvent.kind == "note",
+                        CtemCaseEvent.from_value == SOURCE_READ_NOTE,
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
+        state = "read" if answer.read else "not read"
+        if row is None:
+            db.add(
+                case_events.case_event(
+                    case.id, SYSTEM_ACTOR, "note", now, from_value=SOURCE_READ_NOTE, to_value=state, reason=text_
+                )
+            )
+        elif row.reason != text_ or row.to_value != state:
+            row.reason, row.to_value, row.at = text_, state, now
+    except Exception:
+        logger.warning("CTEM case %s: source read note not written (#5584)", case.id, exc_info=True)
+
+
+def control_case_title(key: str, answer: Any) -> str:
+    """The readable title of a control case read from its source (#5584 reopen 4, pure).
+
+    The control's name (the source's configuration name) and its failing device count; the control id
+    stands in only when the source names nothing. Never a device alias.
+    """
+    control = (
+        key[len(control_signals.CONTROL_KEY_PREFIX) :] if key.startswith(control_signals.CONTROL_KEY_PREFIX) else key
+    )
+    name = " ".join(str(getattr(answer, "name", "") or "").split()) or control
+    count = len(getattr(answer, "devices", None) or [])
+    noun = "device" if count == 1 else "devices"
+    return f"Restore the control {name} ({count} {noun} failing)"[: case_events.COLUMN_MAX]
+
+
+async def _retitle_control_case(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> None:
+    """Retitle a configuration control case from its source read, and its open card (#5584 reopen 4). Never raises.
+
+    Only a Defender configuration check (``scid-NNNN``) is retitled: its name and count come from the
+    source. The open decision cards are rewritten on the new title (:func:`refresh_open_decisions`).
+    """
+    found = source_control_reads.source_control(key)
+    if found is None or found[0] != "scid":
+        return
+    title = control_case_title(key, answer)
+    old = case.title or ""
+    if title == old:
+        return
+    try:
+        case.title = title
+        await decision_titles.refresh_open_decisions(db, case.id, old, title)
+    except Exception:
+        logger.warning("CTEM case %s: control title not refreshed (#5584)", case.id, exc_info=True)

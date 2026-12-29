@@ -17,9 +17,9 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_status as status
-from app.services import ctem_gate_order
+from app.services.ctem.cases import case_status as status
+from app.services.ctem.cases import ticket_record
+from app.services.ctem.decisions import gate_order as ctem_gate_order
 
 AGENT = str(uuid.uuid4())
 T0 = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
@@ -90,7 +90,7 @@ def test_a_reopened_ticket_under_an_open_gate_is_recorded_and_the_case_stays() -
     db = _Recorder(open_keys=[f"{GATE}:{case.id}"])
     gated = asyncio.run(ctem_gate_order.waits_on_gate(db, case))
     assert gated is True
-    loop.record_ticket(
+    ticket_record.record_ticket(
         cast(Any, db), case, integration="jira", key="SEC-1", status="open", now=T0 + timedelta(hours=1), gated=gated
     )
     assert case.state == "waiting_decision"
@@ -106,7 +106,9 @@ def test_a_ticket_going_open_on_a_case_with_no_gate_still_moves_it_to_remediatin
     gated = asyncio.run(ctem_gate_order.waits_on_gate(db, case))
     assert gated is False
     assert db.reads == 0
-    loop.record_ticket(cast(Any, db), case, integration="jira", key="SEC-1", status="open", now=T0, gated=gated)
+    ticket_record.record_ticket(
+        cast(Any, db), case, integration="jira", key="SEC-1", status="open", now=T0, gated=gated
+    )
     assert case.state == "remediating"
     assert [(r.from_value, r.to_value) for r in db.kinds("state")] == [("analyzing", "remediating")]
 
@@ -117,12 +119,14 @@ def test_after_the_gate_is_answered_a_later_ticket_sync_behaves_as_today() -> No
     db = _Recorder(open_keys=[])
     gated = asyncio.run(ctem_gate_order.waits_on_gate(db, case))
     assert gated is False
-    loop.record_ticket(cast(Any, db), case, integration="jira", key="SEC-1", status="open", now=T0, gated=gated)
+    ticket_record.record_ticket(
+        cast(Any, db), case, integration="jira", key="SEC-1", status="open", now=T0, gated=gated
+    )
     assert case.state == "remediating"
     # The Gate answered run moved it on; a ticket done with a re-test plan hands it to validation.
     case2 = _case("remediating", tickets=[{**_done_ticket()[0], "status": "in_progress"}])
     db2 = _Recorder()
-    loop.record_ticket(
+    ticket_record.record_ticket(
         cast(Any, db2),
         case2,
         integration="jira",
@@ -146,7 +150,7 @@ async def test_a_linked_reopen_under_an_open_gate_records_the_new_ticket_and_the
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``on_reopen: linked`` opens a new ticket for a failed re-test; under the open gate the case stays put."""
-    from app.services import ctem_ticketing as tk
+    from app.services.ctem.ticketing import ticketing as tk
     from app.services.organization.profile import TicketingSync
     from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession
     from tests.test_ctem_ticketing import _case as _ticketing_case

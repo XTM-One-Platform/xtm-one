@@ -177,47 +177,6 @@ def test_both_findings_are_registered() -> None:
     assert {"xtm_one.worker_restarts", "xtm_one.assignment_dispatch_lag"} <= ids
 
 
-async def test_the_upgrade_repair_is_not_started_again_at_a_restart_once_attempted(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from app.core import redis as redis_mod
-    from app.services import ctem_family_key_repair as repair
-
-    fake = _Redis()
-
-    async def _client() -> _Redis:
-        return fake
-
-    opened: list[bool] = []
-
-    class _Session:
-        async def __aenter__(self) -> Any:
-            opened.append(True)
-            raise RuntimeError("QueuePool limit reached, connection timed out")
-
-        async def __aexit__(self, *exc: Any) -> None:
-            return None
-
-    import app.core.database as database
-
-    monkeypatch.setattr(redis_mod, "redis_client", _client)
-    monkeypatch.setattr(database, "maintenance_session", _Session)
-
-    await repair.run_upgrade_repair()  # first start: attempted (and failed here)
-    assert opened == [True]
-    assert repair.UPGRADE_ATTEMPT_KEY in fake.values
-    assert repair.UPGRADE_MARKER_KEY not in fake.values
-
-    await repair.run_upgrade_repair()  # a restart in the window: not started again
-    assert opened == [True]
-
-
-def test_the_upgrade_repair_runs_outside_the_worker_pool() -> None:
-    from app.services import ctem_family_key_repair as repair
-
-    assert "maintenance_session as async_session" in inspect.getsource(repair.run_upgrade_repair)
-
-
 def test_the_worker_preloads_the_opencrq_imports_at_start() -> None:
     from app import worker
     from app.services.inventory import opencrq_primary_assets

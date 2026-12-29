@@ -6,7 +6,7 @@ GitHub marks a Dependabot alert ``fixed`` from its dependency graph, and that
 verdict can be wrong: a manifest that drops out of the graph closes its alerts
 while the default branch still pins the vulnerable version. ``auto_dismissed``
 is a rule, not a person. Before either closes the case members of the alert's
-signal (``ctem_case_loop.close_signal_members``), this module reads the version
+signal (``member_close.close_signal_members``), this module reads the version
 the alert's manifest pins on the default branch and compares it with the
 alert's vulnerable range and first patched version:
 
@@ -619,7 +619,7 @@ async def _token(integration_id: str | None) -> str | None:
     """The token of the GitHub integration the delivery came on, else of a connected one, for its owner."""
     from app.core.database import async_session
     from app.models.integration import Integration
-    from app.services.ctem_signal_sources import platform_connected_ids
+    from app.services.ctem.signals.signal_sources import platform_connected_ids
     from app.services.integration_tools import _get_token
 
     async with async_session() as db:

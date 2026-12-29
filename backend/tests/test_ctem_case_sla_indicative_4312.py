@@ -20,8 +20,10 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_stall as stall
+from app.services.ctem.cases import case_severity, risk_facts, scoping_verdicts
+from app.services.ctem.cases import case_stall as stall
+from app.services.ctem.scheduling import case_sweep
+from app.services.ctem.scoping import pending_events
 
 if TYPE_CHECKING:
     from sqlalchemy import Select
@@ -75,15 +77,15 @@ def _event(kind: str, at: datetime, **kw: Any) -> CtemCaseEvent:
     ],
 )
 def test_the_scoping_verdict_is_read_from_the_note(note: str, verdict: str | None) -> None:
-    assert loop.scoping_verdict(note) == verdict
+    assert scoping_verdicts.scoping_verdict(note) == verdict
 
 
 def test_an_unproven_case_past_due_raises_no_breach() -> None:
     case = _case()
-    assert loop.breached(case, NOW)
-    assert loop.apply_scoping_verdict(case, "unproven") is True
+    assert case_severity.breached(case, NOW)
+    assert scoping_verdicts.apply_scoping_verdict(case, "unproven") is True
     assert case.sla_provisional is True
-    assert not loop.breached(case, NOW)
+    assert not case_severity.breached(case, NOW)
     # The due date itself is kept: the page shows it as an indicative date.
     assert case.sla_due_at == NOW - timedelta(hours=2)
 
@@ -91,25 +93,25 @@ def test_an_unproven_case_past_due_raises_no_breach() -> None:
 def test_a_rescope_to_unproven_or_not_affected_clears_the_breach() -> None:
     for verdict in ("unproven", "proven not affected"):
         case = _case(sla_breached_at=NOW - timedelta(hours=1))
-        assert loop.apply_scoping_verdict(case, verdict) is True
+        assert scoping_verdicts.apply_scoping_verdict(case, verdict) is True
         assert case.sla_breached_at is None
 
 
 def test_proven_affected_lets_the_sla_run_again() -> None:
     case = _case(sla_provisional=True)
-    assert not loop.breached(case, NOW)
-    assert loop.apply_scoping_verdict(case, "proven affected") is True
+    assert not case_severity.breached(case, NOW)
+    assert scoping_verdicts.apply_scoping_verdict(case, "proven affected") is True
     assert case.sla_provisional is False
-    assert loop.breached(case, NOW)
+    assert case_severity.breached(case, NOW)
     # Nothing to change on a second identical verdict; no verdict changes nothing.
-    assert loop.apply_scoping_verdict(case, "proven affected") is False
-    assert loop.apply_scoping_verdict(case, None) is False
+    assert scoping_verdicts.apply_scoping_verdict(case, "proven affected") is False
+    assert scoping_verdicts.apply_scoping_verdict(case, None) is False
 
 
 def test_the_sla_sweep_reads_only_cases_whose_sla_is_not_provisional() -> None:
     import inspect
 
-    source = inspect.getsource(loop.sweep)
+    source = inspect.getsource(case_sweep.sweep)
     assert "CtemCase.sla_provisional.is_(False)" in source
 
 
@@ -139,8 +141,8 @@ def test_the_last_fact_change_is_the_newest_fact_event_or_reopen() -> None:
         _event("state", NOW - timedelta(hours=2), from_value="new", to_value="analyzing"),
         _event("gate", NOW - timedelta(minutes=30)),
     ]
-    assert loop.last_fact_change(events) == NOW - timedelta(hours=3)
-    assert loop.last_fact_change([_event("note", NOW)]) is None
+    assert risk_facts.last_fact_change(events) == NOW - timedelta(hours=3)
+    assert risk_facts.last_fact_change([_event("note", NOW)]) is None
 
 
 class _HeldSession:
@@ -165,10 +167,10 @@ async def test_a_cancelled_decision_holds_until_a_new_validation_result() -> Non
         _event("sla_breached", NOW - timedelta(minutes=30)),
         _event("stalled", NOW - timedelta(minutes=10)),
     ]
-    assert await loop.held_decision(session, case, key, quiet) == ("cancelled", cancelled_at)
+    assert await risk_facts.held_decision(session, case, key, quiet) == ("cancelled", cancelled_at)
     # A validation result after the cancel: the facts changed, it may be filed again.
     fresh = [*quiet, _event("validation", NOW - timedelta(minutes=5))]
-    assert await loop.held_decision(session, case, key, fresh) is None
+    assert await risk_facts.held_decision(session, case, key, fresh) is None
 
 
 @pytest.mark.asyncio
@@ -177,16 +179,16 @@ async def test_an_answered_decision_holds_and_a_reopen_releases_it() -> None:
     answered_at = NOW - timedelta(hours=2)
     session = cast("AsyncSession", _HeldSession(("done", answered_at)))
     key = f"ctem:remediation:{case.id}"
-    assert await loop.held_decision(session, case, key, []) == ("done", answered_at)
+    assert await risk_facts.held_decision(session, case, key, []) == ("done", answered_at)
     reopened = [_event("state", NOW - timedelta(hours=1), from_value="resolved", to_value="new")]
-    assert await loop.held_decision(session, case, key, reopened) is None
+    assert await risk_facts.held_decision(session, case, key, reopened) is None
 
 
 @pytest.mark.asyncio
 async def test_no_finished_decision_holds_nothing() -> None:
     case = _case()
     session = cast("AsyncSession", _HeldSession(None))
-    assert await loop.held_decision(session, case, f"ctem:remediation:{case.id}", []) is None
+    assert await risk_facts.held_decision(session, case, f"ctem:remediation:{case.id}", []) is None
 
 
 @pytest.mark.asyncio
@@ -194,7 +196,7 @@ async def test_the_stall_sweep_treats_a_held_cancel_as_waiting_on_that_person() 
     from sqlalchemy.dialects import postgresql
 
     db = _SweepSession()
-    await stall.sweep_stalled(cast("AsyncSession", db), events=loop.PendingEvents(), now=NOW)
+    await stall.sweep_stalled(cast("AsyncSession", db), events=pending_events.PendingEvents(), now=NOW)
     statement = cast("Select[Any]", db.statements[0])
     sql = str(statement.compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
     where = sql.partition(" ORDER BY ")[0]
@@ -204,7 +206,7 @@ async def test_the_stall_sweep_treats_a_held_cancel_as_waiting_on_that_person() 
 
 
 def test_the_fact_kinds_are_written_by_the_loop() -> None:
-    assert set(loop.FACT_EVENT_KINDS) == {
+    assert set(risk_facts.FACT_EVENT_KINDS) == {
         "validation",
         "signal",
         "issue_added",
@@ -213,7 +215,7 @@ def test_the_fact_kinds_are_written_by_the_loop() -> None:
         "merge",  # a fold brings members (#5636)
         "applied_change",  # the outcome of an approved step (#6037)
     }
-    assert loop.RISK_FACT_KIND == "risk"  # a risk at a new scenario or stage (#6037)
+    assert risk_facts.RISK_FACT_KIND == "risk"  # a risk at a new scenario or stage (#6037)
     assert stall.REMEDIATION_KEY_PREFIX == "ctem:remediation:"
 
 

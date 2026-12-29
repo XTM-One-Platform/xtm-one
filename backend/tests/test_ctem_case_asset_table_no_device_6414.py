@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
+from app.services.ctem.cases import case_asset_table as table
 
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
 DEVICES = ["lapt-ana", "lapt-ben", "lapt-cy", "desk-dee"]
@@ -130,8 +130,7 @@ class _Db:
 
 @pytest.mark.asyncio
 async def test_a_case_opened_from_a_gate_match_reads_its_devices(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_assets as case_assets
-    from app.services import ctem_case_versions as case_versions
+    from app.services.ctem.assets import case_assets, case_versions
 
     async def _assets_for_case(*_a: Any, **_k: Any) -> dict[str, Any]:
         return {"assets": []}

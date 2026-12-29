@@ -20,9 +20,10 @@ from app.integrations.providers.tenable.crypto import (
     from_tenable,
 )
 from app.integrations.providers.wiz.crypto import from_wiz
-from app.services import ctem_crypto_inventory as inv
-from app.services import ctem_pqc_readiness as readiness
-from app.services.ctem_surface_crypto import TlsPosture
+from app.services.ctem.cases import crypto_severity
+from app.services.ctem.surface import crypto_inventory as inv
+from app.services.ctem.surface import pqc_readiness as readiness
+from app.services.ctem.surface.surface_crypto import TlsPosture
 
 # Group names as TLS registries spell them (kept off key= lines for the secret scan).
 GROUPS = ("x25519", "X25519MLKEM768")
@@ -375,7 +376,7 @@ def test_components_join_their_group_and_raise_its_debt() -> None:
     group = readiness.rollup(postures, groups, components={"db.corp.example": [cert], "www.corp.example": [safe]})[
         "Web"
     ]
-    assert group.severity == readiness.MEDIUM
+    assert group.severity == crypto_severity.MEDIUM
     assert group.fingerprint != plain.fingerprint
     data = group.evidence()
     assert data["pqc_readiness"]["components_total"] == 2
@@ -389,10 +390,11 @@ def test_a_vulnerable_key_exchange_component_is_high() -> None:
     kex = inv.component("tenable", "vpn.corp.example", inv.ALGORITHM, "curve25519-sha256", protocol="SSH")
     assert kex is not None
     group = readiness.rollup({}, {}, components={"vpn.corp.example": [kex]})[readiness.UNGROUPED]
-    assert group.severity == readiness.HIGH
+    assert group.severity == crypto_severity.HIGH
     dh = inv.component("tenable", "ssh.corp.example", inv.ALGORITHM, "diffie-hellman-group14-sha256", protocol="SSH")
     assert dh is not None
     assert (
-        readiness.rollup({}, {}, components={"ssh.corp.example": [dh]})[readiness.UNGROUPED].severity == readiness.HIGH
+        readiness.rollup({}, {}, components={"ssh.corp.example": [dh]})[readiness.UNGROUPED].severity
+        == crypto_severity.HIGH
     )
     assert group.evidence()["case_fix"]["kind"] == "migrate_cryptography"

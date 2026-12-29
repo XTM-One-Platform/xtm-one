@@ -12,10 +12,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_pass_release as rel
 from app.services import platform_builds as pb
 from app.services import platform_events as pe
 from app.services.ctem.core import pass_records
+from app.services.ctem.scheduling import pass_release as rel
 
 
 class _FakeRedis:
@@ -201,7 +201,9 @@ async def test_the_inventory_cursor_is_never_touched(world):
 @pytest.mark.asyncio
 async def test_the_real_slot_release_deletes_only_the_slot(monkeypatch):
     """The three modules' own release_pass_slot delete their slot key, never the inventory cursor."""
-    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
+    from app.services.ctem.sources import evidence_health as ctem_evidence_health
+    from app.services.ctem.surface import attack_surface as ctem_attack_surface
 
     redis = _FakeRedis()
     redis.store.update(

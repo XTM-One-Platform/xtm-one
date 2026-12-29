@@ -52,7 +52,7 @@ def _functions() -> dict[str, ast.FunctionDef]:
 
 def test_the_screens_posture_scores_every_stage_above_zero_with_a_live_funnel(monkeypatch):
     from app.api.v1 import ctem_metrics
-    from app.services.ctem_scoring import compute_posture
+    from app.services.ctem.core.scoring import compute_posture
 
     module = _lab_asgi(monkeypatch)
     original = ctem_metrics.build_posture_for_user
@@ -97,7 +97,7 @@ def test_the_screens_lab_is_a_ctem_sample_lab_left_out_of_the_large_facts_and_th
 
 
 def test_the_screens_issues_group_into_at_least_three_cases_with_stable_keys(monkeypatch):
-    from app.services import ctem_cases
+    from app.services.ctem.cases import cases as ctem_cases
 
     module = _lab_asgi(monkeypatch)
     now = datetime(2026, 11, 14, tzinfo=UTC)
@@ -116,7 +116,7 @@ def test_the_screens_issues_group_into_at_least_three_cases_with_stable_keys(mon
 
 
 def test_the_screens_cases_source_read_answers_the_fixture_only_when_asked(monkeypatch):
-    from app.services import ctem_cases_source
+    from app.services.ctem.cases import cases_source as ctem_cases_source
 
     module = _lab_asgi(monkeypatch)
     original = ctem_cases_source.read_open_issues
@@ -134,7 +134,7 @@ def test_the_screens_source_stub_takes_every_keyword_of_the_real_read(monkeypatc
     """#2081: the recompute passes ``remap=True``; a stub without it answered 500 and seeded no case."""
     import inspect
 
-    from app.services import ctem_cases_source
+    from app.services.ctem.cases import cases_source as ctem_cases_source
 
     module = _lab_asgi(monkeypatch)
     original = ctem_cases_source.read_open_issues
@@ -157,7 +157,8 @@ def test_the_screens_source_stub_takes_every_keyword_of_the_real_read(monkeypatc
 def test_the_peer_reads_the_ivanti_case_without_one_member_so_its_aggregates_are_restricted(monkeypatch):
     from types import SimpleNamespace
 
-    from app.services import ctem_cases_source, ctem_cases_view
+    from app.services.ctem.cases import cases_source as ctem_cases_source
+    from app.services.ctem.reporting import cases_view as ctem_cases_view
 
     module = _lab_asgi(monkeypatch)
     peer = next(
@@ -322,8 +323,8 @@ def test_the_screens_recompute_waits_out_another_running_recompute():
 
 def test_the_screens_scope_puts_every_fixable_issue_on_a_critical_asset(monkeypatch):
     """#1529: each screens issue with a fix resolves to a stack product run by a ``very_high`` asset."""
-    from app.services import ctem_cases
-    from app.services.ctem_scope_gate import ASSET_TO_SCOPE, CRITICALITY_ORDER
+    from app.services.ctem.cases import cases as ctem_cases
+    from app.services.ctem.scoping.scope_gate import ASSET_TO_SCOPE, CRITICALITY_ORDER
     from app.services.organization.profile import AssetEntry
 
     sample = _sample()
@@ -469,7 +470,7 @@ def test_the_screens_seed_is_documented():
 def test_the_sample_funnels_read_the_profile_assets_reachability(monkeypatch):
     """#103: the screens and module samples pass the profile's reachability split to ``_attach_funnel``."""
     from app.api.v1 import ctem_metrics
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.reporting import metrics_collector as ctem_metrics_collector
 
     module = _lab_asgi(monkeypatch)
     split = {"total": 3, "reachable": 1, "unreachable": 1, "unknown": 1, "endpoints": 0}

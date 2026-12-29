@@ -18,8 +18,8 @@ import pytest
 
 from app.agents.openaev_detection_desk import LAUNCH_PREFIX
 from app.integrations.providers.openaev import build_tools, simulations
-from app.services import ctem_copy_simulation as copies
-from app.services import ctem_retest_launches as launches
+from app.services.ctem.validation import copy_simulation as copies
+from app.services.ctem.validation import retest_launches as launches
 from app.tools.base import CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.openaev.io||test-token"

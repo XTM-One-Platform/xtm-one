@@ -3428,7 +3428,7 @@ CTEM_EXPOSURE_SOURCE_RULE = (
 )
 #: One execution fault, one decision (#4334): a result whose injects did not run proves nothing and is
 #: never a plain re-run candidate; the platform parks the re-run gate behind the Detection validation
-#: desk's execution-failure item (services/ctem_execution_failure_link.py).
+#: desk's execution-failure item (services/ctem/validation/execution_failure_link.py).
 CTEM_EXECUTION_FAILURE_RULE = (
     "A result whose injects ended ERROR or TIMEOUT did not execute: record it with "
     "record_ctem_case_validation result pending and conclusive false, its note naming each inject, its "
@@ -3462,7 +3462,7 @@ CTEM_PLATFORM_RESULT_RULE = (
 )
 #: A one-off check runs as an atomic test (#4628): one inject with no recurrence on a contract with
 #: atomic testing leaves no scenario behind in OpenAEV; its ``atomic_test_finished`` moves the case
-#: whose validation ref is the inject id (services/ctem_openaev_events.py).
+#: whose validation ref is the inject id (services/ctem/cases/openaev_events.py).
 CTEM_ONE_OFF_ATOMIC_RULE = (
     "A validation of exactly one inject with no recurrence, on an injector contract that reads "
     "'Atomic testing: Yes' (get_openaev_injector_contract), runs as an atomic test, never as a new "
@@ -3549,7 +3549,7 @@ _CTEM_F2_SIGNAL_FILTER: dict[str, Any] = {"trigger_path": "new_vulnerability", "
 
 
 def _ctem_f2_on_signal(facts: dict[str, Any]) -> dict[str, Any]:
-    """The ``ctem_signal.recorded`` subscription of one F2 triage run, *facts* its routing filter."""
+    """The ``accepted_presence.recorded`` subscription of one F2 triage run, *facts* its routing filter."""
     return {"event": "ctem_signal.recorded", "filter": {**_CTEM_F2_SIGNAL_FILTER, **facts}, "scope": "all"}
 
 
@@ -3673,7 +3673,7 @@ BUILTIN_ASSIGNMENTS.extend(CTEM_F2_ASSIGNMENTS)
 # fleet declares the trigger paths whose cases it runs (``Fleet.case_ownership``,
 # seeded from ``case_ownership`` in ``builtin_fleets.py`` on the built-in fleets,
 # set by an administrator or carried by a fork on any other). The owner is
-# computed when the event is published (``services/ctem_case_routing.py`` stamps
+# computed when the event is published (``services/ctem/cases/case_routing.py`` stamps
 # ``owner_fleet`` on the payload) and each case automation filters on it, so
 # exactly one fleet hears a case event.
 CTEM_CASE_ASSIGNMENT_NAME = "Case opened or reopened"
@@ -3892,7 +3892,7 @@ CTEM_SIDE_FINDING_COVERAGE_RULE = (
 
 
 #: A case event names its case (#5481): the caseless close of a declared OpenAEV window
-#: (``ctem_case.validation_finished`` with ``case_id`` null, ``ctem_validation_window.caseless_data``)
+#: (``ctem_case.validation_finished`` with ``case_id`` null, ``validation_state.caseless_data``)
 #: is for the CTEM readers only, never a case loop run with no case to act on.
 CTEM_CASE_PRESENT_FILTER: dict[str, Any] = {CTEM_CASE_ORDERING_KEY: {"exists": True}}
 
@@ -4236,9 +4236,9 @@ BUILTIN_ASSIGNMENTS.append(CTEM_F2_RELEASED_ASSIGNMENT)
 # ── OpenAEV events into the CTEM loop (CTEM-15, #918) ──
 # Provisions the OpenAEV triggers whose deliveries move the loop with no model
 # call: the webhook route records a path 8 signal on a scenario score
-# degradation (services/ctem_signal_listeners.py) and raises
+# degradation (services/ctem/signals/signal_listeners.py) and raises
 # ``ctem_case.validation_finished`` on the cases a finished simulation or a
-# changed finding concerns (services/ctem_openaev_events.py). The fleet's work
+# changed finding concerns (services/ctem/cases/openaev_events.py). The fleet's work
 # then starts from the case events above, so this assignment's own filter
 # drops every delivery: it never starts a run of its own.
 CTEM_OPENAEV_LOOP_EVENTS: tuple[str, ...] = (
@@ -4293,7 +4293,7 @@ BUILTIN_ASSIGNMENTS.append(CTEM_F2_OPENAEV_ASSIGNMENT)
 # Provisions the OpenCTI trigger on Grouping updates whose delivery lets the
 # webhook route resume a run waiting on the gate ``ctem.analyst_review``: the
 # analyst's label on the drafted Grouping approves its coverage request
-# (services/ctem_analyst_mark.py), with no model call. Listen-only, as above.
+# (services/ctem/scoping/analyst_mark.py), with no model call. Listen-only, as above.
 CTEM_F2_ANALYST_MARK_ASSIGNMENT: dict[str, Any] = {
     **_CTEM_F2_COMMON,
     "name": "Analyst review mark",
@@ -4335,7 +4335,7 @@ _F1_RUN = {
 
 #: The OpenCTI intake of the threat response fleet (#1580): each one provisions its OpenCTI
 #: trigger and listens with no run of its own; the webhook route records the relevant_threat
-#: signal (services/ctem_signal_listeners.py), and the signal event starts the run below.
+#: signal (services/ctem/signals/signal_listeners.py), and the signal event starts the run below.
 CTEM_F1_THREAT_INTAKE = "New relevant threat"
 CTEM_F1_PIR_INTAKE = "Threat activity flagged in a PIR"
 CTEM_F1_THREAT_SIGNAL = "Threat signal recorded"
@@ -4361,7 +4361,7 @@ CTEM_RELEVANCE_WEIGHTS: dict[str, int] = {
 #: The one relevance rule of the threat response seed (#1678), with its exploitation floor (#3948,
 #: enforced by ``ctem_relevance_score``): the analyst persona, the
 #: orchestrator persona and the prompts below read it word for word. Its PIR half is the floor of
-#: the threat signal run (event field pir_floor_met, services/ctem_trigger_rules.pir_floor_met).
+#: the threat signal run (event field pir_floor_met, services/ctem/scoping/trigger_rules.pir_floor_met).
 CTEM_RELEVANCE_RULE = (
     "A threat is relevant when its relevance score reaches the prioritization policy's "
     "relevance_min_score_threat (read live with `get_ctem_cases_settings`, never a remembered value), or when an "

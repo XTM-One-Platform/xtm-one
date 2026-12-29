@@ -13,8 +13,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev._common import _aev_link, aev_ui_url
-from app.services import ctem_cases as rules
-from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.validation import validation_scenario as scenario_mod
 
 SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 URL = f"https://aev.example.com/tenant-1/admin/scenarios/{SCENARIO_ID}"

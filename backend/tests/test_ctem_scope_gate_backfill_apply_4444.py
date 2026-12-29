@@ -18,12 +18,13 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_delete, ctem_cases_store
-from app.services import ctem_case_loop as loop
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_backfill as backfill
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_delete as ctem_case_delete
+from app.services.ctem.cases import case_topics, close_cancel
+from app.services.ctem.repairs import scope_gate_backfill as backfill
+from app.services.ctem.scoping import open_cases
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 ORG = uuid.uuid4()
@@ -142,9 +143,9 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(store, "read_scenarios", _scenarios)
     monkeypatch.setattr(retire, "_gate_holds", _holds)
     monkeypatch.setattr(retire, "propose_close", _propose)
-    monkeypatch.setattr(loop, "locked_case", _locked)
+    monkeypatch.setattr(open_cases, "locked_case", _locked)
     monkeypatch.setattr(ctem_case_delete, "cancel_case_work", _cancel)
-    monkeypatch.setattr(ctem_cases_store, "answer_open_evidence_requests", _answer)
+    monkeypatch.setattr(close_cancel, "answer_open_evidence_requests", _answer)
     return w
 
 
@@ -182,7 +183,7 @@ async def test_a_case_below_the_policy_resolves_not_relevant_with_each_signal_re
         assert signal.decision["backfill"]["by"] == backfill.APPLY_REASON_CODE
         assert {c["rule"] for c in signal.decision["policy_checks"]} <= {"cvss_min", "epss_min"}
         assert signal.evidence["rescoped"] == backfill.APPLY_REASON_CODE
-    assert out["pending"].items and out["pending"].items[0][0] == loop.CASE_RESOLVED
+    assert out["pending"].items and out["pending"].items[0][0] == case_topics.CASE_RESOLVED
 
 
 async def test_one_signal_still_in_scope_keeps_the_case_open(world: SimpleNamespace) -> None:

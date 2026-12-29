@@ -13,8 +13,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as case_loop
-from app.services import ctem_ticketing as tk
+from app.services.ctem.cases import ticket_record
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.ticketing import ticketing as tk
 from tests.test_ctem_ticketing import (  # noqa: F401  (_behaviors: the autouse fixture reading _row's Default)
     NOW,
     SYNC,
@@ -42,7 +43,7 @@ def _managed(case: Any) -> dict[str, Any]:
 
 
 def _recorded(case: Any, *, integration: str = "jira", key: str = "ITS-42", status: str = "open") -> None:
-    case_loop.record_ticket(_db(), case, integration=integration, key=key, status=status, now=NOW)
+    ticket_record.record_ticket(_db(), case, integration=integration, key=key, status=status, now=NOW)
 
 
 def _connected(monkeypatch: pytest.MonkeyPatch, org: uuid.UUID, adapter: Any, integration: str = "i") -> None:
@@ -71,7 +72,7 @@ async def test_a_recorded_ticket_reaching_done_is_adopted_and_asks_the_retest_on
     adapter = _adapter()
     adapter.tickets["ITS-42"] = tk.RemoteTicket(key="ITS-42", url="u", status="done", external_status="Done")
     _connected(monkeypatch, org, adapter)
-    events = case_loop.PendingEvents()
+    events = pending_events.PendingEvents()
 
     answer = await tk.sync_one(_db(), case, events=events, now=NOW)
 
@@ -141,7 +142,7 @@ async def test_an_inbound_jira_status_moves_the_case_of_a_recorded_ticket(monkey
     _recorded(case, integration="jira")
     _connected(monkeypatch, org, _adapter(), integration="jira-1")
     db: Any = _SyncSession([other, case])
-    events = case_loop.PendingEvents()
+    events = pending_events.PendingEvents()
 
     done = await tk.apply_inbound_status(
         db, provider="jira", integration_id="jira-1", key="ITS-42", status_name="Done", category="done", events=events

@@ -29,8 +29,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.services.ctem_case_versions import PACKAGE_ID as _PACKAGE_ID
-from app.services.ctem_case_versions import PUBLISHER_SUFFIXES
+from app.services.ctem.assets.inventory_rows import PACKAGE_ID as _PACKAGE_ID
+from app.services.ctem.assets.inventory_rows import PUBLISHER_SUFFIXES
 
 #: The attribute types an X.500 subject of a code signing certificate carries.
 _DN_ATTRS = "CN|O|OU|L|S|ST|C|E|DC|STREET|SERIALNUMBER|POSTALCODE"

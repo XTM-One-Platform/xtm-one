@@ -11,10 +11,12 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_openaev_asset_redecide as repair
-from app.services import ctem_openaev_events as events
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import member_ends
+from app.services.ctem.cases import openaev_events as events
+from app.services.ctem.repairs import openaev_asset_redecide as repair
+from app.services.ctem.scoping import openaev_injects
+from app.services.ctem.signals import signal_listeners as listeners
 
 ASSET_ID = "0d2c6f1e-7a55-4a39-9c7e-1b7f3f0c2a11"
 NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
@@ -96,7 +98,7 @@ def test_a_publicly_addressed_agentless_host_records_drift() -> None:
 
 
 def test_the_case_title_follows_the_composed_label() -> None:
-    from app.services.ctem_case_loop import _TITLES
+    from app.services.ctem.scoping.fix_resolution import _TITLES
 
     fields = _match(asset_hostname="api.example.com", asset_category="HOST", asset_internet_facing=True)
     assert fields is not None
@@ -125,7 +127,7 @@ def test_the_asset_read_keeps_its_kind() -> None:
 
 
 def test_the_rescope_withdraws_a_flagged_member_and_keeps_an_exposed_one() -> None:
-    key = f"{rescope._DRIFT_ASSET}{ASSET_ID}"
+    key = f"{member_ends.DRIFT_ASSET}{ASSET_ID}"
     drift = rescope.DriftContext(declared=None)
     flagged = rescope._decide_drift_asset(key, {rescope.NOT_SURFACE_FLAG: True, "asset_category": "SOURCE_CODE"}, drift)
     assert (flagged.holds, flagged.reason) == (False, rescope.NOT_SURFACE)
@@ -236,7 +238,7 @@ def test_the_repair_never_decides_on_an_unread_asset() -> None:
 @pytest.mark.asyncio
 async def test_read_asset_facts_tells_unread_from_gone(monkeypatch: pytest.MonkeyPatch) -> None:
     async def gone(_i: str, _p: str) -> Any:
-        return events.GONE
+        return openaev_injects.GONE
 
     async def unread(_i: str, _p: str) -> Any:
         return None

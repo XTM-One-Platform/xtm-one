@@ -14,8 +14,8 @@ import pytest
 from sqlalchemy import text
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
-from app.services import ctem_case_asset_table as asset_table
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_asset_table as asset_table
 from tests.test_ctem_case_plan_reads_6303_postgres import _case, _database, _world
 from tests.test_ctem_signal_filter_keys_6880_postgres import _blocks
 

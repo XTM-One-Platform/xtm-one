@@ -36,7 +36,7 @@ import { cn } from "@/lib/utils";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 
-/** Product names of the ticketing providers the sync knows (backend ctem_ticketing.ADAPTERS). */
+/** Product names of the ticketing providers the sync knows (backend ticketing.ADAPTERS). */
 const SYSTEM_NAMES: Readonly<Record<string, string>> = { jira: "Jira", servicenow: "ServiceNow" };
 
 /** The ticket status words, as the case stores them. @i18n-keys */
@@ -66,7 +66,7 @@ const SYNC_LABELS = {
 
 /**
  * Why the ticket's description no longer matches the case, by the stable code the backend records
- * (ctem_ticket_ownership.OUTDATED_*, `sync.description_outdated`). @i18n-keys
+ * (ticket_ownership.OUTDATED_*, `sync.description_outdated`). @i18n-keys
  */
 const OUTDATED_LABELS = {
   kept: "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.",
@@ -77,7 +77,7 @@ const OUTDATED_LABELS = {
 
 /**
  * The fix of a sync failure, by the stable code the backend records
- * (ctem_ticketing.FIX_CODES, `sync.fix_code`): the reader's language, never the
+ * (ticketing.FIX_CODES, `sync.fix_code`): the reader's language, never the
  * backend's English `fix` sentence or its raw provider error. @i18n-keys
  */
 const FIX_LABELS = {
@@ -130,7 +130,7 @@ function needsRelink(ticket: CtemCaseTicket | null): boolean {
 
 /**
  * Why a relink or a recreate changed nothing, by the stable code the endpoint answers
- * (backend ctem_ticketing.RELINK_REFUSALS): the reader's language, never the backend's
+ * (backend ticketing.RELINK_REFUSALS): the reader's language, never the backend's
  * English note (UX round 1 on #3180, B1). @i18n-keys
  */
 const RELINK_REFUSAL_LABELS = {

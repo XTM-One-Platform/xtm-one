@@ -23,12 +23,12 @@ from app.agents.builtin_fleet_docs import _ctem_gates
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import package_reads
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_threat_package_live as package_live
 from app.services import fleet_autonomy
+from app.services.ctem.cases import case_facts, review_gate, threat_package
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.validation import threat_package_live as package_live
 
 NOW = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
 GROUPING = "8a3e2f10-4c5d-4b6e-9f70-1a2b3c4d5e6f"
@@ -53,8 +53,8 @@ def _events(db: FakeSession) -> list[CtemCaseEvent]:
 
 
 def _record(db: FakeSession, case: CtemCase, package: dict[str, Any], at: datetime) -> None:
-    previous = view_of.threat_package_of(_events(db))
-    loop.record_threat_package(cast(Any, db), case, package, previous, actor="agent-1", now=at)
+    previous = case_facts.threat_package_of(_events(db))
+    threat_package.record_threat_package(cast(Any, db), case, package, previous, actor="agent-1", now=at)
 
 
 def _shown(
@@ -400,7 +400,7 @@ def test_package_recorded_after_a_stopping_answer_reads_drafted(option: str, url
         _gate(case_id, "answered", NOW + timedelta(minutes=1), option=option),
         _stored(case_id, GROUPING, url, NOW + timedelta(minutes=1, seconds=27)),
     ]
-    assert view_of.review_outcome(events) in (view_of.REVIEW_REPLAN, view_of.REVIEW_REJECTED)
+    assert review_gate.review_outcome(events) in (review_gate.REVIEW_REPLAN, review_gate.REVIEW_REJECTED)
     assert view_of.package_review(events) is None
     for view in (view_of.ViewerView(opencti=True), view_of.ViewerView(opencti=False)):
         shown = _shown(events, view, now=NOW + timedelta(hours=1))
@@ -423,7 +423,7 @@ def test_package_recorded_at_the_answer_time_is_stopped() -> None:
         _gate(case_id, "answered", NOW, option="Rework the package"),
         _stored(case_id, GROUPING, DRAFT_URL, NOW),
     ]
-    assert view_of.package_review(events) == view_of.REVIEW_REPLAN
+    assert view_of.package_review(events) == review_gate.REVIEW_REPLAN
 
 
 def test_waiting_review_past_the_sla_is_overdue() -> None:
@@ -440,9 +440,9 @@ def test_newest_review_gate_decides() -> None:
         _gate(case_id, "waited", NOW + timedelta(minutes=1)),
         _gate(case_id, "answered", NOW + timedelta(minutes=2), option="Approve and request coverage"),
     ]
-    assert view_of.review_outcome(events) == view_of.REVIEW_APPROVED
-    assert view_of.review_outcome(list(reversed(events))) == view_of.REVIEW_APPROVED
-    assert view_of.review_outcome([]) is None
+    assert review_gate.review_outcome(events) == review_gate.REVIEW_APPROVED
+    assert review_gate.review_outcome(list(reversed(events))) == review_gate.REVIEW_APPROVED
+    assert review_gate.review_outcome([]) is None
 
 
 @pytest.mark.parametrize(
@@ -464,7 +464,7 @@ def test_newest_review_gate_decides() -> None:
 def test_review_option_is_matched_on_the_whole_answer(option: str, outcome: str) -> None:
     case_id = uuid.uuid4()
     events = [_gate(case_id, "waited", NOW), _gate(case_id, "answered", NOW + timedelta(minutes=1), option=option)]
-    assert view_of.review_outcome(events) == outcome
+    assert review_gate.review_outcome(events) == outcome
 
 
 @pytest.mark.asyncio

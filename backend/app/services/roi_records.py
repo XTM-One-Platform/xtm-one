@@ -496,7 +496,7 @@ async def record_work_item_units(
     fails the completion.
 
     *cancelled_by_close*: the CTEM case loop item a close of its case cancelled
-    (``ctem_case_delete.cancel_case_work``, #3251). It counts under the
+    (``case_delete.cancel_case_work``, #3251). It counts under the
     ``ctem_case_decided`` selector only, from the case state; under any other
     selector a cancelled item never counts.
     """

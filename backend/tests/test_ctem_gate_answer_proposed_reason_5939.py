@@ -22,10 +22,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store, ctem_gate_order
-from app.services import ctem_gate_answer as answer
 from app.services import work_item as work_item_service
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as ctem_cases_store
+from app.services.ctem.cases import open_gates
+from app.services.ctem.decisions import gate_answer as answer
 from app.services.work_item import accepts_as_person, accepts_risk_option
 
 NOW = datetime(2026, 12, 16, 15, 0, tzinfo=UTC)
@@ -77,7 +78,7 @@ def _no_open_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
 
 
 @pytest.fixture
@@ -210,52 +211,3 @@ def test_answer_work_item_passes_the_cards_proposed_reason() -> None:
     # The web and channel answers go through answer_work_item: it reads the card's proposed reason.
     source = inspect.getsource(work_item_service)
     assert "proposed=proposed_reason(accept_gate, ask, chosen)" in source
-
-
-@pytest.mark.asyncio
-async def test_the_boot_repair_applies_a_missed_accept_with_the_proposed_reason(writes: list[dict[str, Any]]) -> None:
-    case = _case("analyzing")
-    answered_at = NOW - timedelta(days=2)
-    events = [_gate(case, "waited", NOW - timedelta(days=3)), _gate(case, "answered", answered_at, option="accept_90d")]
-    payload = {"answer": {"option": "accept_90d", "label": ACCEPT["label"], "answered_at": answered_at.isoformat()}}
-    db = _Session([], [payload], [(ASK, None)])
-    assert await answer._apply_missed_accept(cast(AsyncSession, db), case, events, now=NOW)
-    assert case.state == "accepted_risk" and case.accepted_reason == PROPOSED
-    assert writes[0]["reason"] == PROPOSED
-
-
-@pytest.mark.parametrize("recorded", [ACCEPT["effect"], ACCEPT["label"]], ids=["effect", "label"])
-@pytest.mark.asyncio
-async def test_the_boot_repair_restores_the_proposed_reason_once(recorded: str) -> None:
-    case = _case("accepted_risk")
-    case.accepted_reason = recorded
-    events = [_gate(case, "answered", NOW - timedelta(days=1), option="accept_90d")]
-    db = _Session([(ASK, None)])
-    assert await answer._correct_accepted_reason(cast(AsyncSession, db), case, events, now=NOW)
-    assert case.accepted_reason == PROPOSED
-    [note] = [r for r in db.added if isinstance(r, CtemCaseEvent)]
-    assert note.kind == "note" and PROPOSED in (note.reason or "")
-    # Idempotent: the second boot finds the proposed reason and writes nothing.
-    again = _Session([(ASK, None)])
-    assert not await answer._correct_accepted_reason(cast(AsyncSession, again), case, events, now=NOW)
-    assert again.added == []
-
-
-@pytest.mark.asyncio
-async def test_the_boot_repair_keeps_a_reason_the_person_typed() -> None:
-    case = _case("accepted_risk")
-    case.accepted_reason = "Compensating control in place"
-    events = [_gate(case, "answered", NOW - timedelta(days=1), option="accept_90d")]
-    db = _Session([(ASK, None)])
-    assert not await answer._correct_accepted_reason(cast(AsyncSession, db), case, events, now=NOW)
-    assert case.accepted_reason == "Compensating control in place" and db.added == []
-
-
-@pytest.mark.asyncio
-async def test_the_boot_repair_leaves_a_card_with_no_proposed_reason() -> None:
-    case = _case("accepted_risk")
-    case.accepted_reason = ACCEPT["effect"]
-    events = [_gate(case, "answered", NOW - timedelta(days=1), option="accept_90d")]
-    db = _Session([({"question": "Accept?", "options": [ACCEPT]}, None)])
-    assert not await answer._correct_accepted_reason(cast(AsyncSession, db), case, events, now=NOW)
-    assert case.accepted_reason == ACCEPT["effect"] and db.added == []

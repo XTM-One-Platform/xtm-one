@@ -25,9 +25,8 @@ from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.work_item import WorkItem
-from app.services import ctem_case_loop as loop
-from app.services import ctem_decision_groups as groups
-from app.services import ctem_decision_retitle as retitle
+from app.services.ctem.cases import case_open, decision_group_cards, decision_titles, member_close
+from app.services.ctem.scoping import pending_events, stale_decisions
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
@@ -52,7 +51,7 @@ def _ask(title: str) -> dict[str, Any]:
 
 def test_the_ask_names_the_new_title_and_keeps_its_choice() -> None:
     ask = _ask(OLD)
-    out = retitle.retitled_ask(ask, OLD, NEW)
+    out = decision_titles.retitled_ask(ask, OLD, NEW)
     assert out is not None and out is not ask
     assert out["question"] == f"Which remediation do we apply to the case {NEW}?"
     assert (out["options"], out["recommendation"], out["context"]) == (ask["options"], "A", ask["context"])
@@ -60,20 +59,20 @@ def test_the_ask_names_the_new_title_and_keeps_its_choice() -> None:
 
 
 def test_nothing_changes_when_the_title_is_not_named_or_unchanged() -> None:
-    assert retitle.retitled_ask(_ask("another case"), OLD, NEW) is None
-    assert retitle.retitled_ask(_ask(OLD), OLD, OLD) is None
-    assert retitle.retitled_ask(None, OLD, NEW) is None
-    assert retitle.retitled_text(f"Remediation decision: {OLD}", OLD, NEW) == f"Remediation decision: {NEW}"
-    assert retitle.retitled_text("Remediation decision: x", "", NEW) is None
+    assert decision_titles.retitled_ask(_ask("another case"), OLD, NEW) is None
+    assert decision_titles.retitled_ask(_ask(OLD), OLD, OLD) is None
+    assert decision_titles.retitled_ask(None, OLD, NEW) is None
+    assert decision_titles.retitled_text(f"Remediation decision: {OLD}", OLD, NEW) == f"Remediation decision: {NEW}"
+    assert decision_titles.retitled_text("Remediation decision: x", "", NEW) is None
 
 
 def test_only_the_gates_of_the_case_are_its_decisions() -> None:
     case_id = str(uuid.uuid4())
-    assert retitle.is_case_decision_key(f"ctem:remediation:{case_id}", case_id)
-    assert retitle.is_case_decision_key(f"ctem:detection-gap:{case_id}", case_id)
-    assert not retitle.is_case_decision_key(f"ctem:remediation:{uuid.uuid4()}", case_id)
-    assert not retitle.is_case_decision_key(f"dev:remediation:{case_id}", case_id)
-    assert not retitle.is_case_decision_key(f"ctem:group:first_measure:user-{case_id}", case_id)
+    assert decision_titles.is_case_decision_key(f"ctem:remediation:{case_id}", case_id)
+    assert decision_titles.is_case_decision_key(f"ctem:detection-gap:{case_id}", case_id)
+    assert not decision_titles.is_case_decision_key(f"ctem:remediation:{uuid.uuid4()}", case_id)
+    assert not decision_titles.is_case_decision_key(f"dev:remediation:{case_id}", case_id)
+    assert not decision_titles.is_case_decision_key(f"ctem:group:first_measure:user-{case_id}", case_id)
 
 
 # --- On PostgreSQL ---------------------------------------------------------------
@@ -88,8 +87,9 @@ async def _database() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 @pytest.fixture
 def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
     """No owner lookup, no inventory read, no opening budget: the retitle is under test."""
-    from app.services import ctem_case_opening as case_opening
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
+    from app.services.ctem.cases import opening_budget
+    from app.services.ctem.scoping import opening_pause
 
     async def no_owner(_db: Any, _signal: Any, _case: Any = None) -> ctem_case_owner.Route:
         return ctem_case_owner.Route()
@@ -98,8 +98,8 @@ def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
         return True
 
     monkeypatch.setattr(ctem_case_owner, "route_for_signal", no_owner)
-    monkeypatch.setattr(case_opening, "is_on", yes)
-    monkeypatch.setattr(case_opening, "take_opening_token", yes)
+    monkeypatch.setattr(opening_pause, "is_on", yes)
+    monkeypatch.setattr(opening_budget, "take_opening_token", yes)
 
 
 def _signal(asset_id: str, org_id: uuid.UUID) -> CtemSignal:
@@ -132,7 +132,7 @@ async def _open(session: AsyncSession, org_id: uuid.UUID, assets: list[str]) -> 
     session.add_all(signals)
     await session.flush()
     for signal in signals:
-        await loop.open_from_signal(session, signal, events=loop.PendingEvents(), now=NOW)
+        await case_open.open_from_signal(session, signal, events=pending_events.PendingEvents(), now=NOW)
     await session.flush()
 
 
@@ -187,7 +187,7 @@ async def test_joins_and_measurements_carry_the_count_onto_the_open_decision() -
         assert answered.title == done.title == f"Remediation decision: {OLD}"
 
         # Step 3: one asset measured, both say 4.
-        await loop.close_first_measured(session, organization_id=org.id, measured_asset_ids={"a0"}, now=NOW)
+        await member_close.close_first_measured(session, organization_id=org.id, measured_asset_ids={"a0"}, now=NOW)
         four = "Measure 4 assets of Data theft for the first time (no test evidence yet)"
         assert case.title == four
         assert live.title == f"Remediation decision: {four}" and four in live.ask["question"]
@@ -217,12 +217,14 @@ async def test_a_grouped_member_shows_the_new_count_on_its_group_card() -> None:
         await session.flush()
         member = _decision(case, "ctem:validation:")
         member.needs_human = None
-        member.blocked_reason = f"{groups.GROUPED_REASON_LEAD}{group.id}"
+        member.blocked_reason = f"{stale_decisions.GROUPED_REASON_LEAD}{group.id}"
         member.blocked_on = [str(group.id)]
         session.add(member)
         await session.flush()
         line = {"item_id": str(member.id), "case_id": str(case.id), "title": member.title, "recommended": "A"}
-        groups.write_group(group, groups.FIRST_MEASURE, "user-x", [line], NOW, option_keys=["A", "B"])
+        decision_group_cards.write_group(
+            group, decision_group_cards.FIRST_MEASURE, "user-x", [line], NOW, option_keys=["A", "B"]
+        )
         await session.flush()
         assert OLD in group.ask["context"]
 

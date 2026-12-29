@@ -18,10 +18,9 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_versions as versions
-from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets import asset_keys, case_assets, signal_facts
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.scoping import case_fix, fix_resolution
 
 ORG = uuid.uuid4()
 LAPTOP = uuid.uuid4()
@@ -78,7 +77,7 @@ async def test_a_two_product_case_is_not_fixed_while_one_device_is_below_its_pro
 
 def test_a_signal_fix_map_in_the_product_to_version_shape_widens_the_case_fix() -> None:
     evidence = {"fixes": {"Microsoft Edge": "157.0.4341.57", "Google Chrome": "157.0.8103.50"}}
-    fix = loop._with_product_fixes(loop.CaseFix(key="", kind="patch", title=""), evidence)
+    fix = fix_resolution.with_product_fixes(case_fix.CaseFix(key="", kind="patch", title=""), evidence)
     assert fix.fixed_versions == {"Microsoft Edge": "157.0.4341.57", "Google Chrome": "157.0.8103.50"}
 
 
@@ -150,8 +149,8 @@ class _Db:
 
 
 def test_the_loose_key_drops_apostrophes_hyphens_and_spaces() -> None:
-    assert case_assets.loose_key("X\u2019s Laptop") == case_assets.loose_key("Xs-Laptop") == "xslaptop"
-    assert case_assets.loose_key("x's laptop") == "xslaptop"
+    assert asset_keys.loose_key("X\u2019s Laptop") == asset_keys.loose_key("Xs-Laptop") == "xslaptop"
+    assert asset_keys.loose_key("x's laptop") == "xslaptop"
 
 
 async def test_a_curly_apostrophe_name_resolves_to_its_hostname_spelling() -> None:
@@ -159,7 +158,7 @@ async def test_a_curly_apostrophe_name_resolves_to_its_hostname_spelling() -> No
     found = await case_assets.lookup_names(cast(Any, db), ORG, ["X\u2019s Laptop"])
     assert found is not None
     single, ambiguous = found
-    assert single[case_assets.asset_key("X\u2019s Laptop")]["asset_id"] == str(LAPTOP)
+    assert single[asset_keys.asset_key("X\u2019s Laptop")]["asset_id"] == str(LAPTOP)
     assert ambiguous == {}
 
 
@@ -167,7 +166,7 @@ async def test_two_loose_matches_are_ambiguous_never_guessed() -> None:
     db = _Db([(uuid.uuid4(), "Xs-Laptop", "xs-laptop"), (uuid.uuid4(), "XS Laptop", "xs laptop")])
     found = await case_assets.lookup_names(cast(Any, db), ORG, ["X\u2019s Laptop"])
     assert found is not None and found[0] == {}
-    assert found[1][case_assets.asset_key("X\u2019s Laptop")]["count"] == 2
+    assert found[1][asset_keys.asset_key("X\u2019s Laptop")]["count"] == 2
 
 
 # -- Acceptance 4: two records for one name ---------------------------------------------------------

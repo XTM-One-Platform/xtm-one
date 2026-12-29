@@ -18,7 +18,7 @@ case tools (``ctem_cases.py``) by their slug. This group offers the same
 functions to any agent it is bound to, plus ``triage_ctem_signals`` (dismiss,
 restore or re-check signals, as ``POST /ctem-signals/triage``). Every call acts
 for the person the turn or run acts for, with the rights of the CTEM pages
-(``services/ctem_access.py``): an administrator or a ``decide`` right reads and
+(``services/ctem/core/access.py``): an administrator or a ``decide`` right reads and
 acts on the organization's signals and cases, a ``view`` right reads them and
 every write is refused, anyone else reads and acts on the signals they recorded
 and the cases their own read shows. An agent that already carries a function
@@ -170,7 +170,7 @@ async def ctem_mcp_read_tools(db: Any, user: Any) -> tuple[list[ToolDefinition],
     is left out of the definitions and the executor.
     """
     from app.core.config import settings
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     if settings.is_copilot_like or await ctem_access.level(db, user) is None:
         return None
@@ -236,8 +236,8 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
         answer's ``next_cursor`` continues the selection and ``truncated`` says rows are left.
         """
         from app.core.database import async_session
-        from app.services import ctem_access
-        from app.services import ctem_scope_gate_store as scope_gate
+        from app.services.ctem.core import access as ctem_access
+        from app.services.ctem.scoping import scope_gate_store as scope_gate
         from app.services.organizations import get_primary
 
         if scope is None:
@@ -346,7 +346,7 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
         executor.register(name, settings_exec.handler(name))  # type: ignore[arg-type]
 
     from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS
-    from app.services.ctem_scope_gate_store import TRIAGE_ACTIONS
+    from app.services.ctem.scoping.scope_gate_store import TRIAGE_ACTIONS
 
     triage = ToolDefinition(
         name=TRIAGE_TOOL,

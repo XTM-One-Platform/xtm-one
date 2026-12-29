@@ -12,12 +12,11 @@ from sqlalchemy import select
 from app.models.ctem_case import CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
-from app.services import ctem_case_asset_table as asset_table
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_gate_products as gate_products
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_signal_devices as signal_devices
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_assets, signal_names
+from app.services.ctem.assets import case_gate_products as gate_products
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_asset_table as asset_table
+from app.services.ctem.cases import product_fix_repair
 from tests.test_ctem_unaffected_close_hold_6661_postgres import NOW, READ_SINCE, _asset, _case, _database, _org
 
 pytestmark = pytest.mark.integration
@@ -66,7 +65,7 @@ async def _scene(session: Any, **versions_of: str | None) -> Any:
 
 
 async def _table(session: Any, case: Any) -> dict[str, Any]:
-    named = await signal_devices.signal_names(session, case.organization_id, await _signals(session, case))
+    named = await signal_names.signal_names(session, case.organization_id, await _signals(session, case))
     affected = await asset_table.affected_for_case(session, case, {"issues": named.issues()})
     table: dict[str, Any] = (await asset_table.read(session, case, affected))["asset_table"]
     return table
@@ -78,14 +77,16 @@ async def _apart(session: Any, case: Any) -> set[str]:
 
 
 async def _pass(session: Any, case: Any, hour: int = 0) -> int:
-    wrote = await loop._record_set_apart(session, case, await _signals(session, case), now=NOW.replace(hour=hour))
+    wrote = await product_fix_repair._record_set_apart(
+        session, case, await _signals(session, case), now=NOW.replace(hour=hour)
+    )
     await session.flush()
     return wrote
 
 
 async def _notes(session: Any, case: Any) -> list[str]:
     query = select(CtemCaseEvent.to_value).where(
-        CtemCaseEvent.case_id == case.id, CtemCaseEvent.reason == loop.SET_APART_REASON
+        CtemCaseEvent.case_id == case.id, CtemCaseEvent.reason == product_fix_repair.SET_APART_REASON
     )
     return [str(v) for v in (await session.execute(query.order_by(CtemCaseEvent.at))).scalars()]
 
@@ -113,7 +114,7 @@ async def test_the_row_of_a_reported_version_says_it_and_holds_the_case_open() -
 async def test_a_wrong_note_is_corrected_once_and_history_is_kept() -> None:
     async with _database() as sessions, sessions() as session:
         case = await _scene(session, reported=REPORTED)
-        old = {"case_id": case.id, "actor": "system", "kind": "note", "reason": loop.SET_APART_REASON}
+        old = {"case_id": case.id, "actor": "system", "kind": "note", "reason": product_fix_repair.SET_APART_REASON}
         session.add(CtemCaseEvent(**old, at=READ_SINCE.replace(day=20), to_value="REPORTED"))
         await session.flush()
         assert [await _pass(session, case, hour) for hour in (1, 2)] == [1, 0]
@@ -183,7 +184,7 @@ async def _unread(*_a: Any, **_kw: Any) -> None:
 @pytest.mark.parametrize(
     ("owner", "name", "stub"),
     [
-        pytest.param(signal_devices, "signal_names", _fails, id="signals"),
+        pytest.param(signal_names, "signal_names", _fails, id="signals"),
         pytest.param(versions, "assets_with_known_software", _fails, id="software-lists"),
         pytest.param(gate_products, "of_case", _fails, id="gate-record"),
         pytest.param(case_assets, "lookup_names", _unread, id="names"),

@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from tests.opencrq_stub import stub_trpc
 
 READER = uuid.UUID("00000000-0000-0000-0000-000000006221")

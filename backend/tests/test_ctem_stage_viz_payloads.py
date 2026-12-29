@@ -13,8 +13,8 @@ from __future__ import annotations
 from app.api.v1.ctem_metrics import _stage_viz
 from app.integrations.providers.openaev import _common as openaev_common
 from app.integrations.providers.openaev import posture_reads as aev_posture
-from app.services import ctem_metrics_collector as collector
-from app.services.ctem_scoring import compute_posture
+from app.services.ctem.core.scoring import compute_posture
+from app.services.ctem.reporting import metrics_collector as collector
 
 
 class _FakeResp:

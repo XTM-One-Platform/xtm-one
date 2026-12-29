@@ -14,8 +14,11 @@ from app.integrations.providers.gti.surface import GtiAsmSurfaceReader
 from app.integrations.providers.shodan import _BASE_URL
 from app.integrations.providers.shodan import surface as shodan_surface
 from app.integrations.providers.shodan.surface import ShodanSurfaceReader
-from app.services import ctem_attack_surface as surface
-from app.services.ctem_signal_sources import SURFACE_READERS
+from app.services.ctem.cases import observed_hosts
+from app.services.ctem.scheduling import attack_surface_pass
+from app.services.ctem.scoping import surface_source
+from app.services.ctem.signals.signal_sources import SURFACE_READERS
+from app.services.ctem.surface import attack_surface as surface
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 11, 22, 7, 0, tzinfo=UTC)
@@ -59,7 +62,7 @@ def _diff(
 
 READ = "shodan|corp.example"
 COMPLETE = {READ: "complete"}
-PREVIOUS = surface.PreviousPass(at=NOW - timedelta(days=1), statuses=COMPLETE)
+PREVIOUS = observed_hosts.PreviousPass(at=NOW - timedelta(days=1), statuses=COMPLETE)
 
 
 # ── profile fields ──────────────────────────────────────────────────────
@@ -89,7 +92,7 @@ async def test_the_settings_picker_reads_the_supported_providers() -> None:
     from app.api.v1.organization_profile import list_attack_surface_providers
 
     answer = await list_attack_surface_providers(_user=None)  # type: ignore[arg-type]
-    assert answer.providers == list(surface.SUPPORTED_PROVIDERS)
+    assert answer.providers == list(surface_source.SUPPORTED_PROVIDERS)
     assert "shodan" in answer.providers
 
 
@@ -179,7 +182,7 @@ def test_hosts_a_truncated_previous_read_missed_join_the_baseline_silently() -> 
     baseline = {h: _base(h, 443) for h in known}
     observed = [_obs(f"h{i}.corp.example", f"203.0.113.{i + 1}", 443, reads=[READ]) for i in range(41)]
     withheld: dict[str, str] = {}
-    previous = surface.PreviousPass(at=NOW - timedelta(days=1), statuses={READ: "truncated"})
+    previous = observed_hosts.PreviousPass(at=NOW - timedelta(days=1), statuses={READ: "truncated"})
     found = _diff(observed, baseline, previous=previous, statuses=COMPLETE, withheld=withheld)
     assert [f for f in found if f.trigger_path == "surface_drift"] == []
     assert len(withheld) == 38 and set(withheld.values()) == {"previous_read_truncated"}
@@ -191,7 +194,7 @@ def test_no_new_host_without_a_previous_summary_or_on_an_incomplete_read() -> No
     assert _diff(host, baseline) == []
     assert _diff(host, baseline, previous=PREVIOUS, statuses={READ: "truncated"}) == []
     assert _diff(host, baseline, previous=PREVIOUS, statuses={READ: "empty"}) == []
-    missing = surface.PreviousPass(at=PREVIOUS.at, statuses={})
+    missing = observed_hosts.PreviousPass(at=PREVIOUS.at, statuses={})
     assert _diff(host, baseline, previous=missing, statuses=COMPLETE) == []
 
 
@@ -689,15 +692,15 @@ async def test_the_due_pass_completes_and_names_the_provider_that_refused(monkey
     async def _nothing(*_a: Any, **_k: Any) -> Any:
         return 0
 
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
 
     monkeypatch.setattr(surface, "reader_for", _reader_for)
     monkeypatch.setattr(surface, "run_pass", _run_pass)
     monkeypatch.setattr(surface, "_clear_failures", _nothing)
     monkeypatch.setattr(surface, "back_off_pass_slot", _nothing)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _nothing)
+    monkeypatch.setattr(case_publish, "publish_pending", _nothing)
     db = _Db()
-    counts = await surface._run_due_pass(db, object(), _profile())  # type: ignore[arg-type]
+    counts = await surface.run_due_pass(db, object(), _profile())  # type: ignore[arg-type]
     assert "skipped" not in counts
     assert db.committed and not db.rolled_back
     assert seen["observed"] == ["shop.corp.example"]
@@ -799,7 +802,7 @@ def test_a_repaired_signal_carries_its_dates() -> None:
 
 
 def test_every_connected_provider_is_either_read_or_named_with_its_reason() -> None:
-    assert set(SURFACE_READERS) == set(surface.SUPPORTED_PROVIDERS)
+    assert set(SURFACE_READERS) == set(surface_source.SUPPORTED_PROVIDERS)
     assert not set(SURFACE_READERS) & set(surface.NOT_SUPPORTED)
     assert all(reason for reason in surface.NOT_SUPPORTED.values())
 
@@ -853,7 +856,8 @@ def _patch_tick(monkeypatch: pytest.MonkeyPatch, redis: _SlotRedis) -> None:
     from types import SimpleNamespace
 
     from app.core import redis as redis_module
-    from app.services import ctem_case_loop, organizations
+    from app.services import organizations
+    from app.services.ctem.cases import case_publish
 
     profile = _profile(attack_surface={"enabled": True, "integration": str(uuid.uuid4())})
 
@@ -877,7 +881,7 @@ def _patch_tick(monkeypatch: pytest.MonkeyPatch, redis: _SlotRedis) -> None:
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(oc, "current_version", _current)
     monkeypatch.setattr(oc, "hydrated_profile", _hydrated)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
 
 
 SLOT = "ctem:attack-surface:pass"
@@ -895,10 +899,10 @@ async def test_a_skipped_pass_keeps_the_slot_for_a_backoff_not_the_cadence(monke
         return "no credential could be resolved for the attack surface integration"
 
     monkeypatch.setattr(surface, "reader_for", _no_reader)
-    result = await surface.scheduled_pass(_tick_db())
+    result = await attack_surface_pass.scheduled_pass(_tick_db())
     assert result is not None and str(result["skipped"]).startswith("no credential")
     assert redis.keys - {RUN} == {SLOT} and redis.ttl[SLOT] == surface._BACKOFF_FIRST_SECONDS
-    assert await surface.scheduled_pass(_tick_db()) is None  # the next tick does not retry
+    assert await attack_surface_pass.scheduled_pass(_tick_db()) is None  # the next tick does not retry
 
 
 @pytest.mark.asyncio
@@ -915,10 +919,10 @@ async def test_a_failed_provider_read_backs_off_and_the_backoff_grows(monkeypatc
     monkeypatch.setattr(surface, "reader_for", _reader)
     monkeypatch.setattr(surface, "run_pass", _fail)
     db = _tick_db()
-    assert await surface.scheduled_pass(db) == {"skipped": "Shodan answered 503"}
+    assert await attack_surface_pass.scheduled_pass(db) == {"skipped": "Shodan answered 503"}
     assert db.rollbacks == 1 and redis.ttl[SLOT] == 300
     await surface.release_pass_slot()  # the backoff ends
-    assert await surface.scheduled_pass(db) == {"skipped": "Shodan answered 503"}
+    assert await attack_surface_pass.scheduled_pass(db) == {"skipped": "Shodan answered 503"}
     assert redis.ttl[SLOT] == 600
 
 
@@ -942,10 +946,10 @@ async def test_a_committed_pass_keeps_the_cadence_slot(monkeypatch: pytest.Monke
     monkeypatch.setattr(surface, "run_pass", _ok)
     db = _tick_db()
     redis.counts["ctem:attack-surface:failures"] = 3
-    assert await surface.scheduled_pass(db) == {"new_exposure": 0}
+    assert await attack_surface_pass.scheduled_pass(db) == {"new_exposure": 0}
     assert db.commits == 1 and redis.keys - {RUN} == {SLOT} and redis.ttl[SLOT] == 24 * 3600
     assert "ctem:attack-surface:failures" not in redis.counts
-    assert await surface.scheduled_pass(db) is None
+    assert await attack_surface_pass.scheduled_pass(db) is None
 
 
 # ── segregation ─────────────────────────────────────────────────────────
@@ -954,7 +958,8 @@ async def test_a_committed_pass_keeps_the_cadence_slot(monkeypatch: pytest.Monke
 @pytest.mark.asyncio
 async def test_pass_signals_are_recorded_by_system(monkeypatch: pytest.MonkeyPatch) -> None:
     """A pass signal is recorded by ``system``: only an administrator reads it (ctem_signals visibility)."""
-    from app.services import ctem_scope_gate_store, ctem_signals
+    from app.services.ctem.cases import signal_admission, signal_record
+    from app.services.ctem.signals import signals as ctem_signals
 
     recorded: list[dict[str, Any]] = []
 
@@ -981,14 +986,14 @@ async def test_pass_signals_are_recorded_by_system(monkeypatch: pytest.MonkeyPat
         async def flush(self):
             pass
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _evaluate)
 
     async def _previous(db, organization_id):
         return None
 
     monkeypatch.setattr(surface, "_baseline", _baseline)
-    monkeypatch.setattr(surface, "_previous_pass", _previous)
+    monkeypatch.setattr(observed_hosts, "previous_pass", _previous)
     import uuid
 
     result = await surface.run_pass(_Db(), organization_id=uuid.uuid4(), profile=_profile(), reader=_Reader(), now=NOW)
@@ -1006,7 +1011,7 @@ async def test_a_pass_with_one_domain_404_commits_and_raises_the_new_hosts_of_th
     import uuid
     from types import SimpleNamespace
 
-    from app.services import ctem_scope_gate_store, ctem_signals
+    from app.services.ctem.cases import signal_admission, signal_record
 
     recorded: list[Any] = []
 
@@ -1031,7 +1036,7 @@ async def test_a_pass_with_one_domain_404_commits_and_raises_the_new_hosts_of_th
         return {"shop.corp.example": known}
 
     async def _previous(db: Any, organization_id: Any) -> Any:
-        return surface.PreviousPass(at=NOW - timedelta(days=1), statuses={READ: "complete"})
+        return observed_hosts.PreviousPass(at=NOW - timedelta(days=1), statuses={READ: "complete"})
 
     def _answer(path: str, params: dict[str, Any]) -> tuple[int, Any]:
         if path == "/dns/domain/opencrq.example":
@@ -1049,10 +1054,10 @@ async def test_a_pass_with_one_domain_404_commits_and_raises_the_new_hosts_of_th
             pass
 
     _shodan_http(monkeypatch, _answer)
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _evaluate)
     monkeypatch.setattr(surface, "_baseline", _baseline)
-    monkeypatch.setattr(surface, "_previous_pass", _previous)
+    monkeypatch.setattr(observed_hosts, "previous_pass", _previous)
     db = _Db()
     profile = _profile(owned_domains=["opencrq.example", "corp.example"], address_ranges=[])
     result = await surface.run_pass(

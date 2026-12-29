@@ -2,7 +2,7 @@
 
 """The owner of each object XTM One provisions in a module, and the triggers two owners share (#2640)."""
 
-from app.services.ctem_platform_sources import (
+from app.services.ctem.sources.platform_sources import (
     OBJECT_FLEET,
     fleet_objects,
     object_owner,

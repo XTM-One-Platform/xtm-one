@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_validation_healthcheck as healthcheck
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import validation_healthcheck as healthcheck
 
 _COLLECTOR = ["security_system_collector"]
 _PAYLOAD = {"verdict_source_by_option": {"B": "edr_direct"}}

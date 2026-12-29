@@ -11,7 +11,8 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scoping import read_cache
+from app.services.ctem.scoping import scope_gate_store as store
 
 
 class _Session:
@@ -46,7 +47,7 @@ async def test_a_read_older_than_the_window_is_loaded_again(monkeypatch: pytest.
         return len(calls)
 
     assert await store._session_cached(db, ("k",), load) == 1  # type: ignore[arg-type]
-    clock[0] += store.READ_CACHE_SECONDS + 1
+    clock[0] += read_cache.READ_CACHE_SECONDS + 1
     assert await store._session_cached(db, ("k",), load) == 2  # type: ignore[arg-type]
 
 

@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_stall as stall
+from app.services.ctem.cases import case_fold, risk_facts
+from app.services.ctem.cases import case_stall as stall
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,17 +86,17 @@ async def test_a_fold_releases_an_earlier_person_cancel_so_the_refile_passes() -
     db = cast("AsyncSession", _HeldSession(("cancelled", cancelled_at)))
     before_fold = [e for e in _fold_history(case) if e.kind != "merge"]
     # Before the fold the person's cancel holds (#4312).
-    assert await loop.held_decision(db, case, key, before_fold) == ("cancelled", cancelled_at)
+    assert await risk_facts.held_decision(db, case, key, before_fold) == ("cancelled", cancelled_at)
     # The fold adds a member device: the facts changed, the re-file asked by supersede_after_fold passes.
-    assert loop.last_fact_change(_fold_history(case)) == NOW
-    assert await loop.held_decision(db, case, key, _fold_history(case)) is None
+    assert risk_facts.last_fact_change(_fold_history(case)) == NOW
+    assert await risk_facts.held_decision(db, case, key, _fold_history(case)) is None
 
 
 @pytest.mark.asyncio
 async def test_an_answer_before_the_fold_does_not_hold_the_refile_either() -> None:
     case = _case()
     db = cast("AsyncSession", _HeldSession(("done", NOW - timedelta(hours=1))))
-    assert await loop.held_decision(db, case, f"ctem:remediation:{case.id}", _fold_history(case)) is None
+    assert await risk_facts.held_decision(db, case, f"ctem:remediation:{case.id}", _fold_history(case)) is None
 
 
 @pytest.mark.asyncio
@@ -106,12 +106,12 @@ async def test_a_decision_a_person_cancels_or_answers_after_the_fold_still_holds
     for status in ("cancelled", "done"):
         after = NOW + timedelta(minutes=30)
         db = cast("AsyncSession", _HeldSession((status, after)))
-        assert await loop.held_decision(db, case, key, _fold_history(case)) == (status, after)
+        assert await risk_facts.held_decision(db, case, key, _fold_history(case)) == (status, after)
         # Until the next fact change: a later fold, or a new validation result.
         later = [*_fold_history(case), _event(case, "merge", after + timedelta(hours=1))]
-        assert await loop.held_decision(db, case, key, later) is None
+        assert await risk_facts.held_decision(db, case, key, later) is None
         validated = [*_fold_history(case), _event(case, "validation", after + timedelta(hours=1))]
-        assert await loop.held_decision(db, case, key, validated) is None
+        assert await risk_facts.held_decision(db, case, key, validated) is None
 
 
 def test_the_stall_sweep_reads_a_merge_as_a_fact_change() -> None:
@@ -126,4 +126,4 @@ def test_the_stall_sweep_reads_a_merge_as_a_fact_change() -> None:
     )
     assert "ctem_case_events.at >= work_items.completed_at" in sql
     assert "'merge'" in sql
-    assert stall.REMEDIATION_KEY_PREFIX == loop.REMEDIATION_DECISION_PREFIX
+    assert stall.REMEDIATION_KEY_PREFIX == case_fold.REMEDIATION_DECISION_PREFIX

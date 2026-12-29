@@ -19,14 +19,14 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import deliveries as opencti
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
+from app.services.ctem.signals import listener, signals
+from app.services.ctem.signals import signal_listeners as listeners
 
 CVE = "CVE-2026-630101"
 VENDOR = "acme"
 
 
-def _row() -> listeners.Listener:
+def _row() -> listener.Listener:
     return next(
         r
         for r in listeners.LISTENERS

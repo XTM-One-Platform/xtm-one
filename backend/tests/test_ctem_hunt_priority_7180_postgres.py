@@ -24,13 +24,13 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_profile import OrganizationProfileRecord
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as cases
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signals as signals
+from app.services.ctem.assets.listed_names import listed_assets
+from app.services.ctem.assets.settled_devices import named_devices
 from app.services.ctem.assets.signal_assets import case_signal_asset_names
-from app.services.ctem_case_devices import listed_assets
-from app.services.ctem_settled_devices import named_devices
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as cases
+from app.services.ctem.cases import signal_admission, signal_record
+from app.services.ctem.signals import signals
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -49,7 +49,7 @@ class World:
 
     async def record(self, key: str, evidence: dict[str, Any]) -> CtemSignal:
         self.minute += 1
-        row, created = await signals.record_signal(
+        row, created = await signal_record.record_signal(
             self.db,
             organization_id=self.org,
             signal=signals.SignalInput(
@@ -65,7 +65,7 @@ class World:
             recorded_by=signals.SYSTEM_ACTOR,
             now=NOW + timedelta(minutes=self.minute),
         )
-        await store.evaluate_after_record(self.db, row, created=created)
+        await signal_admission.evaluate_after_record(self.db, row, created=created)
         await self.db.commit()
         await self.db.refresh(row)
         await self.db.refresh(self.case)

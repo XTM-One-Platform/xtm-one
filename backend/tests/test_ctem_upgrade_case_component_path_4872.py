@@ -19,7 +19,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import inventory_rows
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
 from app.services.inventory.connectors.microsoft import defender_software_by_machine
@@ -59,7 +60,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, found: list[dict[str, Any]]) -> None
     async def ids(*_a: Any, **_k: Any) -> set[str]:
         return set()
 
-    monkeypatch.setattr(versions, "_read_asset_rows", read)
+    monkeypatch.setattr(inventory_rows, "read_asset_rows", read)
     monkeypatch.setattr(versions, "_read_scope_ids", ids)
 
 
@@ -100,7 +101,7 @@ async def test_an_unread_component_is_never_fixed_from_the_main_install(monkeypa
     assert (answer["assets_on_fixed"], answer["assets_not_comparable"]) == (0, 1)
     assert not versions.all_on_fixed(answer)
     row = answer["versions"][0]
-    assert (row["version"], row["status_reason"]) == (versions.UNKNOWN, versions.COMPONENT_NOT_READ)
+    assert (row["version"], row["status_reason"]) == (inventory_rows.UNKNOWN, versions.COMPONENT_NOT_READ)
     assert answer["component_path"] == BUNDLED
     assert answer["component_unread"] == {"asset_count": 1, "asset_ids": ["id-laptop-1"]}
     assert answer["other_installs"] == [

@@ -21,7 +21,7 @@ from app.llm.model_limits import (
     parse_token_count,
 )
 from app.models.user import User
-from app.services.ctem_verticals import CTEM_VERTICALS
+from app.services.ctem.core.verticals import CTEM_VERTICALS
 from app.services.dashboard_layouts import (
     COPILOT_DASHBOARD_WIDGETS,
     CTEM_DASHBOARD_WIDGETS,

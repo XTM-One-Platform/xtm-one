@@ -11,10 +11,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_gate_products as gate_products
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_gate_products as gate_products
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.risks import close_reasons
 
 NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
 READ, NEVER = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"
@@ -54,7 +55,7 @@ def _listed(monkeypatch: pytest.MonkeyPatch, *asset_ids: str) -> list[list[str]]
     return asked
 
 
-def _verdict(row: dict[str, Any], days: int = 1) -> close.Verdict:
+def _verdict(row: dict[str, Any], days: int = 1) -> close_reasons.Verdict:
     seen = {str(row["asset_id"]): ("scanner", NOW - timedelta(days=days))}
     return close.member_verdict(row, now=NOW, stale_days=30, seen=seen)
 

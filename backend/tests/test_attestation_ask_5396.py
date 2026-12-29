@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from app.services.ctem_card_quality import refuse_low_quality
+from app.services.ctem.decisions.card_quality import refuse_low_quality
 from app.services.decision_ask import (
     ATTESTATION_RECOMMENDATION_MESSAGE,
     is_attestation,

@@ -19,7 +19,7 @@ SIGNAL_HELD: tuple[str, ...] = (SIGNAL_HELD_CLOSED, SIGNAL_HELD_ACCEPTED)
 def signal_joined(event: Any) -> bool:
     """Whether a history *event* says a signal joined the case; one the case only held did not (#6729).
 
-    ``ctem_cases_store.signal_joined_clause`` is the same reading in SQL.
+    ``signal_joins.signal_joined_clause`` is the same reading in SQL.
     """
     return getattr(event, "kind", None) == "signal" and getattr(event, "to_value", None) not in SIGNAL_HELD
 

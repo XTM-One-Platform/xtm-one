@@ -161,7 +161,7 @@ def test_only_opencti_takes_markings() -> None:
 
 
 def test_only_opencti_counts_legacy_objects() -> None:
-    from app.services.ctem_platform_sources import PROVISIONED
+    from app.services.ctem.sources.platform_sources import PROVISIONED
 
     counted = {
         provider

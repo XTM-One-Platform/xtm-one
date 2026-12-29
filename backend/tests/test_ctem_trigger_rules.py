@@ -5,10 +5,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
-from app.services import ctem_trigger_rules as rules
-from app.services.ctem_scope_gate import runs_in_profile
+from app.services.ctem.scoping import trigger_rules as rules
+from app.services.ctem.scoping.scope_gate import runs_in_profile
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signals
 from app.services.organization.profile import OrganizationProfile
 
 

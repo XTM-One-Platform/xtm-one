@@ -14,9 +14,10 @@ import pytest
 from app.integrations.providers.openaev import _common as aev
 from app.integrations.providers.openaev import deliveries as openaev
 from app.integrations.providers.openaev import signal_resync as openaev_resync
-from app.services import ctem_openaev_events as events
-from app.services import ctem_openaev_finding_relabel as relabel
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import openaev_events as events
+from app.services.ctem.repairs import openaev_finding_relabel as relabel
+from app.services.ctem.scoping import openaev_injects
+from app.services.ctem.signals import signal_listeners as listeners
 
 _REFUSED = "Error: OpenAEV authentication failed — the token may be expired or revoked."
 _DENIED = "Error: OpenAEV access denied while trying to GET x — insufficient permissions or scopes."
@@ -135,7 +136,7 @@ async def test_no_credential_at_all_is_logged(
 @pytest.mark.usefixtures("_live")
 async def test_a_not_found_is_gone_and_not_a_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
     asked = _serve(monkeypatch, ["a", "b"], {"a": "Error: OpenAEV resource not found while trying to GET x.", "b": {}})
-    assert await events._read_object("i", "/api/scenarios/s") is events.GONE
+    assert await events._read_object("i", "/api/scenarios/s") is openaev_injects.GONE
     assert asked == ["a"]
 
 

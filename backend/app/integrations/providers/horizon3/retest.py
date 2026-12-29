@@ -11,8 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from app.services.ctem.sources.contract import CutReadError, text_of
-from app.services.ctem.validation.contract import (
+from app.services.ctem.core.validation_contract import (
     FAILED,
     INCONCLUSIVE,
     PASSED,
@@ -21,6 +20,7 @@ from app.services.ctem.validation.contract import (
     RetestResult,
     RetestScope,
 )
+from app.services.ctem.sources.contract import CutReadError, text_of
 
 from . import signals as findings
 from ._common import NodeZeroClient

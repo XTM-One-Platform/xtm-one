@@ -213,7 +213,7 @@ async def test_a_watch_starts_one_run_then_ends(watch_world):
 @pytest.mark.asyncio
 async def test_the_trigger_picker_reads_the_builder_catalog(monkeypatch: pytest.MonkeyPatch):
     from app.api.v1.assignments import list_platform_events
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     async def _wires(_user_id: object) -> bool:
         return True
@@ -228,7 +228,7 @@ async def test_the_trigger_picker_reads_the_builder_catalog(monkeypatch: pytest.
 async def test_the_trigger_picker_hides_the_ctem_events_without_a_right(monkeypatch: pytest.MonkeyPatch):
     """#2441: a person with no CTEM right is offered no ctem_signal.* or case event."""
     from app.api.v1.assignments import list_platform_events
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     async def _wires(_user_id: object) -> bool:
         return False

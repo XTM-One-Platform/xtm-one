@@ -11,9 +11,9 @@ from __future__ import annotations
 import uuid
 
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_signals
-from app.services.ctem_cases_view import signal_detail
-from app.services.ctem_signals import OPENCTI_ID_EVIDENCE, module_entity_id
+from app.services.ctem.reporting.cases_view import signal_detail
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.signals.signals import OPENCTI_ID_EVIDENCE, module_entity_id
 
 REPORT = "ddb51808-3b7d-480c-8838-4c707b4c5f40"
 TRACKED = "2f1a3ce6-d47d-49d7-add4-758861600e11"

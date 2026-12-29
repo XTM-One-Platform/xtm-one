@@ -39,7 +39,7 @@ export const OPENCTI_VULNERABILITIES_PATH = "/dashboard/arsenal/vulnerabilities"
 
 /**
  * The FilterGroup each Command Center vulnerability KPI counted with, pinned
- * to the backend's `_F_KEV` and `_F_CRITICAL` (ctem_metrics_collector.py),
+ * to the backend's `_F_KEV` and `_F_CRITICAL` (metrics_collector.py),
  * so a KPI opens exactly the list it counts (#11954).
  */
 const CTEM_KPI_OPENCTI_FILTERS: Partial<Record<string, Record<string, unknown>>> = {

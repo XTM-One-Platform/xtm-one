@@ -17,8 +17,9 @@ import pytest
 
 from app.agents import opencti_pir_desk as desk
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
-from app.services import ctem_scope_gate as gate
+from app.services.ctem.cases import case_open
+from app.services.ctem.scoping import admission, case_join, fix_resolution, pending_events, threat_keys
+from app.services.ctem.scoping import scope_gate as gate
 from tests.test_ctem_case_upgrade_family_3197 import NOW, ORG, _db, _opening_on, _Session  # noqa: F401 (fixture)
 
 THREAT = "f1e2d3c4-b5a6-4978-8a6b-5c4d3e2f1a0b"
@@ -74,7 +75,7 @@ def _no_decision_flags(monkeypatch: pytest.MonkeyPatch) -> None:
     async def none(*_a: object, **_k: object) -> list[Any]:
         return []
 
-    monkeypatch.setattr(loop, "flag_decisions_on_join", none)
+    monkeypatch.setattr(case_join, "flag_decisions_on_join", none)
 
 
 # -- keying (pure) ---------------------------------------------------------------------------------
@@ -82,8 +83,8 @@ def _no_decision_flags(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_a_hunt_carrying_the_report_as_source_keys_on_its_threat() -> None:
     signal = _hunt()
-    assert loop.opencti_threat_key(signal, "manual") == THREAT_CASE_KEY
-    fix = loop.fix_of(signal)
+    assert threat_keys.opencti_threat_key(signal, "manual") == THREAT_CASE_KEY
+    fix = fix_resolution.fix_of(signal)
     assert fix.key == THREAT_CASE_KEY
     # The report key it opened under before is an alias, so a case still open on it is joined.
     assert REPORT_CASE_KEY in fix.aliases
@@ -91,28 +92,28 @@ def test_a_hunt_carrying_the_report_as_source_keys_on_its_threat() -> None:
 
 def test_hits_carrying_a_source_id_key_on_the_threat_of_their_subject() -> None:
     signal = _hits()
-    assert loop.opencti_threat_key(signal, "manual") == THREAT_CASE_KEY
-    assert loop.fix_of(signal).key == THREAT_CASE_KEY
+    assert threat_keys.opencti_threat_key(signal, "manual") == THREAT_CASE_KEY
+    assert fix_resolution.fix_of(signal).key == THREAT_CASE_KEY
 
 
 def test_a_hunt_whose_source_is_its_threat_has_no_extra_alias() -> None:
     for source in (THREAT, THREAT.upper(), None, ""):
-        fix = loop.fix_of(_hunt(source=source))
+        fix = fix_resolution.fix_of(_hunt(source=source))
         assert fix.key == THREAT_CASE_KEY, source
         assert not any(a.startswith("manual:threat/opencti:") for a in fix.aliases), source
 
 
 def test_a_split_of_such_a_signal_is_keyed_on_the_threat() -> None:
     # A split re-derives the case key from each moved signal with fix_of (ctem_cases_store._split_keys).
-    assert loop.fix_of(_hunt()).key == THREAT_CASE_KEY
-    assert loop.fix_of(_hits()).key == THREAT_CASE_KEY
+    assert fix_resolution.fix_of(_hunt()).key == THREAT_CASE_KEY
+    assert fix_resolution.fix_of(_hits()).key == THREAT_CASE_KEY
 
 
 def test_any_other_opencti_threat_keeps_its_source_external_id() -> None:
     signal = _signal(f"listener:{THREAT}", source="intrusion-set--1234")
     signal.evidence = {"stix_type": "intrusion-set"}
-    assert loop.opencti_threat_key(signal, "manual") == "manual:threat/opencti:intrusion-set--1234"
-    assert loop.opencti_source_aliases(signal, "manual") == []
+    assert threat_keys.opencti_threat_key(signal, "manual") == "manual:threat/opencti:intrusion-set--1234"
+    assert threat_keys.opencti_source_aliases(signal, "manual") == []
 
 
 # -- the case --------------------------------------------------------------------------------------
@@ -122,15 +123,15 @@ def test_any_other_opencti_threat_keeps_its_source_external_id() -> None:
 async def test_the_hunt_opens_a_case_on_the_threat_and_the_hits_join_it() -> None:
     session = _Session()
     hunt = _hunt()
-    case = await loop.open_from_signal(_db(session), hunt, events=loop.PendingEvents(), now=NOW)
+    case = await case_open.open_from_signal(_db(session), hunt, events=pending_events.PendingEvents(), now=NOW)
     assert case is not None and hunt.case_id == case.id
     assert THREAT_CASE_KEY in (case.keys or [])
     assert REPORT_CASE_KEY not in (case.keys or [])
 
     hits = _hits()
-    joined = await loop.join_threat_hits(_db(session), hits, events=loop.PendingEvents(), now=NOW)
+    joined = await case_join.join_threat_hits(_db(session), hits, events=pending_events.PendingEvents(), now=NOW)
     assert joined is case and hits.case_id == case.id
-    assert hits.decision["reason_code"] == loop.JOINED_OPEN_CASE_CODE
+    assert hits.decision["reason_code"] == admission.JOINED_OPEN_CASE_CODE
     assert len(session.cases) == 1
 
 
@@ -149,14 +150,16 @@ async def test_a_case_open_on_the_report_key_is_joined_and_gets_the_threat_key()
     )
     session.add(former)
     hunt = _hunt()
-    case = await loop.open_from_signal(_db(session), hunt, events=loop.PendingEvents(), now=NOW)
+    case = await case_open.open_from_signal(_db(session), hunt, events=pending_events.PendingEvents(), now=NOW)
     assert case is former and hunt.case_id == former.id
     assert former.keys == [REPORT_CASE_KEY, THREAT_CASE_KEY]
     assert len(session.cases) == 1
 
     hits = _hits()
-    assert await loop.join_threat_hits(_db(session), hits, events=loop.PendingEvents(), now=NOW) is former
-    assert hits.decision["reason_code"] == loop.JOINED_OPEN_CASE_CODE
+    assert (
+        await case_join.join_threat_hits(_db(session), hits, events=pending_events.PendingEvents(), now=NOW) is former
+    )
+    assert hits.decision["reason_code"] == admission.JOINED_OPEN_CASE_CODE
 
 
 # -- the desk's wording ----------------------------------------------------------------------------

@@ -15,11 +15,12 @@ from app.api import deps
 from app.api.v1 import ctem_cases as api_module
 from app.core.database import get_db
 from app.models.ctem_case import CASE_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_case_audit as audit
-from app.services import ctem_cases_overview as overview
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_overview as overview
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.scoping import case_history
 
 ORG = uuid.uuid4()
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
@@ -165,7 +166,7 @@ def client(monkeypatch):
 
     monkeypatch.setattr(api_module, "get_primary", _primary)
     monkeypatch.setattr(store, "list_cases", _list)
-    monkeypatch.setattr(store, "events_of", _events_of)
+    monkeypatch.setattr(case_history, "events_of", _events_of)
     # The overview reads the position columns of the history (#4671).
     monkeypatch.setattr(store, "position_events_of", _events_of)
     monkeypatch.setattr(view_of, "viewer_view", _viewer)

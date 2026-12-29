@@ -2,7 +2,7 @@
 
 The case's ``assets`` list folds each name (whitespace collapsed, casefold) while ``aggregates()``
 counted the raw strings, so two members naming ``LAPT-X`` and ``lapt-x`` doubled ``asset_count``.
-Both now fold with ``ctem_case_assets.asset_key``: the count and the list agree.
+Both now fold with ``asset_keys.asset_key``: the count and the list agree.
 """
 
 from __future__ import annotations
@@ -11,11 +11,12 @@ import uuid
 from datetime import UTC, datetime
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_version_history as version_history
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets import case_version_history as version_history
+from app.services.ctem.assets.asset_keys import asset_key
+from app.services.ctem.assets.case_assets import merged_assets
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem_case_assets import asset_key, merged_assets
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime.now(UTC)
 UPPER = tuple(f"LAPT-FILI-000{i}" for i in range(1, 8))

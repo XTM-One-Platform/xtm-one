@@ -19,12 +19,12 @@ from app.models.activity import Activity
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase
 from app.models.user import User
-from app.services import ctem_accepted_risk_edit as edits
-from app.services import ctem_accepted_risk_notice as notice
-from app.services import ctem_accepted_risk_view as view
-from app.services import ctem_accepted_risks as ledger
 from app.services import notification_feed as feed
 from app.services import notify
+from app.services.ctem.risks import accepted_risk_edit as edits
+from app.services.ctem.risks import accepted_risk_notice as notice
+from app.services.ctem.risks import accepted_risk_view as view
+from app.services.ctem.risks import accepted_risks as ledger
 from tests import test_ctem_accepted_risk_tools_6744_postgres as agents
 from tests import test_ctem_settled_devices_6685_postgres as base
 

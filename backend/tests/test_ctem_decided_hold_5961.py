@@ -12,11 +12,12 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening as case_opening
-from app.services import ctem_decided_hold as decided
-from app.services import ctem_resolved_sighting as sighting
-from app.services import ctem_settled_relevance as settled
+from app.services.ctem.cases import case_open, opening_budget
+from app.services.ctem.risks import case_keys, decision_subject
+from app.services.ctem.scoping import admission, fix_resolution, open_cases, opening_pause, pending_events
+from app.services.ctem.scoping import decided_hold as decided
+from app.services.ctem.scoping import resolved_sighting as sighting
+from app.services.ctem.scoping import settled_relevance as settled
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -65,8 +66,8 @@ def _signal(
 
 def _signal_keys() -> list[str]:
     """The keys ``open_from_signal`` looks the signal's fix up under."""
-    fix = loop.fix_of(_signal())
-    return [fix.key, loop.canonical_key(fix.key), *fix.aliases]
+    fix = fix_resolution.fix_of(_signal())
+    return [fix.key, case_keys.canonical_key(fix.key), *fix.aliases]
 
 
 def _resolved_case(kind: str = "closed_by_decision", keys: list[str] | None = None) -> CtemCase:
@@ -88,7 +89,7 @@ def _resolved_case(kind: str = "closed_by_decision", keys: list[str] | None = No
 
 def _members(**facts: Any) -> dict[str, Any]:
     return {
-        "subjects": {decided.subject_of("asset", DEVICE)},
+        "subjects": {decision_subject.subject_of("asset", DEVICE)},
         "facts": {"kev": False, "pir": False, "cvss": 6.8, "epss": 0.02, **facts},
         "fixed_versions": {FIXED},
     }
@@ -177,12 +178,12 @@ def opening(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def members(*_a: object, **_k: object) -> dict[str, Any]:
         return dict(state["members"])
 
-    from app.services import ctem_case_drift_declared as drift
+    from app.services.ctem.cases import case_drift_declared as drift
 
-    monkeypatch.setattr(case_opening, "is_on", is_on)
-    monkeypatch.setattr(case_opening, "take_opening_token", take)
-    monkeypatch.setattr(loop, "hold_key_lock", no_lock)
-    monkeypatch.setattr(loop, "_exposure_case", no_case)
+    monkeypatch.setattr(opening_pause, "is_on", is_on)
+    monkeypatch.setattr(opening_budget, "take_opening_token", take)
+    monkeypatch.setattr(open_cases, "hold_key_lock", no_lock)
+    monkeypatch.setattr(case_open, "_exposure_case", no_case)
     monkeypatch.setattr(drift, "drop_if_declared", not_declared)
     monkeypatch.setattr(settled, "settled_case_for_key", no_case)
     monkeypatch.setattr(decided, "decided_case_for_key", decided_case)
@@ -200,13 +201,15 @@ async def test_an_active_member_signal_with_the_same_facts_opens_no_case(opening
     assert not sighting.is_passive(_signal())
     session = _Session()
     signal = _signal()
-    assert await loop.open_from_signal(_db(session), signal, events=loop.PendingEvents(), now=NOW) is None
+    assert (
+        await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    )
     assert opening["taken"] == 0  # no case, so no gate and no SLA
     assert signal.state == "watchlist"
     assert signal.case_id is None
     decision = signal.decision or {}
     assert decision["outcome"] == "watchlist"
-    assert decision["reason_code"] == loop.DECIDED_NO_NEW_FACT_CODE == "decided_no_new_fact"
+    assert decision["reason_code"] == admission.DECIDED_NO_NEW_FACT_CODE == "decided_no_new_fact"
     assert decision["reason_params"] == {
         "case_id": str(opening["case"].id),
         "resolved": CLOSED.date().isoformat(),
@@ -227,14 +230,14 @@ async def test_a_kev_a_score_rise_or_a_new_fixed_version_opens_a_case(
     opening: dict[str, Any], evidence: dict[str, Any]
 ) -> None:
     signal = _signal(**evidence)
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
 
 
 @pytest.mark.asyncio
 async def test_a_device_that_is_not_a_member_of_the_decided_case_opens_a_case(opening: dict[str, Any]) -> None:
     signal = _signal(device=OTHER_DEVICE)
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
 
 
@@ -242,7 +245,7 @@ async def test_a_device_that_is_not_a_member_of_the_decided_case_opens_a_case(op
 async def test_a_cve_the_decided_case_does_not_hold_is_decided_as_today(opening: dict[str, Any]) -> None:
     opening["case"] = _resolved_case(keys=["patch:vulnerability/cve-2026-0001"])
     signal = _signal()
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
 
 
@@ -253,7 +256,7 @@ async def test_a_key_whose_newest_resolution_is_not_a_decision_opens_as_before(
 ) -> None:
     opening["case"] = _resolved_case(kind)
     signal = _signal()
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
 
 
@@ -265,7 +268,7 @@ async def test_the_5618_passive_hold_still_answers_first(
 
     async def held(_db: object, signal: Any, **_k: object) -> Any:
         signal.state = "watchlist"
-        signal.decision = {**signal.decision, "reason_code": loop.RESOLVED_NO_NEW_FACT_CODE}
+        signal.decision = {**signal.decision, "reason_code": admission.RESOLVED_NO_NEW_FACT_CODE}
         return resolved
 
     async def never(*_a: object, **_k: object) -> Any:
@@ -274,7 +277,7 @@ async def test_the_5618_passive_hold_still_answers_first(
     monkeypatch.setattr(sighting, "hold_on_resolved", held)
     monkeypatch.setattr(decided, "decided_case_for_key", never)
     signal = _signal(passive=True)
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert (signal.decision or {})["reason_code"] == "resolved_no_new_fact"
     assert opening["taken"] == 0
 
@@ -315,7 +318,10 @@ async def test_the_members_read_names_subjects_facts_and_fixed_versions() -> Non
     db = cast("AsyncSession", _Rows(rows=rows))
     members = await decided.decided_members(db, case)
     assert [m.devices.names for m in members["members"]] == [(DEVICE.lower(),), (OTHER_DEVICE,)]
-    assert members["subjects"] == {decided.subject_of("asset", DEVICE), decided.subject_of("asset", OTHER_DEVICE)}
+    assert members["subjects"] == {
+        decision_subject.subject_of("asset", DEVICE),
+        decision_subject.subject_of("asset", OTHER_DEVICE),
+    }
     assert members["fixed_versions"] == {"3.12.1"}
     assert members["facts"]["kev"] is True
     assert members["facts"]["cvss"] == 7.1

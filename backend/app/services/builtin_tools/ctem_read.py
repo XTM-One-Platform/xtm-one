@@ -152,11 +152,11 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
     ) -> str:
         from app.core.database import async_session
         from app.models.user import User
-        from app.services import ctem_case_history as case_history
-        from app.services import ctem_case_versions as case_versions
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
-        from app.services.ctem_verticals import normalize_vertical
+        from app.services.ctem.assets import case_versions
+        from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.core.verticals import normalize_vertical
+        from app.services.ctem.reporting import case_history
+        from app.services.ctem.reporting import cases_view as view_of
         from app.services.organizations import get_primary
 
         if not str(case_id or "").strip():
@@ -182,7 +182,7 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
                 found = await store.get_case(db, wanted, organization_id=primary.id)
                 if found is None:
-                    from app.services.ctem_case_delete import deleted_case_answer
+                    from app.services.ctem.cases.case_delete import deleted_case_answer
 
                     # A deleted case says so, from its audit row (#2328); a merged-away case
                     # answers its survivor (#2289): never a bare miss.
@@ -205,11 +205,11 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                     answer = case_history.history_answer(case, events, view, history, budget=_ANSWER_BUDGET)
                     return answer if isinstance(answer, str) else _dump(answer)
                 rendered.update(case_history.first_page_facts(events, _HISTORY_PAGE))
-                from app.services import ctem_case_version_history as version_history
+                from app.services.ctem.assets import case_version_history as version_history
 
                 # The list's asset-count rule on the single read (#1704): list and case read agree.
                 version_history.with_asset_count(rendered, events)
-                from app.services import ctem_ticketing
+                from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
                 # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
                 await ctem_ticketing.person_ticket_links(db, [rendered])
@@ -217,7 +217,7 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 await view_of.with_case_pir(db, rendered, case)
                 # The detection desk's gaps from the whole history (#2393), as the case tools answer them.
                 rendered["detection_gaps"] = view_of.detection_gaps_of(events)
-                from app.services.ctem_gate_order import pending_evidence_requests
+                from app.services.ctem.decisions.gate_order import pending_evidence_requests
 
                 # #6286: the open evidence requests by id and full text, as the case tools.
                 rendered["pending_evidence_requests"] = pending_evidence_requests(events)

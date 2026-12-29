@@ -5,6 +5,15 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## Upgrade to 1.261228.1 first if your platform runs an older release
+
+**No migration. Action needed only if you use CTEM and your platform runs a release older than 1.261228.1.**
+
+- **What changes**: 39 one-time corrections of stored CTEM cases, signals and decisions are removed. Release 1.261228.1 runs all of them by itself after it starts.
+- **Action**: from an older release, install 1.261228.1, let its worker run them, then install this one. They run one after the other in the worker, and each one writes a line `CTEM upgrade repair <name> ended` in its log (an error line names one that did not finish: restart the worker to run it again); the last is `ctem-vulnerability-backfill`, about 16 minutes on a large platform.
+- **If you skip it**: nothing is lost and the platform works, but the cases, signals and decisions those corrections would have fixed stay as the older release wrote them.
+- **From 1.261228.1 or later**: nothing to do.
+
 ## XTM One presents a client metadata document to remote MCP servers
 
 **No migration. No action needed for most deployments; existing connections keep their client.**

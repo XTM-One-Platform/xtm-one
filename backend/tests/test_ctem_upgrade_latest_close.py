@@ -17,11 +17,13 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_versions as versions
-from app.services import ctem_cases as cc
-from app.services import ctem_cases_store as store
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import inventory_rows
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_open
+from app.services.ctem.cases import cases as cc
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.scoping import fix_resolution
 
 NOW = datetime(2026, 11, 25, 8, 0, tzinfo=UTC)
 LATEST = "upgrade:meta/whatsapp@latest"
@@ -56,7 +58,7 @@ def _case(members: dict[str, bool], running: tuple[str, ...] | None, **kw) -> cc
         ("26.0.0", ("25.1.0", "26.3.2"), False),
         (None, ("25.1.0",), False),
         ("2.19.0", None, False),
-        ("2.19.0", ("25.1.0", versions.UNKNOWN), False),
+        ("2.19.0", ("25.1.0", inventory_rows.UNKNOWN), False),
     ],
 )
 def test_an_issue_is_settled_only_on_a_known_fix_below_every_known_running_version(fixed, running, expected):
@@ -65,7 +67,7 @@ def test_an_issue_is_settled_only_on_a_known_fix_below_every_known_running_versi
 
 def test_every_running_version_counts_an_asset_without_a_version_as_unknown() -> None:
     answer = {"devices": {"a": {"versions": ["25.1.0"]}, "b": {"versions": []}}}
-    assert versions.every_running_version(answer) == ("25.1.0", versions.UNKNOWN)
+    assert versions.every_running_version(answer) == ("25.1.0", inventory_rows.UNKNOWN)
     assert versions.every_running_version({"devices": {}}) is None
     assert versions.every_running_version(None) is None
 
@@ -169,9 +171,9 @@ def _software_signal(**evidence) -> SimpleNamespace:
 
 def test_a_service_side_vendor_fix_opens_no_latest_case() -> None:
     signal = _software_signal(summary="fixed by the vendor on its servers")
-    fix = loop.fix_of(signal)
+    fix = fix_resolution.fix_of(signal)
     assert fix.key.endswith("@latest")
-    assert loop.nothing_to_upgrade(signal, fix) is True
+    assert case_open.nothing_to_upgrade(signal, fix) is True
 
 
 @pytest.mark.parametrize(
@@ -179,7 +181,7 @@ def test_a_service_side_vendor_fix_opens_no_latest_case() -> None:
 )
 def test_a_software_signal_with_a_cve_or_a_range_keeps_its_upgrade_case(evidence):
     signal = _software_signal(**evidence)
-    assert loop.nothing_to_upgrade(signal, loop.fix_of(signal)) is False
+    assert case_open.nothing_to_upgrade(signal, fix_resolution.fix_of(signal)) is False
 
 
 @pytest.mark.asyncio
@@ -190,9 +192,9 @@ async def test_open_from_signal_parks_the_service_side_fix_to_validate() -> None
         def add(self, _row):
             raise AssertionError("no case row is written")
 
-    assert await loop.open_from_signal(_Db(), signal, now=NOW) is None
+    assert await case_open.open_from_signal(_Db(), signal, now=NOW) is None
     assert signal.state == "to_validate"
-    assert signal.decision["outcome"] == "review" and signal.decision["reason"] == loop.NOTHING_TO_UPGRADE
+    assert signal.decision["outcome"] == "review" and signal.decision["reason"] == case_open.NOTHING_TO_UPGRADE
 
 
 # --- Per-issue assets on an upgrade case ------------------------------------
@@ -228,7 +230,7 @@ async def test_running_asset_names_reads_the_inventory_of_an_upgrade_case(monkey
         ]
 
     monkeypatch.setattr(versions, "_read_running_names", rows)
-    monkeypatch.setattr(versions, "matches_case", lambda _label, vendor, _product, package: vendor == "Meta")
+    monkeypatch.setattr(inventory_rows, "matches_case", lambda _label, vendor, _product, package: vendor == "Meta")
 
     class _Db:
         def begin_nested(self):

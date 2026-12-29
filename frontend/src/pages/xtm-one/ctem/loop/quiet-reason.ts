@@ -2,7 +2,7 @@
 
 /**
  * Why an empty outside path raised nothing (#2634): the attack-surface pass sends a reason code and
- * its data (`quiet_reason` of `GET /ctem-signals/paths`, `ctem_attack_surface.quiet_reasons`); this
+ * its data (`quiet_reason` of `GET /ctem-signals/paths`, `attack_surface.quiet_reasons`); this
  * words it in the reader's language, the pass date in the locale format (UX round 1 on #2654, B1, B2).
  */
 import type { CtemSignalQuietReason } from "@/hooks/api/useCtemSignalsApi";

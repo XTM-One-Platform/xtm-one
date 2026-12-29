@@ -19,10 +19,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_validation_healthcheck as healthcheck
-from app.services import ctem_validation_scenario as scenario_mod
 from app.services import work_item as work_item_mod
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import scenario_ask
+from app.services.ctem.validation import validation_healthcheck as healthcheck
 
 _NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 _SCENARIO_ID = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -59,7 +59,7 @@ def _event() -> SimpleNamespace:
 
 async def _gate(monkeypatch: pytest.MonkeyPatch, user_id: object, read: Any) -> tuple[Any, list[object]]:
     """The completed card of a validation gate read as *user_id*; *read* answers the healthcheck read."""
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.scoping import case_history
 
     case = SimpleNamespace(id=uuid.uuid4(), validations=[], remediation_kind=None)
     readers: list[object] = []
@@ -89,11 +89,11 @@ async def _gate(monkeypatch: pytest.MonkeyPatch, user_id: object, read: Any) -> 
     from app.integrations.providers.openaev import _common
     from app.services.ctem.core import product_credentials
 
-    monkeypatch.setattr(store, "events_of", _events_of)
+    monkeypatch.setattr(case_history, "events_of", _events_of)
     monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(healthcheck, "_scope_like_the_tools", _scope)
     monkeypatch.setattr(_common, "_api", _api)
-    out = await scenario_mod.complete_gate_ask(
+    out = await scenario_ask.complete_gate_ask(
         _Db(case),  # type: ignore[arg-type]
         f"ctem:validation:{case.id}",
         _ASK,

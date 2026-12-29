@@ -17,8 +17,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_run_start as run_start
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import case_run_start as run_start
+from app.services.ctem.cases import cases_store as store
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 
 AT = datetime(2026, 11, 25, 16, 0, tzinfo=UTC)

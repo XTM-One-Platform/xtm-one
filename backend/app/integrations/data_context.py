@@ -3,12 +3,12 @@
 """The data-security platforms that give the CTEM loop a data context (#3879, #6760).
 
 A provider declares here, when its package is imported, the module that opens it.
-``app.services.ctem_data_context_loop`` reads every declared provider the caller may use
+``app.services.ctem.cases.data_context_loop`` reads every declared provider the caller may use
 and names none.
 
 Light on purpose (no service import): the module is named, and only imported when a case
 asks for its data context. It holds one coroutine,
-``open_data_context(db, integration, token)``: a ``ctem_data_context.DataContextProvider``
+``open_data_context(db, integration, token)``: a ``data_context.DataContextProvider``
 over *integration*, with the *token* already minted for the caller.
 """
 

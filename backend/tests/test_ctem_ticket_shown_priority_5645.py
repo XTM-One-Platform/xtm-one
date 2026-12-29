@@ -16,8 +16,8 @@ import pytest
 
 from app.integrations.providers.jira import ticketing as jira_tk
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop
-from app.services import ctem_ticketing as tk
+from app.services.ctem.cases import ticket_record
+from app.services.ctem.ticketing import ticketing as tk
 from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
@@ -171,7 +171,7 @@ async def test_ensure_ticket_notes_a_priority_not_sent(monkeypatch: pytest.Monke
     async def _nothing(*_a: Any, **_k: Any) -> None:
         return None
 
-    monkeypatch.setattr(ctem_case_loop, "record_ticket", lambda *_a, **kw: recorded.append(kw["key"]))
+    monkeypatch.setattr(ticket_record, "record_ticket", lambda *_a, **kw: recorded.append(kw["key"]))
     monkeypatch.setattr(tk, "_note_refused_fields", _nothing)
 
     class _Db:

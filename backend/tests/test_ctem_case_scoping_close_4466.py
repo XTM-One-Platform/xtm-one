@@ -17,9 +17,10 @@ from typing import Any, cast
 import pytest
 
 from app.integrations.providers.opencti import cve_reads
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
-from app.services import ctem_scope_gate_backfill as backfill
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases import close_cancel
+from app.services.ctem.scoping import same_upgrade
 
 NOW = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)
 FAILED = [{"result": "failed", "provider": "opencti", "kind": "version_exposure"}]
@@ -70,7 +71,7 @@ def closes(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     async def _not_answered(_db: Any, _case_id: Any) -> bool:
         return False
 
-    monkeypatch.setattr(store, "cancel_on_close", _cancel)
+    monkeypatch.setattr(close_cancel, "cancel_on_close", _cancel)
     monkeypatch.setattr(store, "close_without_retest_answered", _not_answered)
     return seen
 
@@ -107,10 +108,10 @@ async def test_mitigated_watching_without_a_passing_reference_is_still_refused(c
 
 
 def test_the_rule_is_pure() -> None:
-    assert rules.ends_validation_plan(True, "resolved", rules.NOT_RELEVANT)
-    assert not rules.ends_validation_plan(False, "resolved", rules.NOT_RELEVANT)
+    assert rules.ends_validation_plan(True, "resolved", same_upgrade.NOT_RELEVANT)
+    assert not rules.ends_validation_plan(False, "resolved", same_upgrade.NOT_RELEVANT)
     assert not rules.ends_validation_plan(True, "resolved", "fixed")
-    assert not rules.ends_validation_plan(True, "mitigated_watching", rules.NOT_RELEVANT)
+    assert not rules.ends_validation_plan(True, "mitigated_watching", same_upgrade.NOT_RELEVANT)
     rules.check_transition(
         current="analyzing",
         target="resolved",
@@ -120,7 +121,7 @@ def test_the_rule_is_pure() -> None:
         now=NOW,
         validation_plan=True,
         validations=FAILED,
-        resolution_kind=rules.NOT_RELEVANT,
+        resolution_kind=same_upgrade.NOT_RELEVANT,
     )
 
 
@@ -134,9 +135,3 @@ def test_the_opencti_fallback_reads_v4_then_v3_then_v2() -> None:
     assert cve_reads.node_cvss({"x_opencti_cvss_v2_base_score": "4.3"}) == 4.3
     assert cve_reads.node_cvss({}) is None
     assert cve_reads.highest_scores([{"x_opencti_cvss_v4_base_score": 7.1}])[0] == 7.1
-
-
-def test_the_boot_pass_runs_again_for_this_rule() -> None:
-    # #4442 bumped the version again (score_missing signals decided again first); the pass reruns.
-    assert backfill.UPGRADE_REPAIR_VERSION not in ("4444", "4466")
-    assert backfill.UPGRADE_MARKER_KEY.endswith(f":{backfill.UPGRADE_REPAIR_VERSION}")

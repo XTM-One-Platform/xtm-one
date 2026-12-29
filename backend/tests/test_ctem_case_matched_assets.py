@@ -17,9 +17,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.primary_assets import decision_assets, decision_primary_assets, decision_scope_kinds
 from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem_primary_assets import decision_assets, decision_primary_assets, decision_scope_kinds
+from app.services.ctem.cases import case_facts
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime.now(UTC)
 
@@ -151,7 +152,7 @@ def test_a_case_where_nothing_matched_names_what_opened_it() -> None:
 
 def test_a_view_cached_before_the_change_reads_without_scope_kinds() -> None:
     issue = _signal("s-1", IN_SCOPE)
-    stored = view_of._issue_json(issue)
+    stored = case_facts.issue_json(issue)
     assert stored["scope_kinds"] == ["asset", "primary_asset"]
     stored.pop("scope_kinds")
-    assert view_of._issue_from_json(stored).scope_kinds == ()
+    assert case_facts.issue_from_json(stored).scope_kinds == ()

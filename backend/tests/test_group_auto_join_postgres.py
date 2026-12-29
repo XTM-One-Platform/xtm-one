@@ -24,7 +24,7 @@ from app.api.v1 import groups as groups_module
 from app.models.audit_log import AuditLog
 from app.models.group import Group, GroupMember
 from app.models.user import User
-from app.services import ctem_groups
+from app.services.ctem.core import groups as ctem_groups
 from app.services.group_auto_join import join_auto_join_groups
 from tests.scratch_database import ALL_TABLES, scratch_database
 

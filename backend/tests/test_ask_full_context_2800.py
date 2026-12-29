@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_control_measurement
 from app.services.ctem.core import card_leads
 from app.services.ctem.signals import version_card
+from app.services.ctem.validation import control_measurement as ctem_control_measurement
 from app.services.decision_ask import (
     CUT_MARK,
     FULL_CONTEXT_FIELD,

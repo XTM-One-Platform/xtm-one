@@ -14,9 +14,9 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.integrations.providers.github.code_host import github_manifest_index, github_sbom_software
-from app.services import ctem_case_versions as versions
-from app.services import ctem_version_match as match
-from app.services import ctem_version_missing as version_missing
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import version_match as match
+from app.services.ctem.assets import version_missing
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
 

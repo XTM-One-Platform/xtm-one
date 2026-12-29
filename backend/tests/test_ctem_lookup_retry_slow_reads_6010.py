@@ -18,9 +18,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cve_software
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets import cve_software as ctem_cve_software
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from tests.test_ctem_lookup_retry_select_bound_6010 import NOW, _Db, _decided, _facts, _row, _run
 
 #: The issue's profile: one OpenCTI read of a row takes this long (threat software, then fixes).

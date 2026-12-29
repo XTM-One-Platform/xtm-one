@@ -12,7 +12,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from app.api.v1.ctem_metrics import _artifact_stale, _artifact_status, _no_module_account_modules
-from app.services.ctem_module_preflight import NO_MODULE_ACCOUNT
+from app.services.ctem.scheduling.module_preflight import NO_MODULE_ACCOUNT
 
 
 def _run(status: str, error: str | None, states: dict[str, str] | None) -> SimpleNamespace:

@@ -18,8 +18,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop, ctem_ticketing
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import ticket_record
+from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
 NOW = datetime(2026, 12, 11, 8, 0, tzinfo=UTC)
 
@@ -165,7 +166,7 @@ async def test_a_created_ticket_answers_its_description(monkeypatch: pytest.Monk
         return {"names": ["D1", "D3"], "more": 0, "joined": ["d4"], "unread": ["D3"]}
 
     monkeypatch.setattr(versions, "ticket_scope", scope)
-    monkeypatch.setattr(ctem_case_loop, "record_ticket", lambda *a, **k: None)
+    monkeypatch.setattr(ticket_record, "record_ticket", lambda *a, **k: None)
 
     async def commit() -> None:
         """#6871: the creation is committed before the tracker is called."""

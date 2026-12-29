@@ -8,8 +8,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from app.services import ctem_case_status as status
-from app.services import ctem_evidence_wait_backfill as backfill
+from app.services.ctem.cases import case_status as status
+from app.services.ctem.repairs import evidence_wait_backfill as backfill
 
 _T0 = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
 _NOW = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)

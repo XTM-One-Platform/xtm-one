@@ -12,7 +12,7 @@ import { ProviderLogo } from "./provider-logo";
 
 const PUBLIC = resolve(process.cwd(), "public");
 const BACKEND = resolve(process.cwd(), "../backend/app");
-const SIGNAL_SOURCES = resolve(BACKEND, "services/ctem_signal_sources.py");
+const SIGNAL_SOURCES = resolve(BACKEND, "services/ctem/signals/source_paths.py");
 const PROVIDERS = resolve(BACKEND, "integrations/providers");
 
 /** The file a `PROVIDER_LOGOS` entry points at, under `public/`. */
@@ -30,7 +30,7 @@ function signalSourceProviders(): string[] {
   const own = [...text.matchAll(/Source\(\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
   const passes = [/^EVIDENCE_HEALTH_PROVIDERS: .* = \(([^)]*)\)/m, /^INVENTORY_PASS: .* = \(("[a-z0-9_]+")/m].flatMap((literal) => {
     const tuple = literal.exec(text);
-    if (!tuple) throw new Error(`${literal.source} is no longer a literal tuple in ctem_signal_sources.py`);
+    if (!tuple) throw new Error(`${literal.source} is no longer a literal tuple in source_paths.py`);
     return [...tuple[1].matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]);
   });
   return [...new Set([...declared, ...own, ...passes])].sort();

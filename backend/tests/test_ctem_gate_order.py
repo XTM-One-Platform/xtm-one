@@ -9,7 +9,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_gate_order as order
+from app.services.ctem.cases import evidence_requests, open_gates
+from app.services.ctem.decisions import gate_order as order
 
 _CASE = "3f0b8c52-8a7e-4c3e-9d0f-0c1d2e3f4a5b"
 _ASK = {
@@ -42,13 +43,13 @@ class _Db:
 
 
 def test_gate_keys_name_their_gate_and_case() -> None:
-    assert order.gate_of(f"ctem:f2:mobilize:{_CASE}") == ("ctem.mobilize", _CASE)
-    assert order.gate_of(f"ctem:f1:case-mobilize:{_CASE}") == ("ctem.mobilize", _CASE)
-    assert order.gate_of(f"ctem:review:{_CASE}") == ("ctem.analyst_review", _CASE)
-    assert order.gate_of(f"ctem:remediation:{_CASE}") == ("ctem.remediation.decision", _CASE)
-    assert order.gate_of(f"ctem:f1:launch:{_CASE}") == ("ctem:f1:launch", _CASE)
-    assert order.gate_of("dev:ctem-loop") is None
-    assert order.gate_of("ctem:f2:mobilize:") is None
+    assert open_gates.gate_of(f"ctem:f2:mobilize:{_CASE}") == ("ctem.mobilize", _CASE)
+    assert open_gates.gate_of(f"ctem:f1:case-mobilize:{_CASE}") == ("ctem.mobilize", _CASE)
+    assert open_gates.gate_of(f"ctem:review:{_CASE}") == ("ctem.analyst_review", _CASE)
+    assert open_gates.gate_of(f"ctem:remediation:{_CASE}") == ("ctem.remediation.decision", _CASE)
+    assert open_gates.gate_of(f"ctem:f1:launch:{_CASE}") == ("ctem:f1:launch", _CASE)
+    assert open_gates.gate_of("dev:ctem-loop") is None
+    assert open_gates.gate_of("ctem:f2:mobilize:") is None
 
 
 def test_mobilize_waits_behind_review_and_every_validation_key() -> None:
@@ -143,8 +144,8 @@ def test_a_waited_gate_rests_on_its_own_decision_key(gate: str, key: str) -> Non
 )
 def test_every_catalog_gate_rests_on_its_own_key(gate: str, key: str) -> None:
     """#2464: another gate's open decision no longer makes this gate read filed."""
-    assert order.waited_item_keys(gate, _CASE) == [f"{key}{_CASE}"]
-    assert order.gate_of(f"{key}{_CASE}") == (gate, _CASE)
+    assert open_gates.waited_item_keys(gate, _CASE) == [f"{key}{_CASE}"]
+    assert open_gates.gate_of(f"{key}{_CASE}") == (gate, _CASE)
     assert order.waited_refusal(gate, _CASE, {f"ctem:review:{_CASE}"})
     assert order.waited_refusal(gate, _CASE, {f"{key}{_CASE}"}) is None
 
@@ -185,7 +186,7 @@ def _ev(kind: str, to: str, what: str) -> Any:
 def test_an_open_evidence_request_holds_every_close_at_scoping() -> None:
     """#2798: a fact scoping could not read is asked, and no close gate runs until it is answered."""
     events = [_ev("note", "", "x"), _ev("evidence_request", "open", "Confirm polkit version on the 39 Linux servers")]
-    pending = order.open_evidence_requests(events)
+    pending = evidence_requests.open_evidence_requests(events)
     assert pending == ["Confirm polkit version on the 39 Linux servers"]
     for gate in ("ctem.scoping.not_relevant", "ctem.close_without_retest"):
         refusal = order.evidence_pending_refusal(gate, "analyzing", pending)
@@ -197,19 +198,21 @@ def test_an_open_evidence_request_holds_every_close_at_scoping() -> None:
 def test_record_evidence_request_writes_one_event_and_checks_its_fields() -> None:
     from types import SimpleNamespace
 
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.cases import cases as rules
+    from app.services.ctem.cases import evidence_waits
 
     added: list[Any] = []
     db: Any = SimpleNamespace(add=added.append)
     case: Any = SimpleNamespace(id=uuid.uuid4())
-    loop.record_evidence_request(db, case, {"what": "Confirm polkit version", "assets": "39 Linux servers"}, actor="a")
+    evidence_waits.record_evidence_request(
+        db, case, {"what": "Confirm polkit version", "assets": "39 Linux servers"}, actor="a"
+    )
     assert [(e.kind, e.to_value, e.reason, e.evidence) for e in added] == [
         ("evidence_request", "open", "Confirm polkit version", "39 Linux servers")
     ]
     for bad in ({"assets": "x"}, {"what": "x"}, {"what": "x", "assets": "y", "status": "closed"}):
         with pytest.raises(rules.CaseRuleError):
-            loop.record_evidence_request(db, case, bad, actor="a")
+            evidence_waits.record_evidence_request(db, case, bad, actor="a")
 
 
 def test_an_answered_evidence_request_releases_the_close() -> None:
@@ -217,19 +220,19 @@ def test_an_answered_evidence_request_releases_the_close() -> None:
         _ev("evidence_request", "open", "Confirm polkit version on the 39 Linux servers"),
         _ev("evidence_request", "answered", "confirm  polkit version on the 39 linux servers"),
     ]
-    assert order.open_evidence_requests(events) == []
+    assert evidence_requests.open_evidence_requests(events) == []
     assert order.evidence_pending_refusal("ctem.scoping.not_relevant", "new", []) is None
 
 
 def test_a_gate_outside_the_catalog_rests_on_any_decision_of_the_case() -> None:
-    assert order.waited_item_keys("ctem.other", _CASE) == []
+    assert open_gates.waited_item_keys("ctem.other", _CASE) == []
     assert order.waited_refusal("ctem.other", _CASE, set())
     assert order.waited_refusal("ctem.other", _CASE, {f"ctem:evidence:{_CASE}"}) is None
 
 
 async def test_open_gate_item_keys_reads_once() -> None:
     db = _Db([f"ctem:review:{_CASE}", None])  # type: ignore[list-item]
-    assert await order.open_gate_item_keys(db, _CASE) == {f"ctem:review:{_CASE}"}
+    assert await open_gates.open_gate_item_keys(db, _CASE) == {f"ctem:review:{_CASE}"}
     assert db.queries == 1
 
 

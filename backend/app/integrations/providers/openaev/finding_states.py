@@ -4,7 +4,7 @@
 
 The open findings are listed (``POST /api/findings/search``), then each open one the list does not name is read by its
 id (``GET /api/findings/{id}``), which answers its status. The first identity OpenAEV accepts makes every read of the
-integration (``ctem_openaev_events.reader_ids``).
+integration (``openaev_events.reader_ids``).
 
 The listed ones are handed over as the deliveries they would be (#6867), dated by OpenAEV. A list cut by an error or by
 :data:`MAX_PAGES` goes on, at the next read, from the creation time of the last finding it named: findings are listed in
@@ -85,7 +85,7 @@ async def _is_finding(finding: HeldFinding) -> bool:
 
 def _delivery(raw: Any, base_url: str) -> tuple[dict[str, Any], bool]:
     """The delivery of one finding OpenAEV answers, and whether XTM One pushed it there and OpenAEV never proved it."""
-    from app.services.ctem_signal_listeners import delivery_is_xtm_one_authored
+    from app.services.ctem.signals.signal_listeners import delivery_is_xtm_one_authored
 
     from .signal_resync import finding_delivery
 
@@ -97,7 +97,7 @@ async def read_states(
     integration_id: str, held: Sequence[HeldFinding], *, after: str = "", limit: int = 100, listed_after: str = ""
 ) -> StateRead:
     """The state of *held*, read as the first identity OpenAEV accepts on the integration that delivered them."""
-    from app.services import ctem_openaev_events as events
+    from app.services.ctem.cases import openaev_events as events
 
     found = await events._readers(integration_id)
     connection, err = None, "no credential"

@@ -423,7 +423,7 @@ def stop_reason(answer: Mapping[str, Any]) -> str | None:
 async def change_recorded(db: Any, item_id: uuid.UUID, answer: Mapping[str, Any]) -> bool:
     """Whether a CTEM case holds a change applied by a run started for this decision's answer (#6475).
 
-    ``ctem_case_loop.record_applied_change`` stamps the item on the event's evidence.
+    ``change_record.record_applied_change`` stamps the item on the event's evidence.
     """
     from app.models.ctem_case import CtemCaseEvent
 

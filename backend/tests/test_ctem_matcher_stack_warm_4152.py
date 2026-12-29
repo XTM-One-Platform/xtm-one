@@ -15,9 +15,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_background_passes as passes
-from app.services import ctem_cases_source as source
+from app.services.ctem.cases import cases_source as source
 from app.services.ctem.core import own_session
+from app.services.ctem.scheduling import background_passes as passes
 
 
 class _FakeRedis:

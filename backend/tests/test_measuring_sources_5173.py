@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_control_measurement as measurement
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.validation import control_measurement as measurement
 from app.services.organization import profile as oc
 
 

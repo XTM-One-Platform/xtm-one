@@ -51,7 +51,7 @@ A capability can be managed elsewhere (#5153): the Ticketing slot always follows
 the ticketing targets of the organization (Response > Ticketing targets), the
 legacy single target counting as the default one; with no target it is managed
 with nothing bound (Not configured). Its bound set is written from the targets
-(``ctem_ticketing_targets.rebind_ticketing_capability``), it offers no candidate
+(``ticketing_targets.rebind_ticketing_capability``), it offers no candidate
 and a hand bind, unbind or set on it is refused (:func:`check_not_managed`).
 
 Pure functions only: the router loads the rows and writes the agent.
@@ -311,7 +311,7 @@ def check_not_managed(capability: str, managed: Mapping[str, ManagedSlot] | None
 def ticketing_target_integrations(behaviors: Any) -> list[str]:
     """The integration ids the ticket behaviours file through, the Default first, each once (#5153, #5258).
 
-    *behaviors* is a ``ctem_ticket_behaviors.TicketBehaviors``; an empty list when
+    *behaviors* is a ``ticket_behaviors.TicketBehaviors``; an empty list when
     none is configured: the slot is still managed and reads Not configured.
     """
     if behaviors is None:

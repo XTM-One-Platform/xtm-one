@@ -14,7 +14,7 @@ import type { CoverageHistoryPoint } from "@/lib/ctem-coverage-stats";
 export type ScoreBand = "critical" | "at_risk" | "fair" | "good" | "strong";
 export const SCORE_BANDS: readonly ScoreBand[] = ["critical", "at_risk", "fair", "good", "strong"];
 
-/** The band of a score, as `ctem_scoring.py` BANDS cuts it (critical < 40,
+/** The band of a score, as `scoring.py` BANDS cuts it (critical < 40,
  *  at_risk < 60, fair < 75, good < 90, strong >= 90). */
 export function scoreBand(score: number): ScoreBand {
   if (score < 40) return "critical";

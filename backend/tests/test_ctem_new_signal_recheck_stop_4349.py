@@ -26,12 +26,15 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_background_passes as passes
-from app.services import ctem_pass_runs, ctem_signal_inbox
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
 from app.services import fleet_health_signals as signals
 from app.services.ctem.core import pass_records, redis_connection
+from app.services.ctem.scheduling import background_passes as passes
+from app.services.ctem.scheduling import pass_budget
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+from app.services.ctem.scoping import gate_reads
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
 NOW = datetime(2026, 12, 8, 20, 30, tzinfo=UTC)
 
@@ -143,17 +146,17 @@ def pass_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
         seen["cancelled"].append(name)
 
     monkeypatch.setattr(store, "recheck_new_due", _due)
-    monkeypatch.setattr(ctem_signal_inbox, "gate_reads_ready", _ready)
+    monkeypatch.setattr(gate_reads, "gate_reads_ready", _ready)
     # Never the process-wide kept reads: each test shares a cache of its own.
     fresh: dict[tuple[Any, ...], tuple[float, Any]] = {}
     monkeypatch.setattr(ctem_signal_inbox, "shared_gate_reads", lambda: fresh)
     monkeypatch.setattr(database, "async_session", _Session)
     monkeypatch.setattr(ctem_pass_runs, "track", _track)
     monkeypatch.setattr(passes, "_record_cancel", _record_cancel)
-    monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.1)
+    monkeypatch.setattr(pass_budget, "PASS_BUDGET_SECONDS", 0.1)
     # #5083: the self-stop under test lands at budget + LOOKUP_RETRY_STOP_SECONDS (0.2 s); the grace is only
     # the distance to the hard cut, wide enough that event-loop lag on a loaded CI runner never reaches it.
-    monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 1.0)
+    monkeypatch.setattr(pass_budget, "PASS_GRACE_SECONDS", 1.0)
     monkeypatch.setattr(passes, "LOOKUP_RETRY_STOP_SECONDS", 0.1)
     return seen
 
@@ -173,7 +176,7 @@ async def test_the_new_signal_recheck_stops_itself_inside_the_grace_keeping_comm
 
     monkeypatch.setattr(store, "drain_new", _stuck)
     took = await passes.run_pass("new-signal recheck", passes._new_signal_recheck)
-    assert took < passes.PASS_BUDGET_SECONDS + passes.PASS_GRACE_SECONDS
+    assert took < pass_budget.PASS_BUDGET_SECONDS + pass_budget.PASS_GRACE_SECONDS
     assert pass_env["cancelled"] == []  # never cut at the hard limit
     ((state, outcome),) = pass_env["kept"]
     assert state == pass_records.PARTIAL
@@ -206,7 +209,7 @@ async def test_a_hanging_profile_read_ends_the_recheck_partial_never_cancelled(
 
     monkeypatch.setattr(database, "async_session", _Rows)
     took = await passes.run_pass("new-signal recheck", passes._new_signal_recheck)
-    assert took < passes.PASS_BUDGET_SECONDS + passes.PASS_GRACE_SECONDS
+    assert took < pass_budget.PASS_BUDGET_SECONDS + pass_budget.PASS_GRACE_SECONDS
     assert pass_env["cancelled"] == []
     ((state, outcome),) = pass_env["kept"]
     assert state == pass_records.PARTIAL
@@ -223,7 +226,7 @@ async def test_without_kept_gate_reads_the_pass_selects_nothing_and_says_why(
     async def _never(*_a: Any, **_kw: Any) -> dict[str, int]:
         raise AssertionError("the drain ran without its reads")
 
-    monkeypatch.setattr(ctem_signal_inbox, "gate_reads_ready", _not_ready)
+    monkeypatch.setattr(gate_reads, "gate_reads_ready", _not_ready)
     monkeypatch.setattr(store, "drain_new", _never)
     await passes.run_pass("new-signal recheck", passes._new_signal_recheck)
     ((state, outcome),) = pass_env["kept"]
@@ -236,9 +239,9 @@ async def test_the_gate_reads_wait_ends_by_its_deadline(monkeypatch: pytest.Monk
         await asyncio.sleep(60)
         return True
 
-    monkeypatch.setattr(ctem_signal_inbox, "_gate_reads_ready", _slow_build)
+    monkeypatch.setattr(gate_reads, "cached_reads_ready", _slow_build)
     started = time.monotonic()
-    assert await ctem_signal_inbox.gate_reads_ready(started + 0.05) is False
+    assert await gate_reads.gate_reads_ready(started + 0.05) is False
     assert time.monotonic() - started < 0.5
 
 

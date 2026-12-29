@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from app.services import background_role
-from app.services import ctem_background_passes as passes
+from app.services.ctem.scheduling import background_passes as passes
 
 
 class _Redis:

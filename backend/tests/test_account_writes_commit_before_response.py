@@ -790,7 +790,7 @@ async def test_a_password_reset_records_a_sign_in_only_where_it_opens_a_session(
 
 
 async def test_registering_with_an_invitation_records_the_sign_in(monkeypatch):
-    import app.services.ctem_groups as ctem_groups
+    import app.services.ctem.core.groups as ctem_groups
 
     async def _invitation(_token):
         return {"email": "invited@example.com", "role": "user"}

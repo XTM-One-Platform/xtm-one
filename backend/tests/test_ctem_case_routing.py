@@ -17,7 +17,8 @@ import pytest
 
 from app.agents.builtin_agents import CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT
 from app.models.ctem_signal import TRIGGER_PATHS
-from app.services import ctem_case_routing as routing
+from app.services.ctem.cases import case_routing as routing
+from app.services.ctem.cases import fleet_switches
 from app.services.integration_event_filters import payload_filter_reason
 
 LOOP = "ctem-loop"
@@ -353,10 +354,10 @@ async def test_catch_up_after_change_ignores_a_fleet_running_no_case(monkeypatch
         return 3
 
     monkeypatch.setattr(routing, "catch_up", fake)
-    assert await routing.catch_up_after_change(SimpleNamespace(case_ownership=None)) == 0
+    assert await fleet_switches.catch_up_after_change(SimpleNamespace(case_ownership=None)) == 0
     assert called == []
     fleet = SimpleNamespace(case_ownership={"paths": None, "key": "ctem:f1"})
-    assert await routing.catch_up_after_change(fleet) == 3
+    assert await fleet_switches.catch_up_after_change(fleet) == 3
     assert called == [{}]
 
 

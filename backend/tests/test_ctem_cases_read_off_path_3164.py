@@ -14,8 +14,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_refresh as refresh
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import cases_refresh as refresh
+from app.services.ctem.cases import view_generation
+from app.services.ctem.reporting import cases_view as view_of
 
 
 @pytest.mark.asyncio
@@ -70,7 +71,7 @@ async def test_a_case_read_build_waits_before_it_starts(monkeypatch: pytest.Monk
         started.append("build")
         return None
 
-    monkeypatch.setattr(view_of, "_redis", _redis)
+    monkeypatch.setattr(view_generation, "redis", _redis)
 
     async def product_view(db: Any, user_id: str, vertical: str, **_kw: Any) -> Any:
         return None
@@ -113,7 +114,7 @@ async def test_a_list_read_wakes_a_build_still_in_its_case_read_delay(monkeypatc
         async def __aexit__(self, *_exc: Any) -> None:
             return None
 
-    monkeypatch.setattr(view_of, "_redis", _redis)
+    monkeypatch.setattr(view_generation, "redis", _redis)
     monkeypatch.setattr(view_of, "_product_view", product_view)
     monkeypatch.setattr("app.core.database.async_session", lambda: _Session())
     delayed = view_of._revalidate("u-wake", "cyber", "9", delay=30.0)

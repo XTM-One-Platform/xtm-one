@@ -116,7 +116,7 @@ export interface AssetPerson {
 /** Whether a cryptographic component is breakable by a quantum computer (ctem_crypto_inventory QV_*). */
 export type QuantumVerdict = "yes" | "no" | "unknown";
 
-/** One cryptographic component of an asset, as one source states it (ctem_crypto_inventory.CryptoComponent). */
+/** One cryptographic component of an asset, as one source states it (crypto_inventory.CryptoComponent). */
 export interface AssetCryptoComponent {
   source: string;
   asset: string;

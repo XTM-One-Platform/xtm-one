@@ -11,8 +11,9 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_evidence_health as health
+from app.services.ctem.scheduling import evidence_health_pass
 from app.services.ctem.signals import evidence_pass
+from app.services.ctem.sources import evidence_health as health
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 11, 22, 11, 0, tzinfo=UTC)
@@ -185,7 +186,7 @@ class _Reader:
 
 
 def _patch_record(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    from app.services import ctem_scope_gate_store, ctem_signals
+    from app.services.ctem.cases import signal_admission, signal_record
 
     recorded: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -203,19 +204,19 @@ def _patch_record(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     async def _close_first_measured(db: Any, **kw: Any) -> int:
         return 0
 
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import coverage_cases, member_close
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _evaluate)
-    monkeypatch.setattr(ctem_case_loop, "close_first_measured", _close_first_measured)
-    monkeypatch.setattr(ctem_case_loop, "settle_coverage_members", _close_first_measured)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _evaluate)
+    monkeypatch.setattr(member_close, "close_first_measured", _close_first_measured)
+    monkeypatch.setattr(coverage_cases, "settle_coverage_members", _close_first_measured)
     return recorded
 
 
 @pytest.mark.asyncio
 async def test_pass_signals_are_recorded_by_system_on_the_inside_lens(monkeypatch: pytest.MonkeyPatch) -> None:
     """A pass signal is recorded by ``system``: only an administrator reads it (ctem_signals visibility)."""
-    from app.services import ctem_signals
+    from app.services.ctem.signals import signals as ctem_signals
 
     recorded = _patch_record(monkeypatch)
     reader = _Reader({"s-1": _health(_asset("a1", "expired"), _asset("a2", "no_source", last=None))})
@@ -346,7 +347,7 @@ def _patch_tick(monkeypatch: pytest.MonkeyPatch, *, enabled: bool = True) -> dic
 @pytest.mark.asyncio
 async def test_the_pass_does_nothing_when_off(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_tick(monkeypatch, enabled=False)
-    assert await health.scheduled_pass(_TickDb()) is None
+    assert await evidence_health_pass.scheduled_pass(_TickDb()) is None  # type: ignore[arg-type]
 
 
 @pytest.mark.asyncio
@@ -362,7 +363,7 @@ async def test_a_failed_opencrq_read_records_nothing_and_gives_the_slot_back(mon
     monkeypatch.setattr(health, "reader_for", _reader)
     monkeypatch.setattr(health, "run_pass", _fail)
     db = _TickDb()
-    assert await health.scheduled_pass(db) == {"skipped": "OpenCRQ answered 503"}
+    assert await evidence_health_pass.scheduled_pass(db) == {"skipped": "OpenCRQ answered 503"}  # type: ignore[arg-type]
     assert db.rollbacks == 1 and db.commits == 0 and slot["released"] == 1
 
 
@@ -374,14 +375,15 @@ async def test_a_skipped_pass_gives_the_slot_back(monkeypatch: pytest.MonkeyPatc
         return "no OpenCRQ credential could be resolved for the evidence health integration"
 
     monkeypatch.setattr(health, "reader_for", _no_reader)
-    result = await health.scheduled_pass(_TickDb())
+    result = await evidence_health_pass.scheduled_pass(_TickDb())  # type: ignore[arg-type]
     assert result is not None and str(result["skipped"]).startswith("no OpenCRQ credential")
     assert slot["released"] == 1
 
 
 @pytest.mark.asyncio
 async def test_a_committed_pass_keeps_the_slot(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
     slot = _patch_tick(monkeypatch)
 
@@ -389,16 +391,16 @@ async def test_a_committed_pass_keeps_the_slot(monkeypatch: pytest.MonkeyPatch) 
         return object()
 
     async def _ok(db, **kw):
-        return {"pending": ctem_case_loop.PendingEvents(), "counts": {"new": 0}}
+        return {"pending": pending_events.PendingEvents(), "counts": {"new": 0}}
 
     async def _publish(pending):
         return None
 
     monkeypatch.setattr(health, "reader_for", _reader)
     monkeypatch.setattr(health, "run_pass", _ok)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     db = _TickDb()
-    assert await health.scheduled_pass(db) == {"new": 0}
+    assert await evidence_health_pass.scheduled_pass(db) == {"new": 0}  # type: ignore[arg-type]
     assert db.commits == 1 and slot["released"] == 0
 
 

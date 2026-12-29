@@ -18,12 +18,12 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_cases_source as cases_source
-from app.services import ctem_remediation_decision as remediation
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signal_sources as sources
-from app.services import ctem_signals as signals
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import cases_source
+from app.services.ctem.decisions import remediation_decision as remediation
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 11)
@@ -102,8 +102,9 @@ def test_an_inferred_primary_asset_link_caps_a_coverage_gap_at_p3() -> None:
 
 def test_the_case_view_skips_coverage_members_for_cve_enrichment() -> None:
     source = inspect.getsource(cases_source)
-    assert "s.trigger_path not in COVERAGE_PATHS" in source
-    assert "{} if s.trigger_path in COVERAGE_PATHS else signal_own_facts(s.evidence, s.decision)" in source
+    assert "s.trigger_path not in scope_gate.COVERAGE_PATHS" in source
+    own_facts = "{} if s.trigger_path in scope_gate.COVERAGE_PATHS else ctem_signal_facts.signal_own_facts("
+    assert own_facts in " ".join(source.split())
 
 
 # ── fix 6: a signal source named as a missing inventory source ──

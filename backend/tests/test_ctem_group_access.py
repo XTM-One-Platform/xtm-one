@@ -5,7 +5,7 @@
 Since #2441 a person with no right has no CTEM at all: 403 on the API, no own
 signals, no CTEM tool or event.
 
-Covers ``services/ctem_access.py`` (the one reader), the signal API (list, read,
+Covers ``services/ctem/core/access.py`` (the one reader), the signal API (list, read,
 triage), the signal tool reach and the event delivery rule. The group
 membership query is replaced by a dict of rights per user.
 """
@@ -26,9 +26,9 @@ from app.api.v1 import ctem_signals as api_module
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_access
-from app.services import ctem_signals as signals
 from app.services.builtin_tools import build_ctem_signal_tools
+from app.services.ctem.core import access as ctem_access
+from app.services.ctem.signals import signals
 from app.tools.base import ToolCall
 
 ORG = uuid.uuid4()
@@ -109,7 +109,7 @@ def store(monkeypatch: pytest.MonkeyPatch) -> _Store:
         fake.triaged.append((rows, action))
         return {"changed": len(rows)}
 
-    from app.services import ctem_scope_gate_store
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
     monkeypatch.setattr(ctem_scope_gate_store, "triage", _triage)
     return fake

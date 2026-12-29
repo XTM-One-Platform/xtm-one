@@ -20,11 +20,11 @@ import pytest
 
 from app.agents.builtin_fleet_docs import BUILTIN_FLEET_STRUCTURED
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
 from app.services import fleet_autonomy
 from app.services import fleet_capability_slots as slots
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import change_record, threat_package
 
 NOW = datetime(2026, 11, 25, 9, 0, tzinfo=UTC)
 jsonschema: Any = pytest.importorskip("jsonschema")
@@ -98,7 +98,7 @@ def test_a_coordinator_output_with_an_applied_change_validates() -> None:
 
 def test_an_applied_change_is_written_on_the_case_and_moves_it_to_remediating() -> None:
     db, case = FakeSession(), _case()
-    loop.record_applied_change(db.db, case, _CHANGE, actor="agent-1", now=NOW)
+    change_record.record_applied_change(db.db, case, _CHANGE, actor="agent-1", now=NOW)
     (event,) = db.events("applied_change")
     assert (event.from_value, event.to_value) == ("edr: Defender (lab)", "ioc_prevention")
     assert event.reason == _CHANGE["pushed"]
@@ -127,14 +127,14 @@ def test_an_applied_change_is_written_on_the_case_and_moves_it_to_remediating() 
 def test_an_incomplete_applied_change_is_refused_and_nothing_is_written(change: object) -> None:
     db, case = FakeSession(), _case()
     with pytest.raises(rules.CaseRuleError):
-        loop.record_applied_change(db.db, case, cast(Any, change), now=NOW)
+        change_record.record_applied_change(db.db, case, cast(Any, change), now=NOW)
     assert db.added == [] and case.state == "analyzing"
 
 
 def test_a_change_without_ids_is_refused_as_a_proposal_and_the_case_stays_put() -> None:
     db, case = FakeSession(), _case()
     with pytest.raises(rules.CaseRuleError, match="a change not pushed is a proposal"):
-        loop.record_applied_change(db.db, case, {**_CHANGE, "ids": []}, now=NOW)
+        change_record.record_applied_change(db.db, case, {**_CHANGE, "ids": []}, now=NOW)
     assert db.events("applied_change") == [] and case.state == "analyzing"
 
 
@@ -162,7 +162,9 @@ def test_update_ctem_case_requires_the_ids_of_an_applied_change() -> None:
 
 def test_the_production_change_gate_moves_the_case_to_remediating() -> None:
     db, case = FakeSession(), _case()
-    loop.record_gate(db.db, case, key="ctem.production_change", outcome="passed_automatically", by="level low", now=NOW)
+    threat_package.record_gate(
+        db.db, case, key="ctem.production_change", outcome="passed_automatically", by="level low", now=NOW
+    )
     assert case.state == "remediating"
 
 

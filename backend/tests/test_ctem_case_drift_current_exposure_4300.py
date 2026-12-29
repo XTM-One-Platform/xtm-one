@@ -15,9 +15,10 @@ from sqlalchemy import select
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.ctem_surface_observation import CtemSurfaceObservation
-from app.services import ctem_case_drift_declared as drift
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_drift_declared as drift
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import case_history, pending_events
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 from app.services.organization.profile import AttackSurfacePass
 from tests.test_ctem_case_drift_declared_4026 import NOW, _asset, _database, _declared_hosts, _drift_case, _org
@@ -150,7 +151,7 @@ async def test_a_newer_pass_without_the_port_resolves_the_case_fixed(monkeypatch
             await session.commit()
             case_id = case.id
         async with sessions() as session:
-            assert await drift.close_declared_drift_cases(session, events=loop.PendingEvents(), now=NOW) == 1
+            assert await drift.close_declared_drift_cases(session, events=pending_events.PendingEvents(), now=NOW) == 1
             await session.commit()
         async with sessions() as session:
             done = await session.get(CtemCase, case_id)
@@ -232,7 +233,7 @@ async def test_an_old_sighting_is_neither_kept_open_nor_reopened(monkeypatch: py
             ).scalar_one()
             member.open = False
             session.add(
-                loop._event(
+                case_events.case_event(
                     closed_case.id,
                     SYSTEM_ACTOR,
                     "issue_closed",
@@ -241,7 +242,7 @@ async def test_an_old_sighting_is_neither_kept_open_nor_reopened(monkeypatch: py
                     evidence=drift.DECLARED_SINCE,
                 )
             )
-            session.add(loop._transition(closed_case, "resolved", DRIFT_AT, evidence=drift.DECLARED_SINCE))
+            session.add(case_history.transition(closed_case, "resolved", DRIFT_AT, evidence=drift.DECLARED_SINCE))
             closed_case.resolution_kind = drift.RESOLUTION
             await session.commit()
             ids = (open_case.id, closed_case.id)

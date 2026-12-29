@@ -10,10 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_pqc_compliance as compliance
-from app.services import ctem_pqc_readiness as readiness
-from app.services import ctem_surface_crypto as crypto
-from app.services.ctem_surface_crypto import TlsPosture
+from app.services.ctem.surface import pqc_compliance as compliance
+from app.services.ctem.surface import pqc_readiness as readiness
+from app.services.ctem.surface import surface_crypto as crypto
+from app.services.ctem.surface.surface_crypto import TlsPosture
 
 NOW = datetime(2026, 12, 6, 0, 30, tzinfo=UTC)
 GROUP_NAMES = ("x25519", "X25519MLKEM768")
@@ -248,7 +248,8 @@ class _Session:
 async def test_the_sweep_writes_one_event_per_case_requirement_and_status(monkeypatch) -> None:
     import uuid
 
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_topics
+    from app.services.ctem.scoping import pending_events
 
     case_id = uuid.uuid4()
     org = uuid.uuid4()
@@ -268,29 +269,29 @@ async def test_the_sweep_writes_one_event_per_case_requirement_and_status(monkey
         return compliance.build([_state(evidence, case_id=str(case_id))], {}, now=now)
 
     monkeypatch.setattr(compliance, "read", fake_read)
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     db = _Session([org], [case], [])
     assert await compliance.sweep_deadline_risks(db, events=events, now=NOW) == 1
     assert [e.kind for e in db.added] == [compliance.DEADLINE_RISK]
     assert db.added[0].to_value == "chrome-ecdsa-p256-ca:at_risk"
     ((name, data, event_id),) = events.items
-    assert name == compliance.CASE_DEADLINE_AT_RISK == loop.CASE_DEADLINE_AT_RISK
+    assert name == compliance.CASE_DEADLINE_AT_RISK == case_topics.CASE_DEADLINE_AT_RISK
     assert data["requirement"] == "chrome-ecdsa-p256-ca" and data["requirement_status"] == "at_risk"
     assert data["case_id"] == str(case_id)
-    assert event_id == loop._event_id(name, case, "chrome-ecdsa-p256-ca:at_risk")
+    assert event_id == pending_events.event_id_of(name, case, "chrome-ecdsa-p256-ca:at_risk")
     # A replayed sweep reads the event already on the case and raises nothing.
     replay = _Session([org], [case], [(case_id, "chrome-ecdsa-p256-ca:at_risk")])
-    assert await compliance.sweep_deadline_risks(replay, events=loop.PendingEvents(), now=NOW) == 0
+    assert await compliance.sweep_deadline_risks(replay, events=pending_events.PendingEvents(), now=NOW) == 0
     assert replay.added == []
 
 
 def test_the_event_is_registered_heard_by_the_case_listeners_and_labelled() -> None:
     from app.agents.builtin_agents import CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_topics
     from app.services.platform_events import PLATFORM_EVENTS, PLATFORM_WIDE_EVENTS, VIEWER_CHECKED_EVENTS
 
     name = compliance.CASE_DEADLINE_AT_RISK
-    assert name in loop.CASE_EVENTS
+    assert name in case_topics.CASE_EVENTS
     assert name in PLATFORM_EVENTS and name in VIEWER_CHECKED_EVENTS and name not in PLATFORM_WIDE_EVENTS
     for assignment in (CTEM_F1_CASE_ASSIGNMENT, CTEM_F2_CASE_ASSIGNMENT):
         assert name in assignment["trigger_config"]["event"]

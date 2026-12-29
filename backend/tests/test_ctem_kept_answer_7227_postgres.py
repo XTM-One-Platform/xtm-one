@@ -27,10 +27,11 @@ from app.models.organization import Organization
 from app.models.platform_timer import TIMER_ARMED, PlatformTimer
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_stall as stall
-from app.services import ctem_decision_groups as groups
 from app.services.company_managed_writes import person_writer
+from app.services.ctem.cases import case_stall as stall
+from app.services.ctem.cases import decision_group_cards
+from app.services.ctem.decisions import decision_groups as groups
+from app.services.ctem.scoping import pending_events, stale_decisions
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_workspace_scope_postgres import _pointed_at_db
 
@@ -118,7 +119,7 @@ async def _answer(sessions: async_sessionmaker[AsyncSession], person: str, item:
 async def _stall(sessions: async_sessionmaker[AsyncSession], case_id: uuid.UUID) -> tuple[int, str | None]:
     """How many cases the sweep raises now, and why a stalled run on the case would be skipped."""
     async with sessions() as session:
-        raised = await stall.sweep_stalled(session, events=loop.PendingEvents())
+        raised = await stall.sweep_stalled(session, events=pending_events.PendingEvents())
         await session.rollback()
         return raised, await stall.stale_stall(session, case_id)
 
@@ -178,7 +179,7 @@ async def test_later_on_a_grouped_decision_still_holds_its_member_case() -> None
             sessions,
             needs_human=None,
             blocked_on=[str(group_id)],
-            blocked_reason=f"{groups.GROUPED_REASON_LEAD}{group_id}",
+            blocked_reason=f"{stale_decisions.GROUPED_REASON_LEAD}{group_id}",
             correlation_key="ctem:validation:placeholder",
         )
         async with sessions() as session:
@@ -186,7 +187,7 @@ async def test_later_on_a_grouped_decision_still_holds_its_member_case() -> None
             assert member is not None
             member.correlation_key = f"ctem:validation:{case_id}"
             ask = _ask(flagged=False)
-            ask["options"].append({"key": groups.LATER, "label": "Later", "keeps_waiting": True})
+            ask["options"].append({"key": decision_group_cards.LATER, "label": "Later", "keeps_waiting": True})
             session.add(
                 WorkItem(
                     id=group_id,
@@ -205,6 +206,6 @@ async def test_later_on_a_grouped_decision_still_holds_its_member_case() -> None
                 )
             )
             await session.commit()
-        kept = await _answer(sessions, person, str(group_id), groups.LATER)
-        assert (kept["status"], kept["payload"]["answer"]["option"]) == ("blocked", groups.LATER)
+        kept = await _answer(sessions, person, str(group_id), decision_group_cards.LATER)
+        assert (kept["status"], kept["payload"]["answer"]["option"]) == ("blocked", decision_group_cards.LATER)
         assert await _stall(sessions, case_id) == (0, GATED)

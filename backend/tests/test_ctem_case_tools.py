@@ -18,12 +18,14 @@ import pytest
 
 from app.core.config import settings
 from app.models.ctem_case import CASE_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import CTEM_CASE_TOOL_NAMES, build_ctem_case_tools, offers_ctem_case_tools
 from app.services.builtin_tools import ctem_cases as tools_module
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_merge
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.scoping import case_history
 from app.services.inventory.asset_store import id_prefix
 from app.tools.base import ToolCall
 
@@ -140,17 +142,17 @@ def env(monkeypatch):
         return {cid: [] for cid in case_ids}
 
     # The list's asset count and the read's version history read the case events (#1694).
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     monkeypatch.setattr(view_of, "viewer_view", _viewer)
 
     async def _never_deleted(_db: object, _case_id: object) -> None:
         return None
 
     # No delete audit row in this fake session (#2328): a miss stays "No case".
-    monkeypatch.setattr("app.services.ctem_case_delete.deleted_case_answer", _never_deleted)
+    monkeypatch.setattr("app.services.ctem.cases.case_delete.deleted_case_answer", _never_deleted)
 
     # The acting person holds a CTEM decide right (#2441: no right refuses every case tool).
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     seen.ctem_level = "decide"
 
@@ -161,16 +163,17 @@ def env(monkeypatch):
 
     # A write's case events (ctem_case.owner_changed on a reassignment, #4053) are recorded, never
     # published: the publisher drops demo cases through its own PostgreSQL session (#3475).
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
     seen.published = []
 
-    async def _publish(pending: ctem_case_loop.PendingEvents | None) -> int:
+    async def _publish(pending: pending_events.PendingEvents | None) -> int:
         items = list(pending.items) if pending else []
         seen.published.extend(name for name, _data, _id in items)
         return len(items)
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
 
     def _tools(user_id: str):
         defs, executor = build_ctem_case_tools(user_id=user_id, agent_id=AGENT)
@@ -310,7 +313,7 @@ async def test_the_tool_closing_a_case_cancels_its_open_work(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#2494: update_ctem_case into a closed state cancels through the shared helper, as the agent."""
-    from app.services import ctem_case_delete
+    from app.services.ctem.cases import case_delete as ctem_case_delete
 
     calls: list[dict[str, Any]] = []
 
@@ -365,14 +368,15 @@ def test_module_is_wired_to_the_tool_names():
 async def test_a_passing_retest_resolves_the_case_and_raises_resolved(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish, case_topics
+    from app.services.ctem.scoping import pending_events
 
     published: list[str] = []
 
-    async def _publish(pending: ctem_case_loop.PendingEvents) -> None:
+    async def _publish(pending: pending_events.PendingEvents) -> None:
         published.extend(name for name, _data, _id in pending.items)
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     body = json.loads(
         await env.call(
             "record_ctem_case_validation",
@@ -385,7 +389,7 @@ async def test_a_passing_retest_resolves_the_case_and_raises_resolved(
     )
     assert body["updated"]["state"] == "resolved"
     assert env.case.validations[-1]["ref"] == "simulation-42" and env.case.validations[-1]["kind"] == "retest"
-    assert ctem_case_loop.CASE_RESOLVED in published and env.db.commits == 1
+    assert case_topics.CASE_RESOLVED in published and env.db.commits == 1
     kinds = {r.kind for r in env.db.added if isinstance(r, CtemCaseEvent)}
     assert {"validation", "state"} <= kinds
 
@@ -394,12 +398,13 @@ async def test_the_agents_conclusive_is_stored_as_given_and_no_class_is_derived(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#1810: the agent's conclusive is stored as given; safe_mode and inject_class are no longer arguments."""
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
-    async def _publish(_pending: ctem_case_loop.PendingEvents) -> None:
+    async def _publish(_pending: pending_events.PendingEvents) -> None:
         return None
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     body = json.loads(
         await env.call(
             "record_ctem_case_validation",
@@ -419,12 +424,13 @@ async def test_the_agents_conclusive_is_stored_as_given_and_no_class_is_derived(
 async def test_a_requested_id_with_no_template_is_never_recorded_negative(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
-    async def _publish(_pending: ctem_case_loop.PendingEvents) -> None:
+    async def _publish(_pending: pending_events.PendingEvents) -> None:
         return None
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     body = json.loads(
         await env.call(
             "record_ctem_case_validation",
@@ -478,7 +484,8 @@ async def test_a_ticket_reference_is_written_once_and_updated_in_place(env: Simp
 
 async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace, monkeypatch) -> None:
     """#917 slice 4: sync_ctem_case_ticket calls ctem_ticketing.sync_one for the case the user sees."""
-    from app.services import ctem_case_loop, ctem_ticketing
+    from app.services.ctem.cases import case_publish, remediation_preconditions
+    from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
     seen: dict = {}
     priorities: list[object] = []
@@ -524,8 +531,8 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
 
     monkeypatch.setattr(ctem_ticketing, "sync_one", _sync_one)
     monkeypatch.setattr(ctem_ticketing, "mobilize_standing", _standing)
-    monkeypatch.setattr(ctem_ticketing, "remediation_preconditions", _preconditions)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(remediation_preconditions, "remediation_preconditions", _preconditions)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True))
     assert body["connected"] is True and "steps_source" not in body
     # #2947: the chosen option's preconditions travel to the ticket the create opens.
@@ -582,7 +589,8 @@ async def test_the_ticket_sync_tool_moves_and_adopts_through_the_layer(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#5541: move_to and adopt_url reach sync_one, each alone; mixed with another action it is refused."""
-    from app.services import ctem_case_loop, ctem_ticketing
+    from app.services.ctem.cases import case_publish, remediation_preconditions
+    from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
     seen: list[dict[str, Any]] = []
 
@@ -601,8 +609,8 @@ async def test_the_ticket_sync_tool_moves_and_adopts_through_the_layer(
 
     monkeypatch.setattr(ctem_ticketing, "sync_one", _sync_one)
     monkeypatch.setattr(ctem_ticketing, "mobilize_standing", _no)
-    monkeypatch.setattr(ctem_ticketing, "remediation_preconditions", _empty)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _none)
+    monkeypatch.setattr(remediation_preconditions, "remediation_preconditions", _empty)
+    monkeypatch.setattr(case_publish, "publish_pending", _none)
     await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), move_to="Platform team")
     url = "https://github.com/acme/platform/issues/4408"
     await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), adopt_url=url)
@@ -654,7 +662,7 @@ async def test_a_waited_gate_needs_its_open_decision_item(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, gate: str, prefix: str
 ) -> None:
     """#1954: a gate reaches waited only through its decision; without one the write is refused, nothing written."""
-    from app.services import ctem_gate_order
+    from app.services.ctem.cases import open_gates
 
     open_keys: set[str] = set()
 
@@ -662,7 +670,7 @@ async def test_a_waited_gate_needs_its_open_decision_item(
         assert case_id == str(env.case.id)
         return set(open_keys)
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _open)
     if gate == "ctem.close_without_retest":
         # #2798: the end-of-loop close is refused on a case still in scoping.
         env.case.state = "validating"
@@ -691,12 +699,12 @@ async def test_close_without_retest_is_refused_on_a_case_still_in_scoping(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, outcome: str
 ) -> None:
     """#2798: a case in scoping closes through ctem.scoping.not_relevant; nothing is written."""
-    from app.services import ctem_gate_order
+    from app.services.ctem.cases import open_gates
 
     async def _open(_db: object, case_id: str) -> set[str]:
         return {f"ctem:close-without-retest:{case_id}"}
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _open)
     commits = env.db.commits
     refused = await env.call(
         "update_ctem_case",
@@ -711,12 +719,12 @@ async def test_a_pass_or_an_answer_needs_no_decision_item(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#1954: only waited rests on a decision item; a pass or an answer is written as before."""
-    from app.services import ctem_gate_order
+    from app.services.ctem.cases import open_gates
 
     async def _never(_db: object, _case_id: str) -> set[str]:
         raise AssertionError("read only for a waited gate")
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _never)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _never)
     for outcome in ("passed_automatically", "answered"):
         body = json.loads(
             await env.call(
@@ -730,7 +738,7 @@ async def test_a_move_to_waiting_decision_needs_an_open_decision_of_the_case(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#2782: an agent's bare move to waiting_decision rests on an open ctem:<x>:<case id> decision."""
-    from app.services import ctem_gate_order
+    from app.services.ctem.cases import open_gates
 
     open_keys: set[str] = set()
 
@@ -738,7 +746,7 @@ async def test_a_move_to_waiting_decision_needs_an_open_decision_of_the_case(
         assert case_id == str(env.case.id)
         return set(open_keys)
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _open)
     commits = env.db.commits
     refused = await env.call(
         "update_ctem_case", case_id=str(env.case.id), state="waiting_decision", reason="needs the asset owner"
@@ -761,14 +769,14 @@ async def test_a_note_that_waits_for_a_person_is_written_and_warns_without_a_car
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#7190: the note is stored as the agent wrote it; the answer says no decision card is open."""
-    from app.services import ctem_gate_order
+    from app.services.ctem.cases import open_gates
 
     open_keys: set[str] = set()
 
     async def _open(_db: object, _case_id: str) -> set[str]:
         return set(open_keys)
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _open)
     note = "The upgrade plan is ready; this waits for a person."
     body = json.loads(await env.call("update_ctem_case", case_id=str(env.case.id), note=note))
     assert "note" in body["updated"]["changed"]
@@ -813,8 +821,9 @@ def _remediation_env(
 
     The case has no owning fleet here, so the gate reads the caller's home fleet (#3611).
     """
-    from app.services import ctem_case_routing, fleet_autonomy, fleet_runs
+    from app.services import fleet_autonomy, fleet_runs
     from app.services import work_item as work_item_module
+    from app.services.ctem.cases import case_routing as ctem_case_routing
     from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
     from app.services.organization import profile as organization_context
 
@@ -962,7 +971,7 @@ async def test_unsourced_figures_are_refused_before_any_gate_or_ticket(
 async def test_a_failed_remediation_decision_writes_a_note_on_the_case(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_remediation_decision as decision_rules
+    from app.services.ctem.decisions import remediation_decision as decision_rules
 
     created = _remediation_env(monkeypatch, pin="wait", threshold=None)
 
@@ -991,7 +1000,7 @@ async def test_a_failed_remediation_decision_writes_a_note_on_the_case(
 async def test_an_unexpected_failure_is_noted_by_its_class_only(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_remediation_decision as decision_rules
+    from app.services.ctem.decisions import remediation_decision as decision_rules
 
     _remediation_env(monkeypatch, pin="wait", threshold=None)
 
@@ -1031,10 +1040,11 @@ async def test_a_failure_before_the_case_is_read_writes_nothing(
 
 def test_a_decision_filed_by_hand_under_the_remediation_key_shows_waiting_on_the_case_page() -> None:
     """#2930: no gate event on the case, only the item keyed ctem:remediation:<case id>: the page shows it waits."""
-    from app.services import ctem_case_gate_records as gate_records
+    from app.services.ctem.cases import gate_keys
+    from app.services.ctem.decisions import case_gate_records as gate_records
 
     case_id = str(uuid.uuid4())
-    assert gate_records.item_keys(case_id)[f"ctem:remediation:{case_id}"] == "ctem.remediation.decision"
+    assert gate_keys.item_keys(case_id)[f"ctem:remediation:{case_id}"] == "ctem.remediation.decision"
     (record,) = gate_records.resolve(
         [],
         [
@@ -1063,7 +1073,7 @@ async def test_an_agent_merges_a_duplicate_into_the_case_it_names(env: SimpleNam
         kw["not_covered"] += covers
         return env.case
 
-    monkeypatch.setattr(store, "merge_cases", _merge)
+    monkeypatch.setattr(case_merge, "merge_cases", _merge)
     body = json.loads(
         await env.call("merge_ctem_cases", target_id=str(env.case.id), case_ids=[str(duplicate.id)], reason="same fix")
     )
@@ -1081,7 +1091,7 @@ async def test_a_merge_of_a_case_the_agent_does_not_see_is_refused(env: SimpleNa
     async def _merge(_db, **kw):
         raise AssertionError("no merge on a case the acting person does not see")
 
-    monkeypatch.setattr(store, "merge_cases", _merge)
+    monkeypatch.setattr(case_merge, "merge_cases", _merge)
     unseen = str(uuid.uuid4())
     assert "No case" in await env.call("merge_ctem_cases", target_id=str(env.case.id), case_ids=[unseen])
     _, other = env.tools_for(str(uuid.uuid4()))
@@ -1094,14 +1104,14 @@ async def test_a_merge_rule_refusal_writes_nothing(env: SimpleNamespace, monkeyp
     async def _merge(_db, **kw):
         raise rules.CaseRuleError("the surviving case cannot also be merged into itself")
 
-    monkeypatch.setattr(store, "merge_cases", _merge)
+    monkeypatch.setattr(case_merge, "merge_cases", _merge)
     answer = await env.call("merge_ctem_cases", target_id=str(env.case.id), case_ids=[str(env.case.id)])
     assert answer.startswith("Refused: the surviving case") and env.db.commits == 0
 
 
 def test_a_case_names_the_simulations_its_derived_items_are_matched_on() -> None:
     """#2389: the delete cascade reads the case's validation references and attack-path hops."""
-    from app.services import ctem_case_delete as case_delete
+    from app.services.ctem.cases import case_delete
 
     case = _case(
         validations=[{"provider": "openaev", "ref": "sim-1"}, {"provider": "openaev", "ref": "sim-1"}, {"ref": ""}],
@@ -1139,8 +1149,8 @@ def prefixes(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNam
         return f"Case {case_id} was deleted." if case_id in env.deleted else None
 
     monkeypatch.setattr(store, "case_ids_with_prefix", _with_prefix)
-    monkeypatch.setattr("app.services.ctem_case_delete.deleted_with_prefix", _deleted)
-    monkeypatch.setattr("app.services.ctem_case_delete.deleted_case_answer", _tombstone)
+    monkeypatch.setattr("app.services.ctem.cases.case_delete.deleted_with_prefix", _deleted)
+    monkeypatch.setattr("app.services.ctem.cases.case_delete.deleted_case_answer", _tombstone)
     return env
 
 
@@ -1233,7 +1243,7 @@ async def test_merge_takes_prefixes_and_refuses_the_whole_call_on_one_ambiguous_
         calls.append(kw)
         return prefixes.case
 
-    monkeypatch.setattr(store, "merge_cases", _merge)
+    monkeypatch.setattr(case_merge, "merge_cases", _merge)
     body = json.loads(
         await prefixes.call("merge_ctem_cases", target_id=str(prefixes.case.id)[:8], case_ids=["dddddddd"])
     )
@@ -1249,8 +1259,7 @@ async def test_merge_takes_prefixes_and_refuses_the_whole_call_on_one_ambiguous_
 async def test_delete_and_rescope_resolve_prefixes_before_any_change(
     prefixes: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_case_delete as case_delete
-    from app.services import ctem_case_rescope as rescope
+    from app.services.ctem.cases import case_delete, case_rescope_run
 
     async def _admin(_model: object, _id: object) -> SimpleNamespace:
         return SimpleNamespace(id=_id, is_admin=True, ctem_vertical=None)
@@ -1274,7 +1283,7 @@ async def test_delete_and_rescope_resolve_prefixes_before_any_change(
     monkeypatch.setattr(case_delete, "select_cases", _select)
     monkeypatch.setattr(case_delete, "delete_cases", _delete)
     monkeypatch.setattr(case_delete, "hand_off_released", lambda result: result)
-    monkeypatch.setattr(rescope, "rescope", _rescope)
+    monkeypatch.setattr(case_rescope_run, "rescope", _rescope)
     short = str(prefixes.case.id)[:8]
     await prefixes.call("delete_ctem_cases", case_ids=[short])
     await prefixes.call("rescope_ctem_cases", case_ids=[short])

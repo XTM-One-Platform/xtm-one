@@ -18,7 +18,9 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import case_cves, duplicate_merge
+from app.services.ctem.scoping import fix_resolution, join_keys
+from app.services.ctem.scoping import open_cases as ctem_open_cases
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -87,7 +89,9 @@ def _fix_key() -> str:
 
 
 def test_a_single_cve_device_signal_naming_a_fix_keys_on_the_cve_and_carries_the_fix() -> None:
-    fix = loop.fix_of(_signal("laptop-a", evidence={"cves": [CVE_A], "software": [PRODUCT], "recommended_update": FIX}))
+    fix = fix_resolution.fix_of(
+        _signal("laptop-a", evidence={"cves": [CVE_A], "software": [PRODUCT], "recommended_update": FIX})
+    )
     assert fix.key == f"patch:vulnerability/{CVE_A.lower()}"
     assert fix.title == f"Patch {CVE_A}"
     assert fix.aliases == (_fix_key(),)
@@ -95,13 +99,13 @@ def test_a_single_cve_device_signal_naming_a_fix_keys_on_the_cve_and_carries_the
 
 
 def test_a_single_cve_device_signal_without_a_fix_is_unchanged() -> None:
-    fix = loop.fix_of(_signal("laptop-a", evidence={"cves": [CVE_A], "software": [PRODUCT]}))
+    fix = fix_resolution.fix_of(_signal("laptop-a", evidence={"cves": [CVE_A], "software": [PRODUCT]}))
     assert fix.key == f"patch:vulnerability/{CVE_A.lower()}"
     assert fix.aliases == () and fix.extra_keys == ()
 
 
 def test_a_device_signal_naming_no_cve_keeps_its_device_key() -> None:
-    fix = loop.fix_of(_signal("laptop-a", evidence={"software": [PRODUCT], "recommended_update": FIX}))
+    fix = fix_resolution.fix_of(_signal("laptop-a", evidence={"software": [PRODUCT], "recommended_update": FIX}))
     assert fix.key == "patch:asset/laptop-a"
 
 
@@ -126,16 +130,16 @@ async def test_the_second_cve_of_one_fix_on_one_device_joins_the_first_cve_case(
 ) -> None:
     # The first CVE's case holds the fix key it was given (extra_keys); the second CVE's signal meets it by alias.
     first = _case([f"patch:vulnerability/{CVE_A.lower()}", _fix_key()], NOW - timedelta(days=1), title=f"Patch {CVE_A}")
-    second = loop.fix_of(
+    second = fix_resolution.fix_of(
         _signal("laptop-a", evidence={"cves": [CVE_B], "software": [PRODUCT], "recommended_update": FIX})
     )
 
     async def open_cases(*_a: object, **_k: object) -> list[CtemCase]:
         return [first]
 
-    monkeypatch.setattr(loop, "_open_cases", open_cases)
+    monkeypatch.setattr(ctem_open_cases, "read_open_cases", open_cases)
     db = cast("AsyncSession", _Cases([first]))
-    found = await loop._open_case_for_key(db, ORG, "cyber", second.key, second.aliases)
+    found = await ctem_open_cases.open_case_for_key(db, ORG, "cyber", second.key, second.aliases)
     assert found is first
     assert f"patch:vulnerability/{CVE_B.lower()}" in (first.keys or [])
 
@@ -143,7 +147,7 @@ async def test_the_second_cve_of_one_fix_on_one_device_joins_the_first_cve_case(
 @pytest.mark.asyncio
 async def test_a_two_cve_device_signal_joins_the_cve_case_holding_its_fix(monkeypatch: pytest.MonkeyPatch) -> None:
     first = _case([f"patch:vulnerability/{CVE_A.lower()}", _fix_key()], NOW - timedelta(days=1), title=f"Patch {CVE_A}")
-    both = loop.fix_of(
+    both = fix_resolution.fix_of(
         _signal("laptop-b", evidence={"cves": [CVE_A, CVE_B], "software": [PRODUCT], "recommended_update": FIX})
     )
     assert both.key == _fix_key()
@@ -151,8 +155,10 @@ async def test_a_two_cve_device_signal_joins_the_cve_case_holding_its_fix(monkey
     async def open_cases(*_a: object, **_k: object) -> list[CtemCase]:
         return [first]
 
-    monkeypatch.setattr(loop, "_open_cases", open_cases)
-    assert await loop._open_case_for_key(cast("AsyncSession", _Cases([first])), ORG, "cyber", both.key) is first
+    monkeypatch.setattr(ctem_open_cases, "read_open_cases", open_cases)
+    assert (
+        await ctem_open_cases.open_case_for_key(cast("AsyncSession", _Cases([first])), ORG, "cyber", both.key) is first
+    )
 
 
 @pytest.mark.asyncio
@@ -164,9 +170,9 @@ async def test_a_folded_device_key_no_longer_joins_a_cve_case(monkeypatch: pytes
     async def open_cases(*_a: object, **_k: object) -> list[CtemCase]:
         return [survivor]
 
-    monkeypatch.setattr(loop, "_open_cases", open_cases)
+    monkeypatch.setattr(ctem_open_cases, "read_open_cases", open_cases)
     db = cast("AsyncSession", _Cases([survivor]))
-    assert await loop._open_case_for_key(db, ORG, "cyber", "patch:asset/laptop-c") is None
+    assert await ctem_open_cases.open_case_for_key(db, ORG, "cyber", "patch:asset/laptop-c") is None
 
 
 @pytest.mark.asyncio
@@ -176,16 +182,16 @@ async def test_a_case_keyed_on_devices_alone_is_still_joined_by_its_device(monke
     async def open_cases(*_a: object, **_k: object) -> list[CtemCase]:
         return [device]
 
-    monkeypatch.setattr(loop, "_open_cases", open_cases)
+    monkeypatch.setattr(ctem_open_cases, "read_open_cases", open_cases)
     db = cast("AsyncSession", _Cases([device]))
-    assert await loop._open_case_for_key(db, ORG, "cyber", "patch:asset/laptop-d") is device
+    assert await ctem_open_cases.open_case_for_key(db, ORG, "cyber", "patch:asset/laptop-d") is device
 
 
 def test_join_keys_drop_device_keys_only_beside_a_cve_or_fix_key() -> None:
-    assert loop.join_keys(SimpleNamespace(keys=["patch:vulnerability/cve-1", "patch:asset/x"])) == [
+    assert join_keys.join_keys(SimpleNamespace(keys=["patch:vulnerability/cve-1", "patch:asset/x"])) == [
         "patch:vulnerability/cve-1"
     ]
-    assert loop.join_keys(SimpleNamespace(keys=["patch:asset/x", "patch:asset/y"])) == [
+    assert join_keys.join_keys(SimpleNamespace(keys=["patch:asset/x", "patch:asset/y"])) == [
         "patch:asset/x",
         "patch:asset/y",
     ]
@@ -196,7 +202,7 @@ def test_join_keys_drop_device_keys_only_beside_a_cve_or_fix_key() -> None:
 
 def test_text_cves_reads_nested_evidence_text() -> None:
     evidence = {"summary": f"Same exposure as the open case of {CVE_A.lower()}", "notes": [{"text": f"see {CVE_A}"}]}
-    assert loop.text_cves(evidence) == [CVE_A]
+    assert case_cves.text_cves(evidence) == [CVE_A]
 
 
 class _SweepSession:
@@ -230,7 +236,7 @@ async def test_the_sweep_folds_per_device_cases_whose_side_findings_name_the_cve
     devices = [_case([f"patch:asset/laptop-{n}"], NOW - timedelta(days=2, hours=-n)) for n in range(6)]
     merges: list[dict[str, Any]] = []
 
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import case_merge
 
     async def merge_cases(_session: object, **kw: Any) -> CtemCase:
         merges.append(kw)
@@ -239,13 +245,13 @@ async def test_the_sweep_folds_per_device_cases_whose_side_findings_name_the_cve
     async def nothing(*_a: object, **_k: object) -> None:
         return None
 
-    monkeypatch.setattr(store, "merge_cases", merge_cases)
-    monkeypatch.setattr(loop, "hold_key_lock", nothing)
+    monkeypatch.setattr(case_merge, "merge_cases", merge_cases)
+    monkeypatch.setattr(ctem_open_cases, "hold_key_lock", nothing)
     rows = [
         (d.id, {"summary": f"{PRODUCT} end of life, same exposure as {CVE_A}"}, f"laptop-{n}", f"laptop-{n}")
         for n, d in enumerate(devices)
     ]
-    merged = await loop.merge_open_duplicates(
+    merged = await duplicate_merge.merge_open_duplicates(
         cast("AsyncSession", _SweepSession([target, *devices], rows)), vertical="cyber", events=None, now=NOW
     )
     assert merged == 6

@@ -17,8 +17,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.cases import signal_admission
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 8, 13, 0, tzinfo=UTC)
@@ -67,10 +68,10 @@ def calls(monkeypatch):
     async def _off(_db, _lens):
         return False
 
-    from app.services import ctem_case_opening
+    from app.services.ctem.scoping import opening_pause
 
     monkeypatch.setattr(store, "evaluate", _evaluate)
-    monkeypatch.setattr(ctem_case_opening, "is_on", _off)
+    monkeypatch.setattr(opening_pause, "is_on", _off)
     return seen
 
 
@@ -82,7 +83,7 @@ def test_a_cve_or_an_opencti_threat_needs_remote_reads():
 async def test_a_new_cve_signal_is_recorded_new_without_any_read_inside_the_inbox(calls):
     row = _row("CVE-2024-3400", path="new_vulnerability", kind="vulnerability")
     with store.local_record_time_gate():
-        pending = await store.evaluate_after_record(_db(), row, created=True)
+        pending = await signal_admission.evaluate_after_record(_db(), row, created=True)
     assert calls == []
     assert row.state == "new" and row.decision is None
     assert pending is not None
@@ -91,21 +92,21 @@ async def test_a_new_cve_signal_is_recorded_new_without_any_read_inside_the_inbo
 async def test_a_resighted_cve_signal_is_decided_on_local_reads_inside_the_inbox(calls):
     row = _row("CVE-2024-3400", state="to_validate", path="new_vulnerability", kind="vulnerability")
     with store.local_record_time_gate():
-        await store.evaluate_after_record(_db(), row, created=False)
+        await signal_admission.evaluate_after_record(_db(), row, created=False)
     assert calls == [False]
 
 
 async def test_a_signal_without_cve_or_threat_is_decided_at_once_inside_the_inbox(calls):
     row = _row("langfuse.example.com")
     with store.local_record_time_gate():
-        await store.evaluate_after_record(_db(), row, created=True)
+        await signal_admission.evaluate_after_record(_db(), row, created=True)
     assert calls == [True]
     assert row.state == "to_validate"
 
 
 async def test_outside_the_inbox_the_gate_reads_remote_as_before(calls):
     row = _row("CVE-2024-3400", path="new_vulnerability", kind="vulnerability")
-    await store.evaluate_after_record(_db(), row, created=True)
+    await signal_admission.evaluate_after_record(_db(), row, created=True)
     assert calls == [True]
 
 
@@ -125,7 +126,8 @@ async def test_the_inventory_identifier_index_is_shared_across_delivery_sessions
 
 async def test_the_record_time_gate_of_a_cve_delivery_costs_no_remote_time(monkeypatch):
     """Perf guard: with a 1 s OpenCTI read stubbed in, a new CVE signal records in well under 20 ms."""
-    from app.services import ctem_case_opening, ctem_cve_software
+    from app.services.ctem.assets import cve_software as ctem_cve_software
+    from app.services.ctem.scoping import opening_pause
 
     async def _slow(*_a, **_k):
         import asyncio
@@ -150,13 +152,13 @@ async def test_the_record_time_gate_of_a_cve_delivery_costs_no_remote_time(monke
     monkeypatch.setattr(store, "_primary_assets", _none)
     monkeypatch.setattr(store, "default_scenario_reader", _none)
     monkeypatch.setattr(store, "read_scenarios", _scenarios)
-    monkeypatch.setattr(ctem_case_opening, "is_on", _off)
+    monkeypatch.setattr(opening_pause, "is_on", _off)
     timings = []
     for n in range(20):
         row = _row(f"CVE-2024-{1000 + n}", path="new_vulnerability", kind="vulnerability")
         started = time.perf_counter()
         with store.local_record_time_gate():
-            await store.evaluate_after_record(_db(), row, created=True)
+            await signal_admission.evaluate_after_record(_db(), row, created=True)
         timings.append(time.perf_counter() - started)
         assert row.state == "new"
     timings.sort()

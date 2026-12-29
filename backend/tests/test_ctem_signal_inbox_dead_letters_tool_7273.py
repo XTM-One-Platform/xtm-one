@@ -1,6 +1,6 @@
 """#7273: an agent lists the dead-lettered signal deliveries and their last error, not only their count.
 
-``get_ctem_pass_outcomes(inbox="dead_letters")`` answers ``ctem_signal_inbox.dead_letters`` for an
+``get_ctem_pass_outcomes(inbox="dead_letters")`` answers ``signal_inbox.dead_letters`` for an
 administrator; every other ``inbox`` reading says how many deliveries it leaves out. The error is the
 text of a failure, so what an agent reads of it carries no credential and nothing of the delivery.
 """
@@ -16,9 +16,9 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_signal_inbox as inbox
-from app.services import ctem_signal_inbox_metrics as metrics
 from app.services.ctem.core import pass_records
+from app.services.ctem.reporting import signal_inbox_metrics as metrics
+from app.services.ctem.signals import signal_inbox as inbox
 
 NOW = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
 

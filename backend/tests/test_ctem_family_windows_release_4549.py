@@ -27,10 +27,10 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.integrations.providers.opencti import deliveries as opencti
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_family_key_repair as repair
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.repairs import family_key_repair as repair
+from app.services.ctem.signals import listener, signals
+from app.services.ctem.signals import signal_listeners as listeners
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 CVE = "CVE-2026-454901"
@@ -88,7 +88,7 @@ def test_the_earlier_families_are_unchanged(ref: str, family: str) -> None:
     assert pa.software_family(ref) == family
 
 
-def _row() -> listeners.Listener:
+def _row() -> listener.Listener:
     return next(
         r
         for r in listeners.LISTENERS
@@ -129,12 +129,6 @@ def test_one_patch_tuesday_cve_gives_one_inside_signal_with_every_windows_produc
     assert sum(e.get(signals.SOFTWARE_VERSIONS_TOTAL_EVIDENCE, 0) for e in by_key.values()) == len(versioned)
     kept = {v for e in by_key.values() for v in e.get(signals.SOFTWARE_VERSIONS_EVIDENCE, [])}
     assert kept == set(versioned)
-
-
-def test_the_repair_version_is_bumped_for_the_new_rule() -> None:
-    # #5677 bumped it again for build tags; the repair still merges the #4549 siblings.
-    assert repair.UPGRADE_REPAIR_VERSION == "5677"
-    assert repair.UPGRADE_MARKER_KEY.endswith(":5677")
 
 
 def _split(org: uuid.UUID, family: str, source: str, n: int, **kw: Any) -> CtemSignal:

@@ -13,8 +13,9 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_side_findings as side
+from app.services.ctem.cases import case_side_findings as side
+from app.services.ctem.risks import case_keys
+from app.services.ctem.scoping import fix_resolution
 
 DEVICE = {
     "subject": "lapt-0042",
@@ -41,7 +42,7 @@ def test_the_cve_written_in_prose_only_is_structured() -> None:
     (finding,) = side.parse([{**DEVICE, "evidence": "Same end-of-life runtime as cve-2023-38180 on this laptop"}])
     assert finding.evidence["cves"] == ["CVE-2023-38180"]
     assert finding.evidence["summary"].startswith("Same end-of-life runtime")
-    assert loop.signal_cves(_signal(finding)) == ["CVE-2023-38180"]
+    assert case_keys.signal_cves(_signal(finding)) == ["CVE-2023-38180"]
 
 
 def test_the_structured_cves_and_fix_are_kept() -> None:
@@ -55,7 +56,7 @@ def test_a_cve_key_already_in_the_evidence_wins_over_the_text() -> None:
     raw = {**DEVICE, "evidence": {"cve": "CVE-2024-0001", "summary": "also mentions CVE-2024-0002"}}
     (finding,) = side.parse([raw])
     assert "cves" not in finding.evidence
-    assert loop.signal_cves(_signal(finding)) == ["CVE-2024-0001"]
+    assert case_keys.signal_cves(_signal(finding)) == ["CVE-2024-0001"]
 
 
 def test_a_finding_with_no_cve_is_unchanged() -> None:
@@ -69,10 +70,10 @@ def test_a_device_found_on_a_cve_case_inherits_its_cve() -> None:
     (finding,) = side.parse([{**DEVICE, "evidence": "same runtime"}])
     kept = side.inherited(finding, case)
     assert kept.evidence["cves"] == ["CVE-2023-38180"]
-    assert loop.signal_cves(_signal(kept, case.id)) == ["CVE-2023-38180"]
+    assert case_keys.signal_cves(_signal(kept, case.id)) == ["CVE-2023-38180"]
     # The device joins the CVE's case instead of its own patch:asset/<device> case.
-    assert loop.fix_of(_signal(kept, case.id)).key == "patch:vulnerability/cve-2023-38180"
-    assert loop.fix_of(_signal(finding)).key.startswith("patch:asset/")
+    assert fix_resolution.fix_of(_signal(kept, case.id)).key == "patch:vulnerability/cve-2023-38180"
+    assert fix_resolution.fix_of(_signal(finding)).key.startswith("patch:asset/")
 
 
 def test_inheritance_needs_the_same_exposure() -> None:

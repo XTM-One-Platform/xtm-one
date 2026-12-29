@@ -858,7 +858,7 @@ def register(
                 [],
                 {},
             )
-        from app.services.ctem_validation_scenario import same_payload
+        from app.services.ctem.validation.validation_scenario import same_payload
 
         recorded = safety or {}
         unsafe_lines = [
@@ -1670,7 +1670,7 @@ def register(
         #5529: a case launch passes its case and the approved inject set; the answer is the sentence the
         launch note carries when no played set could be recorded, else empty.
         """
-        from app.services import ctem_validation_window
+        from app.services.ctem.validation import validation_window as ctem_validation_window
 
         notes: list[str] = []
         await ctem_validation_window.declare(
@@ -1692,7 +1692,7 @@ def register(
         One case still validating *scenario_id*: its id (the launch runs in place). Several: a
         refusal naming them, nothing written. None: ``("", "")``, the generic sample copy.
         """
-        from app.services.ctem_copy_simulation import launching_cases
+        from app.services.ctem.validation.copy_simulation import launching_cases
 
         cases = await launching_cases(scenario_id)
         if len(cases) > 1:
@@ -1761,7 +1761,7 @@ def register(
             guard = _CaseLaunchGuard()
             approved: list[str] | None = None
             if case_ref:
-                from app.services.ctem_copy_simulation import (
+                from app.services.ctem.validation.copy_simulation import (
                     approved_injects,
                     case_gate,
                     filed_activations,
@@ -1810,7 +1810,7 @@ def register(
                     )
                     if approved is not None and _OUTSIDE_APPROVED in case_note:
                         # #5684: never a silent end; the case's own gate is the path to run those injects.
-                        from app.services.ctem_copy_simulation import case_gate_owner, case_gate_request
+                        from app.services.ctem.validation.copy_simulation import case_gate_owner, case_gate_request
 
                         outside = [i for i in dict.fromkeys(chosen) if i not in approved]
                         owner = await case_gate_owner(case_ref)

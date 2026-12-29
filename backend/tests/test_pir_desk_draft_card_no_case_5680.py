@@ -19,9 +19,9 @@ import pytest
 from app.agents import opencti_pir_desk as desk
 from app.agents.builtin_agents import BUILTIN_ASSIGNMENTS
 from app.core.config import settings
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
 from app.services import work_item_ctem_case as ctem_case
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization import profile as oc
 
 CTEM_CASE = uuid.UUID("6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f")

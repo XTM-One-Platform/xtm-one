@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import signal_resync as opencti_resync
-from app.services import ctem_signal_purge as purge
-from app.services import ctem_signal_resync as resync
+from app.services.ctem.scheduling import signal_purge as purge
+from app.services.ctem.scheduling import signal_resync as resync
 from tests.test_ctem_purge_module_artifacts_2857 import ADMIN, _sessions, job  # noqa: F401 (fixture)
 
 WORLD = [w.key for w in resync.ENTITY_WINDOWS]

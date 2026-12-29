@@ -21,12 +21,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_side_findings as side
-from app.services import ctem_cve_software
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_backfill as backfill
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signals as signals
+from app.services.ctem.assets import cve_software as ctem_cve_software
+from app.services.ctem.cases import case_side_findings as side
+from app.services.ctem.cases import side_finding_record, signal_admission, signal_record
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 15, 23, 0, tzinfo=UTC)
@@ -94,13 +93,13 @@ async def test_a_tool_side_finding_is_recorded_for_the_person_and_names_the_agen
         async def begin_nested(self):  # type: ignore[no-untyped-def]
             yield self
 
-    monkeypatch.setattr(signals, "record_signal", _record)
-    monkeypatch.setattr(store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), trigger_path="new_vulnerability")
     (finding,) = side.parse(
         [{"subject": "pc-042", "subject_kind": "asset", "trigger_path": "new_exposure", "source": "defender"}]
     )
-    event, why = await side.record(
+    event, why = await side_finding_record.record(
         _Db(), case, finding, actor=AGENT, now=NOW, recorded_via="tool", agent_id=AGENT, recorded_by=str(USER)
     )
     assert why is None
@@ -109,15 +108,15 @@ async def test_a_tool_side_finding_is_recorded_for_the_person_and_names_the_agen
     # The history event keeps the agent as its actor.
     assert event.actor == AGENT
     # Without a person (a listener, the re-scope sweep) the actor records, as before.
-    await side.record(_Db(), case, finding, actor="system", now=NOW)
+    await side_finding_record.record(_Db(), case, finding, actor="system", now=NOW)
     assert seen[-1]["recorded_by"] == "system"
 
 
 def test_the_case_tool_and_the_agent_close_pass_the_person() -> None:
     import inspect
 
-    from app.services import ctem_cases_store
     from app.services.builtin_tools import ctem_cases as tools
+    from app.services.ctem.cases import cases_store as ctem_cases_store
 
     source = inspect.getsource(tools.build_ctem_case_tools)
     assert "recorded_by=str(scope)" in source and "recorded_for=str(scope)" in source
@@ -170,37 +169,3 @@ async def test_the_cve_score_is_read_and_decides_the_score_check(
 
 
 # -- the heal ----------------------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_the_recheck_decides_again_a_held_row_its_agent_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
-    held = SimpleNamespace(
-        id=uuid.uuid4(),
-        recorded_by=AGENT,
-        recorded_by_agent_id=AGENT,
-        state="watchlist",
-        decision={"reason_code": store.SCORE_MISSING_CODE},
-    )
-    decided: list[Any] = []
-
-    class _Db:
-        async def execute(self, _statement: Any) -> Any:
-            return SimpleNamespace(scalars=lambda: [held])
-
-    async def _prepare(_db: Any, rows: list[Any], **_kw: Any) -> None:
-        return None
-
-    async def _again(_db: Any, rows: list[Any], **_kw: Any) -> dict[str, int]:
-        decided.extend(rows)
-        return {"case": len(rows)}
-
-    monkeypatch.setattr(store, "prepare_cve_reads", _prepare)
-    monkeypatch.setattr(store, "_decide_again", _again)
-    counts = await store.recheck_score_missing(_Db(), organization_id=uuid.uuid4(), since=NOW)  # type: ignore[arg-type]
-    assert decided == [held] and counts == {"case": 1}
-
-
-def test_the_boot_pass_runs_again_for_5723() -> None:
-    # #5986 bumped the version again: the boot pass still runs after 5723.
-    assert backfill.UPGRADE_REPAIR_VERSION not in ("4876", "4644")
-    assert backfill.UPGRADE_MARKER_KEY.endswith(f":{backfill.UPGRADE_REPAIR_VERSION}")

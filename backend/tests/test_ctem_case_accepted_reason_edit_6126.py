@@ -20,11 +20,12 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_case_audit_view as audit_view
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
-from app.services.ctem_case_loop import PendingEvents
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import case_audit_view as audit_view
+from app.services.ctem.risks import close_reasons
+from app.services.ctem.scoping.pending_events import PendingEvents
 
 NOW = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
@@ -65,7 +66,7 @@ async def test_a_persons_reason_alone_edits_an_accepted_case_with_one_audited_ev
     assert case.accepted_reason == WORDS
     assert case.state == "accepted_risk" and case.state_since == since and case.accepted_until == until
     events = _events(db)
-    assert [(e.kind, e.actor, e.reason) for e in events] == [(store.ACCEPTED_REASON_KIND, PERSON, WORDS)]
+    assert [(e.kind, e.actor, e.reason) for e in events] == [(close_reasons.ACCEPTED_REASON_KIND, PERSON, WORDS)]
     # Structured, rendered through the catalog: never a stored English sentence (UX round 1 on #6132, B2).
     assert json.loads(events[0].evidence or "") == {"previous": DRAFTED, "relayed_by": None}
     assert events[0].at == NOW
@@ -135,6 +136,6 @@ def test_the_accepted_to_accepted_refusal_stays() -> None:
 
 
 def test_the_edit_is_on_the_audit_trail_as_a_change() -> None:
-    assert store.ACCEPTED_REASON_KIND in audit.CARRY_KINDS
-    assert store.ACCEPTED_REASON_KIND in audit.CHANGE_KINDS
-    assert len(store.ACCEPTED_REASON_KIND) <= 20  # ctem_case_events.kind is String(20)
+    assert close_reasons.ACCEPTED_REASON_KIND in audit.CARRY_KINDS
+    assert close_reasons.ACCEPTED_REASON_KIND in audit.CHANGE_KINDS
+    assert len(close_reasons.ACCEPTED_REASON_KIND) <= 20  # ctem_case_events.kind is String(20)

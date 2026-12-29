@@ -21,7 +21,8 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.models.organization_asset import OrganizationAssetSoftware
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import inventory_rows
 from app.services.inventory.asset_identity import SourceRecord, merge_software
 from app.services.software_names import normalize_software
 
@@ -42,9 +43,9 @@ def test_the_legacy_package_has_its_own_product() -> None:
 
 
 def test_the_legacy_product_never_matches_a_chromium_edge_case() -> None:
-    assert not versions.matches_case("Microsoft Edge", "Microsoft Corporation", "Microsoft Edge Legacy")
-    assert versions.matches_case("Microsoft Edge", "Microsoft Corporation", "Microsoft Edge")
-    assert versions.matches_case("Microsoft Edge", "Microsoft Corporation", "Microsoft Edge (x64)")
+    assert not inventory_rows.matches_case("Microsoft Edge", "Microsoft Corporation", "Microsoft Edge Legacy")
+    assert inventory_rows.matches_case("Microsoft Edge", "Microsoft Corporation", "Microsoft Edge")
+    assert inventory_rows.matches_case("Microsoft Edge", "Microsoft Corporation", "Microsoft Edge (x64)")
 
 
 def _row(asset: str, version: str, raw: str, product: str | None = None) -> dict[str, Any]:
@@ -82,7 +83,7 @@ async def test_an_asset_whose_only_edge_row_is_legacy_is_not_below_the_fix(monke
     async def read(*_a: Any, **_k: Any) -> list[dict[str, Any]]:
         return found
 
-    monkeypatch.setattr(versions, "_read_asset_rows", read)
+    monkeypatch.setattr(inventory_rows, "read_asset_rows", read)
     answer = await versions.read_running_versions(
         _Db(),  # type: ignore[arg-type]
         uuid.uuid4(),
@@ -104,7 +105,7 @@ async def test_an_asset_whose_only_edge_row_is_legacy_is_not_below_the_fix(monke
 
 def test_the_case_assets_leave_the_legacy_row_out() -> None:
     rows = [_row("legacy-only", LEGACY, "Microsoft.MicrosoftEdge"), _row("win32", "143.0.3650.80", "")]
-    states = versions.patch_product_states("Microsoft Edge", FIX, rows)
+    states = inventory_rows.patch_product_states("Microsoft Edge", FIX, rows)
     assert "legacy-only" not in states
     assert states["win32"]["seen"]["status"] == "fixed"
 
@@ -117,7 +118,7 @@ def _sql(clauses: tuple[Any, ...]) -> str:
 
 def test_a_row_stored_under_the_old_name_is_left_out_of_the_case_reads() -> None:
     # Rows written before #4244 hold product "Microsoft Edge" with raw_product Microsoft.MicrosoftEdge.
-    sql = _sql(versions.renamed_package_rows(OrganizationAssetSoftware))
+    sql = _sql(inventory_rows.renamed_package_rows(OrganizationAssetSoftware))
     assert "NOT" in sql
     assert "lower(organization_asset_software.raw_product) = 'microsoft.microsoftedge'" in sql
     assert "organization_asset_software.product_key != 'microsoft edge legacy'" in sql

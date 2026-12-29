@@ -16,9 +16,12 @@ from typing import Any, cast
 import pytest
 
 from app.integrations import signal_sources
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_code_findings, ctem_code_findings_sync, integration_tools
-from app.services.ctem_signal_sources import CODE_HOSTS, SURFACE_READERS, attack_surface_providers
+from app.services import integration_tools
+from app.services.ctem.scoping import surface_source
+from app.services.ctem.signals.signal_sources import CODE_HOSTS, SURFACE_READERS, attack_surface_providers
+from app.services.ctem.sources import code_findings as ctem_code_findings
+from app.services.ctem.sources import code_findings_sync as ctem_code_findings_sync
+from app.services.ctem.surface import attack_surface as surface
 from app.services.inventory.connectors import code
 
 INVENTED = "acme_forge"
@@ -36,7 +39,7 @@ def declared(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
 
 
 def test_the_attack_surface_readers_and_their_order() -> None:
-    assert list(surface.SUPPORTED_PROVIDERS) == ["shodan", "censys", "gti"]
+    assert list(surface_source.SUPPORTED_PROVIDERS) == ["shodan", "censys", "gti"]
     assert set(SURFACE_READERS) == set(attack_surface_providers())
     assert {p: import_module(m).READER.provider for p, m in SURFACE_READERS.items()} == {p: p for p in SURFACE_READERS}
 
@@ -62,7 +65,7 @@ async def test_a_declared_reader_is_built_with_the_credential_of_the_owner(
     db = cast(Any, SimpleNamespace(get=_get))
     reader: Any = await surface._reader_of(db, str(uuid.uuid4()))
     assert reader == ("reader", "key")
-    assert list(surface.SUPPORTED_PROVIDERS) == ["shodan", INVENTED, "censys", "gti"]
+    assert list(surface_source.SUPPORTED_PROVIDERS) == ["shodan", INVENTED, "censys", "gti"]
 
 
 async def test_a_declared_code_host_is_read_with_its_own_functions(declared: ModuleType) -> None:

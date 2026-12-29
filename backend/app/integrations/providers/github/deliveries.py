@@ -11,13 +11,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import source_events
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.ctem.signals.deliveries import SourceDeliveries
 
 from . import dependabot_close_guard as guard
 
 if TYPE_CHECKING:
-    from app.services.ctem_signal_listeners import Listener
+    from app.services.ctem.signals.listener import Listener
 
 #: The Dependabot alert deliveries that close the members the alert's signal holds on its case.
 DEPENDABOT_CLOSING_EVENTS: tuple[str, ...] = (
@@ -334,7 +335,7 @@ def repository_scope(repository: Mapping[str, Any]) -> dict[str, bool]:
     """#4205: whether the delivery's repository is a fork or archived, the flags the GitHub asset sync
     leaves out by default (``keep_repository``), so the scope gate tells a repository the sync never
     imports from one it has not imported yet. Only a true flag is written."""
-    from app.services.ctem_scope_gate import REPOSITORY_ARCHIVED, REPOSITORY_FORK
+    from app.services.ctem.scoping.scope_gate import REPOSITORY_ARCHIVED, REPOSITORY_FORK
 
     flags = {REPOSITORY_FORK: repository.get("fork") is True, REPOSITORY_ARCHIVED: repository.get("archived") is True}
     return {key: True for key, value in flags.items() if value}
@@ -436,13 +437,13 @@ async def close_dependabot(event_key: str, payload: Mapping[str, Any], integrati
     if not external_id:
         return
     if event_key not in guard.GUARDED_EVENTS:
-        await listeners.close_at_source("github", external_id)
+        await source_events.close_at_source("github", external_id)
         return
     verdict = await guard.check(payload, integration_id)
     if verdict.action == guard.CLOSE:
-        await listeners.close_at_source("github", external_id, note=verdict.note)
+        await source_events.close_at_source("github", external_id, note=verdict.note)
     elif verdict.action == guard.CONTRADICTION:
-        await listeners.contradict_at_source("github", external_id, verdict.note, verdict.facts)
+        await source_events.contradict_at_source("github", external_id, verdict.note, verdict.facts)
 
 
 async def close_alert(event_key: str, payload: Mapping[str, Any], integration_id: str | None, _replay: bool) -> None:
@@ -450,7 +451,7 @@ async def close_alert(event_key: str, payload: Mapping[str, Any], integration_id
     if event_key in DEPENDABOT_CLOSING_EVENTS:
         await close_dependabot(event_key, payload, integration_id)
     else:
-        await listeners.close_at_source("github", scanning_alert_id(payload))
+        await source_events.close_at_source("github", scanning_alert_id(payload))
 
 
 def reopened_id(event_key: str, payload: Mapping[str, Any]) -> str:

@@ -2,7 +2,7 @@
 
 /**
  * Who a case Waiting for decision waits on (#1503, UX r1 B3 on #1515): the `by`
- * of its open wait (`ctem_case_audit.open_wait`: a gate's reason, or the actor of
+ * of its open wait (`case_audit.open_wait`: a gate's reason, or the actor of
  * a person's move into waiting_decision) is never printed raw. A user id the
  * directory resolves gives the person's name; anything else (a user the
  * directory does not return, a role, a policy or the loop's reason text) is "a

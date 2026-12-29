@@ -27,7 +27,7 @@ export const COORDINATION_RETENTION_DEFAULTS: CoordinationRetention = {
   shared_state_archive_days: 14,
   workset_resolved_days: 7,
   assignment_run_days: 90,
-  // CTEM signals, from their last sighting (backend services/ctem_signal_retention.py, #2581, #2726).
+  // CTEM signals, from their last sighting (backend services/ctem/scheduling/signal_retention.py, #2581, #2726).
   ctem_signal_discarded_days: 30,
   ctem_signal_watchlist_days: 90,
   ctem_signal_unmatched_days: 30,

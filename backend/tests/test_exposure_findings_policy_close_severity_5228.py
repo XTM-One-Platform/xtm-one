@@ -61,7 +61,7 @@ def test_a_check_id_still_wins_over_the_policy() -> None:
 
 def test_wiz_issue_rule_id_reaches_the_evidence() -> None:
     from app.integrations.providers.wiz import deliveries as wiz
-    from app.services import ctem_signal_listeners as listeners
+    from app.services.ctem.signals import signal_listeners as listeners
 
     row = next(r for r in listeners.LISTENERS if r.provider == "wiz" and r.source == "configuration")
     payload: dict[str, Any] = {
@@ -169,7 +169,7 @@ async def test_mark_fixed_at_source_without_ids_writes_nothing() -> None:
 
 async def test_wiz_sync_resolved_ids_fix_their_findings(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations.providers.wiz import signals
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import member_close
 
     seen: dict[str, Any] = {}
 
@@ -180,7 +180,7 @@ async def test_wiz_sync_resolved_ids_fix_their_findings(monkeypatch: pytest.Monk
         seen.update(kwargs)
         return 1
 
-    monkeypatch.setattr(ctem_case_loop, "close_signal_members", close)
+    monkeypatch.setattr(member_close, "close_signal_members", close)
     monkeypatch.setattr(ef, "mark_fixed_at_source", fixed)
     counts, _ = await signals.record_findings(_Db(), organization_id=uuid.uuid4(), opened=[], resolved=["wf-1", "wf-2"])
     assert counts["closed"] == 2

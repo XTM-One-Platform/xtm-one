@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_groups
+from app.services.ctem.core import groups as ctem_groups
 
 
 class _Result:

@@ -580,7 +580,7 @@ async def record_running_build(db: AsyncSession, *, claim: bool = True) -> None:
         return
     if deployed is None:
         return
-    from app.services.ctem_pass_release import schedule_ctem_pass_release
+    from app.services.ctem.scheduling.pass_release import schedule_ctem_pass_release
     from app.services.platform_events import publish
 
     if deployed.get("follow_up"):

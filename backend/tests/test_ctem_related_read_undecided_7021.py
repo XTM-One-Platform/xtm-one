@@ -17,12 +17,12 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
-from app.services import ctem_openaev_finding_relabel as relabel
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_backfill as backfill
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signals as signals
-from app.services.ctem_primary_assets import PrimaryAssetIndex
+from app.services.ctem.assets.primary_assets import PrimaryAssetIndex
+from app.services.ctem.repairs import openaev_finding_relabel as relabel
+from app.services.ctem.repairs import scope_gate_backfill as backfill
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signals
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 28, 8, 0, tzinfo=UTC)
@@ -214,7 +214,7 @@ async def test_the_ports_written_for_the_decision_go_with_it(
     slow: set[uuid.UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Left on an undecided row, they would hide the port finding that should wake it."""
-    from app.services import ctem_exposure_hold
+    from app.services.ctem.scoping import exposure_hold as ctem_exposure_hold
 
     row = _row(2)
     row.subject_label = "host2"

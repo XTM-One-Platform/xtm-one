@@ -17,10 +17,10 @@ import time
 from functools import partial
 from typing import Any
 
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
 from app.services.ctem.core import cpu_lanes
 from app.services.ctem.core.cpu_lanes import CPU_LANE_SIZE
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 
 #: One pass of the production-sized burst: the rows whose resolves were gathered at once.
 BURST = 40

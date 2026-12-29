@@ -16,8 +16,8 @@ from datetime import date
 from typing import Any
 
 from app.agents import opencti_pir_desk as desk
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signals as signals
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signals
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 21)

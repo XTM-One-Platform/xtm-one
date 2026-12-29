@@ -21,8 +21,7 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases_store as store
+from app.services.ctem.cases import close_cancel, validation_record
 from tests.test_ctem_exposure_source_age_4303 import NOW, _case, _Session
 
 
@@ -33,7 +32,7 @@ def _no_close_work(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _cancel(_db: Any, _case: Any, **_kw: Any) -> int:
         return 0
 
-    monkeypatch.setattr(store, "cancel_on_close", _cancel)
+    monkeypatch.setattr(close_cancel, "cancel_on_close", _cancel)
 
 
 async def _pass(case: Any, session: _Session | None = None, **kwargs: Any) -> dict[str, Any]:
@@ -46,7 +45,7 @@ async def _pass(case: Any, session: _Session | None = None, **kwargs: Any) -> di
         "now": NOW,
     }
     params.update(kwargs)
-    await loop.record_validation(session or _Session(), case, **params)  # type: ignore[arg-type]
+    await validation_record.record_validation(session or _Session(), case, **params)  # type: ignore[arg-type]
     entry: dict[str, Any] = case.validations[-1]
     return entry
 
@@ -128,11 +127,11 @@ async def test_a_simulation_run_stays_active() -> None:
 
 
 def test_markers_and_ref_timestamps() -> None:
-    assert loop.passive_read_marker("defender", "validation", "kql-query-1") == "kql"
-    assert loop.passive_read_marker("openaev", "retest", "scan-42") is None
-    found = loop.observed_at_from_ref("x-2026-12-14T06:46Z")
+    assert validation_record.passive_read_marker("defender", "validation", "kql-query-1") == "kql"
+    assert validation_record.passive_read_marker("openaev", "retest", "scan-42") is None
+    found = validation_record.observed_at_from_ref("x-2026-12-14T06:46Z")
     assert found is not None and found.isoformat() == "2026-12-14T06:46:00+00:00"
-    assert loop.observed_at_from_ref("no-time-here") is None
+    assert validation_record.observed_at_from_ref("no-time-here") is None
 
 
 @pytest.mark.asyncio

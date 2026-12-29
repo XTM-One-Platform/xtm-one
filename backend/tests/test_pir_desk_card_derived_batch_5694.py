@@ -28,8 +28,8 @@ import pytest
 
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_gate_order
 from app.services import work_item_ctem_case as ctem_case
+from app.services.ctem.decisions import gate_order as ctem_gate_order
 
 T1 = "f1e2d3c4-b5a6-4978-8a6b-5c4d3e2f1a0b"
 T2 = "a0b1c2d3-e4f5-4a6b-9c7d-8e9f0a1b2c3d"

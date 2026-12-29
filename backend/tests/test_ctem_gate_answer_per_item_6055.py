@@ -18,10 +18,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_gate_answer as answer
-from app.services import ctem_gate_order
 from app.services.builtin_tools import ctem_cases as tools_module
+from app.services.ctem.cases import gate_answers, open_gates, threat_package
+from app.services.ctem.decisions import gate_answer as answer
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 from tests.test_ctem_case_tools_budget import history  # noqa: F401 - fixture
 
@@ -68,7 +67,7 @@ def no_open_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
 
 
 def _case() -> CtemCase:
@@ -124,8 +123,8 @@ def test_unpaired_waited_keeps_the_key_rule_for_events_with_no_item() -> None:
     old = [_wait(case, NOW - timedelta(hours=1), None)]
     old.append(CtemCaseEvent(case_id=case.id, actor="x", kind="gate", at=NOW, from_value=GATE, to_value="answered"))
     # Pre-#6055 history: the newest event of the key is answered, whatever item asks.
-    assert answer.unpaired_waited(old, GATE) is None
-    assert answer.unpaired_waited(old, GATE, str(uuid.uuid4())) is None
+    assert gate_answers.unpaired_waited(old, GATE) is None
+    assert gate_answers.unpaired_waited(old, GATE, str(uuid.uuid4())) is None
 
 
 def test_another_items_answer_never_hides_this_items_wait() -> None:
@@ -138,8 +137,8 @@ def test_another_items_answer_never_hides_this_items_wait() -> None:
             case_id=case.id, actor="x", kind="gate", at=NOW, from_value=GATE, to_value="answered", work_item_id=first
         ),
     ]
-    assert answer.unpaired_waited(events, GATE, second) is events[1]
-    assert answer.unpaired_waited(events, GATE, first) is None
+    assert gate_answers.unpaired_waited(events, GATE, second) is events[1]
+    assert gate_answers.unpaired_waited(events, GATE, first) is None
 
 
 def test_same_gate_tells_two_items_of_one_key_apart() -> None:
@@ -160,8 +159,10 @@ def test_same_gate_tells_two_items_of_one_key_apart() -> None:
 async def test_the_run_records_the_answer_of_a_second_gate_of_the_key(history: SimpleNamespace) -> None:  # noqa: F811
     first, second = str(uuid.uuid4()), str(uuid.uuid4())
     for item in (first, second):
-        loop.record_gate(history.db, history.case, key=GATE, outcome="waited", by="full_gates", work_item_id=item)
-    loop.record_gate(
+        threat_package.record_gate(
+            history.db, history.case, key=GATE, outcome="waited", by="full_gates", work_item_id=item
+        )
+    threat_package.record_gate(
         history.db,
         history.case,
         key=GATE,

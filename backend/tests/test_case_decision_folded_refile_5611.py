@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models import decision_hooks
-from app.models.ctem_case import CtemCase, CtemCaseEvent
+from app.models.ctem_case import CtemCase
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
@@ -62,11 +62,6 @@ def test_covered_means_the_same_change() -> None:
 def test_the_card_no_longer_says_the_answer_decides_folded_changes() -> None:
     line = fold.folded_context_line([{"key": "k", "technique": "T1", "root_cause": "no_rule"}])
     assert line is not None and "decides them too" not in line and "asked again" in line
-
-
-def test_the_boot_repair_runs_again_for_5611() -> None:
-    assert fold.UPGRADE_REPAIR_VERSION == "5611-5558-3"
-    assert fold.UPGRADE_MARKER_KEY.endswith(":5611-5558-3")
 
 
 # -- PostgreSQL ------------------------------------------------------------------------------------
@@ -153,49 +148,6 @@ async def _open_cards(sessions: Any) -> dict[str, WorkItem]:
 
 
 @pytest.mark.integration
-async def test_three_folded_changes_are_refiled_after_the_host_is_approved(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _database() as sessions:
-        from app.core import database
-
-        monkeypatch.setattr(database, "async_session", sessions)
-        world = await _world(sessions)
-        host = await _decision(world, f"ctem:remediation:{world['case']}", {"ctem_case_id": str(world["case"])})
-        drafts = [("T1547.001", "no_rule"), ("T1059.001", "no_response"), ("T1003.001", "no_response")]
-        for technique, cause in drafts:
-            card = await _gap_card(world, technique, cause)
-            assert card["folded_into"] == host["id"]
-        assert set(await _open_cards(sessions)) == {f"ctem:remediation:{world['case']}"}
-
-        async with sessions() as session:
-            stored = await session.get(WorkItem, uuid.UUID(host["id"]))
-            assert stored is not None
-            stored.payload = {**(stored.payload or {}), "answer": {"option": "A", "label": "Apply"}}
-            await session.commit()
-        await wi.complete_work_item(host["id"], user_id=str(world["user"].id), result="applied", writer=WRITER)
-
-        cards = await _open_cards(sessions)
-        for technique, cause in drafts:
-            key = _gap_key(world["asset"], technique, cause)
-            assert key in cards, key
-            refiled = cards[key]
-            body = refiled.description or ""
-            assert f"process where name == {technique}" in body
-            assert host["id"] in body and "Re-filed (#5611)" in body
-            assert (refiled.payload or {})[fold.REFILED_FROM_KEY] == host["id"]
-            assert refiled.ask and len(refiled.ask["options"]) == 2
-        async with sessions() as session:
-            notes = (
-                await session.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == world["case"]))
-            ).scalars()
-            text_ = " ".join(str(n.reason or "") for n in notes)
-            assert "re-filed as their own cards" in text_ and drafts[0][0] in text_
-
-        # Idempotent: the boot repair finds nothing left to settle.
-        async with sessions() as session:
-            assert len(await fold.refile_ended_decisions(session, now=NOW)) == 0
-
-
-@pytest.mark.integration
 async def test_a_same_change_card_folds_and_is_answered_once(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _database() as sessions:
         from app.core import database
@@ -219,36 +171,3 @@ async def test_a_same_change_card_folds_and_is_answered_once(monkeypatch: pytest
         cards = await _open_cards(sessions)
         assert _gap_key(world["asset"], "T1059.001", "no_rule") not in cards
         assert _gap_key(world["asset"], "T1547.001", "no_rule") in cards
-
-
-@pytest.mark.integration
-async def test_the_boot_repair_refiles_a_decision_already_done() -> None:
-    async with _database() as sessions:
-        world = await _world(sessions)
-        key = _gap_key(world["asset"], "T1021.002", "no_rule")
-        async with sessions() as session:
-            decision = WorkItem(
-                id=uuid.uuid4(),
-                user_id=world["user"].id,
-                title="Decide the remediation",
-                description="brief",
-                payload={
-                    "ctem_case_id": str(world["case"]),
-                    fold.FOLDED_ARTEFACTS_KEY: [
-                        {"key": key, "title": "Gap T1021.002", "text": "Drafted rule X", "technique": "T1021.002"},
-                        {"key": "fleet-health:sla:x", "title": "SLA", "text": "briefing"},
-                    ],
-                },
-                status="done",
-                priority="high",
-                correlation_key=f"ctem:remediation:{world['case']}",
-                source="agent",
-                last_activity_at=NOW,
-            )
-            session.add(decision)
-            await session.commit()
-            refiled = await fold.refile_ended_decisions(session, now=NOW)
-            await session.commit()
-            assert [r.correlation_key for r in refiled] == [key]
-            assert "Drafted rule X" in (refiled[0].description or "")
-            assert await fold.refile_ended_decisions(session, now=NOW) == []

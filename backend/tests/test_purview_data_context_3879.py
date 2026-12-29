@@ -137,8 +137,8 @@ def test_suggest_over_a_failing_retention_catalog_is_not_an_error_3985(monkeypat
     import uuid
     from types import SimpleNamespace
 
-    from app.services import ctem_data_context as dc
-    from app.services import ctem_data_context_loop as loop
+    from app.services.ctem.cases import data_context_loop as loop
+    from app.services.ctem.scoping import data_context as dc
 
     async def names(_db, ids):
         return {g: g for g in ids}

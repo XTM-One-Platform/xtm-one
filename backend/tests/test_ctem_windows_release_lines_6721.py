@@ -13,13 +13,15 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import cve_reads
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
-from app.services import ctem_version_verdict as verdicts
-from app.services.ctem.assets import case_products, signal_facts
-from app.services.ctem_settled_devices import _at_or_above_fix
+from app.services.ctem.assets import case_products, inventory_rows, signal_facts
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import version_verdict as verdicts
+from app.services.ctem.assets.settled_devices import _at_or_above_fix
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.cases import case_fixes, mapped_cves, product_fix_repair, product_labels
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.risks import close_reasons
+from app.services.ctem.scoping import case_fix, fix_resolution
 
 NOW = datetime(2027, 1, 12, 9, 0, tzinfo=UTC)
 CVE = "CVE-2027-10001"
@@ -71,7 +73,7 @@ def _signal(fixes: Any = None) -> SimpleNamespace:
 
 def _states(fixed: Any, *builds: str, product: str = "Windows 11") -> list[str]:
     assets = [{"asset_id": f"a{i}", "name": f"host-{i}", "os_version": b, "source": "s"} for i, b in enumerate(builds)]
-    found = versions.patch_product_states(product, fixed, versions.os_rows(assets, product_label=product))
+    found = inventory_rows.patch_product_states(product, fixed, versions.os_rows(assets, product_label=product))
     return [found[f"host-{i}"]["seen"]["status"] for i in range(len(builds))]
 
 
@@ -92,7 +94,7 @@ def _table(
     entry = versions.os_unplaced_entries([{**a, "family": "Windows"} for a in unplaced]).get("host-1", {})
     for product, fixed in products:
         if assets := placed.get(product):
-            seen = versions.patch_product_states(product, fixed, versions.os_rows(assets, product_label=product))
+            seen = inventory_rows.patch_product_states(product, fixed, versions.os_rows(assets, product_label=product))
             entry = {"status": seen["host-1"]["seen"]["status"], "versions": [f"{product} {build}"]}
     entry |= {"version_reading": {"synced_at": "2027-01-11T00:00:00+00:00"}} if read is None else read
     return table.fold(
@@ -159,7 +161,7 @@ def test_one_fix_never_applies_to_another_build_line() -> None:
     ]
     assert versions.status_on_own_line("Windows 11", "10.0.26300.9974", [F25]) == (
         "not_comparable",
-        versions.FIX_NOT_KNOWN_FOR_LINE,
+        inventory_rows.FIX_NOT_KNOWN_FOR_LINE,
         None,
     )
     # A version that is no build ("22H2" sorts above every 10.0 build) is never read as fixed.
@@ -212,24 +214,26 @@ def test_one_product_name_keeps_the_fix_of_every_build_line() -> None:
 @pytest.mark.parametrize("last", [W26, "Windows 10 Version 1607"])
 def test_a_full_windows_advisory_fits_whatever_the_order(last: str) -> None:
     ordered = {**{p: f for p, f in ADVISORY.items() if p != last}, last: ADVISORY[last]}
-    offered = loop._with_product_fixes(loop.CaseFix(key="", kind="patch", title=""), {"fixes": ordered}).fixed_versions
+    offered = fix_resolution.with_product_fixes(
+        case_fix.CaseFix(key="", kind="patch", title=""), {"fixes": ordered}
+    ).fixed_versions
     assert offered == ADVISORY
 
 
 def test_past_the_limit_the_releases_the_devices_run_are_kept_first(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(signal_facts, "MAX_FIXED_PLATFORMS", 3)
     held = dict(list(ADVISORY.items())[:3])
-    merged = loop.merged_product_fixes(held, {W26: F26}, [F26])
+    merged = case_fixes.merged_product_fixes(held, {W26: F26}, [F26])
     assert len(merged) == 3
     assert merged[W26] == F26
-    assert loop.merged_product_fixes(merged, held, [F26]) == merged  # a second pass changes nothing
-    assert loop.merged_product_fixes(held, {W26: F26}) == held
+    assert case_fixes.merged_product_fixes(merged, held, [F26]) == merged  # a second pass changes nothing
+    assert case_fixes.merged_product_fixes(held, {W26: F26}) == held
 
 
 def test_the_pass_adds_the_missing_release_once_and_keeps_a_readable_title() -> None:
     case = _case(fixed_versions=dict(list(ADVISORY.items())[:12]))
     opencti = {CVE: [{"product": p, "fixed_version": f} for p, f in ADVISORY.items()]}
-    change = loop.repaired_product_fixes(case, [_signal()], opencti)
+    change = product_fix_repair.repaired_product_fixes(case, [_signal()], opencti)
     assert case.fixed_versions == ADVISORY
     assert (case.product_label, case.title) == ("Windows", "Patch Windows devices")
     # The note counts the fixes when the map does not fit the column, never a cut JSON.
@@ -237,21 +241,21 @@ def test_the_pass_adds_the_missing_release_once_and_keeps_a_readable_title() -> 
         f"{W25}: 12 fixes on 12 products",
         "Windows: 20 fixes on 20 products, 8 added or raised",
     )
-    assert loop.repaired_product_fixes(case, [_signal()], opencti) is None
+    assert product_fix_repair.repaired_product_fixes(case, [_signal()], opencti) is None
 
 
 def test_a_small_change_keeps_its_two_maps_in_the_note() -> None:
-    before, after = loop.fixes_change({W25: F25}, {W25: F25, W26: F26}, labels=(W25, "Windows"))
+    before, after = case_fixes.fixes_change({W25: F25}, {W25: F25, W26: F26}, labels=(W25, "Windows"))
     assert json.loads(before.partition(": ")[2]) == {W25: F25}
     assert json.loads(after.partition(": ")[2]) == {W25: F25, W26: F26}
 
 
 def test_the_family_label_stands_for_the_map_and_adds_no_product() -> None:
     fixes = {W25: F25, W26: F26, "Microsoft Edge": "150.0.1.1"}
-    assert loop.products_label(fixes, W25) == "Windows, Microsoft Edge"
-    assert loop.products_label(fixes, "Windows, Microsoft Edge") == "Windows, Microsoft Edge"
+    assert product_labels.products_label(fixes, W25) == "Windows, Microsoft Edge"
+    assert product_labels.products_label(fixes, "Windows, Microsoft Edge") == "Windows, Microsoft Edge"
     case = _case(fixed_versions=fixes, product_label="Windows, Microsoft Edge")
-    assert loop._replaces_label(case, W25) is False  # type: ignore[arg-type]
+    assert product_labels.replaces_label(case, W25) is False  # type: ignore[arg-type]
     assert [p for p, _f in case_products.case_products(case)] == list(fixes)
 
 
@@ -261,8 +265,8 @@ def test_a_fix_the_case_does_not_take_is_named_with_why(monkeypatch: pytest.Monk
 
     def record(product: str, fix: str) -> tuple[bool, list[str]]:
         given = [{"cve": CVE, "basis": "b", "product": product, "fixed_version": fix}]
-        written = loop.record_mapped_fixes(db, case, given, actor=None, now=NOW)
-        refused = loop.refused_fixes(case, given)
+        written = mapped_cves.record_mapped_fixes(db, case, given, actor=None, now=NOW)
+        refused = mapped_cves.refused_fixes(case, given)
         assert all((r["product"], r["fixed_version"]) == (product, fix) for r in refused)
         return written, [r["reason"] for r in refused]
 
@@ -400,16 +404,16 @@ def test_a_device_only_a_source_reads_is_compared_with_the_fix_of_its_line() -> 
 
 @pytest.mark.parametrize(
     ("version", "status", "reason"),
-    [(F25, "fixed", None), ("10.0.26200.1", "below_fixed", None), (F26, None, versions.FIX_NOT_KNOWN_FOR_LINE)],
+    [(F25, "fixed", None), ("10.0.26200.1", "below_fixed", None), (F26, None, inventory_rows.FIX_NOT_KNOWN_FOR_LINE)],
 )
 @pytest.mark.parametrize("product", ["", "Windows 11"])
 def test_a_retest_is_compared_with_the_fix_of_its_line(
     monkeypatch: pytest.MonkeyPatch, product: str, version: str, status: str | None, reason: str | None
 ) -> None:
-    from app.services import ctem_version_match
+    from app.services.ctem.assets import validated_versions
 
     read = {"asset": "host-1", "version": version, "product": product, "provider": "openaev", "at": NOW.isoformat()}
-    monkeypatch.setattr(ctem_version_match, "validated_versions", lambda _validations: [read])
+    monkeypatch.setattr(validated_versions, "validated_versions", lambda _validations: [read])
     keys = table.product_fix_keys(FIXES.items())
     found = table._validated_by_asset([], list(FIXES), None, keys)["host-1"]
     assert (found["status"], found["status_reason"]) == (status, reason)
@@ -549,11 +553,11 @@ def test_the_close_pass_keeps_a_case_with_a_device_on_a_line_without_a_fix() -> 
     assert _verdict(status="not_comparable") == close.EXPOSED
     # Its source's word alone, on the current record of the device, never settles that line.
     assert _verdict(status="not_comparable", settled_by_current=("defender", None)) == close.EXPOSED
-    assert _verdict(status="not_comparable", moved_past=True) == close.NOT_AFFECTED
+    assert _verdict(status="not_comparable", moved_past=True) == close_reasons.NOT_AFFECTED
     assert _verdict(status="below_fixed", moved_past=False) == close.EXPOSED
     # Another product keeps the rule of #6688.
     settled = _verdict(status="not_comparable", versions=["Other 1.2"], settled_by_current=("defender", None))
-    assert settled == close.NOT_AFFECTED
+    assert settled == close_reasons.NOT_AFFECTED
 
 
 @pytest.mark.parametrize(

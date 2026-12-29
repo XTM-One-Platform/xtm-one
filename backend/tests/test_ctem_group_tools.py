@@ -25,9 +25,7 @@ import pytest
 from app.api.v1 import helpers
 from app.core import database
 from app.core.config import settings
-from app.services import ctem_access, organizations
-from app.services import ctem_scope_gate_store as scope_gate
-from app.services import ctem_signals as signals
+from app.services import organizations
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 from app.services.builtin_tools import (
     AGENT_KEYED_BUILTIN_TOOL_IDS,
@@ -49,6 +47,9 @@ from app.services.builtin_tools.ctem_settings import (
     TICKET_BEHAVIORS_TOOL,
 )
 from app.services.builtin_tools.ctem_stage_assessment import STAGE_ASSESSMENT_TOOL
+from app.services.ctem.core import access as ctem_access
+from app.services.ctem.scoping import scope_gate_store as scope_gate
+from app.services.ctem.signals import signals
 from app.tools.base import ToolCall
 
 ORG = uuid.uuid4()

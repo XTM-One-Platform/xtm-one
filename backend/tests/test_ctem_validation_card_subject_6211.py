@@ -14,10 +14,10 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
-from app.services import ctem_validation_healthcheck as healthcheck
-from app.services import ctem_validation_scenario as scenario_mod
 from app.services import decision_ask
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import validation_healthcheck as healthcheck
+from app.services.ctem.validation import validation_scenario as scenario_mod
 from app.services.decision_ask import MAX_CONTEXT_CHARS, fit_sentences, lead_then_fit
 
 _QUESTION = "Run the FortiOS SSL VPN emulation on the edge firewalls to prove the exposure is closed?"

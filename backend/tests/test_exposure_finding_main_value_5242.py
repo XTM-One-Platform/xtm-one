@@ -16,9 +16,9 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.integrations.providers.openaev import deliveries as openaev
-from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_distribution_opencrq as opencrq
 from app.services import exposure_findings as ef
+from app.services.ctem.signals import signal_listeners as listeners
 
 HOST = "accenturestaging.example.org"
 

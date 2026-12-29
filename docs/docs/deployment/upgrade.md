@@ -63,6 +63,10 @@ These variables are no longer read. A deployment that still sets them gets no wa
 
 ## Version notes
 
+### CTEM on a release older than 1.261228.1
+
+If you use CTEM and run a release older than 1.261228.1, upgrade to 1.261228.1 first and let its worker finish its one-time corrections before you install a later release. Each correction writes a line `CTEM upgrade repair <name> ended` in the worker log; an error line names one that did not finish: restart the worker to run it again. The last one is `ctem-vulnerability-backfill` (about 16 minutes on a large platform). Later releases no longer hold these corrections. If you skip 1.261228.1, the platform works, but the cases, signals and decisions stored by the older release stay as they were.
+
 ### Single sign-on and SCIM provisioning require Enterprise Edition
 
 OpenID Connect, SAML and XTM Hub sign-in now need a Filigran license or a connected Enterprise Edition platform. On a deployment with neither, the sign-in page stops offering them after the upgrade and password sign-in is on, even where it had been turned off. The stored configuration is kept and applies again with a license.

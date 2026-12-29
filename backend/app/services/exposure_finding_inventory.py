@@ -306,11 +306,11 @@ async def reconcile(
 def reader_providers() -> frozenset[str]:
     """The providers whose findings reader reconciles here, so their "Assets from findings" option applies.
 
-    The scanner and EDR readers (``ctem_scanner_findings.READERS``) and the code readers
-    (``ctem_code_findings_sync.PROVIDERS``); the Sources page offers the option on those sources alone.
+    The scanner and EDR readers (``scanner_findings_sync.READERS``) and the code readers
+    (``code_findings_sync.PROVIDERS``); the Sources page offers the option on those sources alone.
     """
-    from app.services.ctem_code_findings_sync import PROVIDERS
-    from app.services.ctem_scanner_findings import READERS
+    from app.services.ctem.sources.code_findings_sync import PROVIDERS
+    from app.services.ctem.sources.scanner_findings_sync import READERS
 
     return frozenset({*READERS, *PROVIDERS})
 
@@ -321,7 +321,9 @@ def reader_covers(provider: str, path: str, name: str) -> bool:
     Read from the specs the reader records under: a source no spec takes (one that only comes by webhook) is not
     covered, so the reader's run says nothing of it.
     """
-    from app.services import ctem_code_findings, ctem_code_findings_sync, ctem_scanner_findings
+    from app.services.ctem.sources import code_findings as ctem_code_findings
+    from app.services.ctem.sources import code_findings_sync as ctem_code_findings_sync
+    from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 
     specs: tuple[ctem_code_findings.FindingSpec, ...]
     if provider in ctem_scanner_findings.READERS:

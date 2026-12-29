@@ -17,7 +17,7 @@ sensor data after the finding was last listed. No newer data, or no date at all,
 
 A source whose read gives no device dates (``activity`` not given to ``exposure_findings.record``) keeps the plain
 rule: no longer listed by a whole read is fixed. ``record`` applies this rule and stores its answer on the finding;
-``ctem_code_findings.record_findings`` closes no case member of a finding :func:`held_ids` names, so the finding and
+``code_findings.record_findings`` closes no case member of a finding :func:`held_ids` names, so the finding and
 its case never disagree.
 """
 

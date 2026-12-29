@@ -233,7 +233,7 @@ describe("the page of each gap", () => {
   });
 
   it("words every field the CTEM stages read", () => {
-    const scoring = readFileSync(join(process.cwd(), "..", "backend", "app", "services", "ctem_context_scoring.py"), "utf8");
+    const scoring = readFileSync(join(process.cwd(), "..", "backend", "app", "services", "ctem/core/context_scoring.py"), "utf8");
     const start = scoring.indexOf("STAGE_CONTEXT_FIELDS: dict");
     const tuples = scoring.slice(start, scoring.indexOf("\n}\n", start)).match(/\([^)]*\)/g) ?? [];
     const read = new Set(tuples.flatMap((tuple) => tuple.match(/[a-z_.]{3,}/g) ?? []));

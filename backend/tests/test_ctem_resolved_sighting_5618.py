@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening as case_opening
-from app.services import ctem_resolved_sighting as sighting
+from app.services.ctem.cases import case_open, opening_budget
+from app.services.ctem.scoping import admission, open_cases, opening_pause, pending_events
+from app.services.ctem.scoping import resolved_sighting as sighting
 from app.services.organization.profile import AttackSurfacePass
 
 if TYPE_CHECKING:
@@ -176,12 +176,12 @@ def opening(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def no_exposure_case(*_a: object, **_k: object) -> None:
         return None
 
-    from app.services import ctem_case_drift_declared as drift
+    from app.services.ctem.cases import case_drift_declared as drift
 
-    monkeypatch.setattr(case_opening, "is_on", is_on)
-    monkeypatch.setattr(case_opening, "take_opening_token", take)
-    monkeypatch.setattr(loop, "hold_key_lock", no_lock)
-    monkeypatch.setattr(loop, "_exposure_case", no_exposure_case)
+    monkeypatch.setattr(opening_pause, "is_on", is_on)
+    monkeypatch.setattr(opening_budget, "take_opening_token", take)
+    monkeypatch.setattr(open_cases, "hold_key_lock", no_lock)
+    monkeypatch.setattr(case_open, "_exposure_case", no_exposure_case)
     monkeypatch.setattr(drift, "drop_if_declared", not_declared)
     monkeypatch.setattr(sighting, "resolved_case_for_key", resolved)
     monkeypatch.setattr(sighting, "known_exposure", known)
@@ -197,12 +197,14 @@ def _db(session: _Session) -> AsyncSession:
 async def test_no_new_fact_opens_no_case_and_records_the_sighting(opening: dict[str, Any]) -> None:
     session = _Session()
     signal = _signal(last_seen=(PROVEN - timedelta(days=20)).isoformat())
-    assert await loop.open_from_signal(_db(session), signal, events=loop.PendingEvents(), now=NOW) is None
+    assert (
+        await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=NOW) is None
+    )
     assert opening["taken"] == 0  # no case, so no gate and no SLA
     assert signal.state == "watchlist"
     assert signal.case_id is None
     decision = signal.decision or {}
-    assert decision["reason_code"] == loop.RESOLVED_NO_NEW_FACT_CODE == "resolved_no_new_fact"
+    assert decision["reason_code"] == admission.RESOLVED_NO_NEW_FACT_CODE == "resolved_no_new_fact"
     assert decision["reason_params"]["case_id"] == str(opening["resolved"].id)
     events = [r for r in session.added if isinstance(r, CtemCaseEvent)]
     assert [(e.case_id, e.kind, e.to_value) for e in events] == [(opening["resolved"].id, "signal", "held_closed")]
@@ -213,14 +215,14 @@ async def test_no_new_fact_opens_no_case_and_records_the_sighting(opening: dict[
 @pytest.mark.asyncio
 async def test_a_new_port_goes_on_to_open_a_case(opening: dict[str, Any]) -> None:
     signal = _signal(ports=["443/tcp", "3389/tcp"])
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
 
 
 @pytest.mark.asyncio
 async def test_an_active_read_goes_on_to_open_a_case(opening: dict[str, Any]) -> None:
     signal = _signal(passive=False)
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
 
 
@@ -228,7 +230,7 @@ async def test_an_active_read_goes_on_to_open_a_case(opening: dict[str, Any]) ->
 async def test_a_sighting_past_the_window_goes_on_to_open_a_case(opening: dict[str, Any]) -> None:
     late = PROVEN + timedelta(days=95)
     signal = _signal(last_seen=late.isoformat())
-    await loop.open_from_signal(_db(_Session()), signal, now=late)
+    await case_open.open_from_signal(_db(_Session()), signal, now=late)
     assert opening["taken"] == 1 and signal.state == "confirmed"
 
 
@@ -236,5 +238,5 @@ async def test_a_sighting_past_the_window_goes_on_to_open_a_case(opening: dict[s
 async def test_no_resolved_case_on_the_key_opens_as_before(opening: dict[str, Any]) -> None:
     opening["resolved"] = None
     signal = _signal()
-    await loop.open_from_signal(_db(_Session()), signal, now=NOW)
+    await case_open.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"

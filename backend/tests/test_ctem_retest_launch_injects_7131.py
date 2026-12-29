@@ -20,11 +20,11 @@ from app.models.chat import Conversation, Message
 from app.models.decision import Decision
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_retest_launches as launches
 from app.services import decision_router, work_item_chat_answer
 from app.services import work_item as wi
 from app.services.builtin_tools import build_work_item_tools
 from app.services.company_managed_writes import person_writer
+from app.services.ctem.validation import retest_launches as launches
 from app.services.decision_ask import card_revision, full_context
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database

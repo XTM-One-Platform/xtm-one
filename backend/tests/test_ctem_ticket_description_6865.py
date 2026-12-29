@@ -18,9 +18,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticket_contract as contract
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
+from app.services.ctem.ticketing import ticket_contract as contract
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticketing as tk
 from tests.test_ctem_ticket_ownership_6448 import (  # noqa: F401
     APPROVED,
     BASE,
@@ -174,7 +174,7 @@ async def test_the_severity_shown_by_the_case_is_the_current_one(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("waived", [False, True])
 async def test_the_assets_a_policy_leaves_off_stay_off(monkeypatch: pytest.MonkeyPatch, waived: bool) -> None:
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     async def _scope(_db: Any, _case: Any, *, policy: Any = None, now: Any = None) -> dict[str, Any]:
         return {"names": ["web-1"] if policy else ["web-1", "excluded-9"], "more": 0}
@@ -392,7 +392,7 @@ async def test_a_refused_description_is_an_error_until_it_is_written(sync: Sync)
 
 @pytest.mark.asyncio
 async def test_an_inventory_that_does_not_answer_never_empties_the_asset_list(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     case, tracker = _case(), Reworded()
     db = cast(AsyncSession, Session(case))

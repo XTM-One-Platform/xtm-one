@@ -514,7 +514,9 @@ def test_the_migration_helpers_run_the_migrations_job_and_most_modules_do_not(re
     chain = selection.migration_chain_modules(repository)
     assert {"app.core.migration_ddl", "app.core.config", "app.core.database", "app.models"} <= chain
     assert "app.core.url_identity" in chain  # a validator of Settings(), built as env.py loads config
-    assert len(chain) < len([name for name in repository.modules if name.startswith("app")]) / 3
+    # A third until #7232: the CTEM modules now import each other at the top of the file, so the one step counted
+    # through a loaded module's functions loads them together. A guard against the chain reaching all of ``app``.
+    assert len(chain) < len([name for name in repository.modules if name.startswith("app")]) * 0.6
     assert selection.migrations_reason(["backend/app/core/migration_ddl.py"], repository)
     assert selection.migrations_reason(["backend/app/services/video_studio/encoder.py"], repository) is None
 

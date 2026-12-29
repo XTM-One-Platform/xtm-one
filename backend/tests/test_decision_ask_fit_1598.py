@@ -8,9 +8,9 @@ never states its blindness twice when the agent already wrote it.
 
 from __future__ import annotations
 
-from app.services import ctem_remediation_decision as rd
-from app.services import ctem_version_match as matching
+from app.services.ctem.assets import version_match as matching
 from app.services.ctem.core import card_leads
+from app.services.ctem.decisions import remediation_decision as rd
 from app.services.ctem.signals import version_card
 from app.services.decision_ask import CUT_MARK, MAX_CONTEXT_CHARS, MAX_LABEL_CHARS, fit, normalize_ask
 

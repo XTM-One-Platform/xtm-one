@@ -16,13 +16,12 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_control_source_members as source
+from app.services.ctem.cases import control_members, source_control_reads
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 NOW = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
 KEY = "restore_control:control/scid-2010"
-RECOVERED = f"{loop.CONTROL_MEMBER_RECOVERED}: an earlier read"
+RECOVERED = f"{control_members.CONTROL_MEMBER_RECOVERED}: an earlier read"
 
 
 class _Result:
@@ -78,8 +77,8 @@ def _issue(member: tuple[Any, Any]) -> str:
 
 async def _reconcile(db: _Session, devices: list[str], *, keys: list[str] | None = None) -> int:
     case: Any = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), keys=keys or [KEY])
-    answer = source.SourceRead(devices=devices, details={}, tried_at="2026-12-23T07:59:00+00:00")
-    return await loop._reconcile_control_members(db, case, KEY, answer, now=NOW)  # type: ignore[arg-type]
+    answer = source_control_reads.SourceRead(devices=devices, details={}, tried_at="2026-12-23T07:59:00+00:00")
+    return await control_members._reconcile_control_members(db, case, KEY, answer, now=NOW)  # type: ignore[arg-type]
 
 
 async def test_a_coverage_gap_the_read_does_not_list_stays_open() -> None:
@@ -97,8 +96,8 @@ async def test_a_member_of_this_control_the_read_no_longer_lists_still_closes() 
     assert a[1].open and not b[1].open and gap[1].open
     (event,) = db.added
     assert event.kind == "issue_closed" and event.issue == _issue(b)
-    assert event.reason.startswith(loop.CONTROL_MEMBER_RECOVERED)
-    assert source.SOURCE_LABEL in event.reason and "2026-12-23T07:59:00" in event.reason
+    assert event.reason.startswith(control_members.CONTROL_MEMBER_RECOVERED)
+    assert source_control_reads.SOURCE_LABEL in event.reason and "2026-12-23T07:59:00" in event.reason
 
 
 async def test_a_signal_of_another_control_stays_open() -> None:
@@ -125,7 +124,7 @@ async def test_a_coverage_gap_a_control_read_closed_reopens_once() -> None:
     assert gap[1].open
     (event,) = db.added
     assert event.kind == "issue_reopened" and event.issue == _issue(gap)
-    assert event.reason.startswith(loop.COVERAGE_GAP_NOT_MEASURED)
+    assert event.reason.startswith(control_members.COVERAGE_GAP_NOT_MEASURED)
 
     # The next read leaves it open, and a later close by anything else is never undone.
     db = _Session([a, gap], [(_issue(gap), RECOVERED), (_issue(gap), event.reason)])

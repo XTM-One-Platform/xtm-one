@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_patch_case_title as titles
+from app.services.ctem.cases import patch_case_title as titles
 
 LINES = {"macOS": ["26.7.3", "27.2.1"]}
 

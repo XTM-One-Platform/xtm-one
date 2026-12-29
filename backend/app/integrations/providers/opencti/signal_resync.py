@@ -12,8 +12,9 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
+from app.services.ctem.cases import source_events
+from app.services.ctem.scheduling import signal_resync as resync
+from app.services.ctem.signals import signal_listeners as listeners
 
 from .deliveries import OPENCTI_EXTENSION
 from .pir import _build_pir_context_filters
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 PAGE = 200
 #: The OpenCTI entity types the live listener reads as entities.
 WORLD_TYPES: tuple[str, ...] = tuple(w.entity_type for w in resync.ENTITY_WINDOWS)
-#: The listener object type of each OpenCTI entity type (``ctem_signal_listeners.LISTENERS``).
+#: The listener object type of each OpenCTI entity type (``signal_listeners.LISTENERS``).
 _STIX_TYPE: dict[str, str] = {
     "Threat-Actor-Individual": "threat-actor",
 }
@@ -145,7 +146,7 @@ def _route_error(err: str) -> str:
 
 
 async def _pages(gql: Any, query: str, variables: dict[str, Any], root: str, out: dict[str, Any]) -> Any:
-    """Yield the nodes of *root*, page by page, up to ``ctem_signal_resync.MAX_PER_ROUTE``; an error lands in *out*."""
+    """Yield the nodes of *root*, page by page, up to ``signal_resync.MAX_PER_ROUTE``; an error lands in *out*."""
     after: str | None = None
     taken = 0
     while taken < resync.MAX_PER_ROUTE:
@@ -183,7 +184,8 @@ async def _excluded_listener_paths(sessions: Any) -> set[str]:
     ``note_event`` drops such a delivery without a word, so a route read on one would
     say N read, 0 recorded with no reason; the resync skips it and says why instead.
     """
-    from app.services.ctem_signal_sources import PATH_SOURCES, excluded_sources, is_excluded
+    from app.services.ctem.signals.signal_sources import excluded_sources, is_excluded
+    from app.services.ctem.signals.source_paths import PATH_SOURCES
     from app.services.organizations import get_primary
 
     try:
@@ -213,7 +215,7 @@ async def resync_world(
     later routes: each says :data:`AUTH_REFUSED` once. *on_route* is awaited with each
     route's key and counts the moment that route ends, skipped ones included (#2996).
     """
-    notify = note or listeners.note_event
+    notify = note or source_events.note_event
     windows = windows or resync.default_spans()
     at = now or datetime.now(UTC)
     off_paths = await _excluded_listener_paths(sessions)
@@ -269,7 +271,7 @@ async def _pir_scope(sessions: Any) -> dict[str, int]:
     from sqlalchemy import select
 
     from app.models.organization_pir import OrganizationPir
-    from app.services.ctem_platform_sources import pir_path_selections
+    from app.services.ctem.sources.platform_sources import pir_path_selections
 
     async with sessions() as db:
         selected = {pid for ids in (await pir_path_selections(db)).values() for pid in ids}
@@ -298,9 +300,9 @@ async def resync_pir(
     for any PIR path, or a match below its PIR's minimum is never delivered live,
     so the resync leaves it too (``below_minimum`` counts the latter).
     """
-    from app.services.ctem_signal_sources import PIR_PATHS
+    from app.services.ctem.signals.signal_sources import PIR_PATHS
 
-    notify = note or listeners.note_event
+    notify = note or source_events.note_event
     windows = windows or resync.default_spans()
     out = resync.route_counts("pir", windows)
     out["below_minimum"] = 0
@@ -353,7 +355,7 @@ async def resync_third_party(
     """Path 11: the reports naming a tracked organization's OpenCTI identity, one signal per organization."""
     from app.services.organizations import list_organizations
 
-    notify = note or listeners.note_tracked_organizations
+    notify = note or source_events.note_tracked_organizations
     windows = windows or resync.default_spans()
     out = resync.route_counts("third_party", windows)
     since = resync.window_start(now or datetime.now(UTC), windows.get("third_party"))

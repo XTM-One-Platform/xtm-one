@@ -25,8 +25,8 @@ from app.agents import builtin_agents as ba
 from app.api.v1.ctem_cases import CaseValidation
 from app.core.config import Settings
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import validation_record
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 
@@ -65,7 +65,7 @@ async def _record(case: CtemCase, session: _Session | None = None, **kwargs: Any
         "now": NOW,
     }
     params.update(kwargs)
-    await loop.record_validation(session or _Session(), case, **params)  # type: ignore[arg-type]
+    await validation_record.record_validation(session or _Session(), case, **params)  # type: ignore[arg-type]
     return case.validations[-1]
 
 
@@ -170,10 +170,10 @@ async def test_a_bad_source_is_refused(kwargs: dict[str, Any], match: str) -> No
 
 
 def test_observed_at_reads_a_date_a_z_time_and_a_naive_time_as_utc() -> None:
-    assert loop.parse_observed_at("2026-12-01") == datetime(2026, 12, 1, tzinfo=UTC)
-    assert loop.parse_observed_at("2026-12-01T10:00:00Z") == datetime(2026, 12, 1, 10, tzinfo=UTC)
-    assert loop.parse_observed_at("2026-12-01T10:00:00") == datetime(2026, 12, 1, 10, tzinfo=UTC)
-    assert loop.parse_observed_at("") is None
+    assert validation_record.parse_observed_at("2026-12-01") == datetime(2026, 12, 1, tzinfo=UTC)
+    assert validation_record.parse_observed_at("2026-12-01T10:00:00Z") == datetime(2026, 12, 1, 10, tzinfo=UTC)
+    assert validation_record.parse_observed_at("2026-12-01T10:00:00") == datetime(2026, 12, 1, 10, tzinfo=UTC)
+    assert validation_record.parse_observed_at("") is None
 
 
 def test_the_api_body_takes_the_source() -> None:

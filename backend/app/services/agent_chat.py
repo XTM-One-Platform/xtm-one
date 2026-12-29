@@ -156,7 +156,7 @@ if TYPE_CHECKING:
     from app.llm.base import BaseLLMProvider
     from app.models.user import User
     from app.services.consult_partner_tasks import ConsultPartnerTasks
-    from app.services.ctem_case_chat import CaseChatContext
+    from app.services.ctem.reporting.case_chat import CaseChatContext
     from app.services.dashboard_studio import DashboardStudioContext
     from app.services.desktop_session import DesktopContext
     from app.services.fleet_studio import FleetStudioContext
@@ -4086,7 +4086,7 @@ async def run_agent_chat(
             # hands work to. The run still executes as its owner for
             # credentials, visibility and quota.
             from app.services.builtin_tools import format_ctem_vertical_line
-            from app.services.ctem_verticals import DEFAULT_VERTICAL
+            from app.services.ctem.core.verticals import DEFAULT_VERTICAL
 
             _identity_parts = build_identity_context(None)
             _vertical_line = format_ctem_vertical_line(DEFAULT_VERTICAL)
@@ -5081,7 +5081,7 @@ async def run_agent_chat(
                 )
             # No CTEM tool of any kind for a person with no CTEM right (#2441): the
             # built-in CTEM agents' tools and the ctem group (#2443).
-            from app.services import ctem_access as _ctem_access
+            from app.services.ctem.core import access as _ctem_access
 
             _ctem_ok = await _ctem_access.wires_ctem(user_id)
             # The CTEM case tools (#11545): the Remediation Coordinator and

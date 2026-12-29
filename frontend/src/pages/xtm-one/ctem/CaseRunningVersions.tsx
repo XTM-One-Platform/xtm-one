@@ -62,7 +62,7 @@ function manifestsOf(row: CtemCaseRunningVersion): string[] {
   return (row.manifests ?? []).map((m) => [m.manifest_path, m.scope ? `(${m.scope})` : ""].filter(Boolean).join(" ")).filter(Boolean);
 }
 
-/** The backend's status_reason when no fixed version applies to the row's platform (ctem_case_versions.FIX_NOT_KNOWN_FOR_PLATFORM). */
+/** The backend's status_reason when no fixed version applies to the row's platform (case_versions.FIX_NOT_KNOWN_FOR_PLATFORM). */
 const FIX_NOT_KNOWN_FOR_PLATFORM = "fix not known for this platform";
 
 /** The name a source is read under: a CTEM product, an integration, a glyph source, an agent, else its key. */

@@ -26,13 +26,14 @@ from app.core.config import settings
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
 from app.models.platform_build import PlatformBuild
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
 from app.services import platform_builds as pb
+from app.services.ctem.ticketing import case_cleanup, ticket_sync
 from app.services.ctem.ticketing import label_cleanup as lc
-from app.services.ctem_ticket_behaviors import DEFAULT_ID, Behavior, TicketBehaviors
-from app.services.ctem_ticket_contract import TicketingError
-from app.services.ctem_ticketing_targets import correlation_for
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing.ticket_behaviors import DEFAULT_ID, Behavior, TicketBehaviors
+from app.services.ctem.ticketing.ticket_contract import TicketingError
+from app.services.ctem.ticketing.ticketing_targets import correlation_for
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_ticket_ownership_6448 import NOW, _case
@@ -127,7 +128,7 @@ def _behaviors() -> TicketBehaviors:
 
 
 async def _pass(sessions: Any, monkeypatch: pytest.MonkeyPatch, tracker: Any, now: datetime = NOW) -> lc.LabelCleanup:
-    """One pass over every case, as :func:`ctem_ticketing.sync_cases` walks them."""
+    """One pass over every case, as :func:`ticket_sync.sync_cases` walks them."""
 
     async def _adapter(_db: Any, *, target: Any = None, repository: str = "") -> Any:
         return tracker
@@ -136,7 +137,7 @@ async def _pass(sessions: Any, monkeypatch: pytest.MonkeyPatch, tracker: Any, no
     cleanup = lc.LabelCleanup()
     async with sessions() as session:
         for case in (await session.scalars(select(CtemCase).order_by(CtemCase.id))).all():
-            await lc.clean_case(session, case, _behaviors(), {}, cleanup, now=now)
+            await case_cleanup.clean_case(session, case, _behaviors(), {}, cleanup, now=now)
     return cleanup
 
 
@@ -335,7 +336,7 @@ async def test_a_label_another_issue_carries_keeps_its_definition(
 async def test_the_scheduled_sync_cleans_a_few_tickets_a_pass_and_moves_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_ticket_behaviors as tb
+    from app.services.ctem.ticketing import ticket_behaviors as tb
 
     github = Labels()
     cases = [_case(f"Case {n}", state="resolved") for n in range(lc.TICKETS_PER_PASS + 2)]
@@ -363,7 +364,7 @@ async def test_the_scheduled_sync_cleans_a_few_tickets_a_pass_and_moves_nothing(
     async with _database(*cases) as sessions:
         for cleaned in (lc.TICKETS_PER_PASS, 2, 0):
             async with sessions() as session:
-                counts = await tk.sync_cases(session, now=NOW, commit_each=True)
+                counts = await ticket_sync.sync_cases(session, now=NOW, commit_each=True)
             assert counts.get("labels_checked", 0) == cleaned and counts["errors"] == 0
             assert counts["retest"] == counts["created"] == 0
         assert all(held["labels"] == ["xtm-ctem"] for held in github.store.held.values())

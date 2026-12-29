@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_primary_assets as pa
+from app.services.ctem.assets import primary_assets as pa
 
 
 class _Result:
