@@ -6271,6 +6271,7 @@
   "Check that the backend is running, then click the button below to retry.": "バックエンドが動作していることを確認してから、下のボタンをクリックして再試行してください。",
   "This page reconnects by itself as soon as the server answers.": "サーバーが応答するとすぐに、このページは自動的に再接続します。",
   "Failed to load this section": "このセクションを読み込めませんでした",
+  "Save your work, then reload the page.": "作業内容を保存してから、ページを再読み込みしてください。",
   "The backend returned an error. This usually means the server is experiencing issues or is still starting up.": "バックエンドがエラーを返しました。通常、サーバーに問題が発生しているか、まだ起動中です。",
   "An unexpected error occurred while loading this page.": "このページの読み込み中に予期しないエラーが発生しました。",
   "Retry connection": "接続を再試行",

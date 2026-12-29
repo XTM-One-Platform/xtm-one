@@ -807,7 +807,8 @@ def test_frontend_studio_rail_transcript_and_composer_are_the_shared_panel():
     for gone in ("<textarea", "scrollContainerRef", "useChatAttachments", "ChatMessages"):
         assert gone not in rail, gone
     lazy = _read("src/components/chat-panel/LazyXtmChatPanel.tsx")
-    assert "{ prefetch: false }" in lazy
+    # Beside an editor: a panel that does not load never reloads the page.
+    assert "{ prefetch: false, reload: false }" in lazy
     endpoints = _read("src/components/chat-panel/endpoints.ts")
     assert "...CHAT_PANEL_ENDPOINTS," in endpoints
     assert 'upload: "/web/chat/upload",' in endpoints

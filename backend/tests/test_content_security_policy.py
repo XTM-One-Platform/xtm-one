@@ -568,22 +568,25 @@ def test_the_branded_index_exposes_the_hashes_of_its_inline_scripts(tmp_path: Pa
         branding._index_html_script_hashes = previous_hashes
 
 
-def test_the_real_index_html_pre_paint_script_is_allowed_by_its_hash(tmp_path: Path):
-    """The theme pre-paint script of ``frontend/index.html`` survives the
-    branding render unchanged and is allowed by the hash of its own text, so an
-    enforced policy never blocks it and never needs ``'unsafe-inline'``."""
+def test_the_real_index_html_inline_scripts_are_allowed_by_their_hash(tmp_path: Path):
+    """The inline scripts of ``frontend/index.html`` (the theme pre-paint, the
+    reload when the main script does not load) survive the branding render
+    unchanged and are allowed by the hash of their own text, so an enforced
+    policy never blocks them and never needs ``'unsafe-inline'``."""
     from app.services import branding
 
     source = (Path(__file__).resolve().parents[2] / "frontend" / "index.html").read_text(encoding="utf-8")
     scripts = re.findall(r"<script>(.*?)</script>", source, flags=re.DOTALL)
-    assert len(scripts) == 1 and 'localStorage.getItem("copilot-theme")' in scripts[0]
+    assert len(scripts) == 2
+    assert 'localStorage.getItem("copilot-theme")' in scripts[0]
+    assert '"page-load-attempts"' in scripts[1]
     (tmp_path / "index.html").write_text(source, encoding="utf-8")
     previous_dir = branding._index_html_frontend_dir
     previous_html = branding._index_html_content
     previous_hashes = branding._index_html_script_hashes
     try:
         branding.configure_branded_index_html(tmp_path)
-        assert branding.get_branded_index_script_hashes() == (_sha256_source(scripts[0]),)
+        assert branding.get_branded_index_script_hashes() == tuple(_sha256_source(script) for script in scripts)
     finally:
         branding._index_html_frontend_dir = previous_dir
         branding._index_html_content = previous_html

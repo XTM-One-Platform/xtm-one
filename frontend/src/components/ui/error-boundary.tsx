@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { BackendUnavailableError } from "@/lib/api";
 import { useBackendRecovery } from "@/lib/backend-recovery";
+import { isChunkLoadError } from "@/lib/lazyWithRetry";
+import { cn } from "@/lib/utils";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -41,11 +43,15 @@ interface ErrorBoundaryState {
  * undefined`) is a TypeError too, and must read as a page error, never as
  * "Cannot connect to the server" (#5983). Only the messages a failed request
  * carries count (Chrome "Failed to fetch", Firefox "NetworkError ...",
- * Safari "Load failed").
+ * Safari "Load failed"). A part of the app that did not download is not one
+ * either: Chrome words it "Failed to fetch dynamically imported module", and the
+ * reload that follows a connection error would repeat for as long as the file
+ * is missing.
  */
 function isConnectionError(error: Error | null): boolean {
   if (!error) return false;
   if (error instanceof BackendUnavailableError) return true; // explicit backend-down signal
+  if (isChunkLoadError(error)) return false;
   return /fetch|network|ECONNREFUSED|load failed/i.test(error.message);
 }
 
@@ -70,13 +76,15 @@ const SHOW_ERROR_DETAIL = import.meta.env.DEV;
 function ErrorFallback({ error, fullPage, onRetry }: { error: Error | null; fullPage?: boolean; onRetry: () => void }) {
   const t_i18n = useBoundaryText();
   const isConnection = isConnectionError(error);
+  const isMissingChunk = error !== null && isChunkLoadError(error);
   const isFullPage = fullPage;
   // An unreachable backend (a restart, a deploy) comes back by itself: the
   // state recovers once the liveness route answers, no click needed.
   useBackendRecovery(isConnection, onRetry);
 
   const content = (
-    <Card className={isConnection ? "border-feedback-alert-primary/20 bg-feedback-alert-primary/10" : "border-feedback-error-primary/20 bg-feedback-error-primary/10"}>
+    // Full width: in a flex row (the studio rail) a card sized by its text leaves a gap or overflows.
+    <Card className={cn("w-full min-w-0", isConnection ? "border-feedback-alert-primary/20 bg-feedback-alert-primary/10" : "border-feedback-error-primary/20 bg-feedback-error-primary/10")}>
       <CardContent className="flex flex-col items-center justify-center py-16 text-center">
         {isConnection ? (
           <>
@@ -106,7 +114,7 @@ function ErrorFallback({ error, fullPage, onRetry }: { error: Error | null; full
             <p className="content-compact text-default-secondary max-w-sm mb-2">
               {t_i18n("This page reconnects by itself as soon as the server answers.")}
             </p>
-            <p className="content-caption text-feedback-warning-primary font-mono-plex mb-6 max-w-md truncate">
+            <p className="content-caption text-feedback-warning-primary font-mono-plex mb-6 w-full max-w-md truncate">
               {error?.message}
             </p>
           </>
@@ -123,15 +131,17 @@ function ErrorFallback({ error, fullPage, onRetry }: { error: Error | null; full
               </div>
             </div>
             <h2 className="text-xl font-semibold text-default-primary mb-2">
-              {isFullPage ? t_i18n("Something went wrong") : t_i18n("Failed to load this section")}
+              {isFullPage && !isMissingChunk ? t_i18n("Something went wrong") : t_i18n("Failed to load this section")}
             </h2>
             <p className="content-base text-default-secondary max-w-md mb-1">
-              {isFullPage
-                ? t_i18n("The backend returned an error. This usually means the server is experiencing issues or is still starting up.")
-                : t_i18n("An unexpected error occurred while loading this page.")}
+              {isMissingChunk
+                ? t_i18n("Save your work, then reload the page.")
+                : isFullPage
+                  ? t_i18n("The backend returned an error. This usually means the server is experiencing issues or is still starting up.")
+                  : t_i18n("An unexpected error occurred while loading this page.")}
             </p>
             {SHOW_ERROR_DETAIL && error?.message ? (
-              <p className="text-[11px] text-feedback-error-primary/60 font-mono-plex mb-6 max-w-md truncate">
+              <p className="text-[11px] text-feedback-error-primary/60 font-mono-plex mb-6 w-full max-w-md truncate">
                 {error.message}
               </p>
             ) : (
@@ -141,7 +151,7 @@ function ErrorFallback({ error, fullPage, onRetry }: { error: Error | null; full
         )}
         <Button variant="secondary" className="gap-2" onClick={onRetry}>
           <RefreshCw className="h-4 w-4" />
-          {isConnection ? t_i18n("Retry connection") : t_i18n("Try again")}
+          {isConnection ? t_i18n("Retry connection") : isMissingChunk ? t_i18n("Reload") : t_i18n("Try again")}
         </Button>
       </CardContent>
     </Card>

@@ -21,6 +21,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { Suspense, createElement, lazy, type ReactNode } from "react";
 import { CHART_FENCE_LANGUAGE, parseChartBlock } from "@/components/chat/chat-chart";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 
 // recharts loads with the first chart an answer carries, not with the chat.
 const ChatChart = lazy(() => import("@/components/chat/ChatChart"));
@@ -34,7 +35,9 @@ const CHART_PLACEHOLDER = createElement("div", {
 export function chartCodeBlockRenderer(code: string): ReactNode {
   const block = parseChartBlock(code);
   if (!block) return null;
-  return createElement(Suspense, { fallback: CHART_PLACEHOLDER }, createElement(ChatChart, { block }));
+  // Its own boundary: a chart that does not load leaves the conversation, and the message being typed, alone.
+  const chart = createElement(Suspense, { fallback: CHART_PLACEHOLDER }, createElement(ChatChart, { block }));
+  return createElement(ErrorBoundary, null, chart);
 }
 
 /** The code-block renderers the panel takes, by fence language. */
