@@ -88,15 +88,15 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   Lending is the owner's choice, never a safe fix.
 * ``case_deliveries_dropped``: an enabled automation of a member whose re-raised
   case events were dropped at its queue limit in the last burst (#4021,
-  :mod:`app.services.ctem_case_drop_catch_up`); evidence ``assignment_id:dropped``,
+  :mod:`app.services.ctem.cases.case_drop_catch_up`); evidence ``assignment_id:dropped``,
   the summary names the cases still waiting for their catch-up.
 * ``ctem_pass_cancelled``: a fleet with a case automation (a ``platform_event``
   trigger on ``ctem_case.*``) while a CTEM background pass was cancelled past its
-  budget within the hour (#4049, :func:`app.services.ctem_background_passes.cancelled_passes`);
+  budget within the hour (#4049, :func:`app.services.ctem.scheduling.background_passes.cancelled_passes`);
   evidence ``pass name:count``, the summary says what the cancellation left.
 * ``ctem_pass_stalled``: same fleets, while a CTEM decide pass (the new-signal
   recheck, the lookup retry) decided 0 rows on each of its newest runs and left
-  rows waiting every time (#4349, :func:`app.services.ctem_pass_runs.stalled_passes`);
+  rows waiting every time (#4349, :func:`app.services.ctem.scheduling.pass_runs.stalled_passes`);
   evidence ``pass name:deferred``.
 * ``runs_expired_before_start``: member runs of the last :data:`UNSTARTED_WINDOW`
   that ended without any worker starting them (``stop_reason`` ``expired_not_started``
@@ -810,7 +810,7 @@ def _hears_case_events(trigger: object, config: object) -> bool:
 
 async def _cancelled_pass_findings() -> list[FleetFinding]:
     """#4049, #4076: the CTEM passes cancelled past their budget in the rolling hour, each with its count and last time."""
-    from app.services.ctem_background_passes import cancel_note, cancelled_passes, pass_id
+    from app.services.ctem.scheduling.background_passes import cancel_note, cancelled_passes, pass_id
 
     cancelled = await cancelled_passes()
     if not cancelled:
@@ -827,7 +827,7 @@ async def _cancelled_pass_findings() -> list[FleetFinding]:
 
 async def _stalled_pass_findings() -> list[FleetFinding]:
     """#4349: the CTEM decide passes whose newest runs decided nothing while rows waited for them."""
-    from app.services.ctem_pass_runs import stalled_passes
+    from app.services.ctem.scheduling.pass_runs import stalled_passes
 
     stalled = await stalled_passes()
     if not stalled:
@@ -851,7 +851,7 @@ def _last_at_text(last_at: object) -> str:
 
 async def _dropped_delivery_findings(assignment_ids: Sequence[uuid.UUID]) -> list[FleetFinding]:
     """#4021: the automations whose re-raised case events were dropped at their queue limit this burst."""
-    from app.services.ctem_case_drop_catch_up import dropped_bursts
+    from app.services.ctem.cases.case_drop_catch_up import dropped_bursts
 
     bursts = await dropped_bursts(assignment_ids)
     if not bursts:
