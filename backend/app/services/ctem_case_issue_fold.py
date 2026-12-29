@@ -51,6 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
 
 logger = logging.getLogger(__name__)
 
@@ -66,8 +67,6 @@ FOLDED_INTO = "folded_into_member"
 SPLIT_REASON = "its own device, listed until now under another of the same name"
 #: The evidence key of the source's own id of the entry (repository, branch, image) a finding sits on (#6580).
 SOURCE_ENTRY_EVIDENCE = "source_entry"
-#: The decision key set (ISO 8601) on a case signal its source closed, removed when the source reopens it (#6580).
-CLOSED_AT_SOURCE = "closed_at_source"
 #: The decision key beside it: what the source closed the signal as, when that is no fix (#6858).
 ENDED_AS = "ended_at_source_as"
 _GHSA_ID = re.compile(r"\bGHSA(?:-[0-9a-z]{4}){3}\b", re.IGNORECASE)
@@ -142,7 +141,8 @@ def advisory_identity(signal: Any) -> tuple[str, ...] | None:
     naming a CVE keeps :func:`member_identity`. The installed version may be empty (unknown on both sides
     compares equal); any other unknown part answers ``None``: the finding is never claimed identical.
     """
-    from app.services.ctem_case_loop import affected_package, signal_cves
+    from app.services.ctem.assets.signal_facts import affected_package
+    from app.services.ctem_case_loop import signal_cves
 
     evidence = getattr(signal, "evidence", None)
     if not isinstance(evidence, dict) or signal_cves(signal):

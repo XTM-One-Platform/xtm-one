@@ -394,7 +394,8 @@ def evidence_health_settings(settings: Any) -> dict[str, Any]:
 
 
 def inventory_staleness_settings(profile: Any) -> dict[str, Any]:
-    from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS, MAX_RECORDS
+    from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS
+    from app.services.ctem_inventory_staleness import MAX_RECORDS
 
     surface = getattr(profile, "attack_surface", None)
     return {

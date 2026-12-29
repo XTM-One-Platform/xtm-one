@@ -370,11 +370,11 @@ async def _run_openaev(
     db: AsyncSession, sync: Any, ids: dict[str, str], *, user_id: uuid.UUID, apply: bool
 ) -> tuple[OutboundPlan, dict[str, str]]:
     from app.services import exposure_distribution_openaev as aev
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
     from app.services.inventory.outbound import _run_openaev_findings
     from app.services.organization import profile as org_context
 
-    creds = await _user_creds(db, str(user_id), "openaev")
+    creds = await user_creds(db, str(user_id), "openaev")
     if creds is None:
         return OutboundPlan(
             platform="openaev",

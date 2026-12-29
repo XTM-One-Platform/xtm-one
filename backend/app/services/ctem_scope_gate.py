@@ -43,6 +43,7 @@ from typing import Any
 
 from app.services import ctem_exposure_read as exposure_read
 from app.services import ctem_finding_subject as finding_subject
+from app.services.ctem.assets import signal_facts
 from app.services.ctem.scoping import same_finding as finding_marks
 from app.services.ctem_primary_assets import (
     FlawVersions,
@@ -708,7 +709,7 @@ def _account_disabled(evidence: dict[str, Any]) -> bool:
 HOST_SUBJECT_KINDS: frozenset[str] = frozenset({"asset"})
 #: #5777: the ``reason_code`` of a signal whose host subject no inventory source has seen past the stale threshold.
 ASSET_NOT_SEEN_CODE = "asset_not_seen"
-#: #5777: the default of ``attack_surface.stale_after_days`` (``ctem_inventory_staleness.DEFAULT_STALE_DAYS``).
+#: #5777: the default of ``attack_surface.stale_after_days`` (``live_devices.DEFAULT_STALE_DAYS``).
 DEFAULT_STALE_DAYS = 14
 
 
@@ -1361,20 +1362,8 @@ def signal_fixes(facts: SignalFacts) -> tuple[list[str], str]:
     return [], FIX_SOURCE_NONE
 
 
-#: ``macOS 0 (<27.2)``: an entry of ``evidence.software_versions`` with the range its bracket closes.
-_BRACKETED_RANGE = re.compile(r"(.+?)\s*[(\[]\s*(<[^()\[\]]+?)\s*[)\]]?\s*$")
 
 
-def evidence_ranges(evidence: dict[str, Any]) -> list[tuple[str, str]]:
-    """#6750: the ``(name, version)`` of the affected ranges ``evidence.software_versions`` lists (pure)."""
-    listed = evidence.get("software_versions")
-    entries = listed if isinstance(listed, (list, tuple)) else ()
-    total = evidence.get("software_versions_total")
-    if isinstance(total, int) and total > len(entries):
-        # A cut list may leave out the range a version is in: it states none.
-        return []
-    read = (_BRACKETED_RANGE.match(entry) for entry in entries if isinstance(entry, str))
-    return list(dict.fromkeys((m[1].strip(), m[2].strip()) for m in read if m))
 
 
 def _evidence_product_fixes(evidence: dict[str, Any]) -> list[tuple[str, str]]:
@@ -1398,7 +1387,7 @@ AFFECTED_RANGES_KEPT = 300
 
 def kept_ranges(facts: SignalFacts) -> list[list[str]]:
     """#6750: the ``[name, version]`` of the CVE's affected ranges, as the decision record keeps them (pure)."""
-    ranges = facts.cve_ranges or tuple(evidence_ranges(facts.evidence))
+    ranges = facts.cve_ranges or tuple(signal_facts.evidence_ranges(facts.evidence))
     return [list(pair) for pair in ranges] if len(ranges) <= AFFECTED_RANGES_KEPT else []
 
 
@@ -1409,7 +1398,7 @@ def flaw_versions(facts: SignalFacts, software: list[str]) -> FlawVersions:
     """
     fixes, source = signal_fixes(facts)
     named = _evidence_product_fixes(facts.evidence) if source == FIX_SOURCE_EVIDENCE else list(facts.cve_product_fixes)
-    ranges = facts.cve_ranges or tuple(evidence_ranges(facts.evidence))
+    ranges = facts.cve_ranges or tuple(signal_facts.evidence_ranges(facts.evidence))
     return FlawVersions(tuple(fixes), tuple(named), ranges, tuple(software))
 
 
@@ -1773,7 +1762,7 @@ def inventory_asset_names(asset: AssetEntry) -> frozenset[str]:
 
 def _device_scoped(facts: SignalFacts) -> bool:
     """#6306: whether the signal's evidence assets are the identifiers of one device, as its source declares (pure)."""
-    from app.services.ctem_signal_sources import ONE_DEVICE_EVENTS
+    from app.services.ctem.core.declared_signals import ONE_DEVICE_EVENTS
 
     evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
     return str(evidence.get("event") or "") in ONE_DEVICE_EVENTS

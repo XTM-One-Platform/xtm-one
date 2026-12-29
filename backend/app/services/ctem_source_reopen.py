@@ -42,8 +42,9 @@ def is_source_close(
     the usual reason is told by the mark it left at the instant of the event, *at* (#6882). An archived asset is not
     one: its source stopped reading it, nothing says the finding is gone.
     """
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_case_asset_retire import ARCHIVED
-    from app.services.ctem_cases import SYSTEM_ACTOR, as_utc
+    from app.services.ctem_cases import as_utc
 
     if kind != "issue_closed" or actor != SYSTEM_ACTOR:
         return False
@@ -88,8 +89,9 @@ async def source_closed(db: AsyncSession, members: Collection[tuple[uuid.UUID, s
 
 async def _marks(db: AsyncSession, refs: Collection[str]) -> dict[str, str]:
     """The ``closed_at_source`` mark of the signals among the member *refs*, read by primary key."""
+    from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
     from app.services.ctem_accepted_risks import person_id
-    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE, SIGNAL_SOURCE
+    from app.services.ctem_case_issue_fold import SIGNAL_SOURCE
 
     ids = sorted({key for ref in refs if ref.startswith(f"{SIGNAL_SOURCE}:") and (key := person_id(ref[7:]))})
     out: dict[str, str] = {}
@@ -122,7 +124,8 @@ async def reopen_listed(
     has its mark cleared here too, so the member never closes on a finding the source lists. The caller commits.
     """
     from app.services import ctem_case_loop as loop
-    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE, FOLDED_INTO, SIGNAL_SOURCE
+    from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
+    from app.services.ctem_case_issue_fold import FOLDED_INTO, SIGNAL_SOURCE
 
     member, own = aliased(CtemCaseIssue), aliased(CtemCaseIssue)
     folded = CtemSignal.decision[FOLDED_INTO].astext

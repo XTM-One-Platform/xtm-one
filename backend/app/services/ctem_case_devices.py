@@ -33,7 +33,7 @@ from sqlalchemy import String, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_case_assets
-from app.services import ctem_cases as rules
+from app.services.ctem.assets.source_issue import SourceIssue
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +119,7 @@ class CaseDevices:
     signals: Mapping[str, CaseSignal]
     #: Signal id (``source:external_id`` for the member of a product) to the ``SourceIssue`` the page renders,
     #: folded by inventory identity when *read*.
-    issues: Mapping[str, rules.SourceIssue]
+    issues: Mapping[str, SourceIssue]
     #: Whether the inventory answered; when not, the names are counted as given.
     read: bool
     #: Whether the assets of every member are known; false when no reader recorded those of a product's member.
@@ -226,7 +226,7 @@ class CaseDevices:
     def _signal(self, member: Any) -> CaseSignal | None:
         return self.signals.get(str(member.external_id))
 
-    def _issues(self, *, open_only: bool = False) -> list[rules.SourceIssue]:
+    def _issues(self, *, open_only: bool = False) -> list[SourceIssue]:
         members = [m for m in self.members if m.open or not open_only]
         return [issue for m in members if (issue := self.issues.get(_issue_key(m))) is not None]
 
@@ -270,7 +270,7 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
         )
     ).all()
     signals: dict[str, CaseSignal] = {}
-    issues: dict[str, rules.SourceIssue] = {}
+    issues: dict[str, SourceIssue] = {}
     for row in rows:
         signal_id = str(row.id)
         signal = signals[signal_id] = CaseSignal(
@@ -284,7 +284,7 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
             last_seen_at=row.last_seen_at,
             first_seen_at=row.first_seen_at,
         )
-        issues[signal_id] = rules.SourceIssue(
+        issues[signal_id] = SourceIssue(
             source=SIGNAL_SOURCE,
             external_id=signal_id,
             name=str(row.subject_ref or ""),
@@ -311,9 +311,7 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
     )
 
 
-async def _product_members(
-    db: AsyncSession, case: Any, members: Sequence[Any], issues: dict[str, rules.SourceIssue]
-) -> bool:
+async def _product_members(db: AsyncSession, case: Any, members: Sequence[Any], issues: dict[str, SourceIssue]) -> bool:
     """Add the members another product reports to *issues*; whether the assets of each are known (#6683).
 
     Its source reader recorded one signal per fix with the assets of the issue; a merge and a split move that
@@ -337,7 +335,7 @@ async def _product_members(
         named.setdefault(str(key), []).extend(str(a) for a in (assets if isinstance(assets, list) else []) if a)
     for key, assets in named.items():
         member = products[key]
-        issues[key] = rules.SourceIssue(
+        issues[key] = SourceIssue(
             source=member.source, external_id=member.external_id, name=key, assets=tuple(dict.fromkeys(assets))
         )
     return len(named) == len(products)
@@ -345,7 +343,7 @@ async def _product_members(
 
 async def inventory_index(db: AsyncSession, organization_id: uuid.UUID) -> Any:
     """The identifier index of *organization_id*, for several :func:`case_devices`; ``None`` when it cannot be read."""
-    from app.services.ctem_cases_source import held_identifier_index
+    from app.services.ctem.assets.identifier_index import held_identifier_index
     from app.services.inventory import asset_store
 
     try:
@@ -363,7 +361,7 @@ async def _inventory(
     db: AsyncSession,
     organization_id: uuid.UUID,
     signals: Mapping[str, CaseSignal],
-    issues: Mapping[str, rules.SourceIssue],
+    issues: Mapping[str, SourceIssue],
     index: Any = None,
 ) -> tuple[dict[str, list[tuple[str, str]]], frozenset[str], Mapping[str, tuple[str, str]]] | None:
     """What each name matches, which raised assets are still held and the asset of each device id; ``None`` unread.

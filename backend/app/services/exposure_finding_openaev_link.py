@@ -70,11 +70,11 @@ async def openaev_finding_url(db: AsyncSession, finding: dict[str, Any], user_id
 
 async def _lookup(db: AsyncSession, user_id: str, cve: str, asset_name: str) -> str | None:
     from app.integrations.providers.openaev._common import aev_ui_url
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
     from app.services.inventory.asset_links import safe_http_url
 
     # release=False: the route still reads nothing after, but a GET never commits a session under its caller.
-    creds = await _user_creds(db, user_id, "openaev", release=False)
+    creds = await user_creds(db, user_id, "openaev", release=False)
     if creds is None:
         return None
     base_url, headers = creds

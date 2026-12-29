@@ -314,6 +314,7 @@ async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[st
     from app.services import ctem_case_due as case_due
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.organization import profile as org_context
 
     decision = dict(row.decision or {})
@@ -348,7 +349,7 @@ async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[st
         db.add(
             loop._event(
                 case.id,
-                rules.SYSTEM_ACTOR,
+                SYSTEM_ACTOR,
                 "note",
                 now,
                 reason=f"Priority {before} -> {severity}: OpenAEV read more than the web ports open ({ports})",

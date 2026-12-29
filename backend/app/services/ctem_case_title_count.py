@@ -154,12 +154,10 @@ async def recount_title(db: AsyncSession, case: Any, *, devices: CaseDevices, no
     title = recounted_title(case.title or "", count) if count is not None else None
     if title is None:
         return False
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_patch_case_title import set_case_title
 
-    return await set_case_title(
-        db, case, title, actor=rules.SYSTEM_ACTOR, reason=RECOUNTED, now=now or datetime.now(UTC)
-    )
+    return await set_case_title(db, case, title, actor=SYSTEM_ACTOR, reason=RECOUNTED, now=now or datetime.now(UTC))
 
 
 async def follow_devices(

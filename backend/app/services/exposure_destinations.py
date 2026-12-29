@@ -230,9 +230,9 @@ async def readiness(db: AsyncSession, module: str, user_id: uuid.UUID) -> tuple[
             and accepts_same_as(manifest)
         )
         return True, served, ""
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
-    creds = await _user_creds(db, str(user_id), "openaev")
+    creds = await user_creds(db, str(user_id), "openaev")
     if creds is None:
         return False, False, ""
     served, error = await _openaev_serves(*creds)

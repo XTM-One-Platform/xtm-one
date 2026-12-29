@@ -950,7 +950,7 @@ def decide_member(
 
     *validations* are the case's validation references, read by the declared drift rule (#4300).
 
-    *live* (#5625) is ``ctem_inventory_staleness.live_devices`` of the members' records: an unseen
+    *live* (#5625) is ``live_devices.live_devices`` of the members' records: an unseen
     record whose device is live under another record of the same ``device_id`` no longer holds.
 
     *record_sources* narrows the rule to inventory records of those sources (#4210): any other
@@ -1007,7 +1007,7 @@ def decide_member(
             return Verdict(False, SYNC_RESTORED, f"{where}: its sync exists again")
         seen = _utc(record.last_seen_at)
         if seen is not None and seen < limit:
-            from app.services.ctem_inventory_staleness import live_twin
+            from app.services.ctem.assets.live_devices import live_twin
 
             twin = live_twin(record, live, limit)
             if twin is not None:
@@ -1141,8 +1141,8 @@ async def _records(db: AsyncSession, organization_id: uuid.UUID, signals: list[C
 async def _live_devices(
     db: AsyncSession, organization_id: uuid.UUID, records: dict[str, Any], at: datetime, stale_days: int
 ) -> dict[str, Any]:
-    """#5625: the live record of each device the members' records name (``ctem_inventory_staleness.live_devices``)."""
-    from app.services.ctem_inventory_staleness import live_devices
+    """#5625: the live record of each device the members' records name (``live_devices.live_devices``)."""
+    from app.services.ctem.assets.live_devices import live_devices
 
     return await live_devices(db, organization_id, list(records.values()), since=at - timedelta(days=stale_days))
 
@@ -1573,7 +1573,7 @@ async def refused_premise(
     """
     if trigger_path != "blind_spot" or not dedupe_key:
         return None
-    from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS
+    from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS
     from app.services.organization import profile as org_context
 
     try:
@@ -1667,7 +1667,7 @@ async def _refile_for_executor(
     ruling applies to every sibling case in one pass; a decision already flagged writes nothing.
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_decision_executor import flag_agent_decisions, refile_reason
 
     flagged = await flag_agent_decisions(db, case, executors=mode.executors, now=now)
@@ -1678,7 +1678,7 @@ async def _refile_for_executor(
         db,
         pending,
         case,
-        actor=actor or rules.SYSTEM_ACTOR,
+        actor=actor or SYSTEM_ACTOR,
         reason=refile_reason(names, len(flagged)),
         history=[],
         now=now,
@@ -1767,10 +1767,10 @@ async def rescope(
     *record_sources* (#4210): only inventory records of those sources may close a case.
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_case_delete import cancel_case_work
     from app.services.ctem_cases_store import answer_open_evidence_requests
-    from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS
     from app.services.organization import profile as org_context
 
     paths = list(dict.fromkeys(trigger_paths or RESCOPED_PATHS))
@@ -1863,7 +1863,7 @@ async def rescope(
             gone = len(ended)
             if ended and not dry_run:
                 gone = await _close_ended_members(
-                    db, organization_id, case.id, ended, actor=actor or rules.SYSTEM_ACTOR, at=at, pending=pending
+                    db, organization_id, case.id, ended, actor=actor or SYSTEM_ACTOR, at=at, pending=pending
                 )
             if gone:
                 members_closed += gone
@@ -1912,7 +1912,7 @@ async def rescope(
 
         recorded: list[Any] = []
         unrecorded = await side.record_pending_before_close(
-            db, locked, actor=actor or rules.SYSTEM_ACTOR, now=at, pending=recorded
+            db, locked, actor=actor or SYSTEM_ACTOR, now=at, pending=recorded
         )
         side.merge_pending(pending, recorded)
         if unrecorded:
@@ -1941,7 +1941,7 @@ async def rescope(
             db.add(
                 loop._event(
                     locked.id,
-                    actor or rules.SYSTEM_ACTOR,
+                    actor or SYSTEM_ACTOR,
                     "issue_closed",
                     at,
                     issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
@@ -1951,7 +1951,7 @@ async def rescope(
             )
         db.add(
             loop._transition(
-                locked, "resolved", at, reason=member_reason, evidence=evidence_text, actor=actor or rules.SYSTEM_ACTOR
+                locked, "resolved", at, reason=member_reason, evidence=evidence_text, actor=actor or SYSTEM_ACTOR
             )
         )
         # #4300: newer evidence that no longer shows the exposure is a fix, not a re-scope.

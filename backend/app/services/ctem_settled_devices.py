@@ -10,7 +10,7 @@ so comparing subjects makes every device a member of the case that closed that C
 - :func:`affected_names`: the names an affected version is proven on: the asset of a hop the gate verified, and
   the devices the evidence names when it states a version somebody read;
 - :func:`devices_outside`: the names of a signal that are no device of the closed case. The inventory asset each
-  name resolves to is compared (:func:`app.services.ctem_case_owner.affected_hosts`): ``host-a`` and
+  name resolves to is compared (:func:`app.services.ctem.assets.signal_assets.affected_hosts`): ``host-a`` and
   ``HOST-A.corp.example`` are one device, and two devices sharing one name are two. ``None`` when the inventory
   cannot be read: names alone never decide.
 """
@@ -54,16 +54,17 @@ def _dict(value: Any) -> dict[str, Any]:
 
 def named_devices(subject_kind: Any, subject_ref: Any, evidence: Any, decision: Any = None) -> Devices:
     """The devices a signal is about (pure)."""
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.assets import signal_facts
+    from app.services.ctem.assets.finding_reference import finding_ref_id
+    from app.services.ctem.core.declared_signals import ONE_DEVICE_EVENTS
+    from app.services.ctem.core.folded_text import fold
     from app.services.ctem_primary_assets import decision_assets, is_opaque_identifier
-    from app.services.ctem_signal_sources import ONE_DEVICE_EVENTS
-    from app.services.ctem_signals import finding_ref_id
 
     ev = _dict(evidence)
     subject = [str(subject_ref or "")] if str(subject_kind or "") == "asset" else []
-    given = [*subject, *loop._evidence_values(ev, _HOST_KEYS), *decision_assets(decision)]
-    named = list(dict.fromkeys(f for n in given if not finding_ref_id(n) and (f := loop._fold(n))))
-    addresses = loop._evidence_values(ev, _ADDRESS_KEYS)
+    given = [*subject, *signal_facts.evidence_values(ev, _HOST_KEYS), *decision_assets(decision)]
+    named = list(dict.fromkeys(f for n in given if not finding_ref_id(n) and (f := fold(n))))
+    addresses = signal_facts.evidence_values(ev, _ADDRESS_KEYS)
     names = [n for n in named if not is_opaque_identifier(n)]
     ids = [n for n in named if is_opaque_identifier(n)]
     if not names:
@@ -118,7 +119,7 @@ def affected_names(signal: Any) -> frozenset[str]:
     One version stated for several devices is read as the gate reads it: it holds for every device the evidence
     names. A version stated with no device beside it is tied to none.
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.core.folded_text import fold
 
     decision, evidence = _dict(getattr(signal, "decision", None)), _dict(getattr(signal, "evidence", None))
     reached = _dict(decision.get("reconcile")).get("primary_assets")
@@ -127,7 +128,7 @@ def affected_names(signal: Any) -> frozenset[str]:
     for entry in sources if isinstance(sources, list) else []:
         chain = _dict(entry).get("chain")
         hops += chain if isinstance(chain, list) else []
-    names = [loop._fold(h.get("asset")) for h in hops if isinstance(h, dict) and h.get("version_verified") is True]
+    names = [fold(h.get("asset")) for h in hops if isinstance(h, dict) and h.get("version_verified") is True]
     if states_affected_version(evidence):
         stated = named_devices(getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None), evidence)
         names += [*stated.names, *stated.addresses]
@@ -139,7 +140,7 @@ def _identities(devices: Devices, candidates: Mapping[str, tuple[str, ...]]) -> 
 
     An ambiguous name is the one candidate the same signal names on its own, as the case page settles it.
     """
-    from app.services.ctem_case_owner import affected_hosts
+    from app.services.ctem.assets.signal_assets import affected_hosts
 
     tied = [a for a in devices.addresses if len(candidates.get(a, ())) == 1]
     listed = [*devices.names, *tied, *(devices.ids if devices.one else ())]
@@ -165,8 +166,8 @@ async def _candidates(
     db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str]
 ) -> dict[str, tuple[str, ...]] | None:
     """Per name, the inventory assets it matches; ``None`` when the inventory cannot be read."""
+    from app.services.ctem.assets.identifier_index import held_identifier_index
     from app.services.ctem_case_assets import name_candidates
-    from app.services.ctem_cases_source import held_identifier_index
 
     try:
         index = await held_identifier_index(organization_id)

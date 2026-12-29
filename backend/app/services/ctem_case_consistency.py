@@ -215,7 +215,7 @@ def fixed_over_exposed(answer: Mapping[str, Any], validations: Any) -> bool:
     """
     from app.services import ctem_case_asset_table as table
     from app.services import ctem_case_check_evidence as evidence
-    from app.services.ctem_cases import passing
+    from app.services.ctem.core.check_results import passing
 
     entries = [dict(v) for v in validations or () if isinstance(v, Mapping)]
     fixed_at: Any = None

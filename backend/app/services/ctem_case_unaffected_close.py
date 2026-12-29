@@ -373,7 +373,7 @@ async def close_hold(
 async def _note_held(db: AsyncSession, case: CtemCase, why: str, *, now: datetime) -> None:
     """One history line per reason that holds the close, never one per sweep (#6661)."""
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     text = f"{HELD}: {why}"
     known = await db.execute(
@@ -382,7 +382,7 @@ async def _note_held(db: AsyncSession, case: CtemCase, why: str, *, now: datetim
         .limit(1)
     )
     if known.first() is None:
-        db.add(loop._event(case.id, rules.SYSTEM_ACTOR, "note", now, reason=text))
+        db.add(loop._event(case.id, SYSTEM_ACTOR, "note", now, reason=text))
 
 
 def settles(verdicts: list[Verdict]) -> bool:
@@ -427,7 +427,7 @@ async def _live_assets(
 ) -> set[str]:
     """The *asset_ids* a record of the same device id, seen since *since*, keeps live (#5625)."""
     from app.models.organization_asset import OrganizationAssetSource as Src
-    from app.services import ctem_inventory_staleness as staleness
+    from app.services.ctem.assets import live_devices
 
     ids: list[uuid.UUID] = []
     for value in asset_ids:
@@ -438,10 +438,10 @@ async def _live_assets(
     if not ids:
         return set()
     sources = list((await db.execute(select(Src).where(Src.asset_id.in_(ids)))).scalars().all())
-    live = await staleness.live_devices(db, organization_id, sources, since=since)
+    live = await live_devices.live_devices(db, organization_id, sources, since=since)
     if not live:
         return set()
-    return {str(s.asset_id) for s in sources if staleness.live_twin(s, live, since) is not None}
+    return {str(s.asset_id) for s in sources if live_devices.live_twin(s, live, since) is not None}
 
 
 async def _read_members(db: AsyncSession, case: Any, named: SignalNames) -> dict[str, Any]:
@@ -532,7 +532,7 @@ async def _names_of(db: AsyncSession, case: Any, signals: list[Any]) -> SignalNa
 
 def _given(signal: Any, named: SignalNames | None) -> Iterable[str]:
     """The names *signal* gives its case, as *named* when the devices were read."""
-    from app.services.ctem_case_owner import case_signal_asset_names
+    from app.services.ctem.assets.signal_assets import case_signal_asset_names
 
     return case_signal_asset_names(signal) if named is None else named.of(signal)
 
@@ -545,8 +545,8 @@ def _signal_sightings(
     ``(provider, newest observed_at / last_seen_at, running version)``: a signal that names a device
     proves its source saw that device then, whatever the inventory sync last wrote.
     """
+    from app.services.ctem.assets.signal_facts import signal_running_version
     from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_cases_source import signal_running_version
 
     out: dict[str, tuple[str, datetime | None, str]] = {}
     for signal in signals:
@@ -613,7 +613,7 @@ async def _open_at_source(
     """
     from app.models.exposure_finding import UNFIXED_STATES
     from app.models.exposure_finding import ExposureFinding as F
-    from app.services.ctem_case_asset_table import is_case_product
+    from app.services.ctem.assets.case_products import is_case_product
     from app.services.ctem_case_assets import asset_key
     from app.services.exposure_finding_issues import views
     from app.services.exposure_findings import of_signals
@@ -802,7 +802,7 @@ async def _open_beside(db: AsyncSession, case: Any, rows: list[dict[str, Any]]) 
 
 
 async def _stale_days(db: AsyncSession, organization_id: uuid.UUID, cache: dict[uuid.UUID, int]) -> int:
-    from app.services.ctem_inventory_staleness import stale_after_days
+    from app.services.ctem.assets.live_devices import stale_after_days
 
     if organization_id not in cache:
         cache[organization_id] = await stale_after_days(db, organization_id)
@@ -916,7 +916,7 @@ async def _settle_case(
     from app.services import ctem_case_asset_retire as retire
     from app.services import ctem_case_loop as loop
     from app.services import ctem_case_side_findings as side
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_case_rescope import clip_at_word
 
     members = list(
@@ -980,7 +980,7 @@ async def _settle_case(
     if locked.state not in OPEN_STATES and not (accepted and locked.state == "accepted_risk"):
         return False
     recorded: list[Any] = []
-    unrecorded = await side.record_pending_before_close(db, locked, actor=rules.SYSTEM_ACTOR, now=now, pending=recorded)
+    unrecorded = await side.record_pending_before_close(db, locked, actor=SYSTEM_ACTOR, now=now, pending=recorded)
     side.merge_pending(events, recorded)
     if unrecorded and accepted:
         return False  # #6841: an accepted risk files no card; the next sweep tries again.
@@ -999,7 +999,7 @@ async def _settle_case(
         db.add(
             loop._event(
                 locked.id,
-                rules.SYSTEM_ACTOR,
+                SYSTEM_ACTOR,
                 "issue_closed",
                 now,
                 issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
@@ -1012,7 +1012,7 @@ async def _settle_case(
     if accepted:
         from app.services.ctem_accepted_risk_fixed import end_entry
 
-        await end_entry(db, locked, actor=rules.SYSTEM_ACTOR, at=now, evidence=evidence)
+        await end_entry(db, locked, actor=SYSTEM_ACTOR, at=now, evidence=evidence)
     cancelled = await retire._cancel_decisions(db, locked, evidence=evidence[:1000], subject=reason, now=now)
     logger.info("CTEM case %s resolved: %s, %d decision(s) cancelled", locked.id, reason, cancelled)
     if events is not None:

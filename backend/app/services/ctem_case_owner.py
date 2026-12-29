@@ -72,6 +72,9 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import signal_assets
+from app.services.ctem.assets.signal_assets import MAX_ASSETS, AffectedHosts
+from app.services.ctem.core.folded_text import fold
 from app.services.inventory.asset_owners import FROM_ASSET as ASSET_FROM_ASSET
 from app.services.inventory.asset_owners import FROM_DEFAULT as ASSET_FROM_DEFAULT
 from app.services.inventory.asset_owners import FROM_GROUP as ASSET_FROM_GROUP
@@ -79,10 +82,6 @@ from app.services.inventory.asset_owners import EffectiveOwner, OwnerReads, Owne
 
 logger = logging.getLogger(__name__)
 
-#: The scope sources of a decision that name an asset of the inventory.
-ASSET_SOURCES: tuple[str, ...] = ("asset", "asset_group")
-#: Most asset names one signal, or a product's installs, give a case.
-MAX_ASSETS = 1000
 #: How the owner was found, the head of the reason of the ``owner`` case event.
 FROM_GROUP = "asset group"
 FROM_ASSET = "asset owner"
@@ -118,10 +117,6 @@ UNRECONCILED_NOTE = (
     "case names one of its records on its own, so two spellings of one device count as two, and several devices that "
     "share one such name count as one, until its records are reconciled in the inventory"
 )
-
-
-def _key(value: object) -> str:
-    return " ".join(str(value or "").split()).casefold()
 
 
 @dataclass(frozen=True)
@@ -259,7 +254,7 @@ def default_owner_email() -> str:
 
 def default_owner_of(stored: object) -> str:
     """The default case owner text (pure, #4963): the stored setting, else the environment variable seeding it."""
-    return _key(stored) or default_owner_email()
+    return fold(stored) or default_owner_email()
 
 
 async def default_owner(db: AsyncSession, organization_id: uuid.UUID | None) -> str:
@@ -278,67 +273,6 @@ async def default_owner(db: AsyncSession, organization_id: uuid.UUID | None) -> 
         return default_owner_email()
     profile = await stored_profile(db, row)
     return default_owner_of(profile.get("case_default_owner") if isinstance(profile, Mapping) else None)
-
-
-def _every_asset_name(signal: Any) -> list[str]:
-    """:func:`asset_names` before its bound (pure)."""
-    from app.services.ctem_object_references import object_reference, subject_assets
-    from app.services.ctem_primary_assets import decision_assets
-
-    kind, ref = getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None)
-    decision = getattr(signal, "decision", None)
-    names = list(subject_assets(kind, ref, decision, getattr(signal, "evidence", None)))
-    if kind == "asset" and object_reference(ref):
-        names.extend(decision_assets(decision))
-    names.extend(n for n in _scope_names(signal, ASSET_SOURCES) if not object_reference(n))
-    return list(dict.fromkeys(k for k in map(_key, names) if k))
-
-
-def asset_names(signal: Any) -> list[str]:
-    """The asset names a signal names: its subject when it is an asset, then its scope's asset sources (pure).
-
-    A subject that is an OpenAEV reference is the host it stands for (#6699): the assets the gate decision
-    matched, else the one its evidence names.
-    """
-    return _every_asset_name(signal)[:MAX_ASSETS]
-
-
-def case_signal_asset_names(signal: Any) -> list[str]:
-    """The affected asset names a signal gives its case, as the case page reads them (pure, #5145).
-
-    :func:`asset_names`, then the inventory assets the gate decision matched
-    (:func:`~app.services.ctem_primary_assets.decision_assets`: ``reconcile.assets`` and the proven chain
-    hops), lower-cased. A Defender signal names its host there only: without them a case of one
-    desktop was routed on every install of its product.
-    """
-    from app.services.ctem_primary_assets import decision_assets
-
-    decision = getattr(signal, "decision", None)
-    matched = decision_assets(decision if isinstance(decision, dict) else {})
-    names = [*asset_names(signal), *(_key(n) for n in matched)]
-    return list(dict.fromkeys(n for n in names if n))[:MAX_ASSETS]
-
-
-def case_signal_assets_cut(signal: Any) -> bool:
-    """Whether a signal reaches more assets than :func:`case_signal_asset_names` lists (pure, #6705).
-
-    Past :data:`MAX_ASSETS`, or when its gate decision kept only the first of its proven links
-    (:func:`~app.services.ctem_primary_assets.decision_assets_cut`): such a list never proves a case fixed.
-    """
-    from app.services.ctem_primary_assets import decision_assets, decision_assets_cut
-
-    decision = getattr(signal, "decision", None)
-    if decision_assets_cut(decision):
-        return True
-    matched = {_key(n) for n in decision_assets(decision)}
-    return len({*_every_asset_name(signal), *matched}) > MAX_ASSETS
-
-
-def _scope_names(signal: Any, kinds: tuple[str, ...]) -> list[str]:
-    decision = getattr(signal, "decision", None)
-    scope = decision.get("scope") if isinstance(decision, Mapping) else None
-    sources = scope.get("sources") if isinstance(scope, Mapping) else None
-    return [str(s.get("name") or "") for s in sources or () if isinstance(s, Mapping) and s.get("from") in kinds]
 
 
 def foreign_member(category: object, other_categories: Iterable[str]) -> bool:
@@ -371,70 +305,6 @@ class Holding:
     assets: int
     origin: str
     via: str = ""
-
-
-@dataclass(frozen=True)
-class Host:
-    """One device a case affects (#6596): the names it is given, the first one first.
-
-    *asset* is the one inventory asset its names are certain of, ``None`` for an ambiguous or an unknown
-    name; *candidates* are every asset its names match.
-    """
-
-    names: tuple[str, ...]
-    asset: Any = None
-    candidates: tuple[Any, ...] = ()
-
-
-@dataclass(frozen=True)
-class AffectedHosts:
-    """The distinct hosts a case affects (#5924): the unit of its title and of both sides of the owner ratio.
-
-    *unreconciled* are the names that match several canonical assets.
-    """
-
-    hosts: tuple[Host, ...] = ()
-    unreconciled: tuple[str, ...] = field(default_factory=tuple)
-
-    @property
-    def count(self) -> int:
-        """How many distinct hosts the affected names name."""
-        return len(self.hosts)
-
-
-def affected_hosts(
-    names: Sequence[str], assets_of_name: Mapping[str, Iterable[Any]], unknown: Collection[str] = ()
-) -> AffectedHosts:
-    """The distinct hosts of the affected *names* (pure, #5924, #6596).
-
-    *assets_of_name* maps a name to the canonical inventory assets it matches. Names are one host only on
-    a certain match: they match the same single asset (``host-a`` and ``host-a.corp.example``), or an
-    ambiguous name has exactly one candidate the case names on its own
-    (:func:`~app.services.ctem_case_assets.settle_ambiguous`, the rule of the case page's fold). Any other
-    ambiguous name is a host of its own: it never joins two assets, nor another ambiguous name. *unknown* are
-    the names of a device whose id the inventory does not hold: an ambiguous one stays a host of its own (#6688).
-    """
-    from app.services.ctem_case_assets import settle_ambiguous
-
-    ordered = list(dict.fromkeys(n for n in names if n))
-    found = {n: tuple(dict.fromkeys(assets_of_name.get(n, ()))) for n in ordered}
-    certain = {n: (a[0], "") for n, a in found.items() if len(a) == 1}
-    several = {n: [(asset, "") for asset in a] for n, a in found.items() if len(a) > 1}
-    open_to = {n: hits for n, hits in several.items() if n not in unknown}
-    certain.update(settle_ambiguous(ordered, certain, open_to))
-    members: dict[tuple[str, Any], list[str]] = {}
-    for name in ordered:
-        key = ("asset", certain[name][0]) if name in certain else ("name", _key(name))
-        members.setdefault(key, []).append(name)
-    hosts = tuple(
-        Host(
-            tuple(group),
-            value if kind == "asset" else None,
-            tuple(dict.fromkeys(a for n in group for a in found[n])),
-        )
-        for (kind, value), group in members.items()
-    )
-    return AffectedHosts(hosts, tuple(several))
 
 
 @dataclass(frozen=True)
@@ -475,7 +345,7 @@ def _holding(owner: OwnerRef, assets: Sequence[Any], owners: Mapping[Any, Effect
     via = ""
     if origin == ASSET_FROM_GROUP:
         names = [g.name for a in assets if (g := owners[a].via_group) is not None]
-        via = min(set(names), key=lambda n: (-names.count(n), _key(n))) if names else ""
+        via = min(set(names), key=lambda n: (-names.count(n), fold(n))) if names else ""
     return Holding(owner, held, origin, via)
 
 
@@ -600,7 +470,7 @@ def decide_team(groups: Iterable[tuple[uuid.UUID, str]], teams: Mapping[str, Tea
     if len(unique) != 1:
         return None
     ((group_id, name),) = unique.items()
-    team = teams.get(_key(name))
+    team = teams.get(fold(name))
     return team if team is not None and team.id == group_id else None
 
 
@@ -634,7 +504,7 @@ async def decider_owner(db: AsyncSession) -> tuple[Any, ...]:
                 )
             ).all()
             groups = [(r[2], str(r[3] or "")) for r in deciders]
-            names = sorted({_key(name) for _gid, name in groups if _key(name)})
+            names = sorted({fold(name) for _gid, name in groups if fold(name)})
             team = decide_team(groups, await team_owners(db, names) if len(dict(groups)) == 1 else {})
     except Exception:  # never fails a case opening or a sweep
         logger.info("CTEM decider unavailable", exc_info=True)
@@ -654,13 +524,13 @@ async def case_asset_names(db: AsyncSession, signal: Any, case: Any = None) -> l
 
     #5114: a signal that names its assets is the case's own scope; the organization-wide list of the
     assets running the product (every install of 7-Zip) is read only when the signal names none.
-    #5145: the assets its gate decision matched count as named (:func:`case_signal_asset_names`).
+    #5145: the assets its gate decision matched count as named (:func:`~app.services.ctem.assets.signal_assets.case_signal_asset_names`).
     """
-    names = case_signal_asset_names(signal) if signal is not None else []
+    names = signal_assets.case_signal_asset_names(signal) if signal is not None else []
     if case is not None and not names:
         from app.services.ctem_case_versions import running_asset_names
 
-        names += [_key(n) for n in await running_asset_names(db, case)]
+        names += [fold(n) for n in await running_asset_names(db, case)]
     return list(dict.fromkeys(n for n in names if n))[:MAX_ASSETS]
 
 
@@ -709,12 +579,12 @@ async def route_case(
                     await effective_owners(db, organization_id, assets, exclude=exclude, **shared) if assets else {}
                 )
                 matches = {n: found.get(n) or sorted(str(a) for a in by_name.get(n, ())) for n in names}
-                hosts = affected_hosts(names, matches, unknown)
+                hosts = signal_assets.affected_hosts(names, matches, unknown)
                 choice = pick_case_owner(owners, rank, host_assets(hosts, by_name, assets))
                 groups = {h.owner.group_id for h in ((choice.owner, *choice.contributors) if choice else ())}
                 teams = await teams_by_id(db, [g for g in groups if g is not None])
                 route = route_of(choice, teams, affected=hosts.count, unreconciled=hosts.unreconciled)
-            if route.empty and _key(default):
+            if route.empty and fold(default):
                 route = await _default_route(db, default)
     except Exception:  # the inventory never breaks a case opening or a sweep
         logger.info("CTEM case owner routing unavailable", exc_info=True)
@@ -831,7 +701,7 @@ async def team_owners(db: AsyncSession, names: Sequence[str]) -> dict[str, Team]
     if not names:
         return {}
     return {
-        _key(t.name): t for t in _team_rows(await team_people(db, func.lower(Group.name).in_(list(names)))).values()
+        fold(t.name): t for t in _team_rows(await team_people(db, func.lower(Group.name).in_(list(names)))).values()
     }
 
 
@@ -862,7 +732,7 @@ async def _case_assets(
     record, member = OrganizationAssetRecord, OrganizationAssetGroupMember
     named: dict[str, list[str]] = {}
     for n in names:
-        named.setdefault(_key(n)[:200], []).append(n)
+        named.setdefault(fold(n)[:200], []).append(n)
     keys = list(named)
     asset_of: dict[uuid.UUID, uuid.UUID] = {}
     category_of: dict[uuid.UUID, str] = {}
@@ -953,8 +823,8 @@ async def host_candidates(
     :func:`~app.services.ctem_case_assets.name_candidates`, the lookup the case page folds its assets with, over
     the identifier index this worker holds (#6303). ``{}`` when the inventory cannot be read.
     """
+    from app.services.ctem.assets.identifier_index import held_identifier_index
     from app.services.ctem_case_assets import name_candidates
-    from app.services.ctem_cases_source import held_identifier_index
 
     try:
         found = await name_candidates(db, organization_id, names, index=await held_identifier_index(organization_id))
@@ -1160,7 +1030,7 @@ def fingerprint_of(owners: Iterable[tuple[object, object, object, object]], defa
     rows = sorted(
         {(str(k), str(s), str(u or ""), str(g or "")) for k, s, u, g in owners if u is not None or g is not None}
     )
-    fallback = _key(default) if default is not None else default_owner_email()
+    fallback = fold(default) if default is not None else default_owner_email()
     text = json.dumps([rows, fallback], separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 

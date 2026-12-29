@@ -1002,7 +1002,7 @@ async def retire_coverage(
 ) -> dict[str, Any] | None:
     """Turn off the security coverage of a deleted case's threat package (#2397); what was done, ``None`` without one.
 
-    *cred* is the administrator's own OpenCTI access (``_user_creds``). The write
+    *cred* is the administrator's own OpenCTI access (``user_creds``). The write
     runs in the package's draft while the package is drafted, then live when
     that draft is gone (validated or deleted). The Grouping is kept (#2335). A
     dry run calls nothing. A failure never stops the delete: it is named.
@@ -1043,10 +1043,10 @@ async def _retire_coverages(
     if dry_run or not any((p or {}).get("coverage_id") for p in packages):
         return [await retire_coverage(None, p, dry_run=dry_run) for p in packages]
     from app.core.utils import format_exception_message
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     try:
-        cred = await _user_creds(db, str(getattr(actor, "id", "") or ""), "opencti")
+        cred = await user_creds(db, str(getattr(actor, "id", "") or ""), "opencti")
     except Exception as exc:
         logger.info("CTEM case delete: OpenCTI access unreadable: %s", format_exception_message(exc))
         cred = None

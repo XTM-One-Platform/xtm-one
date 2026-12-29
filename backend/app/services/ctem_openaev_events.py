@@ -835,8 +835,8 @@ async def route(
     the delivering OpenAEV integration, read for the scenario of a finished simulation so the
     cases planned on that scenario (``scenario:<id>``) move on each of its runs.
     """
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_case_loop import case_data
-    from app.services.ctem_cases import SYSTEM_ACTOR
 
     if event not in CASE_EVENT_KEYS:
         return []

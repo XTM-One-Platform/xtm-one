@@ -184,7 +184,7 @@ async def note_open_questions(
     from app.models.ctem_case import CtemCaseEvent
     from app.services import ctem_case_loop as loop
     from app.services import ctem_case_unaffected_close as close
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     now = now or datetime.now(UTC)
     counts = {"cases_read": 0, "cases_noted": 0}
@@ -210,7 +210,7 @@ async def note_open_questions(
         if (
             last is None
             or last.to_value != "resolved"
-            or last.actor != rules.SYSTEM_ACTOR
+            or last.actor != SYSTEM_ACTOR
             or not str(last.reason or "").startswith(close.EVIDENCE)
         ):
             continue
@@ -222,7 +222,7 @@ async def note_open_questions(
             f"Resolved on its members alone while an evidence request about {', '.join(hosts)} was unanswered "
             "(#6306: the close now waits for that answer); not reopened, the request names a host, not an exposure"
         )
-        db.add(loop._event(case.id, rules.SYSTEM_ACTOR, "note", now, from_value=NOTE_MARKER, reason=line[:_NOTE_MAX]))
+        db.add(loop._event(case.id, SYSTEM_ACTOR, "note", now, from_value=NOTE_MARKER, reason=line[:_NOTE_MAX]))
         counts["cases_noted"] += 1
     if counts["cases_noted"]:
         await db.flush()

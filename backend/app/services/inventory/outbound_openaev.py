@@ -206,10 +206,10 @@ async def run_asset_groups(
     OpenAEV no longer holds is forgotten, never recreated under the same key without a new run.
     """
     from app.integrations.providers.openaev._common import _api
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
     from app.services.organization import profile as org_context
 
-    creds = await _user_creds(db, str(user_id), OPENAEV)
+    creds = await user_creds(db, str(user_id), OPENAEV)
     if creds is None:
         return OutboundPlan(
             platform=OPENAEV,
@@ -289,10 +289,10 @@ async def run_ai_targets(
     from app.integrations.providers.openaev._common import _api
     from app.integrations.providers.openaev.inventory_reads import _openaev_search
     from app.services import exposure_distribution_openaev as aev_findings
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
     from app.services.organization import profile as org_context
 
-    creds = await _user_creds(db, str(user_id), OPENAEV)
+    creds = await user_creds(db, str(user_id), OPENAEV)
     if creds is None:
         return OutboundPlan(
             platform=OPENAEV,

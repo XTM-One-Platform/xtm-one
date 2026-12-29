@@ -51,7 +51,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -59,7 +59,9 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.integrations.signal_sources import ProviderSignals, signal_sources
+from app.integrations.signal_sources import ProviderSignals
+from app.services.ctem.core import declared_signals
+from app.services.ctem.core.declared_signals import DeclaredView
 
 if TYPE_CHECKING:
     from app.models.oauth_default import OAuthDefault
@@ -269,38 +271,8 @@ _OWN_SOURCES: dict[str, tuple[tuple[int, Source], ...]] = {
 }
 
 
-def _declared() -> Mapping[str, ProviderSignals]:
-    """What each provider declares (``app.integrations.signal_sources``, #6760)."""
-    from app.services import integration_tools  # noqa: F401  # imports every provider package, which registers
-
-    return signal_sources()
 
 
-class _DeclaredView[V](Mapping[str, V]):
-    """A read-only table built from the providers' declarations at its first read, and again when one changes.
-
-    Read lazily because a provider package may import a service that imports this module.
-    """
-
-    def __init__(self, build: Callable[[Mapping[str, ProviderSignals]], dict[str, V]]) -> None:
-        self._build = build
-        self._built: tuple[Mapping[str, ProviderSignals], dict[str, V]] | None = None
-
-    def _table(self) -> dict[str, V]:
-        declared = _declared()
-        built = self._built
-        if built is None or built[0] is not declared:
-            self._built = built = (declared, self._build(declared))
-        return built[1]
-
-    def __getitem__(self, key: str) -> V:
-        return self._table()[key]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._table())
-
-    def __len__(self) -> int:
-        return len(self._table())
 
 
 def _in_order(declared: Mapping[str, ProviderSignals]) -> list[str]:
@@ -326,38 +298,30 @@ def _path_table(declared: Mapping[str, ProviderSignals]) -> dict[str, tuple[Sour
 
 #: The sources of each path. Keep in step with ``ctem_signal_listeners.LISTENERS``
 #: (``test_ctem_signal_sources.py`` fails on a listener with no source row).
-PATH_SOURCES: Mapping[str, tuple[Source, ...]] = _DeclaredView(_path_table)
+PATH_SOURCES: Mapping[str, tuple[Source, ...]] = DeclaredView(_path_table)
 
 
-#: #6306: the evidence events whose ``assets`` are the identifiers of one device, to the provider that writes each.
-ONE_DEVICE_EVENTS: Mapping[str, str] = _DeclaredView(
-    lambda declared: {event: provider for provider, signals in declared.items() for event in signals.one_device_events}
-)
 
-#: #6672: the module that reads what a finding of each provider sits on (``ctem_finding_subject``).
-SUBJECT_READERS: Mapping[str, str] = _DeclaredView(
-    lambda declared: {p: signals.finding_subject for p, signals in declared.items() if signals.finding_subject}
-)
 
 #: #6849: the module that reads each provider on the CTEM schedule (``services/ctem/sources/reads``).
-SCHEDULED_READERS: Mapping[str, str] = _DeclaredView(
+SCHEDULED_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: signals.scheduled_read for p, signals in declared.items() if signals.scheduled_read}
 )
 
 #: #7208: the module of each provider read inside a background pass, and of each one run after an asset write.
-PASS_READERS: Mapping[str, str] = _DeclaredView(
+PASS_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: signals.pass_read for p, signals in declared.items() if signals.pass_read}
 )
-ASSET_WRITE_READERS: Mapping[str, str] = _DeclaredView(
+ASSET_WRITE_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: signals.after_asset_writes for p, signals in declared.items() if signals.after_asset_writes}
 )
 #: #7208: the module that reads each provider's webhook deliveries (``services/ctem/sources/deliveries``).
-DELIVERY_READERS: Mapping[str, str] = _DeclaredView(
+DELIVERY_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: signals.deliveries for p, signals in declared.items() if signals.deliveries}
 )
 #: #7208: the module that reads the cryptography of each provider (``ctem_crypto_sync``), in the order the reads start:
 #: the highest ``order`` first.
-CRYPTO_READERS: Mapping[str, str] = _DeclaredView(
+CRYPTO_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {
         p: signals.crypto_read
         for p, signals in sorted(declared.items(), key=lambda row: -row[1].order)
@@ -365,26 +329,26 @@ CRYPTO_READERS: Mapping[str, str] = _DeclaredView(
     }
 )
 #: #7208: the module that reads the findings each scanner lists per asset (``ctem_scanner_findings``).
-SCANNER_READERS: Mapping[str, str] = _DeclaredView(
+SCANNER_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: signals.scanner_read for p, signals in declared.items() if signals.scanner_read}
 )
 #: #7208: the module that reads each provider's outside view (``ctem_attack_surface``), and each code host's
 #: repositories and findings (``inventory/connectors/code``), by declared order then provider key.
-SURFACE_READERS: Mapping[str, str] = _DeclaredView(
+SURFACE_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: declared[p].surface_read for p in _in_order(declared) if declared[p].surface_read}
 )
-CODE_HOSTS: Mapping[str, str] = _DeclaredView(
+CODE_HOSTS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: declared[p].code_host for p in _in_order(declared) if declared[p].code_host}
 )
 #: #7208: the module that reads the devices failing a control (``ctem_control_source_members``).
-CONTROL_READERS: Mapping[str, str] = _DeclaredView(
+CONTROL_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: signals.control_members for p, signals in declared.items() if signals.control_members}
 )
 
 
 def attack_surface_providers() -> tuple[str, ...]:
     """The providers the attack-surface pass reads: those declaring a ``pass`` source."""
-    return tuple(p for p, signals in _declared().items() if any(s.kind == "pass" for s in signals.sources))
+    return tuple(p for p, signals in declared_signals.declared_signals().items() if any(s.kind == "pass" for s in signals.sources))
 
 
 #: #4815: the subject prefix of a coverage gap that names a source as an inventory feed that is missing.
@@ -394,7 +358,7 @@ INVENTORY_SOURCE_SUBJECT = "inventory:source:"
 #: #5161: product short names an agent writes for a signal provider that hold none of its key's words, as
 #: each provider declares them. A vendor or product prefix or suffix around the key
 #: (``microsoft_defender_tvm``, ``tenable_io``) is matched by :func:`signal_provider_key` without an alias.
-SIGNAL_PROVIDER_ALIASES: Mapping[str, str] = _DeclaredView(
+SIGNAL_PROVIDER_ALIASES: Mapping[str, str] = DeclaredView(
     lambda declared: {alias: provider for provider, signals in declared.items() for alias in signals.aliases}
 )
 

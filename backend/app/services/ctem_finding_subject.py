@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any, cast
 
-from app.services.ctem_signal_sources import SUBJECT_READERS
+from app.services.ctem.core.declared_signals import SUBJECT_READERS
 
 
 def fold(value: object) -> str:

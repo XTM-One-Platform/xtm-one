@@ -33,6 +33,8 @@ from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
+from app.services.ctem.core import check_results
+from app.services.ctem.core.check_results import PASSING_RESULTS
 
 #: The measures, in the order the page draws them.
 DURATION_MEASURES = ("signal_to_case", "case_to_validation", "case_to_decision", "case_to_passing_retest")
@@ -66,7 +68,7 @@ def case_durations(
         ),
         "case_to_passing_retest": _hours(
             created,
-            _first(events, lambda e: e.kind == "validation" and e.to_value in rules.PASSING_RESULTS),
+            _first(events, lambda e: e.kind == "validation" and e.to_value in PASSING_RESULTS),
         ),
     }
 
@@ -75,7 +77,7 @@ def resolved_on_proof(case: CtemCase) -> bool | None:
     """``None`` for a case not resolved; else whether its newest validation reference passes."""
     if case.state != "resolved":
         return None
-    return rules.passing(rules.latest_validation(case.validations))
+    return check_results.passing(rules.latest_validation(case.validations))
 
 
 def summarize(

@@ -1141,7 +1141,7 @@ def _inconclusive_why(
 
     The version sentences are said only of a case whose remediation is a version (``VERSION_REMEDIATIONS``).
     """
-    from app.services.ctem_case_loop import VERSION_REMEDIATIONS
+    from app.services.ctem.core.check_results import VERSION_REMEDIATIONS
 
     if protocol_mismatch:
         return (
@@ -1888,6 +1888,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_cases_store as store
         from app.services import ctem_cases_view as view_of
         from app.services import ctem_patch_case_title as case_title
+        from app.services.ctem.core import check_results
+        from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
         if expected_state and expected_state not in _STATES:
             return f"Unknown expected_state {expected_state!r}: one of {', '.join(_STATES)}."
@@ -2165,7 +2167,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         bool(getattr(case, "validation_plan", False))
                         or getattr(case, "trigger_path", None) == rules.CONTROL_DECAY_PATH
                     )
-                    and not rules.passing(rules.latest_validation(getattr(case, "validations", None)))
+                    and not check_results.passing(rules.latest_validation(getattr(case, "validations", None)))
                 )
                 if level_gate and state and not resolving:
                     raise rules.CaseRuleError(
@@ -2201,7 +2203,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             db,
                             case,
                             finding,
-                            actor=agent_id or rules.SYSTEM_ACTOR,
+                            actor=agent_id or SYSTEM_ACTOR,
                             now=datetime.now(UTC),
                             recorded_via="tool",
                             agent_id=agent_id,
@@ -2528,6 +2530,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_cases as rules
         from app.services import ctem_exposure_rescan as rescan
         from app.services import ctem_reachability_control as reach
+        from app.services.ctem.core.check_results import PASSING_RESULTS
         from app.services.ctem_signals import canonical_provider
 
         # #5629: a vendor or product form of an integration (``microsoft_defender_tvm``, ``mde``) is stored
@@ -2578,7 +2581,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     return refused
                 if result != reach.PENDING_RESULT:
                     known = reach.pending_control(shown[0].validations, provider, ref)
-                    if known is not None and not control and result in rules.PASSING_RESULTS:
+                    if known is not None and not control and result in PASSING_RESULTS:
                         # #4772: a pass proven by the pending entry's control needs that control's answer.
                         return (
                             f"Refused: the pending entry of this reference carries reachability control "
@@ -2591,7 +2594,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if checked is not None:
                     # #4305: the control names why the scan is or is not conclusive, on the case page.
                     note = reach.control_note(checked, note)
-                    if checked["answered"] is True and result in rules.PASSING_RESULTS and conclusive is None:
+                    if checked["answered"] is True and result in PASSING_RESULTS and conclusive is None:
                         conclusive = True
                 partial = None
                 coverage: list[tuple[str, list[str]]] | None = None
@@ -2641,7 +2644,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if dropped:
                     # #5574: a listed id that maps to no inject of the launch is dropped, never stored raw.
                     generated.append((f"not tested: {dropped} listed id(s) matched no inject of the launch", []))
-                if listed and result in rules.PASSING_RESULTS:
+                if listed and result in PASSING_RESULTS:
                     # The caller qualified the result, whatever each id matched: it stays non-conclusive.
                     conclusive = False
                 if partial is not None and partial["played"] is not None and not partial["ids"] and rows:
@@ -2657,7 +2660,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         else f"partial scenario: played set unknown of {partial['total']} techniques; not playable"
                     )
                     generated.append((played, partial["ids"]))
-                if partial is not None and partial["conclusive"] is False and result in rules.PASSING_RESULTS:
+                if partial is not None and partial["conclusive"] is False and result in PASSING_RESULTS:
                     conclusive = False
                 if checked is not None and checked["answered"] is False:
                     # #4305: a scanner egress fault is not a case result: the case is untouched.
@@ -2671,7 +2674,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 case = shown[0]
                 named_ports = rescan.parse_ports(checked_ports if isinstance(checked_ports, list) else [checked_ports])
                 mismatch = ""
-                if result in rules.PASSING_RESULTS and case.remediation_kind == rescan.CLOSE_EXPOSURE:
+                if result in PASSING_RESULTS and case.remediation_kind == rescan.CLOSE_EXPOSURE:
                     # #4623: a check that never read the exposed port's protocol proves nothing about it.
                     mismatch = rescan.protocol_mismatch(
                         await rescan.case_ports(db, case),
@@ -2782,7 +2785,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     answer["running_versions_recorded"] = kept_versions
                 elif hint := note_not_parsed_hint(case.remediation_kind, note):
                     answer["note_not_parsed"] = hint
-                if result in rules.PASSING_RESULTS and newest.get("conclusive") is False:
+                if result in PASSING_RESULTS and newest.get("conclusive") is False:
                     covered_part = (partial is not None and partial["conclusive"] is False) or bool(listed)
                     answer["inconclusive"] = _inconclusive_why(
                         case.remediation_kind,

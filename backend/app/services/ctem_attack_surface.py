@@ -1395,6 +1395,7 @@ async def _close_ready_groups(
         return 0
     from app.services import ctem_case_loop
     from app.services import ctem_pqc_readiness as readiness
+    from app.services.ctem.core.check_results import RESCAN_KIND
 
     closed = 0
     for name in ready:
@@ -1405,7 +1406,7 @@ async def _close_ready_groups(
             db,
             case,
             provider=SOURCE,
-            kind=ctem_case_loop.RESCAN_KIND,
+            kind=RESCAN_KIND,
             ref=f"pqc_readiness:{readiness.case_key(name)}@{now.isoformat()}",
             result="passed",
             conclusive=True,
@@ -2066,6 +2067,7 @@ async def rollback_provider_added_pass(
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.core import system_actor
     from app.services.ctem_case_delete import cancel_case_work
     from app.services.ctem_cases_store import answer_open_evidence_requests
     from app.services.ctem_signals import SYSTEM_ACTOR
@@ -2128,7 +2130,7 @@ async def rollback_provider_added_pass(
             db.add(
                 loop._event(
                     case.id,
-                    rules.SYSTEM_ACTOR,
+                    system_actor.SYSTEM_ACTOR,
                     "issue_closed",
                     at,
                     issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",

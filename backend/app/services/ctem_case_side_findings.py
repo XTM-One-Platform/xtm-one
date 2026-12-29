@@ -399,9 +399,9 @@ async def record(
     history event and *agent_id* goes to ``recorded_by_agent_id``. Without it the signal is recorded for
     *actor*, as before.
     """
-    from app.services import ctem_cases as rules
     from app.services import ctem_scope_gate_store
     from app.services import ctem_signals as signals
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     why: str | None = None
     ref: str | None = None
@@ -418,7 +418,7 @@ async def record(
                 organization_id=case.organization_id,
                 signal=signal_input(finding, case_id=case.id),
                 recorded_via=recorded_via,
-                recorded_by=recorded_by or actor or rules.SYSTEM_ACTOR,
+                recorded_by=recorded_by or actor or SYSTEM_ACTOR,
                 now=now,
                 recorded_by_agent_id=agent_id,
                 # #6375: a side finding is a claim an agent or a person wrote: the #4803 premise check
@@ -577,11 +577,11 @@ def _event(
     refused: bool = False,
 ) -> Any:
     from app.models.ctem_case import CtemCaseEvent
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     return CtemCaseEvent(
         case_id=case_id,
-        actor=(actor or rules.SYSTEM_ACTOR)[:64],
+        actor=(actor or SYSTEM_ACTOR)[:64],
         kind=EVENT_KIND,
         at=now,
         issue=ref[:220] if ref else None,

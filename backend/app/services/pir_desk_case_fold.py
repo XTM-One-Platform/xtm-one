@@ -517,10 +517,10 @@ async def lookup_entity(db: Any, reader: uuid.UUID, oid: str) -> Entity:
 
     from app.integrations.providers.opencti._common import _DRAFT_HEADER, _graphql
     from app.integrations.providers.opencti.capabilities import attach_probe
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     try:
-        cred = await _user_creds(db, str(reader), "opencti", release=False)
+        cred = await user_creds(db, str(reader), "opencti", release=False)
     except Exception as exc:
         return Entity(oid=oid, error=f"OpenCTI access unreadable: {format_exception_message(exc)}"[:300])
     if cred is None:
@@ -807,12 +807,12 @@ async def read_card_entities(db: Any, item: Any, card: Card, *, lookup: EntityLo
             )
         return EntityRead(gone=f"entity {card.subject} is a {entity.entity_type or 'non-threat'}, not a threat")
 
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     refused = ""
     for reader in readers:
         try:
-            cred = await _user_creds(db, str(reader), "opencti", release=False)
+            cred = await user_creds(db, str(reader), "opencti", release=False)
         except Exception as exc:
             return EntityRead(error=f"OpenCTI access unreadable: {format_exception_message(exc)}"[:300])
         if cred is None:

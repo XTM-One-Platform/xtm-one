@@ -57,7 +57,7 @@ async def reopen_validation_declared_closes(
     from app.services import ctem_case_asset_retire as retire
     from app.services import ctem_case_drift_declared as drift
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     now = now or datetime.now(UTC)
     reopened = 0
@@ -79,7 +79,7 @@ async def reopen_validation_declared_closes(
         if not states:
             continue
         last = max(states, key=lambda e: retire._aware_at(e.at) or now)
-        if last.to_value != "resolved" or last.evidence != drift.DECLARED_SINCE or last.actor != rules.SYSTEM_ACTOR:
+        if last.to_value != "resolved" or last.evidence != drift.DECLARED_SINCE or last.actor != SYSTEM_ACTOR:
             continue
         closed_at = retire._aware_at(last.at) or now
         case = await db.get(CtemCase, case_id, with_for_update=True, populate_existing=True)
@@ -128,7 +128,7 @@ async def reopen_validation_declared_closes(
             db.add(
                 loop._event(
                     case.id,
-                    rules.SYSTEM_ACTOR,
+                    SYSTEM_ACTOR,
                     "issue_reopened",
                     now,
                     issue=issue,
@@ -154,7 +154,7 @@ async def _candidates(db: AsyncSession) -> AsyncIterator[Any]:
     """Every resolved, non-demo case with a system ``host declared since`` resolve, by id, in keyset batches."""
     from app.models.ctem_case import CtemCase, CtemCaseEvent
     from app.services import ctem_case_drift_declared as drift
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     after: Any = None
     while True:
@@ -165,7 +165,7 @@ async def _candidates(db: AsyncSession) -> AsyncIterator[Any]:
                 CtemCaseEvent.kind == "state",
                 CtemCaseEvent.to_value == "resolved",
                 CtemCaseEvent.evidence == drift.DECLARED_SINCE,
-                CtemCaseEvent.actor == rules.SYSTEM_ACTOR,
+                CtemCaseEvent.actor == SYSTEM_ACTOR,
                 CtemCase.state == "resolved",
                 CtemCase.demo.is_(False),
             )

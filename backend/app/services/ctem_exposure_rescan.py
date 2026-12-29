@@ -418,7 +418,7 @@ async def _plan_one(
     uncovered within :data:`RECHECK_AFTER`), ``False`` when read and uncovered (marked, so the
     next passes reach the older cases), ``True`` when planned.
     """
-    from app.services.ctem_cases import SYSTEM_ACTOR
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     case_id = str(case.id)
     if scenario_refs(case.validations) or case_id in _checked_without_scan:

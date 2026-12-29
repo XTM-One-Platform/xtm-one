@@ -337,8 +337,8 @@ async def targets_by_name(db: Any, case: Any, behaviors: TicketBehaviors) -> tup
 
     from app.models.ctem_signal import CtemSignal
     from app.models.organization_asset import OrganizationAsset
+    from app.services.ctem.assets.signal_assets import case_signal_asset_names
     from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_case_owner import case_signal_asset_names
 
     case_owner = str(getattr(case, "owner_group_id", None) or "")
     try:

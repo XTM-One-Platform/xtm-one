@@ -126,7 +126,7 @@ def _entry(signal: Any) -> str:
 
 
 def _version(signal: Any) -> tuple[str, str]:
-    from app.services.ctem_case_loop import affected_package
+    from app.services.ctem.assets.signal_facts import affected_package
 
     evidence = _evidence(signal)
     return _text(affected_package(evidence)), _text(evidence.get("installed_version"))
@@ -312,7 +312,7 @@ def record_on_case(
 ) -> None:
     """Write on the case history who closed it, when, the re-check and that the platform applied the answer."""
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.work_item_ctem_case import case_id_of
 
     case_id = case_id_of(str(item.correlation_key))
@@ -325,7 +325,7 @@ def record_on_case(
         f"The re-check of {_when(found.recheck_at)} counts the {joined} the case: relevance score {found.score} under "
         f"the bar of {found.bar}, no new advisory, asset, branch, vulnerable version or exploitation report."
     )
-    db.add(loop._event(case_id, rules.SYSTEM_ACTOR, "note", now, reason=reason))
+    db.add(loop._event(case_id, SYSTEM_ACTOR, "note", now, reason=reason))
 
 
 async def apply_held_answers(case_id: uuid.UUID) -> list[dict[str, Any]]:

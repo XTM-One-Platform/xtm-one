@@ -384,7 +384,7 @@ async def record(db: Any, case: Any, answer: Mapping[str, Any] | None, events: I
     if fields is None:
         return False
     from app.models.ctem_case import CtemCaseEvent
-    from app.services.ctem_cases import SYSTEM_ACTOR
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     db.add(CtemCaseEvent(case_id=case.id, actor=SYSTEM_ACTOR, kind=KIND, at=at, **fields))
     return True

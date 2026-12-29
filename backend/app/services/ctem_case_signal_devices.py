@@ -320,13 +320,13 @@ async def signal_names(
     names_of: Callable[[Any], Sequence[str]] | None = None,
     former: bool = False,
 ) -> SignalNames:
-    """:func:`name_signals` of the *signals* of one case (*names_of* each, ``ctem_case_owner.case_signal_asset_names``).
+    """:func:`name_signals` of the *signals* of one case (*names_of* each, ``signal_assets.case_signal_asset_names``).
 
     An inventory that cannot be read leaves every name as given; *strict* raises instead, for a caller that closes.
     *former* (#6773) also reads the names of the computers renamed since, for a caller that compares its rows with the
     case page's.
     """
-    from app.services.ctem_case_owner import case_signal_asset_names
+    from app.services.ctem.assets.signal_assets import case_signal_asset_names
 
     names_of = names_of or case_signal_asset_names
     given = {_ref(s): (tuple(names_of(s)), device_of(s)) for s in signals}

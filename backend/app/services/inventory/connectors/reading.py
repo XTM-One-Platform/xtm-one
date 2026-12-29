@@ -263,10 +263,10 @@ async def read_groups(db: AsyncSession, user_id: str, source: str, filters: dict
 
 async def token_status(db: AsyncSession, user_id: str, source: str) -> SourceStatus:
     """The status of a platform read with the administrator's own token: there is one, or there is not."""
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     try:
-        creds = await _user_creds(db, user_id, source)
+        creds = await user_creds(db, user_id, source)
     except Exception as exc:  # an unreadable credential reads as none
         logger.warning("Organization import: %s status unreadable: %s", source, format_exception_message(exc))
         creds = None

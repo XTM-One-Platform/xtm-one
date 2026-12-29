@@ -83,11 +83,11 @@ def provider_date(signal: Any) -> datetime | None:
 
 def closing_proof(case: Any) -> datetime | None:
     """When *case* was proven closed: its newest conclusive passing validation, else its close."""
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core import check_results
 
     newest: datetime | None = None
     for item in getattr(case, "validations", None) or []:
-        if not isinstance(item, dict) or not rules.passing(item):
+        if not isinstance(item, dict) or not check_results.passing(item):
             continue
         at = _aware(item.get("at"))
         if at is not None and (newest is None or at > newest):
@@ -200,6 +200,7 @@ async def hold_on_resolved(
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     if not is_passive(signal):
         return None
@@ -230,7 +231,7 @@ async def hold_on_resolved(
     db.add(
         loop._event(
             case.id,
-            rules.SYSTEM_ACTOR,
+            SYSTEM_ACTOR,
             "signal",
             now,
             issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",

@@ -108,7 +108,7 @@ async def _whole_list(
     db: AsyncSession, row: CtemSignal, held: Devices, seen: Devices, clean: SignalInput, *, at: datetime
 ) -> Placement | None:
     """The devices of *row* its source no longer lists leave the case; ``None``: the list replaces the stored one."""
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     if set(held.names) <= set(seen.names) or _renamed(seen, held):
         return None
@@ -126,7 +126,7 @@ async def _whole_list(
     db.add(
         CtemCaseEvent(
             case_id=row.case_id,
-            actor=rules.SYSTEM_ACTOR,
+            actor=SYSTEM_ACTOR,
             kind="note",
             at=at,
             issue=f"signal:{row.id}",

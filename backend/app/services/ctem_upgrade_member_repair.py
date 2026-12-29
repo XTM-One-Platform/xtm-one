@@ -75,7 +75,7 @@ async def move_out_non_running_members(
     ids released, for the scope gate). The caller commits, then decides the released signals.
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_case_versions import running_asset_names
 
     now = now or datetime.now(UTC)
@@ -157,7 +157,7 @@ async def move_out_non_running_members(
         db.add(
             loop._event(
                 case.id,
-                rules.SYSTEM_ACTOR,
+                SYSTEM_ACTOR,
                 "note",
                 now,
                 reason=MOVED_REASON.format(count=len(wrong), product=product)[:300],

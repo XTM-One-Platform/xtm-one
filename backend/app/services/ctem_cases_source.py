@@ -3,7 +3,7 @@
 """CTEM Cases: read the open issues a recompute groups (#11545, slice S3).
 
 Design: ``dev-docs/ctem-cases.md`` section 4.1. Two sources, each read with
-the acting user's own credentials (the posture's ``_user_creds``), so a case
+the acting user's own credentials (``product_credentials.user_creds``), so a case
 only ever groups what that user can see:
 
 - OpenCTI: the Vulnerabilities related by ``has`` to a Software observable
@@ -56,13 +56,13 @@ from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_fixed_version as fixed_versions
 from app.services import ctem_product_identity as product_identity
-from app.services.ctem_cases import VERSION_AFFECTED, VERSION_NOT_AFFECTED, VERSION_UNKNOWN
-from app.services.ctem_metrics_collector import (
-    _AEV_VALIDATION_WINDOW_DAYS,
-    StackMatcher,
-    _organization_software,
-    _user_creds,
-)
+from app.services.ctem.assets import identifier_index, signal_facts
+from app.services.ctem.assets.identifier_index import REACH_MEMO_MAX
+from app.services.ctem.assets.source_issue import VERSION_UNKNOWN, SourceIssue, VersionFact
+from app.services.ctem.core import own_session
+from app.services.ctem.core.product_credentials import user_creds
+from app.services.ctem_cases import VERSION_AFFECTED, VERSION_NOT_AFFECTED
+from app.services.ctem_metrics_collector import _AEV_VALIDATION_WINDOW_DAYS, StackMatcher, _organization_software
 from app.services.ctem_verticals import VERTICAL_CYBER, normalize_vertical
 
 logger = logging.getLogger(__name__)
@@ -163,8 +163,8 @@ def _refresh_creds_later(key: tuple[str, str]) -> asyncio.Task[None]:
 
     async def refresh() -> None:
         try:
-            async with _open_session() as db:
-                creds = await _user_creds(db, user_id, provider, release=False)
+            async with own_session.open_session() as db:
+                creds = await user_creds(db, user_id, provider, release=False)
         except Exception:
             logger.info("CTEM cases: credentials refresh failed for %s", provider, exc_info=True)
             return
@@ -212,7 +212,7 @@ def _keep_creds_warm(key: tuple[str, str]) -> asyncio.Task[None] | None:
 
 
 async def _viewer_creds(db: AsyncSession, user_id: str, provider: str) -> tuple[str, dict[str, str]] | None:
-    """``_user_creds(db, user_id, provider, release=False)``, reused for :data:`_CREDS_MEMO_SECONDS`,
+    """``user_creds(db, user_id, provider, release=False)``, reused for :data:`_CREDS_MEMO_SECONDS`,
     then served up to :data:`_CREDS_STALE_SECONDS` more while resolved again in the background.
 
     On ctem.one (build 3eab5b2) the credentials of one product took 1.2 to 4.5 s of a view build
@@ -234,7 +234,7 @@ async def _viewer_creds(db: AsyncSession, user_id: str, provider: str) -> tuple[
             _keep_creds_warm(key)
             base_url, headers = held[1]
             return base_url, dict(headers)
-    creds = await _user_creds(db, user_id, provider, release=False)
+    creds = await user_creds(db, user_id, provider, release=False)
     _hold_creds(key, now, creds)
     if creds is not None:
         _keep_creds_warm(key)
@@ -285,7 +285,7 @@ RETIRED_BY_IDENTITY_MIGRATION = "Replaced by OpenAEV finding identity migration"
 class OpenCtiRead:
     """The OpenCTI issues of the stack, and whether a cap stopped the read."""
 
-    issues: list[rules.SourceIssue]
+    issues: list[SourceIssue]
     complete: bool = True
 
 
@@ -293,17 +293,17 @@ class OpenCtiRead:
 class SourceRead:
     """The open issues read for one recompute, and the products that could not answer."""
 
-    issues: list[rules.SourceIssue] = field(default_factory=list)
+    issues: list[SourceIssue] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
     #: Why each product of :attr:`missing` contributed nothing (``REASON_*``, #1852).
     reasons: dict[str, str] = field(default_factory=dict)
     no_stack: bool = False
     #: Members the reader can read by id that are closed at source (OpenAEV: re-test status
     #: NOT_REPRODUCED or RESOLVED only).
-    closed: list[rules.SourceIssue] = field(default_factory=list)
+    closed: list[SourceIssue] = field(default_factory=list)
     #: Members the reader can read by id that are not in the open read but not closed either
     #: (an OpenAEV finding still OPEN, last seen before the window): shown, never resolved.
-    looked_up: list[rules.SourceIssue] = field(default_factory=list)
+    looked_up: list[SourceIssue] = field(default_factory=list)
     #: OpenAEV members that answer 404 (OpenAEV #9233 rewrote every finding id).
     gone: list[str] = field(default_factory=list)
     #: ``openaev:<old id>`` -> ``openaev:<new id>``, or ``None`` to retire the member.
@@ -655,13 +655,6 @@ async def _store_stack(client: Any, key: str, stack: list[dict[str, Any]]) -> No
         logger.info("CTEM cases: matcher stack not cached", exc_info=True)
 
 
-def _open_session() -> Any:
-    """A database session of its own, for a refresh that outlives the request that started it."""
-    from app.core.database import async_session
-
-    return async_session()
-
-
 def _refresh_stack_later(client: Any, key: str) -> asyncio.Task[None]:
     """Compute the stack of *key* again in the background, once per key on this worker and once
     across pods (the ``SET NX`` lock of :func:`_matcher_stack`), the stale one answering meanwhile (#4152)."""
@@ -678,7 +671,7 @@ def _refresh_stack_later(client: Any, key: str) -> asyncio.Task[None]:
         if not owner:
             return  # another pod computes it: its answer replaces the stale one
         try:
-            async with _open_session() as db:
+            async with own_session.open_session() as db:
                 stack = await _compute_matcher_stack(db, release=True)
             await _store_stack(client, key, stack)
         except Exception:
@@ -707,7 +700,7 @@ async def warm_matcher_stack() -> bool:
     if client is None:
         return False
     try:
-        async with _open_session() as db:
+        async with own_session.open_session() as db:
             identity = await _matcher_stack_identity(db, client)
     except Exception:
         logger.info("CTEM cases: matcher stack warm-up skipped, no organization read", exc_info=True)
@@ -893,7 +886,7 @@ def opencti_issues(
     relations: list[dict[str, Any]],
     remediations: list[dict[str, Any]],
     fixes: list[dict[str, Any]] | None = None,
-) -> list[rules.SourceIssue]:
+) -> list[SourceIssue]:
     """Build the OpenCTI issues from the raw nodes (pure: the reader feeds it).
 
     One issue per (vulnerability, matched stack product); the product and
@@ -997,7 +990,7 @@ def opencti_issues(
             order.append(pair)
             vuln_of[vuln["id"]] = vuln
         holders[pair].add(sw_id)
-    out: list[rules.SourceIssue] = []
+    out: list[SourceIssue] = []
     for vuln_id, label in order:
         # Every Software the vulnerability names is a language package: the repository rows count (#2223, #2375).
         language_package = all(ecosystem_of.get(sw) for sw in holders[(vuln_id, label)])
@@ -1039,7 +1032,7 @@ def opencti_issues(
         if fixed is None and not not_affected:
             notes.append(fixed_versions.FIXED_VERSION_UNKNOWN)
         out.append(
-            rules.SourceIssue(
+            SourceIssue(
                 source="opencti",
                 # The same CVE on two products is two keys, so two memberships.
                 external_id=vuln_id,
@@ -1095,17 +1088,17 @@ def _version_facts(
     fixed_name: Mapping[tuple[str, str, str], str],
     vuln_id: str,
     label: str,
-) -> tuple[rules.VersionFact, ...]:
+) -> tuple[VersionFact, ...]:
     """The typed fact of each installed version (#2038): its outcome, where it was read, its
     asset count and the smallest remediating Software above it OpenCTI holds (pure)."""
     counts = _version_counts(entry)
     source = entry.get("version_source") or None
     fixes = list(fixes)
-    out: list[rules.VersionFact] = []
+    out: list[VersionFact] = []
     for version, outcome in outcomes:
         fixed = fixed_versions.smallest_fix_above(fixes, version) if outcome != VERSION_NOT_AFFECTED else None
         out.append(
-            rules.VersionFact(
+            VersionFact(
                 version=version,
                 outcome=outcome,
                 source=(rules.VERSION_SOURCE_INVENTORY if version in counts else source) or None,
@@ -1118,9 +1111,9 @@ def _version_facts(
     return tuple(out)
 
 
-def openaev_issues(findings: list[dict[str, Any]]) -> list[rules.SourceIssue]:
+def openaev_issues(findings: list[dict[str, Any]]) -> list[SourceIssue]:
     """Build the OpenAEV issues from raw findings of type ``cve`` (pure), each parsed once."""
-    out: list[rules.SourceIssue] = []
+    out: list[SourceIssue] = []
     seen: set[str] = set()
     for raw in findings:
         f = parse_finding(raw)
@@ -1128,7 +1121,7 @@ def openaev_issues(findings: list[dict[str, Any]]) -> list[rules.SourceIssue]:
             continue
         seen.add(f.id)
         out.append(
-            rules.SourceIssue(
+            SourceIssue(
                 source="openaev",
                 external_id=f.id[:200],
                 name=f.value[:300],
@@ -1577,7 +1570,7 @@ async def _read_opencti_scoped(
 
 async def _read_openaev(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], now: datetime
-) -> list[rules.SourceIssue] | None:
+) -> list[SourceIssue] | None:
     """The CVE findings open at source and seen in the window (last occurrence, OpenAEV #9233)."""
     since = (now - timedelta(days=_AEV_VALIDATION_WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     window = {
@@ -1631,7 +1624,7 @@ def openaev_read_key(user_id: str, base_url: str) -> str:
 
 async def _read_openaev_served(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], now: datetime
-) -> list[rules.SourceIssue] | None:
+) -> list[SourceIssue] | None:
     """The open OpenAEV findings of :func:`_read_openaev`, within a viewer's source read served from
     that viewer's last one, fresh then stale while refreshed (#4152). Outside one, or without Redis,
     OpenAEV is asked every time; a failed read is never cached."""
@@ -1701,9 +1694,9 @@ def _seen_since(raw: dict[str, Any], since: datetime) -> bool:
 
 async def _read_opencti_by_id(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], ids: list[str]
-) -> list[rules.SourceIssue] | None:
+) -> list[SourceIssue] | None:
     """The vulnerabilities among *ids* the reader can read (no product: they are closed members)."""
-    out: list[rules.SourceIssue] = []
+    out: list[SourceIssue] = []
     for start in range(0, len(ids), vulnerability_reads.PAGE):
         chunk = ids[start : start + vulnerability_reads.PAGE]
         nodes, err = await vulnerability_reads.vulnerabilities_by_id(client, base_url, headers, chunk)
@@ -1715,7 +1708,7 @@ async def _read_opencti_by_id(
                 continue
             name = (node.get("name") or "").strip() or node["id"]
             out.append(
-                rules.SourceIssue(
+                SourceIssue(
                     source="opencti",
                     external_id=node["id"],
                     name=name[:300],
@@ -1732,7 +1725,7 @@ async def _read_opencti_by_id(
 
 async def _read_openaev_by_id(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], ids: list[str]
-) -> tuple[list[rules.SourceIssue], list[str]] | None:
+) -> tuple[list[SourceIssue], list[str]] | None:
     """``(the findings among *ids* the reader can read, the ids OpenAEV answers 404 for)``.
 
     A 403 is not visible and a 404 is gone (OpenAEV #9233 rewrote every finding id: the
@@ -1799,7 +1792,7 @@ def opencti_by_id_key(user_id: str, base_url: str, ids: list[str]) -> str:
 
 async def _lookup_opencti_by_id_served(
     viewer: str, cred: tuple[str, dict[str, str]], ids: list[str]
-) -> list[rules.SourceIssue] | None:
+) -> list[SourceIssue] | None:
     """The OpenCTI closed-member lookup of a viewer's source read, served from that viewer's last one,
     fresh then stale while refreshed in the background with the viewer's own headers (#4152).
 
@@ -2155,7 +2148,7 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
     # pass the lookup cap reads it: the fold of a smaller one looks its names up as asked (it reads the
     # index itself in the rare case its names still pass the cap).
     identities = (
-        asyncio.create_task(_identifier_index_apart(primary.id))
+        asyncio.create_task(identifier_index.identifier_index_apart(primary.id))
         if primary is not None and len(members) > _asset_lookup_cap()
         else None
     )
@@ -2276,13 +2269,13 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
     return view
 
 
-async def _case_signals_apart(user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
+async def _case_signals_apart(user_id: str, ids: list[str]) -> list[SourceIssue]:
     """The signal members *ids* of one case *user_id* may read, in a session of its own (#6303), not folded:
     the case view folds its members together. An error fails the view, as the read on the request did."""
     from app.services.ctem_cases_view import timed
     from app.services.organizations import get_primary
 
-    async with timed("source-signals"), _open_session() as own:
+    async with timed("source-signals"), own_session.open_session() as own:
         primary = await get_primary(own)
         if primary is None:
             return []
@@ -2302,8 +2295,8 @@ async def fold_asset_identities(
 
     No *organization_id*: the primary organization is read here, inside the guard, so a view build
     without one (or whose read fails) keeps its names unfolded. No issue: nothing is read. *index*:
-    the inventory's identifier index already read (:func:`_identifier_index_apart`, #4152). *held* (a read
-    of one case, #6303): the index this worker holds (:func:`held_identifier_index`), never a scan of every
+    the inventory's identifier index already read (:func:`~app.services.ctem.assets.identifier_index.identifier_index_apart`, #4152). *held* (a read
+    of one case, #6303): the index this worker holds (:func:`~app.services.ctem.assets.identifier_index.held_identifier_index`), never a scan of every
     source record for a few names; when it cannot be read the fold reads it. *vertical* (a whole view): the
     issues are on many cases, each folded on the names of its own case (#6596); without it they are one case.
     """
@@ -2319,7 +2312,7 @@ async def fold_asset_identities(
                 return
             organization_id = primary.id
         if held and index is None:
-            index = await held_identifier_index(organization_id)
+            index = await identifier_index.held_identifier_index(organization_id)
         extra: dict[str, Any] = {} if index is None else {"index": index}
         if vertical is not None:
             extra["cases"] = await _member_cases(db, organization_id, vertical)
@@ -2383,7 +2376,7 @@ async def _mapped_case_cves(db: AsyncSession, signal_ids: list[str]) -> dict[str
     return found
 
 
-async def signal_member_issues(db: AsyncSession, user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
+async def signal_member_issues(db: AsyncSession, user_id: str, ids: list[str]) -> list[SourceIssue]:
     """The signal members *ids* (bare signal ids) *user_id* may read, with their facts, read now (#2839).
 
     What :func:`read_view` puts in ``view.issues`` for a signal on a case, for the given signals
@@ -2404,9 +2397,7 @@ async def signal_member_issues(db: AsyncSession, user_id: str, ids: list[str]) -
     return list(folded.values())
 
 
-def with_primary_assets(
-    issues: Iterable[rules.SourceIssue], index: Any, names: Mapping[str, str]
-) -> list[rules.SourceIssue]:
+def with_primary_assets(issues: Iterable[SourceIssue], index: Any, names: Mapping[str, str]) -> list[SourceIssue]:
     """*issues* with the primary assets each product member reaches through the inventory links (pure, #2563).
 
     An OpenCTI member reaches them through the product it runs, an OpenAEV member
@@ -2416,7 +2407,7 @@ def with_primary_assets(
     """
     from app.services import ctem_primary_assets as pa
 
-    out: list[rules.SourceIssue] = []
+    out: list[SourceIssue] = []
     # #4152: the index's own memo when it has one (an index read unchanged keeps it across view builds),
     # keyed with the profile names too, since they name what a link key reaches.
     reached: dict[Any, tuple[tuple[str, ...], tuple[str, ...]]] = getattr(index, "member_reach", None)
@@ -2497,21 +2488,12 @@ async def _read_primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[A
     """:func:`_primary_asset_reach` in a database session of its own, so it runs beside the product
     reads of a view build (#4152). A session that fails to open reaches nothing, as an unread index."""
     try:
-        async with _open_session() as own:
+        async with own_session.open_session() as own:
             return await _primary_asset_reach(own, organization_id)
     except Exception as exc:  # the case list never fails on the inventory links
         return _unread_reach(exc), {}
 
 
-#: How long an organization's primary asset index answers the next view builds of this worker (#4152).
-_REACH_MEMO_SECONDS = 60.0
-#: Seconds past :data:`_REACH_MEMO_SECONDS` the held index still answers while it is read again in
-#: the background (#4152). On ctem.one (build 31af6da, 1,941 members) the index read was the slowest
-#: step of a warm view build, 2.4 to 3.1 s; on build 4a19539 the views of the 15-minute CTEM
-#: supervision still read it cold (1.0 to 2.9 s), past a 300 s window. A link, record or installed
-#: software change reaches the case view within 900 s, as the OpenCTI reads served stale do.
-_REACH_STALE_SECONDS = 840.0
-_REACH_MEMO_MAX = 64
 _reach_memo: dict[str, tuple[float, tuple[Any, dict[str, str]]]] = {}
 #: The background read of each stale organization index on this worker, one at a time.
 _REACH_REFRESHES: dict[str, asyncio.Task[None]] = {}
@@ -2521,7 +2503,7 @@ def _hold_reach(key: str, at: float, reach: tuple[Any, dict[str, str]]) -> None:
     """Keep *reach* for *key* read at *at*; an index that could not be read is never kept."""
     if not getattr(reach[0], "loaded", False):
         return
-    if key not in _reach_memo and len(_reach_memo) >= _REACH_MEMO_MAX:
+    if key not in _reach_memo and len(_reach_memo) >= REACH_MEMO_MAX:
         _reach_memo.clear()
     _reach_memo[key] = (at, reach)
 
@@ -2552,8 +2534,8 @@ _REACH_WAITERS: dict[str, int] = {}
 
 
 async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, dict[str, str]]:
-    """:func:`_read_primary_asset_reach_apart`, reused for :data:`_REACH_MEMO_SECONDS`, then served up
-    to :data:`_REACH_STALE_SECONDS` more while read again in the background (#4152). A cold index is read
+    """:func:`_read_primary_asset_reach_apart`, reused for :data:`~app.services.ctem.assets.identifier_index.REACH_MEMO_SECONDS`, then served up
+    to :data:`~app.services.ctem.assets.identifier_index.REACH_STALE_SECONDS` more while read again in the background (#4152). A cold index is read
     once for every concurrent caller (#6247); a caller cancelled while others wait leaves the read running
     for them, and the last caller cancelled cancels it (#4152)."""
     key = str(organization_id)
@@ -2561,8 +2543,8 @@ async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, d
     held = _reach_memo.get(key)
     if held is not None:
         age = now - held[0]
-        if age < _REACH_MEMO_SECONDS + _REACH_STALE_SECONDS:
-            if age >= _REACH_MEMO_SECONDS:
+        if age < identifier_index.REACH_MEMO_SECONDS + identifier_index.REACH_STALE_SECONDS:
+            if age >= identifier_index.REACH_MEMO_SECONDS:
                 _refresh_reach_later(organization_id)
             return held[1]
     running = _REACH_READS.get(key)
@@ -2593,7 +2575,7 @@ async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, d
 
 
 #: Seconds between two background reads of the held primary asset index by :func:`keep_primary_asset_reach_warm`
-#: (#4671): inside :data:`_REACH_MEMO_SECONDS` + :data:`_REACH_STALE_SECONDS`, so the index is never cold.
+#: (#4671): inside :data:`~app.services.ctem.assets.identifier_index.REACH_MEMO_SECONDS` + :data:`~app.services.ctem.assets.identifier_index.REACH_STALE_SECONDS`, so the index is never cold.
 REACH_KEEP_WARM_SECONDS = 600.0
 
 
@@ -2606,7 +2588,7 @@ async def warm_primary_asset_reach() -> bool:
     from app.services.organizations import get_primary
 
     try:
-        async with _open_session() as db:
+        async with own_session.open_session() as db:
             primary = await get_primary(db)
         if primary is None:
             return False
@@ -2651,70 +2633,17 @@ def _asset_lookup_cap() -> int:
     return int(asset_store.MAX_LOOKUP_KEYS)
 
 
-async def _identifier_index_apart(organization_id: uuid.UUID) -> Any:
-    """The inventory's identifier index in a database session of its own, read beside the product reads
-    of a view build (#4152). ``None`` when it cannot be read: the fold then reads it itself, or not."""
-    from app.services.inventory import asset_store
-
-    started = time.monotonic()
-    try:
-        async with _open_session() as own:
-            index = await asset_store.identifier_index(own, organization_id)
-    except Exception as exc:  # the fold never fails a view build
-        logger.info("CTEM cases: inventory identifier index unread: %s", format_exception_message(exc))
-        return None
-    if len(_identifier_memo) >= _REACH_MEMO_MAX:
-        _identifier_memo.clear()
-    _identifier_memo[str(organization_id)] = (started, index)
-    return index
-
-
-#: #6303: each organization's identifier index as this worker last read it, with the time of its read. A
-#: case view that found no cached view scanned and normalised every source record of the organization to
-#: fold the few names of one case: most of the 2.1 to 3.6 s of its ``source`` phase on ctem.one. Held
-#: with the windows of the primary asset index (:data:`_REACH_MEMO_SECONDS`, :data:`_REACH_STALE_SECONDS`):
-#: a renamed or merged asset reaches the fold of a case view within 900 s, and at the read that follows
-#: the first one past 60 s.
-_identifier_memo: dict[str, tuple[float, Any]] = {}
-#: The one read of each organization's index in flight on this worker, shared by its callers.
-_IDENTIFIER_READS: dict[str, asyncio.Task[Any]] = {}
-
-
-def _read_identifier_index(organization_id: uuid.UUID) -> asyncio.Task[Any]:
-    key = str(organization_id)
-    running = _IDENTIFIER_READS.get(key)
-    if running is None:
-        running = asyncio.create_task(_identifier_index_apart(organization_id), name="ctem-identifier-index-read")
-        _IDENTIFIER_READS[key] = running
-        running.add_done_callback(lambda _t: _IDENTIFIER_READS.pop(key, None))
-    return running
-
-
-async def held_identifier_index(organization_id: uuid.UUID) -> Any:
-    """The identifier index this worker holds for *organization_id*, read again in the background once it is
-    :data:`_REACH_MEMO_SECONDS` old (#6303). A cold one is read once for every concurrent caller; ``None``
-    when it cannot be read. A cancelled caller leaves the shared read running for the others."""
-    held = _identifier_memo.get(str(organization_id))
-    if held is not None:
-        age = time.monotonic() - held[0]
-        if age < _REACH_MEMO_SECONDS + _REACH_STALE_SECONDS:
-            if age >= _REACH_MEMO_SECONDS:
-                _read_identifier_index(organization_id)
-            return held[1]
-    return await asyncio.shield(_read_identifier_index(organization_id))
-
-
 async def warm_identifier_index() -> bool:
     """Read the primary organization's identifier index into this worker's memo (#6303). Never raises."""
     from app.services.organizations import get_primary
 
     started = time.perf_counter()
     try:
-        async with _open_session() as db:
+        async with own_session.open_session() as db:
             primary = await get_primary(db)
         if primary is None:
             return False
-        index = await _read_identifier_index(primary.id)
+        index = await identifier_index.read_identifier_index(primary.id)
     except Exception as exc:  # a warm-up never fails the process
         logger.info("CTEM cases: inventory identifier index not warmed: %s", format_exception_message(exc))
         return False
@@ -2734,10 +2663,10 @@ async def _cancel_side_reads(*tasks: asyncio.Task[Any] | None) -> None:
     await asyncio.gather(*live, return_exceptions=True)
 
 
-async def _signal_members_apart(organization_id: uuid.UUID, user_id: str) -> list[rules.SourceIssue]:
+async def _signal_members_apart(organization_id: uuid.UUID, user_id: str) -> list[SourceIssue]:
     """:func:`_signal_members` in a database session of its own, so a view build reads them beside its
     product reads (#4152). An error fails the view build as the read in the request's session did."""
-    async with _open_session() as own:
+    async with own_session.open_session() as own:
         return await _signal_members(own, organization_id=organization_id, user_id=user_id)
 
 
@@ -2751,10 +2680,10 @@ def _reach_unread(reach: asyncio.Task[tuple[Any, dict[str, str]]] | None) -> str
 async def _reach_primary_assets(
     db: AsyncSession,
     organization_id: uuid.UUID | None,
-    issues: list[rules.SourceIssue],
+    issues: list[SourceIssue],
     *,
     reach: asyncio.Task[tuple[Any, dict[str, str]]] | None = None,
-) -> list[rules.SourceIssue]:
+) -> list[SourceIssue]:
     """*issues* through :func:`with_primary_assets`, the index read once and the matching off the event loop.
 
     *reach* is the index already being read (:func:`_primary_asset_reach_apart`): it is awaited
@@ -2802,8 +2731,8 @@ def _settled_index(organization_id: uuid.UUID | None, index: Any) -> Any:
 
 
 def _with_settled_primary_assets(
-    organization_id: uuid.UUID | None, issues: list[rules.SourceIssue], index: Any, names: Mapping[str, str]
-) -> list[rules.SourceIssue]:
+    organization_id: uuid.UUID | None, issues: list[SourceIssue], index: Any, names: Mapping[str, str]
+) -> list[SourceIssue]:
     """:func:`with_primary_assets` on :func:`_settled_index` of *index*, in the worker thread (#4152)."""
     return with_primary_assets(issues, _settled_index(organization_id, index), names)
 
@@ -2885,7 +2814,7 @@ def _refresh_access_later(key: tuple[str, str]) -> asyncio.Task[None]:
 
     async def refresh() -> None:
         try:
-            async with _open_session() as db:
+            async with own_session.open_session() as db:
                 creds = await _viewer_creds(db, user_id, provider)
         except Exception:
             logger.info("CTEM cases: access refresh failed for %s", provider, exc_info=True)
@@ -2953,7 +2882,7 @@ async def _reads_openaev(db: AsyncSession, user_id: str) -> bool:
 
 async def _signal_members(
     db: AsyncSession, *, organization_id: uuid.UUID, user_id: str, ids: list[str] | None = None
-) -> list[rules.SourceIssue]:
+) -> list[SourceIssue]:
     """The signals attached to cases that *user_id* may read (#857), as case members.
 
     The signal API's own rule: an administrator or a CTEM view or decide right
@@ -2976,8 +2905,8 @@ async def _signal_members(
     rows = await _case_signal_rows(
         db, organization_id=organization_id, recorded_by=None if whole else str(user_id), ids=ids
     )
+    from app.services.ctem.assets.signal_facts import signal_products
     from app.services.ctem_case_devices import listed_assets
-    from app.services.ctem_case_loop import signal_products
     from app.services.ctem_case_signal_devices import device_of
     from app.services.ctem_primary_assets import (
         decision_primary_assets,
@@ -3005,7 +2934,7 @@ async def _signal_members(
     for signal_id, mapped in (await _mapped_case_cves(db, advisory_only)).items():
         cves[f"signal:{signal_id}"] = mapped
     issues = [
-        rules.SourceIssue(
+        SourceIssue(
             source="signal",
             external_id=str(s.id),
             name=(s.subject_label or s.subject_ref or s.trigger_path)[:300],
@@ -3020,7 +2949,7 @@ async def _signal_members(
             assets_not_in_inventory_more=decision_unmatched_assets_more(s.decision or {}, s),
             first_seen_at=s.first_seen_at,
             # #2755: the running version the signal itself reports judges its CVE, never "not reported".
-            installed_version=signal_running_version(s.evidence),
+            installed_version=signal_facts.signal_running_version(s.evidence),
             # #6705: what tells the version of its device from another product's or another device's.
             products=tuple(signal_products(s)),
             repository=_evidence_text(s.evidence, "repository"),
@@ -3194,34 +3123,12 @@ def _evidence_text(evidence: Any, name: str) -> str | None:
     return value.strip()[:300] or None if isinstance(value, str) else None
 
 
-def signal_running_version(evidence: Any) -> str | None:
-    """The running version(s) a signal's evidence reports, joined, else ``None`` (#2755, pure).
-
-    Read from ``running_version`` and ``installed_version`` (a string or a list each), and from
-    the ``running_versions`` of each ``fixes`` entry (#2883) when every product it names carries
-    them: a product without its running version leaves the signal unverified.
-    """
-    from app.services.ctem_case_loop import signal_fixes_of
-
-    if not isinstance(evidence, dict):
-        return None
-    values: list[Any] = []
-    for name in ("running_version", "installed_version"):
-        raw = evidence.get(name)
-        values.extend(raw if isinstance(raw, list) else [raw])
-    fixes = signal_fixes_of(evidence)
-    if fixes and all(f["running_versions"] for f in fixes):
-        values.extend(v for f in fixes for v in f["running_versions"])
-    found = list(dict.fromkeys(str(v).strip() for v in values if isinstance(v, (str, int, float)) and str(v).strip()))
-    return ", ".join(found)[:200] or None
-
-
 def enrich_signal_issues(
-    issues: list[rules.SourceIssue],
+    issues: list[SourceIssue],
     cves: dict[str, list[str]],
     vulns: list[dict[str, Any]],
     remediations: list[dict[str, Any]] | None = None,
-) -> list[rules.SourceIssue]:
+) -> list[SourceIssue]:
     """The signal members with the facts OpenCTI holds on the CVEs they name (pure, #2041).
 
     *cves* maps a member id to the CVE ids its signal names; *vulns* are the
@@ -3248,7 +3155,7 @@ def enrich_signal_issues(
         name = str((rel.get("from") or {}).get("name") or "").strip()
         if vuln and name and (vuln not in coa_name or name < coa_name[vuln]):
             coa_name[vuln] = name
-    out: list[rules.SourceIssue] = []
+    out: list[SourceIssue] = []
     for issue in issues:
         named = cves.get(issue.member_id) or []
         if not named:
@@ -3336,7 +3243,7 @@ def _refresh_signal_cves_later(key: tuple[str, str, str], user_id: str, wanted: 
 
     async def refresh() -> None:
         try:
-            async with _open_session() as db:
+            async with own_session.open_session() as db:
                 cred = await _viewer_creds(db, user_id, "opencti")
         except Exception:
             logger.info("CTEM cases: signal CVE lookup refresh failed", exc_info=True)
@@ -3352,8 +3259,8 @@ def _refresh_signal_cves_later(key: tuple[str, str, str], user_id: str, wanted: 
 
 
 async def _enrich_signals(
-    db: AsyncSession, user_id: str, issues: list[rules.SourceIssue], cves: dict[str, list[str]]
-) -> list[rules.SourceIssue]:
+    db: AsyncSession, user_id: str, issues: list[SourceIssue], cves: dict[str, list[str]]
+) -> list[SourceIssue]:
     """*issues* enriched from OpenCTI with the viewer's own credentials (#2041); unchanged when it cannot answer.
 
     The credentials are the viewer's held ones and the lookup is reused for

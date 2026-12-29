@@ -12,7 +12,7 @@ question is asked per device, once, for every reader (the Cases list, the case p
   OpenCTI issue, a conclusive validation, a source's finding, the inventory;
 - a reading clears a mark when it is about the same device and the same product. Same device and same
   CVE is the same product; the names are compared only when both sides give one, with the comparison the
-  asset table uses (``ctem_case_asset_table.is_case_product``);
+  asset table uses (``case_products.is_case_product``);
 - an open evidence request that asks for a version names the machine to read. It stands for the members
   that name a code repository or no device at all: a repository runs nothing, the machine does.
 
@@ -102,7 +102,7 @@ def _products_of(issue: Any) -> list[str]:
 
 def same_product(left: Iterable[str], right: Iterable[str]) -> bool:
     """Whether two sides are about one product: compared only when both name one (pure)."""
-    from app.services.ctem_case_asset_table import is_case_product
+    from app.services.ctem.assets.case_products import is_case_product
 
     a, b = _names(left), _names(right)
     if not a or not b:
@@ -119,9 +119,9 @@ def _is_repository(name: str | None, issue: Any) -> bool:
 
 def _reported_outcomes(issue: Any) -> tuple[list[str], list[str]]:
     """``(every running version OpenCTI was asked about, those it cannot place)``, placeholders left out (pure)."""
-    from app.services import ctem_cases as rules
+    from app.services.ctem.assets import source_issue
 
-    facts = [f for f in rules.version_facts(getattr(issue, "version_outcomes", None)) if is_reported(f.version)]
+    facts = [f for f in source_issue.version_facts(getattr(issue, "version_outcomes", None)) if is_reported(f.version)]
     return (
         [str(f.version).strip() for f in facts],
         [str(f.version).strip() for f in facts if _key(f.outcome) == "unknown"],
@@ -634,7 +634,7 @@ async def read_facts(
     """Per case id of *cases*, its findings and the inventory asset of each of its *names* (#6705).
 
     A fixed number of statements for the page, whatever its size: the signals' source ids, their findings
-    (``ctem_case_asset_table.findings_by_signal``, a finding of a replaced record read on the computer's current
+    (``case_findings.findings_by_signal``, a finding of a replaced record read on the computer's current
     one), the names, then the source device ids of the ambiguous ones. A store that cannot be read raises: the
     rows then say they were not read.
     """
@@ -679,7 +679,7 @@ async def _read_findings(
     from sqlalchemy import func
 
     from app.models.ctem_signal import CtemSignal as S
-    from app.services import ctem_case_asset_table as table
+    from app.services.ctem.assets import case_findings, case_products
 
     found = await db.execute(
         select(S.case_id, func.lower(S.source_provider), S.source_external_id).where(
@@ -690,7 +690,7 @@ async def _read_findings(
     for case_id, provider, external in found.all():
         if provider and external:
             cases_of.setdefault((str(provider), str(external)), set()).add(str(case_id))
-    for pairs, finding in await table.findings_by_signal(db, organization_id, list(cases_of), products):
+    for pairs, finding in await case_findings.findings_by_signal(db, organization_id, list(cases_of), products):
         version = str(finding.get("installed_version") or "")
         named = " ".join(str(finding.get(k) or "") for k in ("finding_key", "main_value", "title", "external_id"))
         reading = _reading(
@@ -698,9 +698,9 @@ async def _read_findings(
             str(finding.get("asset_name") or finding.get("asset_key") or "") or None,
             version,
             asset_id=finding.get("asset_id"),
-            device=str(finding["asset_key"]) if table.is_raw_id(finding.get("asset_key")) else None,
+            device=str(finding["asset_key"]) if case_products.is_raw_id(finding.get("asset_key")) else None,
             cves=sorted({c.upper() for c in _CVE.findall(named)}),
-            products=_names([table.finding_product(finding)]),
+            products=_names([case_products.finding_product(finding)]),
         )
         for case_id in sorted(set().union(*(cases_of[p] for p in pairs))):
             out[case_id]["findings"].append(reading)

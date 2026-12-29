@@ -355,7 +355,7 @@ def with_validated_versions(
     running any more; *table* is the case's asset table, which says which devices the case holds
     (:func:`_without_removed`).
     """
-    from app.services.ctem_case_loop import VERSION_REMEDIATIONS
+    from app.services.ctem.core.check_results import VERSION_REMEDIATIONS
 
     read = validated_versions(validations)
     if read and str(remediation_kind or "") in VERSION_REMEDIATIONS:

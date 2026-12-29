@@ -197,6 +197,7 @@ async def repair_case(
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_case_scoping_origin import event_time
 
     now = now or datetime.now(UTC)
@@ -211,7 +212,7 @@ async def repair_case(
         for i in await db.scalars(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case_id))
     }
     history = list(await db.scalars(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case_id)))
-    someone = {str(e.issue) for e in history if e.issue and e.actor != rules.SYSTEM_ACTOR}
+    someone = {str(e.issue) for e in history if e.issue and e.actor != SYSTEM_ACTOR}
     leaving = joined_elsewhere(case, signals, issues, someone)
     if not leaving:
         return out
@@ -282,11 +283,11 @@ async def repair_case(
 
 
 def _note(case_id: uuid.UUID, reason: str, members: list[str], now: datetime) -> CtemCaseEvent:
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     return CtemCaseEvent(
         case_id=case_id,
-        actor=rules.SYSTEM_ACTOR,
+        actor=SYSTEM_ACTOR,
         kind="note",
         at=now,
         reason=reason[:1000],

@@ -146,7 +146,7 @@ def read_version(
     what the sources state on the case (``ctem_case_versions.CaseFlaw``).
     """
     from app.services import ctem_case_versions as versions
-    from app.services.ctem_case_asset_table import is_case_product
+    from app.services.ctem.assets.case_products import is_case_product
 
     flaw = flaw or versions.NO_FLAW
     named = {"software_vendor": finding.software_vendor, "software_product": finding.software_product}

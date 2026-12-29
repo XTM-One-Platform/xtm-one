@@ -33,10 +33,10 @@ async def _read_opencti(
     db: AsyncSession, user_id: str, section: str, filters: dict[str, Any], batch_type: str
 ) -> ReadResult:
     from app.integrations.providers.opencti._common import _client
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
     from app.services.organization.opencti_pirs import opencti_pirs, read_all_pirs
 
-    creds = await _user_creds(db, user_id, "opencti")
+    creds = await user_creds(db, user_id, "opencti")
     if creds is None:
         return ReadResult(
             error=failure("OpenCTI: not connected, or no token for this administrator", FailureKind.NO_CREDENTIAL)
@@ -72,10 +72,10 @@ async def _read_opencti(
 
 async def _opencti_options(db: AsyncSession, user_id: str) -> FilterOptions:
     from app.integrations.providers.opencti._common import _client
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     result = FilterOptions()
-    creds = await _user_creds(db, user_id, "opencti")
+    creds = await user_creds(db, user_id, "opencti")
     if creds is None:
         result.unavailable = {k: "not_connected" for k in source_filters("assets", "opencti")}
         return result

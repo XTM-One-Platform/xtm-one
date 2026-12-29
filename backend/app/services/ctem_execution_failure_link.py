@@ -1098,13 +1098,13 @@ async def _read_scenario_side(
     if not user_id:
         return [], [], []
     from app.integrations.providers.openaev import scenario_reads
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     scenario_id = str(payload.get(SCENARIO_ID_KEY) or "").strip() or await _case_scenario(db, payload)
     if not scenario_id:
         return [], [], []
     # release False: the work item write's transaction stays open under these reads.
-    cred = await _user_creds(db, str(user_id), "openaev", release=False)
+    cred = await user_creds(db, str(user_id), "openaev", release=False)
     if cred is None:
         return [], [], []
     base_url, headers = cred

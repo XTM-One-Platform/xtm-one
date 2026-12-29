@@ -153,8 +153,8 @@ async def repair_stranded_refiles(db: Any, *, now: datetime | None = None) -> di
     from app.models.ctem_case import OPEN_STATES, CtemCase
     from app.models.work_item import WorkItem
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
     from app.services import ctem_cases_store as store
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_decision_retarget import _case_id
     from app.services.work_item_case_decision_fold import is_platform_cancel
 
@@ -208,9 +208,7 @@ async def repair_stranded_refiles(db: Any, *, now: datetime | None = None) -> di
             continue
         counts["stranded"] += 1
         history = (await store.events_of(db, [case.id])).get(case.id, [])
-        if loop.request_loop(
-            db, pending, case, actor=rules.SYSTEM_ACTOR, reason=STRANDED_REASON, history=history, now=at
-        ):
+        if loop.request_loop(db, pending, case, actor=SYSTEM_ACTOR, reason=STRANDED_REASON, history=history, now=at):
             counts["requested"] += 1
     return counts
 
