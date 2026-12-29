@@ -18,6 +18,7 @@ import pytest
 from app.models.ctem_signal import SCORES_DUE_KEY as DUE
 from app.services.ctem.assets import cve_software as ctem_cve_software
 from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.assets.device_versions import DeviceCheck
 from app.services.ctem.cases import signal_admission
 from app.services.ctem.scoping import case_join, opening_pause
 from app.services.ctem.scoping import scope_gate as gate

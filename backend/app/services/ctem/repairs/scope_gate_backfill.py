@@ -111,6 +111,7 @@ async def _decide(
     facts = await store._with_remote_software(db, row, facts, profile, links, remote=False)
     related = await store.related_signals(db, row)
     resolution = await store.resolve_off_loop(profile, facts, links)
+    resolution, devices = await store.with_every_device(db, row, facts, resolution, profile, links)
     reading = await store.accepted_reading(db, row, facts, resolution, now=datetime.now(UTC))
     accepted = await store.accepted_reason(db, reading)
     return await asyncio.to_thread(
@@ -124,6 +125,7 @@ async def _decide(
             today=today,
             resolution=resolution,
             accepted=accepted,
+            devices=devices,
         )
     )
 

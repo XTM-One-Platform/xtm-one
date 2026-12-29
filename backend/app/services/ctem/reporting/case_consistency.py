@@ -31,12 +31,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import REMEDIATION_KINDS
 from app.services.ctem.assets import case_check_evidence as evidence
 from app.services.ctem.assets import fixed_version as fixed_versions
-from app.services.ctem.assets import signal_names
 from app.services.ctem.assets import version_verdict as verdicts
 from app.services.ctem.assets.case_check_evidence import CHECK_KINDS
 from app.services.ctem.cases import case_asset_table as table
 from app.services.ctem.core import check_results
-from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 logger = logging.getLogger(__name__)
 
@@ -411,16 +409,7 @@ async def _assets_of(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     """
     if case.remediation_kind in VERSION_KINDS and (case.state, case.resolution_kind) != ("resolved", "fixed"):
         return None
-    from app.models.ctem_case import CtemCaseIssue
-    from app.models.ctem_signal import CtemSignal
-
-    signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
-    named = await signal_names.signal_names(db, case.organization_id, signals)
-    member = select(CtemCaseIssue.external_id).where(
-        CtemCaseIssue.case_id == case.id, CtemCaseIssue.source == SIGNAL_SOURCE, CtemCaseIssue.open.is_(False)
-    )
-    closed = set((await db.execute(member)).scalars().all())
-    issues = [{**issue, "source": SIGNAL_SOURCE} for issue in named.issues(closed)]
+    issues, _signals = await table.signal_issues(db, case)
     return await table.affected_for_case(db, case, {"issues": issues})
 
 

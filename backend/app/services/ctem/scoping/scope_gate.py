@@ -37,12 +37,14 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
 from app.services.ctem.assets import finding_subject, signal_facts, stated_versions
 from app.services.ctem.assets import primary_assets as ctem_primary_assets
+from app.services.ctem.assets.device_versions import DeviceCheck
 from app.services.ctem.assets.opaque_ids import is_opaque_identifier
 from app.services.ctem.assets.primary_assets import (
     FlawVersions,
@@ -57,6 +59,7 @@ from app.services.ctem.assets.primary_assets import (
     match_kind,
     one_word_in_title,
     reference_names,
+    version_basis,
 )
 from app.services.ctem.core import declared_signals, evidence_scores
 from app.services.ctem.scoping import exposure_codes, exposure_read
@@ -120,7 +123,12 @@ LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOK
 #: by one rule for every product (``ctem_version_verdict``): a release name is no proof of a patch level.
 #: 7110: a one-word reference that ends a longer product of the same flaw gives no version verdict, below the fix or
 #: not affected, on another product's label.
-VERSION_RULE = 7110
+#: 7269: a CVE is discarded only when every device of the inventory running its products is fixed, linked to a primary
+#: asset or not, and no device the signal names is missing from it.
+VERSION_RULE = 7269
+#: The newest rule that can change a signal held ``version_not_verified``: 7269 only keeps a discard open, so raising it
+#: does not decide the held signals again.
+HELD_VERSION_RULE = 7110
 #: #5238: the ``reason_code`` of a CVE whose every reached asset runs a version proven not affected.
 VERSION_NOT_AFFECTED_CODE = "version_not_affected"
 #: #2523: the OpenCTI types a threat signal is recorded from (the ``relevant_threat`` listener).
@@ -974,6 +982,91 @@ def version_not_affected_reach(resolution: Resolution) -> bool:
     """
     hops = resolution.primary_assets
     return bool(hops) and all(hop.get("version_not_affected") for hop in hops)
+
+
+def closes_not_affected(facts: SignalFacts, resolution: Resolution) -> bool:
+    """Whether the devices *resolution* reached would close the signal ``version_not_affected`` (#5238, pure)."""
+    return (
+        _verdict(facts.evidence) not in PROVING_VERDICTS
+        and version_unverified_reach(facts, resolution)
+        and version_not_affected_reach(resolution)
+    )
+
+
+def device_names(facts: SignalFacts) -> tuple[list[str], list[str]]:
+    """The hosts a signal names and the identifiers it gives of a device, each once, as written (#7269, pure).
+
+    A host subject is a host. An opaque id, a MAC or an external reference identifies a device and names none. The ids
+    a source gives its own finding (its repository, its image) are neither.
+    """
+    subject = finding_subject.subject_of(facts.source_provider, facts.evidence)
+    vendor_ids = subject.ids if subject is not None else frozenset()
+    named = _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS)
+    if facts.subject_kind in HOST_SUBJECT_KINDS:
+        named.append(str(facts.subject_ref or ""))
+    hosts: dict[str, str] = {}
+    identifiers: dict[str, str] = {}
+    for value in named:
+        key = stable_key(value)
+        if key and key not in vendor_ids:
+            (identifiers if is_opaque_identifier(value) else hosts).setdefault(key, value)
+    for value in _evidence_list(facts.evidence, *IDENTITY_EVIDENCE_KEYS):
+        if stable_key(value):
+            identifiers.setdefault(stable_key(value), value)
+    return list(hosts.values()), list(identifiers.values())
+
+
+def one_device(facts: SignalFacts) -> bool:
+    """Whether every name and id the signal gives is of one device (#7269, pure)."""
+    return _device_scoped(facts)
+
+
+def about_devices(
+    profile: OrganizationProfile, facts: SignalFacts, devices: Sequence[AssetEntry], *, every: bool
+) -> SignalFacts | None:
+    """*facts* as if the signal named *devices*, the ones the inventory proves below the fix (#7269, pure).
+
+    A device a policy exclusion leaves out never discards the others with it: it is left out while another remains.
+    ``None`` when they are all left out and they are not *every* device below the fix: nothing is then settled.
+    """
+    kept = [d for d in devices if _excluded(profile, Resolution(assets=[d])) is None]
+    if not kept and not every:
+        return None
+    named = kept or list(devices)
+    left = {k: v for k, v in facts.evidence.items() if k not in (*ASSET_EVIDENCE_KEYS, *IDENTITY_EVIDENCE_KEYS)}
+    evidence = {**left, "assets": list(dict.fromkeys(d.name for d in named))}
+    return replace(facts, evidence=evidence, evidence_inventory=tuple(named))
+
+
+def stated_below_fix(facts: SignalFacts, software: list[str]) -> str:
+    """The running version the evidence states that the CVE affects, ``""`` when it states none (#7269, pure)."""
+    flaw = flaw_versions(facts, software)
+    for version in stated_versions.evidence_running_versions(facts.evidence):
+        if stated_versions.states_version(version) and any(
+            version_basis(ref, [version], ref, fixed_version=flaw) in {"exact", "range", "below_fix"}
+            for ref in software
+        ):
+            return version
+    return ""
+
+
+def signal_devices(
+    facts: SignalFacts, resolution: Resolution, primary_assets: PrimaryAssetIndex | None = None
+) -> DeviceCheck:
+    """What the signal alone says of the devices a discard would leave out (#7269, pure).
+
+    The check of a caller that compared no inventory device: a named device nothing matched, a stated version below the
+    fix, and a link index that was cut each keep the CVE open.
+    """
+    missing = list(resolution.unmatched_assets)
+    if not missing and resolution.scope != EVIDENCE_ASSETS_SCOPE:
+        hosts, identifiers = device_names(facts)
+        missing = hosts or identifiers
+    return DeviceCheck(
+        missing=tuple(missing),
+        stated="" if resolution.scope == EVIDENCE_ASSETS_SCOPE else stated_below_fix(facts, resolution.software_refs),
+        unread="its links were cut" if primary_assets is not None and primary_assets.truncated else "",
+    )
 
 
 #: #5986: the ``version_basis`` value a decision records for an agent's row that states no version fact at all.
@@ -2298,6 +2391,7 @@ def decide(
     today: date,
     resolution: Resolution | None = None,
     accepted: tuple[str, str, dict[str, Any]] | None = None,
+    devices: DeviceCheck | None = None,
 ) -> Decision:
     """Both gates on one signal; the record lists every input it read.
 
@@ -2307,6 +2401,8 @@ def decide(
     ran, so a bulk pass resolves each signal once; read only, never changed here.
     *related*: the other signals on the subject; those about another finding of a device are kept in the record as
     context and weigh nothing (#7007, :func:`split_related`).
+    *devices* (#7269): what the store found on every inventory device running the CVE's products, read when the signal
+    would be closed ``version_not_affected``; without it the signal alone is read (:func:`signal_devices`).
     """
     related, context = split_related(facts, list(related or []))
     scenarios = scenarios or ScenarioIndex()
@@ -2446,6 +2542,8 @@ def decide(
 
     if resolution.shared_names:
         record["reconcile"]["shared_asset_names"] = resolution.shared_names
+    if devices is not None:
+        record["reconcile"]["inventory_devices"] = devices.as_record()
 
     def shared_name_hold() -> Decision:
         """#6614: the link of another asset of the same name is never lent, nor is it hidden: a person validates."""
@@ -2620,7 +2718,17 @@ def decide(
                 code="version_not_verified",
                 params={"assets": unverified},
             )
-        if version_unverified_reach(facts, resolution) and version_not_affected_reach(resolution):
+        if closes_not_affected(facts, resolution):
+            check = devices if devices is not None else signal_devices(facts, resolution, primary_assets)
+            if check.held:
+                # #7269: a device the signal names is missing, or one of the inventory is not proven fixed.
+                record["reconcile"]["inventory_devices"] = check.as_record()
+                return done(
+                    "to_validate",
+                    f"version not verified: {check.held}",
+                    code="version_not_verified",
+                    params={"assets": check.open_devices},
+                )
             # #5238: every asset the name reached runs the product at or above the CVE's fix (or outside its
             # range): proven not affected, so the signal is closed, never held as an unknown version.
             record["reconcile"]["version_not_affected"] = True

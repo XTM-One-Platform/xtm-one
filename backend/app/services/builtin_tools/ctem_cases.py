@@ -2592,6 +2592,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.core.database import async_session
         from app.services.ctem.cases import case_publish, validation_record
         from app.services.ctem.cases import cases as rules
+        from app.services.ctem.cases.pass_coverage import LEFT_OPEN
+        from app.services.ctem.cases.pass_coverage import answer as pass_answer
         from app.services.ctem.core.check_results import PASSING_RESULTS
         from app.services.ctem.scoping import exposure_rescan as rescan
         from app.services.ctem.scoping import pending_events

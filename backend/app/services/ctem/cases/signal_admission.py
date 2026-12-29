@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.cases import case_open
+from app.services.ctem.cases import case_open, sighting_reopen
 from app.services.ctem.core.cpu_lanes import EVALUATE_TIMINGS
 from app.services.ctem.scoping import opening_pause, pending_events
 from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
@@ -43,7 +43,9 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
     )
     # #5238: a ``version_not_affected`` discard too: the asset may now report a version below the fix.
     if not created and not ctem_scope_gate_store.re_decided_on_sighting(row) and not gate_changed:
-        return pending  # any other re-sighting raises nothing (#1409)
+        # Any other re-sighting raises nothing (#1409), but for a device the check that closed its case left out (#7279).
+        await sighting_reopen.reopen_on_sighting(db, row, events=pending)
+        return pending
 
     def recorded(verdict: str | None) -> None:
         # ctem_signal.recorded first (#1409), with the gate's first verdict, then the case events.

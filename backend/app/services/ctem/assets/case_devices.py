@@ -69,7 +69,7 @@ _EVIDENCE_KEYS: tuple[str, ...] = (
     "repository",
 )
 #: The product members that name no asset: an OpenCTI issue is a vulnerability of a software.
-_NAMES_NO_ASSET = frozenset({"opencti"})
+NAMES_NO_ASSET = frozenset({"opencti"})
 #: What an inventory pass raised a signal on, at the end of its dedupe key: a canonical asset or a source record.
 _RAISED_ON = re.compile(r":(asset|record):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$")
 
@@ -310,7 +310,7 @@ async def _product_members(db: AsyncSession, case: Any, members: Sequence[Any], 
     """
     from app.models.ctem_signal import CtemSignal
 
-    products = {_issue_key(m): m for m in members if m.source != SIGNAL_SOURCE and m.source not in _NAMES_NO_ASSET}
+    products = {_issue_key(m): m for m in members if m.source != SIGNAL_SOURCE and m.source not in NAMES_NO_ASSET}
     if not products:
         return True
     source_issue = CtemSignal.evidence["source_issue"].as_string()
