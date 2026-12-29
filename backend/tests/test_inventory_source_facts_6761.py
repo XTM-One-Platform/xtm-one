@@ -301,6 +301,7 @@ _OBJECTS = {
     "findings_skipped",
     "finding_systems_create",
     "finding_systems_delete",
+    "deletions",
     "error_kind",
     "bundles_total",
     "bundles_failed",
