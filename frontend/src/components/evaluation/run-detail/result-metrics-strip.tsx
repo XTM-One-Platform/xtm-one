@@ -29,7 +29,6 @@ import type { PersistedMetricResult, RunMetric, StixByTypePrfDetail, StixPerType
 import { RunMetricValue } from "./run-metrics-panel";
 
 // Per-result metrics strip: scalar metrics for one result
-// ---------------------------------------------------------------------------
 
 /** The three buckets an entry's metrics fall into, in the run panel's order.
  *
@@ -67,7 +66,6 @@ const RESULT_METRIC_GROUP_COPY = {
 // PRF metric breakdown — precision/recall and TP/FP/FN read from the
 // outcome's persisted `detail`, never recomputed and never combined across
 // results.
-// ---------------------------------------------------------------------------
 
 type MetricDetailKind =
   | { kind: "diagnostic" }
