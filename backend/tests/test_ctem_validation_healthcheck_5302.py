@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services.ctem.validation import scenario_ask
 from app.services import ctem_validation_scenario as scenario_mod
 from app.services.ctem.core import card_leads
 
@@ -125,7 +126,7 @@ async def _gate(
     figures: str = "2/2",
     ask: Any = None,
 ) -> Any:
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.scoping import case_history
 
     case = SimpleNamespace(id=uuid.uuid4(), validations=[], remediation_kind=None)
     read: list[tuple[object, object]] = []
@@ -139,9 +140,9 @@ async def _gate(
             raise answer
         return healthcheck.failing_types(answer) if user else []
 
-    monkeypatch.setattr(store, "events_of", _events_of)
+    monkeypatch.setattr(case_history, "events_of", _events_of)
     monkeypatch.setattr(healthcheck, "scenario_errors", _errors)
-    out = await scenario_mod.complete_gate_ask(
+    out = await scenario_ask.complete_gate_ask(
         _Db(case),  # type: ignore[arg-type]
         f"ctem:validation:{case.id}",
         _BROAD if ask is None else ask,

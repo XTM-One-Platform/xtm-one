@@ -3892,7 +3892,7 @@ CTEM_SIDE_FINDING_COVERAGE_RULE = (
 
 
 #: A case event names its case (#5481): the caseless close of a declared OpenAEV window
-#: (``ctem_case.validation_finished`` with ``case_id`` null, ``ctem_validation_window.caseless_data``)
+#: (``ctem_case.validation_finished`` with ``case_id`` null, ``validation_state.caseless_data``)
 #: is for the CTEM readers only, never a case loop run with no case to act on.
 CTEM_CASE_PRESENT_FILTER: dict[str, Any] = {CTEM_CASE_ORDERING_KEY: {"exists": True}}
 
@@ -3990,10 +3990,6 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "a gate that runs is written on the case with update_ctem_case gate. "
             "On ctem_case.stalled (the case waits on nobody: no open gate item, no armed reminder): "
             "add a note to that work item, re-read the case and run the loop again from its next step. "
-            "Read each of its pending_decisions with get_work_item first (#7227): when payload.answer holds the "
-            "person's answer, nobody waits any more, so apply that answer now as its option's effect says (a state "
-            "change, a message, a later check armed as `ctem-loop-reminder:` followed by the case id), complete "
-            "that item with the outcome, and never ask the question again. "
             "On ctem_case.retargeted (the case moved to to_version; decision_ids were filed for from_version "
             "and flagged stale), and on any run whose get_ctem_case pending_decisions shows one stale: cancel "
             "each stale decision with a note naming its replacement and file it again for the case's current "
@@ -4621,8 +4617,7 @@ CTEM_F1_ASSIGNMENTS.append(
             "'the exposure grows'. When `stale` is true (the ticket unchanged over the whole window and the "
             "exposure not reduced), at most one stale-ticket decision per window: it states the ticket's status, "
             "unchanged since when, the exposure count and the read it comes from; its 'keep waiting' option "
-            "is an ordinary option, never with keeps_waiting (#7227): its answer starts the run that arms the "
-            "reminder at `next_check_at` (now plus the window), never the next day. A point the owner already "
+            "re-arms at `next_check_at` (now plus the window), never the next day. A point the owner already "
             "answered is never asked again unless the facts changed. A reminder armed before this change "
             "counts the same. "
             + CTEM_PRICE_OPTIONS_RULE

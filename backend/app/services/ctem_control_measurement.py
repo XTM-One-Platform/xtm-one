@@ -79,7 +79,7 @@ _PATCH_RULE = re.compile(r"\bcloses on remediation evidence only\b", re.I)
 _CLAIM_CONNECTOR = re.compile(r",?\s+(?:and|but|then|so)\s+", re.I)
 #: A clause of an option text: a sentence, or a part of one ended by a semicolon or a colon.
 _CLAUSE_END = re.compile(r"(?<=[.;:!?])\s+")
-#: The tail of the platform title of a never_measured case (``ctem_case_loop._CONTROL_DECAY_TITLES``).
+#: The tail of the platform title of a never_measured case (``control_signals.CONTROL_DECAY_TITLES``).
 NEVER_MEASURED_TITLE_TAIL = "for the first time (no test evidence yet)"
 #: What closes a never_measured case (#2461): the evidence OpenCRQ books as a first measurement.
 NEVER_MEASURED_CLOSES = (
@@ -284,7 +284,7 @@ async def complete_gate_ask(
         first = is_never_measured(case)
         warning = not_closing_warning(ask) if first else None
         if warning:
-            from app.services.ctem_validation_healthcheck import add_warning
+            from app.services.ctem.validation.card_warnings import add_warning
 
             add_warning(warning)
         if has_line(ask) and not first:

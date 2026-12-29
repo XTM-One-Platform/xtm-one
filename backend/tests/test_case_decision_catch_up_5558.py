@@ -29,6 +29,7 @@ from app.models.user import User
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services import ctem_execution_failure_link as link
 from app.services import work_item_case_decision_fold as fold
+from app.services.ctem.decisions import execution_failure_cases
 from app.services.ctem.core import card_leads
 from app.services.decision_ask import FULL_CONTEXT_FIELD
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -253,7 +254,7 @@ async def test_the_catch_up_merges_faults_retires_reruns_and_keeps_every_text() 
 
             kept = await session.get(WorkItem, fault_ids[0])
             assert kept is not None and kept.needs_human and kept.status != "cancelled"
-            assert kept.payload[link.CASE_IDS_KEY] == [str(c) for c in cases]
+            assert kept.payload[execution_failure_cases.CASE_IDS_KEY] == [str(c) for c in cases]
             merged = kept.payload[link.MERGED_FAULTS_KEY]
             assert [m["id"] for m in merged] == [str(f) for f in fault_ids[1:]]
             assert all(f"case {n}" in m["text"] for n, m in enumerate(merged, start=1))
@@ -311,5 +312,5 @@ async def test_an_answered_fault_is_the_one_kept() -> None:
             kept = await session.get(WorkItem, routed_id)
             ended = await session.get(WorkItem, first_id)
             assert kept is not None and kept.status != "cancelled"
-            assert kept.payload[link.CASE_IDS_KEY] == [str(cases[1]), str(cases[0])]
+            assert kept.payload[execution_failure_cases.CASE_IDS_KEY] == [str(cases[1]), str(cases[0])]
             assert ended is not None and ended.status == "cancelled"

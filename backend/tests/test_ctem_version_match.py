@@ -14,6 +14,7 @@ import pytest
 
 from app.services import ctem_version_match as matching
 from app.services import work_item
+from app.services.ctem.assets import gate_case
 from app.services.ctem.core import card_leads
 from app.services.ctem.signals import version_card
 
@@ -121,7 +122,7 @@ def test_the_line_follows_the_agent_subject_and_is_never_added_twice() -> None:
 )
 def test_only_the_remediation_and_mobilize_gate_keys_name_a_case(key: str, expected: bool) -> None:
     case_id = uuid.uuid4()
-    assert (matching.case_id_of(key.format(id=case_id)) == case_id) is expected
+    assert (gate_case.case_id_of(key.format(id=case_id)) == case_id) is expected
 
 
 class _Db:

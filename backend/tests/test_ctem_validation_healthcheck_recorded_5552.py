@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services.ctem.validation import scenario_ask
 from app.services import ctem_validation_scenario as scenario_mod
 from app.services.ctem.core import card_leads
 
@@ -54,7 +55,7 @@ class _Db:
 async def _gate(
     monkeypatch: pytest.MonkeyPatch, payload: Any, *, ask: Any = None, platform: list[str] | None = None
 ) -> Any:
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.scoping import case_history
 
     case = SimpleNamespace(id=uuid.uuid4(), validations=[], remediation_kind=None)
 
@@ -74,9 +75,9 @@ async def _gate(
             healthcheck._unread(_scenario_id, "HTTP error: HTTP 404 scenario healthchecks")
         return platform
 
-    monkeypatch.setattr(store, "events_of", _events_of)
+    monkeypatch.setattr(case_history, "events_of", _events_of)
     monkeypatch.setattr(healthcheck, "scenario_errors", _errors)
-    return await scenario_mod.complete_gate_ask(
+    return await scenario_ask.complete_gate_ask(
         _Db(case),  # type: ignore[arg-type]
         f"ctem:validation:{case.id}",
         _ASK if ask is None else ask,

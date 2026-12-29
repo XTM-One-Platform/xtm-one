@@ -18,8 +18,8 @@ from typing import Any, cast
 import pytest
 
 from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_version_history as version_history
+from app.services.ctem.cases import validation_record
 
 NOW = datetime(2026, 11, 25, 22, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -94,7 +94,7 @@ def _case(**extra: Any) -> Any:
 async def test_two_resolving_run_order_hosts_are_attached_as_inferred() -> None:
     db = _AssetDb({"web-1.example": [WEB], "api-1.example": [API]}, {WEB: "openaev", API: "openaev"})
     case = _case()
-    await loop.record_validation(
+    await validation_record.record_validation(
         cast(Any, db),
         cast(Any, case),
         provider="openaev",
@@ -125,7 +125,7 @@ async def test_two_resolving_run_order_hosts_are_attached_as_inferred() -> None:
 async def test_an_unresolved_run_order_name_attaches_nothing_and_is_flagged() -> None:
     db = _AssetDb({}, {})
     case = _case()
-    await loop.record_validation(
+    await validation_record.record_validation(
         cast(Any, db),
         cast(Any, case),
         provider="openaev",

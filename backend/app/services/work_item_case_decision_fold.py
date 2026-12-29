@@ -54,7 +54,7 @@ whoever it is routed to (#5195). A folded card whose technique the decision alre
 another root cause says so on the decision: the person sees the contradiction, never two cards.
 
 A cancel written here carries :data:`PLATFORM_CANCEL_KEY` in its payload: it is never a
-person's cancel under #4312 (``ctem_case_loop.held_decision``, ``ctem_case_stall``).
+person's cancel under #4312 (``risk_facts.held_decision``, ``ctem_case_stall``).
 """
 
 from __future__ import annotations
@@ -70,7 +70,6 @@ from typing import Any
 from sqlalchemy import or_, select, text
 
 from app.core.utils import format_exception_message
-from app.services.ctem.core.card_leads import FOLDED_CONTEXT_LEAD, REFILED_LEAD
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +149,8 @@ _RULE_TEXT_FIELDS: frozenset[str] = frozenset({"rule_draft", _RULE_DRAFTS_FIELD}
 #: The answers of a detection gap that applied its change on the case (``record_ctem_case_detection_gap``
 #: action answer): a folded draft of the same change is covered, never asked again (#5741).
 APPLIED_GAP_OUTCOMES: frozenset[str] = frozenset({"done", "apply", "applied", "deploy", "deployed"})
+#: The lead of the line the kept decision's card shows about its folded drafts.
+FOLDED_CONTEXT_LEAD = "Also decides the drafted text of "
 _ASK_CONTEXT_CHARS = 800
 #: What opens each folded draft in a Full context: written and read back with this one value.
 _FOLDED_DRAFT_LEAD = "Folded draft "
@@ -523,34 +524,33 @@ def _card_text(ask: Mapping[str, Any], whole: str) -> str:
     card, never starts from a text already cut. Else the visible text: what a writer put under Full
     context alone (a moved recommendation, #6185) stays there.
     """
-    from app.services.decision_ask import CUT_MARK, compose_context
+    from app.services.decision_ask import CUT_MARK, lead_then_fit
 
     def flat(text_: str) -> str:
         return " ".join(text_.split())
 
     context = str(ask.get("context") or "")
     shown = "\n".join(_without_folded_lines(context)).strip()
-    line = next((part for part in context.split("\n") if part.startswith(FOLDED_CONTEXT_LEAD)), "")
-    if flat(compose_context(line, whole, _ASK_CONTEXT_CHARS)[0]) == flat(context):
-        return whole
     if not flat(whole).startswith(flat(shown.removesuffix(CUT_MARK))):
         return shown
+    line = next((part for part in context.split("\n") if part.startswith(FOLDED_CONTEXT_LEAD)), "")
     cut = (
         shown.endswith(CUT_MARK)
         # A context sliced at the cap before #6517, mid-word and unmarked.
         or len(context) >= _ASK_CONTEXT_CHARS
+        or flat(lead_then_fit(line, whole, _ASK_CONTEXT_CHARS)) == flat(context)
     )
     return whole if cut else shown
 
 
 def _with_folded_line(ask: object, artefacts: Sequence[Mapping[str, Any]]) -> object:
-    """*ask* with its folded-drafts line in the context and the drafts under Full context. Pure.
+    """*ask* with its folded-drafts line first in the context and the drafts under Full context. Pure.
 
     The card's context keeps its cap in whole sentences (#6517); ``context_full`` (#2800) carries the
-    decision's own whole context with the line, then each folded draft, so the person reads the texts
+    line, the decision's own whole context, then each folded draft, so the person reads the texts
     they approve.
     """
-    from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_FULL_CONTEXT_CHARS, compose_context
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_FULL_CONTEXT_CHARS, lead_then_fit
 
     line = folded_context_line(artefacts)
     if not isinstance(ask, Mapping) or line is None:
@@ -558,14 +558,13 @@ def _with_folded_line(ask: object, artefacts: Sequence[Mapping[str, Any]]) -> ob
     unfolded = "\n".join(_without_folded_lines(ask.get(FULL_CONTEXT_FIELD) or ask.get("context")))
     whole = _without_folded_drafts(unfolded).replace(FULL_CONTEXT_CUT_MARKER, "").strip()
     drafts = [f"{_FOLDED_DRAFT_LEAD}{entry.get('key')}:\n{_folded_draft_text(entry)}" for entry in artefacts]
-    _, own = compose_context(line, whole, _ASK_CONTEXT_CHARS)
-    full = "\n\n".join(p for p in (own, *drafts) if p)
+    full = "\n\n".join(p for p in (f"{line}\n{whole}".strip(), *drafts) if p)
     if len(full) > MAX_FULL_CONTEXT_CHARS:
         # Never a silent cut: the person approving the card is told the shown draft stops here.
         full = full[: MAX_FULL_CONTEXT_CHARS - len(FULL_CONTEXT_CUT_MARKER)] + FULL_CONTEXT_CUT_MARKER
     return {
         **ask,
-        "context": compose_context(line, _card_text(ask, whole), _ASK_CONTEXT_CHARS)[0],
+        "context": lead_then_fit(line, _card_text(ask, whole), _ASK_CONTEXT_CHARS),
         FULL_CONTEXT_FIELD: full,
     }
 
@@ -739,7 +738,7 @@ class Applied:
 
 
 def _technique(value: object) -> str:
-    from app.services.ctem_cases_view import normalised_technique
+    from app.services.ctem.cases.case_facts import normalised_technique
 
     return normalised_technique(str(value or ""))
 
@@ -820,7 +819,7 @@ def applied_rule_changes(pushed: object, integration: object = None, at: object 
     no root cause (it matches any, a rule deployed for the technique is the fix whatever the cause);
     a pushed text naming no technique covers nothing.
     """
-    from app.services.ctem_cases_view import normalised_technique
+    from app.services.ctem.cases.case_facts import normalised_technique
 
     found = re.findall(r"\bT\d{4}(?:\.\d{3})?\b", str(pushed or ""), re.IGNORECASE)
     techniques = list(dict.fromkeys(normalised_technique(t) for t in found))
@@ -922,7 +921,7 @@ def mobilize_change(payload: object) -> dict[str, Any] | None:
     ``approved_artefact`` carries; its asset scope ``asset_id`` (``None``: tenant-wide). A decision
     naming no technique approved no detection change this module can match.
     """
-    from app.services.ctem_cases_view import techniques_in
+    from app.services.ctem.cases.case_facts import techniques_in
 
     if not isinstance(payload, Mapping):
         return None
@@ -992,6 +991,7 @@ async def settle_gaps_covered_by_applied(db: Any, case_id: uuid.UUID, *, now: da
     from app.models.ctem_case import CtemCaseEvent
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
     from app.services import ctem_cases_view as view_of
+    from app.services.ctem.cases import case_facts
     from app.services.ctem_detection_gap_merge import GAP_PREFIX
     from app.services.fleet_health_cards import card_in_hand
 
@@ -1019,7 +1019,7 @@ async def settle_gaps_covered_by_applied(db: Any, case_id: uuid.UUID, *, now: da
         asset = str(payload.get("asset_id") or "").strip()
         # A fix card may hold several techniques of one asset (#5659): settled only when each is covered.
         named = [t for t in [*(payload.get("techniques") or []), payload.get("technique")] if t]
-        techniques = list(dict.fromkeys(view_of.normalised_technique(str(t)) for t in named))
+        techniques = list(dict.fromkeys(case_facts.normalised_technique(str(t)) for t in named))
         per_technique = [view_of.covering_changes(changes, t, asset) for t in techniques]
         if not techniques or not all(per_technique):
             continue
@@ -1185,13 +1185,13 @@ def _refiled_ask(
 
     The question, the options with their effects (an Accept as residual risk included) and the
     recommendation the card was filed with are kept. The card's context is its own, never cut: a
-    short line saying why it is asked again (and the changes of the same technique the case already
-    applied) follows its subject only when both fit whole (#6099). The provenance naming the source decision
+    short lead saying why it is asked again (and the changes of the same technique the case already
+    applied) opens it only when both fit whole (#6099). The provenance naming the source decision
     by id goes to the full context, the blocked reason and the description note, never to the card
     a person reads. An artefact folded before #5741 kept no ask: the generic Apply / Decline ask of #5611.
     """
     from app.services.decision_artifacts import artifact_of, reference_line
-    from app.services.decision_ask import FULL_CONTEXT_FIELD, compose_context, fit, fit_sentences, with_full_context
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, fit, fit_sentences, with_full_context
 
     what = " ".join(str(entry.get(n) or "").strip() for n in ("technique", "root_cause")).strip()
     title = str(entry.get("title") or what or "a folded card").strip()
@@ -1202,7 +1202,7 @@ def _refiled_ask(
     overlap = _overlap_line(overlaps)
     # #6099: the card's lead names no id; the source decision is named in the full context only.
     lead = (
-        f"{REFILED_LEAD}{what or title}) was folded into another decision, which {said}; that answer "
+        f"This drafted change ({what or title}) was folded into another decision, which {said}; that answer "
         f"did not decide it, so it is asked again here. The drafted text is {where}." + overlap
     )
     provenance = (
@@ -1219,15 +1219,15 @@ def _refiled_ask(
         kept = {k: v for k, v in own.items() if k != FULL_CONTEXT_FIELD}
         original = str(own.get(FULL_CONTEXT_FIELD) or own.get("context") or "").strip()
         shown = str(own.get("context") or "").strip()
-        if len(lead) + 1 + len(shown) <= _ASK_CONTEXT_CHARS:
-            kept["context"], _ = compose_context(lead, shown, _ASK_CONTEXT_CHARS)
+        led = f"{lead}\n{shown}" if shown else lead
+        if len(led) <= _ASK_CONTEXT_CHARS:
+            kept["context"] = led
         else:
             # The card's own context wins the room: whole sentences, never a raw slice (#6099).
             kept["context"] = fit_sentences(shown, _ASK_CONTEXT_CHARS, lambda _s: False) or fit(
                 shown, _ASK_CONTEXT_CHARS
             )
-        _, whole = compose_context(lead, original, _ASK_CONTEXT_CHARS, detail=provenance)
-        full = "\n\n".join(p for p in (whole, f"Drafted text:\n{draft}" if draft else "") if p)
+        full = "\n\n".join(p for p in (provenance, lead, original, f"Drafted text:\n{draft}" if draft else "") if p)
         return with_full_context(kept, full)
     ask = {
         "question": f"Apply the drafted change of {title}?"[:300],

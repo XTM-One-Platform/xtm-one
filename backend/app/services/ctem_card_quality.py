@@ -2,7 +2,7 @@
 
 """CTEM Cases: the quality barriers of a decision card an agent writes (#3024).
 
-A CTEM gate card (a work item ask keyed by a gate, ``ctem_gate_order.gate_of``)
+A CTEM gate card (a work item ask keyed by a gate, ``open_gates.gate_of``)
 is how a person decides a case: it must be understood on its own, with no
 useless line. The barriers here refuse what lowers the quality of that
 decision, each with a message saying how to rewrite the card. They never read
@@ -197,7 +197,7 @@ def internal_name_check(correlation_key: object, written: object) -> Callable[[s
     left off with a warning, never refused, since the agent did not write it (#3262, #4818).
     A name the agent's own ask holds (a package named in the question) is the matter. Pure.
     """
-    from app.services.ctem_gate_order import gate_of
+    from app.services.ctem.cases.open_gates import gate_of
 
     if gate_of(correlation_key) is None:
         return None
@@ -384,7 +384,7 @@ def with_unanswered_line(correlation_key: object, ask: Any) -> Any:
     A gate waits for its person: the platform states it once, after the agent's text, when the card does not
     already say it. Off a gate, an attestation or a card that says it, *ask* is returned as is.
     """
-    from app.services.ctem_gate_order import gate_of
+    from app.services.ctem.cases.open_gates import gate_of
     from app.services.decision_ask import (
         MAX_CONTEXT_CHARS,
         compose_context,
@@ -414,7 +414,7 @@ def refuse_low_quality(
     *dropped_recommendation*: why the platform left the recommended option off a composed card (#5306), so a
     card with no recommendation left names that cause instead of a missing recommendation.
     """
-    from app.services.ctem_gate_order import gate_of
+    from app.services.ctem.cases.open_gates import gate_of
 
     if gate_of(correlation_key) is None or not isinstance(ask, Mapping):
         return
@@ -435,7 +435,7 @@ def refuse_low_quality(
 
 def wording_advice(correlation_key: object, ask: object) -> list[str]:
     """The write warnings on how a CTEM gate card the agent wrote reads, never a refusal (pure, #6474)."""
-    from app.services.ctem_gate_order import gate_of
+    from app.services.ctem.cases.open_gates import gate_of
     from app.services.decision_ask import is_attestation
 
     if gate_of(correlation_key) is None or not isinstance(ask, Mapping):

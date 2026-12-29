@@ -190,8 +190,7 @@ Common rules:
   the work done from an open case). A case never waits
   on nobody: the hourly case sweep raises `ctem_case.stalled` on an open case
   with no open needs_human `ctem:` item of the case (a decision flagged stale
-  by a retarget does not count, nor one answered with a `keeps_waiting` option and
-  blocked on no item, #7227: the run applies that answer), no armed `ctem-loop-reminder:` timer and no case event for
+  by a retarget does not count), no armed `ctem-loop-reminder:` timer and no case event for
   `CTEM_CASE_STALL_HOURS` (default 6), once per stall window, and the owning
   fleet re-runs its loop. A case no loop run worked for one window (in its
   state for as long) is raised the same way whatever its case events, so a
@@ -2307,7 +2306,7 @@ decides again a hunt signal parked before that rule and opens or joins its case
 (`open_parked_hunt_case`, through `open_from_signal`).
 Hits (#5178): a signal with `dedupe_key` `pir-desk:hits:<rule id>` (source opencti, subject
 the threat's OpenCTI id) keys on that id like the hunt package and joins the threat's open
-case whatever the gate resolved (`ctem_case_loop.join_threat_hits`, run by the store after the
+case whatever the gate resolved (`case_join.join_threat_hits`, run by the store after the
 decision): its accounts, IPs and hosts stay the signal's evidence and its decision reads
 `joined_open_case`. Hits never open a case: with no open case of the threat the signal waits
 `to_validate` with reason code `pir_desk_hits_no_case` (`hold_unjoined_hits` keeps one that

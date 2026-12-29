@@ -2676,7 +2676,7 @@ async def create_work_item(
             # A task id no delegation of this user answered would never release it (#2265).
             await refuse_unknown_a2a_tasks(db, user_uuid, refs, agent_ids=delegating_agents(creator_uuid, owner_uuid))
         from app.services.ctem_execution_failure_link import resolve_failed_injects_at_create
-        from app.services.decision_ask import hidden_context_warning, keep_composed_ask_readable
+        from app.services.decision_ask import keep_composed_ask_readable
 
         reader = _case_reader(user_uuid, writer)
         # Its failed injects are read on the simulation: resolved to the case scenario's ids first (#5670),
@@ -2684,7 +2684,7 @@ async def create_work_item(
         payload = await resolve_failed_injects_at_create(db, key, payload, reader)
         # A validation gate targets its case's own assets only (#5760): an outside host is refused, the case's
         # assets read as get_ctem_case serves them to the reader (#6172).
-        from app.services.ctem_validation_targets import refuse_targets_outside_case
+        from app.services.ctem.reporting.validation_target_checks import refuse_targets_outside_case
 
         await refuse_targets_outside_case(db, key, payload, structured_ask, reader)
         structured_ask = accept_effects_at_create(key, structured_ask, payload)
@@ -2763,8 +2763,6 @@ async def create_work_item(
 
             # A card replacing one that held a person's close shows that answer and what changed (#6580).
             structured_ask, payload = await with_previous_answer(db, key, structured_ask, payload)
-        # The agent is told when the platform's lines left none of its own text on the card (#6185).
-        ask_warnings += hidden_context_warning(written_ask, structured_ask)
         if red_key and not in_partner:
             await _lock_main_red(db, red_key)
             carriers = await _main_red_carriers(db, user_id, red_key)
@@ -2887,6 +2885,7 @@ async def create_work_item(
         new_item_id = uuid.uuid4()
         if needs_human and key:
             from app.services import ctem_decision_groups, ctem_execution_failure_link
+            from app.services.ctem.scoping import stale_decisions
 
             group_case = ctem_decision_groups.case_id_of(key)
             # A re-run of a case with an open injector fault is parked behind it (#4682), never grouped.
@@ -2920,7 +2919,7 @@ async def create_work_item(
                 needs_human = None
                 status = "blocked"
                 blockers = [str(group_item.id)]
-                reason = f"{ctem_decision_groups.GROUPED_REASON_LEAD}{group_item.id}"
+                reason = f"{stale_decisions.GROUPED_REASON_LEAD}{group_item.id}"
                 # The person is asked by the group's card alone.
                 waits_for, waits_for_groups = None, None
         if needs_human and key and grouped is None and not in_partner:
@@ -3145,8 +3144,9 @@ async def _end_withdrawn_gate(db: Any, item: WorkItem, now: datetime) -> None:
     Never raises: the cancel stands whatever the case bookkeeping does.
     """
     from app.services import ctem_gate_answer
+    from app.services.ctem.cases import gate_answers
 
-    if ctem_gate_answer.gate_key(getattr(item, "correlation_key", None)) is None:
+    if gate_answers.gate_key(getattr(item, "correlation_key", None)) is None:
         return
     try:
         await ctem_gate_answer.pair_withdrawn(db, item, now=now)
@@ -3855,7 +3855,7 @@ async def update_work_item(
         if ask is not None:
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
             from app.services.ctem_validation_healthcheck import take_warnings
-            from app.services.decision_ask import hidden_context_warning, keep_composed_ask_readable
+            from app.services.decision_ask import keep_composed_ask_readable
             from app.services.work_item_ask import with_source_links
 
             take_warnings()
@@ -3885,8 +3885,6 @@ async def update_work_item(
 
             # A launch approval re-tests joined keeps saying what it covers, whoever rewrites it (#7131).
             completed = rewritten_card(asked_before, completed, item.payload, item.description)
-            # The agent is told when the platform's lines left none of its own text on the card (#6185).
-            ask_warnings += hidden_context_warning(new_ask, completed)
             item.ask = with_source_links(completed, item.description, item.payload)
             if human and item.ask != asked_before:
                 # A new ask is a new question: the answer recorded on the previous one
@@ -4208,7 +4206,7 @@ def _refuse_ask_run_reblocking_answer(
     decision. A park that brings a different ask is a new decision and goes
     through (#2500).
     """
-    from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
+    from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
 
     if not writer_run_ids or not (needs_human or landing == "blocked"):
         return
@@ -4270,7 +4268,7 @@ def _refuse_lifting_decision_without_answer(item: WorkItem, landing: str) -> Non
     answer recorded but not applied (a decision flagged stale on retarget,
     #3496) is no answer here: the card stays until it is answered again.
     """
-    from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
+    from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
 
     if not getattr(item, "needs_human", None) or item.status != "blocked":
         return
@@ -6430,8 +6428,9 @@ def accepts_risk_option(correlation_key: object, option: dict[str, Any], ask: di
     names the risk.
     """
     from app.services import ctem_gate_answer
+    from app.services.ctem.cases import gate_answers
 
-    found = ctem_gate_answer.gate_key(correlation_key)
+    found = gate_answers.gate_key(correlation_key)
     return found is not None and ctem_gate_answer.option_accepts(
         found[0], option.get("key"), option.get("label"), ask=ask
     )
@@ -6455,19 +6454,20 @@ def accepts_as_person(correlation_key: object, *, from_card: bool, by_person: bo
     never as an agent; what the channel did not ask (the reason, the review date) is carried by
     ``ctem_gate_answer.option_acceptance``.
     """
-    from app.services import ctem_gate_answer
+    from app.services.ctem.cases import gate_answers
 
     if from_card:
         return True
-    found = ctem_gate_answer.gate_key(correlation_key)
+    found = gate_answers.gate_key(correlation_key)
     return by_person and found is not None
 
 
 def accepts_risk_text(correlation_key: object, text: object) -> bool:
     """Whether a free-text answer (no option) accepts the risk of a CTEM accept decision (#5483). Pure."""
     from app.services import ctem_gate_answer
+    from app.services.ctem.cases import gate_answers
 
-    found = ctem_gate_answer.gate_key(correlation_key)
+    found = gate_answers.gate_key(correlation_key)
     return found is not None and ctem_gate_answer.answer_accepts(found[0], None, None, text)
 
 
@@ -6533,6 +6533,8 @@ async def answer_work_item(
     item, or ``None`` when not found / not visible.
     """
     from app.core.database import async_session
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
     if in_partner_task():
         # A decision waits for its person: an A2A partner's task does not answer it.
@@ -6604,10 +6606,10 @@ async def answer_work_item(
         )
         accept_reason: str | None = None
         if accepting:
+            from app.services.ctem.cases.gate_answers import gate_key
             from app.services.ctem_gate_answer import (
                 REMEDIATION_GATE,
                 check_acceptance,
-                gate_key,
                 option_acceptance,
                 option_has_no_end,
                 proposed_reason,
@@ -6676,9 +6678,10 @@ async def answer_work_item(
         if resolved:
             answer["past_due"] = resolved
         from app.services import ctem_decision_groups
+        from app.services.ctem.cases import decision_group_cards
+        from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
         from app.services.ctem_decision_retarget import (
             NOT_APPLIED_EVIDENCE,
-            NOT_APPLIED_KEY,
             NOT_APPLIED_STALE,
             join_not_applied_note,
             not_applied_note,
@@ -6688,7 +6691,7 @@ async def answer_work_item(
         )
         from app.services.decision_ask import keeps_waiting
 
-        grouped = ctem_decision_groups.is_group_key(item.correlation_key)
+        grouped = decision_group_cards.is_group_key(item.correlation_key)
         if not grouped and scope_card.rescope_close(item, key, label, words):
             # #6272: a close whose words ask for another scope is recorded, never applied: the case stays open,
             # its threat package is kept, and the item keeps waiting until the person re-scopes or confirms.
@@ -6706,6 +6709,7 @@ async def answer_work_item(
             return _with_held_warning(held_view, scope_card.NOT_APPLIED_RESCOPE)
         joined = None if grouped else stale_evidence_answer(item, key, label, words)
         from app.services import ctem_held_close
+        from app.services.ctem.cases import decision_notes
 
         by_person = answered_as_person(uid, acting_as)
         recheck: ctem_held_close.Assessment | None = None
@@ -6739,7 +6743,7 @@ async def answer_work_item(
             await _audit_answer(db, uid, writer, item, by_recipient=by_recipient, said=f"{said} (not applied)")
             await db.commit()
             if rerun is not None:
-                from app.services.ctem_case_loop import publish_pending
+                from app.services.ctem.cases.case_publish import publish_pending
 
                 await publish_pending(rerun)
             held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
@@ -6767,7 +6771,7 @@ async def answer_work_item(
         payload = dict(item.payload or {})
         payload.pop("_dispatch_attempts", None)
         if recheck is not None and recheck.recheck_at is not None:
-            answer[ctem_held_close.APPLIED_AFTER_RECHECK_KEY] = recheck.recheck_at.isoformat()
+            answer[decision_notes.APPLIED_AFTER_RECHECK_KEY] = recheck.recheck_at.isoformat()
         payload["answer"] = answer
         item.payload = payload
         said = f"[{key}] {label}" if key else ""
@@ -6859,15 +6863,14 @@ async def answer_work_item(
 
         if (
             key == ctem_case_asset_retire.PROPOSED_CLOSE_OPTION
-            and not ctem_decision_groups.is_group_key(item.correlation_key)
+            and not decision_group_cards.is_group_key(item.correlation_key)
             and isinstance((item.payload or {}).get(ctem_case_asset_retire.PROPOSED_CLOSE_PAYLOAD), dict)
         ):
             # The close the case sweep proposed (#4194): the person accepted it, the case closes now
             # through the sweep's own close path; nothing is left for an owner run to apply.
             from app.models.decision_hooks import answer_actor as close_actor
-            from app.services import ctem_case_loop
 
-            pending = ctem_case_loop.PendingEvents()
+            pending = pending_events.PendingEvents()
             previous_status = item.status
             # The decisions row records who answered by id (#4179), as every other answer does.
             close_token = close_actor.set(uid)
@@ -6892,16 +6895,15 @@ async def answer_work_item(
                 await db.commit()
             finally:
                 close_actor.reset(close_token)
-            await ctem_case_loop.publish_pending(pending)
+            await case_publish.publish_pending(pending)
             await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
             await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         fanned: list[uuid.UUID] = []
-        from app.services import ctem_case_loop
 
         # The re-runs of the grouped cases whose close a joined signal holds (#6580), published after the commit.
         reruns: list[Any] = []
-        group_answer = bool(ctem_decision_groups.is_group_key(item.correlation_key) and key)
+        group_answer = bool(decision_group_cards.is_group_key(item.correlation_key) and key)
         if group_answer:
             # One answer to a grouped CTEM decision answers each case it lists (#2451).
             fanned, still_waiting = await ctem_decision_groups.fan_out(
@@ -6917,14 +6919,14 @@ async def answer_work_item(
                 item.last_activity_at = now
                 await db.commit()
                 for held in reruns:
-                    await ctem_case_loop.publish_pending(held)
+                    await case_publish.publish_pending(held)
                 for fanned_id in fanned:
                     await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
                 return await _read_back(work_item_id, user_id=user_id, writer=writer)
         from app.models.decision_hooks import answer_actor
 
         # The case events an accept on the card queues (#5174), published after the commit.
-        case_events: ctem_case_loop.PendingEvents | None = None
+        case_events: pending_events.PendingEvents | None = None
         # The execution fault a repair answer gave its card back (#5486), announced after the commit.
         repaired_fault: Any = None
         # The decisions row (#842, S2) records who answered by id, not by name: set before
@@ -6974,7 +6976,7 @@ async def answer_work_item(
                 # The label too: an option labelled "Accept the risk: ..." starts nothing (#5170), unless
                 # the card carried its reason and review date: the case is then accepted (#5174), its
                 # case events (owner set, side findings) published after the commit, as the case page does.
-                case_events = ctem_case_loop.PendingEvents()
+                case_events = pending_events.PendingEvents()
                 await ctem_gate_answer.apply_answer(
                     db,
                     item,
@@ -7019,9 +7021,9 @@ async def answer_work_item(
         finally:
             answer_actor.reset(token)
     if case_events is not None:
-        await ctem_case_loop.publish_pending(case_events)
+        await case_publish.publish_pending(case_events)
     for held in reruns:
-        await ctem_case_loop.publish_pending(held)
+        await case_publish.publish_pending(held)
     if repaired_fault is not None:
         from app.services.ctem_execution_failure_link import publish_waiting
 
@@ -7201,12 +7203,13 @@ async def _recheck_mobilize_premise(db: Any, item: Any, now: datetime) -> str | 
     if not premise.is_mobilize_key(item.correlation_key):
         return None
     from app.core.config import settings as app_settings
-    from app.services import ctem_case_loop as case_loop
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
     if premise.filed_premise(item) is None:
         return None
     previous, item_id = str(item.status), item.id
-    pending = case_loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     try:
         outcome = await premise.recheck(
             db, item, base_url=getattr(app_settings, "frontend_url", "") or "", now=now, events=pending
@@ -7219,7 +7222,7 @@ async def _recheck_mobilize_premise(db: Any, item: Any, now: datetime) -> str | 
     if outcome.get("outcome") != "lifted":
         await db.refresh(item, with_for_update=True)
         return None
-    await case_loop.publish_pending(pending)
+    await case_publish.publish_pending(pending)
     return previous
 
 
@@ -8392,7 +8395,7 @@ async def _case_gate_route(
     """``(waits_for_user_id, waits_for_group_ids, line)`` of a case gate routed to its case (#6033).
 
     A ``needs_human`` item keyed by a case gate prefix and a case id waits for
-    ``ctem_decision_routing.route_decision`` of that case: the owning team, the
+    ``decision_route.route_decision`` of that case: the owning team, the
     owner, then the fallback chain of #5151. A recipient the agent named is not
     the recipient: when *resolved* (what it resolved to) differs from the route,
     *line* names the route and keeps the name as context on the card, and the
@@ -8403,13 +8406,14 @@ async def _case_gate_route(
     if not needs_human or not key:
         return None
     from app.services import ctem_decision_routing
+    from app.services.ctem.cases import decision_route
 
     if ctem_decision_routing.gate_case_id(key) is None:
         return None
     route = await ctem_decision_routing.gate_route(db, key)
     if route is None:
         return None
-    user_id, group_ids = ctem_decision_routing.card_target(route)
+    user_id, group_ids = decision_route.card_target(route)
     named = (recipient or "").strip()
     same = resolved[0] == user_id and list(resolved[1] or []) == list(group_ids or [])
     if not named or same:
@@ -9560,14 +9564,16 @@ async def _complete_case_ask(
     is returned as given, and so is the card of a launch on another validation platform (#6849): the platform
     wrote it from the machines of that launch, which no option can change.
     """
-    from app.services.ctem_copy_simulation import LAUNCH_KEY
+    from app.services.ctem.decisions.validation_leads import LAUNCH_KEY
 
     if not ask or (isinstance(payload, dict) and payload.get(LAUNCH_KEY)):
         return ask
-    from app.services import ctem_case_assets, ctem_control_measurement, ctem_gate_options, ctem_validation_scenario
+    from app.services import ctem_case_assets, ctem_control_measurement, ctem_gate_options
+    from app.services.ctem.cases import gate_keys
     from app.services.ctem.signals.version_card import complete_gate_ask
+    from app.services.ctem.validation import scenario_ask
 
-    if not ctem_gate_options.is_gate_key(correlation_key):
+    if not gate_keys.is_gate_key(correlation_key):
         return ask
     # The assets line goes first, then the version match above it: the version match leads the card.
     ask = await ctem_case_assets.complete_gate_ask(db, correlation_key, ask)
@@ -9576,11 +9582,11 @@ async def _complete_case_ask(
     # A validation card links its scenario and package, and states a scenario that is not playable (#2468).
     # A re-test of one atomic test, marked on the payload, keeps the agent's card (#4913).
     # Its scenario's OpenAEV healthcheck, read as the item's user, keeps a broken run off the whole fleet (#5302).
-    ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
-    from app.services import ctem_validation_scope_card
+    ask = await scenario_ask.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
+    from app.services.ctem.reporting import scope_card_ask
 
     # #6272: a bounded case offers its validation sample and a re-scope, and names what it leaves out.
-    ask = await ctem_validation_scope_card.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
+    ask = await scope_card_ask.complete_gate_ask(db, correlation_key, ask, payload=payload, user_id=user_id)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
     ask = ctem_gate_options.confirm_cleanups(ask)
     from app.services.decision_ask import is_attestation

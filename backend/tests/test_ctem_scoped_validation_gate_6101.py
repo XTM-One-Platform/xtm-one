@@ -248,7 +248,7 @@ def test_an_empty_list_beside_a_run_option_reads_as_missing() -> None:
 async def test_the_sample_run_is_added_only_to_a_card_that_launches(
     monkeypatch: pytest.MonkeyPatch, ask: dict[str, Any], reads_scopes: bool
 ) -> None:
-    from app.services import ctem_validation_scope_card, ctem_validation_targets
+    from app.services.ctem.reporting import scope_card_ask, validation_target_checks
 
     read: list[Any] = []
 
@@ -256,9 +256,9 @@ async def test_the_sample_run_is_added_only_to_a_card_that_launches(
         read.append(case_id)
         return []
 
-    monkeypatch.setattr(ctem_validation_targets, "case_assets", case_assets)
+    monkeypatch.setattr(validation_target_checks, "case_assets", case_assets)
     key = "ctem:validation:3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5e"
-    out = await ctem_validation_scope_card.complete_gate_ask(
+    out = await scope_card_ask.complete_gate_ask(
         cast(Any, None), key, ask, payload={"approved_inject_ids": []}
     )
     assert out == ask and bool(read) is reads_scopes

@@ -15,6 +15,7 @@ from app.agents import builtin_agents as ba
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_validation_scenario as scenario_mod
 from app.services.ctem.core import card_leads
+from app.services.ctem.validation import scenario_ask
 
 _FOUND: dict[str, Any] = {
     "url": "https://aev.example.com/admin/scenarios/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
@@ -77,8 +78,8 @@ def test_the_marker_is_read_from_the_payload_only() -> None:
 async def test_the_gate_passes_the_payload_marker(
     monkeypatch: pytest.MonkeyPatch, payload: object, atomic: bool
 ) -> None:
-    from app.services import ctem_cases_store as store
-    from app.services import ctem_cases_view as view_of
+    from app.services.ctem.cases import case_facts
+    from app.services.ctem.scoping import case_history
 
     seen: dict[str, Any] = {}
     case = SimpleNamespace(id="c1", remediation_kind="patch", validations=[])
@@ -95,11 +96,11 @@ async def test_the_gate_passes_the_payload_marker(
         return dict(ask)
 
     monkeypatch.setattr(measurement, "case_id_of", lambda _key: "c1")
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     monkeypatch.setattr(scenario_mod, "scenario_of", lambda _events: _FOUND)
-    monkeypatch.setattr(view_of, "threat_package_of", lambda _events: None)
+    monkeypatch.setattr(case_facts, "threat_package_of", lambda _events: None)
     monkeypatch.setattr(scenario_mod, "complete_ask", _record)
-    await scenario_mod.complete_gate_ask(_Db(), "ctem:validation:c1", {"question": "Q?"}, payload=payload)  # type: ignore[arg-type]
+    await scenario_ask.complete_gate_ask(_Db(), "ctem:validation:c1", {"question": "Q?"}, payload=payload)  # type: ignore[arg-type]
     assert seen["atomic"] is atomic
 
 

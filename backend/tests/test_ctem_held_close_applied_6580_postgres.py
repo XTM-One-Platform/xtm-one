@@ -24,14 +24,13 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.decision import Decision
 from app.models.work_item import WorkItem
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
-from app.services import ctem_close_decision as close_decision
-from app.services import ctem_decision_retarget as retarget
 from app.services import ctem_gate_answer
 from app.services import ctem_held_close as held
 from app.services.company_managed_writes import agent_writer, person_writer
+from app.services.ctem.cases import close_answers, decision_notes, decision_recheck, relevance_record
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.scoping import case_relevance, stale_decisions
 from tests.test_ctem_held_close_6580_postgres import (
     CLOSE,
     ENTRY_B,
@@ -66,7 +65,7 @@ class Held:
     joined: list[str]
 
     async def score(self, at: datetime, *, note: str = "unproven", **record: Any) -> None:
-        relevance = loop.relevance_record({"score": 33, "bar": 50, "relevant": False, **record})
+        relevance = relevance_record.relevance_record({"score": 33, "bar": 50, "relevant": False, **record})
         async with self.db.sessions() as session:
             session.add(
                 CtemCaseEvent(
@@ -75,7 +74,7 @@ class Held:
             )
             session.add(
                 CtemCaseEvent(
-                    case_id=self.case_id, actor="a", kind=loop.RELEVANCE_KIND, at=at, evidence=json.dumps(relevance)
+                    case_id=self.case_id, actor="a", kind=case_relevance.RELEVANCE_KIND, at=at, evidence=json.dumps(relevance)
                 )
             )
             await session.commit()
@@ -146,9 +145,9 @@ async def _outdated(
                 )
             joined = [str(s.id) for s in late]
             payload = {
-                retarget.STALE_EVIDENCE_KEY: True,
-                retarget.JOINED_SIGNALS_KEY: joined,
-                retarget.JOINED_AT_KEY: (JOINED + timedelta(seconds=1)).isoformat(),
+                stale_decisions.STALE_EVIDENCE_KEY: True,
+                stale_decisions.JOINED_SIGNALS_KEY: joined,
+                stale_decisions.JOINED_AT_KEY: (JOINED + timedelta(seconds=1)).isoformat(),
             }
             person, item = await _decision(session, case, payload=payload, **({"ask": ask} if ask else {}))
             await session.commit()
@@ -173,9 +172,9 @@ async def test_a_held_close_applies_after_a_re_check_that_changed_nothing() -> N
         item = await case.item()
         assert item.needs_human is None and item.status == "open", "the owner's run applies it, no card is left"
         answer = await case.stored_answer()
-        assert retarget.NOT_APPLIED_KEY not in answer and answer["option"] == CLOSE
+        assert decision_recheck.NOT_APPLIED_KEY not in answer and answer["option"] == CLOSE
         assert answer["answered_at"] == answered_at, "the time the person answered, not the re-check's"
-        assert answer[held.APPLIED_AFTER_RECHECK_KEY] == RECHECK.isoformat()
+        assert answer[decision_notes.APPLIED_AFTER_RECHECK_KEY] == RECHECK.isoformat()
         (note,) = await case.notes()
         for said in ("Ada", "Close not relevant", "2 signals", "33 under the bar of 50", "applied by the platform"):
             assert said in note
@@ -184,7 +183,7 @@ async def test_a_held_close_applies_after_a_re_check_that_changed_nothing() -> N
             stored = await session.get(CtemCase, case.case_id)
             person, in_words, _ = await ctem_gate_answer.answered_close(session, stored, case.item_id)
             assert (person, in_words) == (case.person_id, False), "the close is that person's decision"
-            closes, given = await close_decision.not_relevant_answer(
+            closes, given = await close_answers.not_relevant_answer(
                 session, stored, history=[], decision_item_id=case.item_id
             )
             assert closes and given is not None and given.given_at.isoformat() == answered_at
@@ -249,7 +248,7 @@ async def test_a_new_fact_keeps_the_close_held(change: Callable[[CtemSignal], No
         assert (row["applied"], row["changed"]) == (False, [named])
         item = await case.item()
         assert item.needs_human is True
-        assert (await case.stored_answer())[retarget.NOT_APPLIED_KEY] == "stale_evidence"
+        assert (await case.stored_answer())[decision_recheck.NOT_APPLIED_KEY] == "stale_evidence"
         assert await case.notes() == []
 
 
@@ -324,7 +323,7 @@ async def test_only_a_not_relevant_close_is_ever_applied(option: str, label: str
         await case.score(FIRST_SCORE, branches=[BRANCH_B])
         await case.answer(option)
         assert await case.recheck() == []
-        assert (await case.stored_answer())[retarget.NOT_APPLIED_KEY] == "stale_evidence"
+        assert (await case.stored_answer())[decision_recheck.NOT_APPLIED_KEY] == "stale_evidence"
 
 
 async def test_an_answer_a_component_gave_is_never_applied() -> None:
@@ -387,9 +386,9 @@ async def test_the_new_card_shows_the_previous_answer_and_what_changed() -> None
 def test_the_coverage_of_a_score_is_checked() -> None:
     signal = str(uuid.UUID(int=7))
     figures = {"score": 33, "bar": 50}
-    record = loop.relevance_record({**figures, "signals": [signal, {"id": signal, "branch": " main "}]})
+    record = relevance_record.relevance_record({**figures, "signals": [signal, {"id": signal, "branch": " main "}]})
     assert record["signals"] == [{"id": signal, "branch": None}, {"id": signal, "branch": "main"}]
-    assert "signals" not in loop.relevance_record(figures)
+    assert "signals" not in relevance_record.relevance_record(figures)
     for bad in ({"signals": "all"}, {"signals": [{"id": "x"}]}, {"branches": [""]}, {"branches": ["b"] * 201}):
         with pytest.raises(rules.CaseRuleError):
-            loop.relevance_record({**figures, **bad})
+            relevance_record.relevance_record({**figures, **bad})

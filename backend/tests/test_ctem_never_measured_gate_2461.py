@@ -12,9 +12,10 @@ from typing import Any
 import pytest
 
 from app.agents import builtin_agents as ba
-from app.services import ctem_case_loop, work_item
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services import work_item
+from app.services.ctem.scoping import control_signals
 from app.services.ctem.core import card_leads
 from app.services.organization import profile as org_context
 
@@ -51,9 +52,9 @@ class _Db:
 
 def _case(state: str = "never_measured") -> SimpleNamespace:
     if state == "never_measured":  # rolled up per group since #3202
-        title = ctem_case_loop.first_measurement_title("Data theft", 1)
+        title = control_signals.first_measurement_title("Data theft", 1)
     else:
-        title = ctem_case_loop._CONTROL_DECAY_TITLES[state].format(asset="web-01")
+        title = control_signals.CONTROL_DECAY_TITLES[state].format(asset="web-01")
     return SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), trigger_path="control_decay", title=title)
 
 
