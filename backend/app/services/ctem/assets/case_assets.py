@@ -56,7 +56,15 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.assets import ambiguous_names, asset_keys
+from app.services.ctem.assets import (
+    ambiguous_names,
+    asset_keys,
+    case_signal_devices,
+    gate_case,
+    listed_names,
+    object_references,
+    opaque_ids,
+)
 from app.services.ctem.core.card_leads import ASSETS_LEAD
 
 logger = logging.getLogger(__name__)
@@ -85,13 +93,8 @@ _MAX_LINE_ASSETS = 10
 _MAX_CONTEXT_CHARS = 800
 
 
-
-
 #: The most inventory ids an ambiguous name keeps (#4417): the count is whole, the ids are a sample.
 AMBIGUOUS_IDS_CAP = 10
-
-
-
 
 
 def _loose_column(column: Any) -> Any:
@@ -380,7 +383,6 @@ async def case_device_ids(db: AsyncSession, case_id: Any) -> dict[str, str]:
     inventory assets carry still resolves to the one asset that source record belongs to. Never raises.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.assets.case_signal_devices import record_ref
 
     if case_id is None:
         return {}
@@ -399,7 +401,7 @@ async def case_device_ids(db: AsyncSession, case_id: Any) -> dict[str, str]:
             out: dict[str, set[str]] = {}
             for _org, provider, ref, evidence in found:
                 held = evidence.get("device_id") if isinstance(evidence, dict) else None
-                device = str(held or "") or record_ref(provider, evidence)
+                device = str(held or "") or case_signal_devices.record_ref(provider, evidence)
                 if ref and device:
                     out.setdefault(asset_keys.asset_key(ref)[:300], set()).add(device)
             several = {name: ids for name, ids in out.items() if len(ids) > 1}
@@ -421,9 +423,7 @@ async def _assets_by_device_id(
     db: AsyncSession, organization_id: uuid.UUID, device_ids: Iterable[str]
 ) -> dict[str, Any]:
     """Per source device id, the ``(id, name)`` of its inventory asset (#5987), by the one rule of #6688."""
-    from app.services.ctem.assets.case_signal_devices import assets_by_device
-
-    found = await assets_by_device(db, organization_id, device_ids)
+    found = await case_signal_devices.assets_by_device(db, organization_id, device_ids)
     return {device: (uuid.UUID(asset.id), asset.name) for device, asset in found.items()}
 
 
@@ -590,8 +590,6 @@ def evidence_host_parts(text: Any) -> tuple[list[str], list[str]]:
     part with words (``developer laptops host-a``, ``all developer laptops``) is never read as a host, never
     guessed: it is returned in the second list so the caller is told and can rewrite it, never dropped silently.
     """
-    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
-
     hosts: list[str] = []
     not_read: list[str] = []
     for part in _HOST_SPLIT.split(str(text or "")):
@@ -601,7 +599,7 @@ def evidence_host_parts(text: Any) -> tuple[list[str], list[str]]:
         if not _HOST_SHAPE.fullmatch(name):
             not_read.append(" ".join(name.split())[:200])
             continue
-        if not is_opaque_identifier(name):
+        if not opaque_ids.is_opaque_identifier(name):
             hosts.append(name)
     return hosts, not_read
 
@@ -794,7 +792,9 @@ def fold_names(names: Iterable[str], resolved: Mapping[str, tuple[str, str]]) ->
             # Two assets of one name stay two entries: the second keeps the name the issue gave it.
             taken = owner.get(asset_keys.asset_key(canonical))
             if taken is not None and taken != asset_id:
-                canonical = name if owner.get(asset_keys.asset_key(name)) in (None, asset_id) else f"{name} ({asset_id[:8]})"
+                canonical = (
+                    name if owner.get(asset_keys.asset_key(name)) in (None, asset_id) else f"{name} ({asset_id[:8]})"
+                )
             by_id[asset_id] = canonical
             if asset_keys.asset_key(canonical) not in owner:
                 owner[asset_keys.asset_key(canonical)] = asset_id
@@ -805,8 +805,6 @@ def fold_names(names: Iterable[str], resolved: Mapping[str, tuple[str, str]]) ->
             if all(asset_keys.asset_key(a) != asset_keys.asset_key(name) for a in kept):
                 kept.append(name)
     return out, aliases
-
-
 
 
 def fold_issue(
@@ -871,14 +869,12 @@ async def _devices_of(
     db: AsyncSession, organization_id: uuid.UUID | None, issues: Mapping[str, Any]
 ) -> dict[str, tuple[str, str]] | None:
     """Per device id the signals of *issues* carry, its inventory asset (#6688); ``None`` when it cannot be read."""
-    from app.services.ctem.assets.case_signal_devices import assets_by_device
-
     wanted = {d for issue in issues.values() if (d := getattr(issue, "device_id", ""))}
     if not wanted or organization_id is None:
         return {}
     try:
         async with db.begin_nested():
-            return dict(await assets_by_device(db, organization_id, wanted))
+            return dict(await case_signal_devices.assets_by_device(db, organization_id, wanted))
     except Exception:  # a read is served on the names alone
         logger.info("CTEM case devices unavailable", exc_info=True)
         return None
@@ -949,9 +945,9 @@ def _with_asset_ids(issue: Any, asset_ids: Mapping[str, str]) -> Any:
     """
     from dataclasses import replace
 
-    from app.services.ctem.assets.case_signal_devices import plain_name
-
-    shared = {asset_keys.asset_key(plain_name(label, asset_id)) for label, asset_id in asset_ids.items()}
+    shared = {
+        asset_keys.asset_key(case_signal_devices.plain_name(label, asset_id)) for label, asset_id in asset_ids.items()
+    }
     aliases = (
         (n, tuple(a for a in given if n not in asset_ids or asset_keys.asset_key(a) not in shared))
         for n, given in issue.asset_aliases
@@ -1003,8 +999,6 @@ def _labels_by_case(
     computer renamed since, #6773): looked up again by the name it shows, it could be another one's. *hits* are the
     assets the names of each member lead to.
     """
-    from app.services.ctem.assets.case_signal_devices import label_assets
-
     given: dict[str, dict[str, tuple[str, list[str]]]] = {}
     by_name: dict[str, dict[str, str]] = {}
     apart: dict[str, set[str]] = {}
@@ -1029,7 +1023,7 @@ def _labels_by_case(
     for scope, ids in decided.items():
         assets: dict[str, tuple[str, Sequence[str]]] = dict(given.get(scope, {}))
         assets.update({i: (name, ()) for i, name in by_name.get(scope, {}).items()})
-        labels = label_assets(assets, pinned=ids, apart=apart.get(scope, ()))
+        labels = case_signal_devices.label_assets(assets, pinned=ids, apart=apart.get(scope, ()))
         out[scope] = {i: label for i, label in labels.items() if i in ids or label != assets[i][0]}
     return _one_label(out, {tuple(s) for s in scopes.values() if len(s) > 1})
 
@@ -1067,7 +1061,9 @@ def _settled_by_case(
         for scope in scopes[member_id]:
             named.setdefault(scope, []).extend(names)
     resolved = ChainMap(by_id, dict(certain)) if by_id else certain
-    return {s: hits for s, names in named.items() if (hits := ambiguous_names.settle_ambiguous(names, resolved, ambiguous))}
+    return {
+        s: hits for s, names in named.items() if (hits := ambiguous_names.settle_ambiguous(names, resolved, ambiguous))
+    }
 
 
 #: Most names one statement of :func:`_record_candidates` looks up (#6596): more names are read in more statements.
@@ -1191,8 +1187,6 @@ async def _signal_names_by_case(
 
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.assets.listed_names import listed_assets
-    from app.services.ctem.assets.object_references import reference_evidence
 
     rows = (
         await db.execute(
@@ -1202,7 +1196,7 @@ async def _signal_names_by_case(
                 CtemSignal.subject_kind,
                 CtemSignal.subject_ref,
                 CtemSignal.decision,
-                reference_evidence(),
+                object_references.reference_evidence(),
             )
             .join(CtemCaseIssue, CtemCaseIssue.case_id == CtemCase.id)
             .join(
@@ -1219,7 +1213,7 @@ async def _signal_names_by_case(
     names_by_case: dict[str, list[str]] = {}
     verticals: dict[str, str] = {}
     for case_id, vertical, kind, ref, decision, evidence in rows:
-        names_by_case.setdefault(str(case_id), []).extend(listed_assets(kind, ref, decision, evidence))
+        names_by_case.setdefault(str(case_id), []).extend(listed_names.listed_assets(kind, ref, decision, evidence))
         verticals[str(case_id)] = str(vertical or "cyber")
     return names_by_case, verticals
 
@@ -1243,8 +1237,6 @@ def listed_duplicates(names: Iterable[str], resolved: Mapping[str, tuple[str, st
             only = next(iter(ids))
             seen[only] = seen.get(only, 0) + 1
     return sum(1 for count in seen.values() if count > 1)
-
-
 
 
 async def _post_check(db: AsyncSession, organization_id: uuid.UUID, case_ids: list[str]) -> dict[str, int]:
@@ -1362,9 +1354,8 @@ async def complete_gate_ask(
     """
     if not ask or has_line(ask):
         return ask
-    from app.services.ctem.assets.gate_case import case_id_of
 
-    case_id = case_id_of(correlation_key)
+    case_id = gate_case.case_id_of(correlation_key)
     if case_id is None:
         return ask
     from app.models.ctem_case import CtemCase

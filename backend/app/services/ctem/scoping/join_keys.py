@@ -35,7 +35,9 @@ def manual_exposure_key(signal: Any) -> str:
     cve, products, assets = signal_exposure(signal)
     if not cve:
         return ""
-    return pending_events.bounded_key(f"manual:vulnerability/{cve.lower()}:{','.join(sorted(products))}:{','.join(sorted(assets))}")
+    return pending_events.bounded_key(
+        f"manual:vulnerability/{cve.lower()}:{','.join(sorted(products))}:{','.join(sorted(assets))}"
+    )
 
 
 def join_keys(case: Any) -> list[str]:

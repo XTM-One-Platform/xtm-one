@@ -41,7 +41,8 @@ def maps_from_routes(
         off = {
             key_tuple(s.key)
             for s in sources
-            if s.key not in on or (s.provider in route_maps.NO_INTEGRATION_PROVIDERS and (s.provider, "") not in feeding)
+            if s.key not in on
+            or (s.provider in route_maps.NO_INTEGRATION_PROVIDERS and (s.provider, "") not in feeding)
         }
         if off:
             excluded[path] = off

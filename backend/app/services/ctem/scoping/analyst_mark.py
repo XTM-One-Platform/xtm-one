@@ -29,6 +29,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.services.ctem.scoping import trigger_rules
 from app.services.ctem.signals import analyst_mark
 
 logger = logging.getLogger(__name__)
@@ -181,11 +182,10 @@ async def note_event(provider: str, payload: Mapping[str, Any], *, verified: boo
     if not isinstance(data, Mapping) or _text(data.get("type")).casefold() != analyst_mark.MARKED_TYPE:
         return []
     from app.core.database import async_session
-    from app.services.ctem.scoping.trigger_rules import _primary_profile
 
     try:
         async with async_session() as db:
-            profile = await _primary_profile(db)
+            profile = await trigger_rules._primary_profile(db)
             label = mark_label(profile.prioritization_policy if profile is not None else None)
             ids = marked_grouping(payload, label)
             if not ids:

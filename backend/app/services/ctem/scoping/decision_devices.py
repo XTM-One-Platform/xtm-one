@@ -31,15 +31,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets.settled_devices import Devices, devices_covered, named_devices
-from app.services.ctem.risks import decision_subject
+from app.services.ctem.core import clock, system_actor
+from app.services.ctem.risks import case_keys, decision_subject
+from app.services.ctem.scoping import fix_resolution
 from app.services.ctem.signals.case_link import COVERED_KIND
 
 #: Its ``to_value`` once no device of the signal is left to compare (#6728); empty while a comparison is owed.
 COMPARED = "compared"
-
-
-
-
 
 
 @dataclass(frozen=True)
@@ -63,17 +61,14 @@ def compares_devices(signal: Any, key: str) -> bool:
 
     Coverage or a control to restore is about its subject, whatever the subject is.
     """
-    from app.services.ctem.risks import case_keys
-    from app.services.ctem.scoping import fix_resolution
-
     if key.startswith(("restore_coverage:", "restore_control:")):
         return False
     kind = str(getattr(signal, "subject_kind", None) or "")
     if kind == "asset":
-        return key.startswith(fix_resolution.FIX_KEY_PREFIX) or (key.startswith("patch:") and bool(case_keys.signal_cves(signal)))
+        return key.startswith(fix_resolution.FIX_KEY_PREFIX) or (
+            key.startswith("patch:") and bool(case_keys.signal_cves(signal))
+        )
     return kind in ("vulnerability", "software")
-
-
 
 
 def covered_record(member: decision_subject.Member) -> str:
@@ -99,7 +94,9 @@ def recorded_member(record: Any) -> decision_subject.Member | None:
         held = json.loads(record or "")
         kind, ref = held["about"]
         devices = Devices(tuple(held["names"]), tuple(held["addresses"]), tuple(held["ids"]), one=held["one"] is True)
-        return decision_subject.Member((kind, ref), frozenset(held["cves"]), devices, dict(held["facts"]), held["fixed_version"])
+        return decision_subject.Member(
+            (kind, ref), frozenset(held["cves"]), devices, dict(held["facts"]), held["fixed_version"]
+        )
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -107,7 +104,6 @@ def recorded_member(record: Any) -> decision_subject.Member | None:
 async def _records(db: AsyncSession, cases: Sequence[Any]) -> dict[uuid.UUID, dict[str, decision_subject.Member]]:
     """Per case, the members recorded since it closed, by the signal they were (``signal:<id>``)."""
     from app.models.ctem_case import CtemCaseEvent
-    from app.services.ctem.core import clock
 
     closed = {case.id: clock.as_utc(getattr(case, "state_since", None)) for case in cases}
     rows = (
@@ -154,7 +150,9 @@ async def case_members(db: AsyncSession, cases: Sequence[Any]) -> dict[uuid.UUID
         )
     ).all()
     recorded = await _records(db, cases)
-    out: dict[uuid.UUID, list[decision_subject.Member]] = {case.id: list(recorded.get(case.id, {}).values()) for case in cases}
+    out: dict[uuid.UUID, list[decision_subject.Member]] = {
+        case.id: list(recorded.get(case.id, {}).values()) for case in cases
+    }
     for row in rows:
         if f"signal:{row.id}" not in recorded.get(row.case_id, {}):
             out[row.case_id].append(decision_subject.member_of(row))
@@ -170,7 +168,6 @@ async def note_covered(db: AsyncSession, row: Any, before: Any, *, at: datetime,
     from types import SimpleNamespace
 
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     kind, ref = row.subject_kind, row.subject_ref
     held = named_devices(kind, ref, before, row.decision)
@@ -196,7 +193,7 @@ async def note_covered(db: AsyncSession, row: Any, before: Any, *, at: datetime,
     db.add(
         CtemCaseEvent(
             case_id=case.id,
-            actor=SYSTEM_ACTOR,
+            actor=system_actor.SYSTEM_ACTOR,
             kind=COVERED_KIND,
             at=at,
             issue=issue,
@@ -206,27 +203,26 @@ async def note_covered(db: AsyncSession, row: Any, before: Any, *, at: datetime,
     )
 
 
-def members_about(signal: Any, decision: decision_subject.Decision, fixes: Iterable[str]) -> list[decision_subject.Member]:
+def members_about(
+    signal: Any, decision: decision_subject.Decision, fixes: Iterable[str]
+) -> list[decision_subject.Member]:
     """The members of *decision* that answer for *signal*: the same subject, one of its CVEs, or its fix (pure)."""
-    from app.services.ctem.risks import case_keys
-    from app.services.ctem.risks.decision_subject import subject_of
-
     members: Sequence[decision_subject.Member] = decision.members.get("members") or ()
     if set(fixes).intersection(k for k in getattr(decision.case, "keys", None) or [] if isinstance(k, str)):
         return list(members)
-    subject = subject_of(getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None))
+    subject = decision_subject.subject_of(getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None))
     cves = set(case_keys.signal_cves(signal))
     return [m for m in members if (m.about == subject and subject[1]) or cves & m.cves]
 
 
-async def coverage(db: AsyncSession, signal: Any, decisions: Sequence[decision_subject.Decision], fixes: Iterable[str]) -> Reading:
+async def coverage(
+    db: AsyncSession, signal: Any, decisions: Sequence[decision_subject.Decision], fixes: Iterable[str]
+) -> Reading:
     """Which of *decisions* hold the devices of *signal*, added up; *fixes* are the fix keys the signal names.
 
     The decisions held are those that cover a device, the first of them for each device. A signal that names no
     device is held only by a member about the same subject that named none either.
     """
-    from app.services.ctem.risks.decision_subject import subject_of
-
     fixes = tuple(fixes)
     about = [(d, members_about(signal, d, fixes)) for d in decisions]
     about = [(d, members) for d, members in about if members]
@@ -234,7 +230,7 @@ async def coverage(db: AsyncSession, signal: Any, decisions: Sequence[decision_s
         return Reading()
     devices = named_devices(signal.subject_kind, signal.subject_ref, signal.evidence, signal.decision)
     if not devices.names:
-        subject = subject_of(signal.subject_kind, signal.subject_ref)
+        subject = decision_subject.subject_of(signal.subject_kind, signal.subject_ref)
         for decision, members in about:
             if any(m.about == subject and not m.devices.names for m in members):
                 return Reading(held=(decision,))

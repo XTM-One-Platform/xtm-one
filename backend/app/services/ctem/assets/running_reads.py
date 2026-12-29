@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets import case_plan_reads as ctem_case_plan_reads
+from app.services.ctem.assets import inventory_rows, product_keys
 
 logger = logging.getLogger(__name__)
 
@@ -19,10 +20,10 @@ async def covered_products(
     db: AsyncSession, organization_id: uuid.UUID, labels: Iterable[str]
 ) -> tuple[dict[str, frozenset[str]], tuple[str, ...]]:
     """The stored product keys each label stands for, and their union."""
-    from app.services.ctem.assets.inventory_rows import stored_keys_of
-    from app.services.ctem.assets.product_keys import product_keys
-
-    covered = {label: frozenset(await stored_keys_of(db, organization_id, product_keys(label))) for label in labels}
+    covered = {
+        label: frozenset(await inventory_rows.stored_keys_of(db, organization_id, product_keys.product_keys(label)))
+        for label in labels
+    }
     return covered, tuple(sorted(frozenset().union(*covered.values())))
 
 
@@ -40,8 +41,6 @@ async def asset_rows(
 
     *labels* share *family*. ``{}`` when the read reached its cap. Raises when the inventory cannot be read.
     """
-    from app.services.ctem.assets import inventory_rows
-
     covered, stored = await covered_products(db, organization_id, labels)
     found = await inventory_rows.read_asset_rows(
         db, organization_id, (), names, family, case_id, readings=readings, stored=stored
@@ -54,8 +53,6 @@ async def asset_rows(
 async def _systems(
     db: AsyncSession, organization_id: uuid.UUID, family: str, labels: list[str], case_id: uuid.UUID | None
 ) -> dict[str, ctem_case_plan_reads.OsRead]:
-    from app.services.ctem.assets import inventory_rows
-
     covered, stored = await covered_products(db, organization_id, labels)
     counted, sources, manifests = await inventory_rows.read_rows(
         db, organization_id, (), family, case_id, stored=stored

@@ -32,6 +32,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import ORIGIN_CASE, ORIGIN_DIRECT, CtemAcceptedRisk
 from app.services.ctem.assets.settled_devices import Devices, devices_covered
+from app.services.ctem.core import clock, folded_text, system_actor
+from app.services.ctem.risks import accepted_risk_facts as figures
+from app.services.ctem.risks import case_keys, decision_subject, new_facts
 
 if TYPE_CHECKING:
     from app.services.ctem.risks.decision_subject import Decision, Member
@@ -225,10 +228,9 @@ async def fill_owed(db: AsyncSession, organization_id: uuid.UUID, vertical: str)
 def unrepaired() -> Any:
     """The condition of an entry of an accepted case written before #6885: it does not say who gave its figures."""
     from app.models.ctem_case import CtemCase
-    from app.services.ctem.risks.accepted_risk_facts import SOURCES
 
     risk = CtemAcceptedRisk
-    unread = or_(risk.facts.is_(None), ~risk.facts.has_key(SOURCES))
+    unread = or_(risk.facts.is_(None), ~risk.facts.has_key(figures.SOURCES))
     return and_(risk.origin == ORIGIN_CASE, risk.ended_at.is_(None), CtemCase.state == "accepted_risk", unread)
 
 
@@ -239,10 +241,8 @@ def weighs(entry: Entry, signal: Any) -> bool:
     a score rise goes on. A figure the entry never recorded, absent or ``None``, is no news: :func:`complete_facts`
     records it (#6885).
     """
-    from app.services.ctem.risks.new_facts import new_relevance_fact
-
     known = {name: value for name, value in (entry.facts or {}).items() if value is not None}
-    why = new_relevance_fact(signal, {**_UNREAD, **_UNKNOWN, **known})
+    why = new_facts.new_relevance_fact(signal, {**_UNREAD, **_UNKNOWN, **known})
     if why:
         logger.info("CTEM #6744: signal %s is not held by accepted risk %s (%s)", signal.id, entry.id, why)
     return not why
@@ -259,8 +259,6 @@ def _record(signal: Any) -> Mapping[str, Any]:
     decision = getattr(signal, "decision", None)
     record = decision.get("reconcile") if isinstance(decision, dict) else None
     return record if isinstance(record, dict) else {}
-
-
 
 
 class _Comparison:
@@ -302,14 +300,10 @@ class _Comparison:
         return tuple(there[index][0] for index in dict.fromkeys(i for by in covered.values() for i in by))
 
 
-
-
 def members_for(entry: Entry, cves: set[str], subject: tuple[str, str]) -> list[Member]:
     """The devices *entry* covers for all of *cves*, or for *subject* when there is none, as members (pure)."""
-    from app.services.ctem.risks.decision_subject import Member
-
     return [
-        Member(subject, item.cves, item.devices, dict(entry.facts or {}))
+        decision_subject.Member(subject, item.cves, item.devices, dict(entry.facts or {}))
         for item in entry.items
         if item.where in (DEVICES, PLACE, NO_DEVICE) and (cves <= item.cves if cves else subject in item.subjects)
     ]
@@ -319,16 +313,18 @@ async def decisions_on(db: AsyncSession, signal: Any, *, vertical: str, now: dat
     """The entries that cover the flaw of *signal* somewhere, beside a close by decision whose devices add up (#6703)."""
     from types import SimpleNamespace
 
-    from app.services.ctem.risks import case_keys
-    from app.services.ctem.risks.decision_subject import Decision, subject_of
-
-    cves, subject = set(case_keys.signal_cves(signal)), subject_of(signal.subject_kind, signal.subject_ref)
-    out: list[Decision] = []
+    cves, subject = (
+        set(case_keys.signal_cves(signal)),
+        decision_subject.subject_of(signal.subject_kind, signal.subject_ref),
+    )
+    out: list[decision_subject.Decision] = []
     for entry in await entries_in_force(db, signal.organization_id, vertical, now=now):
         members = members_for(entry, cves, subject)
         if members and weighs(entry, signal):
             stands_for = SimpleNamespace(id=entry.case_id, keys=sorted(entry.keys))
-            out.append(Decision(stands_for, {"members": members, "facts": entry.facts or {}}, accepted=True))
+            out.append(
+                decision_subject.Decision(stands_for, {"members": members, "facts": entry.facts or {}}, accepted=True)
+            )
     return out
 
 
@@ -342,15 +338,15 @@ async def accepted_names(
     name it gives a device of a shared name, or a renamed one, is not the inventory's (#6688).
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.core import folded_text
-    from app.services.ctem.risks import case_keys
 
     cves = {cve for key in case.keys or [] if isinstance(key, str) and (cve := case_keys.cve_of_key(key))}
     if not cves:
         return []
     entries = [e for e in await entries_in_force(db, case.organization_id, case.vertical, now=now) if e.items]
     # On its own case an acceptance says which devices are accepted only when it names each of them.
-    entries = [e for e in entries if e.case_id != case.id or any(k.startswith(case_keys.DEVICE_KEY_PREFIX) for k in e.keys)]
+    entries = [
+        e for e in entries if e.case_id != case.id or any(k.startswith(case_keys.DEVICE_KEY_PREFIX) for k in e.keys)
+    ]
     if not entries:
         return []
     signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars())
@@ -492,8 +488,6 @@ def case_items(keys: Iterable[str], members: Iterable[tuple[Member, str]], cves:
 
     A CVE no signal carries (recorded on the case, or named by a key alone) is on every device of the case (pure).
     """
-    from app.services.ctem.risks import case_keys
-
     keys = [k for k in keys if isinstance(k, str)]
     items = group_items(members)
     every = {cve.upper() for cve in cves} | {cve for k in keys if (cve := case_keys.cve_of_key(k))}
@@ -513,9 +507,7 @@ def case_items(keys: Iterable[str], members: Iterable[tuple[Member, str]], cves:
 
 def known_facts(members: Iterable[Member]) -> dict[str, Any]:
     """The highest scores, by source too, and the flags *members* carried; no flag without a member (pure)."""
-    from app.services.ctem.risks.accepted_risk_facts import Said, baseline
-
-    return baseline([Said(m.facts, m.facts) for m in members])[0]
+    return figures.baseline([figures.Said(m.facts, m.facts) for m in members])[0]
 
 
 def person_id(value: Any) -> uuid.UUID | None:
@@ -550,9 +542,6 @@ async def write_for_case(
 
     *facts*: what was known then, when it is not what the *members* carry.
     """
-    from app.services.ctem.core import clock
-    from app.services.ctem.risks import case_keys
-
     keys = [k for k in keys if isinstance(k, str)]
     items = case_items(keys, members, cves)
     named = {issue for item in items for issue in item.issues}
@@ -586,8 +575,6 @@ async def write_for_case(
     _forget(db)
     await db.flush()
     return row
-
-
 
 
 def named_item(subject: str, places: Sequence[str]) -> Item:
@@ -669,8 +656,6 @@ async def follow_case(
 
     *accepted* is a new acceptance of the same case: whose words its reason is then changes too.
     """
-    from app.services.ctem.core import clock
-
     if getattr(case, "demo", False):
         return True
     row = await entry_of_case(db, case.id)
@@ -741,9 +726,6 @@ async def complete_facts(db: AsyncSession, *, now: datetime | None = None) -> in
     repaired waits for it (``acceptance_fill.repair_entries``).
     """
     from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CtemSignal
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import accepted_risk_facts as figures
-    from app.services.ctem.risks.decision_subject import member_of
 
     risk = CtemAcceptedRisk
     owed = or_(risk.facts.is_(None), *(risk.facts[name].astext.is_(None) for name in figures.FIGURES))
@@ -761,7 +743,10 @@ async def complete_facts(db: AsyncSession, *, now: datetime | None = None) -> in
             signals[row.organization_id] = list((await db.execute(held)).scalars())
         entry, names = entry_of(row), figures.missing(row.facts)
         named = [s for s in signals[row.organization_id] if names_flaw_of(entry, s)]
-        said = [figures.Said(member_of(s).facts, label=str(s.subject_label or s.subject_ref)) for s in named]
+        said = [
+            figures.Said(decision_subject.member_of(s).facts, label=str(s.subject_label or s.subject_ref))
+            for s in named
+        ]
         read, doubt = figures.baseline(said, names)
         if not of_case:
             # A person named it, with no figure: there was none to know, and no signal is no flag.
@@ -775,7 +760,7 @@ async def complete_facts(db: AsyncSession, *, now: datetime | None = None) -> in
             amend(
                 db,
                 row,
-                actor=SYSTEM_ACTOR,
+                actor=system_actor.SYSTEM_ACTOR,
                 at=now or datetime.now(UTC),
                 why=figures.doubt_text(doubt),
                 facts=facts,
@@ -787,16 +772,11 @@ async def complete_facts(db: AsyncSession, *, now: datetime | None = None) -> in
     return changed
 
 
-
-
 def names_flaw_of(entry: Entry, signal: Any) -> bool:
     """Whether *signal* is about something *entry* names, wherever it is (pure)."""
-    from app.services.ctem.risks import case_keys
-    from app.services.ctem.risks.decision_subject import subject_of
-
     cves = set(case_keys.signal_cves(signal))
     refs = {fold(signal.subject_ref), *(fold(p) for p in _record(signal).get("products") or [])}
-    subject = subject_of(signal.subject_kind, signal.subject_ref)
+    subject = decision_subject.subject_of(signal.subject_kind, signal.subject_ref)
     return any(
         cves & item.cves
         or subject in item.subjects

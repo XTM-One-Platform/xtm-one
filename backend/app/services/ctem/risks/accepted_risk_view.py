@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.services.ctem.assets.case_devices import SIGNAL_SOURCE
 from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.risks import close_reasons, decision_subject
 
 if TYPE_CHECKING:
     from app.services.ctem.risks.decision_subject import Member
@@ -349,10 +350,8 @@ def source_issues(members: Sequence[Any]) -> list[Any]:
 
 async def _closed_by_source(db: AsyncSession, issues: Iterable[Any]) -> set[tuple[uuid.UUID, str]]:
     """Which signals of *issues* their source closed last, for :func:`is_open`: read once for the whole list."""
-    from app.services.ctem.risks.close_reasons import source_closed
-
     closed = {(m.case_id, f"{m.source}:{m.external_id}") for m in issues if m.source == SIGNAL_SOURCE and not m.open}
-    return await source_closed(db, closed) if closed else set()
+    return await close_reasons.source_closed(db, closed) if closed else set()
 
 
 def is_open(member: Any, view: Any, by_source: Collection[tuple[uuid.UUID, str]]) -> bool:
@@ -385,7 +384,6 @@ async def reported_items(db: AsyncSession, entry: CtemAcceptedRisk, view: Any) -
     """
     from app.models.ctem_case import CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.risks.decision_subject import member_of
 
     query = select(CtemCaseIssue).where(CtemCaseIssue.case_id == entry.case_id)
     members = list((await db.execute(query)).scalars()) if entry.case_id else []
@@ -394,7 +392,7 @@ async def reported_items(db: AsyncSession, entry: CtemAcceptedRisk, view: Any) -
     states = {f"{m.source}:{m.external_id}": is_open(m, view, by_source) for m in issues}
     alone = [key for m in issues if m.source == SIGNAL_SOURCE and (key := ledger.person_id(m.external_id))]
     found = (await db.execute(select(CtemSignal).where(CtemSignal.id.in_(alone)))).scalars() if alone else ()
-    signals = [(f"{SIGNAL_SOURCE}:{signal.id}", member_of(signal)) for signal in found]
+    signals = [(f"{SIGNAL_SOURCE}:{signal.id}", decision_subject.member_of(signal)) for signal in found]
     covers = entry.covers or []
     out: list[tuple[int, int] | None] = []
     for line in lines_of(covers):

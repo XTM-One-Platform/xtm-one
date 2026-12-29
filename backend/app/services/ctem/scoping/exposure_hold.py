@@ -36,8 +36,10 @@ from app.core.json_sql import when_json_parseable
 from app.integrations.providers.openaev import paths
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
+from app.services.ctem.scoping import exposure_codes, exposure_rescan, openaev_injects
 from app.services.ctem.scoping import exposure_read as facts
-from app.services.ctem.signals import listed_assets
+from app.services.ctem.signals import listed_assets, signal_listeners
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals.listed_assets import LISTED_EVENT, OPEN_PORT_UNNAMED
 
 logger = logging.getLogger(__name__)
@@ -65,18 +67,14 @@ Reader = Callable[[str, str, str, Any], Awaitable[Any]]
 Woken = list[tuple[CtemSignal, Any]]
 
 
-
-
 def _evidence(row: Any) -> dict[str, Any]:
     return dict(row.evidence) if isinstance(row.evidence, dict) else {}
 
 
 def _integrations(evidence: Mapping[str, Any]) -> list[str]:
     """The OpenAEV integrations a signal was delivered on, the latest first."""
-    from app.services.ctem.signals.signals import INTEGRATION_EVIDENCE, INTEGRATIONS_EVIDENCE
-
-    several = evidence.get(INTEGRATIONS_EVIDENCE)
-    values = [evidence.get(INTEGRATION_EVIDENCE), *(several if isinstance(several, list) else [])]
+    several = evidence.get(ctem_signals.INTEGRATIONS_EVIDENCE)
+    values = [evidence.get(ctem_signals.INTEGRATION_EVIDENCE), *(several if isinstance(several, list) else [])]
     return list(dict.fromkeys(str(v) for v in values if v))
 
 
@@ -100,15 +98,11 @@ def _reason(code: str) -> Any:
 
 
 def _held() -> Any:
-    from app.services.ctem.scoping.exposure_codes import EXPOSURE_NOT_CONFIRMED_CODE
-
-    return and_(CtemSignal.state == "to_validate", _reason(EXPOSURE_NOT_CONFIRMED_CODE))
+    return and_(CtemSignal.state == "to_validate", _reason(exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE))
 
 
 def _settled() -> Any:
-    from app.services.ctem.scoping.exposure_codes import NO_OPEN_PORT_CODE
-
-    return and_(CtemSignal.state == "discarded", _reason(NO_OPEN_PORT_CODE))
+    return and_(CtemSignal.state == "discarded", _reason(exposure_codes.NO_OPEN_PORT_CODE))
 
 
 def label_without_ports(label: str) -> str:
@@ -132,8 +126,6 @@ def _write_ports(row: CtemSignal, found: list[dict[str, Any]]) -> bool:
 
 def finding_ports(evidence: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The port an active OpenAEV port finding's *evidence* names, with the protocol its scan read (pure)."""
-    from app.services.ctem.signals.signal_listeners import FINDING_PROTOCOL
-
     if str(evidence.get("finding_type") or "").strip().lower() not in facts.PORT_FINDING_TYPES:
         return []
     if str(evidence.get("finding_observation") or "ACTIVE").upper() != "ACTIVE":
@@ -141,15 +133,13 @@ def finding_ports(evidence: Mapping[str, Any]) -> list[dict[str, Any]]:
     port = facts.parse_port_value(evidence.get("finding_value"))
     if port is None:
         return []
-    return [{**port, "protocol": port["protocol"] or str(evidence.get(FINDING_PROTOCOL) or "")}]
+    return [{**port, "protocol": port["protocol"] or str(evidence.get(signal_listeners.FINDING_PROTOCOL) or "")}]
 
 
 async def _port_findings(
     db: AsyncSession, organization_id: uuid.UUID, asset_ids: set[str], *, limit: int | None = None
 ) -> list[dict[str, Any]]:
     """The port findings recorded on one of the OpenAEV assets *asset_ids*; the latest *limit* when given."""
-    from app.services.ctem.signals.signal_listeners import FINDING_ASSET_IDS
-
     query = select(CtemSignal.evidence).where(
         CtemSignal.organization_id == organization_id,
         CtemSignal.trigger_path == facts.FINDING_PATH,
@@ -159,7 +149,9 @@ async def _port_findings(
             CtemSignal.evidence,
             and_(
                 CtemSignal.evidence["finding_type"].astext.in_(sorted(facts.PORT_FINDING_TYPES)),
-                cast(CtemSignal.evidence, JSONB)[FINDING_ASSET_IDS].has_any(cast(sorted(asset_ids), ARRAY(Text))),
+                cast(CtemSignal.evidence, JSONB)[signal_listeners.FINDING_ASSET_IDS].has_any(
+                    cast(sorted(asset_ids), ARRAY(Text))
+                ),
             ),
         ),
     )
@@ -172,8 +164,6 @@ async def recorded_ports(
     db: AsyncSession, organization_id: uuid.UUID, signals: Sequence[CtemSignal]
 ) -> dict[str, list[dict[str, Any]]]:
     """The ports of the active findings recorded on the asset of each of *signals*, by signal id."""
-    from app.services.ctem.signals.signal_listeners import FINDING_ASSET_IDS
-
     asset_ids = {str(s.source_external_id) for s in signals if s.source_external_id}
     if not asset_ids:
         return {}
@@ -182,7 +172,7 @@ async def recorded_ports(
     for signal in signals:
         known = _integrations(_evidence(signal))
         for evidence in findings:
-            if str(signal.source_external_id or "") not in (evidence.get(FINDING_ASSET_IDS) or []):
+            if str(signal.source_external_id or "") not in (evidence.get(signal_listeners.FINDING_ASSET_IDS) or []):
                 continue
             if not known or any(_same_instance(evidence, i) for i in known):
                 out.setdefault(str(signal.id), []).extend(finding_ports(evidence))
@@ -201,8 +191,6 @@ async def flag_listed(db: AsyncSession, organization_id: uuid.UUID, findings: li
     A port, a service or an open port with no name on the asset's signal, or an active port finding recorded on the
     same OpenAEV asset, keeps the finding open. Two statements at most, none when no finding is a listing.
     """
-    from app.services.ctem.signals.signal_listeners import FINDING_ASSET_IDS
-
     listings = {
         str(f["external_id"])
         for f in findings
@@ -228,30 +216,19 @@ async def flag_listed(db: AsyncSession, organization_id: uuid.UUID, findings: li
         return
     for evidence in await _port_findings(db, organization_id, set(waiting)):
         if finding_ports(evidence):
-            waiting -= {str(i) for i in evidence.get(FINDING_ASSET_IDS) or []}
+            waiting -= {str(i) for i in evidence.get(signal_listeners.FINDING_ASSET_IDS) or []}
     for finding in findings:
         if finding.get("trigger_path") == facts.LISTED_PATH and str(finding.get("external_id")) in waiting:
             finding["listed_only"] = finding.get("source_provider") == facts.PROVIDER
 
 
-
-
-
-
-
-
-
-
-
-
 async def _pages(reader: Reader, integration_id: str, path: str, filters: dict[str, Any] | None = None) -> Any:
     """The rows of an OpenAEV search, :data:`MAX_PAGES` pages at most; ``GONE`` or ``None`` when unread."""
     from app.integrations.providers.openaev import asset_reads
-    from app.services.ctem.scoping.openaev_injects import GONE
 
-    return await asset_reads.pages(reader, integration_id, path, filters, size=PAGE, most=MAX_PAGES, gone=GONE)
-
-
+    return await asset_reads.pages(
+        reader, integration_id, path, filters, size=PAGE, most=MAX_PAGES, gone=openaev_injects.GONE
+    )
 
 
 @dataclass
@@ -271,17 +248,15 @@ class _Look:
 async def _latest_scans(reader: Reader, integration_id: str, asset_id: str) -> list[str]:
     """The finished port scans OpenAEV lists on an asset, newest first (the read behind a missed delivery)."""
     from app.integrations.providers.openaev import asset_reads
-    from app.services.ctem.scoping.exposure_rescan import is_exposure_scan
-    from app.services.ctem.scoping.openaev_injects import CLOSED_INJECT_STATUSES, atomic_test_end
 
     body = await asset_reads.asset_injects(reader, integration_id, quote(asset_id, safe=""), size=PAGE)
     rows = body.get("content") if isinstance(body, dict) else None
     ended: list[tuple[str, str]] = []
     for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict) or not row.get("inject_id") or not is_exposure_scan(row):
+        if not isinstance(row, dict) or not row.get("inject_id") or not exposure_rescan.is_exposure_scan(row):
             continue
-        status, end = atomic_test_end(row)
-        if status in CLOSED_INJECT_STATUSES:
+        status, end = openaev_injects.atomic_test_end(row)
+        if status in openaev_injects.CLOSED_INJECT_STATUSES:
             ended.append((end or "", str(row["inject_id"])))
     return [inject_id for _end, inject_id in sorted(ended, reverse=True)][:SCANS_PER_SIGNAL]
 
@@ -314,8 +289,6 @@ async def _open_ports(
 
 async def _look(reader: Reader, integration_id: str, asset_id: str, evidence: Mapping[str, Any]) -> _Look:
     """Read in OpenAEV the scans due on one asset, :data:`SCANS_PER_SIGNAL` at most, the newest first."""
-    from app.services.ctem.scoping.openaev_injects import GONE
-
     look = _Look()
     due = facts.due_scans(evidence)[::-1]
     if not due:
@@ -324,7 +297,7 @@ async def _look(reader: Reader, integration_id: str, asset_id: str, evidence: Ma
         due = look.due
     for inject_id in due[:SCANS_PER_SIGNAL]:
         inject = await reader(integration_id, "get", paths.inject(inject_id), None)
-        if inject is GONE:
+        if inject is openaev_injects.GONE:
             look.dropped.append(inject_id)
             continue
         traces = await reader(
@@ -369,7 +342,3 @@ def apply_look(evidence: Mapping[str, Any], look: _Look, now: datetime) -> dict[
             out[listed_assets.SCANS_DUE] = [*facts.due_scans(out), inject_id]
     out[listed_assets.SCANS_LOOKED_AT] = now.isoformat()
     return out
-
-
-
-

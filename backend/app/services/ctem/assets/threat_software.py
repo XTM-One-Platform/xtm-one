@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 from app.integrations.providers.opencti import threat_reads
+from app.services.ctem.assets import cve_software
 from app.services.ctem.assets.cve_software import (
     _READ_DEADLINE,
     LOOKUP_FAILED,
@@ -67,10 +68,9 @@ async def threat_software(
         logger.info("CTEM scope gate: OpenCTI threat lookup not read, the pass deadline has passed")
         return (), LOOKUP_FAILED
     from app.integrations.providers.opencti.capabilities import attach_probe
-    from app.services.ctem.assets.cve_software import opencti_access
 
     try:
-        cred = await opencti_access(db, reader, release=release)
+        cred = await cve_software.opencti_access(db, reader, release=release)
     except Exception as exc:  # unreadable credentials: nothing is guessed
         logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
         return (), LOOKUP_NO_ACCESS

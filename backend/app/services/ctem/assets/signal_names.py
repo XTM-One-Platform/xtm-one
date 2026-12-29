@@ -11,6 +11,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import ambiguous_names, asset_keys, case_assets, signal_assets
 from app.services.ctem.assets import case_signal_devices as ctem_case_signal_devices
 
 logger = logging.getLogger(__name__)
@@ -31,9 +32,7 @@ async def signal_names(
     *former* (#6773) also reads the names of the computers renamed since, for a caller that compares its rows with the
     case page's.
     """
-    from app.services.ctem.assets.signal_assets import case_signal_asset_names
-
-    names_of = names_of or case_signal_asset_names
+    names_of = names_of or signal_assets.case_signal_asset_names
     given = {
         ctem_case_signal_devices._ref(s): (tuple(names_of(s)), ctem_case_signal_devices.device_of(s)) for s in signals
     }
@@ -68,20 +67,22 @@ async def _renamed(
     The names of ``ctem_case_assets.matches_of_names``; one that is ambiguous is settled as the page settles it
     (``ambiguous_names.settle_ambiguous``), never when a device the inventory does not hold gives it.
     """
-    from app.services.ctem.assets.ambiguous_names import settle_ambiguous
-    from app.services.ctem.assets.asset_keys import asset_key
-    from app.services.ctem.assets.case_assets import matches_of_names
-
-    named = {asset_key(n) for names, device in given.values() if device not in devices for n in names}
-    found = await matches_of_names(db, organization_id, named, shown_first=True, strict=strict) if named else {}
+    named = {asset_keys.asset_key(n) for names, device in given.values() if device not in devices for n in names}
+    found = (
+        await case_assets.matches_of_names(db, organization_id, named, shown_first=True, strict=strict) if named else {}
+    )
     certain = {k: (str(rows[0][0]), str(rows[0][1])) for k, rows in found.items() if len(rows) == 1}
-    renamed = {asset_id for key, (asset_id, name) in certain.items() if key != asset_key(name)}
+    renamed = {asset_id for key, (asset_id, name) in certain.items() if key != asset_keys.asset_key(name)}
     if not renamed:
         return {}
-    unknown = {asset_key(n) for names, device in given.values() if device and device not in devices for n in names}
+    unknown = {
+        asset_keys.asset_key(n) for names, device in given.values() if device and device not in devices for n in names
+    }
     several = {k: [(str(r[0]), str(r[1])) for r in rows] for k, rows in found.items() if len(rows) > 1}
     held = certain | {f"id:{asset.id}": (asset.id, asset.name) for asset in devices.values()}
-    settled = settle_ambiguous([*held, *several], held, {k: v for k, v in several.items() if k not in unknown})
+    settled = ambiguous_names.settle_ambiguous(
+        [*held, *several], held, {k: v for k, v in several.items() if k not in unknown}
+    )
     return {
         k: ctem_case_signal_devices.DeviceAsset(*hit) for k, hit in (certain | settled).items() if hit[0] in renamed
     }

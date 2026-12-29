@@ -28,6 +28,9 @@ from sqlalchemy import delete, func, or_, select, update
 
 from app.services.ctem.core import cpu_lanes
 from app.services.ctem.core.cpu_lanes import LANE_CPU_PREFIX
+from app.services.ctem.signals import analyst_mark, signals
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signal_sources as sources
 
 logger = logging.getLogger(__name__)
 
@@ -130,17 +133,14 @@ def settles_as_noop(provider: str, event_key: str, payload: Any, integration_id:
     named = payload.get(TRACKED_KEY)
     if isinstance(named, list) and named:
         return False
-    from app.services.ctem.signals.analyst_mark import MARKED_TYPE
 
     data = payload.get("data")
-    if isinstance(data, Mapping) and str(data.get("type") or "").casefold() == MARKED_TYPE:
+    if isinstance(data, Mapping) and str(data.get("type") or "").casefold() == analyst_mark.MARKED_TYPE:
         return False
-    from app.services.ctem.signals import signal_listeners as listeners
 
     found = listeners.match(provider, event_key, payload)
     if found is None:
         return True
-    from app.services.ctem.signals import signal_sources as sources
 
     row = found[0]
     kind = "pir_playbook" if payload.get("xtm_source") == "pir_playbook" else "listener"
@@ -178,10 +178,9 @@ async def _settle_noops(batch: list[tuple[Any, ...]]) -> list[Any]:
     if stamp and not settings.is_copilot_like:
         # As note_event: a verified delivery stamps its integration's last delivery, Copilot mode never.
         from app.core.database import intake_session
-        from app.services.ctem.signals.signal_sources import note_delivery
 
         for integration_id in sorted(stamp):
-            await note_delivery("opencti", integration_id, session_factory=intake_session)
+            await sources.note_delivery("opencti", integration_id, session_factory=intake_session)
     return noop
 
 
@@ -210,8 +209,6 @@ async def accept(
             )
         )
         await db.commit()
-
-
 
 
 #: Where the receiver records the tracked organizations an OpenCTI delivery names (#2583 point 5).
@@ -290,15 +287,13 @@ def signal_key(provider: str, integration_id: str, event_key: str, payload: Any)
 def _folded_of(row: tuple[Any, ...]) -> tuple[list[str], list[str], int]:
     """#4888: the versions a folded row brings, their product families (#6301) and how many deliveries
     they stand for: its own, then its folded."""
-    from app.services.ctem.signals.signal_listeners import FOLDED_VERSIONS_KEY, folded_product
-
     found = _software_fold(row[1], row[3], row[4])
     versions = [found[1]] if found and found[1] else []
     # #6301: the row's own product, also when its Software names no version (one Software per SKU).
     own = found[2] if found and found[2] else ""
-    products = [own] if own else [p for p in (folded_product(v) for v in versions) if p]
+    products = [own] if own else [p for p in (listeners.folded_product(v) for v in versions) if p]
     total = len(versions)
-    carried = row[4].get(FOLDED_VERSIONS_KEY) if isinstance(row[4], Mapping) else None
+    carried = row[4].get(listeners.FOLDED_VERSIONS_KEY) if isinstance(row[4], Mapping) else None
     if isinstance(carried, Mapping):
         versions.extend(v for v in carried.get("versions") or [] if isinstance(v, str) and v)
         products.extend(p for p in carried.get("products") or [] if isinstance(p, str) and p)
@@ -315,11 +310,8 @@ def with_folded(payload: Any, folded: list[tuple[Any, ...]]) -> dict[str, Any]:
     folded past the first :data:`~app.services.ctem.signals.signals.SOFTWARE_VERSIONS_KEPT` versions still
     reaches the ``software`` list the scope gate decides a relationship signal on.
     """
-    from app.services.ctem.signals.signal_listeners import FOLDED_VERSIONS_KEY
-    from app.services.ctem.signals.signals import SOFTWARE_PRODUCTS_KEPT, SOFTWARE_VERSIONS_KEPT
-
     merged = dict(payload) if isinstance(payload, Mapping) else {}
-    carried = merged.get(FOLDED_VERSIONS_KEY)
+    carried = merged.get(listeners.FOLDED_VERSIONS_KEY)
     versions: list[str] = []
     products: list[str] = []
     total = 0
@@ -332,17 +324,17 @@ def with_folded(payload: Any, folded: list[tuple[Any, ...]]) -> dict[str, Any]:
         brought, families, count = _folded_of(row)
         total += count
         for value in brought:
-            if len(versions) >= SOFTWARE_VERSIONS_KEPT:
+            if len(versions) >= signals.SOFTWARE_VERSIONS_KEPT:
                 break
             if value not in versions:
                 versions.append(value[:200])
         for family in families:
-            if len(products) >= SOFTWARE_PRODUCTS_KEPT:
+            if len(products) >= signals.SOFTWARE_PRODUCTS_KEPT:
                 break
             if family not in products:
                 products.append(family[:200])
     if versions or products or total:
-        merged[FOLDED_VERSIONS_KEY] = {"versions": versions, "products": products, "total": total}
+        merged[listeners.FOLDED_VERSIONS_KEY] = {"versions": versions, "products": products, "total": total}
     return merged
 
 
@@ -503,8 +495,6 @@ def phase_line(
     return line
 
 
-
-
 #: #6359: the share of a batch's time left its backlog reads (:func:`absorb_waiting`, :func:`_superseded`,
 #: :func:`_fold_into_later`) may take together, and the least time a read is started with.
 FOLD_SHARE = 0.4
@@ -573,7 +563,6 @@ async def absorb_waiting(
         return batch, 0
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox as Row
-    from app.services.ctem.core.cpu_lanes import run_in_cpu_lane
 
     at = now or datetime.now(UTC)
     own = [row[0] for row in batch]
@@ -610,7 +599,7 @@ async def absorb_waiting(
                     # #6359: out of time: the rest wait for a later batch, nothing of theirs written or deleted.
                     break
                 mine = out[into]
-                merged = await run_in_cpu_lane(partial(with_folded, mine[4], rows))
+                merged = await cpu_lanes.run_in_cpu_lane(partial(with_folded, mine[4], rows))
                 await db.execute(update(Row).where(Row.id == mine[0]).values(payload=merged))
                 out[into] = (*mine[:4], merged, *mine[5:])
                 absorbed.extend(row[0] for row in rows)
@@ -826,20 +815,10 @@ async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any
     return rows
 
 
-
-
 def _note_record_time(seconds: float) -> None:
     """#4280: fold one recording's duration into the running mean the claim is sized with."""
     global _record_seconds
     _record_seconds += _RECORD_SECONDS_WEIGHT * (max(seconds, 0.0) - _record_seconds)
-
-
-
-
-
-
-
-
 
 
 def shared_gate_reads() -> dict[tuple[Any, ...], tuple[float, Any]]:
@@ -847,14 +826,6 @@ def shared_gate_reads() -> dict[tuple[Any, ...], tuple[float, Any]]:
     if len(_SHARED_GATE_READS) > SHARED_GATE_READS_MAX:
         _SHARED_GATE_READS.clear()
     return _SHARED_GATE_READS
-
-
-
-
-
-
-
-
 
 
 async def _primary_organization_id() -> Any:

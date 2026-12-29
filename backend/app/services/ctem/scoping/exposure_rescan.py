@@ -43,6 +43,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.providers.openaev import asset_reads, paths
 from app.models.ctem_case import CtemCase, CtemCaseEvent
+from app.services.ctem.assets import object_references
+from app.services.ctem.core import system_actor
 
 logger = logging.getLogger(__name__)
 
@@ -106,18 +108,14 @@ def case_host(case: CtemCase) -> str | None:
 
     ``None`` when the key holds an OpenAEV reference (#6699): :func:`case_asset_id` reads it.
     """
-    from app.services.ctem.assets.object_references import object_reference
-
-    named = (s for s in _exposure_subjects(case) if object_reference(s) is None)
+    named = (s for s in _exposure_subjects(case) if object_references.object_reference(s) is None)
     return next((s.split("/", 1)[0].split(":", 1)[0] or None for s in named), None)
 
 
 def case_asset_id(case: CtemCase) -> str | None:
     """The OpenAEV asset an exposure case was opened from (``close_exposure:asset/openaev asset <id>``, #6699)."""
-    from app.services.ctem.assets.object_references import ASSET, object_reference
-
-    found = (object_reference(s) for s in _exposure_subjects(case))
-    return next((r[1] for r in found if r and r[0] == ASSET and _OBJECT_ID.fullmatch(r[1])), None)
+    found = (object_references.object_reference(s) for s in _exposure_subjects(case))
+    return next((r[1] for r in found if r and r[0] == object_references.ASSET and _OBJECT_ID.fullmatch(r[1])), None)
 
 
 def _exposure_subjects(case: CtemCase) -> list[str]:
@@ -322,8 +320,6 @@ async def covering_scenarios(
     ][:MAX_SCENARIOS]
 
 
-
-
 async def _openaev_integrations(db: AsyncSession) -> list[str]:
     from app.models.integration import Integration
 
@@ -331,8 +327,6 @@ async def _openaev_integrations(db: AsyncSession) -> list[str]:
         select(Integration.id).where(Integration.provider == PROVIDER, Integration.status == "connected")
     )
     return [str(i) for i in rows.scalars()]
-
-
 
 
 def _forget_aged_checks() -> None:
@@ -351,8 +345,6 @@ async def _plan_one(
     uncovered within :data:`RECHECK_AFTER`), ``False`` when read and uncovered (marked, so the
     next passes reach the older cases), ``True`` when planned.
     """
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-
     case_id = str(case.id)
     if scenario_refs(case.validations) or case_id in _checked_without_scan:
         return None
@@ -371,7 +363,7 @@ async def _plan_one(
     db.add(
         CtemCaseEvent(
             case_id=case.id,
-            actor=SYSTEM_ACTOR,
+            actor=system_actor.SYSTEM_ACTOR,
             kind="note",
             at=now,
             to_value=", ".join(scenario_ref(s) for s in added)[:300],

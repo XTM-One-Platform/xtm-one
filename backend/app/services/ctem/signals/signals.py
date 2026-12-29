@@ -32,7 +32,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.models.ctem_signal import LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
-from app.services.ctem.signals import listed_assets
+from app.services.ctem.assets import stated_versions
+from app.services.ctem.core import access as ctem_access
+from app.services.ctem.signals import case_link, listed_assets, signal_listeners, signal_sources, source_paths
 
 #: Largest page one list answers.
 MAX_PAGE = 200
@@ -144,10 +146,9 @@ PROVIDER_NAMES: dict[str, str] = {
 def provider_names() -> dict[str, str]:
     """:data:`PROVIDER_NAMES`, and the catalog name of each provider read on the CTEM schedule (#6849)."""
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
-    from app.services.ctem.signals.signal_sources import SCHEDULED_READERS
 
     catalog: dict[str, Any] = dict(PROVIDER_CATALOG)
-    return {p: str(catalog.get(p, {}).get("name") or p) for p in SCHEDULED_READERS} | PROVIDER_NAMES
+    return {p: str(catalog.get(p, {}).get("name") or p) for p in signal_sources.SCHEDULED_READERS} | PROVIDER_NAMES
 
 
 #: The separator of a source several providers saw in one pass (the attack-surface pass stores
@@ -190,10 +191,9 @@ def canonical_provider(value: str | None) -> str:
     read on its own; a string naming no source (``manual``, a webhook name) is kept, lower-cased. A form that
     would read as a module (``opencti_feed``) is kept too: the module's own rules key on its exact name. Pure.
     """
-    from app.services.ctem.signals.signal_sources import signal_provider_key
 
     def one(part: str) -> str:
-        key = signal_provider_key(part)
+        key = signal_sources.signal_provider_key(part)
         return key if key and (key == part or key not in MODULE_PROVIDERS) else part
 
     parts = [p.strip().lower() for p in (value or "").split(PROVIDER_SEPARATOR)]
@@ -221,10 +221,9 @@ def signal_source_keys() -> frozenset[str]:
     (``asset_identity.BUILTIN_SOURCE_CLASSES``: ``intune``, ``tanium``, ``gitlab``...), the providers
     named in :data:`PROVIDER_NAMES` and :data:`BUILT_IN_SOURCES`. Pure.
     """
-    from app.services.ctem.signals.source_paths import PATH_SOURCES
     from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
 
-    keys = {s.provider for sources in PATH_SOURCES.values() for s in sources}
+    keys = {s.provider for sources in source_paths.PATH_SOURCES.values() for s in sources}
     return frozenset(keys | set(BUILTIN_SOURCE_CLASSES) | set(PROVIDER_NAMES) | BUILT_IN_SOURCES)
 
 
@@ -236,12 +235,10 @@ def _one_source_key(part: str, *, cut: bool = False) -> str:
     ``xtm_one``). *cut*: the last word may be the start of a key's word (a value stored cut at 40
     characters, "microsoft intun"), read by the upgrade repair only.
     """
-    from app.services.ctem.signals.signal_sources import signal_provider_key
-
     keys = signal_source_keys()
     if part in keys:
         return part
-    key = signal_provider_key(part)
+    key = signal_sources.signal_provider_key(part)
     if key in keys:
         return key
     words = [w for w in _SOURCE_WORDS.split(part.lower()) if w]
@@ -637,10 +634,6 @@ def finding_discriminator(evidence: Any, label: str = "") -> str:
     return "f" + hashlib.sha256(title.encode("utf-8")).hexdigest()[:12] if title else ""
 
 
-
-
-
-
 def control_member_key(subject: str, control: str) -> str:
     """#6543: the dedupe key of the member signal of *subject* (a device) for *control* (:func:`~app.services.ctem.scoping.control_findings.control_finding`). Pure.
 
@@ -742,9 +735,8 @@ def normalize(inp: SignalInput, *, claimed: bool = False) -> SignalInput:
     ref = _clean(inp.subject_ref, 300)
     if not ref:
         raise SignalError("subject_ref is required (hostname, IP, URL, CPE, CVE id, account, organization...)")
-    from app.services.ctem.signals.signal_sources import signal_provider_named_as_inventory_gap
 
-    named = signal_provider_named_as_inventory_gap(inp.trigger_path, ref)
+    named = signal_sources.signal_provider_named_as_inventory_gap(inp.trigger_path, ref)
     if named:
         # #4815: a source bound as a signal provider is no inventory source: what it sees and the
         # inventory lacks is no blind spot, and the case it would open could only ask for a Settings change.
@@ -1013,18 +1005,11 @@ FIXED_VERSION_KEYS: tuple[str, ...] = ("fixed_version", "fixed_versions")
 
 def _version_reading(evidence: dict[str, Any]) -> int:
     """#6622: what *evidence* says of the running version: 2 it was read, 1 it is inferred, 0 nothing. Pure."""
-    from app.services.ctem.assets.stated_versions import (
-        evidence_running_versions,
-        has_version_fact,
-        states_version,
-        version_inferred,
-    )
-
-    if version_inferred(evidence):
+    if stated_versions.version_inferred(evidence):
         return 1
-    if has_version_fact(evidence):
+    if stated_versions.has_version_fact(evidence):
         return 2
-    return 1 if states_version(evidence_running_versions(evidence)) else 0
+    return 1 if stated_versions.states_version(stated_versions.evidence_running_versions(evidence)) else 0
 
 
 def _without_running_versions(fixes: Any) -> Any:
@@ -1042,8 +1027,6 @@ def keep_version_facts(before: dict[str, Any], merged: dict[str, Any]) -> dict[s
     never erases a version read, and a version read never keeps an old ``inferred``. A fix the sighting does not
     name stays, without the running versions of a claim that was replaced.
     """
-    from app.services.ctem.assets.stated_versions import evidence_running_versions, states_version
-
     said, held = _version_reading(merged), _version_reading(before)
     keep = held > said
     out = dict(merged)
@@ -1062,7 +1045,9 @@ def keep_version_facts(before: dict[str, Any], merged: dict[str, Any]) -> dict[s
         out[key] = _without_running_versions(before[key]) if replaced else before[key]
     if keep and _version_reading(out) < held:
         # The stored version was in the ``fixes`` this sighting replaced.
-        out["running_version"] = [v for v in evidence_running_versions(before) if states_version(v)]
+        out["running_version"] = [
+            v for v in stated_versions.evidence_running_versions(before) if stated_versions.states_version(v)
+        ]
     return out
 
 
@@ -1149,12 +1134,6 @@ def merge_evidence(
             if len(repr(versioned)) <= MAX_EVIDENCE_CHARS:
                 merged = versioned
     return merged
-
-
-
-
-
-
 
 
 #: #6416: the reasons of the ``signal`` case event a claimed finding re-seen with another summary writes.
@@ -1371,7 +1350,6 @@ def case_progress(case: Any, events: list[Any], *, member: str | None = None) ->
     Both are ``None`` when unknown (no member named, no join event kept for it).
     """
     from app.models.ctem_case import CLOSED_STATES
-    from app.services.ctem.signals.case_link import signal_joined
 
     state = case.state
     reached: dict[str, str | None] = {"prioritize": _iso(getattr(case, "created_at", None))}
@@ -1395,7 +1373,7 @@ def case_progress(case: Any, events: list[Any], *, member: str | None = None) ->
         reached[stage] = _iso(getattr(case, "state_since", None)) or reached.get(stage)
     if stage != "validate" and not validated:
         reached.pop("validate", None)
-    joins = sorted(e.at for e in events if member and signal_joined(e) and e.issue == member and e.at)
+    joins = sorted(e.at for e in events if member and case_link.signal_joined(e) and e.issue == member and e.at)
     return {
         "stage": stage,
         "status": status,
@@ -1417,12 +1395,11 @@ async def signal_case_progress(db: AsyncSession, signal: CtemSignal, *, admin: b
     if signal.case_id is None:
         return None
     from app.models.ctem_case import CtemCase, CtemCaseEvent
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     found = (await db.execute(select(CtemCase).where(CtemCase.id == signal.case_id))).scalar_one_or_none()
     if found is None or (getattr(found, "demo", False) and not admin):
         return None
-    member = f"{SIGNAL_SOURCE}:{signal.id}"
+    member = f"{case_link.SIGNAL_SOURCE}:{signal.id}"
     events = list(
         (
             await db.execute(
@@ -2161,14 +2138,12 @@ def source_activity(
     Its own key first; an unnamed source also takes the signals of its provider
     recorded before #2436, when it is the only unnamed source of that provider on the path.
     """
-    from app.services.ctem.signals.source_paths import PATH_SOURCES
-
     seen = activity.get(path) or {}
     own = seen.get(source["key"]) or {}
     count = int(own.get("count_30d") or 0)
     last = own.get("last_signal_at")
     provider = source["provider"]
-    alone = sum(1 for s in PATH_SOURCES.get(path, ()) if s.provider == provider and not s.name) == 1
+    alone = sum(1 for s in source_paths.PATH_SOURCES.get(path, ()) if s.provider == provider and not s.name) == 1
     if not source.get("name") and alone:
         legacy = seen.get(provider) or {}
         count += int(legacy.get("count_30d") or 0)
@@ -2622,7 +2597,6 @@ async def user_reads_signal(db: AsyncSession, user_id: str, signal_id: Any) -> b
     The signal API's rule (#2441): no CTEM without a right, a person's own signals included.
     """
     from app.models.user import User
-    from app.services.ctem.core import access as ctem_access
 
     try:
         uid = uuid.UUID(str(user_id))
@@ -2654,9 +2628,7 @@ def silent_reason(row: dict[str, Any], evaluation: dict[str, Any] | None = None)
     *evaluation* is the last outcome of the path's own evaluation (``ctem_inventory_staleness.last_outcome``
     for path 6): it tells a sync failure from an inventory with nothing past the threshold.
     """
-    from app.services.ctem.signals.signal_sources import LIVE_PATH_STATUSES
-
-    if row.get("status") not in LIVE_PATH_STATUSES or int(row.get("count_30d") or 0) > 0:
+    if row.get("status") not in signal_sources.LIVE_PATH_STATUSES or int(row.get("count_30d") or 0) > 0:
         return None
     if row["id"] == "stale_asset":
         if not evaluation:
@@ -2709,14 +2681,10 @@ def path_catalog(
     With *activity*, a path that is on with no signal in 30 days carries ``silent_reason``
     (:func:`silent_reason`, #2642), read with its own evaluation in *evaluations*.
     """
-    from app.services.ctem.signals.signal_listeners import paths_with_listener
-    from app.services.ctem.signals.signal_sources import PATH_CAPABILITIES, path_sources, path_status
-    from app.services.ctem.signals.source_paths import PATH_DESCRIPTIONS
-
-    listened = paths_with_listener()
+    listened = signal_listeners.paths_with_listener()
     out: list[dict[str, Any]] = []
     for path, (label, lens) in PATH_CATALOG.items():
-        sources = path_sources(path, bound) + [dict(w) for w in (webhooks or {}).get(path, [])]
+        sources = signal_sources.path_sources(path, bound) + [dict(w) for w in (webhooks or {}).get(path, [])]
         if by_source is not None:
             for source in sources:
                 source.update(source_activity(path, source, by_source))
@@ -2725,10 +2693,10 @@ def path_catalog(
             "label": label,
             "default_lens": lens,
             "listener": path in listened,
-            "description": PATH_DESCRIPTIONS.get(path, ""),
+            "description": source_paths.PATH_DESCRIPTIONS.get(path, ""),
             "sources": sources,
-            "status": path_status(sources),
-            "capabilities": list(PATH_CAPABILITIES.get(path, ())),
+            "status": signal_sources.path_status(sources),
+            "capabilities": list(signal_sources.PATH_CAPABILITIES.get(path, ())),
             "sources_enabled": sum(1 for s in sources if s.get("bound")),
             "sources_available": sum(1 for s in sources if _available_here(s)),
         }

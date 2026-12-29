@@ -33,8 +33,10 @@ from app.models.ctem_accepted_risk import (
     VIA_POLICY,
     CtemAcceptedRisk,
 )
+from app.services.ctem.core import clock, system_actor
 from app.services.ctem.risks import accepted_risk_facts as figures
 from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.risks import case_keys, close_reasons, corrected_reason
 
 logger = logging.getLogger(__name__)
 
@@ -42,26 +44,23 @@ logger = logging.getLogger(__name__)
 BATCH = 50
 
 
-
-
-
-
 def _card_reason(case: Any, events: Sequence[Any]) -> bool:
     """Whether the reason of *case* is the text its card proposed, put back by the platform after the acceptance (pure).
 
     The platform's note says so (``corrected_reason.REASON_CORRECTED_NOTE``), and no person edited the reason since.
     """
-    from app.services.ctem.risks.close_reasons import ACCEPTED_REASON_KIND
-    from app.services.ctem.risks.corrected_reason import corrected_reason
-
     moves = [e.at for e in events if e.kind == "state" and e.to_value == "accepted_risk"]
-    notes = [e for e in events if e.kind == "note" and corrected_reason(e.reason) and moves and e.at >= max(moves)]
+    notes = [
+        e
+        for e in events
+        if e.kind == "note" and corrected_reason.corrected_reason(e.reason) and moves and e.at >= max(moves)
+    ]
     if not notes:
         return False
     note = max(notes, key=lambda e: e.at)
-    if any(e.kind == ACCEPTED_REASON_KIND and e.at >= note.at for e in events):
+    if any(e.kind == close_reasons.ACCEPTED_REASON_KIND and e.at >= note.at for e in events):
         return False
-    return str(case.accepted_reason or "").startswith(corrected_reason(note.reason))
+    return str(case.accepted_reason or "").startswith(corrected_reason.corrected_reason(note.reason))
 
 
 async def correct_reason_sources(db: AsyncSession, *, now: datetime | None = None) -> int:
@@ -71,13 +70,12 @@ async def correct_reason_sources(db: AsyncSession, *, now: datetime | None = Non
     since, or is not the text of its case, is left as it is. The entries read are those of a corrected case alone.
     """
     from app.models.ctem_case import CtemCase, CtemCaseEvent
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks.close_reasons import ACCEPTED_REASON_KIND
-    from app.services.ctem.risks.corrected_reason import CORRECTED_HEAD
 
     risk, event = CtemAcceptedRisk, CtemCaseEvent
     noted = select(event.id).where(
-        event.case_id == risk.case_id, event.kind == "note", event.reason.startswith(CORRECTED_HEAD, autoescape=True)
+        event.case_id == risk.case_id,
+        event.kind == "note",
+        event.reason.startswith(corrected_reason.CORRECTED_HEAD, autoescape=True),
     )
     query = (
         select(risk, CtemCase)
@@ -98,11 +96,11 @@ async def correct_reason_sources(db: AsyncSession, *, now: datetime | None = Non
         )
         if edited or entry.reason != str(case.accepted_reason or "")[:2000]:
             continue
-        said = event.kind.in_(("state", "note", ACCEPTED_REASON_KIND))
+        said = event.kind.in_(("state", "note", close_reasons.ACCEPTED_REASON_KIND))
         events = list((await db.execute(select(event).where(event.case_id == case.id, said))).scalars())
         if _card_reason(case, events):
             changed += ledger.amend(
-                db, entry, actor=SYSTEM_ACTOR, at=now or datetime.now(UTC), reason_source=REASON_CARD
+                db, entry, actor=system_actor.SYSTEM_ACTOR, at=now or datetime.now(UTC), reason_source=REASON_CARD
             )
     return changed
 
@@ -156,7 +154,6 @@ def merged_all_newer(events: Sequence[Any], since: datetime) -> bool:
     ``created`` event: as many of them after *since* as merges, and none before but those of the case and of the cases
     merged before. A case with no such event, or one older than *since*, leaves the answer no.
     """
-    from app.services.ctem.core import clock
 
     def count(kind: str, later: bool) -> int:
         return sum(1 for e in events if e.kind == kind and ((clock.as_utc(e.at) or since) > since) is later)
@@ -165,21 +162,12 @@ def merged_all_newer(events: Sequence[Any], since: datetime) -> bool:
     return bool(merges) and count("created", True) >= merges and count("created", False) <= 1 + count("merge", False)
 
 
-
-
-
-
-
-
 async def _keys_alone(db: AsyncSession, case: Any, *, now: datetime) -> CtemAcceptedRisk:
     """The entry of a *case* whose history cannot be read: the first key it holds, the rest to be confirmed."""
-    from app.services.ctem.core import clock
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-
     entry = await ledger.write_for_case(
         db,
         case,
-        actor=SYSTEM_ACTOR,
+        actor=system_actor.SYSTEM_ACTOR,
         at=now,
         members=[],
         issues=[],
@@ -190,8 +178,6 @@ async def _keys_alone(db: AsyncSession, case: Any, *, now: datetime) -> CtemAcce
     entry.created_at = clock.as_utc(case.state_since) or now
     entry.to_confirm = [{"code": UNREAD}]
     return entry
-
-
 
 
 def _written(entry: CtemAcceptedRisk) -> tuple[list[dict[str, Any]], bool]:
@@ -210,10 +196,10 @@ def _by_the_fill(entry: CtemAcceptedRisk) -> bool:
 
 def _read_a_member(entry: CtemAcceptedRisk, covers: Sequence[dict[str, Any]]) -> bool:
     """Whether a signal gave *entry* its figures: it left its subject in *covers*, beside the devices of the keys (pure)."""
-    from app.services.ctem.risks import case_keys
-
     keys = [str(key) for key in entry.keys or []]
-    of_key = {("asset", k[len(case_keys.DEVICE_KEY_PREFIX) :]) for k in keys if k.startswith(case_keys.DEVICE_KEY_PREFIX)}
+    of_key = {
+        ("asset", k[len(case_keys.DEVICE_KEY_PREFIX) :]) for k in keys if k.startswith(case_keys.DEVICE_KEY_PREFIX)
+    }
     return any(tuple(subject) not in of_key for raw in covers for subject in raw.get("subjects") or [])
 
 
@@ -233,10 +219,6 @@ def _figures_of(entry: CtemAcceptedRisk, held: _Held, recorded: bool) -> tuple[d
         if known and max(known.values()) == kept[name]:
             sources[name] = known
     return figures.completed({**kept, figures.SOURCES: sources}, read, names), doubt
-
-
-
-
 
 
 async def fill_policy(db: AsyncSession, *, now: datetime | None = None) -> int:

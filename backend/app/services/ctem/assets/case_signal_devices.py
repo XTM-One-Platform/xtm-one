@@ -31,6 +31,8 @@ from typing import Any, NamedTuple
 from sqlalchemy import or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import asset_keys, opaque_ids
+
 logger = logging.getLogger(__name__)
 
 #: Device ids one statement binds at most.
@@ -170,11 +172,9 @@ async def assets_by_device(
 
 def _same_host(left: str, right: str) -> bool:
     """Whether two names are one host written two ways: spelling, or a hostname and its FQDN (pure)."""
-    from app.services.ctem.assets.asset_keys import loose_key
-
-    if loose_key(left) == loose_key(right):
+    if asset_keys.loose_key(left) == asset_keys.loose_key(right):
         return True
-    return loose_key(left.partition(".")[0]) == loose_key(right.partition(".")[0])
+    return asset_keys.loose_key(left.partition(".")[0]) == asset_keys.loose_key(right.partition(".")[0])
 
 
 def plain_name(label: str, asset_id: str) -> str:
@@ -192,17 +192,17 @@ def label_assets(
     one (a renamed laptop), so a reader finds it. *pinned* are the ids a device id decided, *apart* the folded names
     the case also gives to a device nobody could tell. A name shared then carries the start of the asset id.
     """
-    from app.services.ctem.assets.asset_keys import asset_key
-    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
-
     base: dict[str, str] = {}
     for asset_id, (name, given) in assets.items():
-        readable = sorted({n for n in given if asset_key(n) and not is_opaque_identifier(n)}, key=asset_key)
+        readable = sorted(
+            {n for n in given if asset_keys.asset_key(n) and not opaque_ids.is_opaque_identifier(n)},
+            key=asset_keys.asset_key,
+        )
         known = not readable or any(_same_host(name, n) for n in readable)
-        base[asset_id] = name if known and asset_key(name) else (readable or [name or asset_id])[0]
+        base[asset_id] = name if known and asset_keys.asset_key(name) else (readable or [name or asset_id])[0]
     groups: dict[str, list[str]] = {}
     for asset_id, name in base.items():
-        groups.setdefault(asset_key(name), []).append(asset_id)
+        groups.setdefault(asset_keys.asset_key(name), []).append(asset_id)
     for key, ids in groups.items():
         if any(i in pinned for i in ids) and (len(ids) > 1 or key in apart):
             for asset_id in ids:
@@ -270,20 +270,19 @@ def name_signals(
     *renamed* (:func:`~app.services.ctem.assets.signal_names._renamed`) maps a folded name to the computer it alone leads to: it is called by the name the
     inventory shows, as on the case page (#6773).
     """
-    from app.services.ctem.assets.asset_keys import asset_key
-    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
-
     renamed = renamed or {}
     pins = {s: devices[device] for s, (names, device) in given.items() if names and device in devices}
     named: dict[str, list[str]] = {}
     first: dict[str, tuple[str, Sequence[str]]] = {}
     for signal_id, asset in pins.items():
-        named.setdefault(asset.id, []).extend(asset_key(n) for n in given[signal_id][0])
+        named.setdefault(asset.id, []).extend(asset_keys.asset_key(n) for n in given[signal_id][0])
     for asset in pins.values():
-        readable = [n for n in named[asset.id] if not is_opaque_identifier(n)]
+        readable = [n for n in named[asset.id] if not opaque_ids.is_opaque_identifier(n)]
         first[asset.id] = (readable[0] if readable else asset.name, ())
-    others = {asset_key(n) for s, (names, _device) in given.items() if s not in pins for n in names}
-    unknown = {asset_key(n) for s, (names, device) in given.items() if device and s not in pins for n in names}
+    others = {asset_keys.asset_key(n) for s, (names, _device) in given.items() if s not in pins for n in names}
+    unknown = {
+        asset_keys.asset_key(n) for s, (names, device) in given.items() if device and s not in pins for n in names
+    }
     unknown -= set(renamed)
     for key in sorted(others & set(renamed)):
         asset = renamed[key]
@@ -291,7 +290,7 @@ def name_signals(
         named.setdefault(asset.id, []).append(key)
     others -= set(renamed)
     apart = others if renamed else unknown
-    labels = {i: asset_key(name) for i, name in label_assets(first, pinned=set(first), apart=apart).items()}
+    labels = {i: asset_keys.asset_key(name) for i, name in label_assets(first, pinned=set(first), apart=apart).items()}
     aliases: dict[str, tuple[str, ...]] = {}
     for asset_id, names in named.items():
         elsewhere = others.union(*(n for i, n in named.items() if i != asset_id))
@@ -301,7 +300,7 @@ def name_signals(
     def called(names: Sequence[str]) -> tuple[str, ...]:
         if not renamed:
             return tuple(names)
-        return tuple(dict.fromkeys(labels[a.id] if (a := renamed.get(asset_key(n))) else n for n in names))
+        return tuple(dict.fromkeys(labels[a.id] if (a := renamed.get(asset_keys.asset_key(n))) else n for n in names))
 
     return SignalNames(
         {s: (labels[pins[s].id],) if s in pins else called(names) for s, (names, _device) in given.items()},
@@ -309,10 +308,6 @@ def name_signals(
         aliases,
         frozenset(unknown),
     )
-
-
-
-
 
 
 __all__ = [

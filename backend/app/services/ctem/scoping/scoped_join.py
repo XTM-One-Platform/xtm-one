@@ -41,6 +41,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import primary_assets as ctem_primary_assets
+from app.services.ctem.assets import signal_assets
+from app.services.ctem.scoping import control_signals, coverage_causes, fix_resolution
 
 logger = logging.getLogger(__name__)
 
@@ -89,11 +92,9 @@ def scoped_path(signal: Any) -> bool:
     """
     if getattr(signal, "trigger_path", None) not in SCOPED_JOIN_PATHS:
         return False
-    from app.services.ctem.scoping.control_signals import PER_ASSET_CONTROL_PREFIX
-    from app.services.ctem.scoping.coverage_causes import PER_ASSET_COVERAGE_PREFIX
-    from app.services.ctem.scoping.fix_resolution import fix_of
-
-    return fix_of(signal).key.startswith((PER_ASSET_COVERAGE_PREFIX, PER_ASSET_CONTROL_PREFIX))
+    return fix_resolution.fix_of(signal).key.startswith(
+        (coverage_causes.PER_ASSET_COVERAGE_PREFIX, control_signals.PER_ASSET_CONTROL_PREFIX)
+    )
 
 
 def is_scoped_target(case: Any) -> bool:
@@ -105,10 +106,8 @@ def is_scoped_target(case: Any) -> bool:
 
 def signal_primary_assets(signal: Any) -> frozenset[str]:
     """The folded primary assets *signal*'s gate decision put it in scope through (pure)."""
-    from app.services.ctem.assets.primary_assets import decision_primary_assets
-
     decision = getattr(signal, "decision", None)
-    entries = decision_primary_assets(decision if isinstance(decision, dict) else {})
+    entries = ctem_primary_assets.decision_primary_assets(decision if isinstance(decision, dict) else {})
     return frozenset(n for n in (_fold(e.get("name")) for e in entries) if n)
 
 
@@ -203,7 +202,6 @@ async def scoped_case(db: AsyncSession, signal: CtemSignal, open_cases: Sequence
     candidates = sorted((c for c in open_cases if is_scoped_target(c)), key=_oldest_first)[:MAX_CANDIDATES]
     if not candidates:
         return None
-    from app.services.ctem.assets.signal_assets import case_signal_asset_names
 
     by_id = {c.id: c for c in candidates}
     members: dict[Any, list[CtemSignal]] = {}
@@ -219,8 +217,10 @@ async def scoped_case(db: AsyncSession, signal: CtemSignal, open_cases: Sequence
         held = members.setdefault(row.case_id, [])
         if len(held) < CASE_SIGNALS:
             held.append(row)
-    mine_names = case_signal_asset_names(signal)
-    case_names = {cid: [n for s in held for n in case_signal_asset_names(s)] for cid, held in members.items()}
+    mine_names = signal_assets.case_signal_asset_names(signal)
+    case_names = {
+        cid: [n for s in held for n in signal_assets.case_signal_asset_names(s)] for cid, held in members.items()
+    }
     all_names = [*mine_names, *(n for names in case_names.values() for n in names)]
     try:
         async with db.begin_nested():

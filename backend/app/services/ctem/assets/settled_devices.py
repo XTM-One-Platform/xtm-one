@@ -25,6 +25,20 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import (
+    case_assets,
+    finding_reference,
+    fixed_version,
+    identifier_index,
+    opaque_ids,
+    primary_assets,
+    signal_assets,
+    signal_facts,
+    stated_versions,
+    version_verdict,
+)
+from app.services.ctem.core import declared_signals, folded_text
+
 logger = logging.getLogger(__name__)
 
 _HOST_KEYS: tuple[str, ...] = ("assets", "asset", "hostnames", "hosts")
@@ -54,24 +68,19 @@ def _dict(value: Any) -> dict[str, Any]:
 
 def named_devices(subject_kind: Any, subject_ref: Any, evidence: Any, decision: Any = None) -> Devices:
     """The devices a signal is about (pure)."""
-    from app.services.ctem.assets import signal_facts
-    from app.services.ctem.assets.finding_reference import finding_ref_id
-    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
-    from app.services.ctem.assets.primary_assets import decision_assets
-    from app.services.ctem.core.declared_signals import ONE_DEVICE_EVENTS
-    from app.services.ctem.core.folded_text import fold
-
     ev = _dict(evidence)
     subject = [str(subject_ref or "")] if str(subject_kind or "") == "asset" else []
-    given = [*subject, *signal_facts.evidence_values(ev, _HOST_KEYS), *decision_assets(decision)]
-    named = list(dict.fromkeys(f for n in given if not finding_ref_id(n) and (f := fold(n))))
+    given = [*subject, *signal_facts.evidence_values(ev, _HOST_KEYS), *primary_assets.decision_assets(decision)]
+    named = list(
+        dict.fromkeys(f for n in given if not finding_reference.finding_ref_id(n) and (f := folded_text.fold(n)))
+    )
     addresses = signal_facts.evidence_values(ev, _ADDRESS_KEYS)
-    names = [n for n in named if not is_opaque_identifier(n)]
-    ids = [n for n in named if is_opaque_identifier(n)]
+    names = [n for n in named if not opaque_ids.is_opaque_identifier(n)]
+    ids = [n for n in named if opaque_ids.is_opaque_identifier(n)]
     if not names:
         # Nothing else names the device: the identifier, else the address, is all there is to compare.
         names, ids, addresses = (ids, [], addresses) if ids else (addresses, [], [])
-    one = str(ev.get("event") or "") in ONE_DEVICE_EVENTS
+    one = str(ev.get("event") or "") in declared_signals.ONE_DEVICE_EVENTS
     return Devices(tuple(names), tuple(addresses), tuple(ids), one=one)
 
 
@@ -80,16 +89,13 @@ def _at_or_above_fix(running: Any, fixed: Any) -> bool:
 
     A version of another line, or one that does not compare, proves nothing.
     """
-    from app.services.ctem.assets.fixed_version import parse_version
-    from app.services.ctem.assets.version_verdict import build_line
-
-    if (line := build_line(str(fixed or ""))) is not None:
+    if (line := version_verdict.build_line(str(fixed or ""))) is not None:
         # #6721: the line of a Windows build is its first three parts: 10.0 alone is every release since 2015.
         stated = running if isinstance(running, list) else [running]
-        if any(build_line(str(v)) != line for v in stated if v):
+        if any(version_verdict.build_line(str(v)) != line for v in stated if v):
             return False
-    fix = parse_version(str(fixed or ""))
-    versions = [parse_version(str(v)) for v in (running if isinstance(running, list) else [running]) if v]
+    fix = fixed_version.parse_version(str(fixed or ""))
+    versions = [fixed_version.parse_version(str(v)) for v in (running if isinstance(running, list) else [running]) if v]
     if fix is None or not versions:
         return False
     return all(v is not None and v >= fix and v[1][:2] == fix[1][:2] for v in versions)
@@ -100,17 +106,15 @@ def states_affected_version(evidence: Any) -> bool:
 
     The version fact is the gate's own (``stated_versions.has_version_fact``), so what confirms a signal counts.
     """
-    from app.services.ctem.assets.stated_versions import has_version_fact, states_version, version_inferred
-
     ev = _dict(evidence)
-    if not has_version_fact(ev) or version_inferred(ev):
+    if not stated_versions.has_version_fact(ev) or stated_versions.version_inferred(ev):
         return False
     raw = ev.get("fixes")
     fixes = [f for f in raw if isinstance(f, dict)] if isinstance(raw, list) else []
     fixed = ev.get("fixed_version")
     stated = [(ev.get(key), fixed) for key in ("running_version", "installed_version")]
     stated += [(f.get("running_versions"), f.get("fixed_version") or fixed) for f in fixes]
-    stated = [(running, fix) for running, fix in stated if states_version(running)]
+    stated = [(running, fix) for running, fix in stated if stated_versions.states_version(running)]
     return not stated or not all(_at_or_above_fix(running, fix) for running, fix in stated)
 
 
@@ -120,8 +124,6 @@ def affected_names(signal: Any) -> frozenset[str]:
     One version stated for several devices is read as the gate reads it: it holds for every device the evidence
     names. A version stated with no device beside it is tied to none.
     """
-    from app.services.ctem.core.folded_text import fold
-
     decision, evidence = _dict(getattr(signal, "decision", None)), _dict(getattr(signal, "evidence", None))
     reached = _dict(decision.get("reconcile")).get("primary_assets")
     hops: list[Any] = list(reached) if isinstance(reached, list) else []
@@ -129,7 +131,9 @@ def affected_names(signal: Any) -> frozenset[str]:
     for entry in sources if isinstance(sources, list) else []:
         chain = _dict(entry).get("chain")
         hops += chain if isinstance(chain, list) else []
-    names = [fold(h.get("asset")) for h in hops if isinstance(h, dict) and h.get("version_verified") is True]
+    names = [
+        folded_text.fold(h.get("asset")) for h in hops if isinstance(h, dict) and h.get("version_verified") is True
+    ]
     if states_affected_version(evidence):
         stated = named_devices(getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None), evidence)
         names += [*stated.names, *stated.addresses]
@@ -141,12 +145,10 @@ def _identities(devices: Devices, candidates: Mapping[str, tuple[str, ...]]) -> 
 
     An ambiguous name is the one candidate the same signal names on its own, as the case page settles it.
     """
-    from app.services.ctem.assets.signal_assets import affected_hosts
-
     tied = [a for a in devices.addresses if len(candidates.get(a, ())) == 1]
     listed = [*devices.names, *tied, *(devices.ids if devices.one else ())]
     out: dict[str, frozenset[Identity]] = {}
-    for host in affected_hosts(listed, candidates).hosts:
+    for host in signal_assets.affected_hosts(listed, candidates).hosts:
         if host.asset is not None:
             identity: frozenset[Identity] = frozenset({("asset", host.asset)})
         elif host.candidates:
@@ -167,15 +169,12 @@ async def _candidates(
     db: AsyncSession, organization_id: uuid.UUID, names: Sequence[str]
 ) -> dict[str, tuple[str, ...]] | None:
     """Per name, the inventory assets it matches; ``None`` when the inventory cannot be read."""
-    from app.services.ctem.assets.case_assets import name_candidates
-    from app.services.ctem.assets.identifier_index import held_identifier_index
-
     try:
-        index = await held_identifier_index(organization_id)
+        index = await identifier_index.held_identifier_index(organization_id)
         if index is None:
             return None
         async with db.begin_nested():
-            found = await name_candidates(db, organization_id, names, index=index)
+            found = await case_assets.name_candidates(db, organization_id, names, index=index)
     except Exception:
         logger.warning("CTEM #6685: inventory not read, the devices of a signal cannot be compared", exc_info=True)
         return None

@@ -13,15 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.services.ctem.risks import accepted_risk_edit as ctem_accepted_risk_edit
+from app.services.ctem.risks import accepted_risk_view as views
 from app.services.ctem.risks import accepted_risks as ledger
-from app.services.ctem.scoping import acceptance_cover
+from app.services.ctem.risks import case_keys
+from app.services.ctem.scoping import acceptance_cover, fix_resolution
 
 
 def _may_cover(entries: Sequence[ledger.Entry], signal: Any) -> bool:
     """Whether one of *entries* is about something *signal* names, by its flaw, its subject or its fix (pure)."""
-    from app.services.ctem.risks import case_keys
-    from app.services.ctem.scoping import fix_resolution
-
     fix, device = fix_resolution.fix_of(signal), fix_resolution.device_fix_of(signal)
     keys = {fix.key, case_keys.canonical_key(fix.key), *(fix.aliases or ()), device.key if device else ""} - {""}
     return any(keys & entry.keys or ledger.names_flaw_of(entry, signal) for entry in entries)
@@ -41,8 +40,6 @@ async def _held_by(
     figure. A signal counted on another entry is judged again too when it needs one of *rows* beside it. *others*: the
     entries in force that are not *rows*. *left* ``None``: nothing they cover changes.
     """
-    from app.services.ctem.risks import accepted_risk_view as views
-
     organization_id, vertical = rows[0].organization_id, rows[0].vertical
     counts, keys = await views.signals_held(db, organization_id), views.holder_keys(rows)
     held, again, compared = sum(counts[key] for key in set(keys)), 0, 0
@@ -118,7 +115,9 @@ async def impact_together(
     return ctem_accepted_risk_edit.Impact(held=held, judged_again=again, more=more, widens=wider), cases
 
 
-async def impact(db: AsyncSession, row: CtemAcceptedRisk, change: ctem_accepted_risk_edit.Change, *, now: datetime) -> ctem_accepted_risk_edit.Impact:
+async def impact(
+    db: AsyncSession, row: CtemAcceptedRisk, change: ctem_accepted_risk_edit.Change, *, now: datetime
+) -> ctem_accepted_risk_edit.Impact:
     """What *change* will do to the signals and the case of *row*; writes nothing."""
     case = await ctem_accepted_risk_edit.live_case(db, row)
     others = [

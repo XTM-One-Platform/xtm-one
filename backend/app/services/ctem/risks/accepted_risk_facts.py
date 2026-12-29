@@ -21,6 +21,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from app.services.ctem.core import clock
+from app.services.ctem.risks import decision_subject, new_facts
+
 if TYPE_CHECKING:
     from app.services.ctem.risks.decision_subject import Member
 
@@ -46,11 +49,7 @@ class Said:
 
 def said_at(signal: Any, record: Member | None, since: datetime) -> Said:
     """What *signal*, held by its case at *since*, said then; *record* is what the case kept of it."""
-    from app.services.ctem.core import clock
-    from app.services.ctem.risks.decision_subject import member_of
-    from app.services.ctem.risks.new_facts import signal_facts
-
-    now, label = member_of(signal).facts, str(signal.subject_label or signal.subject_ref)
+    now, label = decision_subject.member_of(signal).facts, str(signal.subject_label or signal.subject_ref)
     if record is not None:
         then = dict(record.facts)
         for name in SCORES:
@@ -64,7 +63,7 @@ def said_at(signal: Any, record: Member | None, since: datetime) -> Said:
     decided = _time(decision.get("decided_at"))
     if decided is None or decided > since:
         return Said(now, {}, label)
-    read = signal_facts({}, decision, "", signal.source_provider)
+    read = new_facts.signal_facts({}, decision, "", signal.source_provider)
     gate = decision.get("reconcile")
     then = {"kev": read["kev"]} if isinstance(gate, dict) and isinstance(gate.get("exploited_in_wild"), bool) else {}
     for name in SCORES:
@@ -74,8 +73,6 @@ def said_at(signal: Any, record: Member | None, since: datetime) -> Said:
 
 
 def _time(value: Any) -> datetime | None:
-    from app.services.ctem.core import clock
-
     try:
         return clock.as_utc(datetime.fromisoformat(str(value)))
     except ValueError:
@@ -87,12 +84,10 @@ def baseline(said: Sequence[Said], names: Collection[str] = FIGURES) -> tuple[di
 
     What was said at the acceptance wins over what is said now. No signal: no flag, so nothing says it was a "no".
     """
-    from app.services.ctem.risks.new_facts import add_up, new_score
-
-    dated, facts = add_up(s.then for s in said), add_up({**s.now, **s.then} for s in said)
+    dated, facts = new_facts.add_up(s.then for s in said), new_facts.add_up({**s.now, **s.then} for s in said)
     late: dict[str, Any] = {flag: True for flag in FLAGS if flag in names and facts[flag] and not dated[flag]}
     for name in SCORES:
-        found = [v for source, v in facts[SOURCES][name].items() if new_score(dated, name, v, source)]
+        found = [v for source, v in facts[SOURCES][name].items() if new_facts.new_score(dated, name, v, source)]
         if found and name in names:
             late[name] = max(found)
     if not said:

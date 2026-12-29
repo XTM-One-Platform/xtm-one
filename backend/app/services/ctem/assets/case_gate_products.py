@@ -38,6 +38,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import OrganizationAsset
+from app.services.ctem.assets import case_flaw, primary_assets, product_keys
 
 #: Why a distribution's own build is not compared with an upstream fix.
 DISTRIBUTION_BUILD = "distribution build: fixes are backported under its own numbering"
@@ -104,12 +105,13 @@ def _hops(decision: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 def _proved(hop: Mapping[str, Any]) -> str:
     """The product *hop* verified: its ``software``, or the operating system its reference names when it cites another."""
-    from app.services.ctem.assets.primary_assets import software_family
-    from app.services.ctem.assets.product_keys import os_family_of
-
     label = str(hop.get("software") or "").strip()
-    system = software_family(str(hop.get("reference") or ""))
-    if label and os_family_of(system) and not os_family_of(software_family(label)):
+    system = primary_assets.software_family(str(hop.get("reference") or ""))
+    if (
+        label
+        and product_keys.os_family_of(system)
+        and not product_keys.os_family_of(primary_assets.software_family(label))
+    ):
         return system
     return label
 
@@ -156,15 +158,11 @@ def fix_of(label: str, below_fix: bool, products: Iterable[tuple[str, str | list
     The one product of the fix map that names it; else the case's only fix, when the gate verified *label*
     against the CVE's fix (*below_fix*).
     """
-    from app.services.ctem.assets.primary_assets import names_product
-
     pairs = list(products)
-    named = [fixed for product, fixed in pairs if names_product(product, label)]
+    named = [fixed for product, fixed in pairs if primary_assets.names_product(product, label)]
     if len(named) == 1:
         return named[0]
     return pairs[0][1] if below_fix and len(pairs) == 1 else None
-
-
 
 
 def disagreement(asset_id: str, shown: str) -> State:
@@ -217,7 +215,6 @@ async def with_software_listed(db: AsyncSession, organization_id: Any, asset_ids
 async def _listed_on_records(db: AsyncSession, organization_id: Any, asset_ids: Iterable[str]) -> dict[str, set[str]]:
     """Per asset id, the product keys its source records list, the other place the gate reads a label from."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Record
-    from app.services.ctem.assets.primary_assets import _record_products
 
     ids = [uuid.UUID(str(a)) for a in asset_ids]
     rows = await db.execute(
@@ -227,7 +224,9 @@ async def _listed_on_records(db: AsyncSession, organization_id: Any, asset_ids: 
     )
     out: dict[str, set[str]] = {}
     for asset_id, fields, category in rows.all():
-        out.setdefault(str(asset_id), set()).update(_record_products(dict(fields or {}), category=category))
+        out.setdefault(str(asset_id), set()).update(
+            primary_assets._record_products(dict(fields or {}), category=category)
+        )
     return out
 
 
@@ -240,12 +239,8 @@ async def _asset_names(db: AsyncSession, organization_id: uuid.UUID, asset_ids: 
     return {str(asset_id): str(name or "") for asset_id, name in found.all()}
 
 
-
-
 def as_answer(states: Mapping[str, State]) -> dict[str, Any]:
     """*states* as one product's ``running_versions`` answer read ``with_devices`` (pure)."""
-    from app.services.ctem.assets.case_flaw import MAX_ROW_ASSET_IDS
-
     devices: dict[str, dict[str, Any]] = {}
     rows: dict[tuple[str, str | None, str], dict[str, Any]] = {}
     for state in states.values():
@@ -266,8 +261,8 @@ def as_answer(states: Mapping[str, State]) -> dict[str, Any]:
                 "version": version,
                 "platform": platform,
                 "asset_count": len(row["ids"]),
-                "asset_ids": sorted(row["ids"])[:MAX_ROW_ASSET_IDS],
-                "more_asset_ids": max(0, len(row["ids"]) - MAX_ROW_ASSET_IDS),
+                "asset_ids": sorted(row["ids"])[: case_flaw.MAX_ROW_ASSET_IDS],
+                "more_asset_ids": max(0, len(row["ids"]) - case_flaw.MAX_ROW_ASSET_IDS),
                 "sources": sorted(row["sources"]),
                 "status": status,
                 **({"status_reason": row["reason"]} if row["reason"] else {}),

@@ -44,6 +44,9 @@ from datetime import datetime
 from typing import Any
 
 from app.models.ctem_case import CLOSED_STATES
+from app.services.ctem.assets import case_assets
+from app.services.ctem.assets import fixed_version as fixed_versions
+from app.services.ctem.core import system_actor
 
 logger = logging.getLogger(__name__)
 
@@ -78,8 +81,6 @@ def _why(before: Device | None, after: Device | None, *, elsewhere: bool = False
     *elsewhere*: the inventory still reports the device, outside the case's scope (#3940).
     *was_elsewhere*: the previous record had it outside the case's scope.
     """
-    from app.services.ctem.assets import fixed_version as fixed_versions
-
     if before is None:
         return ENTERED_SCOPE if was_elsewhere else "newly reported by the inventory"
     if after is None:
@@ -319,13 +320,12 @@ def with_asset_count(row: dict[str, Any], events: Iterable[Any]) -> dict[str, An
         row["asset_count_source"] = "inventory"
         row["asset_count_as_of"] = found["as_of"]
         return row
-    from app.services.ctem.assets.case_assets import ATTACHED_SOURCE, attached_assets
 
     # The hosts a validation ran on, recorded on the case (#2395): never a silent 0 while one ran.
-    attached = attached_assets(row.get("validations"))
+    attached = case_assets.attached_assets(row.get("validations"))
     if attached and not restricted:
         row["asset_count"] = len(attached)
-        row["asset_count_source"] = ATTACHED_SOURCE
+        row["asset_count_source"] = case_assets.ATTACHED_SOURCE
         return row
     row["asset_count"] = None
     row["asset_count_source"] = "unknown"
@@ -384,7 +384,6 @@ async def record(db: Any, case: Any, answer: Mapping[str, Any] | None, events: I
     if fields is None:
         return False
     from app.models.ctem_case import CtemCaseEvent
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
-    db.add(CtemCaseEvent(case_id=case.id, actor=SYSTEM_ACTOR, kind=KIND, at=at, **fields))
+    db.add(CtemCaseEvent(case_id=case.id, actor=system_actor.SYSTEM_ACTOR, kind=KIND, at=at, **fields))
     return True

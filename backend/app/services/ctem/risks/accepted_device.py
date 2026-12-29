@@ -22,6 +22,9 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.risks import case_events, new_facts
+
 if TYPE_CHECKING:
     from app.services.ctem.risks.accepted_risks import Entry, Reading
 
@@ -37,8 +40,6 @@ ACCEPTED_NO_NEW_FACT_CODE = "accepted_no_new_fact"
 SIGHTING_NOTE = "signal covered by the risk accepted on this case: case kept accepted, no other case opened (#6744)"
 
 
-
-
 def first_to_end(entries: Iterable[Entry]) -> Entry:
     """The entry that ends first: the signal is decided again from then on (pure)."""
     return min(entries, key=lambda e: e.expires_at or datetime.max.replace(tzinfo=UTC))
@@ -51,9 +52,6 @@ def until_day(entry: Entry) -> str:
 
 async def reason_of(db: AsyncSession, reading: Reading) -> tuple[str, str, dict[str, Any]]:
     """``(reason, code, params)`` of a signal *reading* holds."""
-    from app.services.ctem.risks import accepted_risks as ledger
-    from app.services.ctem.risks.new_facts import CVSS_STEP, EPSS_STEP
-
     ends = first_to_end(reading.held)
     day = until_day(ends)
     params: dict[str, Any] = {"owner": await ledger.owner_name(db, ends), "until": day, "entry_id": str(ends.id)}
@@ -62,21 +60,15 @@ async def reason_of(db: AsyncSession, reading: Reading) -> tuple[str, str, dict[
     where = ", ".join(dict.fromkeys(f"case {e.case_id}" if e.case_id else f"entry {e.id}" for e in reading.held))
     code = ACCEPTED_SAME_DEVICES_CODE if reading.compared else ACCEPTED_NO_NEW_FACT_CODE
     what = "devices accepted as a risk" if reading.compared else "accepted as a risk"
-    params |= {"cvss_step": CVSS_STEP, "epss_step": EPSS_STEP}
+    params |= {"cvss_step": new_facts.CVSS_STEP, "epss_step": new_facts.EPSS_STEP}
     if all((e.facts or {}).get("kev") for e in reading.held):
         params["known_exploited"] = 1
     return f"{what} on {where} {f'until {day}' if day else 'with no end date'}", code, params
 
 
-
-
-
-
 async def write_accepted(db: AsyncSession, signal: Any, reading: Reading, now: datetime) -> None:
     """Put *signal* on the watchlist with the reason *reading* gives."""
     from app.models.ctem_signal import HOLD_RULE_KEY
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.risks.new_facts import HOLD_RULE
 
     reason, code, params = await reason_of(db, reading)
     decision = signal.decision if isinstance(signal.decision, dict) else {}
@@ -88,7 +80,7 @@ async def write_accepted(db: AsyncSession, signal: Any, reading: Reading, now: d
         "reason": reason[: case_events.COLUMN_MAX],
         "reason_code": code,
         "reason_params": params,
-        HOLD_RULE_KEY: HOLD_RULE,
+        HOLD_RULE_KEY: new_facts.HOLD_RULE,
     }
     signal.updated_at = now
 

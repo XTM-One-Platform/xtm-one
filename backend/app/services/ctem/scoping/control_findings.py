@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.scoping import control_signals
 from app.services.ctem.signals import signals as ctem_signals
 
 
@@ -23,9 +24,7 @@ def control_finding(trigger_path: str, evidence: Any) -> str:
     """
     from types import SimpleNamespace
 
-    from app.services.ctem.scoping.control_signals import control_fix_of
-
-    fix = control_fix_of(SimpleNamespace(trigger_path=trigger_path, evidence=evidence))
+    fix = control_signals.control_fix_of(SimpleNamespace(trigger_path=trigger_path, evidence=evidence))
     return fix.key.partition(":")[2] if fix is not None else ""
 
 
@@ -37,7 +36,12 @@ def control_member_finding(trigger_path: str, evidence: Any) -> str:
 
 
 async def same_finding_key(
-    db: AsyncSession, organization_id: uuid.UUID, recorder: str, clean: ctem_signals.SignalInput, *, claimed: bool = False
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    recorder: str,
+    clean: ctem_signals.SignalInput,
+    *,
+    claimed: bool = False,
 ) -> ctem_signals.SignalInput:
     """#6416: *clean* under its legacy key when a signal holds that key for the same finding, else as is.
 

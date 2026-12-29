@@ -8,6 +8,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.ctem.assets import ambiguous_names, object_references, primary_assets, subject_assets
 from app.services.ctem.core.folded_text import fold
 
 #: The scope sources of a decision that name an asset of the inventory.
@@ -27,16 +28,12 @@ def _scope_names(signal: Any, kinds: tuple[str, ...]) -> list[str]:
 
 def _every_asset_name(signal: Any) -> list[str]:
     """:func:`asset_names` before its bound (pure)."""
-    from app.services.ctem.assets.object_references import object_reference
-    from app.services.ctem.assets.primary_assets import decision_assets
-    from app.services.ctem.assets.subject_assets import subject_assets
-
     kind, ref = getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None)
     decision = getattr(signal, "decision", None)
-    names = list(subject_assets(kind, ref, decision, getattr(signal, "evidence", None)))
-    if kind == "asset" and object_reference(ref):
-        names.extend(decision_assets(decision))
-    names.extend(n for n in _scope_names(signal, ASSET_SOURCES) if not object_reference(n))
+    names = list(subject_assets.subject_assets(kind, ref, decision, getattr(signal, "evidence", None)))
+    if kind == "asset" and object_references.object_reference(ref):
+        names.extend(primary_assets.decision_assets(decision))
+    names.extend(n for n in _scope_names(signal, ASSET_SOURCES) if not object_references.object_reference(n))
     return list(dict.fromkeys(k for k in map(fold, names) if k))
 
 
@@ -57,10 +54,8 @@ def case_signal_asset_names(signal: Any) -> list[str]:
     hops), lower-cased. A Defender signal names its host there only: without them a case of one
     desktop was routed on every install of its product.
     """
-    from app.services.ctem.assets.primary_assets import decision_assets
-
     decision = getattr(signal, "decision", None)
-    matched = decision_assets(decision if isinstance(decision, dict) else {})
+    matched = primary_assets.decision_assets(decision if isinstance(decision, dict) else {})
     names = [*asset_names(signal), *(fold(n) for n in matched)]
     return list(dict.fromkeys(n for n in names if n))[:MAX_ASSETS]
 
@@ -71,12 +66,10 @@ def case_signal_assets_cut(signal: Any) -> bool:
     Past :data:`MAX_ASSETS`, or when its gate decision kept only the first of its proven links
     (:func:`~app.services.ctem.assets.primary_assets.decision_assets_cut`): such a list never proves a case fixed.
     """
-    from app.services.ctem.assets.primary_assets import decision_assets, decision_assets_cut
-
     decision = getattr(signal, "decision", None)
-    if decision_assets_cut(decision):
+    if primary_assets.decision_assets_cut(decision):
         return True
-    matched = {fold(n) for n in decision_assets(decision)}
+    matched = {fold(n) for n in primary_assets.decision_assets(decision)}
     return len({*_every_asset_name(signal), *matched}) > MAX_ASSETS
 
 
@@ -121,14 +114,12 @@ def affected_hosts(
     ambiguous name is a host of its own: it never joins two assets, nor another ambiguous name. *unknown* are
     the names of a device whose id the inventory does not hold: an ambiguous one stays a host of its own (#6688).
     """
-    from app.services.ctem.assets.ambiguous_names import settle_ambiguous
-
     ordered = list(dict.fromkeys(n for n in names if n))
     found = {n: tuple(dict.fromkeys(assets_of_name.get(n, ()))) for n in ordered}
     certain = {n: (a[0], "") for n, a in found.items() if len(a) == 1}
     several = {n: [(asset, "") for asset in a] for n, a in found.items() if len(a) > 1}
     open_to = {n: hits for n, hits in several.items() if n not in unknown}
-    certain.update(settle_ambiguous(ordered, certain, open_to))
+    certain.update(ambiguous_names.settle_ambiguous(ordered, certain, open_to))
     members: dict[tuple[str, Any], list[str]] = {}
     for name in ordered:
         key = ("asset", certain[name][0]) if name in certain else ("name", fold(name))

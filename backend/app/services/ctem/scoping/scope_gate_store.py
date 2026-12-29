@@ -68,10 +68,25 @@ from app.models.ctem_signal import (
     SCORES_DUE_KEY,
     CtemSignal,
 )
-from app.services.ctem.assets import finding_subject
+from app.services.ctem.assets import cve_software as ctem_cve_software
+from app.services.ctem.assets import finding_subject, object_references
+from app.services.ctem.assets import primary_assets as ctem_primary_assets
+from app.services.ctem.assets import threat_software as ctem_threat_software
 from app.services.ctem.core import cpu_lanes
 from app.services.ctem.core.cpu_lanes import CPU_LANE_SIZE, EVALUATE_TIMINGS
-from app.services.ctem.scoping import case_join, exposure_codes, read_cache
+from app.services.ctem.risks import accepted_device, new_facts
+from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.scoping import (
+    acceptance_cover,
+    accepted_sightings,
+    case_join,
+    exposure_codes,
+    lens_verdict,
+    open_cases,
+    opening_pause,
+    read_cache,
+)
+from app.services.ctem.scoping import exposure_hold as ctem_exposure_hold
 from app.services.ctem.scoping import scope_gate as gate
 from app.services.ctem.scoping.same_finding import FindingMarks
 from app.services.ctem.signals import gate_clock, signals
@@ -266,8 +281,6 @@ def decide_reads_per_pass(
     #6359: *read_until* bounds the related-signals read (:func:`_bulk_related`); with *defer_unread* a row whose
     subject it did not reach is deferred (:class:`RelatedReadUnfinishedError`) instead of reading its own.
     """
-    from app.services.ctem.scoping import opening_pause
-
     held = _DecidePass(read_until=read_until, defer_unread=defer_unread)
     for row in rows:
         ref = getattr(row, "subject_ref", None)
@@ -291,7 +304,6 @@ def _settings_fresh_after(
     """#6221 slice 2: *checkpoint*, after which the case-opening switch is read again (a pause committed since holds)."""
     if checkpoint is None:
         return None
-    from app.services.ctem.scoping import opening_pause
 
     async def _commit(counts: dict[str, int]) -> None:
         await checkpoint(counts)
@@ -306,9 +318,8 @@ async def recorder_reads_all(db: AsyncSession, recorded_by: str | None) -> bool:
     #6221 slice 2: inside :func:`decide_reads_per_pass` each recorder is read once for the batch.
     """
     from app.models.user import User
-    from app.services.ctem.signals.signals import SYSTEM_ACTOR
 
-    if not recorded_by or recorded_by == SYSTEM_ACTOR:
+    if not recorded_by or recorded_by == signals.SYSTEM_ACTOR:
         return True
     held = _DECIDE_PASS.get()
     key = str(recorded_by)
@@ -727,9 +738,7 @@ def scenario_reader(row: CtemSignal, evaluator_id: uuid.UUID | None) -> uuid.UUI
     administrator's, and so does a signal its own agent recorded (#5723); a
     recorder id that is no user reads nothing.
     """
-    from app.services.ctem.signals.signals import SYSTEM_ACTOR
-
-    if not row.recorded_by or row.recorded_by == SYSTEM_ACTOR or recorded_by_its_agent(row):
+    if not row.recorded_by or row.recorded_by == signals.SYSTEM_ACTOR or recorded_by_its_agent(row):
         return evaluator_id
     try:
         return uuid.UUID(str(row.recorded_by))
@@ -844,8 +853,6 @@ async def _profile(db: AsyncSession, organization_id: uuid.UUID) -> Any:
 
 async def _primary_assets(db: AsyncSession, organization_id: uuid.UUID) -> Any:
     """#1591 S3: the inventory link index every path decides with; an unreadable index is empty, never a failure."""
-    from app.services.ctem.assets import primary_assets as ctem_primary_assets
-
     try:
         async with db.begin_nested():
             return await ctem_primary_assets.load_index(db, organization_id)
@@ -883,8 +890,6 @@ def _supporting_keep(cache_key: tuple[str, str, str, str], rows: list[dict[str, 
 
 async def _supporting_index(db: AsyncSession, organization_id: uuid.UUID, key: str, refs: list[str]) -> Any:
     """The link index narrowed to primary asset *key* and the products *refs* name (UX r2 B4 on #1995)."""
-    from app.services.ctem.assets import primary_assets as ctem_primary_assets
-
     try:
         async with db.begin_nested():
             return await ctem_primary_assets.load_index(db, organization_id, primary_asset_key=key, software=refs)
@@ -1364,8 +1369,6 @@ async def _recover(db: AsyncSession, exc: BaseException) -> None:
 async def _links_read(db: AsyncSession, organization_id: uuid.UUID) -> Any:
     """The inventory link index, raising on a failure: unlike :func:`_primary_assets`, an unread index is not
     kept as an empty one (#6248), so the next evaluation reads it again."""
-    from app.services.ctem.assets import primary_assets as ctem_primary_assets
-
     return await ctem_primary_assets.load_index(db, organization_id)
 
 
@@ -1442,8 +1445,6 @@ async def _with_cve_software(
     connection back during the OpenCTI call; the record-time gate never does (#2516).
     *reuse_failure* as :func:`_software_read`.
     """
-    from app.services.ctem.assets import cve_software as ctem_cve_software
-
     # #6301: a relationship naming its own software is decided on it alone, never on the CVE's other software.
     cves = gate.cve_software_cves(facts)
     if not cves:
@@ -1499,9 +1500,6 @@ async def _with_threat_software(
     per session, reader and threat id. Never raises. *remote*, *release* and
     *reuse_failure* as :func:`_with_cve_software`.
     """
-    from app.services.ctem.assets import cve_software as ctem_cve_software
-    from app.services.ctem.assets import threat_software as ctem_threat_software
-
     threat_id = threat_opencti_id(facts)
     if not threat_id:
         return facts
@@ -1549,11 +1547,9 @@ async def resolve_off_loop(profile: Any, facts: gate.SignalFacts, primary_assets
     the resolve its prefetch already ran, three to four times, seconds each, and the threads a deadline
     left behind kept the executor busy; the call waits on the shared task, whose result lands for the next.
     """
-    from app.services.ctem.assets.cve_software import has_read_deadline, read_timeout
-
-    if not has_read_deadline():
+    if not ctem_cve_software.has_read_deadline():
         return await asyncio.shield(_resolve_task(profile, facts, primary_assets))
-    timeout = read_timeout()
+    timeout = ctem_cve_software.read_timeout()
     if timeout is None:
         raise ReadDeadlinePassedError
     try:
@@ -1698,8 +1694,6 @@ async def _with_cve_fixes(
     once per session, reader and CVE list. Never raises. *remote*, *release* and
     *reuse_failure* as :func:`_with_cve_software`.
     """
-    from app.services.ctem.assets import cve_software as ctem_cve_software
-
     if not remote:
         # #4409 reopen: the cache first; _needs_fixes resolves, and answers these CVEs or none.
         probe = gate.matched_cve_ids(facts)
@@ -1798,8 +1792,6 @@ async def _with_cve_scores(
     with the recorder's own OpenCTI access, once per session, reader and CVE list.
     Never raises. *remote*, *release* and *reuse_failure* as :func:`_with_cve_software`.
     """
-    from app.services.ctem.assets import cve_software as ctem_cve_software
-
     cves = _needs_scores(profile, facts)
     if not cves:
         return facts
@@ -1930,10 +1922,9 @@ async def read_opencrq_scores(
     try:
         from app.integrations.providers.opencrq import risk_scenarios
         from app.integrations.providers.opencrq._common import _resolve_tenant
-        from app.services.ctem.assets.cve_software import MAX_CVES, read_timeout
         from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
-        timeout = read_timeout()
+        timeout = ctem_cve_software.read_timeout()
         if timeout is None:
             # #4293: the pass read deadline has passed: not read, decided without it.
             return (None, None), OPENCRQ_SCORES_FAILED
@@ -1948,7 +1939,7 @@ async def read_opencrq_scores(
         if isinstance(connection, str):
             return (None, None), f"OpenCRQ not read: {connection}"
         base_url, headers = connection
-        wanted = list(dict.fromkeys(cves[:MAX_CVES]))
+        wanted = list(dict.fromkeys(cves[: ctem_cve_software.MAX_CVES]))
         answered: dict[str, dict[str, Any]] = {}
         for cve in wanted:
             hit = _session_hit(db, ("opencrq_cve", user_id, cve))
@@ -2170,9 +2161,7 @@ async def _evidence_inventory_rows(
 
 def _read_deadline_passed() -> bool:
     """#4409: whether the read deadline of a bulk prefetch (``ctem_cve_software.read_deadline``) has passed."""
-    from app.services.ctem.assets.cve_software import read_timeout
-
-    return read_timeout() is None
+    return ctem_cve_software.read_timeout() is None
 
 
 def _in_savepoint(db: AsyncSession) -> bool:
@@ -2236,8 +2225,6 @@ async def prepare_cve_reads(
     prepared; *leftover* gets ``cut`` (the index of the row the reads stopped at) and ``rows`` (the rows left
     unprepared, in order), and the call answers how many rows were prepared in all.
     """
-    from app.services.ctem.assets.cve_software import read_deadline
-
     kw: dict[str, Any] = {
         "states": states,
         "stats": stats,
@@ -2247,7 +2234,7 @@ async def prepare_cve_reads(
     }
     if deadline is None:
         return await _prepare_rows(db, rows, profiles=profiles, links=links, release=release, **kw)
-    with read_deadline(deadline):
+    with ctem_cve_software.read_deadline(deadline):
         return await _prepare_rows(db, rows, profiles=profiles, links=links, release=release, deadline=deadline, **kw)
 
 
@@ -2580,13 +2567,11 @@ def _row_read_deadline(row_seconds: float | None, deadline: float | None) -> Ite
 
     Without *row_seconds* the reads keep the pass read deadline :func:`prepare_cve_reads` set.
     """
-    from app.services.ctem.assets.cve_software import read_deadline
-
     if row_seconds is None:
         yield
         return
     bound = time.monotonic() + max(0.0, row_seconds)
-    with read_deadline(bound if deadline is None else min(bound, deadline)):
+    with ctem_cve_software.read_deadline(bound if deadline is None else min(bound, deadline)):
         yield
 
 
@@ -2717,8 +2702,6 @@ async def _prefetch_cves_bulk(
 
     #6134: *lane* names whose cap and back-off apply (the new-signal recheck has its own, :data:`BULK_LANE_NEW`).
     """
-    from app.services.ctem.assets import cve_software as ctem_cve_software
-
     stats = {} if stats is None else stats
 
     def _add(name: str, value: float) -> None:
@@ -2927,8 +2910,6 @@ async def _prefetch_rows_bulk(
     the reads are in flight (#1953): only the credential lookup touches it. A key not answered stays
     unread: its row reads it one by one, as before. Answers the number of keys seeded.
     """
-    from app.services.ctem.assets import cve_software as ctem_cve_software
-
     stats = {} if stats is None else stats
     started = time.monotonic()
     io = [0.0]
@@ -3056,8 +3037,6 @@ async def _prefetch_row_cves(
     row reads it itself, as before. The session is never used while the reads are in flight (#1953). Answers the
     number of keys seeded; *stats* gets ``row_cves_read`` and ``row_cves_seeded``.
     """
-    from app.services.ctem.assets import cve_software as ctem_cve_software
-
     stats = {} if stats is None else stats
     try:
         fallback = _session_hit(db, ("fallback_reader",))
@@ -3107,9 +3086,7 @@ async def _prefetch_row_cves(
 
 def _cve_list_read(read: Any, cves: list[str], client: Any, base_url: str, headers: dict[str, str]) -> Any:
     """#6207: one CVE list's software or scores read on a shared client (:func:`_prefetch_row_cves`)."""
-    from app.services.ctem.assets.cve_software import MAX_CVES
-
-    return read(client, base_url, headers, cves[:MAX_CVES])
+    return read(client, base_url, headers, cves[: ctem_cve_software.MAX_CVES])
 
 
 def _threat_read(threat_id: str, client: Any, base_url: str, headers: dict[str, str]) -> Any:
@@ -3119,9 +3096,7 @@ def _threat_read(threat_id: str, client: Any, base_url: str, headers: dict[str, 
 
 def _fixes_read(cves: list[str], client: Any, base_url: str, headers: dict[str, str]) -> Any:
     """#4524: one CVE list's fixed versions read on a shared client (:func:`_prefetch_rows_bulk`)."""
-    from app.services.ctem.assets.cve_software import MAX_CVES
-
-    return cve_reads.read_cve_fixes(client, base_url, headers, cves[:MAX_CVES])
+    return cve_reads.read_cve_fixes(client, base_url, headers, cves[: ctem_cve_software.MAX_CVES])
 
 
 def _seed_read(db: AsyncSession, key: tuple[Any, ...], found: Any, failed: Any) -> int:
@@ -3234,9 +3209,6 @@ async def accepted_reading(
     """What the accepted-risk ledger covers of *row*, read with what the gate resolved (#6744)."""
     from types import SimpleNamespace
 
-    from app.services.ctem.risks import accepted_risks as ledger
-    from app.services.ctem.scoping import acceptance_cover
-
     if resolution is None:
         return ledger.Reading()
     asked = SimpleNamespace(
@@ -3255,9 +3227,7 @@ async def accepted_reading(
 
 async def accepted_reason(db: AsyncSession, reading: Any) -> tuple[str, str, dict[str, Any]] | None:
     """The reason *reading* holds a signal for, ``None`` when it goes on or its devices could not be compared."""
-    from app.services.ctem.risks.accepted_device import reason_of
-
-    return await reason_of(db, reading) if reading.held and not reading.unread else None
+    return await accepted_device.reason_of(db, reading) if reading.held and not reading.unread else None
 
 
 async def evaluate(
@@ -3323,8 +3293,6 @@ async def evaluate(
     unstamped: tuple[Any, Any] | None = None
     if isinstance(facts, gate.SignalFacts) and gate.awaits_open_port(facts):
         # #6698: a scan can create the asset and its port finding in one run, the finding recorded first.
-        from app.services.ctem.scoping import exposure_hold as ctem_exposure_hold
-
         held = (row.subject_label, row.evidence)
         if await ctem_exposure_hold.stamp_recorded_ports(db, row):
             unstamped = held
@@ -3434,28 +3402,23 @@ async def evaluate(
         row.state = decision.state
         row.decision = decision.record
         if accepted is not None and decision.record.get("reason_code") == accepted[1]:
-            from app.services.ctem.risks.new_facts import HOLD_RULE
-            from app.services.ctem.scoping.accepted_sightings import note_sighting
-
-            row.decision[HOLD_RULE_KEY] = HOLD_RULE
-            note_sighting(db, row, reading.held, at)
+            row.decision[HOLD_RULE_KEY] = new_facts.HOLD_RULE
+            accepted_sightings.note_sighting(db, row, reading.held, at)
         # #6334: an OpenCTI ``has`` signal whose software resolved to nothing of the organization is world knowledge,
         # never a second (inside) lens beside the CVE's world signal; one that resolved is inside. Read from the facts
         # the gate decided on (provider, evidence, lens), and the row written only when the lens moves.
-        from app.services.ctem.scoping.lens_verdict import settled_lens
 
         if isinstance(facts, gate.SignalFacts):
-            lens = settled_lens(facts.source_provider, facts.evidence, decision.record.get("reason_code"), facts.lens)
+            lens = lens_verdict.settled_lens(
+                facts.source_provider, facts.evidence, decision.record.get("reason_code"), facts.lens
+            )
             if lens != facts.lens:
                 row.lens = lens
         mark_gate_attempt(row, at)
     # #6221: the joins below read the open cases per row; their seconds are named (``join``), never left untimed.
     try:
         # #4840: a signal held only on an admission threshold joins the open upgrade case already covering its fix.
-        if (
-            row.state == "watchlist"
-            and await case_join.join_held_signal(db, row, events=events, now=at) is not None
-        ):
+        if row.state == "watchlist" and await case_join.join_held_signal(db, row, events=events, now=at) is not None:
             return None
         # #5178: PIR desk hits on a threat join its open case even when no asset resolved (accounts, IPs).
         if (
@@ -3504,8 +3467,6 @@ async def _drop_inventory_held(db: AsyncSession, organization_id: uuid.UUID, rec
             reconcile["unmatched_assets_more"] = 0
 
 
-
-
 #: #4671: the steps :func:`evaluate` times itself; the rest of its time is its setup (profile, index, scenarios).
 _EVALUATE_STEPS = ("reads", "related", "resolve", "accepted", "decide", "inventory", "join")
 
@@ -3515,8 +3476,6 @@ async def _reread_expired(db: AsyncSession, row: Any) -> None:
     state = inspect(row, raiseerr=False)
     if state is not None and state.expired_attributes:
         await db.refresh(row)
-
-
 
 
 async def evaluate_one(
@@ -4087,10 +4046,6 @@ async def count_parked_owed(db: AsyncSession) -> int | None:
         return None
 
 
-
-
-
-
 async def _decide_again(
     db: AsyncSession,
     rows: list[CtemSignal],
@@ -4243,7 +4198,6 @@ async def _decide_again(
     sums: dict[str, float] | None = {} if phases is not None else None
     cut = [] if cut is None else cut
     bound_cut: list[tuple[Any, Any]] = []
-    from app.services.ctem.scoping.open_cases import open_cases_per_pass
 
     # #6221 slice 2: the related signals, recorders and case-opening switch read once for the batch, not once a row.
     # #6359: the related signals are read before the rows, a phase of their own (``related_read``) bounded by a
@@ -4260,7 +4214,7 @@ async def _decide_again(
             await prepare_related(db, held_reads)
         _lap("related_read")
         # #6221: the held-row joins read the open cases of an organization once for the batch, not once a row.
-        with open_cases_per_pass():
+        with open_cases.open_cases_per_pass():
             await _decide_rows(
                 db,
                 rows,
@@ -4381,8 +4335,6 @@ async def _decide_rows(
     row's timings name the part no step finished (``unfinished``), so ``slowest_row_*`` adds up to its total.
     #6628: *owed* and *scenarios_until* as in :func:`_decide_again`.
     """
-    from app.services.ctem.scoping.open_cases import forget_pass_open_cases
-
     held_back: dict[str, Any] = {"hold_unanswered": True} if owed else {}
     since = 0
     last_commit = time.monotonic()
@@ -4452,12 +4404,12 @@ async def _decide_rows(
             except RelatedReadUnfinishedError:
                 # #6359: the batch's related-signals read did not reach this row's subject in its time: the row
                 # waits for the next pass like a row the deadline deferred, never counted failed.
-                forget_pass_open_cases()
+                open_cases.forget_pass_open_cases()
                 counts["deferred"] = counts.get("deferred", 0) + 1
                 continue
             except TimeoutError:
                 # #6221: the savepoint rolled back: the open cases the pass held may carry its writes.
-                forget_pass_open_cases()
+                open_cases.forget_pass_open_cases()
                 if limit is None or time.monotonic() - started < limit:
                     # A read's own timeout, not the row's limit: the row failed like any other error.
                     logger.warning("CTEM scope gate: signal %s not decided by the recheck", row_id, exc_info=True)
@@ -4479,7 +4431,7 @@ async def _decide_rows(
                 )
                 continue
             except Exception as exc:
-                forget_pass_open_cases()
+                open_cases.forget_pass_open_cases()
                 if session_unusable(exc):
                     # #4687: a lost or invalidated connection is no row's failure: every next row would
                     # fail on the same dead transaction and the caller's commit raise PendingRollbackError.
@@ -5363,8 +5315,6 @@ async def _screen_scores(
     A reader with no OpenCTI access, or a CVE OpenCTI refused while it answered the others, counts as unscored:
     kept at the head, such rows would fill every batch. The answers stay in the session cache for the gate.
     """
-    from app.services.ctem.assets import cve_software as ctem_cve_software
-
     fallback = await _session_cached(db, ("fallback_reader",), partial(default_scenario_reader, db))
     profiles: dict[uuid.UUID, Any] = {}
     by_reader: dict[uuid.UUID | None, list[tuple[CtemSignal, gate.SignalFacts, list[str]]]] = {}
@@ -5435,14 +5385,12 @@ async def _read_opencrq_scores_of(
     A CVE left out was not asked in time. No OpenCRQ connection settles them all: there is nothing to wait for.
     A group whose read failed is settled as the gate settles it, so an OpenCRQ that is down holds no row back.
     """
-    from app.services.ctem.assets.cve_software import read_deadline
-
     settled: set[str] = set()
     for start in range(0, len(cves), MAX_SCORED_CVES):
         if start and until is not None and time.monotonic() >= until:
             break
         chunk = cves[start : start + MAX_SCORED_CVES]
-        with read_deadline(until):
+        with ctem_cve_software.read_deadline(until):
             _found, how = await read_opencrq_scores(db, user_id=reader, cves=chunk)
         if how not in (gate.LOOKUP_READ, OPENCRQ_SCORES_FAILED):
             return set(cves)
@@ -5677,14 +5625,12 @@ class VersionRecheckMatcher:
         return False
 
     def _index_for(self, written: bool) -> Any:
-        from app.services.ctem.assets.primary_assets import ProductIndex
-
         if written:
             if self._written_index is None:
-                self._written_index = ProductIndex(self.written)
+                self._written_index = ctem_primary_assets.ProductIndex(self.written)
             return self._written_index
         if self._index is None:
-            self._index = ProductIndex(self.products)
+            self._index = ctem_primary_assets.ProductIndex(self.products)
         return self._index
 
     def pick(
@@ -5966,8 +5912,6 @@ def inventory_additions(profile: Any, rows: list[Any]) -> dict[str, list[Any]]:
     party, code) is not an inventory row: it is left out. Only ``to_validate``
     signals count.
     """
-    from app.services.ctem.assets import object_references as references
-
     have_assets = {gate.stable_key(a.name) for a in profile.assets_exposure}
     have_products = {e.product.strip().lower() for e in profile.software}
     have_domains = {d.lower() for d in profile.owned_domains}
@@ -5980,9 +5924,9 @@ def inventory_additions(profile: Any, rows: list[Any]) -> dict[str, list[Any]]:
         if row.subject_kind == "asset":
             # #4418, #6699: an OpenAEV reference is no inventory asset; the host an OpenAEV asset names is.
             name = row.subject_ref
-            if references.object_reference(name):
-                asset = references.is_asset_reference("asset", name)
-                name = next(iter(references.evidence_names(name, row.evidence)), "") if asset else ""
+            if object_references.object_reference(name):
+                asset = object_references.is_asset_reference("asset", name)
+                name = next(iter(object_references.evidence_names(name, row.evidence)), "") if asset else ""
             key = gate.stable_key(name)[:200]
             if key and key not in have_assets:
                 have_assets.add(key)

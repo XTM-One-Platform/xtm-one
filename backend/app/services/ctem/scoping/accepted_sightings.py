@@ -12,6 +12,9 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.risks import accepted_device as ctem_accepted_device
+from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.risks import case_keys
+from app.services.ctem.scoping import acceptance_cover, acceptance_restore, fix_resolution, sighting_events
 
 if TYPE_CHECKING:
     from app.services.ctem.risks.accepted_risks import Entry
@@ -21,9 +24,6 @@ logger = logging.getLogger(__name__)
 
 def signal_sides(signal: Any, fix: Any) -> tuple[set[str], set[str]]:
     """``({CVE, ...}, {fix key, ...})`` a device signal names, CVEs upper case (pure)."""
-    from app.services.ctem.risks import case_keys
-    from app.services.ctem.scoping import fix_resolution
-
     cves = set(case_keys.signal_cves(signal))
     keys = [
         str(getattr(fix, "key", "") or ""),
@@ -44,15 +44,10 @@ async def hold_on_accepted(db: AsyncSession, signal: Any, fix: Any, *, vertical:
     When its devices could not be compared, or an acceptance is not in the ledger yet, something is answered and the
     signal left as it is, so the next sweep decides it (#6703). The caller holds the key lock and commits.
     """
-    from app.services.ctem.risks import accepted_risks as ledger
-    from app.services.ctem.scoping import acceptance_cover
-
     reading = await acceptance_cover.covering(db, signal, vertical=vertical, now=now)
     if not reading.held:
         # #6841: the flaw of an accepted risk that ended as fixed came back before its end date.
-        from app.services.ctem.scoping.acceptance_restore import restore_for
-
-        reading = await restore_for(db, signal, vertical=vertical, now=now) or reading
+        reading = await acceptance_restore.restore_for(db, signal, vertical=vertical, now=now) or reading
     if not reading.held:
         if await ledger.fill_owed(db, signal.organization_id, vertical):
             logger.info("CTEM #6744: signal %s waits, an accepted risk is not in the ledger yet", signal.id)
@@ -70,7 +65,9 @@ def note_sighting(db: AsyncSession, signal: Any, entries: Iterable[Entry], now: 
     """Record the held *signal* on each case *entries* come from; an entry with no case has none to tell."""
     from types import SimpleNamespace
 
-    from app.services.ctem.scoping.sighting_events import sighting_event
-
     for case_id in dict.fromkeys(entry.case_id for entry in entries if entry.case_id is not None):
-        db.add(sighting_event(SimpleNamespace(id=case_id), signal, ctem_accepted_device.SIGHTING_NOTE, now, accepted=True))
+        db.add(
+            sighting_events.sighting_event(
+                SimpleNamespace(id=case_id), signal, ctem_accepted_device.SIGHTING_NOTE, now, accepted=True
+            )
+        )

@@ -36,6 +36,11 @@ from typing import Any
 from sqlalchemy import String, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.core import check_results, system_actor
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import admission, exposed_service, join_keys, scope_gate_store, surface_source
+from app.services.ctem.signals import case_link
+
 logger = logging.getLogger(__name__)
 
 #: The resolutions that hold the key closed against a passive sighting (#5618).
@@ -50,8 +55,6 @@ _PROVIDER_DATE_KEYS: tuple[str, ...] = ("last_seen", "last_seen_at", "provider_l
 
 def is_passive(signal: Any) -> bool:
     """Whether *signal* is a passive third-party sighting (a lookup, never a probe of ours)."""
-    from app.services.ctem.scoping.surface_source import SOURCE, SUPPORTED_PROVIDERS
-
     evidence = getattr(signal, "evidence", None)
     evidence = evidence if isinstance(evidence, dict) else {}
     if evidence.get("passive") is True:
@@ -60,16 +63,14 @@ def is_passive(signal: Any) -> bool:
         return True
     if getattr(signal, "trigger_path", "") not in EXPOSURE_PATHS:
         return False
-    if evidence.get("source") == SOURCE:
+    if evidence.get("source") == surface_source.SOURCE:
         return True
     providers = [p for p in str(getattr(signal, "source_provider", "") or "").lower().split("+") if p]
-    return bool(providers) and all(p in SUPPORTED_PROVIDERS for p in providers)
+    return bool(providers) and all(p in surface_source.SUPPORTED_PROVIDERS for p in providers)
 
 
 def _aware(value: Any) -> datetime | None:
-    from app.services.ctem.scoping.exposed_service import aware
-
-    return aware(value)
+    return exposed_service.aware(value)
 
 
 def provider_date(signal: Any) -> datetime | None:
@@ -83,8 +84,6 @@ def provider_date(signal: Any) -> datetime | None:
 
 def closing_proof(case: Any) -> datetime | None:
     """When *case* was proven closed: its newest conclusive passing validation, else its close."""
-    from app.services.ctem.core import check_results
-
     newest: datetime | None = None
     for item in getattr(case, "validations", None) or []:
         if not isinstance(item, dict) or not check_results.passing(item):
@@ -107,12 +106,10 @@ def new_fact(signal: Any, case: Any, *, known: list[str], now: datetime, window_
 
     *known* is every exposure entry the case's members recorded (:func:`known_exposure`).
     """
-    from app.services.ctem.scoping.exposed_service import exposure_of
-
     if not is_passive(signal):
         return "active read"
     seen = {_port_of(e) for e in known}
-    added = [e for e in exposure_of(getattr(signal, "evidence", None)) if _port_of(e) not in seen]
+    added = [e for e in exposed_service.exposure_of(getattr(signal, "evidence", None)) if _port_of(e) not in seen]
     if added:
         return "not in the resolved evidence: " + ", ".join(added[:8])
     proof = closing_proof(case)
@@ -134,7 +131,6 @@ async def resolved_case_for_key(
 ) -> Any:
     """The newest resolved, non-demo case holding one of *keys* closed (:data:`HOLDING_RESOLUTIONS`)."""
     from app.models.ctem_case import CtemCase
-    from app.services.ctem.scoping.join_keys import join_keys
 
     wanted = [k for k in dict.fromkeys(keys) if k]
     if not wanted:
@@ -155,7 +151,7 @@ async def resolved_case_for_key(
         )
     ).scalars()
     for case in rows:
-        if any(k in wanted for k in join_keys(case)):
+        if any(k in wanted for k in join_keys.join_keys(case)):
             return case
     return None
 
@@ -163,18 +159,16 @@ async def resolved_case_for_key(
 async def known_exposure(db: AsyncSession, case: Any) -> list[str]:
     """Every port, service and CVE the members of *case* recorded, each once."""
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.scoping.exposed_service import exposure_of
 
     found: list[str] = []
     rows = (await db.execute(select(CtemSignal.evidence).where(CtemSignal.case_id == case.id))).all()
     for row in rows:
-        found.extend(exposure_of(row[0]))
+        found.extend(exposed_service.exposure_of(row[0]))
     return list(dict.fromkeys(found))
 
 
 async def window_days(db: AsyncSession, organization_id: uuid.UUID) -> int:
     """``attack_surface.resolved_sighting_window_days`` of *organization_id*, once per session."""
-    from app.services.ctem.scoping.scope_gate_store import _session_cached
     from app.services.organization import profile as org_context
 
     async def load() -> int:
@@ -188,7 +182,7 @@ async def window_days(db: AsyncSession, organization_id: uuid.UUID) -> int:
         surface = getattr(profile, "attack_surface", None)
         return int(getattr(surface, "resolved_sighting_window_days", None) or DEFAULT_WINDOW_DAYS)
 
-    return int(await _session_cached(db, ("resolved-sighting-window", organization_id), load))
+    return int(await scope_gate_store._session_cached(db, ("resolved-sighting-window", organization_id), load))
 
 
 async def hold_on_resolved(
@@ -198,11 +192,6 @@ async def hold_on_resolved(
 
     Reads only when *signal* is passive. The caller holds the key lock and commits.
     """
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import admission
-    from app.services.ctem.signals.case_link import SIGNAL_HELD_CLOSED, SIGNAL_SOURCE
-
     if not is_passive(signal):
         return None
     case = await resolved_case_for_key(db, signal.organization_id, vertical, keys)
@@ -232,11 +221,11 @@ async def hold_on_resolved(
     db.add(
         case_events.case_event(
             case.id,
-            SYSTEM_ACTOR,
+            system_actor.SYSTEM_ACTOR,
             "signal",
             now,
-            issue=f"{SIGNAL_SOURCE}:{signal.id}",
-            to_value=SIGNAL_HELD_CLOSED,
+            issue=f"{case_link.SIGNAL_SOURCE}:{signal.id}",
+            to_value=case_link.SIGNAL_HELD_CLOSED,
             reason="passive sighting, no new fact: case kept resolved (#5618)",
         )
     )

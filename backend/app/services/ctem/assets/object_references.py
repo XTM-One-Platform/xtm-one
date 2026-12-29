@@ -19,6 +19,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from app.services.ctem.assets import finding_reference, opaque_ids
+
 #: The object kinds the OpenAEV listener references.
 ASSET, FINDING, SCENARIO, SIMULATION = "asset", "finding", "scenario", "simulation"
 _REFERENCE = re.compile(rf"openaev ({ASSET}|{SCENARIO}|{SIMULATION}) (\S+)", re.IGNORECASE)
@@ -31,9 +33,7 @@ _ASSET_NAME_KEYS: tuple[str, ...] = ("hostnames", "assets", "ips", "urls")
 
 def object_reference(ref: object) -> tuple[str, str] | None:
     """``(kind, id)`` of the OpenAEV object *ref* points at (pure); ``None`` for a real name."""
-    from app.services.ctem.assets.finding_reference import finding_ref_id
-
-    finding = finding_ref_id(ref)
+    finding = finding_reference.finding_ref_id(ref)
     if finding:
         return FINDING, finding
     found = _REFERENCE.fullmatch(" ".join(str(ref or "").split()))
@@ -41,13 +41,11 @@ def object_reference(ref: object) -> tuple[str, str] | None:
 
 
 def _names(evidence: Mapping[str, Any], key: str) -> list[str]:
-    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
-
     raw = evidence.get(key)
     out: dict[str, str] = {}
     for value in raw if isinstance(raw, list | tuple) else [raw]:
         text = " ".join(value.split()) if isinstance(value, str) else ""
-        if text and not is_opaque_identifier(text) and object_reference(text) is None:
+        if text and not opaque_ids.is_opaque_identifier(text) and object_reference(text) is None:
             out.setdefault(text.casefold(), text)
     return list(out.values())
 
@@ -67,8 +65,6 @@ def evidence_names(ref: object, evidence: object) -> list[str]:
     if kind == SCENARIO:
         return _names(evidence, "hostnames") or _names(evidence, "assets")
     return []
-
-
 
 
 def is_asset_reference(subject_kind: object, subject_ref: object) -> bool:

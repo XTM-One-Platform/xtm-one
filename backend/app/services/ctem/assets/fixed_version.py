@@ -185,8 +185,6 @@ def fixes_of_product(value: Any) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-
-
 def platform_of_software(name: str | None, version: str | None, cpe: str | None) -> str | None:
     """The platform a Software is built for, else ``None`` (pure, #1572).
 

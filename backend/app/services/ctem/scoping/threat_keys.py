@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import pending_events, scope_gate
 
 #: #5088: a bare threat key on an OpenCTI id (``<kind>:threat/<id>``), never written since: the fold rewrites it.
 BARE_OPENCTI_THREAT_KEY = re.compile(
@@ -54,13 +54,11 @@ def pir_desk_threat_id(signal: Any) -> str:
     #4968: a hunt signal names it in its dedupe key (``pir-desk:hunt:`` then the id); #5178: a hits
     signal's dedupe key names the rule and its subject is the threat's id.
     """
-    from app.services.ctem.scoping.scope_gate import PIR_DESK_HUNT_PREFIX, pir_desk_hits, pir_desk_hunt
-
     dedupe = str(getattr(signal, "dedupe_key", "") or "").strip()
     provider, subject_kind = getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None)
-    if pir_desk_hunt(provider, subject_kind, dedupe):
-        return dedupe[len(PIR_DESK_HUNT_PREFIX) :].strip()
-    if pir_desk_hits(provider, subject_kind, dedupe):
+    if scope_gate.pir_desk_hunt(provider, subject_kind, dedupe):
+        return dedupe[len(scope_gate.PIR_DESK_HUNT_PREFIX) :].strip()
+    if scope_gate.pir_desk_hits(provider, subject_kind, dedupe):
         return str(getattr(signal, "subject_ref", "") or "").strip()
     return ""
 

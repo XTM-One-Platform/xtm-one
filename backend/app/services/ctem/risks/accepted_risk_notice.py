@@ -23,6 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
+from app.services.ctem.core import access as ctem_access
+from app.services.ctem.risks import team_members
 
 logger = logging.getLogger(__name__)
 
@@ -139,13 +141,11 @@ async def _already_told(db: AsyncSession, now: datetime) -> dict[str, str]:
 async def _person_of(db: AsyncSession, row: CtemAcceptedRisk) -> tuple[uuid.UUID, str] | None:
     """Who is told of *row*, with the page's filter that lists it for them; ``None`` when nobody can read it."""
     from app.models.user import User
-    from app.services.ctem.core import access as ctem_access
-    from app.services.ctem.risks.team_members import team_member_ids
 
     owner = f"owner={row.owner_user_id or row.owner_group_id}"
     wanted = [(row.accepted_by_user_id, f"accepted_by={row.accepted_by_user_id}"), (row.owner_user_id, owner)]
     if row.owner_group_id is not None:
-        wanted += [(member, owner) for member in await team_member_ids(db, row.owner_group_id)]
+        wanted += [(member, owner) for member in await team_members.team_member_ids(db, row.owner_group_id)]
     for person, listed in wanted:
         user = await db.get(User, person) if person is not None else None
         if user is not None and user.is_active and await ctem_access.level(db, user) is not None:

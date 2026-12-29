@@ -34,6 +34,8 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.services.ctem.core import check_results
+
 #: The remediation kinds no version ever closes: their rows are read from the checks, a product label or not.
 CHECK_KINDS: frozenset[str] = frozenset(
     {
@@ -102,32 +104,26 @@ def led_by_checks(kind: Any, *, versioned: bool) -> bool:
     version closes always is, whatever product label it carries; any other kind (``manual``) only when it is
     not *versioned*: no fix known, no version read and no finding on any of its assets.
     """
-    from app.services.ctem.core.check_results import VERSION_REMEDIATIONS
-
     name = str(kind or "").strip()
-    if not name or name in VERSION_REMEDIATIONS:
+    if not name or name in check_results.VERSION_REMEDIATIONS:
         return False
     return name in CHECK_KINDS or not versioned
 
 
 def _is_test(entry: Mapping[str, Any]) -> bool:
     """Whether *entry* is a detection or behaviour test, by the rule ``record_validation`` types one with."""
-    from app.services.ctem.core.check_results import RESCAN_KIND, VALIDATION_EVIDENCE
-
     evidence = entry.get("evidence_type")
     if evidence:
-        return bool(evidence == VALIDATION_EVIDENCE)
-    return entry.get("conclusive") is not True and entry.get("kind") != RESCAN_KIND
+        return bool(evidence == check_results.VALIDATION_EVIDENCE)
+    return entry.get("conclusive") is not True and entry.get("kind") != check_results.RESCAN_KIND
 
 
 def reading_of(entry: Mapping[str, Any], kind: Any) -> str | None:
     """What *entry* says of the assets it covers on a case of *kind*; ``None`` when it proves nothing."""
-    from app.services.ctem.core.check_results import PASSING_RESULTS
-
     if entry.get("conclusive") is False:
         return None
     result = entry.get("result")
-    if result in PASSING_RESULTS:
+    if result in check_results.PASSING_RESULTS:
         if entry.get("mitigation_only"):
             return MITIGATED
         return NOT_EXPOSED if result == "not_exposed" else PASSED
@@ -143,18 +139,16 @@ def proves_exposure(entry: Mapping[str, Any]) -> bool:
     applies. An entry that states no type proves it when it is a provider's re-scan, a check its writer marked
     conclusive or found a weakness with, or one that ran against the host (``source_mode`` ``active``).
     """
-    from app.services.ctem.core.check_results import ACTIVE_SOURCE, RESCAN_KIND, VALIDATION_EVIDENCE
-
     if entry.get("result") != "failed" or entry.get("conclusive") is False:
         return False
     evidence = entry.get("evidence_type")
     if evidence:
-        return bool(evidence != VALIDATION_EVIDENCE)
+        return bool(evidence != check_results.VALIDATION_EVIDENCE)
     return (
-        entry.get("kind") == RESCAN_KIND
+        entry.get("kind") == check_results.RESCAN_KIND
         or entry.get("conclusive") is True
         or entry.get("weakness") is True
-        or entry.get("source_mode") == ACTIVE_SOURCE
+        or entry.get("source_mode") == check_results.ACTIVE_SOURCE
     )
 
 
@@ -163,14 +157,12 @@ def open_exposure(validations: Any) -> list[Mapping[str, Any]]:
 
     The evidence's own time orders them, as in :func:`check_of`. A pass of a mitigation leaves the exposure there.
     """
-    from app.services.ctem.core.check_results import passing
-
     found: list[Mapping[str, Any]] = []
     newest: Any = None
     for entry in validations or ():
         if not isinstance(entry, Mapping):
             continue
-        clears = passing(dict(entry)) and not entry.get("mitigation_only")
+        clears = check_results.passing(dict(entry)) and not entry.get("mitigation_only")
         at = entry.get("observed_at") or entry.get("at")
         if not (clears or proves_exposure(entry)) or is_before(at, newest):
             continue
@@ -218,15 +210,13 @@ def covers(
     *total* is the number of assets of the case and *case_names* the folded names of all of them: names that
     are none of the case's assets are groups, not assets, and leave the scope and the count to say.
     """
-    from app.services.ctem.core.check_results import RUN_ORDER_MAX
-
     own = _own_names(row)
     ids, names = _named(entry)
     if (row.get("asset_id") and str(row["asset_id"]) in ids) or own & names:
         return "named"
     if ids or names:
         # The list keeps its first names only: a full one may be cut.
-        cut = len(entry.get("run_order") or ()) >= RUN_ORDER_MAX
+        cut = len(entry.get("run_order") or ()) >= check_results.RUN_ORDER_MAX
         groups = not ids and not names & set(case_names)
         if not cut and not groups:
             return None

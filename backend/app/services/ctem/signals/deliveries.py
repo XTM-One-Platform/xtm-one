@@ -14,6 +14,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from app.services.ctem.signals import source_paths
+
 if TYPE_CHECKING:
     from app.services.ctem.signals.listener import Listener
 
@@ -57,9 +59,7 @@ _NONE = SourceDeliveries()
 
 def of(provider: str) -> SourceDeliveries:
     """What *provider* declared for its deliveries; nothing to do when it declared none."""
-    from app.services.ctem.signals.source_paths import DELIVERY_READERS
-
-    module = DELIVERY_READERS.get(provider)
+    module = source_paths.DELIVERY_READERS.get(provider)
     if not module:
         return _NONE
     declared: SourceDeliveries = importlib.import_module(module).DELIVERIES

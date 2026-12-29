@@ -33,8 +33,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import case_check_evidence, object_references
+from app.services.ctem.core import check_results
+from app.services.ctem.scoping import exposure_hold
 from app.services.ctem.scoping import exposure_read as read
-from app.services.ctem.signals import listed_assets
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import listed_assets, signal_listeners
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals.listed_assets import OPEN_PORT_UNNAMED
 
 if TYPE_CHECKING:
@@ -103,12 +108,10 @@ def _evidence(signal: Any) -> dict[str, Any]:
 
 def _name(signal: Any) -> str:
     """The name of the asset *signal* is about, empty rather than the id of an OpenAEV object (pure)."""
-    from app.services.ctem.assets.object_references import evidence_names, object_reference
-
     ref = " ".join(str(getattr(signal, "subject_ref", None) or "").split())
-    if object_reference(ref) is None:
+    if object_references.object_reference(ref) is None:
         return ref[:NAME_MAX]
-    return next(iter(evidence_names(ref, _evidence(signal))), "")[:NAME_MAX]
+    return next(iter(object_references.evidence_names(ref, _evidence(signal))), "")[:NAME_MAX]
 
 
 def _is_listed(signal: Any) -> bool:
@@ -119,8 +122,6 @@ def _is_listed(signal: Any) -> bool:
 
 def nothing_read_open(signal: Any) -> bool:
     """Whether no exposure is recorded on *signal*: the two tests of the scope gate (pure)."""
-    from app.services.ctem.scoping import scope_gate as gate
-
     facts = gate.SignalFacts(
         trigger_path=str(getattr(signal, "trigger_path", None) or ""),
         lens=str(getattr(signal, "lens", None) or ""),
@@ -135,17 +136,14 @@ def nothing_read_open(signal: Any) -> bool:
 
 def subject_of(signal: Any) -> Subject | None:
     """The asset an attack-surface drift is about, ``None`` for a signal this module does not title (pure)."""
-    from app.services.ctem.signals.signal_listeners import ASSET_REACHABLE
-    from app.services.ctem.signals.signals import provider_name
-
     if getattr(signal, "trigger_path", None) != DRIFT_PATH or getattr(signal, "subject_kind", None) != "asset":
         return None
     evidence = _evidence(signal)
     if read.is_unknown_asset(evidence):
-        source = provider_name(getattr(signal, "source_provider", None))
+        source = ctem_signals.provider_name(getattr(signal, "source_provider", None))
         return Subject("unknown asset", _name(signal), f"only {source or 'one source'} knows it")
     if _is_listed(signal):
-        noun = ASSET_REACHABLE.get(str(evidence.get("asset_category") or "").upper(), "asset")
+        noun = signal_listeners.ASSET_REACHABLE.get(str(evidence.get("asset_category") or "").upper(), "asset")
         return Subject(f"new {noun}", _name(signal))
     if any(evidence.get(key) for key in ("new_port", "port", "crypto_change")) or "ports" not in evidence:
         return None
@@ -183,9 +181,6 @@ def reading_of(
     of the active OpenAEV findings on the asset, as ``ctem_exposure_hold.finding_ports`` gives them. The ports on an
     asset OpenAEV listed come from its active scans; the ports on any other surface signal from a passive source.
     """
-    from app.services.ctem.assets.case_check_evidence import proves_exposure
-    from app.services.ctem.core.check_results import VALIDATION_EVIDENCE
-
     listed = _is_listed(signal)
     active: dict[str, Any] = (
         {listed_assets.PORTS: read.named_ports(_evidence(signal))} if listed else {listed_assets.PORTS: []}
@@ -196,9 +191,9 @@ def reading_of(
     for entry in validations:
         if not isinstance(entry, Mapping) or entry.get("result") != "failed":
             continue
-        if not proves_exposure(entry):
+        if not case_check_evidence.proves_exposure(entry):
             # A failed detection test says a control missed, never that the asset is exposed.
-            reported = reported or entry.get("evidence_type") != VALIDATION_EVIDENCE
+            reported = reported or entry.get("evidence_type") != check_results.VALIDATION_EVIDENCE
             continue
         proven = True
         if entry.get("source_mode") == "active":
@@ -236,8 +231,6 @@ def platform_titles(signal: Any, reading: Reading) -> set[str]:
     The general title over the signal's label, before and after a port was appended to it, and each title of this
     module. The general title of a host a source saw answering is not one to replace.
     """
-    from app.services.ctem.scoping.exposure_hold import label_without_ports
-
     subject = subject_of(signal)
     if subject is None:
         return set()
@@ -250,7 +243,11 @@ def platform_titles(signal: Any, reading: Reading) -> set[str]:
         label = str(getattr(signal, "subject_label", None) or getattr(signal, "subject_ref", None) or "").strip()
         # The source's own line was the label of the cases opened before #4307.
         source_line = " ".join(str(_evidence(signal).get("openaev_message") or "").split())
-        titles |= {f"{_CLOSE}{text}"[:TITLE_MAX] for text in (label, label_without_ports(label), source_line) if text}
+        titles |= {
+            f"{_CLOSE}{text}"[:TITLE_MAX]
+            for text in (label, exposure_hold.label_without_ports(label), source_line)
+            if text
+        }
     return titles
 
 
@@ -279,16 +276,14 @@ def _wanted(case: Any, signals: Sequence[Any], ports: Mapping[str, list[dict[str
     return best
 
 
-
-
 async def _signals_of(db: AsyncSession, case_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, list[CtemSignal]]:
-    from app.services.ctem.scoping.scope_gate import SURFACE_PATHS
-
     out: dict[uuid.UUID, list[CtemSignal]] = {}
     for start in range(0, len(case_ids), CHUNK):
         rows = await db.execute(
             select(CtemSignal)
-            .where(CtemSignal.case_id.in_(case_ids[start : start + CHUNK]), CtemSignal.trigger_path.in_(SURFACE_PATHS))
+            .where(
+                CtemSignal.case_id.in_(case_ids[start : start + CHUNK]), CtemSignal.trigger_path.in_(gate.SURFACE_PATHS)
+            )
             .order_by(CtemSignal.first_seen_at, CtemSignal.id)
         )
         for signal in rows.scalars():
@@ -299,8 +294,6 @@ async def _signals_of(db: AsyncSession, case_ids: Sequence[uuid.UUID]) -> dict[u
 
 async def _found_ports(db: AsyncSession, signals: Iterable[CtemSignal]) -> dict[str, list[dict[str, Any]]]:
     """The open ports of the active OpenAEV findings on each listed asset, by signal id."""
-    from app.services.ctem.scoping.exposure_hold import recorded_ports
-
     by_org: dict[uuid.UUID, list[CtemSignal]] = {}
     for signal in signals:
         if _is_listed(signal) and signal.source_external_id:
@@ -308,9 +301,5 @@ async def _found_ports(db: AsyncSession, signals: Iterable[CtemSignal]) -> dict[
     out: dict[str, list[dict[str, Any]]] = {}
     for organization_id, listed in by_org.items():
         for start in range(0, len(listed), CHUNK):
-            out.update(await recorded_ports(db, organization_id, listed[start : start + CHUNK]))
+            out.update(await exposure_hold.recorded_ports(db, organization_id, listed[start : start + CHUNK]))
     return out
-
-
-
-

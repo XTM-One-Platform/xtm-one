@@ -17,7 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets.settled_devices import devices_covered, named_devices
+from app.services.ctem.core import system_actor
 from app.services.ctem.risks.decision_subject import Decision, member_of
+from app.services.ctem.scoping import accepted_sightings, fix_resolution
 from app.services.ctem.scoping.decision_devices import (
     COMPARED,
     case_members,
@@ -27,6 +29,7 @@ from app.services.ctem.scoping.decision_devices import (
     recorded_member,
 )
 from app.services.ctem.signals import member_devices as ctem_member_devices
+from app.services.ctem.signals import open_devices
 from app.services.ctem.signals.case_link import COVERED_KIND
 
 if TYPE_CHECKING:
@@ -50,12 +53,9 @@ async def place(
     *held* is the evidence of the signal; *claims*: the sighting is a changed claim, which takes the member out of a
     closed case (#6416). The caller holds the row lock. Reads nothing when both name the same.
     """
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.scoping import fix_resolution
-    from app.services.ctem.scoping.accepted_sightings import signal_sides
-    from app.services.ctem.signals.open_devices import place_open
-
-    if clean.subject_kind not in ctem_member_devices._SUBJECTS or ctem_member_devices._named(clean.evidence) == ctem_member_devices._named(held or {}):
+    if clean.subject_kind not in ctem_member_devices._SUBJECTS or ctem_member_devices._named(
+        clean.evidence
+    ) == ctem_member_devices._named(held or {}):
         return None
     state = await db.scalar(select(CtemCase.state).where(CtemCase.id == case_id))
     if state is None or (claims and state not in OPEN_STATES):
@@ -68,7 +68,7 @@ async def place(
     if not compares_devices(row, fix.key):
         return None
     if state in OPEN_STATES:
-        return await place_open(db, row, clean, at=at)
+        return await open_devices.place_open(db, row, clean, at=at)
     seen = named_devices(clean.subject_kind, clean.subject_ref, clean.evidence)
     known = named_devices(row.subject_kind, row.subject_ref, row.evidence, row.decision)
     event = await ctem_member_devices._record_of(db, case, row)
@@ -85,7 +85,7 @@ async def place(
         if event is None:
             event = CtemCaseEvent(
                 case_id=case.id,
-                actor=SYSTEM_ACTOR,
+                actor=system_actor.SYSTEM_ACTOR,
                 kind=COVERED_KIND,
                 at=at,
                 issue=f"signal:{row.id}",
@@ -93,7 +93,7 @@ async def place(
             )
             db.add(event)
         members = (await case_members(db, [case])).get(case.id, [])
-        about = members_about(row, Decision(case, {"members": members}), signal_sides(row, fix)[1])
+        about = members_about(row, Decision(case, {"members": members}), accepted_sightings.signal_sides(row, fix)[1])
         covered = await devices_covered(db, row.organization_id, seen, [[m.devices for m in about]])
         if covered is None:
             logger.info("CTEM #6728: sighting of signal %s waits, its devices not compared", row.id)
@@ -102,10 +102,18 @@ async def place(
         same += [n for n, by in covered.items() if by and n not in listed and n not in same]
         apart += [n for n in unknown if not covered.get(n)]
         record = json.loads(event.evidence or "{}")
-        event.evidence = json.dumps({**record, "same": same[-ctem_member_devices._REMEMBERED:], "apart": apart[-ctem_member_devices._REMEMBERED:]})
+        event.evidence = json.dumps(
+            {
+                **record,
+                "same": same[-ctem_member_devices._REMEMBERED :],
+                "apart": apart[-ctem_member_devices._REMEMBERED :],
+            }
+        )
         event.to_value = None if owed else COMPARED
     if all(n in same for n in unlisted):
         return ctem_member_devices.Placement()
     logger.info("CTEM #6728: sighting of signal %s names a device closed case %s did not hold", row.id, case.id)
     evidence = ctem_member_devices.without(clean.evidence, {*listed, *same})
-    return ctem_member_devices.Placement(own=replace(clean, evidence=evidence, dedupe_key=ctem_member_devices.own_key(row), legacy_dedupe_key=None))
+    return ctem_member_devices.Placement(
+        own=replace(clean, evidence=evidence, dedupe_key=ctem_member_devices.own_key(row), legacy_dedupe_key=None)
+    )

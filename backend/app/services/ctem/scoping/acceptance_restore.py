@@ -14,7 +14,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.core import system_actor
+from app.services.ctem.risks import accepted_risk_edit
 from app.services.ctem.risks import accepted_risk_fixed as ctem_accepted_risk_fixed
+from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.scoping import acceptance_cover, case_history, open_cases, same_upgrade
+from app.services.ctem.signals import case_link
 
 if TYPE_CHECKING:
     from app.services.ctem.risks.accepted_risks import Reading
@@ -30,25 +35,21 @@ async def left_open(
     *checked*: a conclusive check proves the members no source reports on (a control, an exposure), but never one its
     source still lists. *inventory*: the inventory proves the source issues, open at source for a version nobody runs.
     """
-    from app.services.ctem.risks.accepted_risks import source_issue_of
-    from app.services.ctem.scoping.same_upgrade import other_fix
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-
     row = await ctem_accepted_risk_fixed.newest_entry(db, case.id)
     if row is None:
         return "its accepted risk is not in the ledger yet"
     members = list((await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalars())
-    if not inventory and any(m.open and m.source != SIGNAL_SOURCE for m in members):
+    if not inventory and any(m.open and m.source != case_link.SIGNAL_SOURCE for m in members):
         return "an issue of the case is open at source"
     signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars())
-    waiting = {m.external_id for m in members if m.open and m.source == SIGNAL_SOURCE}
+    waiting = {m.external_id for m in members if m.open and m.source == case_link.SIGNAL_SOURCE}
     # The signal of a source issue follows its issue, a member of its own.
-    issues = {f"{m.source}:{m.external_id}" for m in members if m.source != SIGNAL_SOURCE}
-    waiting -= {str(s.id) for s in signals if source_issue_of(s) in issues}
+    issues = {f"{m.source}:{m.external_id}" for m in members if m.source != case_link.SIGNAL_SOURCE}
+    waiting -= {str(s.id) for s in signals if ledger.source_issue_of(s) in issues}
     if waiting and not checked:
         return "a finding of the case is open"
     # #6828: a check of this fix proves nothing about a finding of another one.
-    if any(str(s.id) in waiting and other_fix(s, case) for s in signals):
+    if any(str(s.id) in waiting and same_upgrade.other_fix(s, case) for s in signals):
         return "a finding of another fix is open on the case"
     if "open" in (await ctem_accepted_risk_fixed.source_states(db, signals, case)).values():
         return "a finding of the case is open at its source"
@@ -60,14 +61,10 @@ async def _held_open(db: AsyncSession, case: CtemCase, row: CtemAcceptedRisk, *,
 
     A signal two entries only hold together counts for both; one that others hold without *row* does not.
     """
-    from app.services.ctem.risks import accepted_risks as ledger
-    from app.services.ctem.risks.accepted_risk_edit import _held_signals
-    from app.services.ctem.scoping import acceptance_cover
-
     entry = ledger.entry_of(row)
     own = {str(row.id), str(case.id)}
     named: list[tuple[CtemSignal, bool]] = []
-    async for signal in _held_signals(db, row.organization_id, true()):
+    async for signal in accepted_risk_edit._held_signals(db, row.organization_id, true()):
         params = (signal.decision or {}).get("reason_params")
         recorded = isinstance(params, dict) and bool(own & {params.get("entry_id"), params.get("case_id")})
         if recorded or ledger.names_flaw_of(entry, signal):
@@ -92,14 +89,12 @@ async def _held_open(db: AsyncSession, case: CtemCase, row: CtemAcceptedRisk, *,
 
 
 def _put_back(db: AsyncSession, case: CtemCase, row: CtemAcceptedRisk, *, now: datetime, events: Any = None) -> None:
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import accepted_risks as ledger
-    from app.services.ctem.scoping import case_history
-
     row.ended_at, row.recheck_at = None, row.expires_at
-    ledger._log(row, "edited", actor=SYSTEM_ACTOR, at=now, reason=ctem_accepted_risk_fixed.RESTORED)
+    ledger._log(row, "edited", actor=system_actor.SYSTEM_ACTOR, at=now, reason=ctem_accepted_risk_fixed.RESTORED)
     ledger._forget(db)
-    db.add(case_history.transition(case, ctem_accepted_risk_fixed.ACCEPTED, now, reason=ctem_accepted_risk_fixed.RESTORED))
+    db.add(
+        case_history.transition(case, ctem_accepted_risk_fixed.ACCEPTED, now, reason=ctem_accepted_risk_fixed.RESTORED)
+    )
     case.resolution_kind = None
     case.accepted_reason, case.accepted_until = row.reason, row.expires_at
     logger.info("CTEM #6841: case %s is accepted again under entry %s", case.id, row.id)
@@ -114,10 +109,6 @@ async def restore(db: AsyncSession, case: CtemCase, *, now: datetime, events: An
     Every open member must be what the entry covers, and no signal of the case may bring a new fact. Otherwise the
     caller reopens the case as any other. The members are already set open; the caller holds the row and commits.
     """
-    from app.services.ctem.risks import accepted_risks as ledger
-    from app.services.ctem.scoping import acceptance_cover
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-
     row = await ctem_accepted_risk_fixed.newest_entry(db, case.id)
     if row is None or not ctem_accepted_risk_fixed._restorable(row, case, now):
         return False
@@ -129,10 +120,10 @@ async def restore(db: AsyncSession, case: CtemCase, *, now: datetime, events: An
     if not all(ledger.weighs(entry, signal) for signal in signals):
         return False
     issues = {issue for item in entry.items for issue in item.issues}
-    if any(source != SIGNAL_SOURCE and f"{source}:{ref}" not in issues for source, ref in back):
+    if any(source != case_link.SIGNAL_SOURCE and f"{source}:{ref}" not in issues for source, ref in back):
         return False
     for signal in signals:
-        if (SIGNAL_SOURCE, str(signal.id)) not in back or ledger.source_issue_of(signal) in issues:
+        if (case_link.SIGNAL_SOURCE, str(signal.id)) not in back or ledger.source_issue_of(signal) in issues:
             continue
         reading = await acceptance_cover.covering(db, signal, vertical=row.vertical, now=now, entries=(entry,))
         if not reading.held or reading.unread:
@@ -147,9 +138,6 @@ async def restore_for(db: AsyncSession, signal: CtemSignal, *, vertical: str, no
     A signal of no case yet: a new sighting of the flaw, or one the entry held. ``None`` when no such entry covers it.
     When the devices could not be compared the answer says so and nothing is restored: the signal waits.
     """
-    from app.services.ctem.risks import accepted_risks as ledger
-    from app.services.ctem.scoping import acceptance_cover, open_cases
-
     risk = CtemAcceptedRisk
     found = await db.execute(
         select(risk)
@@ -165,10 +153,16 @@ async def restore_for(db: AsyncSession, signal: CtemSignal, *, vertical: str, no
         .order_by(risk.created_at, risk.id)
     )
     ended = [row for row in found.scalars() if ctem_accepted_risk_fixed.ended_as_fixed(row)]
-    if not ended or (await ctem_accepted_risk_fixed.source_states(db, [signal])).get(signal.id) in ctem_accepted_risk_fixed._SETTLED:
+    if (
+        not ended
+        or (await ctem_accepted_risk_fixed.source_states(db, [signal])).get(signal.id)
+        in ctem_accepted_risk_fixed._SETTLED
+    ):
         return None
     for row in ended:
-        reading = await acceptance_cover.covering(db, signal, vertical=vertical, now=now, entries=(ledger.entry_of(row),))
+        reading = await acceptance_cover.covering(
+            db, signal, vertical=vertical, now=now, entries=(ledger.entry_of(row),)
+        )
         if not reading.held:
             continue
         if reading.unread:

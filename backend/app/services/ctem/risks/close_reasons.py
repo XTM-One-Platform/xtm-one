@@ -15,6 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import signal_facts, signal_names
+from app.services.ctem.core import clock, system_actor
+from app.services.ctem.risks import accepted_risks
 
 if TYPE_CHECKING:
     from app.services.ctem.assets.case_signal_devices import SignalNames
@@ -72,9 +75,9 @@ class Verdict:
 
 async def names_of(db: AsyncSession, case: Any, signals: list[Any]) -> SignalNames:
     """The names of the case's *signals* (#6688, #6773); raises when a device cannot be told: nothing closes on a guess."""
-    from app.services.ctem.assets.signal_names import signal_names
-
-    return await signal_names(db, getattr(case, "organization_id", None), signals, strict=True, former=True)
+    return await signal_names.signal_names(
+        db, getattr(case, "organization_id", None), signals, strict=True, former=True
+    )
 
 
 #: Evidence recorded when every member issue closed at source.
@@ -110,14 +113,11 @@ def is_source_close(
     the usual reason is told by the mark it left at the instant of the event, *at* (#6882). An archived asset is not
     one: its source stopped reading it, nothing says the finding is gone.
     """
-    from app.services.ctem.core.clock import as_utc
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-
-    if kind != "issue_closed" or actor != SYSTEM_ACTOR:
+    if kind != "issue_closed" or actor != system_actor.SYSTEM_ACTOR:
         return False
     if (said := str(reason or "")).startswith(SOURCE_CLOSE):
         return True
-    closed_at = as_utc(at)
+    closed_at = clock.as_utc(at)
     return bool(mark) and closed_at is not None and mark == closed_at.isoformat() and not said.startswith(ARCHIVED)
 
 
@@ -156,13 +156,12 @@ async def source_closed(db: AsyncSession, members: Collection[tuple[uuid.UUID, s
 
 async def _marks(db: AsyncSession, refs: Collection[str]) -> dict[str, str]:
     """The ``closed_at_source`` mark of the signals among the member *refs*, read by primary key."""
-    from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
-    from app.services.ctem.risks.accepted_risks import person_id
-
-    ids = sorted({key for ref in refs if ref.startswith(f"{SIGNAL_SOURCE}:") and (key := person_id(ref[7:]))})
+    ids = sorted(
+        {key for ref in refs if ref.startswith(f"{SIGNAL_SOURCE}:") and (key := accepted_risks.person_id(ref[7:]))}
+    )
     out: dict[str, str] = {}
     for start in range(0, len(ids), CASES_PER_STATEMENT):
-        mark = CtemSignal.decision[CLOSED_AT_SOURCE].astext
+        mark = CtemSignal.decision[signal_facts.CLOSED_AT_SOURCE].astext
         wanted = CtemSignal.id.in_(ids[start : start + CASES_PER_STATEMENT])
         found = await db.execute(select(CtemSignal.id, mark).where(wanted, mark.is_not(None)))
         out |= {f"{SIGNAL_SOURCE}:{key}": said for key, said in found.all()}

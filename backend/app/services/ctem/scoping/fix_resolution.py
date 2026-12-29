@@ -10,7 +10,7 @@ from typing import Any
 
 from app.models.ctem_case import REMEDIATION_KINDS
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets import finding_reference, signal_facts
 from app.services.ctem.assets.signal_facts import PRODUCT_KEYS
 from app.services.ctem.core.folded_text import fold
 from app.services.ctem.risks import case_events, case_keys
@@ -18,6 +18,7 @@ from app.services.ctem.scoping import (
     case_fix,
     control_signals,
     coverage_causes,
+    exposure_title,
     finding_families,
     pending_events,
     threat_keys,
@@ -62,9 +63,11 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
         # #3824: quantum-vulnerable cryptography is one migration per subject, whatever path reported it,
         # so the OpenCTI certificate and the OpenAEV TLS result on one host meet on one case.
         return case_fix.CaseFix(
-            key=pending_events.bounded_key(f"{finding_families.MIGRATE_CRYPTOGRAPHY}:{signal.subject_kind}/{case_keys.norm(signal.subject_ref)}"),
+            key=pending_events.bounded_key(
+                f"{finding_families.MIGRATE_CRYPTOGRAPHY}:{signal.subject_kind}/{case_keys.norm(signal.subject_ref)}"
+            ),
             kind=finding_families.MIGRATE_CRYPTOGRAPHY,
-            title=_TITLES[finding_families.MIGRATE_CRYPTOGRAPHY].format(subject=subject)[:case_events.COLUMN_MAX],
+            title=_TITLES[finding_families.MIGRATE_CRYPTOGRAPHY].format(subject=subject)[: case_events.COLUMN_MAX],
         )
     package = str(evidence.get("affected_package") or "").strip()
     fixed = str(evidence.get("fixed_version") or "").strip()[:100]
@@ -76,7 +79,7 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
         return case_fix.CaseFix(
             key=pending_events.bounded_key(f"{family}{case_keys.norm(fixed)}"),
             kind="upgrade",
-            title=f"Upgrade {package} to {fixed} in {repository}"[:case_events.COLUMN_MAX],
+            title=f"Upgrade {package} to {fixed} in {repository}"[: case_events.COLUMN_MAX],
             fixed_version=fixed,
             family=family if len(family) < case_events.COLUMN_MAX else "",
         )
@@ -87,7 +90,7 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
         return case_fix.CaseFix(
             key=pending_events.bounded_key(f"{family}{case_keys.norm(fixed)}"),
             kind="upgrade",
-            title=f"Upgrade {package} to {fixed}"[:case_events.COLUMN_MAX],
+            title=f"Upgrade {package} to {fixed}"[: case_events.COLUMN_MAX],
             fixed_version=fixed,
             family=family if len(family) < case_events.COLUMN_MAX else "",
         )
@@ -97,7 +100,9 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
         # reference; an open case on the reference's key is still joined.
         product = signal_product(signal)
         if not product:
-            return case_fix.CaseFix(key=legacy, kind="upgrade", title=f"Upgrade {subject} to a fixed version"[:case_events.COLUMN_MAX])
+            return case_fix.CaseFix(
+                key=legacy, kind="upgrade", title=f"Upgrade {subject} to a fixed version"[: case_events.COLUMN_MAX]
+            )
         # The title keeps a plain subject's own words; a composite one is shown by the product.
         shown = (
             subject
@@ -113,13 +118,12 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
         return case_fix.CaseFix(
             key=key,
             kind="upgrade",
-            title=title[:case_events.COLUMN_MAX],
+            title=title[: case_events.COLUMN_MAX],
             fixed_version=fixed or None,
             aliases=(legacy,) if legacy != key else (),
         )
-    from app.services.ctem.assets.finding_reference import finding_ref_id
 
-    finding = finding_ref_id(signal.subject_ref)
+    finding = finding_reference.finding_ref_id(signal.subject_ref)
     # #4418: an OpenAEV finding that names no asset keys on the finding, never on the asset axis.
     axis = "finding" if finding else signal.subject_kind
     key = pending_events.bounded_key(f"{kind}:{axis}/{case_keys.norm(finding or signal.subject_ref)}")
@@ -129,14 +133,18 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
         # internal id; an open case on the former name key (its name, its label or one of its aliases) is
         # still joined, and gets the id key added there.
         names = [signal.subject_ref, signal.subject_label, *(evidence.get("threat_aliases") or [])]
-        former = [pending_events.bounded_key(f"{kind}:{axis}/{case_keys.norm(n)}") for n in names if isinstance(n, str) and case_keys.norm(n)]
+        former = [
+            pending_events.bounded_key(f"{kind}:{axis}/{case_keys.norm(n)}")
+            for n in names
+            if isinstance(n, str) and case_keys.norm(n)
+        ]
         # #6138: a PIR desk signal that named another object (the report it read) as its source keys on its
         # threat; a case opened on that source key before is still joined, and gets the threat key added.
         former += threat_keys.opencti_source_aliases(signal, kind)
         return case_fix.CaseFix(
             key=threat,
             kind=kind,
-            title=_TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:case_events.COLUMN_MAX],
+            title=_TITLES.get(kind, "Remediate {subject}").format(subject=subject)[: case_events.COLUMN_MAX],
             aliases=tuple(dict.fromkeys(k for k in former if k != threat)),
         )
     canonical_threat = threat_keys.normalized_threat_key(key) if signal.subject_kind == "threat" else key
@@ -146,7 +154,7 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
         return case_fix.CaseFix(
             key=pending_events.bounded_key(canonical_threat),
             kind=kind,
-            title=_TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:case_events.COLUMN_MAX],
+            title=_TITLES.get(kind, "Remediate {subject}").format(subject=subject)[: case_events.COLUMN_MAX],
             aliases=(key,),
         )
     if kind == "manual" and signal.subject_kind == "vulnerability":
@@ -157,7 +165,10 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
             aliases = (key,) if key != exposure else ()
             return with_product_fixes(
                 case_fix.CaseFix(
-                    key=exposure, kind=kind, title=_TITLES[kind].format(subject=subject)[:case_events.COLUMN_MAX], aliases=aliases
+                    key=exposure,
+                    kind=kind,
+                    title=_TITLES[kind].format(subject=subject)[: case_events.COLUMN_MAX],
+                    aliases=aliases,
                 ),
                 evidence,
             )
@@ -180,7 +191,7 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
                 case_fix.CaseFix(
                     key=canonical,
                     kind=kind,
-                    title=f"Patch {cve}"[:case_events.COLUMN_MAX],
+                    title=f"Patch {cve}"[: case_events.COLUMN_MAX],
                     aliases=(named_fix.key,),
                     extra_keys=(named_fix.key,),
                 ),
@@ -201,7 +212,10 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
         named_subject = signal.subject_kind == "vulnerability" and not subject.startswith("vulnerability--")
         shown = subject if subject and named_subject else cve
         return with_product_fixes(
-            case_fix.CaseFix(key=canonical, kind=kind, title=f"Patch {shown}"[:case_events.COLUMN_MAX], aliases=aliases), evidence
+            case_fix.CaseFix(
+                key=canonical, kind=kind, title=f"Patch {shown}"[: case_events.COLUMN_MAX], aliases=aliases
+            ),
+            evidence,
         )
     control = control_signals.control_fix_of(signal)
     if control is not None:
@@ -215,21 +229,21 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
     if path == "control_decay" and str(evidence.get("state") or "") == control_signals.NEVER_MEASURED and asset:
         # #3202: a first measurement is one action for every never-measured asset of a group.
         return control_signals.first_measurement_fix(signal)
-    decay = control_signals.CONTROL_DECAY_TITLES.get(str(evidence.get("state") or "")) if path == "control_decay" else None
+    decay = (
+        control_signals.CONTROL_DECAY_TITLES.get(str(evidence.get("state") or "")) if path == "control_decay" else None
+    )
     if decay and asset:
-        return case_fix.CaseFix(key=key, kind=kind, title=decay.format(asset=asset)[:case_events.COLUMN_MAX])
+        return case_fix.CaseFix(key=key, kind=kind, title=decay.format(asset=asset)[: case_events.COLUMN_MAX])
     if kind in NO_VERSION_REMEDIATIONS and asset and subject.startswith(f"{asset}:"):
         # #5584: a control or coverage case is titled on its subject, never on the reason the source
         # appended to the label ("<device>: the version is unknown"): no version text on these cases.
         subject = asset
     if kind == "close_exposure":
         # #6700: a new asset is no exposure: its case is titled on what was read on it, never on the source's label.
-        from app.services.ctem.scoping.exposure_title import opening_title
-
-        observed = opening_title(signal)
+        observed = exposure_title.opening_title(signal)
         if observed is not None:
             return case_fix.CaseFix(key=key, kind=kind, title=observed)
-    title = _TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:case_events.COLUMN_MAX]
+    title = _TITLES.get(kind, "Remediate {subject}").format(subject=subject)[: case_events.COLUMN_MAX]
     return case_fix.CaseFix(key=key, kind=kind, title=title)
 
 
@@ -262,11 +276,11 @@ def device_fix_of(signal: Any) -> case_fix.CaseFix | None:
             # A bare identifier (a KB id, a version) reads as the fix to apply to the product.
             title = f"Apply {update} to {product}"
         key = pending_events.bounded_key(f"{FIX_KEY_PREFIX}{case_keys.norm(product) or '-'}/{case_keys.norm(update)}")
-        return case_fix.CaseFix(key=key, kind="patch", title=title[:case_events.COLUMN_MAX])
+        return case_fix.CaseFix(key=key, kind="patch", title=title[: case_events.COLUMN_MAX])
     fixed = case_fix.plain_fix(evidence.get("fixed_version"))
     if fixed and product:
         key = pending_events.bounded_key(f"{FIX_KEY_PREFIX}{case_keys.norm(product)}/{case_keys.norm(fixed)}")
-        return case_fix.CaseFix(key=key, kind="patch", title=f"Apply {fixed} to {product}"[:case_events.COLUMN_MAX])
+        return case_fix.CaseFix(key=key, kind="patch", title=f"Apply {fixed} to {product}"[: case_events.COLUMN_MAX])
     return None
 
 
@@ -290,7 +304,7 @@ def source_fix_of(evidence: dict[str, Any]) -> case_fix.CaseFix | None:
     return case_fix.CaseFix(
         key=pending_events.bounded_key(key),
         kind=kind,
-        title=title[:case_events.COLUMN_MAX],
+        title=title[: case_events.COLUMN_MAX],
         fixed_version=fixed,
         fixed_versions=platform_fixes_of(fix.get("fixed_versions")),
     )

@@ -31,6 +31,18 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import (
+    ambiguous_names,
+    case_findings,
+    case_products,
+    fixed_version,
+    source_issue,
+    validated_versions,
+)
+from app.services.ctem.assets import case_assets as ctem_case_assets
+from app.services.ctem.assets import case_versions as ctem_case_versions
+from app.services.ctem.core import case_header_text
+
 #: The key a case row carries its marks under until they are reconciled; never served.
 MARKS = "_version_marks"
 #: ``version_unverified_code``: no running version was reported, or OpenCTI cannot place the one reported.
@@ -65,15 +77,13 @@ def is_reported(version: Any) -> bool:
     ``ctem_fixed_version.parse_version`` cannot order (``Tahoe 26.7``, ``Windows 11 23H2``) holds a number
     and no placeholder word.
     """
-    from app.services.ctem.assets.fixed_version import parse_version
-
     for part in str(version or "").split(","):
         text = part.strip()
         if not text:
             continue
         if {w.strip("()[].:;") for w in text.casefold().split()} & _PLACEHOLDERS:
             continue
-        if parse_version(text) is not None or any(c.isdigit() for c in text):
+        if fixed_version.parse_version(text) is not None or any(c.isdigit() for c in text):
             return True
     return False
 
@@ -102,13 +112,11 @@ def _products_of(issue: Any) -> list[str]:
 
 def same_product(left: Iterable[str], right: Iterable[str]) -> bool:
     """Whether two sides are about one product: compared only when both name one (pure)."""
-    from app.services.ctem.assets.case_products import is_case_product
-
     a, b = _names(left), _names(right)
     if not a or not b:
         return True
-    return any(is_case_product({"software": x, "software_product": x}, b) for x in a) or any(
-        is_case_product({"software": x, "software_product": x}, a) for x in b
+    return any(case_products.is_case_product({"software": x, "software_product": x}, b) for x in a) or any(
+        case_products.is_case_product({"software": x, "software_product": x}, a) for x in b
     )
 
 
@@ -119,8 +127,6 @@ def _is_repository(name: str | None, issue: Any) -> bool:
 
 def _reported_outcomes(issue: Any) -> tuple[list[str], list[str]]:
     """``(every running version OpenCTI was asked about, those it cannot place)``, placeholders left out (pure)."""
-    from app.services.ctem.assets import source_issue
-
     facts = [f for f in source_issue.version_facts(getattr(issue, "version_outcomes", None)) if is_reported(f.version)]
     return (
         [str(f.version).strip() for f in facts],
@@ -158,11 +164,9 @@ def _member_readings(issue: Any) -> list[dict[str, Any]]:
 
 
 def _validation_readings(validations: Any) -> list[dict[str, Any]]:
-    from app.services.ctem.assets.validated_versions import validated_versions
-
     return [
         _reading(VALIDATION, row["asset"] or None, row["version"], products=_names([row["product"]]), at=row["at"])
-        for row in validated_versions(validations)
+        for row in validated_versions.validated_versions(validations)
         if is_reported(row["version"])
     ]
 
@@ -280,14 +284,14 @@ def _asset_of(item: Mapping[str, Any], names: Mapping[str, Any]) -> str | None:
 
 def _settled(names: Mapping[str, Any], aliases: Mapping[str, list[str]]) -> dict[str, str]:
     """Per shared name, the asset the case settled it on (``ambiguous_names.settle_ambiguous``, the page's rule; pure)."""
-    from app.services.ctem.assets.ambiguous_names import settle_ambiguous
-
     assets = names.get("assets") or {}
     out: dict[str, str] = {}
     for name, several in (names.get("shared") or {}).items():
         given = [name, *aliases.get(name, ())]
         certain = {n: (str(a), n) for n in given if (a := assets.get(n)) and a != AMBIGUOUS}
-        if hit := settle_ambiguous(given, certain, {name: [(i, name) for i in several["asset_ids"]]}).get(name):
+        if hit := ambiguous_names.settle_ambiguous(
+            given, certain, {name: [(i, name) for i in several["asset_ids"]]}
+        ).get(name):
             out[name] = hit[0]
     return out
 
@@ -412,12 +416,10 @@ def request_text(text: Any) -> str | None:
     ``ctem_case_header_text.header_text`` cleans it (no id, no tool name); it is cut at the end of a sentence,
     else of a word.
     """
-    from app.services.ctem.core.case_header_text import header_text, sentence_ends
-
-    shown = header_text(text)
+    shown = case_header_text.header_text(text)
     if shown is None or len(shown) <= REQUEST_TEXT_MAX:
         return shown
-    ends = [end for end in sentence_ends(shown) if end <= REQUEST_TEXT_MAX]
+    ends = [end for end in case_header_text.sentence_ends(shown) if end <= REQUEST_TEXT_MAX]
     if ends:
         return shown[: ends[-1]]
     return shown[: REQUEST_TEXT_MAX - 1].rsplit(" ", 1)[0].rstrip(" ,:;.-") + "\u2026"
@@ -431,8 +433,6 @@ def version_requests(events: Iterable[Any]) -> list[dict[str, Any]]:
     its machine still answers what it was asked for. *events* are the case events in any order, ``evidence``
     read as such or, on the list's slim rows, as ``asked_on``.
     """
-    from app.services.ctem.assets.case_assets import evidence_host_parts
-
     asked: dict[str, dict[str, Any]] = {}
     rows = [e for e in events if getattr(e, "kind", None) == "evidence_request"]
     for event in sorted(rows, key=lambda e: _stamp(getattr(e, "at", None))):
@@ -448,7 +448,7 @@ def version_requests(events: Iterable[Any]) -> list[dict[str, Any]]:
         on = getattr(event, "asked_on", None) or getattr(event, "evidence", None)
         asked[key] = {
             "open": True,
-            "hosts": list(dict.fromkeys(evidence_host_parts(on)[0])),
+            "hosts": list(dict.fromkeys(ctem_case_assets.evidence_host_parts(on)[0])),
             "text": request_text(what) if sure else None,
             "at": _stamp(getattr(event, "at", None)),
         }
@@ -638,9 +638,6 @@ async def read_facts(
     one), the names, then the source device ids of the ambiguous ones. A store that cannot be read raises: the
     rows then say they were not read.
     """
-    from app.services.ctem.assets import case_assets as ctem_case_assets
-    from app.services.ctem.assets import case_versions as ctem_case_versions
-
     out: dict[str, dict[str, Any]] = {
         case_id: {"names": {"assets": {}, "devices": {}}, "findings": []} for case_id in cases
     }
@@ -680,7 +677,6 @@ async def _read_findings(
     from sqlalchemy import func
 
     from app.models.ctem_signal import CtemSignal as S
-    from app.services.ctem.assets import case_findings, case_products
 
     found = await db.execute(
         select(S.case_id, func.lower(S.source_provider), S.source_external_id).where(
@@ -710,7 +706,6 @@ async def _read_findings(
 async def _assets_by_device(db: AsyncSession, organization_id: uuid.UUID, ids: list[str]) -> dict[str, str]:
     """Per source device id the cases' signals carry, the one inventory asset it belongs to (#5987)."""
     from app.models.ctem_signal import CtemSignal as S
-    from app.services.ctem.assets import case_assets as ctem_case_assets
 
     device = S.evidence["device_id"].astext
     found = await db.execute(

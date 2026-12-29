@@ -11,12 +11,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.assets import signal_facts
+from app.services.ctem.assets import case_versions, fixed_version, primary_assets, signal_facts
 from app.services.ctem.assets.signal_facts import CVE_ID
 from app.services.ctem.core.folded_text import fold
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events, case_keys
-from app.services.ctem.scoping import admission, case_relevance, fix_resolution, pending_events
+from app.services.ctem.scoping import (
+    accepted_sightings,
+    admission,
+    advisory_members,
+    case_relevance,
+    fix_resolution,
+    opening_pause,
+    pending_events,
+    scope_gate,
+    stale_decisions,
+)
 from app.services.ctem.scoping import join_keys as ctem_join_keys
 from app.services.ctem.scoping import open_cases as ctem_open_cases
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
@@ -28,11 +38,12 @@ def signal_member_assets(signal: Any) -> list[str]:
     The assets its gate decision proved (:func:`ctem_primary_assets.decision_assets`, a name-only hop
     left out) and the assets its evidence names.
     """
-    from app.services.ctem.assets.primary_assets import decision_assets
-
     evidence = getattr(signal, "evidence", None)
     evidence = evidence if isinstance(evidence, dict) else {}
-    names = [*decision_assets(getattr(signal, "decision", None)), *signal_facts.evidence_values(evidence, ctem_join_keys.ASSET_KEYS)]
+    names = [
+        *primary_assets.decision_assets(getattr(signal, "decision", None)),
+        *signal_facts.evidence_values(evidence, ctem_join_keys.ASSET_KEYS),
+    ]
     return list(dict.fromkeys(fold(n) for n in names if fold(n)))
 
 
@@ -52,9 +63,8 @@ async def upgrade_join_refused(db: AsyncSession, signal: Any, case: Any) -> bool
         return False
     if not signal_member_assets(signal):
         return False
-    from app.services.ctem.assets.case_versions import running_asset_names
 
-    return runs_none_of(signal, await running_asset_names(db, case))
+    return runs_none_of(signal, await case_versions.running_asset_names(db, case))
 
 
 def reached_assets(signal: Any) -> list[str]:
@@ -152,7 +162,6 @@ async def covering_case(db: AsyncSession, signal: CtemSignal, *, vertical: str =
     fix = fix_resolution.fix_of(signal)
     if fix.kind != "upgrade" or not fix.fixed_version:
         return None
-    from app.services.ctem.assets.fixed_version import compare_versions
 
     wanted = {fix.key, case_keys.canonical_key(fix.key), *fix.aliases}
     for case in cases:
@@ -162,7 +171,7 @@ async def covering_case(db: AsyncSession, signal: CtemSignal, *, vertical: str =
         same = any(k in wanted or case_keys.canonical_key(k) in wanted for k in keys)
         if not same and not (fix.family and any(k.startswith(fix.family) for k in keys)):
             continue
-        if compare_versions(fix.fixed_version, case.fixed_version) in (-1, 0):
+        if fixed_version.compare_versions(fix.fixed_version, case.fixed_version) in (-1, 0):
             return case
     return None
 
@@ -192,7 +201,6 @@ async def join_held_signal(
     in_case = getattr(signal, "case_id", None) is not None
     if in_case or decision.get("outcome") != "watchlist" or held not in admission.ADMISSION_HOLD_CODES:
         return None
-    from app.services.ctem.scoping import opening_pause
 
     if not await opening_pause.is_on(db, vertical):
         return None
@@ -203,9 +211,11 @@ async def join_held_signal(
     fix = fix_resolution.fix_of(signal)
     # #5935: a device accepted as a risk for this CVE or fix joins no covering case either: the held signal
     # stays on the watchlist, now on the acceptance, and the accepted case records the sighting.
-    from app.services.ctem.scoping.accepted_sightings import hold_on_accepted
 
-    if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now or datetime.now(UTC)) is not None:
+    if (
+        await accepted_sightings.hold_on_accepted(db, signal, fix, vertical=vertical, now=now or datetime.now(UTC))
+        is not None
+    ):
         return None
     cve_join = case.remediation_kind == "patch"
     # A CVE case keeps its own keys (#5760): a device's patch key would title nothing on it.
@@ -220,9 +230,9 @@ async def join_held_signal(
         **extra,
         "outcome": "case",
         "state": "confirmed",
-        "reason": f"joined open case {held_key}; admission thresholds not applied"[:case_events.COLUMN_MAX],
+        "reason": f"joined open case {held_key}; admission thresholds not applied"[: case_events.COLUMN_MAX],
         "reason_code": admission.JOINED_OPEN_CASE_CODE,
-        "reason_params": {"case_key": held_key[:case_events.COLUMN_MAX], "held_on": held},
+        "reason_params": {"case_key": held_key[: case_events.COLUMN_MAX], "held_on": held},
     }
     at = now or datetime.now(UTC)
     if not await link_signal(db, signal, case, vertical=vertical, events=events, now=at, created=False):
@@ -247,16 +257,13 @@ async def join_threat_hits(
     account), no open case holds its threat, or case opening is paused (#1951): hits alone never
     open a case. The caller commits.
     """
-    from app.services.ctem.scoping.scope_gate import pir_desk_hits
-
-    if not pir_desk_hits(
+    if not scope_gate.pir_desk_hits(
         getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")
     ):
         return None
     decision = signal.decision if isinstance(signal.decision, dict) else {}
     if getattr(signal, "case_id", None) is not None or decision.get("outcome") == "discarded":
         return None
-    from app.services.ctem.scoping import opening_pause
 
     if not await opening_pause.is_on(db, vertical):
         return None
@@ -273,10 +280,13 @@ async def join_threat_hits(
         "outcome": "case",
         "state": "confirmed",
         "reason": f"joined open case {held_key}: PIR desk hits join their threat's case, asset match not required"[
-            :case_events.COLUMN_MAX
+            : case_events.COLUMN_MAX
         ],
         "reason_code": admission.JOINED_OPEN_CASE_CODE,
-        "reason_params": {"case_key": held_key[:case_events.COLUMN_MAX], "held_on": str(decision.get("reason_code") or "")},
+        "reason_params": {
+            "case_key": held_key[: case_events.COLUMN_MAX],
+            "held_on": str(decision.get("reason_code") or ""),
+        },
     }
     at = now or datetime.now(UTC)
     if not await link_signal(db, signal, case, vertical=vertical, events=events, now=at, created=False):
@@ -285,7 +295,12 @@ async def join_threat_hits(
 
 
 async def flag_decisions_on_join(
-    db: AsyncSession, signal: CtemSignal, case: CtemCase, *, events: pending_events.PendingEvents | None = None, now: datetime
+    db: AsyncSession,
+    signal: CtemSignal,
+    case: CtemCase,
+    *,
+    events: pending_events.PendingEvents | None = None,
+    now: datetime,
 ) -> list[Any]:
     """Flag the open decisions of *case* a joining *signal* outdates (#5169); the flagged items.
 
@@ -296,11 +311,9 @@ async def flag_decisions_on_join(
     that flags one asks the loop to run at once, one ask per burst of joins; the
     callers skip a signal that folded into a member, which brings no new fact.
     """
-    from app.services.ctem.scoping.stale_decisions import flag_on_join, request_recheck
-
-    flagged = await flag_on_join(db, case, signal_id=str(signal.id), now=now)
+    flagged = await stale_decisions.flag_on_join(db, case, signal_id=str(signal.id), now=now)
     if flagged and events is not None:
-        await request_recheck(db, case, events, signals=[str(signal.id)], decisions=flagged, now=now)
+        await stale_decisions.request_recheck(db, case, events, signals=[str(signal.id)], decisions=flagged, now=now)
     return flagged
 
 
@@ -321,8 +334,6 @@ async def link_signal(
     row, no new "A signal joined the case" row; the signal is still linked to the case. #6580: a finding
     known by its GHSA id alone folds on its advisory identity.
     """
-    from app.services.ctem.scoping import advisory_members
-
     member = None if created else await advisory_members.open_member_like(db, signal, case.id)
     if member is not None:
         advisory_members.fold_into_member(member, signal, now=now)

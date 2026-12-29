@@ -73,5 +73,7 @@ def request_loop(
     if events is not None:
         data = pending_events.case_data(case)
         data["requested_by"] = actor
-        events.add(CASE_RESCOPE_REQUESTED, data, pending_events.event_id_of(CASE_RESCOPE_REQUESTED, case, now.isoformat()))
+        events.add(
+            CASE_RESCOPE_REQUESTED, data, pending_events.event_id_of(CASE_RESCOPE_REQUESTED, case, now.isoformat())
+        )
     return True

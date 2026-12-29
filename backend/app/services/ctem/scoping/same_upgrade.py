@@ -6,6 +6,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.ctem.risks import case_keys
+from app.services.ctem.scoping import fix_resolution, scoped_join
+
 #: An agent closing a case as out of scope at scoping (#2675): no validation is owed then.
 NOT_RELEVANT = "not_relevant"
 
@@ -58,16 +61,12 @@ def decision_of_signal(signal: Any) -> dict[str, Any]:
 
 def other_fix(signal: Any, case: Any) -> str | None:
     """The key of *signal*'s own fix when the scoped join put it on *case*, which does not hold that fix (pure)."""
-    from app.services.ctem.risks.case_keys import canonical_key
-    from app.services.ctem.scoping.fix_resolution import fix_of
-    from app.services.ctem.scoping.scoped_join import JOINED_SCOPED_CASE_CODE, scoped_path
-
     joined = decision_of_signal(signal).get("joined_case")
-    if not isinstance(joined, dict) or joined.get("reason_code") != JOINED_SCOPED_CASE_CODE:
+    if not isinstance(joined, dict) or joined.get("reason_code") != scoped_join.JOINED_SCOPED_CASE_CODE:
         return None
     params = joined.get("reason_params")
-    if not isinstance(params, dict) or params.get("case_id") != str(case.id) or scoped_path(signal):
+    if not isinstance(params, dict) or params.get("case_id") != str(case.id) or scoped_join.scoped_path(signal):
         return None
-    fix = fix_of(signal)
-    held = {canonical_key(str(k)) for k in case.keys or []}
-    return None if held & {canonical_key(k) for k in (fix.key, *fix.aliases)} else fix.key
+    fix = fix_resolution.fix_of(signal)
+    held = {case_keys.canonical_key(str(k)) for k in case.keys or []}
+    return None if held & {case_keys.canonical_key(k) for k in (fix.key, *fix.aliases)} else fix.key

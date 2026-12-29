@@ -35,9 +35,11 @@ from sqlalchemy import String, any_, bindparam, literal, select, union
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.assets import opaque_ids
+from app.services.ctem.assets import ambiguous_names, finding_subject, object_references, opaque_ids, product_keys
+from app.services.ctem.assets import fixed_version as ctem_fixed_version
 from app.services.ctem.assets import version_verdict as versions_of
 from app.services.ctem.assets.product_identity import DISTRIBUTION_PREFIXES
+from app.services.ctem.core import cpu_lanes
 from app.services.inventory import systems
 
 #: The order a link source is shown in when several reach the same primary asset: a person's first.
@@ -127,12 +129,15 @@ def decision_assets(decision: Any) -> list[str]:
     # workstations) is a possible exposure in the record, never one of the case's assets. Read at
     # each view build, so the cases built before this change are cleaned with no backfill.
     names += [hop.get("asset") for hop in hops if proven_hop(hop)]
-    from app.services.ctem.assets.object_references import object_reference
 
     # #4418, #6699: an OpenAEV reference (``openaev finding <id>``) an older decision matched as an inventory
     # row is never an asset of the case; read at each view build, so the stored decisions need no backfill.
     return list(
-        dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip() and not object_reference(n))
+        dict.fromkeys(
+            str(n).strip()
+            for n in names
+            if isinstance(n, str) and n.strip() and not object_references.object_reference(n)
+        )
     )
 
 
@@ -153,10 +158,6 @@ def decision_assets_cut(decision: Any) -> bool:
     return total > len(kept) and any(proven_hop(hop) for hop in kept)
 
 
-
-
-
-
 def _unmatched_and_images(decision: Any, signal: Any) -> tuple[list[str], list[str]]:
     """A gate decision's hosts not in the inventory, and apart the images it could not read (#2890, #6672)."""
     reconcile = decision.get("reconcile") if isinstance(decision, dict) else None
@@ -170,10 +171,9 @@ def _unmatched_and_images(decision: Any, signal: Any) -> tuple[list[str], list[s
     listed = [n for n in dict.fromkeys(names("unmatched_assets")) if not opaque_ids.is_opaque_identifier(n)]
     images = names("images_not_read")
     if signal is not None:
-        from app.services.ctem.assets import finding_subject
-        from app.services.ctem.assets.object_references import is_asset_reference
-
-        if is_asset_reference(getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None)):
+        if object_references.is_asset_reference(
+            getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None)
+        ):
             return [], images  # #6699: every name of the evidence is the one asset the case already lists
         subject = finding_subject.subject_of(
             getattr(signal, "source_provider", None), getattr(signal, "evidence", None)
@@ -919,11 +919,9 @@ def device_platform(os_family: str) -> str | None:
 
 
 def _platform_of_ref(ref: str) -> str | None:
-    from app.services.ctem.assets.fixed_version import platform_of_software
-
     text = str(ref or "")
     cpe = text if text.strip().lower().startswith("cpe:") else ""
-    return platform_of_software("" if cpe else text, None, cpe or None)
+    return ctem_fixed_version.platform_of_software("" if cpe else text, None, cpe or None)
 
 
 def platform_compatible(ref: str, os_family: str) -> bool:
@@ -1464,11 +1462,12 @@ class PrimaryAssetIndex:
         contested = wanted & shared.keys()
         if not contested:
             return frozenset(holding), {}
-        from app.services.ctem.assets.ambiguous_names import settle_ambiguous
 
         sure = {k: (str(marks[k][0]), k) for k in wanted if len(marks.get(k, ())) == 1}
         own = {int(asset) for asset, _ in sure.values()}
-        settled = settle_ambiguous(sorted(wanted), sure, {k: [(str(i), k) for i in shared[k]] for k in contested})
+        settled = ambiguous_names.settle_ambiguous(
+            sorted(wanted), sure, {k: [(str(i), k) for i in shared[k]] for k in contested}
+        )
         linked = len(self.reachers)
         named = {i for i in holding if (wanted - contested) & self.reachers[i].keys}
         for k in contested:
@@ -1672,7 +1671,6 @@ class PrimaryAssetIndex:
         """
         if not self.reachers:
             return []
-        from app.services.ctem.assets.product_keys import os_family_of
 
         cve_ids = [str(c).strip().upper() for c in cves or () if str(c or "").strip()]
         generic = generic_refs(software)
@@ -1715,7 +1713,7 @@ class PrimaryAssetIndex:
             if not basis and versionable and not fixed_os:
                 basis = finding_version_basis(reacher, cve_ids, fixed_version=fixes, ref=matched, alone=alone)
             verified = bool(basis)
-            if family and verified and not os_family_of(label):
+            if family and verified and not product_keys.os_family_of(label):
                 # #6757: the device's OS build verified the family, never an installed product whose name holds its word.
                 label = matched
             # #5238: the asset's versions of the named product are all proven outside the CVE (at or above
@@ -2041,10 +2039,8 @@ def _better_hop(hop: dict[str, Any], held: dict[str, Any]) -> bool:
 
 def _same_version(installed: Iterable[str], seen: Iterable[str]) -> bool:
     """Whether one *installed* version equals one of *seen* (``7.0.7`` is ``7.0.7.0``, #6558, pure)."""
-    from app.services.ctem.assets.fixed_version import compare_versions
-
     wanted = [str(v) for v in seen]
-    return any(compare_versions(str(have), want) == 0 for have in installed for want in wanted)
+    return any(ctem_fixed_version.compare_versions(str(have), want) == 0 for have in installed for want in wanted)
 
 
 #: #4282: a full OS build (``10.0.17763.9000``): four dotted numbers, so its revision is known.
@@ -2255,8 +2251,6 @@ def versions_not_affected(installed: Iterable[str], ref: str, *, fixed_version: 
     with the fixes and ranges of the CVE (#6750, :meth:`FlawVersions.reading`) and none is below nor unknown. With no
     fix nor range known, an exact or versionless reference proves nothing: ``False``.
     """
-    from app.services.ctem.assets.fixed_version import compare_versions
-
     versions = [str(v).strip() for v in installed if str(v or "").strip()]
     if not versions:
         return False
@@ -2267,7 +2261,8 @@ def versions_not_affected(installed: Iterable[str], ref: str, *, fixed_version: 
     if bounds is not None and not all(op in {"=", "=="} for op, _ in bounds):
         for v in versions:
             if any(
-                compare_versions(v, version) is None or versions_of.other_scale(v, version) for _op, version in bounds
+                ctem_fixed_version.compare_versions(v, version) is None or versions_of.other_scale(v, version)
+                for _op, version in bounds
             ):
                 return False
             if all(_satisfies(v, op, version) for op, version in bounds):
@@ -2325,13 +2320,11 @@ def _release_tokens(value: str) -> list[str]:
 
 
 def _satisfies(installed: str, op: str, version: str) -> bool:
-    from app.services.ctem.assets.fixed_version import compare_versions
-
     if op in {"=", "=="}:
         # ``8.0`` names the 8.0 release line: 8.0 and 8.0.2, never 9.0 nor 8.01.
         want, have = _release_tokens(version), _release_tokens(installed)
         return bool(want) and have[: len(want)] == want
-    cmp = compare_versions(installed, version)
+    cmp = ctem_fixed_version.compare_versions(installed, version)
     if cmp is None:
         return False
     return {"<": cmp < 0, "<=": cmp <= 0, ">": cmp > 0, ">=": cmp >= 0, "!=": cmp != 0}.get(op, False)
@@ -2648,12 +2641,13 @@ async def load_index(
             )
         )
     ).all()
-    from app.services.ctem.core.cpu_lanes import run_in_cpu_lane
 
     # #5235: the index is built in the CPU lane, never on the event loop: on ctem.one this build (thousands of
     # records, up to MAX_SOFTWARE_ROWS installed rows) held the worker loop 2.5 to 3 s and the signal
     # inbox's recordings, waiting on that loop, ran past their 5 s budget and were left for a retry.
-    by_asset, asset_ids = await run_in_cpu_lane(partial(_reachers_of_records, list(records), record_links), lane="bulk")
+    by_asset, asset_ids = await cpu_lanes.run_in_cpu_lane(
+        partial(_reachers_of_records, list(records), record_links), lane="bulk"
+    )
     if asset_ids:
         await _read_asset_names(db, organization_id, index, by_asset, asset_ids, narrow=primary_asset_key is not None)
         soft = OrganizationAssetSoftware
@@ -2672,11 +2666,11 @@ async def load_index(
         installed = await _installed_rows(db, organization_id, asset_ids, scope[2:])
         if len(installed) > MAX_SOFTWARE_ROWS:
             index.truncated, installed = True, installed[:MAX_SOFTWARE_ROWS]
-        await run_in_cpu_lane(partial(_add_installed, by_asset, list(installed)), lane="bulk")
+        await cpu_lanes.run_in_cpu_lane(partial(_add_installed, by_asset, list(installed)), lane="bulk")
         _add_finding_versions(by_asset, await _endpoint_finding_versions(db, organization_id, asset_ids))
     index.reachers = [r for r in by_asset.values() if r.links]
     # #6299: in the bulk lane, as the build: the digest reads every installed row again.
-    return await run_in_cpu_lane(partial(_shared_index, organization_id, index), lane="bulk")
+    return await cpu_lanes.run_in_cpu_lane(partial(_shared_index, organization_id, index), lane="bulk")
 
 
 #: #6303: the assets one installed software statement reads at most. On ctem.one one statement over
@@ -2773,10 +2767,9 @@ async def _read_asset_names(
     reach another one, and a shared name is read as the whole index reads it.
     """
     from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
-    from app.services.ctem.core.cpu_lanes import run_in_cpu_lane
 
     rows = await _asset_record_rows(db, organization_id, asset_ids)
-    names = await run_in_cpu_lane(partial(_add_asset_records, by_asset, rows), lane="bulk")
+    names = await cpu_lanes.run_in_cpu_lane(partial(_add_asset_records, by_asset, rows), lane="bulk")
     if not names:
         return
     rec, ident = OrganizationAssetRecord, OrganizationAssetIdentifier
@@ -2804,7 +2797,7 @@ async def _read_asset_names(
     if others:
         rows = await _asset_record_rows(db, organization_id, others)
         linked = await _linked_assets(db, organization_id, others) if narrow else set()
-        index.namesakes = await run_in_cpu_lane(partial(_namesakes_of, rows, linked), lane="bulk")
+        index.namesakes = await cpu_lanes.run_in_cpu_lane(partial(_namesakes_of, rows, linked), lane="bulk")
 
 
 async def _linked_assets(db: AsyncSession, organization_id: uuid.UUID, asset_ids: list[uuid.UUID]) -> set[uuid.UUID]:

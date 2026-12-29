@@ -9,6 +9,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from app.services.ctem.assets import fixed_version, version_verdict
 from app.services.ctem.core.folded_text import fold
 
 logger = logging.getLogger(__name__)
@@ -70,11 +71,11 @@ def evidence_values(evidence: dict[str, Any], keys: tuple[str, ...]) -> list[str
 
 def _run_first[T](entries: list[T], fixes: Callable[[T], Iterable[str]], running: set[Any], most: int) -> list[T]:
     """At most *most* of *entries*, those with a fix on a build line of *running* first, their order kept (#6721)."""
-    from app.services.ctem.assets.version_verdict import build_line
-
     if len(entries) <= most:
         return entries
-    order = sorted(range(len(entries)), key=lambda i: not any(build_line(f) in running for f in fixes(entries[i])))
+    order = sorted(
+        range(len(entries)), key=lambda i: not any(version_verdict.build_line(f) in running for f in fixes(entries[i]))
+    )
     return [entries[i] for i in sorted(order[:most])]
 
 
@@ -92,8 +93,6 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
     runs are kept first: the system builds of *runs* and of the entries' own running versions. What is left out is
     logged.
     """
-    from app.services.ctem.assets.fixed_version import compare_versions, parse_version
-    from app.services.ctem.assets.version_verdict import build_line, release_lines, system_line
     from app.services.inventory import systems
 
     raw = evidence.get("fixes") if isinstance(evidence, dict) else None
@@ -131,7 +130,7 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
     running_lines = {
         line
         for v in (*runs, *(v for entries in by_product.values() for e in entries for v in e["running_versions"]))
-        if (line := build_line(v)) is not None
+        if (line := version_verdict.build_line(v)) is not None
     }
     kept_products = _run_first(
         list(by_product.items()), lambda item: (e["fixed_version"] for e in item[1]), running_lines, MAX_FIXED_PLATFORMS
@@ -144,10 +143,10 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
         )
     for _key, entries in kept_products:
         versions = [e["fixed_version"] for e in entries]
-        lines = release_lines(versions)
+        lines = version_verdict.release_lines(versions)
         if systems.bare(entries[0]["product"]):
             # #6694: the release line of an operating system is its first number.
-            lines.update({v: line for v in versions if (line := system_line(v)) is not None})
+            lines.update({v: line for v in versions if (line := version_verdict.system_line(v)) is not None})
         per_line: dict[Any, dict[str, Any]] = {}
         for entry in entries:
             fix_line = lines[entry["fixed_version"]]
@@ -155,7 +154,7 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
             if kept is None:
                 per_line[fix_line] = dict(entry)
                 continue
-            if (compare_versions(entry["fixed_version"], kept["fixed_version"]) or 0) > 0:
+            if (fixed_version.compare_versions(entry["fixed_version"], kept["fixed_version"]) or 0) > 0:
                 kept["fixed_version"] = entry["fixed_version"]
             kept["running_versions"] = [*kept["running_versions"], *entry["running_versions"]]
         kept_lines = _run_first(list(per_line.values()), lambda e: (e["fixed_version"],), running_lines, MAX_FIX_LINES)
@@ -166,7 +165,10 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
             )
         ordered = sorted(
             kept_lines,
-            key=lambda e: (parse_version(e["fixed_version"]) is None, parse_version(e["fixed_version"]) or ()),
+            key=lambda e: (
+                fixed_version.parse_version(e["fixed_version"]) is None,
+                fixed_version.parse_version(e["fixed_version"]) or (),
+            ),
         )
         for entry in ordered:
             entry["running_versions"] = list(dict.fromkeys(entry["running_versions"]))[:MAX_FIX_RUNNING_VERSIONS]

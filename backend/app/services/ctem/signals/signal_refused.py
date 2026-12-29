@@ -39,6 +39,7 @@ from datetime import datetime
 from typing import Any
 
 from app.services.ctem.core import redis_connection
+from app.services.ctem.signals import signals as ctem_signals
 
 logger = logging.getLogger(__name__)
 
@@ -138,8 +139,6 @@ async def kept_count(key: str = KEY) -> int:
 
 
 def _input(raw: dict[str, Any]) -> Any:
-    from app.services.ctem.signals import signals as ctem_signals
-
     observed = raw.get("observed_at")
     evidence = raw.get("evidence")
     return ctem_signals.SignalInput(
@@ -156,10 +155,6 @@ def _input(raw: dict[str, Any]) -> Any:
         whole_device_list=raw.get("whole_device_list") is True,
         joins_sources=raw.get("joins_sources") is True,
     )
-
-
-
-
 
 
 async def _progress(progress: Callable[[int, int], Awaitable[None]], done: int, total: int) -> None:

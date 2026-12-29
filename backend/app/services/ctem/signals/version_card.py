@@ -14,6 +14,7 @@ from app.services.ctem.assets import gate_case
 from app.services.ctem.assets import version_match as ctem_version_match
 from app.services.ctem.core import card_leads
 from app.services.ctem.core.one_line import one_line
+from app.services.ctem.signals import signals
 
 logger = logging.getLogger(__name__)
 
@@ -40,13 +41,11 @@ def reader_provider_name(key: object) -> str:
     already written with capitals reads as written. A source several providers saw reads each
     name, comma-separated. Pure.
     """
-    from app.services.ctem.signals.signals import canonical_provider, provider_keys, provider_names
-
     text = one_line(key)
     names: list[str] = []
-    signal_names = provider_names()
-    for part in provider_keys(text) if "+" in text else [text]:
-        known = _PROVIDER_NAMES.get(part.casefold()) or signal_names.get(canonical_provider(part))
+    signal_names = signals.provider_names()
+    for part in signals.provider_keys(text) if "+" in text else [text]:
+        known = _PROVIDER_NAMES.get(part.casefold()) or signal_names.get(signals.canonical_provider(part))
         if known:
             names.append(known)
         elif part:

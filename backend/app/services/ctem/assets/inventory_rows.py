@@ -15,7 +15,7 @@ from sqlalchemy import ColumnElement, Select, and_, false, func, literal_column,
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-from app.services.ctem.assets import case_flaw
+from app.services.ctem.assets import case_flaw, primary_assets, product_identity
 from app.services.ctem.assets import fixed_version as fixed_versions
 from app.services.ctem.assets import product_keys as ctem_product_keys
 from app.services.ctem.assets import version_verdict as verdicts
@@ -271,18 +271,16 @@ class FixResolver:
         product: str | None = None,
         flaw: case_flaw.CaseFlaw = case_flaw.NO_FLAW,
     ) -> None:
-        from app.services.ctem.assets.primary_assets import FlawVersions, is_operating_system
-
         self._compared: dict[tuple[str, tuple[str, ...]], verdicts.CaseVerdict] = {}
         self.upgrade = flaw.upgrade
         # #6750: the affected ranges stated for the product, read as the gate reads them.
         _fixes, self.stated, self.partial = (
-            FlawVersions(ranges=flaw.ranges).of(product) if flaw.ranges and product else ((), {}, False)
+            primary_assets.FlawVersions(ranges=flaw.ranges).of(product) if flaw.ranges and product else ((), {}, False)
         )
 
         # #6609, #6721: the product is an operating system: its releases are side by side, and the rule is the gate's.
         self.family = systems.family_of(product)
-        self.system = self.family is not None or is_operating_system(product)
+        self.system = self.family is not None or primary_assets.is_operating_system(product)
         # #4360: the vulnerable ranges of a package case's advisories decide first: a version inside
         # one is below its fix, a version outside every one is not affected, whatever the fix.
         self.ranges = [dict(r) for r in ranges if fixed_versions.parse_range(r.get("range")) is not None]
@@ -888,9 +886,7 @@ def language_package_row(soft: Any) -> ColumnElement[bool]:
 
     Distribution packages (``pkg:deb``, ``pkg:rpm``) and rows with no purl are not.
     """
-    from app.services.ctem.assets.product_identity import ECOSYSTEM_TARGETS
-
-    return or_(*(func.lower(soft.purl).like(f"pkg:{kind}/%") for kind in sorted(ECOSYSTEM_TARGETS)))
+    return or_(*(func.lower(soft.purl).like(f"pkg:{kind}/%") for kind in sorted(product_identity.ECOSYSTEM_TARGETS)))
 
 
 def carried_by_package(soft: Any) -> ColumnElement[bool]:
@@ -907,11 +903,10 @@ def package_flag(soft: Any, case_id: uuid.UUID | None) -> ColumnElement[bool]:
 def _is_package_case(case_id: uuid.UUID) -> ColumnElement[bool]:
     """Whether a signal of the case names a language package (#2223, :func:`package_case_rows`)."""
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.assets.product_identity import ECOSYSTEM_TARGETS
 
     flag = CtemSignal.evidence["case_fix"]["language_package"].astext
     purl = func.lower(CtemSignal.evidence["purl"].astext)
-    package_purl = or_(*(purl.like(f"pkg:{kind}/%") for kind in sorted(ECOSYSTEM_TARGETS)))
+    package_purl = or_(*(purl.like(f"pkg:{kind}/%") for kind in sorted(product_identity.ECOSYSTEM_TARGETS)))
     names_package = or_(flag == "true", CtemSignal.trigger_path == DEPENDENCY_TRIGGER_PATH, package_purl)
     return select(CtemSignal.id).where(CtemSignal.case_id == case_id, names_package).limit(1).exists()
 

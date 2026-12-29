@@ -8,6 +8,8 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from app.services.ctem.assets import case_versions, inventory_rows, product_fixes
+from app.services.ctem.assets import version_verdict as verdicts
 from app.services.ctem.core import folded_text
 from app.services.inventory import systems
 
@@ -25,9 +27,7 @@ def as_fix(fixes: Iterable[str]) -> Fix | None:
 
 
 def is_system(reading: str) -> bool:
-    from app.services.ctem.assets.case_versions import system_reading
-
-    return system_reading(reading)[0]
+    return case_versions.system_reading(reading)[0]
 
 
 def names_package(finding: Mapping[str, Any]) -> bool:
@@ -64,8 +64,6 @@ def case_products(case: Any) -> list[tuple[str, Fix | None]]:
     (``product_fixes.product_fixes``), in the label too (``mac_os, macOS``). #6721: a label that only names
     the products of the map, ``Windows`` standing for its releases (``product_labels.products_label``), adds none.
     """
-    from app.services.ctem.assets import product_fixes
-
     stored = product_fixes.product_fixes(getattr(case, "fixed_versions", None))
     out: list[tuple[str, Fix | None]] = [(product, as_fix(fixes)) for product, fixes in stored.items()]
     label = str(getattr(case, "product_label", None) or "").strip()
@@ -87,9 +85,6 @@ def names_system(finding: Mapping[str, Any]) -> str | None:
 
 def named_products(finding: Mapping[str, Any], labels: Iterable[str], *, package: bool) -> list[str]:
     """The *labels* a finding that names a software is about (pure): the one it names, else those it is a word of."""
-    from app.services.ctem.assets import version_verdict as verdicts
-    from app.services.ctem.assets.inventory_rows import matches_case
-
     vendor, product = finding.get("software_vendor"), finding.get("software_product")
     package = package or names_package(finding)
     system = names_system(finding)
@@ -103,7 +98,7 @@ def named_products(finding: Mapping[str, Any], labels: Iterable[str], *, package
             if not verdicts.on_another_release(finding.get("installed_version"), release):
                 named.append(label)
             continue
-        if matches_case(label, vendor, product, package=package) or matches_case(
+        if inventory_rows.matches_case(label, vendor, product, package=package) or inventory_rows.matches_case(
             label, None, finding.get("software"), package=package
         ):
             named.append(label)

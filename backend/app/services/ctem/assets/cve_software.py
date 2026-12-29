@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 from app.integrations.providers.opencti import cve_reads
+from app.services.ctem.core import product_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -273,7 +274,6 @@ async def opencti_access(db: AsyncSession, reader: uuid.UUID | str, *, release: 
     Raises what ``user_creds`` raises.
     """
     from app.core.database import release_db_connection_before_loop
-    from app.services.ctem.core.product_credentials import user_creds
 
     key = str(reader)
     now = time.monotonic()
@@ -282,7 +282,7 @@ async def opencti_access(db: AsyncSession, reader: uuid.UUID | str, *, release: 
         if release:
             await release_db_connection_before_loop(db)
         return held[1]
-    cred = await user_creds(db, key, "opencti", release=release)
+    cred = await product_credentials.user_creds(db, key, "opencti", release=release)
     if cred is None:
         _access_memo.pop(key, None)
         return None

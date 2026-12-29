@@ -30,6 +30,8 @@ from typing import Any
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import asset_keys, case_assets, case_versions, live_devices
+
 logger = logging.getLogger(__name__)
 
 
@@ -130,7 +132,6 @@ async def _contacts(
     """The source records of each asset of *ids*, and the assets another live record of the same device keeps (#5625)."""
     from app.models.organization_asset import OrganizationAssetSource as Src
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
-    from app.services.ctem.assets import live_devices
 
     found = await db.execute(
         select(Src, Rec.missing_since)
@@ -165,11 +166,6 @@ async def mark(
 
     Nothing is read when no row is below the fix. What cannot be read leaves the rows as they are: exposed.
     """
-    from app.services.ctem.assets.asset_keys import asset_key
-    from app.services.ctem.assets.case_assets import attached_assets
-    from app.services.ctem.assets.case_versions import JOINED_FROM_INVENTORY, patch_case_members
-    from app.services.ctem.assets.live_devices import stale_after_days
-
     rows = list(rows)
     organization_id = getattr(case, "organization_id", None)
     targets = [
@@ -183,16 +179,22 @@ async def mark(
         return
     now = now or datetime.now(UTC)
     # A device an issue names under another name than the inventory's has a row of its own on the same asset.
-    named = {str(r["asset_id"]) for r in rows if r.get("asset_id") and r.get("joined_from") != JOINED_FROM_INVENTORY}
+    named = {
+        str(r["asset_id"])
+        for r in rows
+        if r.get("asset_id") and r.get("joined_from") != case_versions.JOINED_FROM_INVENTORY
+    }
     if any(str(asset_id) not in named for _row, asset_id in targets):
         # The page reads the issues live, and a source that forgot the device no longer lists it there: the signals of
         # the case still name it, and the close pass reads those.
-        _names, _products, members = await patch_case_members(db, case)
+        _names, _products, members = await case_versions.patch_case_members(db, case)
         named.update(members or ())
-    tested = {asset_key(a.get("name")) for a in attached_assets(getattr(case, "validations", None))}
+    tested = {
+        asset_keys.asset_key(a.get("name")) for a in case_assets.attached_assets(getattr(case, "validations", None))
+    }
     try:
         async with db.begin_nested():
-            days = stale_days if stale_days is not None else await stale_after_days(db, organization_id)
+            days = stale_days if stale_days is not None else await live_devices.stale_after_days(db, organization_id)
             contacts, live = await _contacts(
                 db, organization_id, [asset_id for _row, asset_id in targets], since=now - timedelta(days=days)
             )
@@ -206,7 +208,7 @@ async def mark(
             contacts.get(key, ()),
             now=now,
             stale_days=days,
-            named=key in named or asset_key(row.get("name")) in tested,
+            named=key in named or asset_keys.asset_key(row.get("name")) in tested,
             live=key in live,
         )
         if old:

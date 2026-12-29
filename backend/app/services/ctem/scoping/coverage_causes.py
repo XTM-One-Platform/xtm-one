@@ -62,7 +62,9 @@ def coverage_cause_title(provider: str, state: str, count: int) -> str:
     words, noun = COVERAGE_CAUSES.get(state, (state.replace("_", " "), "asset"))
     count = max(int(count), 1)
     source = COVERAGE_SOURCE_NAMES.get(case_keys.norm(provider), provider)
-    return f"Restore {source} coverage: {words} on {count} {noun if count == 1 else noun + 's'}"[:case_events.COLUMN_MAX]
+    return f"Restore {source} coverage: {words} on {count} {noun if count == 1 else noun + 's'}"[
+        : case_events.COLUMN_MAX
+    ]
 
 
 def coverage_cause_fix(signal: Any) -> case_fix.CaseFix | None:

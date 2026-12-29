@@ -40,8 +40,10 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import case_check_evidence as evidence
+from app.services.ctem.assets import case_versions, version_missing
 from app.services.ctem.assets import validated_versions as ctem_validated_versions
-from app.services.ctem.assets import version_missing
+from app.services.ctem.core import check_results
 from app.services.ctem.core.card_leads import VERSION_LEAD
 from app.services.ctem.core.one_line import one_line
 
@@ -178,10 +180,6 @@ UNVERIFIED_NOT_KNOWN = "running version not verified: OpenCTI does not know"
 UNVERIFIED_NOT_REPORTED = "running version not verified: no running version reported"
 
 
-
-
-
-
 def exposure_proofs(validations: Any) -> list[dict[str, str]]:
     """The conclusive exposure validations of a case, newest first (pure, #3245).
 
@@ -209,8 +207,6 @@ def _without_removed(
     The rule is the one of the case's asset *table* (``ctem_case_check_evidence.clearing_check``). With no table the
     size of the case is not known, and only a check that names the device counts. A mitigation removes no version.
     """
-    from app.services.ctem.assets import case_check_evidence as evidence
-
     rows = list((table or {}).get("rows") or [])
     by_name: dict[str, Mapping[str, Any]] = {}
     for row in rows:
@@ -247,10 +243,8 @@ def with_validated_versions(
     running any more; *table* is the case's asset table, which says which devices the case holds
     (:func:`_without_removed`).
     """
-    from app.services.ctem.core.check_results import VERSION_REMEDIATIONS
-
     read = ctem_validated_versions.validated_versions(validations)
-    if read and str(remediation_kind or "") in VERSION_REMEDIATIONS:
+    if read and str(remediation_kind or "") in check_results.VERSION_REMEDIATIONS:
         read = _without_removed(read, validations, table)
     if not read:
         return dict(running) if running is not None else None
@@ -422,7 +416,6 @@ def _read_later(
 
 def _inventory_later(key: tuple[str, str], case: SimpleNamespace) -> asyncio.Task[dict[tuple[str, str], Any]]:
     """The inventory read of *case*, its devices included (#6705): the one in flight, else a new one."""
-    from app.services.ctem.assets import case_versions
 
     async def read(own: AsyncSession) -> dict[tuple[str, str], Any]:
         answer = await case_versions.for_case(own, case, with_devices=True)
@@ -433,7 +426,6 @@ def _inventory_later(key: tuple[str, str], case: SimpleNamespace) -> asyncio.Tas
 
 def _without_fix_later(key: tuple[str, str], case: SimpleNamespace) -> asyncio.Task[dict[tuple[str, str], Any]]:
     """The inventory read of a patch *case* with no known fix, which :func:`_inventory_later` never reads (#6705)."""
-    from app.services.ctem.assets import case_versions
 
     async def read(own: AsyncSession) -> dict[tuple[str, str], Any]:
         return {key: await case_versions.versions_without_fix(own, case)}
@@ -451,14 +443,12 @@ async def shared_for_case(case: Any) -> dict[str, Any] | None:
     The case read waits for the answer (it serves the versions); a failed read raises, as ``for_case``
     did on the request session, and is never kept. The caller gets a copy it may change.
     """
-    from app.services.ctem.assets.case_versions import without_devices
-
     snapshot = _case_snapshot(case)
     key = _memo_key(snapshot)
     hit, answer = _held(key, time.monotonic())
     if not hit:
         answer = (await asyncio.shield(_inventory_later(key, snapshot)))[key]
-    return copy.deepcopy(without_devices(answer))
+    return copy.deepcopy(case_versions.without_devices(answer))
 
 
 def _facts_key(case: Any, names: set[str]) -> tuple[str, str]:
@@ -491,7 +481,6 @@ async def reconcile_rows_unverified(
     from sqlalchemy import select
 
     from app.models.ctem_case import CtemCase
-    from app.services.ctem.assets.case_versions import patch_products
 
     ids = [uuid.UUID(str(row["id"])) for row, _state in states]
     cases = {
@@ -526,7 +515,7 @@ async def reconcile_rows_unverified(
     inventory_keys: dict[str, tuple[str, str]] = {}
     for _row, _state, case in found:
         case_id, stamp = _memo_key(case)
-        no_fix = case.remediation_kind == "patch" and not patch_products(case)
+        no_fix = case.remediation_kind == "patch" and not case_versions.patch_products(case)
         key = inventory_keys[case_id] = (case_id, f"{stamp}|no-fix" if no_fix else stamp)
         if wanted(key):
             pending[key] = (_without_fix_later if no_fix else _inventory_later)(key, case)
@@ -572,12 +561,8 @@ def has_line(ask: Mapping[str, Any] | None) -> bool:
     return VERSION_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
 
 
-
-
 async def match_for_case(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     """The version match of an upgrade *case*, ``None`` for any other case."""
-    from app.services.ctem.assets import case_versions
-
     if getattr(case, "remediation_kind", None) != "upgrade":
         return None
     validations = getattr(case, "validations", None)

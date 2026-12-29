@@ -32,6 +32,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from app.services.ctem.scoping import scope_gate
+
 #: The trigger_config key, and the side of the relationship it reads.
 RULE_KEY = "runs_in_profile"
 RULE_SIDES: tuple[str, ...] = ("source",)
@@ -87,14 +89,12 @@ def drop_reason(profile: Any, payload: object) -> str | None:
     Pure: *profile* is the primary ``OrganizationProfile`` (``None`` before
     its first save: nothing runs here yet).
     """
-    from app.services.ctem.scoping.scope_gate import runs_in_profile
-
     name = source_name(payload)
     if not name:
         return "runs_in_profile: the delivery names no relationship source"
     if profile is None:
         return "runs_in_profile: the organization profile is not saved yet"
-    if not runs_in_profile(profile, name):
+    if not scope_gate.runs_in_profile(profile, name):
         return f"runs_in_profile: {name[:120]} is not in the software inventory or the assets"
     return None
 

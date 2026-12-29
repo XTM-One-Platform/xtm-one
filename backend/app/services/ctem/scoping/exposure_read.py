@@ -21,6 +21,7 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
+from app.services.ctem.scoping import exposure_rescan
 from app.services.ctem.signals import listed_assets
 from app.services.ctem.signals.listed_assets import LISTED_EVENT, OPEN_PORT_UNNAMED
 
@@ -228,17 +229,15 @@ def scan_width(row: Mapping[str, Any]) -> dict[str, Any]:
     ``ports`` is the list asked for, ``top N`` or empty when the inject does not say; ``wide`` needs at
     least :data:`WIDE_TCP_PORTS` ports over TCP and a scan type that tells an open port from a silent one.
     """
-    from app.services.ctem.scoping.exposure_rescan import TCP, row_text, scan_protocols
-
-    text = row_text(row)
-    protocols = sorted(scan_protocols(row))
+    text = exposure_rescan.row_text(row)
+    protocols = sorted(exposure_rescan.scan_protocols(row))
     listed, top = _content(row, "ports"), _content(row, "top_ports")
     if listed:
         ports, count = listed[:200], _port_count(listed)
     elif top.isdigit():
         ports, count = f"top {int(top)}", int(top)
     elif "nmap" in text:
-        count = WIDE_TCP_PORTS if TCP in protocols else DEFAULT_UDP_PORTS
+        count = WIDE_TCP_PORTS if exposure_rescan.TCP in protocols else DEFAULT_UDP_PORTS
         ports = f"top {count}"
     else:
         ports, count = "", 0
@@ -246,7 +245,7 @@ def scan_width(row: Mapping[str, Any]) -> dict[str, Any]:
         "protocols": protocols,
         "ports": ports,
         "count": count,
-        "wide": TCP in protocols and count >= WIDE_TCP_PORTS and not _FIN_SCAN.search(text),
+        "wide": exposure_rescan.TCP in protocols and count >= WIDE_TCP_PORTS and not _FIN_SCAN.search(text),
     }
 
 

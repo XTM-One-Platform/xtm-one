@@ -36,7 +36,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import COVERED_WAITING_WHERE, OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import primary_assets
 from app.services.ctem.assets.settled_devices import Devices
+from app.services.ctem.core import folded_text
+from app.services.ctem.signals import gate_clock, signals
 from app.services.ctem.signals.case_link import COVERED_KIND
 
 if TYPE_CHECKING:
@@ -79,9 +82,7 @@ def _values(raw: Any) -> list[Any]:
 
 
 def _folded(value: Any) -> str:
-    from app.services.ctem.core.folded_text import fold
-
-    return fold(value) if isinstance(value, str) else ""
+    return folded_text.fold(value) if isinstance(value, str) else ""
 
 
 def _named(evidence: Mapping[str, Any]) -> set[str]:
@@ -107,8 +108,6 @@ def keep_devices(
     before: Mapping[str, Any], merged: Mapping[str, Any], incoming: Mapping[str, Any], waiting: frozenset[str]
 ) -> dict[str, Any]:
     """*merged* naming the devices of *before*, and those of *incoming* that are *waiting* (pure)."""
-    from app.services.ctem.signals.signals import MAX_EVIDENCE_CHARS
-
     held = _named(before)
 
     def named(facts: Mapping[str, Any]) -> dict[str, Any]:
@@ -122,17 +121,15 @@ def keep_devices(
         return out
 
     out = named(merged)
-    return out if len(repr(out)) <= MAX_EVIDENCE_CHARS else named(before)
+    return out if len(repr(out)) <= signals.MAX_EVIDENCE_CHARS else named(before)
 
 
 def _restored(evidence: Mapping[str, Any], held: Devices, decision: Any) -> dict[str, Any]:
     """*evidence* naming the devices *held* at the close, and no other (pure)."""
-    from app.services.ctem.assets.primary_assets import decision_assets
-
     known = {*held.names, *held.addresses, *held.ids}
     out = without(evidence, _named(evidence) - known)
     # What the gate decision proved is read from the decision, never from the evidence.
-    missing = known - _named(out) - {_folded(a) for a in decision_assets(decision)}
+    missing = known - _named(out) - {_folded(a) for a in primary_assets.decision_assets(decision)}
     addresses = [a for a in held.addresses if a in missing]
     names = [n for n in (*held.names, *held.ids) if n in missing and n not in addresses]
     for key, values in (
@@ -176,12 +173,8 @@ def _remembered(event: Any) -> tuple[list[str], list[str]]:
         return [], []
 
 
-
-
 def waiting_members_select(before: datetime, size: int) -> Any:
     """The members of closed cases whose devices are to be compared, tried before *before*, oldest attempt first."""
-    from app.services.ctem.signals.gate_clock import recheck_clock
-
     return (
         select(CtemSignal, CtemCaseEvent, CtemCase)
         .select_from(CtemCaseEvent)
@@ -192,12 +185,10 @@ def waiting_members_select(before: datetime, size: int) -> Any:
             & (CtemSignal.case_id == CtemCase.id)
             & (CtemCaseEvent.issue == "signal:" + cast(CtemSignal.id, String)),
         )
-        .where(text(COVERED_WAITING_WHERE), CtemCase.state.not_in(OPEN_STATES), recheck_clock() < before)
-        .order_by(recheck_clock())
+        .where(text(COVERED_WAITING_WHERE), CtemCase.state.not_in(OPEN_STATES), gate_clock.recheck_clock() < before)
+        .order_by(gate_clock.recheck_clock())
         .limit(size)
     )
-
-
 
 
 __all__ = [

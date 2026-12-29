@@ -14,6 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets.settled_devices import named_devices
 from app.services.ctem.risks import accepted_risks as ctem_accepted_risks
+from app.services.ctem.risks import case_keys, decision_subject
+from app.services.ctem.scoping import case_relevance, decision_devices, fix_resolution
+from app.services.ctem.signals import case_link
 
 
 async def covering(
@@ -31,18 +34,13 @@ async def covering(
     groups; without it the names its decision holds are used. *entries*: ask these instead of those in force, to
     tell what a change would do.
     """
-    from app.services.ctem.risks import case_keys
-    from app.services.ctem.risks.decision_subject import subject_of
-    from app.services.ctem.scoping import fix_resolution
-    from app.services.ctem.scoping.decision_devices import compares_devices
-
     if entries is None:
         entries = await ctem_accepted_risks.entries_in_force(db, signal.organization_id, vertical, now=now)
     if not entries:
         return ctem_accepted_risks.Reading()
     fix = fix_resolution.fix_of(signal)
     fix_keys = {fix.key, case_keys.canonical_key(fix.key), *(fix.aliases or ())} - {""}
-    subject = subject_of(signal.subject_kind, signal.subject_ref)
+    subject = decision_subject.subject_of(signal.subject_kind, signal.subject_ref)
     record = ctem_accepted_risks._record(signal)
     if reach is None:
         named = [*(record.get(k) or [] for k in ("assets", "asset_groups", "unmatched_assets"))]
@@ -55,14 +53,16 @@ async def covering(
 
     def naming(name: Any) -> list[tuple[ctem_accepted_risks.Entry, ctem_accepted_risks.Item]]:
         wanted = (ctem_accepted_risks.NAMED, ctem_accepted_risks.fold(name))
-        return [(e, i) for e, i in rows if wanted in {(kind, ctem_accepted_risks.fold(ref)) for kind, ref in i.subjects}]
+        return [
+            (e, i) for e, i in rows if wanted in {(kind, ctem_accepted_risks.fold(ref)) for kind, ref in i.subjects}
+        ]
 
     # What an entry names in words covers every flaw of it: the subject itself, or each product the signal is about.
     asked = [[naming(signal.subject_ref)], [naming(p) for p in record.get("products") or []]]
     cves = case_keys.signal_cves(signal)
     fixes = {fix.key} | ({named_fix.key} if (named_fix := fix_resolution.device_fix_of(signal)) else set())
     fixes = {key for key in fixes if key.startswith(fix_resolution.FIX_KEY_PREFIX)}
-    if not compares_devices(signal, fix.key):
+    if not decision_devices.compares_devices(signal, fix.key):
         # A threat, a blind spot: the subject is what the person decided on, for this fix.
         about = [(e, i) for e, i in rows if subject[1] and subject in i.subjects and fix_keys & e.keys]
         if about:
@@ -88,16 +88,15 @@ async def covering(
     return ctem_accepted_risks.Reading(new_device=any(groups and all(groups) for groups in asked))
 
 
-async def accept_case(db: AsyncSession, case: Any, *, actor: str, at: datetime, accepted: ctem_accepted_risks.Acceptance) -> None:
+async def accept_case(
+    db: AsyncSession, case: Any, *, actor: str, at: datetime, accepted: ctem_accepted_risks.Acceptance
+) -> None:
     """The entry of *case*, just accepted as a risk by a person, with the flaws and devices it holds now.
 
     An entry still open on it, from an acceptance that ended without this module, is ended first.
     """
     from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.risks.decision_subject import member_of
-    from app.services.ctem.scoping import case_relevance, fix_resolution
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     if getattr(case, "demo", False):
         return
@@ -113,15 +112,17 @@ async def accept_case(db: AsyncSession, case: Any, *, actor: str, at: datetime, 
         select(CtemCaseIssue.source, CtemCaseIssue.external_id).where(CtemCaseIssue.case_id == case.id)
     )
     recorded = await db.execute(
-        select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == case_relevance.CVE_RECORD_KIND)
+        select(CtemCaseEvent).where(
+            CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == case_relevance.CVE_RECORD_KIND
+        )
     )
     await ctem_accepted_risks.write_for_case(
         db,
         case,
         actor=actor,
         at=at,
-        members=[(member_of(s), ctem_accepted_risks.source_issue_of(s)) for s in signals],
-        issues=[f"{source}:{ref}" for source, ref in held.all() if source != SIGNAL_SOURCE],
+        members=[(decision_subject.member_of(s), ctem_accepted_risks.source_issue_of(s)) for s in signals],
+        issues=[f"{source}:{ref}" for source, ref in held.all() if source != case_link.SIGNAL_SOURCE],
         cves=case_relevance.recorded_cves(list(recorded.scalars()))["cve_ids"],
         keys=case.keys or [],
         fix_keys={fix.key for s in signals if (fix := fix_resolution.device_fix_of(s))},

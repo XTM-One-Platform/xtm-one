@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.services.ctem.assets.settled_devices import Devices
+from app.services.ctem.core import access as ctem_access
 from app.services.ctem.risks import accepted_risks as ledger
 
 if TYPE_CHECKING:
@@ -89,8 +90,6 @@ async def refusal(
 
     No *row* is an entry to write, of no case.
     """
-    from app.services.ctem.core import access as ctem_access
-
     if await ctem_access.level(db, user) == "admin":
         return None
     if row is None or row.case_id is None:
@@ -214,12 +213,6 @@ async def _held_signals(db: AsyncSession, organization_id: uuid.UUID, where: Any
         query = base.where(CtemSignal.id > last)
 
 
-
-
-
-
-
-
 async def _open_cases_of(db: AsyncSession, signals: Sequence[Any]) -> int:
     from app.models.ctem_case import CtemCase
 
@@ -227,12 +220,6 @@ async def _open_cases_of(db: AsyncSession, signals: Sequence[Any]) -> int:
     closed = ("resolved", "accepted_risk", "mitigated_watching")
     query = select(func.count()).select_from(CtemCase).where(CtemCase.id.in_(ids), CtemCase.state.not_in(closed))
     return int((await db.execute(query)).scalar_one()) if ids else 0
-
-
-
-
-
-
 
 
 async def live_case(db: AsyncSession, row: CtemAcceptedRisk) -> CtemCase | None:
@@ -263,5 +250,3 @@ def check(row: CtemAcceptedRisk, change: Change, *, revision: str | None, now: d
 
 def _placed(item: ledger.Item) -> bool:
     return bool(item.devices.names) or item.where == ledger.NO_DEVICE
-
-

@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from app.models.ctem_case import CtemCase
+from app.services.ctem.core import loop_stream
 from app.services.ctem.risks import case_events
 
 #: Longest group name a roll-up title carries: the title keeps its never_measured tail.
@@ -39,11 +40,10 @@ class PendingEvents:
             # A frame goes to every active user's channel; a demo case (#3475) is read by administrators
             # alone. A copy gone live (#3528) refreshes its page as in production, on their channels only.
             return
-        from app.services.ctem.core.loop_stream import ADMINS_ONLY, case_frame
 
-        frame = case_frame(str(case.id), case.state, event_kind, at.isoformat())
+        frame = loop_stream.case_frame(str(case.id), case.state, event_kind, at.isoformat())
         if getattr(case, "demo", False):
-            frame[ADMINS_ONLY] = "1"
+            frame[loop_stream.ADMINS_ONLY] = "1"
         self.frames.append(frame)
 
 

@@ -30,6 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets.settled_devices import Devices, devices_covered, devices_outside, named_devices
+from app.services.ctem.core import system_actor
+from app.services.ctem.signals import member_devices, signals
 from app.services.ctem.signals.member_devices import Placement, _folded, _named, _one_object, own_key, without
 
 if TYPE_CHECKING:
@@ -41,14 +43,12 @@ _NOTED = 20
 
 def keep_running_versions(before: Mapping[str, Any], merged: Mapping[str, Any]) -> dict[str, Any]:
     """*merged* with the running versions of *before*: those of a sighting that speaks for some devices only (pure)."""
-    from app.services.ctem.signals.signals import VERSION_READING_KEYS, _without_running_versions
-
-    out = {k: v for k, v in merged.items() if k not in VERSION_READING_KEYS}
-    out |= {k: before[k] for k in VERSION_READING_KEYS if before.get(k) is not None}
+    out = {k: v for k, v in merged.items() if k not in signals.VERSION_READING_KEYS}
+    out |= {k: before[k] for k in signals.VERSION_READING_KEYS if before.get(k) is not None}
     if before.get("fixes"):
         out["fixes"] = before["fixes"]
     elif out.get("fixes"):
-        out["fixes"] = _without_running_versions(out["fixes"])
+        out["fixes"] = signals._without_running_versions(out["fixes"])
     return out
 
 
@@ -83,11 +83,9 @@ def decision_without(decision: Any, names: set[str]) -> Any:
 
 def gone_text(provider: str | None, subject: str, names: Sequence[str]) -> str:
     """The sentence the case history shows for the devices *names* a source dropped from its list (pure)."""
-    from app.services.ctem.signals.signals import provider_name
-
     listed = ", ".join(names[:_NOTED]) + (f" and {len(names) - _NOTED} more" if len(names) > _NOTED else "")
     them = "it" if len(names) == 1 else "them"
-    return f"{provider_name(provider)} no longer lists {listed} for {subject}. This finding no longer counts {them}."
+    return f"{signals.provider_name(provider)} no longer lists {listed} for {subject}. This finding no longer counts {them}."
 
 
 def _renamed(seen: Devices, held: Devices) -> bool:
@@ -98,9 +96,12 @@ def _renamed(seen: Devices, held: Devices) -> bool:
 
 def _spelled(evidence: Mapping[str, Any], name: str) -> str:
     """*name* as *evidence* writes it (pure)."""
-    from app.services.ctem.signals.member_devices import _DEVICE_KEYS, _values
-
-    written = (v for key in _DEVICE_KEYS for v in _values(evidence.get(key)) if _folded(v) == name)
+    written = (
+        v
+        for key in member_devices._DEVICE_KEYS
+        for v in member_devices._values(evidence.get(key))
+        if _folded(v) == name
+    )
     return next((" ".join(str(v).split()) for v in written), name)
 
 
@@ -108,8 +109,6 @@ async def _whole_list(
     db: AsyncSession, row: CtemSignal, held: Devices, seen: Devices, clean: SignalInput, *, at: datetime
 ) -> Placement | None:
     """The devices of *row* its source no longer lists leave the case; ``None``: the list replaces the stored one."""
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-
     if set(held.names) <= set(seen.names) or _renamed(seen, held):
         return None
     gone = await devices_outside(db, row.organization_id, held, [seen])
@@ -126,7 +125,7 @@ async def _whole_list(
     db.add(
         CtemCaseEvent(
             case_id=row.case_id,
-            actor=SYSTEM_ACTOR,
+            actor=system_actor.SYSTEM_ACTOR,
             kind="note",
             at=at,
             issue=f"signal:{row.id}",

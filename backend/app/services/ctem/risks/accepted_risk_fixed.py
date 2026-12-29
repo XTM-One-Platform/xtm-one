@@ -35,6 +35,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import case_versions, signal_facts
+from app.services.ctem.core import clock, system_actor
+from app.services.ctem.risks import accepted_risk_edit, case_events, close_reasons
+from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.signals import case_link
 
 if TYPE_CHECKING:
     pass
@@ -79,10 +84,6 @@ async def source_states(db: AsyncSession, signals: Sequence[CtemSignal], case: A
     """
     from app.models.exposure_finding import UNFIXED_STATES
     from app.models.exposure_finding import ExposureFinding as F
-    from app.services.ctem.assets.case_versions import flaw_of_case, patch_products
-    from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
-    from app.services.ctem.core.clock import as_utc
-    from app.services.ctem.risks.close_reasons import ended_unfixed
     from app.services.exposure_finding_holds import _stamp
     from app.services.exposure_finding_issues import views
     from app.services.exposure_findings import of_signals
@@ -98,22 +99,18 @@ async def source_states(db: AsyncSession, signals: Sequence[CtemSignal], case: A
     organization_id = signals[0].organization_id
     found = await db.execute(select(F).where(F.organization_id == organization_id, *of_signals(by_pair)))
     rows = views(found.scalars(), by_pair)
-    products = patch_products(case) if case is not None else ()
-    flaw = await flaw_of_case(db, case) if case is not None and rows else None
+    products = case_versions.patch_products(case) if case is not None else ()
+    flaw = await case_versions.flaw_of_case(db, case) if case is not None and rows else None
     out: dict[uuid.UUID, str] = {}
     for row, now in zip(rows, await current_findings(db, organization_id, rows, products, flaw), strict=True):
         for signal in by_pair.get((str(row.source_provider).lower(), str(row.external_id)), ()):
-            mark = _stamp((signal.decision or {}).get(CLOSED_AT_SOURCE)) if now.row is row else None
-            seen = as_utc(row.last_seen_at)
+            mark = _stamp((signal.decision or {}).get(signal_facts.CLOSED_AT_SOURCE)) if now.row is row else None
+            seen = clock.as_utc(row.last_seen_at)
             is_open = now.open and not (mark is not None and seen is not None and mark >= seen)
-            unfixed = row.state in UNFIXED_STATES or bool(ended_unfixed(signal))
+            unfixed = row.state in UNFIXED_STATES or bool(close_reasons.ended_unfixed(signal))
             found_state = "open" if is_open else "ended" if unfixed else "fixed"
             out[signal.id] = min(out.get(signal.id, found_state), found_state, key=_WORST.index)
     return out
-
-
-
-
 
 
 def is_proof(event: Any, signal: Any = None) -> bool:
@@ -122,31 +119,23 @@ def is_proof(event: Any, signal: Any = None) -> bool:
     *signal* is the member's own: a source close that wrote its own evidence instead of the usual reason (the version
     a manifest pins) is told by the mark it left on the signal at the same instant.
     """
-    from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events, close_reasons
-    from app.services.ctem.risks.close_reasons import ARCHIVED, ended_unfixed, is_source_close
-
-    if event is None or event.kind != "issue_closed" or event.actor != SYSTEM_ACTOR:
+    if event is None or event.kind != "issue_closed" or event.actor != system_actor.SYSTEM_ACTOR:
         return False
-    if signal is not None and ended_unfixed(signal):
+    if signal is not None and close_reasons.ended_unfixed(signal):
         return False  # #6858: ignored or deleted at its source
     if event.evidence:
         return event.evidence in (close_reasons.CLOSED_AT_SOURCE, close_reasons.FIXED_BELOW_RUNNING)
     reason = str(event.reason or "")
-    if reason.startswith(ARCHIVED):
+    if reason.startswith(close_reasons.ARCHIVED):
         return False
     if reason.startswith((case_events.COVERED_BY_INVENTORY, case_events.VERSION_READ_BY_SOURCE)):
         return True
-    mark = (getattr(signal, "decision", None) or {}).get(CLOSED_AT_SOURCE)
-    return is_source_close(event.kind, event.actor, reason, at=event.at, mark=mark)
+    mark = (getattr(signal, "decision", None) or {}).get(signal_facts.CLOSED_AT_SOURCE)
+    return close_reasons.is_source_close(event.kind, event.actor, reason, at=event.at, mark=mark)
 
 
 async def unproven_closes(db: AsyncSession, case: CtemCase) -> str | None:
     """Why the closed members of *case* prove nothing, ``None`` when each was closed on a proof."""
-    from app.services.ctem.core import clock
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-
     members = list((await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalars())
     closed = [f"{m.source}:{m.external_id}" for m in members if not m.open]
     if not members:
@@ -162,7 +151,7 @@ async def unproven_closes(db: AsyncSession, case: CtemCase) -> str | None:
     )
     newest = {e.issue: e for e in found.scalars()}
     signals = {
-        f"{SIGNAL_SOURCE}:{s.id}": s
+        f"{case_link.SIGNAL_SOURCE}:{s.id}": s
         for s in (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars()
     }
     if not all(is_proof(newest.get(ref), signals.get(ref)) for ref in closed):
@@ -175,15 +164,11 @@ async def unproven_closes(db: AsyncSession, case: CtemCase) -> str | None:
     return None
 
 
-
-
 # ── the close ───────────────────────────────────────────────────────────
 
 
 async def end_entry(db: AsyncSession, case: CtemCase, *, actor: str, at: datetime, evidence: str) -> None:
     """End the entry of *case*, just resolved: fixed, with its *evidence*. One past its end date has expired."""
-    from app.services.ctem.risks import accepted_risks as ledger
-
     row = await ledger.entry_of_case(db, case.id)
     if row is None:
         return
@@ -193,43 +178,29 @@ async def end_entry(db: AsyncSession, case: CtemCase, *, actor: str, at: datetim
         ledger.end(db, row, actor=actor, at=at, reason=f"{FIXED}: {evidence}"[:1000])
 
 
-
-
-
-
 # ── the flaw comes back ─────────────────────────────────────────────────
 
 
 def ended_as_fixed(row: CtemAcceptedRisk) -> bool:
     """Whether the system ended *row* on a proof: an entry a person or an agent ended never is (pure)."""
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-
     last = (row.history or [{}])[-1]
     return (
         row.ended_at is not None
         and last.get("change") == "ended"
-        and last.get("actor") == SYSTEM_ACTOR
+        and last.get("actor") == system_actor.SYSTEM_ACTOR
         and str(last.get("reason") or "").startswith(f"{FIXED}: ")
     )
 
 
 def _restorable(row: CtemAcceptedRisk | None, case: CtemCase, now: datetime) -> bool:
     """Whether *row* ended with the close *case* still stands on, before its own end date (pure)."""
-    from app.services.ctem.core.clock import as_utc
-
     return (
         row is not None
         and case.state == "resolved"
         and ended_as_fixed(row)
-        and as_utc(case.state_since) == as_utc(row.ended_at)
+        and clock.as_utc(case.state_since) == clock.as_utc(row.ended_at)
         and (row.expires_at is None or row.expires_at > now)
     )
-
-
-
-
-
-
 
 
 async def still_fixed(db: AsyncSession, signal: CtemSignal) -> bool:
@@ -251,8 +222,6 @@ async def wake_returned(db: AsyncSession, *, now: datetime) -> int:
     Such a signal stays aside while it is fixed (:func:`still_fixed`). The re-read is that of any ended entry
     (``ctem_settled_recheck.accepted_due``).
     """
-    from app.services.ctem.risks.accepted_risk_edit import _held_signals
-
     risk = CtemAcceptedRisk
     settled = {
         str(row.id): row
@@ -274,7 +243,7 @@ async def wake_returned(db: AsyncSession, *, now: datetime) -> int:
     held_by = CtemSignal.decision["reason_params"]["entry_id"].astext
     woken = 0
     for organization_id in {row.organization_id for row in settled.values()}:
-        signals = [s async for s in _held_signals(db, organization_id, held_by.in_(sorted(settled)))]
+        signals = [s async for s in accepted_risk_edit._held_signals(db, organization_id, held_by.in_(sorted(settled)))]
         states = await source_states(db, signals) if signals else {}
         for signal in signals:
             row = settled[signal.decision["reason_params"]["entry_id"]]
@@ -318,17 +287,15 @@ def _nothing_open(after: uuid.UUID | None) -> Select[tuple[uuid.UUID]]:
 
 async def _left_alone(db: AsyncSession, case: CtemCase) -> bool:
     """Whether *case*, in ``new``, is there by its expiry with nobody at work on it since."""
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-
     event = CtemCaseEvent
     moves = select(event).where(event.case_id == case.id, event.kind == "state").order_by(event.at.desc()).limit(1)
     last = (await db.execute(moves)).scalars().first()
     if last is None or (last.from_value, last.to_value, last.reason) != (ACCEPTED, "new", EXPIRED):
         return False
-    since = select(event.id).where(event.case_id == case.id, event.at >= last.at, event.actor != SYSTEM_ACTOR)
+    since = select(event.id).where(
+        event.case_id == case.id, event.at >= last.at, event.actor != system_actor.SYSTEM_ACTOR
+    )
     return (await db.execute(since.limit(1))).first() is None
-
-
 
 
 __all__ = [

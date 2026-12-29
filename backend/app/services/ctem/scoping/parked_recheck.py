@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.scoping import gate_reads
 from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
 
@@ -27,8 +28,6 @@ async def _kept_copies(db: AsyncSession) -> dict[uuid.UUID, datetime]:
         if read_at is not None:
             copies[key[1]] = read_at
     if copies:
-        from app.services.ctem.scoping.gate_reads import refresh_gate_reads
-
         saved = await db.execute(
             select(Record.organization_id, func.max(Record.updated_at))
             .where(Record.organization_id.in_(copies))
@@ -36,7 +35,7 @@ async def _kept_copies(db: AsyncSession) -> dict[uuid.UUID, datetime]:
         )
         aged = datetime.now(UTC) - timedelta(seconds=ctem_scope_gate_store.PARKED_REFRESH_SECONDS)
         if any(copies[org] < changed_at and copies[org] < aged for org, changed_at in saved.all()):
-            await refresh_gate_reads()
+            await gate_reads.refresh_gate_reads()
     return copies
 
 
@@ -80,7 +79,11 @@ async def recheck_parked(
     copies = await _kept_copies(db)
     rows = list(
         (
-            await db.execute(ctem_scope_gate_store._parked_select(at, size, copies=copies, seen_within_days=max(0, int(seen_within_days))))
+            await db.execute(
+                ctem_scope_gate_store._parked_select(
+                    at, size, copies=copies, seen_within_days=max(0, int(seen_within_days))
+                )
+            )
         ).scalars()
     )
     progress.selected = len(rows)
@@ -94,7 +97,9 @@ async def recheck_parked(
         if owed == 0:
             ctem_scope_gate_store._rest_parked(ctem_scope_gate_store.PARKED_REST_SECONDS)
         else:
-            ctem_scope_gate_store._rest_parked(ctem_scope_gate_store.PARKED_RETRY_SECONDS, idle=ctem_scope_gate_store._parked_rest[1])
+            ctem_scope_gate_store._rest_parked(
+                ctem_scope_gate_store.PARKED_RETRY_SECONDS, idle=ctem_scope_gate_store._parked_rest[1]
+            )
         return {}
     # #6628: every reader's risk scenarios are asked for now, side by side, while the OpenCTI reads run: the wait
     # for them ends at one moment for all, and a read still running then goes on for the next pass.
@@ -103,14 +108,20 @@ async def recheck_parked(
         scenarios_until = min(scenarios_until, deadline)
     readers: set[uuid.UUID | None] = set()
     if ctem_scope_gate_store._SHARED_READS.get() is not None:
-        fallback = await ctem_scope_gate_store._session_cached(db, ("fallback_reader",), partial(ctem_scope_gate_store.default_scenario_reader, db))
+        fallback = await ctem_scope_gate_store._session_cached(
+            db, ("fallback_reader",), partial(ctem_scope_gate_store.default_scenario_reader, db)
+        )
         readers = {ctem_scope_gate_store.scenario_reader(row, fallback) for row in rows} - {None}
         for reader in readers:
             if ctem_scope_gate_store._session_hit(db, ("scenarios", reader)) is None:
                 ctem_scope_gate_store.start_scenario_read(reader)
     counts: dict[str, int] = {}
     for start in range(0, len(rows), ctem_scope_gate_store.LOOKUP_RETRY_CHUNK):
-        if start and deadline is not None and time.monotonic() >= deadline - ctem_scope_gate_store.DECIDE_RESERVE_SECONDS:
+        if (
+            start
+            and deadline is not None
+            and time.monotonic() >= deadline - ctem_scope_gate_store.DECIDE_RESERVE_SECONDS
+        ):
             counts["deferred"] = counts.get("deferred", 0) + len(rows) - start
             break
         chunk = rows[start : start + ctem_scope_gate_store.LOOKUP_RETRY_CHUNK]
@@ -147,6 +158,8 @@ async def recheck_parked(
             counts["deferred"] += len(rows) - start - len(chunk)
             break
     ctem_scope_gate_store._parked_reached[0] = len(rows) - counts.get("deferred", 0)
-    reading = ctem_scope_gate_store.SCENARIOS_UNANSWERED in counts and any(ctem_scope_gate_store._scenarios_coming(db, reader) for reader in readers)
+    reading = ctem_scope_gate_store.SCENARIOS_UNANSWERED in counts and any(
+        ctem_scope_gate_store._scenarios_coming(db, reader) for reader in readers
+    )
     ctem_scope_gate_store._settle_parked_rest(ctem_scope_gate_store._decided(counts), reading=reading)
     return counts

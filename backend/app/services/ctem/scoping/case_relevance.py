@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.risks import signal_facts
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +24,6 @@ async def case_scores(db: AsyncSession, case: CtemCase) -> dict[str, Any]:
     Read from each member signal's own facts (``signal_facts.signal_own_facts``); a score no
     member holds is left out (#2225: unknown, never 0). ``{}`` when the store cannot be read.
     """
-    from app.services.ctem.risks.signal_facts import signal_own_facts
-
     try:
         async with db.begin_nested():
             rows = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars())
@@ -33,7 +32,7 @@ async def case_scores(db: AsyncSession, case: CtemCase) -> dict[str, Any]:
         return {}
     out: dict[str, Any] = {}
     for row in rows:
-        facts = signal_own_facts(getattr(row, "evidence", None), getattr(row, "decision", None))
+        facts = signal_facts.signal_own_facts(getattr(row, "evidence", None), getattr(row, "decision", None))
         for name in ("cvss", "epss"):
             value = facts.get(name)
             if value is not None and (out.get(name) is None or value > out[name]):

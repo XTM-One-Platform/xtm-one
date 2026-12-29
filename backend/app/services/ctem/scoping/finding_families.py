@@ -106,9 +106,9 @@ def finding_family_label(family: str) -> str:
 def finding_family_title(label: str, hosts: int, host: str = "") -> str:
     """#4557: ``<weakness> on <host>`` for one host, ``<weakness> on <N> hosts`` for more (pure)."""
     if hosts <= 1 and host:
-        return f"{label} on {host}"[:case_events.COLUMN_MAX]
+        return f"{label} on {host}"[: case_events.COLUMN_MAX]
     count = max(int(hosts), 1)
-    return f"{label} on {count} {'host' if count == 1 else 'hosts'}"[:case_events.COLUMN_MAX]
+    return f"{label} on {count} {'host' if count == 1 else 'hosts'}"[: case_events.COLUMN_MAX]
 
 
 def finding_family_fix(signal: Any) -> case_fix.CaseFix | None:

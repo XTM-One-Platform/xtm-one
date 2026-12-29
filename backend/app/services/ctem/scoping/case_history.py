@@ -24,7 +24,9 @@ def transition(
     evidence: str | None = None,
     actor: str = SYSTEM_ACTOR,
 ) -> CtemCaseEvent:
-    row = case_events.case_event(case.id, actor, "state", at, from_value=case.state, to_value=target, reason=reason, evidence=evidence)
+    row = case_events.case_event(
+        case.id, actor, "state", at, from_value=case.state, to_value=target, reason=reason, evidence=evidence
+    )
     case.state = target
     case.state_since = at
     if target not in ("accepted_risk",):

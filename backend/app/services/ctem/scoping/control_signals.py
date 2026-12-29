@@ -188,7 +188,7 @@ def control_fix_of(signal: Any) -> case_fix.CaseFix | None:
             return case_fix.CaseFix(
                 key=pending_events.bounded_key(f"{CONTROL_FIX_KEY_PREFIX}{case_keys.norm(fix)}"),
                 kind="restore_control",
-                title=f"Restore the control: {fix}"[:case_events.COLUMN_MAX],
+                title=f"Restore the control: {fix}"[: case_events.COLUMN_MAX],
             )
     control = signal_control(evidence)
     if control:
@@ -197,7 +197,7 @@ def control_fix_of(signal: Any) -> case_fix.CaseFix | None:
         return case_fix.CaseFix(
             key=pending_events.bounded_key(f"{CONTROL_KEY_PREFIX}{case_keys.norm(control)}"),
             kind="restore_control",
-            title=f"Restore the control {shown}"[:case_events.COLUMN_MAX],
+            title=f"Restore the control {shown}"[: case_events.COLUMN_MAX],
         )
     health = sensor_health_state(evidence)
     if health:
@@ -205,15 +205,15 @@ def control_fix_of(signal: Any) -> case_fix.CaseFix | None:
         return case_fix.CaseFix(
             key=pending_events.bounded_key(f"{CONTROL_KEY_PREFIX}{SENSOR_HEALTH_CONTROL}{health}"),
             kind="restore_control",
-            title=f"Restore the EDR sensors: {SENSOR_HEALTH_STATES[health]}"[:case_events.COLUMN_MAX],
+            title=f"Restore the EDR sensors: {SENSOR_HEALTH_STATES[health]}"[: case_events.COLUMN_MAX],
         )
-    scenario = " ".join(str(evidence.get("risk_scenario") or "").split())[:pending_events.GROUP_MAX]
+    scenario = " ".join(str(evidence.get("risk_scenario") or "").split())[: pending_events.GROUP_MAX]
     template = _CONTROL_SCENARIO_TITLES.get(state)
     if scenario and template:
         return case_fix.CaseFix(
             key=pending_events.bounded_key(f"{CONTROL_SCENARIO_PREFIX}{state}/{case_keys.norm(scenario)}"),
             kind="restore_control",
-            title=template.format(scenario=scenario)[:case_events.COLUMN_MAX],
+            title=template.format(scenario=scenario)[: case_events.COLUMN_MAX],
         )
     return None
 
@@ -235,7 +235,10 @@ def first_measurement_group(signal: Any) -> str:
     scope = scope if isinstance(scope, dict) else {}
     evidence = getattr(signal, "evidence", None)
     evidence = evidence if isinstance(evidence, dict) else {}
-    own = {case_keys.norm(getattr(signal, "subject_ref", None) or ""), case_keys.norm(getattr(signal, "subject_label", None) or "")}
+    own = {
+        case_keys.norm(getattr(signal, "subject_ref", None) or ""),
+        case_keys.norm(getattr(signal, "subject_label", None) or ""),
+    }
     names: list[object] = [evidence.get("risk_scenario")]
     names.extend(s.get("name") or s.get("id") for s in scope.get("risk_scenarios") or () if isinstance(s, dict))
     names.extend(
@@ -246,7 +249,7 @@ def first_measurement_group(signal: Any) -> str:
     for name in names:
         text = " ".join(str(name or "").split()) if isinstance(name, str) else ""
         if text:
-            return text[:pending_events.GROUP_MAX]
+            return text[: pending_events.GROUP_MAX]
     return UNSCOPED_GROUP
 
 
@@ -254,7 +257,7 @@ def first_measurement_title(group: str, assets: int) -> str:
     """``Measure <N> asset(s) of <group> for the first time (no test evidence yet)`` (#3202, pure)."""
     count = max(int(assets), 1)
     noun = "asset" if count == 1 else "assets"
-    return f"Measure {count} {noun} of {group[:pending_events.GROUP_MAX]} {FIRST_MEASUREMENT_TAIL}"
+    return f"Measure {count} {noun} of {group[: pending_events.GROUP_MAX]} {FIRST_MEASUREMENT_TAIL}"
 
 
 def first_measurement_key(group: str) -> str:
@@ -270,4 +273,6 @@ def first_measurement_fix(signal: Any) -> case_fix.CaseFix:
     signals join or are measured (:func:`retitle_first_measurement`).
     """
     group = first_measurement_group(signal)
-    return case_fix.CaseFix(key=first_measurement_key(group), kind="restore_control", title=first_measurement_title(group, 1))
+    return case_fix.CaseFix(
+        key=first_measurement_key(group), kind="restore_control", title=first_measurement_title(group, 1)
+    )

@@ -7,6 +7,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.services.ctem.scoping import trigger_rules
+
 logger = logging.getLogger(__name__)
 
 
@@ -17,7 +19,6 @@ async def pir_floor(db: Any, organization_id: Any, pirs: object, *, kind: str = 
     is kept for the weekly sweep and starts no run. A profile that cannot be
     read holds the policy defaults.
     """
-    from app.services.ctem.scoping.trigger_rules import pir_floor_met, threshold_for
     from app.services.organization import profile as org_context
 
     if not pirs:
@@ -29,4 +30,6 @@ async def pir_floor(db: Any, organization_id: Any, pirs: object, *, kind: str = 
         profile = None
     policy = getattr(profile, "prioritization_policy", None)
     # Each PIR's own minimum from the Intelligence policy (#2435), the policy's minimum for *kind* otherwise.
-    return pir_floor_met(pirs, threshold_for(policy, kind), getattr(profile, "pir_min_scores", None) or {})
+    return trigger_rules.pir_floor_met(
+        pirs, trigger_rules.threshold_for(policy, kind), getattr(profile, "pir_min_scores", None) or {}
+    )

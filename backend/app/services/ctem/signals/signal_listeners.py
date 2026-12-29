@@ -39,14 +39,13 @@ import uuid
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from app.services.ctem.assets import primary_assets
 from app.services.ctem.signals import deliveries, listener
 
 if TYPE_CHECKING:
     from app.services.exposure_findings import FindingRow
 
 logger = logging.getLogger(__name__)
-
-
 
 
 #: The Aikido deliveries about one issue that record (or re-sight) its signal.
@@ -90,7 +89,9 @@ WIZ_CONFIGURATION_EVENTS: tuple[str, ...] = tuple(f"wiz_configuration_finding_{t
 
 #: The declarative table. Event keys are the ones the webhook routes compute.
 LISTENERS: tuple[listener.Listener, ...] = (
-    listener.Listener("opencti", ("create", "update"), ("vulnerability",), "new_vulnerability", "world", "vulnerability"),
+    listener.Listener(
+        "opencti", ("create", "update"), ("vulnerability",), "new_vulnerability", "world", "vulnerability"
+    ),
     listener.Listener("opencti", ("create",), ("relationship:has",), "new_vulnerability", "inside", "vulnerability"),
     # #2434: a sighting of a vulnerability in the organization's data (the former "Vulnerability
     # sighted" trigger); the evidence says ``stix_type: sighting``, which the fleet routes on.
@@ -125,7 +126,9 @@ LISTENERS: tuple[listener.Listener, ...] = (
         "code",
         "secret_scanning",
     ),
-    listener.Listener("github", CODE_SCANNING_OPEN_EVENTS, ("code_scanning",), "code_flaw", "inside", "code", "code_scanning"),
+    listener.Listener(
+        "github", CODE_SCANNING_OPEN_EVENTS, ("code_scanning",), "code_flaw", "inside", "code", "code_scanning"
+    ),
     # #2436: a sighting of an indicator in the organization's data is a threat seen inside.
     listener.Listener(
         "opencti", ("create",), ("sighting:indicator",), "relevant_threat", "inside", "threat", "indicator_sighting"
@@ -133,8 +136,12 @@ LISTENERS: tuple[listener.Listener, ...] = (
     # CTEM-26: OpenAEV reports a failed reachability assertion (a target that should not answer
     # answers) as the scenario's SCORE_DEGRADATION; the receiver stamps the assertion flag
     # (ctem_openaev_events.stamp_reachability_assertion), so it is an outside-lens exposure (path 5).
-    listener.Listener("openaev", ("scenario_score_degraded",), ("scenario:assertion",), "new_exposure", "outside", "asset"),
-    listener.Listener("openaev", ("scenario_score_degraded",), ("scenario",), "mitigation_regression", "inside", "asset"),
+    listener.Listener(
+        "openaev", ("scenario_score_degraded",), ("scenario:assertion",), "new_exposure", "outside", "asset"
+    ),
+    listener.Listener(
+        "openaev", ("scenario_score_degraded",), ("scenario",), "mitigation_regression", "inside", "asset"
+    ),
     # CTEM-13: a finished simulation whose attack path reached a high or very high criticality
     # asset (path 4). OpenAEV names the simulation only, never the asset: the subject is the run.
     listener.Listener("openaev", ("critical_asset_reached",), ("simulation",), "proven_exploitable", "inside", "asset"),
@@ -143,17 +150,23 @@ LISTENERS: tuple[listener.Listener, ...] = (
     listener.Listener("openaev", ("asset_stale",), ("asset",), "stale_asset", "outside", "asset"),
     # #2436: a finding OpenAEV created on an asset (path 5) and an asset an OpenAEV scan found
     # (path 7), each off until an administrator switches its source on.
-    listener.Listener("openaev", ("finding_created",), ("finding",), "new_exposure", "outside", "asset", "finding_created"),
+    listener.Listener(
+        "openaev", ("finding_created",), ("finding",), "new_exposure", "outside", "asset", "finding_created"
+    ),
     listener.Listener("openaev", ("asset_created",), ("asset",), "surface_drift", "outside", "asset", "asset_created"),
     # CTEM-29: an account or an address a leak source wrote into OpenCTI (path 10, the identity
     # as subject). Only the login or address and the disabled flag are kept, never a secret.
-    listener.Listener("opencti", ("create", "update"), ("user-account", "email-addr"), "credential_leak", "world", "identity"),
+    listener.Listener(
+        "opencti", ("create", "update"), ("user-account", "email-addr"), "credential_leak", "world", "identity"
+    ),
     # #3925: Wiz Automation Rule deliveries, off until an administrator switches each source on.
     # An open vulnerability finding on a workload (path 1, the CVE joins OpenCTI's subject; the
     # fixed version keys an upgrade case), a secret finding (path 10, never the secret), a toxic
     # combination with internet exposure (path 5), a cloud configuration finding (path 3). A threat
     # detection issue is an incident, never an exposure: no row records it.
-    listener.Listener("wiz", WIZ_VULNERABILITY_EVENTS, (), "new_vulnerability", "inside", "vulnerability", "vulnerability"),
+    listener.Listener(
+        "wiz", WIZ_VULNERABILITY_EVENTS, (), "new_vulnerability", "inside", "vulnerability", "vulnerability"
+    ),
     listener.Listener("wiz", WIZ_SECRET_EVENTS, (), "credential_leak", "world", "asset", "secret"),
     listener.Listener("wiz", WIZ_ISSUE_EVENTS, ("exposure",), "new_exposure", "outside", "asset", "exposure"),
     listener.Listener("wiz", WIZ_CONFIGURATION_EVENTS, (), "code_flaw", "inside", "asset", "configuration"),
@@ -205,9 +218,7 @@ FOLDED_VERSIONS_KEY = "_xtm_folded_versions"
 
 def folded_product(version: str) -> str:
     """#6301: the product family a folded software version names (the lower-cased value when no family)."""
-    from app.services.ctem.assets.primary_assets import software_family
-
-    return (software_family(version) or version.strip().lower())[:200]
+    return (primary_assets.software_family(version) or version.strip().lower())[:200]
 
 
 #: #6698: the evidence of a port finding: the OpenAEV ids of its assets, and the protocol its scan read when known.
@@ -407,12 +418,6 @@ async def delete_subject_findings(deadline: float, *, batch: int = SUBJECT_FINDI
     return gone
 
 
-
-
-
-
-
-
 #: The Dependabot signals one read of :func:`rename_dependabot_signals` takes at a time.
 RENAME_PAGE = 500
 #: How many renames a dry run lists (the count covers them all).
@@ -498,13 +503,3 @@ async def rename_dependabot_signals(db: Any, organization_id: Any, *, dry_run: b
         "CTEM Dependabot signal names: %d of %d %s", renamed, seen, "to rename (dry run)" if dry_run else "renamed"
     )
     return {"dry_run": dry_run, "dependabot_signals": seen, "renamed": renamed, "sample": sample}
-
-
-
-
-
-
-
-
-
-

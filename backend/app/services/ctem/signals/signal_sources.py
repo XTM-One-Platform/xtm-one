@@ -61,7 +61,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.integrations.signal_sources import ProviderSignals
 from app.services.ctem.core import declared_signals
 from app.services.ctem.core.declared_signals import DeclaredView
-from app.services.ctem.signals import source_paths
+from app.services.ctem.signals import evidence_pass, signal_listeners, source_paths, source_status, stored_routes
+from app.services.ctem.signals import routed_maps as ctem_routed_maps
 
 if TYPE_CHECKING:
     from app.models.oauth_default import OAuthDefault
@@ -121,13 +122,6 @@ class BoundSources(set[tuple[str, str]]):
 OAUTH_DEFAULT_INTEGRATION = "oauth_default"
 
 
-
-
-
-
-
-
-
 #: The fleet capabilities (``fleet_capability_slots.CAPABILITIES``) whose tools fire a
 #: path, so a fleet without them says why the path is silent (#1434).
 PATH_CAPABILITIES: dict[str, tuple[str, ...]] = {
@@ -136,15 +130,9 @@ PATH_CAPABILITIES: dict[str, tuple[str, ...]] = {
 }
 
 
-
-
 def _in_order(declared: Mapping[str, ProviderSignals]) -> list[str]:
     """The providers, by declared order then key (pure)."""
     return sorted(declared, key=lambda provider: (declared[provider].order, provider))
-
-
-
-
 
 
 #: #6849: the module that reads each provider on the CTEM schedule (``services/ctem/sources/reads``).
@@ -324,13 +312,12 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
     not_configured = getattr(bound, "not_configured", None) or set()
     integrations = getattr(bound, "integrations", None) or {}
     excluded_integrations = getattr(bound, "excluded_integrations", None) or {}
-    from app.services.ctem.signals.signal_listeners import webhook_events
 
     out: list[dict[str, Any]] = []
     for s in source_paths.PATH_SOURCES.get(path, ()):
         pair = (s.provider, s.kind)
         own = source_paths.key_tuple(s.key)
-        events = webhook_events(s.provider, path, s.name) if s.kind == "listener" else []
+        events = signal_listeners.webhook_events(s.provider, path, s.name) if s.kind == "listener" else []
         out.append(
             {
                 "provider": s.provider,
@@ -374,7 +361,7 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
                 ],
                 # #6860: the webhook events this source reads, and every one its provider's sources read together.
                 "webhook_events": events,
-                "provider_webhook_events": webhook_events(s.provider) if events else [],
+                "provider_webhook_events": signal_listeners.webhook_events(s.provider) if events else [],
             }
         )
     return out
@@ -481,9 +468,6 @@ async def routed_maps(
     no switch records more than before. *organization_id* ``None`` reads the primary organization.
     Raises on a read failure: the caller keeps its own fallback.
     """
-    from app.services.ctem.signals import stored_routes
-    from app.services.ctem.signals.routed_maps import maps_from_routes
-
     if organization_id is None:
         from app.services.organizations import get_primary
 
@@ -498,7 +482,7 @@ async def routed_maps(
     providers = tuple(sorted({s.provider for row in source_paths.PATH_SOURCES.values() for s in row}))
     connected = await connected_integration_ids(db, providers)
     flags = {(ref.provider, ref.integration_id): paused for ref, paused in sources.items()}
-    excluded, taken_off = maps_from_routes(routes, flags, connected)
+    excluded, taken_off = ctem_routed_maps.maps_from_routes(routes, flags, connected)
     from app.services.organization import profile as org_context
 
     version = await org_context.current_version(db, organization_id)
@@ -681,8 +665,6 @@ async def _added_integration_ids(db: AsyncSession, organization_id: Any) -> list
     Every CTEM right already reads their name and state (``ctem_added_sources.list_sources``), so the status of a
     path counts them for a reader who cannot open them.
     """
-    from app.services.ctem.signals import stored_routes
-
     providers = {s.provider for sources in source_paths.PATH_SOURCES.values() for s in sources}
     out: list[uuid.UUID] = []
     try:
@@ -829,7 +811,6 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     """
     from app.api.v1.helpers import integration_visible_filter
     from app.models.integration import Integration
-    from app.services.ctem.signals import evidence_pass
     from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
@@ -888,10 +869,10 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
         )
         for provider in source_paths.EVIDENCE_HEALTH_PROVIDERS:
             if refusal and picked in platform.get(provider, set()):
-                from app.services.ctem.signals.source_status import error_detail
-
                 bound.error[(provider, "pass")] = 1
-                bound.error_details[(provider, "pass")] = [error_detail(picked, refusal, None, enabled=True)]
+                bound.error_details[(provider, "pass")] = [
+                    source_status.error_detail(picked, refusal, None, enabled=True)
+                ]
             elif state == evidence_pass.PASS_ON and picked in platform.get(provider, set()):
                 bound.add((provider, "pass"))
             elif state != evidence_pass.PASS_NONE and platform.get(provider):
@@ -979,9 +960,7 @@ PROVISIONED_PAIRS: tuple[tuple[str, str], ...] = (
 
 def provisioned_pair(provider: str, state: Any) -> tuple[str, str] | None:
     """The source a provisioning *state* feeds when it is provisioned and its last check passed, else ``None``."""
-    from app.services.ctem.signals.source_status import is_connected
-
-    if not is_connected(state):
+    if not source_status.is_connected(state):
         return None
     if provider == "opencti":
         return ("opencti", "pir_playbook" if state.get("playbook_id") else "listener")
@@ -1014,7 +993,6 @@ async def provisioned_pairs(
     to *not_configured* when given, and reads Not configured (#2637)."""
     from app.models.assignment import Assignment
     from app.models.ctem_signal_source import CtemSignalSource
-    from app.services.ctem.signals.source_status import error_detail, is_connected, status_of
     from app.services.openaev_trigger_provisioning import STATE_KEY as OPENAEV_STATE_KEY
     from app.services.opencti_trigger_provisioning import STATE_KEY as OPENCTI_STATE_KEY
 
@@ -1037,8 +1015,8 @@ async def provisioned_pairs(
         if str(integration_id) not in connected.get(provider, set()):
             continue
         owned.add((provider, kind, str(integration_id)))
-        status, reason = status_of(SimpleNamespace(enabled=enabled, state=state))
-        if enabled and is_connected(state):
+        status, reason = source_status.status_of(SimpleNamespace(enabled=enabled, state=state))
+        if enabled and source_status.is_connected(state):
             out.add((provider, kind))
         elif status == "not_configured":
             # Switched off for a missing setting: Not configured, never Error (#2637).
@@ -1049,7 +1027,7 @@ async def provisioned_pairs(
                 errors[(provider, kind)] = errors.get((provider, kind), 0) + 1
             if details is not None:
                 details.setdefault((provider, kind), []).append(
-                    error_detail(str(integration_id), reason, state, enabled=bool(enabled))
+                    source_status.error_detail(str(integration_id), reason, state, enabled=bool(enabled))
                 )
         elif not enabled and turned_off is not None:
             turned_off.add((provider, kind))

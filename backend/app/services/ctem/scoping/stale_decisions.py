@@ -10,6 +10,8 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.services.ctem.scoping import case_history, loop_requests, open_cases
+
 logger = logging.getLogger(__name__)
 
 
@@ -115,7 +117,9 @@ async def flag_on_join(db: Any, case: Any, *, signal_id: str, now: datetime) -> 
         return []
     flagged: list[Any] = []
     for item in found:
-        if str(case_id_of_key(getattr(item, "correlation_key", None)) or "") != case_id or not _created_before(item, now):
+        if str(case_id_of_key(getattr(item, "correlation_key", None)) or "") != case_id or not _created_before(
+            item, now
+        ):
             continue
         payload = dict(getattr(item, "payload", None) or {})
         joined = joined_signals(payload)
@@ -144,8 +148,6 @@ async def request_recheck(
     once. The caller publishes *events* after its commit. Never fails the join it rides on: the stall sweep
     raises a case left with an outdated decision (``ctem_case_stall``).
     """
-    from app.services.ctem.scoping import case_history, loop_requests, open_cases
-
     if getattr(case, "demo", False):
         return False
     try:

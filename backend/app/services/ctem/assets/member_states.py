@@ -11,8 +11,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import case_assets, case_flaw, inventory_rows, primary_assets, product_keys, running_reads
 from app.services.ctem.assets import case_gate_products as ctem_case_gate_products
-from app.services.ctem.assets import running_reads
 
 
 def member_states(
@@ -28,8 +28,6 @@ def member_states(
     #6757: with no fix known, the state ``defers`` to the member's other products, unless the gate proved the product
     at an *affected* version: it then carries ``affected_no_fix``.
     """
-    from app.services.ctem.assets import case_flaw, inventory_rows
-
     matching = [r for r in rows if inventory_rows.row_matches(label, r)]
     packaged = {
         ctem_case_gate_products._key(r.get("name"))
@@ -66,14 +64,10 @@ async def read_on_members(
     *flaw* is what the sources state on the case (``case_flaw.CaseFlaw``).
     Raises when the inventory cannot be read.
     """
-    from app.services.ctem.assets import inventory_rows, product_keys
-    from app.services.ctem.assets.case_assets import lookup_names
-    from app.services.ctem.assets.primary_assets import is_family_word
-
     members = list(dict.fromkeys(ctem_case_gate_products._key(n) for n in names if ctem_case_gate_products._key(n)))
     if not gate.labels or not members:
         return []
-    found = await lookup_names(db, case.organization_id, members)
+    found = await case_assets.lookup_names(db, case.organization_id, members)
     if found is None:
         raise RuntimeError("the inventory names of the case's members could not be read")
     # A member is read under the name its asset has today; the answer keeps the name the case knows it by.
@@ -128,7 +122,7 @@ async def read_on_members(
             label: at
             for label, at in cited.items()
             if label not in found_on.get(asset, ())
-            and not (asset in already and (product_keys.os_family_of(label) or is_family_word(label)))
+            and not (asset in already and (product_keys.os_family_of(label) or primary_assets.is_family_word(label)))
         }
         if labels:
             lost[name] = labels

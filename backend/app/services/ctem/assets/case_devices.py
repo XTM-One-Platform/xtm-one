@@ -32,7 +32,14 @@ from typing import Any
 from sqlalchemy import String, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.assets import asset_keys, listed_names
+from app.services.ctem.assets import (
+    asset_keys,
+    case_signal_devices,
+    identifier_index,
+    listed_names,
+    object_references,
+    primary_assets,
+)
 from app.services.ctem.assets import case_assets as ctem_case_assets
 from app.services.ctem.assets.source_issue import SourceIssue
 
@@ -65,8 +72,6 @@ _EVIDENCE_KEYS: tuple[str, ...] = (
 _NAMES_NO_ASSET = frozenset({"opencti"})
 #: What an inventory pass raised a signal on, at the end of its dedupe key: a canonical asset or a source record.
 _RAISED_ON = re.compile(r":(asset|record):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$")
-
-
 
 
 @dataclass(frozen=True)
@@ -232,9 +237,6 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
     """
     from app.models.ctem_case import CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.assets.case_signal_devices import device_id_of
-    from app.services.ctem.assets.object_references import reference_evidence
-    from app.services.ctem.assets.primary_assets import decision_unmatched_assets, decision_unmatched_assets_more
 
     await db.flush()
     members = (await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalars().all()
@@ -252,7 +254,7 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
                 CtemSignal.last_seen_at,
                 CtemSignal.first_seen_at,
                 *(CtemSignal.evidence[key].label(f"evidence_{key}") for key in _EVIDENCE_KEYS),
-                reference_evidence(),
+                object_references.reference_evidence(),
             )
             .join(CtemCaseIssue, CtemCaseIssue.external_id == cast(CtemSignal.id, String))
             .where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.source == SIGNAL_SOURCE)
@@ -278,9 +280,9 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
             external_id=signal_id,
             name=str(row.subject_ref or ""),
             assets=listed_names.listed_assets(row.subject_kind, row.subject_ref, row.decision, row.evidence),
-            assets_not_in_inventory=tuple(decision_unmatched_assets(row.decision or {}, signal)),
-            assets_not_in_inventory_more=decision_unmatched_assets_more(row.decision or {}, signal),
-            device_id=device_id_of(row.source_provider, row.source_external_id, signal.evidence),
+            assets_not_in_inventory=tuple(primary_assets.decision_unmatched_assets(row.decision or {}, signal)),
+            assets_not_in_inventory_more=primary_assets.decision_unmatched_assets_more(row.decision or {}, signal),
+            device_id=case_signal_devices.device_id_of(row.source_provider, row.source_external_id, signal.evidence),
         )
     members_read = await _product_members(db, case, members, issues)
     answer = await _inventory(db, case.organization_id, signals, issues, index)
@@ -332,11 +334,10 @@ async def _product_members(db: AsyncSession, case: Any, members: Sequence[Any], 
 
 async def inventory_index(db: AsyncSession, organization_id: uuid.UUID) -> Any:
     """The identifier index of *organization_id*, for several :func:`case_devices`; ``None`` when it cannot be read."""
-    from app.services.ctem.assets.identifier_index import held_identifier_index
     from app.services.inventory import asset_store
 
     try:
-        index = await held_identifier_index(organization_id)
+        index = await identifier_index.held_identifier_index(organization_id)
         if index is None:
             async with db.begin_nested():
                 index = await asset_store.identifier_index(db, organization_id)
@@ -360,7 +361,6 @@ async def _inventory(
     held index, which may be minutes old: they decide whether a member closes.
     """
     from app.models.organization_asset import OrganizationAsset
-    from app.services.ctem.assets.case_signal_devices import assets_by_device
 
     names = [name for issue in issues.values() for name in issue.assets]
     recorded = [name for issue in issues.values() for name in issue.assets_not_in_inventory]
@@ -382,7 +382,9 @@ async def _inventory(
                     OrganizationAsset.organization_id == organization_id, OrganizationAsset.id.in_(raised)
                 )
             )
-            devices = await assets_by_device(db, organization_id, {i.device_id for i in issues.values()})
+            devices = await case_signal_devices.assets_by_device(
+                db, organization_id, {i.device_id for i in issues.values()}
+            )
             return candidates, frozenset(str(asset_id) for asset_id in held.scalars()), devices
     except Exception:  # the inventory never breaks a join or a pass
         logger.warning("CTEM case devices: the inventory could not be read", exc_info=True)

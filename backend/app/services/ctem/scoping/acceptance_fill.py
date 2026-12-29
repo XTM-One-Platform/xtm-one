@@ -14,9 +14,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import REASON_CARD, REASON_NONE, REASON_PERSON, VIA_AGENT, VIA_CARD, CtemAcceptedRisk
+from app.services.ctem.core import clock, system_actor
+from app.services.ctem.risks import accepted_risk_edit, case_keys, close_reasons, decision_subject
 from app.services.ctem.risks import accepted_risk_facts as figures
 from app.services.ctem.risks import accepted_risk_fill as ctem_accepted_risk_fill
 from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.scoping import accept_answers, case_relevance, claimed_devices, decision_devices, fix_resolution
+from app.services.ctem.signals import case_link
 
 logger = logging.getLogger(__name__)
 
@@ -27,13 +31,11 @@ def option_accepts(option: str, label: str = "") -> bool:
     Until #6752 the accept-risk card recorded nearly any option as an accept, a close included. Here an option that
     does not say it is left for a person to confirm.
     """
-    from app.services.ctem.scoping.accept_answers import text_accepts_risk
-
     for value in (option, label):
         words = " ".join(value.replace("_", " ").replace("-", " ").casefold().split())
         if words.startswith(("accept", "approve", "set now")):
             return True
-        if text_accepts_risk(words) and "without" not in words:
+        if accept_answers.text_accepts_risk(words) and "without" not in words:
             return True
     return False
 
@@ -46,8 +48,6 @@ async def _acceptance(
     With the doubt (:data:`NOT_ACCEPTED`) when the person chose an option that is no accept: nobody accepted then.
     """
     from app.models.work_item import WorkItem
-    from app.services.ctem.risks.close_reasons import ACCEPTED_REASON_KIND
-    from app.services.ctem.scoping.accept_answers import accepted_evidence, says_no_reason
 
     corrected = ctem_accepted_risk_fill._card_reason(case, events)
 
@@ -56,8 +56,8 @@ async def _acceptance(
         return ledger.Acceptance(), None
     move = moves[-1]
     by = ledger.person_id(move.actor)
-    applied = accepted_evidence(move.evidence)
-    edited = [e for e in events if e.kind == ACCEPTED_REASON_KIND and e.at >= move.at]
+    applied = accept_answers.accepted_evidence(move.evidence)
+    edited = [e for e in events if e.kind == close_reasons.ACCEPTED_REASON_KIND and e.at >= move.at]
     via = item = source = None
     if applied is not None:
         platform, item = applied
@@ -79,7 +79,7 @@ async def _acceptance(
         source = REASON_CARD
     elif edited:
         source = REASON_PERSON
-    elif says_no_reason(case.accepted_reason):
+    elif accept_answers.says_no_reason(case.accepted_reason):
         source = REASON_NONE
     return ledger.Acceptance(by=by, at=move.at, via=via, item=item, reason_source=source), None
 
@@ -88,13 +88,6 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> ctem_accepte
     """What *case* held at *since*, when its risk was accepted."""
     from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.core import clock
-    from app.services.ctem.risks import case_keys
-    from app.services.ctem.risks.accepted_risk_edit import within
-    from app.services.ctem.risks.decision_subject import member_of
-    from app.services.ctem.scoping import fix_resolution
-    from app.services.ctem.scoping.decision_devices import recorded_members
-    from app.services.ctem.signals.case_link import SIGNAL_HELD, SIGNAL_SOURCE
 
     event = CtemCaseEvent
     query = select(event).where(event.case_id == case.id).order_by(event.at.asc(), event.id.asc())
@@ -110,7 +103,7 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> ctem_accepte
 
     first: dict[str, bool] = {}
     for row in events:
-        if row.kind in ("issue_added", "signal") and row.issue and row.to_value not in SIGNAL_HELD:
+        if row.kind in ("issue_added", "signal") and row.issue and row.to_value not in case_link.SIGNAL_HELD:
             first.setdefault(row.issue, later(row))
     merged = {
         key for row in events if row.kind == "merge" and later(row) for key in (row.to_value or "").split(", ") if key
@@ -131,7 +124,7 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> ctem_accepte
         named = {fix_resolution.fix_of(signal).key, *((fix.key,) if fix else ())}
         return bool(merged) and not (cves and cves <= own_cves) and not named & (set(keys) - taken)
 
-    recorded = await recorded_members(db, case)
+    recorded = await decision_devices.recorded_members(db, case)
     all_newer = ctem_accepted_risk_fill.merged_all_newer(events, since)
     held = ctem_accepted_risk_fill._Held(events, keys, bool(merged))
     members, doubtful, late = held.members, held.doubtful, []
@@ -142,7 +135,7 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> ctem_accepte
             late.append(signal)
             continue
         record = recorded.get(ref)
-        member = record or member_of(signal), issue
+        member = record or decision_subject.member_of(signal), issue
         if came_with_merge(signal):
             # #6885: a merged case of the same key hides that the case held this one: only the dates tell them apart.
             before = joined_later is False and (clock.as_utc(signal.created_at) or since) <= since
@@ -158,10 +151,10 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> ctem_accepte
     covered = ledger.group_items(members)
     for signal in late if merged else []:
         # What a later merge brought is named, not a duplicate of what the case held.
-        [item] = ledger.group_items([(member_of(signal), "")])
-        if not within(item, covered):
+        [item] = ledger.group_items([(decision_subject.member_of(signal), "")])
+        if not accepted_risk_edit.within(item, covered):
             doubtful += item.devices.names or (str(signal.subject_label or signal.subject_ref),)
-    issues = [ref for ref in refs if not ref.startswith(f"{SIGNAL_SOURCE}:") and not first.get(ref, False)]
+    issues = [ref for ref in refs if not ref.startswith(f"{case_link.SIGNAL_SOURCE}:") and not first.get(ref, False)]
     if merged:
         # Neither an issue nor a recorded CVE says which case held it: only those a kept signal carries are known.
         known = {issue for _, issue in members}
@@ -175,10 +168,6 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> ctem_accepte
 
 async def fill_case(db: AsyncSession, case: Any, *, now: datetime) -> CtemAcceptedRisk:
     """The entry of an accepted *case* that has none, read from its history: what it establishes, never more."""
-    from app.services.ctem.core import clock
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.scoping import case_relevance
-
     since = clock.as_utc(case.state_since) or now
     held = await _held_at(db, case, since)
     known = [e for e in held.events if (clock.as_utc(e.at) or since) <= since]
@@ -187,7 +176,7 @@ async def fill_case(db: AsyncSession, case: Any, *, now: datetime) -> CtemAccept
     entry = await ledger.write_for_case(
         db,
         case,
-        actor=SYSTEM_ACTOR,
+        actor=system_actor.SYSTEM_ACTOR,
         at=now,
         members=held.members,
         issues=held.issues,
@@ -208,20 +197,26 @@ async def fill_case(db: AsyncSession, case: Any, *, now: datetime) -> CtemAccept
 
 
 def _doubts(case: Any, covers: Sequence[dict[str, Any]], names: Sequence[str]) -> list[dict[str, Any]]:
-    from app.services.ctem.scoping.claimed_devices import claimed_devices
-
     doubtful = list(dict.fromkeys(names))
     out: list[dict[str, Any]] = []
     if doubtful:
-        out.append({"code": ctem_accepted_risk_fill.MERGED_LATER, "names": doubtful[:ctem_accepted_risk_fill.NAMED_MAX], "count": len(doubtful)})
-    said = claimed_devices(str(case.title or ""))
+        out.append(
+            {
+                "code": ctem_accepted_risk_fill.MERGED_LATER,
+                "names": doubtful[: ctem_accepted_risk_fill.NAMED_MAX],
+                "count": len(doubtful),
+            }
+        )
+    said = claimed_devices.claimed_devices(str(case.title or ""))
     held = len({ledger.fold(name) for raw in covers for name in raw.get("names") or []})
     if said and said != held:
         out.append({"code": ctem_accepted_risk_fill.DEVICE_COUNT, "said": said, "held": held})
     return out
 
 
-async def fill_cases(db: AsyncSession, *, now: datetime | None = None, limit: int = ctem_accepted_risk_fill.BATCH) -> dict[str, int]:
+async def fill_cases(
+    db: AsyncSession, *, now: datetime | None = None, limit: int = ctem_accepted_risk_fill.BATCH
+) -> dict[str, int]:
     """Write the entry of the accepted cases that have none; ``{written, to_confirm, no_person, no_reason_source}``.
 
     Every case gets one, so none keeps the signals waiting (:func:`app.services.ctem.risks.accepted_risks.unfilled`).
@@ -253,23 +248,28 @@ async def fill_cases(db: AsyncSession, *, now: datetime | None = None, limit: in
     return {key: count for key, count in counts.items() if count}
 
 
-async def _repair(db: AsyncSession, entry: CtemAcceptedRisk, case: Any, held: ctem_accepted_risk_fill._Held, *, now: datetime) -> bool:
+async def _repair(
+    db: AsyncSession, entry: CtemAcceptedRisk, case: Any, held: ctem_accepted_risk_fill._Held, *, now: datetime
+) -> bool:
     """Repair *entry* from what its *case* *held* when the risk was accepted; whether what it says changed."""
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks.accepted_risk_edit import within
-
     written, edited = ctem_accepted_risk_fill._written(entry)
-    facts, doubt = ctem_accepted_risk_fill._figures_of(entry, held, ctem_accepted_risk_fill._read_a_member(entry, written))
+    facts, doubt = ctem_accepted_risk_fill._figures_of(
+        entry, held, ctem_accepted_risk_fill._read_a_member(entry, written)
+    )
     covers, to_confirm, why = list(entry.covers or []), list(entry.to_confirm or []), []
     if not edited and ctem_accepted_risk_fill._by_the_fill(entry):
         # Only devices the case is proven to have held then, added to what the entry covers: nothing else is accepted.
         items = [ledger.item_of(raw) for raw in covers]
-        back = [item for item in ledger.group_items(held.proven) if not within(item, items)]
+        back = [item for item in ledger.group_items(held.proven) if not accepted_risk_edit.within(item, items)]
         if back:
             covers += [ledger.stored_item(item) for item in back]
-            to_confirm = [d for d in to_confirm if d.get("code") not in (ctem_accepted_risk_fill.MERGED_LATER, ctem_accepted_risk_fill.DEVICE_COUNT)]
+            to_confirm = [
+                d
+                for d in to_confirm
+                if d.get("code") not in (ctem_accepted_risk_fill.MERGED_LATER, ctem_accepted_risk_fill.DEVICE_COUNT)
+            ]
             to_confirm += _doubts(case, covers, held.doubtful)
-            names = sorted({name for item in back for name in item.devices.names})[:ctem_accepted_risk_fill.NAMED_MAX]
+            names = sorted({name for item in back for name in item.devices.names})[: ctem_accepted_risk_fill.NAMED_MAX]
             why.append(f"What the case held before the acceptance is covered: {', '.join(names) or 'no device named'}.")
     if [(entry.facts or {}).get(name) for name in figures.FIGURES] != [facts.get(name) for name in figures.FIGURES]:
         why.append("The scores and flags it was accepted with are corrected.")
@@ -283,7 +283,7 @@ async def _repair(db: AsyncSession, entry: CtemAcceptedRisk, case: Any, held: ct
     ledger.amend(
         db,
         entry,
-        actor=SYSTEM_ACTOR,
+        actor=system_actor.SYSTEM_ACTOR,
         at=now,
         why=" ".join(why),
         covers=covers,
@@ -294,7 +294,9 @@ async def _repair(db: AsyncSession, entry: CtemAcceptedRisk, case: Any, held: ct
     return True
 
 
-async def repair_entries(db: AsyncSession, *, now: datetime | None = None, limit: int = ctem_accepted_risk_fill.BATCH) -> int:
+async def repair_entries(
+    db: AsyncSession, *, now: datetime | None = None, limit: int = ctem_accepted_risk_fill.BATCH
+) -> int:
     """Repair the entries of accepted cases written before #6885, each once; how many changed.
 
     The figures are those known at the acceptance. The devices are repaired on an entry the fill wrote and nobody

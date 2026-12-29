@@ -42,6 +42,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from app.services.ctem.assets import finding_subject, signal_facts, stated_versions
+from app.services.ctem.assets import primary_assets as ctem_primary_assets
 from app.services.ctem.assets.opaque_ids import is_opaque_identifier
 from app.services.ctem.assets.primary_assets import (
     FlawVersions,
@@ -57,6 +58,7 @@ from app.services.ctem.assets.primary_assets import (
     one_word_in_title,
     reference_names,
 )
+from app.services.ctem.core import declared_signals
 from app.services.ctem.risks import signal_facts as ctem_signal_facts
 from app.services.ctem.scoping import exposure_codes, exposure_read
 from app.services.ctem.scoping import same_finding as finding_marks
@@ -457,13 +459,7 @@ def _evidence_list(evidence: dict[str, Any], *names: str) -> list[str]:
     return out
 
 
-
-
 KEV_EVIDENCE_KEYS: tuple[str, ...] = ("kev", "cisa_kev")
-
-
-
-
 
 
 def _kev(evidence: dict[str, Any]) -> bool:
@@ -630,7 +626,10 @@ def case_cve_ids(subject_ref: str | None, subject_label: str | None, evidence: A
 
 def scores_in_evidence(evidence: dict[str, Any]) -> bool:
     """#2631: whether *evidence* carries both a CVSS and an EPSS (the store then reads nothing)."""
-    return ctem_signal_facts.score_of(evidence, ctem_signal_facts.CVSS_EVIDENCE_KEYS) is not None and ctem_signal_facts.score_of(evidence, ctem_signal_facts.EPSS_EVIDENCE_KEYS) is not None
+    return (
+        ctem_signal_facts.score_of(evidence, ctem_signal_facts.CVSS_EVIDENCE_KEYS) is not None
+        and ctem_signal_facts.score_of(evidence, ctem_signal_facts.EPSS_EVIDENCE_KEYS) is not None
+    )
 
 
 def _verdict(evidence: dict[str, Any]) -> str:
@@ -904,9 +903,7 @@ _TOKEN_WORDS = re.compile(r"[a-z0-9]+")
 
 
 def _name_words_of(ref: str) -> tuple[str, ...]:
-    from app.services.ctem.assets.primary_assets import _name_tokens
-
-    return _name_tokens(str(ref or ""))
+    return ctem_primary_assets._name_tokens(str(ref or ""))
 
 
 #: #2628: the paths whose subject is a vulnerability on software the organization may run.
@@ -927,10 +924,13 @@ def threat_presence_hop(hop: dict[str, Any]) -> bool:
     Sets no criticality on a threat path."""
     if name_only_hop(hop):
         return True
-    from app.services.ctem.assets.primary_assets import reference_versions
 
     ref = str(hop.get("reference") or "")
-    return not hop.get("version_verified") and hop.get("match") == "cpe" and reference_versions(ref) is None
+    return (
+        not hop.get("version_verified")
+        and hop.get("match") == "cpe"
+        and ctem_primary_assets.reference_versions(ref) is None
+    )
 
 
 def threat_profile_match(product: str, ref: str) -> bool:
@@ -1644,10 +1644,8 @@ def inventory_asset_names(asset: AssetEntry) -> frozenset[str]:
 
 def _device_scoped(facts: SignalFacts) -> bool:
     """#6306: whether the signal's evidence assets are the identifiers of one device, as its source declares (pure)."""
-    from app.services.ctem.core.declared_signals import ONE_DEVICE_EVENTS
-
     evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
-    return str(evidence.get("event") or "") in ONE_DEVICE_EVENTS
+    return str(evidence.get("event") or "") in declared_signals.ONE_DEVICE_EVENTS
 
 
 def inventory_device_keys(asset: AssetEntry) -> frozenset[str]:

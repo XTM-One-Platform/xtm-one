@@ -7,6 +7,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from app.services.ctem.risks import signal_facts as ctem_signal_facts
+
 #: A CVSS rise at or past this step over the members' highest is a new fact.
 CVSS_STEP = 1.0
 
@@ -49,13 +51,6 @@ def signal_facts(evidence: Any, decision: Any, trigger_path: Any = "", provider:
     ``cvss_source`` and ``epss_source`` say who gave each score (#6438): *provider* (the signal's
     source) for a score of its evidence, else the source the gate recorded; ``""`` when unknown.
     """
-    from app.services.ctem.risks.signal_facts import (
-        CVSS_EVIDENCE_KEYS,
-        EPSS_EVIDENCE_KEYS,
-        evidence_score,
-        signal_own_facts,
-    )
-
     ev, record = _dict(evidence), _dict(decision)
     reconcile = _dict(record.get("reconcile"))
     kev = any(
@@ -64,12 +59,12 @@ def signal_facts(evidence: Any, decision: Any, trigger_path: Any = "", provider:
     pir = ev.get("pir_floor_met") is True or bool(ev.get("pir"))
     verdict = str(ev.get("verdict") or "").strip().lower()
     proven = str(trigger_path or "") in _PROVING_PATHS or verdict in _PROVING_VERDICTS
-    own = signal_own_facts(ev, record)
+    own = ctem_signal_facts.signal_own_facts(ev, record)
     scores: dict[str, float | None] = {name: number(own.get(name)) for name in ("cvss", "epss")}
     reporter = str(provider or "").strip().lower()
     sources: dict[str, str] = {}
-    for name, keys in (("cvss", CVSS_EVIDENCE_KEYS), ("epss", EPSS_EVIDENCE_KEYS)):
-        in_evidence = scores[name] is not None and evidence_score(ev, keys) == scores[name]
+    for name, keys in (("cvss", ctem_signal_facts.CVSS_EVIDENCE_KEYS), ("epss", ctem_signal_facts.EPSS_EVIDENCE_KEYS)):
+        in_evidence = scores[name] is not None and ctem_signal_facts.evidence_score(ev, keys) == scores[name]
         sources[name] = reporter if in_evidence else str(own.get(f"{name}_source") or "")
     checks = record.get("policy_checks")
     for check in checks if isinstance(checks, list) else []:

@@ -21,6 +21,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.ctem.assets import product_keys
+
 logger = logging.getLogger(__name__)
 
 Rows = list[dict[str, Any]]
@@ -48,18 +50,8 @@ class PlanReads:
 
 def by_family(labels: Iterable[str]) -> dict[str | None, list[str]]:
     """*labels* grouped by the operating system family they name, ``None`` for any other product (pure)."""
-    from app.services.ctem.assets.product_keys import os_family_of, product_keys
-
     out: dict[str | None, list[str]] = {}
     for label in dict.fromkeys(labels):
-        if product_keys(label):
-            out.setdefault(os_family_of(label), []).append(label)
+        if product_keys.product_keys(label):
+            out.setdefault(product_keys.os_family_of(label), []).append(label)
     return out
-
-
-
-
-
-
-
-
