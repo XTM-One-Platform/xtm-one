@@ -134,8 +134,11 @@ async def test_a_draft_serving_another_open_case_keeps_its_card(case_of: Any) ->
     assert card.payload["ctem_case_ids"] == [str(other)]
     assert card.payload["closed_ctem_case_ids"] == [str(case_id)]
     context = card.ask["context"]
-    assert context.startswith(f"CTEM case {case_id} was moved to resolved: its content in this draft is flagged")
-    assert f"CTEM case {other}" in context and context.endswith("The draft holds 3 reports.")
+    # #6185: what the desk wrote opens the card, the platform's line follows it.
+    subject, line = context.splitlines()
+    assert subject == "The draft holds 3 reports."
+    assert line.startswith(f"CTEM case {case_id} was moved to resolved: its content in this draft is flagged")
+    assert f"CTEM case {other}" in line
     assert "answer" not in card.payload
     assert published == [{}]
 

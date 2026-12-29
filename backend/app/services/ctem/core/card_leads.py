@@ -95,6 +95,13 @@ ROUTE_UNAVAILABLE_LINE = (
 )
 #: The line of a re-run gate given back by the dependency sweep: the sweep's note stays in the description (#6099).
 RESTORED_CARD_LINE = "The execution fault this re-run waited on ended: the re-run is asked again."
+#: The re-run gate once its fault is answered: what the re-run leaves out (#5646), or that it can run (#6099).
+NARROWED_LEAD = "Re-run narrowed:"
+FAULT_FIXED_LEAD = "The execution fault was answered fixed:"
+#: The fault card while it waits on its repair (#5487), and once the repair ended, as written before #5487. The line
+#: written since ("The repair of the ... ended") is not declared: an agent can open its own text with these words.
+WAITS_REPAIR_LEAD = "Waits for the repair "
+REPAIR_ENDED_LEAD = "The repair this fault waited on ended"
 #: The line the kept decision's card shows about its folded drafts (#5558).
 FOLDED_CONTEXT_LEAD = "Also decides the drafted text of "
 #: The line of a folded change asked again on its own card (#5611).
@@ -128,6 +135,10 @@ PLATFORM_LEADS = (
     ACCEPT_UNAVAILABLE_LINE,
     ROUTE_UNAVAILABLE_LINE,
     RESTORED_CARD_LINE,
+    NARROWED_LEAD,
+    FAULT_FIXED_LEAD,
+    WAITS_REPAIR_LEAD,
+    REPAIR_ENDED_LEAD,
     FOLDED_CONTEXT_LEAD,
     REFILED_LEAD,
     "Overlap:",  # A line the platform wrote on cards filed before #6381, never the agent's subject.

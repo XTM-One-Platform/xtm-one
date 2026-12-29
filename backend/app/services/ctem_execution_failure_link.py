@@ -85,8 +85,11 @@ from app.services.ctem.core.card_leads import (
     ACCEPT_UNAVAILABLE_LINE,
     CASES_LINE_LEAD,
     DRAFTED_CHANGE_LEAD,
+    NARROWED_LEAD,
+    REPAIR_ENDED_LEAD,
     RESTORED_CARD_LINE,
     ROUTE_UNAVAILABLE_LINE,
+    WAITS_REPAIR_LEAD,
 )
 from app.services.decision_ask import normalize_ask, unreadable_reasons
 
@@ -157,11 +160,8 @@ ROUTED_ANSWER_KEY = "routed_answer"
 #: Where a fault keeps the question and the recommendation it was filed with while its card asks whether
 #: the injector runs again (#7183); a new ``route`` puts them back, so the next repair names the fault.
 FILED_ASK_KEY = "ask_before_repaired"
-#: The blocked reason of a fault card waiting on its repair item (read by the dependency sweep), and the
-#: lead of the id-free line its card shows (#5487).
-WAITS_REPAIR_LEAD = "Waits for the repair "
 #: The leads of the lines a card carries about its repair, replaced as one when the card changes (#5487).
-_REPAIR_ENDED_LEADS: tuple[str, ...] = ("The repair this fault waited on ended", "The repair of the ")
+_REPAIR_ENDED_LEADS: tuple[str, ...] = (REPAIR_ENDED_LEAD, "The repair of the ")
 #: The payload key the desk may fill with the injector's name as OpenAEV shows it (#5487).
 INJECTOR_NAME_KEY = "injector_name"
 FALLBACK_INJECTOR = "the injector"
@@ -1196,7 +1196,7 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
             if counts is None:
                 removed_part = f" ({_injects_word(len(excluded))} removed)" if excluded else ""
                 line = (
-                    f"Re-run narrowed: the failure of {name} was accepted on {failure_id}; the re-run excludes "
+                    f"{NARROWED_LEAD} the failure of {name} was accepted on {failure_id}; the re-run excludes "
                     f"{what}{removed_part}."
                 )
             else:
@@ -1204,7 +1204,7 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
                 empty = left <= 0
                 tail = f"{NOTHING_LEFT_LEAD.lower()}" if empty else f"{left} left to run"
                 line = (
-                    f"Re-run narrowed: the failure of {name} was accepted on {failure_id}; the re-run excludes "
+                    f"{NARROWED_LEAD} the failure of {name} was accepted on {failure_id}; the re-run excludes "
                     f"{what}: {_injects_word(removed)} removed, {tail}."
                 )
         else:
@@ -2053,7 +2053,6 @@ __all__ = [
     "SIMULATION_ID_KEY",
     "UNRESOLVED_INJECTS_KEY",
     "VALIDATION_GATE_PREFIX",
-    "WAITS_REPAIR_LEAD",
     "CreateLink",
     "accept_effect",
     "accept_effects_at_create",

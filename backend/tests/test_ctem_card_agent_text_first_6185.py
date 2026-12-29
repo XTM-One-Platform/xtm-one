@@ -20,7 +20,7 @@ from typing import Any, cast
 import pytest
 
 from app.services import ctem_card_quality as quality
-from app.services import ctem_case_assets, ctem_control_measurement, ctem_coverage_watchdog
+from app.services import ctem_case_assets, ctem_case_delete, ctem_control_measurement, ctem_coverage_watchdog
 from app.services import ctem_execution_failure_link as link
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
@@ -175,6 +175,18 @@ def test_a_card_with_the_platform_question_opens_with_the_agent_question(
     assert str(out["context"]).startswith(f"{ask['question']}\n{_SUBJECT}\n")
 
 
+def test_a_draft_card_kept_for_another_case_opens_with_the_agent_subject() -> None:
+    ended, other = str(uuid.uuid4()), str(uuid.uuid4())
+    ask = _ask(_context(730))
+    card = SimpleNamespace(ask=ask, payload={"ctem_case_ids": [ended, other]}, description="", last_activity_at=None)
+    now = datetime.now(UTC)
+    assert ctem_case_delete._hand_draft_card(card, ended, ended="closed", now=now) is False
+    context = str(card.ask["context"])
+    assert context.startswith(f"{_SUBJECT}\nCTEM case {ended} was closed") and len(context) <= MAX_CONTEXT_CHARS
+    assert all(sentence in full_context(card.ask) for sentence in (_SUBJECT, _LIMIT, _BEFORE))
+    assert ask["context"] == _context(730)
+
+
 def test_a_card_stored_with_a_platform_line_first_is_put_in_order() -> None:
     stored = _ask(f"Partial scenario: 9 of 14 techniques are playable.\n{_SUBJECT}")
     out = healthcheck.apply_errors(stored, [])
@@ -211,6 +223,7 @@ def test_each_line_of_the_platform_is_known_by_its_first_words() -> None:
         scenario_mod.partial_line(_first_card()),
         scenario_mod.scoped_partial_line(_first_card(), 14),
         link.cases_line(2),
+        link.waits_repair_context("Nmap"),
         *version_card.card_lines(_VERSION),
         *healthcheck.unread_lines(None, "").splitlines(),
     ]
