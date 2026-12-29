@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
+from app.services.ctem.decisions import validation_leads
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,7 @@ async def scenario_owners(
 
     A staged demo copy is never an owner; a copy gone live (#3528) is, as in production.
     """
-    from app.services.ctem_validation_scenario import SCENARIO_KIND
+    from app.services.ctem.cases.decision_notes import SCENARIO_KIND
 
     wanted = str(scenario_id or "").strip()
     if not wanted:
@@ -150,7 +151,7 @@ def _answer_of(payload: Any) -> Mapping[str, Any] | None:
 
     An answer recorded but never applied (``not_applied``: the case moved on, #3496 and #5169) is no answer.
     """
-    from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
+    from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
 
     answer = payload.get("answer") if isinstance(payload, Mapping) else None
     if not isinstance(answer, Mapping) or not answer or answer.get(NOT_APPLIED_KEY):
@@ -199,8 +200,6 @@ def oldest_waiting(rows: Iterable[Any]) -> GateItem | None:
     return select_gate(waiting[-1:]).waiting
 
 
-#: #6849: the payload key of a gate filed for one launch on another validation platform (``ctem.validation.retest``).
-LAUNCH_KEY = "validation_launch"
 
 
 def own_gates(rows: Iterable[Any]) -> list[Any]:
@@ -210,7 +209,7 @@ def own_gates(rows: Iterable[Any]) -> list[Any]:
         for row in rows
         if not (
             isinstance(row.payload, Mapping)
-            and row.payload.get(LAUNCH_KEY)
+            and row.payload.get(validation_leads.LAUNCH_KEY)
             and is_answered(str(row.status or ""), row.needs_human, row.payload)
         )
     ]
@@ -227,7 +226,7 @@ async def case_gate(case_id: str, why: str = "Validation gate", *, every_platfor
     if not CASE_GUARD_ACTIVE or not wanted:
         return None
     from app.models.work_item import WorkItem
-    from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
+    from app.services.ctem.cases.gate_keys import GATE_ITEM_PREFIXES
 
     keys = [prefix + wanted for prefix in GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
     try:

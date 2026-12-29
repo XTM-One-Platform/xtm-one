@@ -4,12 +4,12 @@
 
 :data:`LISTENERS` is the declarative table: one row per (provider, event key,
 object type) that is a change in exposure, naming its trigger path, lens and
-subject kind. The webhook routes hand every delivery to :func:`note_event`
+subject kind. The webhook routes hand every delivery to :func:`~app.services.ctem.cases.source_events.note_event`
 after its signature check, saying whether it was verified against a
 configured webhook secret; an unverified delivery records nothing (a forged
 payload never plants a signal, and an unsigned storm writes no row). A
 delivery no row matches is ignored, one that
-matches records a signal through ``services/ctem_signals.record_signal``
+matches records a signal through ``services/signal_record.record_signal``
 (recorded by ``system``, idempotent on the source object). No model call, no
 run, no quota: a signal is data the reconcile and scope gate read next.
 
@@ -26,7 +26,7 @@ the API until their products emit an event (design ``dev-docs/ctem-signals.md`` 
 
 An Aikido ``issue.closed`` records no signal: it closes the member of the
 signals that issue opened on their case, and the last member closed resolves
-the case on a provider re-scan (``ctem_case_loop.close_signal_members``). A
+the case on a provider re-scan (``member_close.close_signal_members``). A
 Dependabot alert fixed or dismissed closes its members the same way.
 """
 
@@ -37,10 +37,9 @@ import re
 import time
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from app.services.ctem.signals import deliveries
+from app.services.ctem.signals import deliveries, listener
 
 if TYPE_CHECKING:
     from app.services.exposure_findings import FindingRow
@@ -48,20 +47,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True)
-class Listener:
-    """One event that is a change in exposure."""
-
-    provider: str
-    #: The delivery's event key (``create``, ``issue_open_created``...); ``*`` matches any.
-    event_keys: tuple[str, ...]
-    #: The object type the event is about (OpenCTI STIX type); empty matches any.
-    object_types: tuple[str, ...]
-    trigger_path: str
-    lens: str
-    subject_kind: str
-    #: The ``name`` of the source this row feeds when its provider has several on the path (#2436).
-    source: str = ""
 
 
 #: The Aikido deliveries about one issue that record (or re-sight) its signal.
@@ -104,13 +89,13 @@ WIZ_ISSUE_EVENTS: tuple[str, ...] = tuple(f"wiz_issue_{t}" for t in _WIZ_OPENING
 WIZ_CONFIGURATION_EVENTS: tuple[str, ...] = tuple(f"wiz_configuration_finding_{t}" for t in _WIZ_OPENING)
 
 #: The declarative table. Event keys are the ones the webhook routes compute.
-LISTENERS: tuple[Listener, ...] = (
-    Listener("opencti", ("create", "update"), ("vulnerability",), "new_vulnerability", "world", "vulnerability"),
-    Listener("opencti", ("create",), ("relationship:has",), "new_vulnerability", "inside", "vulnerability"),
+LISTENERS: tuple[listener.Listener, ...] = (
+    listener.Listener("opencti", ("create", "update"), ("vulnerability",), "new_vulnerability", "world", "vulnerability"),
+    listener.Listener("opencti", ("create",), ("relationship:has",), "new_vulnerability", "inside", "vulnerability"),
     # #2434: a sighting of a vulnerability in the organization's data (the former "Vulnerability
     # sighted" trigger); the evidence says ``stix_type: sighting``, which the fleet routes on.
-    Listener("opencti", ("create",), ("sighting",), "new_vulnerability", "inside", "vulnerability"),
-    Listener(
+    listener.Listener("opencti", ("create",), ("sighting",), "new_vulnerability", "inside", "vulnerability"),
+    listener.Listener(
         "opencti",
         ("create", "update"),
         ("intrusion-set", "threat-actor", "threat-actor-group", "campaign", "malware"),
@@ -120,18 +105,18 @@ LISTENERS: tuple[Listener, ...] = (
     ),
     # CTEM-25: a leaked secret is a way in with no vulnerability (path 10); the row
     # comes first so an Aikido ``leaked_secret`` issue never lands on path 3.
-    Listener("aikido", AIKIDO_ISSUE_EVENTS, ("leaked_secret",), "credential_leak", "world", "code"),
-    Listener("aikido", AIKIDO_ISSUE_EVENTS, (), "code_flaw", "inside", "code"),
-    Listener("aikido", ("ci_gate_failed", "scan_image_finished"), ("scan",), "code_flaw", "inside", "code"),
+    listener.Listener("aikido", AIKIDO_ISSUE_EVENTS, ("leaked_secret",), "credential_leak", "world", "code"),
+    listener.Listener("aikido", AIKIDO_ISSUE_EVENTS, (), "code_flaw", "inside", "code"),
+    listener.Listener("aikido", ("ci_gate_failed", "scan_image_finished"), ("scan",), "code_flaw", "inside", "code"),
     # #1331 slice 2: a Dependabot alert on a repository synced as an asset (path 3, a
     # dependency flaw before production); the repository is the asset the case opens on.
-    Listener("github", DEPENDABOT_OPEN_EVENTS, (), "code_flaw", "inside", "code"),
+    listener.Listener("github", DEPENDABOT_OPEN_EVENTS, (), "code_flaw", "inside", "code"),
     # #1410: an advisory the organization published on one of its repositories is a new
     # vulnerability in a product it ships (path 1); the repository is the asset it names.
-    Listener("github", REPOSITORY_ADVISORY_EVENTS, (), "new_vulnerability", "inside", "vulnerability"),
+    listener.Listener("github", REPOSITORY_ADVISORY_EVENTS, (), "new_vulnerability", "inside", "vulnerability"),
     # #2436: a secret GitHub found in a repository (path 10; the secret itself is never read) and
     # a code scanning alert (path 3), each off until an administrator switches its source on.
-    Listener(
+    listener.Listener(
         "github",
         SECRET_SCANNING_OPEN_EVENTS,
         ("secret_scanning",),
@@ -140,38 +125,38 @@ LISTENERS: tuple[Listener, ...] = (
         "code",
         "secret_scanning",
     ),
-    Listener("github", CODE_SCANNING_OPEN_EVENTS, ("code_scanning",), "code_flaw", "inside", "code", "code_scanning"),
+    listener.Listener("github", CODE_SCANNING_OPEN_EVENTS, ("code_scanning",), "code_flaw", "inside", "code", "code_scanning"),
     # #2436: a sighting of an indicator in the organization's data is a threat seen inside.
-    Listener(
+    listener.Listener(
         "opencti", ("create",), ("sighting:indicator",), "relevant_threat", "inside", "threat", "indicator_sighting"
     ),
     # CTEM-26: OpenAEV reports a failed reachability assertion (a target that should not answer
     # answers) as the scenario's SCORE_DEGRADATION; the receiver stamps the assertion flag
     # (ctem_openaev_events.stamp_reachability_assertion), so it is an outside-lens exposure (path 5).
-    Listener("openaev", ("scenario_score_degraded",), ("scenario:assertion",), "new_exposure", "outside", "asset"),
-    Listener("openaev", ("scenario_score_degraded",), ("scenario",), "mitigation_regression", "inside", "asset"),
+    listener.Listener("openaev", ("scenario_score_degraded",), ("scenario:assertion",), "new_exposure", "outside", "asset"),
+    listener.Listener("openaev", ("scenario_score_degraded",), ("scenario",), "mitigation_regression", "inside", "asset"),
     # CTEM-13: a finished simulation whose attack path reached a high or very high criticality
     # asset (path 4). OpenAEV names the simulation only, never the asset: the subject is the run.
-    Listener("openaev", ("critical_asset_reached",), ("simulation",), "proven_exploitable", "inside", "asset"),
+    listener.Listener("openaev", ("critical_asset_reached",), ("simulation",), "proven_exploitable", "inside", "asset"),
     # CTEM-27: OpenAEV's freshness job turned an asset STALE (unseen past the tenant's
     # threshold); the provisioned trigger filters on asset_status, so only that transition arrives.
-    Listener("openaev", ("asset_stale",), ("asset",), "stale_asset", "outside", "asset"),
+    listener.Listener("openaev", ("asset_stale",), ("asset",), "stale_asset", "outside", "asset"),
     # #2436: a finding OpenAEV created on an asset (path 5) and an asset an OpenAEV scan found
     # (path 7), each off until an administrator switches its source on.
-    Listener("openaev", ("finding_created",), ("finding",), "new_exposure", "outside", "asset", "finding_created"),
-    Listener("openaev", ("asset_created",), ("asset",), "surface_drift", "outside", "asset", "asset_created"),
+    listener.Listener("openaev", ("finding_created",), ("finding",), "new_exposure", "outside", "asset", "finding_created"),
+    listener.Listener("openaev", ("asset_created",), ("asset",), "surface_drift", "outside", "asset", "asset_created"),
     # CTEM-29: an account or an address a leak source wrote into OpenCTI (path 10, the identity
     # as subject). Only the login or address and the disabled flag are kept, never a secret.
-    Listener("opencti", ("create", "update"), ("user-account", "email-addr"), "credential_leak", "world", "identity"),
+    listener.Listener("opencti", ("create", "update"), ("user-account", "email-addr"), "credential_leak", "world", "identity"),
     # #3925: Wiz Automation Rule deliveries, off until an administrator switches each source on.
     # An open vulnerability finding on a workload (path 1, the CVE joins OpenCTI's subject; the
     # fixed version keys an upgrade case), a secret finding (path 10, never the secret), a toxic
     # combination with internet exposure (path 5), a cloud configuration finding (path 3). A threat
     # detection issue is an incident, never an exposure: no row records it.
-    Listener("wiz", WIZ_VULNERABILITY_EVENTS, (), "new_vulnerability", "inside", "vulnerability", "vulnerability"),
-    Listener("wiz", WIZ_SECRET_EVENTS, (), "credential_leak", "world", "asset", "secret"),
-    Listener("wiz", WIZ_ISSUE_EVENTS, ("exposure",), "new_exposure", "outside", "asset", "exposure"),
-    Listener("wiz", WIZ_CONFIGURATION_EVENTS, (), "code_flaw", "inside", "asset", "configuration"),
+    listener.Listener("wiz", WIZ_VULNERABILITY_EVENTS, (), "new_vulnerability", "inside", "vulnerability", "vulnerability"),
+    listener.Listener("wiz", WIZ_SECRET_EVENTS, (), "credential_leak", "world", "asset", "secret"),
+    listener.Listener("wiz", WIZ_ISSUE_EVENTS, ("exposure",), "new_exposure", "outside", "asset", "exposure"),
+    listener.Listener("wiz", WIZ_CONFIGURATION_EVENTS, (), "code_flaw", "inside", "asset", "configuration"),
 )
 
 
@@ -255,7 +240,7 @@ def delivery_is_xtm_one_authored(provider: str, payload: Mapping[str, Any]) -> b
 
 
 def records_event(provider: str, event_key: str) -> bool:
-    """#6119: whether :func:`note_event` may write anything for this delivery key beyond its delivery stamp (pure).
+    """#6119: whether :func:`~app.services.ctem.cases.source_events.note_event` may write anything for this delivery key beyond its delivery stamp (pure).
 
     A listener row names it, or it closes or reopens at source. The webhook routes queue such a delivery to the
     signal inbox instead of recording it on the request; any other one costs only the stamp.
@@ -266,7 +251,7 @@ def records_event(provider: str, event_key: str) -> bool:
     return any(row.provider == provider and ("*" in row.event_keys or event_key in row.event_keys) for row in LISTENERS)
 
 
-def match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[Listener, dict[str, Any]] | None:
+def match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[listener.Listener, dict[str, Any]] | None:
     """The listener row and the extracted signal fields of a delivery, ``None`` when it is not one.
 
     #4641: an object XTM One itself wrote to the module (``xtm_one_authorship``) is not one:
@@ -422,310 +407,10 @@ async def delete_subject_findings(deadline: float, *, batch: int = SUBJECT_FINDI
     return gone
 
 
-async def note_event(
-    provider: str,
-    event_key: str,
-    payload: Mapping[str, Any],
-    *,
-    verified: bool,
-    session_factory: Any = None,
-    integration_id: str | None = None,
-    replay: bool = False,
-) -> bool:
-    """Record the signal a webhook delivery carries, if any; never raises. ``True`` when one was recorded.
-
-    XTM One mode only, once an organization is set up, and only for a delivery
-    *verified* against a configured webhook secret: the route accepts an
-    unsigned delivery when no secret is set, and such a delivery is never
-    trusted with a signal. *session_factory* opens the session (the queued
-    intake passes its own engine's, #2584); the web pool's by default.
-    *integration_id* names the integration the delivery came on (``oauth_default`` for the
-    provider-level route): an integration an administrator took off the source records
-    nothing for it (#2736). ``None``: no integration filter, as before. Every verified delivery
-    of a named integration stamps its last delivery time, whatever it records (#2736).
-    *replay*: the purge resync replays the delivery (#3193); the evidence says so, the source key
-    stays the listener's for the exclusions, and the last delivery time is not stamped.
-    """
-    from app.core.config import settings
-    from app.services.ctem_signal_inbox import record_step
-
-    if not verified or settings.is_copilot_like or not isinstance(payload, Mapping):
-        return False
-    # #4671: each step of a recording is added to the record phase of the inbox pass under way.
-    lap = time.monotonic()
-    if integration_id and not replay:
-        from app.services.ctem_signal_sources import note_delivery
-
-        await note_delivery(provider, integration_id, session_factory=session_factory)
-        lap = record_step("delivery stamp", lap)
-    hooks = deliveries.of(provider)
-    if hooks.act is not None and hooks.acts(event_key):
-        await hooks.act(event_key, payload, integration_id, replay)
-        return False
-    if hooks.reopened_id is not None and event_key in hooks.reopens_on and not replay:
-        # #4363: the re-sighting below raises nothing on a signal that holds a case (#1409): the
-        # members a closing delivery closed reopen here, then the signal is re-sighted as before.
-        # A resync replay (#3193) never reopens: the delivery may predate a later close.
-        reopened_id = hooks.reopened_id(event_key, payload)
-        await _reopen_at_source(
-            provider,
-            reopened_id,
-            note=f"reopened at source: {event_key} {reopened_id}",
-            session_factory=session_factory,
-        )
-    if hooks.complete is not None and event_key in hooks.completes:
-        payload = await hooks.complete(payload, integration_id)
-        lap = record_step(f"{provider} issue detail", lap)
-    found = match(provider, event_key, payload)
-    lap = record_step("match", lap)
-    if found is None:
-        return False
-    row, fields = found
-    if hooks.name_subject is not None:
-        await hooks.name_subject(fields, payload, integration_id)
-        lap = record_step(f"{provider} repository", lap)
-    from app.core.database import async_session
-    from app.services import ctem_signals
-    from app.services.ctem_loop_stream import publish_signal_update
-    from app.services.organizations import primary_for_signal
-
-    open_session = session_factory or async_session
-    from app.services.ctem_signal_sources import (
-        cached_exclusions,
-        cached_integration_exclusions,
-        excluded_integrations,
-        excluded_sources,
-        integration_excluded,
-        is_excluded,
-        remember_exclusions,
-        remember_integration_exclusions,
-    )
-
-    # A delivery of the provisioned PIR playbook is the playbook source, any other the listener (#1445).
-    kind = "pir_playbook" if payload.get("xtm_source") == "pir_playbook" else "listener"
-    # #2583 point 7: a delivery of a source excluded from its path records no signal (cached map). #4642: the
-    # routing no longer drops the finding itself: it is kept in the exposure findings layer below.
-    cached = cached_exclusions()
-    routed = not (cached is not None and is_excluded(cached[1], row.trigger_path, provider, kind, row.source))
-    cached_ids = cached_integration_exclusions() if integration_id else None
-    if cached_ids is not None and integration_excluded(cached_ids[1], provider, kind, row.source, integration_id):
-        routed = False
-
-    try:
-        async with open_session() as db:
-            # #5043: created when missing, the organization context is optional; a failure is logged.
-            primary = await primary_for_signal(db, f"a {provider} {event_key} delivery")
-            if primary is None:
-                return False
-            from app.services.exposure_findings import intake_enabled
-
-            # #4642: an integration whose intake is off keeps nothing: no finding, no signal.
-            if not await intake_enabled(db, integration_id):
-                logger.info("CTEM %s %s delivery not kept: the integration's intake is off", provider, event_key)
-                return False
-            lap = record_step("session and organization", lap)
-            if routed and (cached is None or cached[0] != primary.id):
-                excluded = await excluded_sources(db, primary.id)
-                remember_exclusions(primary.id, excluded)
-                if is_excluded(excluded, row.trigger_path, provider, kind, row.source):
-                    routed = False
-            if routed and integration_id and (cached_ids is None or cached_ids[0] != primary.id):
-                # #2736: a delivery of an integration taken off this source records nothing for it.
-                by_integration = await excluded_integrations(db, primary.id)
-                remember_integration_exclusions(primary.id, by_integration)
-                if integration_excluded(by_integration, provider, kind, row.source, integration_id):
-                    routed = False
-            # #4642: the finding first, whatever the routing.
-            lap = record_step("exclusions", lap)
-            kept = await _keep_finding(
-                db,
-                primary.id,
-                provider,
-                kind,
-                row.trigger_path,
-                fields,
-                integration_id,
-                used=routed,
-                replay=replay,
-                subject_kind=row.subject_kind,
-            )
-            lap = record_step("finding", lap)
-            from app.services import ctem_exposure_hold
-
-            # #6698: a port read open decides the listed asset it is on again, whatever the finding's own routing.
-            woken = await ctem_exposure_hold.note_port_finding(
-                db, primary.id, provider, fields["evidence"], integration_id=integration_id
-            )
-            if not routed:
-                if kept or woken:
-                    await db.commit()
-                await ctem_exposure_hold.publish(db, woken)
-                return False
-            if row.trigger_path in ("relevant_threat", "new_vulnerability") and fields["evidence"].get("pir"):
-                from app.services.ctem_trigger_rules import PIR_FLOOR_KEY
-
-                # #2434: a vulnerability's floor too, so its fleet routes on the event, not a trigger.
-                floor = "threat" if row.trigger_path == "relevant_threat" else "vulnerability"
-                fields["evidence"][PIR_FLOOR_KEY] = await _pir_floor(
-                    db, primary.id, fields["evidence"].get("pir"), kind=floor
-                )
-            # #2543: a sighting with no PIR data writes no floor; record_signal merges it with the stored one.
-            from app.services.ctem_signal_sources import source_key
-
-            # #2436: the source that recorded it, so the signal sources view counts each source apart.
-            fields["evidence"][ctem_signals.SOURCE_KEY_EVIDENCE] = source_key(provider, kind, row.source)
-            # #3040: the integration the delivery came on, so a source fed by several integrations of one
-            # provider says which one produced the signal (every one that saw it is merged, never doubled).
-            if integration_id:
-                fields["evidence"][ctem_signals.INTEGRATION_EVIDENCE] = integration_id
-            if replay:
-                # #3193: a resync replay reads as one, never as a live delivery.
-                fields["evidence"][ctem_signals.REPLAY_EVIDENCE] = True
-            signal, created = await ctem_signals.record_signal(
-                db,
-                organization_id=primary.id,
-                signal=ctem_signals.SignalInput(
-                    trigger_path=row.trigger_path,
-                    lens=row.lens,
-                    source_provider=provider,
-                    source_external_id=fields["external_id"],
-                    subject_kind=row.subject_kind,
-                    subject_ref=fields["ref"],
-                    subject_label=fields["label"],
-                    evidence=fields["evidence"],
-                    # #3162: a software relationship to a CVE is keyed on (CVE, product family).
-                    dedupe_key=fields.get("dedupe_key"),
-                    # #6739: a delivery about one finding, under its own id, names every device of it.
-                    whole_device_list=bool(fields["external_id"])
-                    and not fields.get("dedupe_key")
-                    and not fields.get("one_of_several"),
-                ),
-                recorded_via="listener",
-                recorded_by=ctem_signals.SYSTEM_ACTOR,
-            )
-            lap = record_step("signal", lap)
-            from app.services import ctem_case_loop, ctem_scope_gate_store
-
-            pending = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
-            lap = record_step("scope gate", lap)
-            await db.commit()
-            lap = record_step("commit", lap)
-            await ctem_case_loop.publish_pending(pending)
-            await publish_signal_update(db, signal)
-            await ctem_exposure_hold.publish(db, woken)
-            record_step("publish", lap)
-            return True
-    except Exception:
-        logger.warning("CTEM signal from a %s %s delivery not recorded", provider, event_key, exc_info=True)
-        return False
 
 
-async def _pir_floor(db: Any, organization_id: Any, pirs: object, *, kind: str = "threat") -> bool:
-    """#1678: whether a PIR score at delivery reaches the policy's threshold for *kind* (threat, vulnerability).
-
-    The relevance floor of the seeded threat signal run: below it the signal
-    is kept for the weekly sweep and starts no run. A profile that cannot be
-    read holds the policy defaults.
-    """
-    from app.services.ctem_trigger_rules import pir_floor_met, threshold_for
-    from app.services.organization import profile as org_context
-
-    if not pirs:
-        return False
-    try:
-        _row, profile = await org_context.current_profile(db, organization_id)
-    except Exception:
-        logger.warning("CTEM relevance floor: the organization profile was not read", exc_info=True)
-        profile = None
-    policy = getattr(profile, "prioritization_policy", None)
-    # Each PIR's own minimum from the Intelligence policy (#2435), the policy's minimum for *kind* otherwise.
-    return pir_floor_met(pirs, threshold_for(policy, kind), getattr(profile, "pir_min_scores", None) or {})
 
 
-async def note_tracked_organizations(
-    payload: Mapping[str, Any],
-    organization_ids: list[str],
-    *,
-    verified: bool,
-    session_factory: Any = None,
-) -> int:
-    """CTEM-29: one path 11 signal per tracked organization an OpenCTI report or incident names.
-
-    *organization_ids* are the XTM One organizations ``organization_events.annotate_payload``
-    found in the delivery. The subject is the organization's name, so the scope gate
-    resolves it to the asset row that names it and, through a primary asset's asset names,
-    to the primary asset its services support; no dependency sends it to the watchlist.
-    No model call; never raises. How many signals were recorded. *session_factory* opens the
-    session (the signal inbox drain passes the intake engine's, #2583 point 5); the web pool's by default.
-    """
-    from app.core.config import settings
-
-    if not verified or settings.is_copilot_like or not organization_ids or not isinstance(payload, Mapping):
-        return 0
-    from app.integrations.providers.opencti.deliveries import opencti_internal_id, stix_object
-
-    kind, data = stix_object(payload)
-    if kind not in ("report", "incident"):
-        return 0
-    from app.core.database import async_session
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
-    from app.services.ctem_loop_stream import publish_signal_update
-    from app.services.organizations import get_organization, primary_for_signal
-
-    recorded = 0
-    internal_id = opencti_internal_id(data)
-    try:
-        async with (session_factory or async_session)() as db:
-            primary = await primary_for_signal(db, "an OpenCTI tracked-organization delivery")
-            if primary is None:
-                return 0
-            from app.services.ctem_signal_sources import excluded_sources, is_excluded
-
-            # Path 11 excluded for the OpenCTI listener by an administrator (#1445): nothing is recorded.
-            if is_excluded(await excluded_sources(db, primary.id), "third_party_event", "opencti", "listener"):
-                return 0
-            for raw in organization_ids:
-                try:
-                    tracked = await get_organization(db, uuid.UUID(str(raw)))
-                except ValueError:
-                    continue
-                if tracked is None or tracked.role == "primary" or tracked.archived_at is not None:
-                    continue
-                evidence: dict[str, Any] = {
-                    "event": _text(payload.get("type")),
-                    "stix_type": kind,
-                    "report": _text(data.get("name"))[:300],
-                    "relationship": tracked.relationship or "",
-                    "organization_criticality": tracked.criticality,
-                    ctem_signals.SOURCE_KEY_EVIDENCE: "opencti:listener",
-                }
-                # The dedupe key below is per organization; the OpenCTI object the link opens is this id.
-                if internal_id:
-                    evidence[ctem_signals.OPENCTI_ID_EVIDENCE] = internal_id
-                signal, created = await ctem_signals.record_signal(
-                    db,
-                    organization_id=primary.id,
-                    signal=ctem_signals.SignalInput(
-                        trigger_path="third_party_event",
-                        lens="world",
-                        source_provider="opencti",
-                        source_external_id=f"{internal_id}:{tracked.id}" if internal_id else None,
-                        subject_kind="third_party",
-                        subject_ref=tracked.name,
-                        subject_label=tracked.name,
-                        evidence=evidence,
-                    ),
-                    recorded_via="listener",
-                    recorded_by=ctem_signals.SYSTEM_ACTOR,
-                )
-                pending = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
-                await db.commit()
-                await ctem_case_loop.publish_pending(pending)
-                await publish_signal_update(db, signal)
-                recorded += 1
-    except Exception:
-        logger.warning("CTEM third-party signal from an OpenCTI %s not recorded", kind, exc_info=True)
-    return recorded
 
 
 #: The Dependabot signals one read of :func:`rename_dependabot_signals` takes at a time.
@@ -815,149 +500,11 @@ async def rename_dependabot_signals(db: Any, organization_id: Any, *, dry_run: b
     return {"dry_run": dry_run, "dependabot_signals": seen, "renamed": renamed, "sample": sample}
 
 
-async def contradict_at_source(provider: str, external_id: str, reason: str, facts: Mapping[str, Any]) -> int:
-    """Record a ``source_contradiction`` on the cases of *external_id*'s signals; never raises (#4207)."""
-    from app.core.database import async_session
-    from app.services import ctem_case_loop
-    from app.services.organizations import primary_for_signal
-
-    try:
-        async with async_session() as db:
-            primary = await primary_for_signal(db, f"a {provider} source contradiction")
-            if primary is None:
-                return 0
-            written = await ctem_case_loop.record_source_contradiction(
-                db,
-                organization_id=primary.id,
-                provider=provider,
-                external_id=external_id,
-                reason=reason,
-                evidence=facts,
-            )
-            await db.commit()
-            return written
-    except Exception:
-        logger.warning("CTEM source contradiction of %s %s not recorded", provider, external_id, exc_info=True)
-        return 0
 
 
-async def _reopen_at_source(
-    provider: str, external_id: str, *, note: str | None = None, session_factory: Any = None
-) -> int:
-    """Reopen the closed case members of the signals *provider* recorded for *external_id*; never raises (#4363)."""
-    return await reopen_at_source(provider, external_id, note=note, session_factory=session_factory) or 0
 
 
-async def reopen_at_source(
-    provider: str,
-    external_id: str,
-    *,
-    integration_id: str | None = None,
-    note: str | None = None,
-    session_factory: Any = None,
-) -> int | None:
-    """An object open again at its source: its closed case members reopen; how many, ``None`` when it failed.
-
-    #6858: *integration_id* is given when no delivery records the finding again: its row is then set open here, and
-    only the members a source close closed reopen.
-    """
-    if not external_id:
-        return 0
-    from app.core.database import async_session
-    from app.services import ctem_case_loop
-    from app.services.organizations import primary_for_signal
-
-    try:
-        async with (session_factory or async_session)() as db:
-            primary = await primary_for_signal(db, f"a {provider} reopening at source")
-            if primary is None:
-                return 0
-            pending = ctem_case_loop.PendingEvents()
-            if integration_id is not None:
-                from datetime import UTC, datetime
-
-                from app.services.exposure_finding_issues import reopen_issues
-
-                await reopen_issues(
-                    db,
-                    organization_id=primary.id,
-                    provider=provider,
-                    issue_id=external_id,
-                    integration_id=integration_id,
-                    now=datetime.now(UTC),
-                )
-            reopened = await ctem_case_loop.reopen_signal_members(
-                db,
-                organization_id=primary.id,
-                provider=provider,
-                external_id=external_id,
-                events=pending,
-                note=note,
-                source_closed_only=integration_id is not None,
-            )
-            await db.commit()
-            await ctem_case_loop.publish_pending(pending)
-            return reopened
-    except Exception:
-        logger.warning("CTEM case members of %s %s not reopened", provider, external_id, exc_info=True)
-        return None
 
 
-async def close_at_source(provider: str, external_id: str, *, note: str | None = None) -> int:
-    """Close the case members of the signals *provider* recorded for *external_id*; never raises."""
-    return await end_at_source(provider, external_id, note=note) or 0
 
 
-async def end_at_source(
-    provider: str,
-    external_id: str,
-    *,
-    state: str = "fixed",
-    integration_id: str | None = None,
-    note: str | None = None,
-    session_factory: Any = None,
-) -> int | None:
-    """An object its source closed: its case members close and its finding ends; how many members, ``None`` on failure.
-
-    A case whose last open member closes is resolved on a provider re-scan validation (CTEM-25); *note* names the
-    evidence (#4207). #6858: *state* is what the object became (``fixed``, ``ignored``, ``deleted``), and
-    *integration_id* the integration whose credential read it.
-    """
-    if not external_id:
-        return 0
-    from app.core.database import async_session
-    from app.services import ctem_case_loop
-    from app.services.organizations import primary_for_signal
-
-    try:
-        async with (session_factory or async_session)() as db:
-            primary = await primary_for_signal(db, f"a {provider} closing at source")
-            if primary is None:
-                return 0
-            pending = ctem_case_loop.PendingEvents()
-            closed = await ctem_case_loop.close_signal_members(
-                db,
-                organization_id=primary.id,
-                provider=provider,
-                external_id=external_id,
-                events=pending,
-                note=note,
-                state=state,
-            )
-            # #5229: the exposure finding the source closed ends too, so a destination withdraws it.
-            from app.services.exposure_findings import mark_fixed_at_source
-
-            await mark_fixed_at_source(
-                db,
-                organization_id=primary.id,
-                provider=provider,
-                external_ids=[external_id],
-                state=state,
-                integration_id=integration_id,
-            )
-            await db.commit()
-            await ctem_case_loop.publish_pending(pending)
-            return closed
-    except Exception:
-        logger.warning("CTEM case members of %s %s not closed", provider, external_id, exc_info=True)
-        return None

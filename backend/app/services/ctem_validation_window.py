@@ -16,7 +16,7 @@ answers with a simulation id declares the activity it is about to cause:
   ``case_id`` null for a caseless launch (heard by CTEM readers, the
   ``ctem_signal`` rule);
 - it keeps the window for :data:`WINDOW_TTL_SECONDS`, so the close side
-  (:func:`finish_data`, read by ``ctem_openaev_events.note_event``) carries the
+  (:func:`~app.services.ctem.cases.validation_state.finish_data`, read by ``openaev_deliveries.note_event``) carries the
   same simulation id and assets on ``ctem_case.validation_finished``, raised for
   a caseless launch too.
 
@@ -33,13 +33,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.integrations.providers.openaev import paths
+from app.services.ctem.cases import validation_state
 
 logger = logging.getLogger(__name__)
 
 #: The platform event raised when a validation or re-test simulation starts.
 CASE_VALIDATION_STARTED = "ctem_case.validation_started"
-#: The object type of a caseless window event: readers holding a CTEM right hear it.
-SIMULATION_OBJECT = "openaev_simulation"
 #: The history kind of the window entry (``ctem_case_events.kind`` is 20 characters).
 HISTORY_KIND = "validation_window"
 #: Added to the longest inject delay for the planned end.
@@ -50,15 +49,10 @@ WINDOW_TTL_SECONDS = 7 * 24 * 3600
 MAX_ASSETS = 50
 #: Most injects a window records as run (#5432; the event stays small).
 MAX_INJECTS = 200
-#: Off in the unit suite (tests/conftest.py), whose OpenAEV fakes record every request; the tests of
-#: this module turn it back on.
-ACTIVE = True
 
 Read = Callable[[str], Awaitable[Any]]
 
 
-def _window_key(simulation_id: str) -> str:
-    return f"ctem:validation-window:{simulation_id}"
 
 
 def _rows(payload: Any) -> list[dict[str, Any]]:
@@ -185,7 +179,7 @@ async def executions_at_record(db: Any, user_id: str, simulation_id: str | None)
     ``(None, False)`` without a simulation id, or with the module off (the unit suite), where the launch
     window's list stands as before. Never raises.
     """
-    if not ACTIVE or not simulation_id:
+    if not validation_state.ACTIVE or not simulation_id:
         return None, False
     try:
         from app.integrations.providers.openaev._common import _api
@@ -215,7 +209,7 @@ async def control_measurability(user_id: str, inject_id: str) -> tuple[set[str],
     it expires as missed whatever the defences do, so it is never a gap of a case. Both sets are empty when
     nothing could be read, or with the module off (the unit suite). Never raises.
     """
-    if not ACTIVE or not inject_id:
+    if not validation_state.ACTIVE or not inject_id:
         return set(), set()
     try:
         from urllib.parse import quote
@@ -330,22 +324,6 @@ def _launched_by() -> dict[str, str | None]:
     return {"agent_id": str(scope.agent_id), "run_id": str(scope.run_id) if scope.run_id else None}
 
 
-async def read_window(simulation_id: str) -> dict[str, Any] | None:
-    """The window declared for *simulation_id*, ``None`` when none is kept. Never raises."""
-    if not ACTIVE or not simulation_id:
-        return None
-    try:
-        from app.core.redis import redis_client
-
-        raw = await (await redis_client()).get(_window_key(simulation_id))
-    except Exception:
-        logger.warning("CTEM validation window of %s not read", simulation_id, exc_info=True)
-        return None
-    try:
-        window = json.loads(raw) if raw else None
-    except (TypeError, ValueError):
-        return None
-    return window if isinstance(window, dict) else None
 
 
 async def _keep_window(window: Mapping[str, Any]) -> None:
@@ -353,32 +331,14 @@ async def _keep_window(window: Mapping[str, Any]) -> None:
         from app.core.redis import redis_client
 
         await (await redis_client()).set(
-            _window_key(str(window["simulation_id"])), json.dumps(window), ex=WINDOW_TTL_SECONDS
+            validation_state.window_key(str(window["simulation_id"])), json.dumps(window), ex=WINDOW_TTL_SECONDS
         )
     except Exception:
         logger.warning("CTEM validation window of %s not kept", window.get("simulation_id"), exc_info=True)
 
 
-def finish_data(window: Mapping[str, Any], finished_at: datetime) -> dict[str, Any]:
-    """The window fields ``ctem_case.validation_finished`` carries, so a listener closes what it opened."""
-    return {
-        "simulation_id": window.get("simulation_id"),
-        "scenario_id": window.get("scenario_id"),
-        "assets": list(window.get("assets") or []),
-        "started_at": window.get("started_at"),
-        "finished_at": finished_at.isoformat(),
-    }
 
 
-def caseless_data(window: Mapping[str, Any]) -> dict[str, Any]:
-    """The payload routing of a caseless window event (no case: CTEM readers hear it)."""
-    return {
-        "case_id": None,
-        "vertical": "cyber",
-        "object_type": SIMULATION_OBJECT,
-        "object_id": str(window.get("simulation_id") or ""),
-        "participant_agent_ids": [],
-    }
 
 
 def window_reason(window: Mapping[str, Any]) -> str:
@@ -406,7 +366,7 @@ async def write_history(
     from app.core.database import async_session
     from app.models.ctem_case import CtemCase, CtemCaseEvent
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem_case_loop import case_data
+    from app.services.ctem.scoping.pending_events import case_data
     from app.services.ctem_openaev_events import PROVIDER, matching_cases
 
     out: list[dict[str, Any]] = []
@@ -479,7 +439,7 @@ async def declare(
     """
     from app.core.config import settings
 
-    if not ACTIVE or not simulation_id or settings.is_copilot_like:
+    if not validation_state.ACTIVE or not simulation_id or settings.is_copilot_like:
         return 0
     try:
         started = now or datetime.now(UTC)
@@ -570,7 +530,7 @@ async def _publish(window: Mapping[str, Any], cased: list[dict[str, Any]]) -> in
         # Exactly one fleet hears each case event: its owner (#1390).
         await stamp_owners(datas)
     else:
-        datas = [{**caseless_data(window), **_started_payload(window)}]
+        datas = [{**validation_state.caseless_data(window), **_started_payload(window)}]
     raised = 0
     for data in datas:
         eid = f"ctem-window-{window.get('simulation_id')}-{data.get('case_id') or 'none'}"
