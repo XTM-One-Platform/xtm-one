@@ -379,7 +379,7 @@ def _cti(n: int, cve: str, product: str, vendor: str, fixed: str | None, cvss: f
 
 _SMB = ("course-of-action--lab-0001", "Disable SMBv1 on every file server")
 
-#: The open issues the CTEM Cases source read answers (``ctem_cases.SourceIssue`` fields; ``days_ago`` is the
+#: The open issues the CTEM Cases source read answers (``source_issue.SourceIssue`` fields; ``days_ago`` is the
 #: first seen date): four remediation keys (two upgrades with a fixed version, one with none, one course of
 #: action), an OpenAEV finding joining a case by its CVE (R3) and one issue with no known fix. Stable ids, so a
 #: recompute after a restart merges into the same cases.

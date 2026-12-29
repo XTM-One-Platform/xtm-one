@@ -501,11 +501,11 @@ screens_ctem_posture(dict(os.environ))
 
 
 def screens_source_issues(now: datetime, hidden: tuple[str, ...] = ()) -> list:
-    """``ctem_sample.SCREENS_ISSUES`` as ``ctem_cases.SourceIssue`` rows, first seen ``days_ago`` before *now*.
+    """``ctem_sample.SCREENS_ISSUES`` as ``source_issue.SourceIssue`` rows, first seen ``days_ago`` before *now*.
 
     *hidden* (``source:external_id``) are left out: the viewer's own read does not return them.
     """
-    from app.services.ctem_cases import SourceIssue
+    from app.services.ctem.assets.source_issue import SourceIssue
 
     rows = []
     for raw in ctem_sample.SCREENS_ISSUES:
@@ -850,7 +850,7 @@ def stub_opencti_pirs(environ: dict) -> bool:
     """
     if environ.get("LAB_OPENCTI_PIRS") != "1":
         return False
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
     from app.services.organization import profile as organization_context
     from app.services.organization import opencti_pirs as organization_opencti_pirs
 
@@ -858,7 +858,7 @@ def stub_opencti_pirs(environ: dict) -> bool:
 
     async def list_pirs(db, *, user_id):
         # The real signature (#9615): rows, why they cannot be read, OpenCTI's base URL (empty: not connected).
-        creds = await ctem_metrics_collector._user_creds(db, str(user_id), "opencti")
+        creds = await product_credentials.user_creds(db, str(user_id), "opencti")
         if creds is None:
             return [], "not_connected", ""
         link_base = str(creds[0]).rstrip("/")

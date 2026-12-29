@@ -18,7 +18,7 @@ order = [
 ]
 
 # The most CTEM code, in percent of its lines, that may sit in an import cycle. It only goes down, to 0.
-cycle_share = 88
+cycle_share = 86
 
 # The layers without a cycle: their modules import CTEM code at the top of the file only.
 settled = ["core"]

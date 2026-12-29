@@ -132,7 +132,7 @@ async def seed(admin_id: str, peer_email: str | None, case_id: str | None) -> di
     from app.models.ctem_case import CtemCase, CtemCaseEvent
     from app.models.ctem_signal import CtemSignal
     from app.models.user import User
-    from app.services.ctem_cases import SYSTEM_ACTOR
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.organizations import get_primary
 
     now = datetime.now(UTC)

@@ -34,8 +34,8 @@ loop): rows 2a, 5, 6 updated, rows 7a to 7c added.
 ## 1. Live reads
 
 Every CTEM read resolves credentials through
-`ctem_metrics_collector._user_creds` (`backend/app/services/ctem_metrics_collector.py`,
-`_user_creds`), which asks `integration_tools._get_token(..., user_id=...)`.
+`product_credentials.user_creds` (`backend/app/services/ctem_metrics_collector.py`,
+`user_creds`), which asks `integration_tools._get_token(..., user_id=...)`.
 For a `platform_managed` (registered) integration `_get_token` mints a short
 EdDSA JWT for the acting user, addressed to the registered platform, and
 returns nothing without a user (`integration_tools.py`, the `platform_managed`
@@ -44,12 +44,12 @@ row itself is filtered by `integration_visible_filter(db, user_id)`, so an
 access-restricted row serves its grantees only.
 
 - Posture, stages, sync and the cases source (`ctem_cases_source.read_open_issues`)
-  all go through `_user_creds`.
+  all go through `user_creds`.
 - Agent integration tools and the MCP platform server
   (`api/v1/mcp_platform.py`, `_build_platform_tools`, `context.user_id =
   user.id`) use the same per-user JWT.
 - Unregistered deployment: the company-managed static key serves the posture
-  "as it always did" (`_user_creds` docstring; Sam's rule 1 of 13 Nov 2026,
+  "as it always did" (`user_creds` docstring; Sam's rule 1 of 13 Nov 2026,
   `tests/test_unattended_module_identity.py::test_an_unregistered_deployment_keeps_its_static_key`).
   On such a deployment every user reads with one key: the source product
   cannot segregate what it cannot tell apart. Accepted by that rule; a

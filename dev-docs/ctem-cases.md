@@ -291,7 +291,7 @@ With it:
   member. The signal reports its own versions as evidence facts (#2755,
   #2883): `running_version` or `installed_version` (a string or a list), and
   `fixes`, a list of `{product, fixed_version, running_versions}`
-  (`ctem_case_loop.signal_fixes_of`). `fixes` sets the CVE case's
+  (`signal_facts.signal_fixes_of`). `fixes` sets the CVE case's
   `fixed_versions` (`{product: version}`, and `fixed_version` when every
   product shares one); its running versions clear "to validate" only when every
   product it names carries them. Versions written in any other key stay text,
@@ -408,7 +408,7 @@ another source lists another version is named in `disagreements` with both
 sources and dates, shown on the card and never counted below the fix.
 A decision keeps ten links at most (`ctem_scope_gate.PRIMARY_ASSET_HOPS_KEPT`)
 and a signal lists 1,000 assets at most, so a case can reach more assets than it
-lists (`ctem_case_owner.case_signal_assets_cut`). Its totals keep the listed
+lists (`signal_assets.case_signal_assets_cut`). Its totals keep the listed
 assets, and it closes on the inventory only when every asset running the product
 is on the fix (`product_on_fixed`, served for such a case alone).
 
@@ -461,7 +461,7 @@ the list, the case page and the agents:
   of the case is read, only its fix is not known: `with_builds_off_line`, #6721).
   One device read never clears another. A validation that names no machine answers only a one-device case;
 - the same device and CVE is the same product; the names are compared
-  (`ctem_case_asset_table.is_case_product`) only when both sides give one;
+  (`case_products.is_case_product`) only when both sides give one;
 - the inventory asset decides which device it is. A name several assets carry is
   the asset the case settles it on, by the source device id or by another name of
   the device; settled on none, it is read once every asset of that name is;
@@ -1638,7 +1638,7 @@ then the existing AI assessment and facts grid unchanged.
   sees; the title and the owner ratio read every signal. One lookup says which inventory assets a name matches
   (`ctem_case_assets.name_candidates`: the inventory matcher, else the source records of that name, else the name
   without apostrophes, hyphens and spaces), whatever the number of names, and one rule joins names
-  (`settle_ambiguous`, used by `ctem_case_owner.affected_hosts` and by the fold `fold_issues`): two names are one host
+  (`settle_ambiguous`, used by `signal_assets.affected_hosts` and by the fold `fold_issues`): two names are one host
   when they match the same single asset, or when an ambiguous name has exactly one candidate its own case names on its
   own. Any other ambiguous name stays one row flagged `ambiguous`: it never joins two devices, and two spellings of
   one device whose records were never reconciled count as two, on purpose. The scope is the case, on the list too
@@ -1902,7 +1902,7 @@ index that could not be read is an error log and `primary_assets_unread` on the 
 the list. The signal members of a view build (`_signal_members`, their OpenCTI CVE lookup
 included) are read the same way (`_signal_members_apart`, #4152): beside the products, and
 cancelled with the index when the product read fails. So is the inventory's identifier index
-the asset identity fold reads (`_identifier_index_apart`, #4152): the fold uses it, and an
+the asset identity fold reads (`identifier_index.identifier_index_apart`, #4152): the fold uses it, and an
 unreadable one leaves the fold to read it itself. A read of one case (`read_case_view`,
 `signal_member_issues`) folds from the index the worker holds (`held_identifier_index`, #6303):
 warmed at the start after the primary asset index, read again in the background past 60 s, served
@@ -2769,7 +2769,7 @@ What the close holds follows `below_bar_settled` (#6685; a record without it tak
 - `true`, or no flag: the key, whatever the device, because the score stays below the bar even when the software is exposed. The reason the person closed the case for (its device was deleted, for example) changes nothing. One more new fact counts for a known exploited flaw: an affected version proven on a device no close covered. The proof is a hop with `version_verified` on that device, or a version the evidence states (`ctem_scope_gate.has_version_fact`, not at or above the fix beside it), which counts for every device the evidence names.
 - `false`: the devices the close covered, nothing else, with reason code `not_relevant_same_devices`. A signal that names any other device opens a case. A signal that names no device is held only when a member about the same subject named none either.
 
-The devices covered are those of every `not_relevant` close of the key, back to the last case resolved another way (`closes_for_key`). `ctem_settled_devices` reads the names of a signal from its subject when it is an asset, its evidence and its decision, and compares the inventory asset each resolves to (`ctem_case_owner.affected_hosts`): a short and a full name are one device, two devices that share a name are two. When the inventory cannot be read, nothing is decided: the signal stays `confirmed` with no case and the next sweep takes it again.
+The devices covered are those of every `not_relevant` close of the key, back to the last case resolved another way (`closes_for_key`). `ctem_settled_devices` reads the names of a signal from its subject when it is an asset, its evidence and its decision, and compares the inventory asset each resolves to (`signal_assets.affected_hosts`): a short and a full name are one device, two devices that share a name are two. When the inventory cannot be read, nothing is decided: the signal stays `confirmed` with no case and the next sweep takes it again.
 
 Every hold names its rule in `decision.hold_rule`. The holds decided before the devices were compared name none: `settled_not_relevant` before #6685, `decided_no_new_fact` and `accepted_risk` on a case before #6703. The `settled_recheck` background pass (`ctem_settled_recheck`) reads each of them once, through `ix_ctem_signals_case_hold`. A signal held for a device no close or acceptance covered goes back through the scope gate, at most `OPEN_MAX` (10) a run, one run every `REST_SECONDS` (10 minutes); the others get their rule, and the closed case no event. A new sighting decides a held signal again outside that bound: the per-minute opening budget (`ctem_case_opening.take_opening_token`) bounds those openings, and the devices of one key give one case.
 
