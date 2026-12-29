@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 from app.services.ctem.signals import evidence_pass
 from app.services.ctem.sources import evidence_health as ctem_evidence_health
 
@@ -42,7 +43,6 @@ async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> 
         profile = profile.model_copy(update={"evidence_health": settings})
     if not await ctem_evidence_health.pass_due(settings.cadence_hours):
         return None
-    from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 
     # #3059: a start marker, then the end outcome with its timing and these settings.
     return await ctem_pass_runs.track(

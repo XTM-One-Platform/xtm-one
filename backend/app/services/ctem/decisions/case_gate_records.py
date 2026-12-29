@@ -28,6 +28,7 @@ from typing import Any
 
 from app.services.ctem.cases import gate_keys
 from app.services.ctem.cases.case_audit import GATE_PHASE
+from app.services.ctem.decisions import validation_leads
 
 #: Record statuses.
 WAITING = "waiting"
@@ -57,8 +58,6 @@ _EVENT_STATUS = {
     "cancelled": CANCELLED,
 }
 _RUNBOOK = re.compile(r"pre-approved runbook (.+?)(?: \([^()]*\))?$", re.I)
-
-
 
 
 def other_key(correlation_key: str, case_id: str) -> str | None:
@@ -321,10 +320,8 @@ def _launch_title(item: Mapping[str, Any] | None) -> str | None:
 
     The gate's own label names the OpenAEV action, which such a decision never starts.
     """
-    from app.services.ctem.decisions.validation_leads import LAUNCH_KEY
-
     payload = (item or {}).get("payload")
-    if item is None or not isinstance(payload, Mapping) or not payload.get(LAUNCH_KEY):
+    if item is None or not isinstance(payload, Mapping) or not payload.get(validation_leads.LAUNCH_KEY):
         return None
     return str(item.get("title") or "") or None
 

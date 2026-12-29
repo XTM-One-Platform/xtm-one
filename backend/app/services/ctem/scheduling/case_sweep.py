@@ -15,12 +15,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.services.ctem.cases import (
+    acceptance_close,
+    case_asset_retire,
+    case_demo,
+    case_drift_declared,
     case_open,
+    case_opening,
+    case_owner,
     case_publish,
     case_severity,
+    case_stall,
+    case_title_count,
     case_topics,
+    case_unaffected_close,
     coverage_cases,
     cve_case_repair,
+    drift_titles,
     duplicate_merge,
     evidence_waits,
     first_measurement_merge,
@@ -28,13 +38,15 @@ from app.services.ctem.cases import (
     product_labels,
     sweep_pace,
 )
-from app.services.ctem.core import clock
+from app.services.ctem.cases import data_context_loop as data_loop
+from app.services.ctem.core import clock, sweep_round
 from app.services.ctem.core.database import is_postgres
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.core.sweep_round import PassRun
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.surface import pqc_compliance as compliance
 
 logger = logging.getLogger(__name__)
 
@@ -98,9 +110,7 @@ async def _write_sweep_step(index: int, state: str, vertical: str = "cyber") -> 
         from app.core.redis import redis_client
 
         client = await redis_client()
-        await client.set(
-            SWEEP_STEP_KEY.format(vertical=vertical), f"{index}:{state}", ex=sweep_pace.SWEEP_STEP_SECONDS
-        )
+        await client.set(SWEEP_STEP_KEY.format(vertical=vertical), f"{index}:{state}", ex=sweep_pace.SWEEP_STEP_SECONDS)
     except Exception:
         logger.debug("CTEM sweep cursor not kept: Redis unavailable", exc_info=True)
 
@@ -182,8 +192,6 @@ async def _sweep_data_context(
     db: AsyncSession, *, vertical: str, now: datetime, deadline: float | None, run: PassRun | None = None
 ) -> int:
     """The data context pass (#5473) in a savepoint: a failure is logged, the rest of the sweep stands."""
-    from app.services.ctem.cases import data_context_loop as data_loop
-
     try:
         if is_postgres(db):
             async with db.begin_nested():
@@ -196,8 +204,6 @@ async def _sweep_data_context(
 
 async def _sweep_deadline_risks(db: AsyncSession, *, events: pending_events.PendingEvents | None, now: datetime) -> int:
     """The post-quantum deadline pass (#3975) in a savepoint: a failure is logged, the rest of the sweep stands."""
-    from app.services.ctem.surface import pqc_compliance as compliance
-
     pending = pending_events.PendingEvents() if events is not None else None
     try:
         if is_postgres(db):
@@ -249,14 +255,6 @@ async def sweep(
     While an administrator paused case opening (#1951, services/ctem/cases/case_opening.py) the
     waiting signals stay confirmed with no case; the SLA, announce and stall passes still run.
     """
-    from app.services.ctem.cases import case_opening
-    from app.services.ctem.cases.case_asset_retire import close_retired_asset_cases
-    from app.services.ctem.cases.case_demo import expire_demo_cards
-    from app.services.ctem.cases.case_drift_declared import close_declared_drift_cases
-    from app.services.ctem.cases.case_owner import backfill_owners
-    from app.services.ctem.cases.case_stall import sweep_stalled
-    from app.services.ctem.core.sweep_round import PLACE_SECONDS, Place, go_on, keep_place, read_place
-
     now = now or datetime.now(UTC)
     counts = {
         "opened": 0,
@@ -313,7 +311,7 @@ async def sweep(
     # so here but the opening: the paced opening pass opens the signals it left within the minute.
     cut: set[str] = set()
     # #6914: where the steps run as a round go on, kept once the step is committed, and the steps run so.
-    places: dict[str, Place] = {}
+    places: dict[str, sweep_round.Place] = {}
     rounds: set[str] = set()
 
     async def _round(step: str, *passes: Callable[[PassRun], Awaitable[None]]) -> None:
@@ -322,48 +320,47 @@ async def sweep(
         A round that took several sweeps and ended waits for this sweep to complete before the next one starts:
         started again at once, it would take the time of the other steps and no sweep would ever complete.
         """
-        place = await read_place(vertical, step) if step_deadline[0] is not None else None
+        place = await sweep_round.read_place(vertical, step) if step_deadline[0] is not None else None
         rounds.add(step)
         if place is not None and place.ended(len(passes)):
             return
-        stopped = await go_on(place, passes)
+        stopped = await sweep_round.go_on(place, passes)
         if stopped is not None:
             cut.add(step)
             places[step] = stopped
         elif place is not None:
-            places[step] = Place(len(passes))
+            places[step] = sweep_round.Place(len(passes))
 
     async def _owners() -> None:
         # #2452, #2560: an open case never waits with no owner, and the system-set owners are re-routed
         # to the asset group owner once (capped batch, no platform event).
         # #6596: bounded by the step's deadline, each case committed as it is routed.
-        counts["owned"] = await backfill_owners(db, now=now, actor=SYSTEM_ACTOR, deadline=step_deadline[0])
+        counts["owned"] = await case_owner.backfill_owners(db, now=now, actor=SYSTEM_ACTOR, deadline=step_deadline[0])
         # Its batch says nothing of the cases left: past the deadline, some may be.
         if past_deadline(step_deadline[0]):
             cut.add("owners")
 
     async def _retired() -> None:
-        from app.services.ctem.cases.acceptance_close import close_fixed_acceptances
-        from app.services.ctem.cases.case_unaffected_close import close_unaffected_patch_cases
-
         async def _assets(run: PassRun) -> None:
             # ctem-autoresolve-archived-asset: a case on an asset the inventory archived or removed closes, its
             # decisions cancelled, before the SLA pass escalates it.
             # #4094: bounded by the step's deadline, like the declared step.
-            counts["retired"] = await close_retired_asset_cases(
+            counts["retired"] = await case_asset_retire.close_retired_asset_cases(
                 db, events=events, now=now, deadline=step_deadline[0], run=run
             )
 
         async def _unaffected(run: PassRun) -> None:
             # #5772: a patch case no member of which is exposed (product not seen, on the fix, or stale past
             # the profile's threshold with no live twin) resolves not relevant, its decisions cancelled.
-            counts["unaffected"] = await close_unaffected_patch_cases(
+            counts["unaffected"] = await case_unaffected_close.close_unaffected_patch_cases(
                 db, events=events, now=now, deadline=step_deadline[0], run=run
             )
 
         async def _accepted(run: PassRun) -> None:
             # #6841: a case accepted as a risk with nothing left open, whenever its members closed, resolves too.
-            fixed = await close_fixed_acceptances(db, events=events, now=now, deadline=step_deadline[0], run=run)
+            fixed = await acceptance_close.close_fixed_acceptances(
+                db, events=events, now=now, deadline=step_deadline[0], run=run
+            )
             if fixed:
                 logger.info("CTEM: %d case(s) accepted as a risk resolved, nothing left open", fixed)
 
@@ -374,7 +371,7 @@ async def sweep(
         async def _hosts(run: PassRun) -> None:
             # #4026: a drift case on a host the inventory declares since closes (or proposes its close to its gate).
             # #4084: bounded by the step's deadline and never waiting on a case row another writer holds.
-            counts["declared"] = await close_declared_drift_cases(
+            counts["declared"] = await case_drift_declared.close_declared_drift_cases(
                 db, events=events, now=now, deadline=step_deadline[0], run=run
             )
 
@@ -462,9 +459,9 @@ async def sweep(
 
     async def _stall() -> None:
         # #1736: an open case no gate and no reminder waits on is raised once per stall window.
-        counts["stalled"] = await sweep_stalled(db, events=events, now=now, actor=SYSTEM_ACTOR)
+        counts["stalled"] = await case_stall.sweep_stalled(db, events=events, now=now, actor=SYSTEM_ACTOR)
         # #4385: a demo copy's gate card left unanswered past its lifetime is cancelled with a note on the copy.
-        counts["demo_cards_expired"] = await expire_demo_cards(db, now=now)
+        counts["demo_cards_expired"] = await case_demo.expire_demo_cards(db, now=now)
 
     async def _data_context() -> None:
         async def _read(run: PassRun) -> None:
@@ -481,17 +478,14 @@ async def sweep(
 
     async def _titles() -> None:
         # #6683: a title that ends with a device count follows the case, the inventory's later merges included.
-        from app.services.ctem.cases.case_title_count import recount_open_titles
-        from app.services.ctem.cases.drift_titles import retitle_open_drift_cases
-
         async def _exposures(run: PassRun) -> None:
             # #6700: first, since it is a few reads and the recount may use the whole deadline.
-            counts["exposures_retitled"] = await retitle_open_drift_cases(
+            counts["exposures_retitled"] = await drift_titles.retitle_open_drift_cases(
                 db, vertical=vertical, events=events, now=now, deadline=step_deadline[0], run=run
             )
 
         async def _counts(run: PassRun) -> None:
-            counts["titles_recounted"] = await recount_open_titles(
+            counts["titles_recounted"] = await case_title_count.recount_open_titles(
                 db, vertical=vertical, events=events, now=now, deadline=step_deadline[0], run=run
             )
 
@@ -566,8 +560,8 @@ async def sweep(
         if (place := places.get(SWEEP_STEPS[index])) is not None:
             # #6914: only now, or a cancelled step would skip the cases whose close was rolled back. The mark of an
             # ended round lasts one cadence at most, so a sweep that never completes still runs the step again.
-            lasts = PLACE_SECONDS if SWEEP_STEPS[index] in cut else sweep_pace.sweep_seconds()
-            await keep_place(vertical, SWEEP_STEPS[index], place, seconds=lasts)
+            lasts = sweep_round.PLACE_SECONDS if SWEEP_STEPS[index] in cut else sweep_pace.sweep_seconds()
+            await sweep_round.keep_place(vertical, SWEEP_STEPS[index], place, seconds=lasts)
         await case_publish.publish_pending(events)
     left = next((index for index in order if SWEEP_STEPS[index] in cut), None)
     if left is not None:
@@ -584,7 +578,7 @@ async def sweep(
         return counts
     await _clear_sweep_step(vertical)
     for step_name in rounds:
-        await keep_place(vertical, step_name, None)
+        await sweep_round.keep_place(vertical, step_name, None)
     # #4084: a complete sweep says so in its counts, so its log line proves every step ran.
     counts["steps_done"] = len(order)
     return counts

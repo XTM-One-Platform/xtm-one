@@ -33,6 +33,8 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.cases import case_delete
+from app.services.ctem.core import clock
 
 logger = logging.getLogger(__name__)
 
@@ -75,8 +77,6 @@ async def cancel_closed_case_items(db: AsyncSession, *, now: datetime | None = N
     """
     from app.models.ctem_case import CLOSED_STATES, CtemCase
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases.case_delete import cancel_case_work, filed_at
-    from app.services.ctem.core import clock
 
     now = now or datetime.now(UTC)
     rows = (
@@ -89,7 +89,7 @@ async def cancel_closed_case_items(db: AsyncSession, *, now: datetime | None = N
     ).all()
     oldest: dict[uuid.UUID, datetime] = {}
     for key, payload, created in rows:
-        filed = filed_at(created, payload)
+        filed = case_delete.filed_at(created, payload)
         if filed is None:
             continue
         for case_id in case_ids_in_key(key):
@@ -111,7 +111,7 @@ async def cancel_closed_case_items(db: AsyncSession, *, now: datetime | None = N
             filed = oldest.get(case.id)
             if closed_at is None or filed is None or filed > closed_at:
                 continue
-            items, _ = await cancel_case_work(
+            items, _ = await case_delete.cancel_case_work(
                 db,
                 case,
                 item_result=CLOSED_CASE_ITEM_RESULT.format(case_id=case.id, state=case.state),

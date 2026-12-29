@@ -37,7 +37,18 @@ from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.signals import evidence_pass
+from app.services.ctem.cases import (
+    case_publish,
+    case_topics,
+    coverage_cases,
+    member_close,
+    signal_admission,
+    signal_record,
+)
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import evidence_pass, signal_sources
+from app.services.ctem.signals import signals as ctem_signals
 
 logger = logging.getLogger(__name__)
 
@@ -348,12 +359,6 @@ async def run_pass(
     on from there with the same ``at`` and counts. Without a deadline the pass
     reads every scenario.
     """
-    from app.services.ctem.cases import case_topics, coverage_cases, member_close, signal_admission, signal_record
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import pending_events
-    from app.services.ctem.signals import signals as ctem_signals
-    from app.services.ctem.signals.signal_sources import excluded_sources, is_excluded
-
     scenarios = (await reader.scenarios())[:MAX_SCENARIOS]
     scenario_ids = [str(s.get("id") or "") for s in scenarios]
     started = _resumed_from(resume, organization_id, max_age_days, scenario_ids)
@@ -395,7 +400,7 @@ async def run_pass(
         }
 
     # A path an administrator took the pass off (#1445) records nothing from it.
-    excluded = await excluded_sources(db, organization_id)
+    excluded = await signal_sources.excluded_sources(db, organization_id)
     if covered is None:
         covered = await inventory_cover(db, organization_id)
     opened = counts.get("cases_opened", 0)
@@ -425,7 +430,7 @@ async def run_pass(
             if mark in seen:
                 continue
             seen.add(mark)
-            if is_excluded(excluded, gap.trigger_path, evidence_pass.PROVIDER, "pass"):
+            if signal_sources.is_excluded(excluded, gap.trigger_path, evidence_pass.PROVIDER, "pass"):
                 counts["excluded"] = counts.get("excluded", 0) + 1
                 continue
             if _covered_gap(gap, covered):
@@ -771,8 +776,6 @@ async def run_due_pass(
     committed batch moves it) instead of redoing every gap or waiting a whole cadence. Without a
     deadline (the purge resync, ``run_ctem_pass``) the pass starts from the first scenario.
     """
-    from app.services.ctem.cases import case_publish
-
     completed = False
     try:
         reader = await reader_for(db, profile)

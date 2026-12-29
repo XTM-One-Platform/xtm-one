@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services.ctem.signals import source_status
+from app.services.ctem.signals import signal_listeners, signal_sources, signals, source_paths, source_status
 
 logger = logging.getLogger(__name__)
 
@@ -58,19 +58,16 @@ OPENAEV_CASE_EVENTS: tuple[str, ...] = (
 
 def _listened(excluded: dict[str, set[tuple[str, ...]]] | None, path: str, provider: str, name: str) -> bool:
     """Whether the ``provider:listener`` source named *name* records on *path*; ``None``: every source is on."""
-    from app.services.ctem.signals.signal_sources import is_excluded
-
-    return excluded is None or not is_excluded(excluded, path, provider, "listener", name)
+    return excluded is None or not signal_sources.is_excluded(excluded, path, provider, "listener", name)
 
 
 def openaev_events(excluded: dict[str, set[tuple[str, ...]]] | None = None) -> list[str]:
     """The OpenAEV events the listener source provisions: the case events, plus each listener row's events
     while its source is on its path (#2583, Sam 27 Nov 2026). *excluded* is ``excluded_sources``."""
     from app.agents.builtin_agents import CTEM_OPENAEV_LOOP_EVENTS
-    from app.services.ctem.signals.signal_listeners import LISTENERS
 
     wanted = set(OPENAEV_CASE_EVENTS)
-    for row in LISTENERS:
+    for row in signal_listeners.LISTENERS:
         if row.provider == "openaev" and _listened(excluded, row.trigger_path, "openaev", row.source):
             wanted.update(row.event_keys)
     return sorted(wanted & set(CTEM_OPENAEV_LOOP_EVENTS))
@@ -94,15 +91,12 @@ PIR_PLAYBOOK_ENTITY_TYPES: tuple[str, ...] = (
 
 def path_label(path: str) -> str:
     """The label of a trigger path as the Sources view shows it (``ctem_signals.PATH_CATALOG``)."""
-    from app.services.ctem.signals.signals import PATH_CATALOG
-
-    return PATH_CATALOG.get(path, (path, ""))[0]
+    return signals.PATH_CATALOG.get(path, (path, ""))[0]
 
 
 def _opencti_pir_spec(path: str = "") -> dict[str, Any]:
     """The PIR playbook spec; for *path* (#2436), the playbook of that path alone, over its entity types."""
     from app.services import opencti_trigger_provisioning as prov
-    from app.services.ctem.signals.signal_sources import PIR_PATH_RELATIONS, PIR_PATHS
 
     spec = prov.read_provision_spec(
         {
@@ -112,8 +106,8 @@ def _opencti_pir_spec(path: str = "") -> dict[str, Any]:
                 # #2583.1: <Path> is the path label the Sources view shows, never its internal key.
                 "purpose": f"OpenCTI PIR playbook - {path_label(path)}" if path else "OpenCTI PIR playbook",
                 "mode": prov.PIR_PLAYBOOK_MODE,
-                "pir_relation": PIR_PATH_RELATIONS.get(path, prov.PIR_FLAGGED),
-                "entity_types": list(PIR_PATHS[path] if path else PIR_PLAYBOOK_ENTITY_TYPES),
+                "pir_relation": signal_sources.PIR_PATH_RELATIONS.get(path, prov.PIR_FLAGGED),
+                "entity_types": list(signal_sources.PIR_PATHS[path] if path else PIR_PLAYBOOK_ENTITY_TYPES),
                 "organization_context": ["pir_ids"],
                 "pir_min_score": 1,
             },
@@ -326,9 +320,7 @@ async def _spec(
     if path:
         spec = entry.spec(path)
     elif entry.follows_paths:
-        from app.services.ctem.signals.signal_sources import excluded_sources
-
-        spec = entry.spec(excluded=await excluded_sources(db, None))
+        spec = entry.spec(excluded=await signal_sources.excluded_sources(db, None))
     else:
         spec = entry.spec()
     if pir_ids is not None:
@@ -357,7 +349,6 @@ async def pir_path_selections(db: Any) -> dict[str, list[str]]:
     from sqlalchemy import select
 
     from app.models.organization_pir import OrganizationPir
-    from app.services.ctem.signals.signal_sources import PIR_PATHS, pir_selection
     from app.services.organization import profile as org_context
 
     row = await org_context.current_version(db)
@@ -366,7 +357,7 @@ async def pir_path_selections(db: Any) -> dict[str, list[str]]:
     # Before the Intelligence policy stores PIRs, the profile's own ids, of no known type.
     enabled = {r.pir_id: r.pir_type or "" for r in rows} if rows else dict.fromkeys(profile.pir_ids or [], "")
     chosen = profile.signal_sources.pirs
-    return {path: pir_selection(path, enabled, chosen)["pir_ids"] for path in PIR_PATHS}
+    return {path: signal_sources.pir_selection(path, enabled, chosen)["pir_ids"] for path in signal_sources.PIR_PATHS}
 
 
 async def _reconcile_pir_paths(db: Any, row: Any, conn: tuple[Any, str, str], now: datetime) -> dict[str, Any]:
@@ -497,10 +488,9 @@ async def _reconcile_path_objects(
     entry = PROVISIONED[(row.provider, row.kind)]
     if not entry.path_objects:
         return {}
-    from app.services.ctem.signals.signal_sources import excluded_sources
 
     module = _module(row.provider, row.kind)
-    excluded = await excluded_sources(db, None)
+    excluded = await signal_sources.excluded_sources(db, None)
     out: dict[str, Any] = {}
     for path, build in entry.path_objects:
         sub = dict(previous.pop(path, None) or {})
@@ -941,11 +931,9 @@ def fed_paths(provider: str, kind: str) -> list[dict[str, str]]:
     One provisioned object can feed several paths (the OpenCTI live listener): turning it off stops
     them all, so the source row names them before an administrator switches it.
     """
-    from app.services.ctem.signals.source_paths import PATH_SOURCES
-
     return [
         {"path": path, "label": path_label(path)}
-        for path, rows in PATH_SOURCES.items()
+        for path, rows in source_paths.PATH_SOURCES.items()
         if any(s.provider == provider and s.kind == kind for s in rows)
     ]
 

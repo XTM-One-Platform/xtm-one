@@ -27,7 +27,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, ROUTE_ORIGINS, CtemSignalRoute
+from app.services.ctem.signals import signal_sources
 from app.services.ctem.signals.stored_routes import Route
+from app.services.ctem.sources import webhook_sources
 from app.services.ctem.sources.signal_routes import compatible
 
 #: The source key prefix of a custom webhook source (``ctem_webhook_sources.source_key``).
@@ -66,10 +68,9 @@ def check(route: Route, webhook_paths: dict[str, str]) -> None:
 async def webhook_paths(db: AsyncSession) -> dict[str, str]:
     """Each custom webhook source key with the path it feeds."""
     from app.models.ctem_webhook_source import CtemWebhookSource
-    from app.services.ctem.sources.webhook_sources import source_key
 
     rows = (await db.execute(select(CtemWebhookSource.id, CtemWebhookSource.trigger_path))).all()
-    return {source_key(r[0]): r[1] for r in rows}
+    return {webhook_sources.source_key(r[0]): r[1] for r in rows}
 
 
 async def list_rows(db: AsyncSession, organization_id: uuid.UUID) -> list[dict[str, Any]]:
@@ -169,9 +170,7 @@ async def remove_routes(db: AsyncSession, organization_id: uuid.UUID, routes: It
 
 def _forget_maps() -> None:
     """A route written: the recorders' cached exclusion maps of this pod are read again (#4686 slice 2b-ii)."""
-    from app.services.ctem.signals.signal_sources import forget_exclusions
-
-    forget_exclusions()
+    signal_sources.forget_exclusions()
 
 
 __all__ = [

@@ -42,7 +42,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.services.ctem.cases import decision_notes
+from app.services.ctem.cases import case_severity, decision_notes
+from app.services.ctem.decisions import card_quality
 
 MAX_OPTIONS = 6
 #: The room of each option text on the card (#2174): a longer text is refused, never cut,
@@ -417,10 +418,9 @@ def _check_readable(option: RemediationOption) -> None:
     here on the label and the composed effect line, so the refusal names its
     reason before the case is locked, whether the decision waits or not.
     """
-    from app.services.ctem.decisions.card_quality import id_label_problem
     from app.services.decision_ask import unreadable_reasons
 
-    problem = id_label_problem(option.label)
+    problem = card_quality.id_label_problem(option.label)
     if problem:
         raise DecisionInputError(
             f"option {option.key} label {problem}: write the button as the action in plain words "
@@ -927,9 +927,8 @@ def decision_deadline(
     current = current if current.tzinfo else current.replace(tzinfo=UTC)
     if sla > current:
         return sla, None
-    from app.services.ctem.cases.case_severity import DEFAULT_SLA_HOURS
 
-    hours = DEFAULT_SLA_HOURS.get(str(severity or "").strip().upper())
+    hours = case_severity.DEFAULT_SLA_HOURS.get(str(severity or "").strip().upper())
     return (current + timedelta(hours=hours) if hours else None), sla
 
 
@@ -988,6 +987,3 @@ def outcome_note(decision: Decision, options: list[RemediationOption]) -> str:
 
 
 OUTCOME_WAITS_HEAD = "**Remediation decision waits for a person"
-
-
-

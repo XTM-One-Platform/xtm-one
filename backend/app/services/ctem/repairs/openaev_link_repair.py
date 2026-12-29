@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.cases import view_generation
 
 logger = logging.getLogger(__name__)
 
@@ -89,12 +90,11 @@ async def repair(db: AsyncSession, *, now: datetime | None = None, page: int = P
         after = rows[-1].id
     if out["linked"] or out["unlinked"]:
         from app.models.ctem_case import CtemCase
-        from app.services.ctem.cases.view_generation import forget_all_views
 
         # The cached case views carry the old link: the next read of each viewer rebuilds them.
         verticals = {str(v or "cyber") for v in (await db.execute(select(CtemCase.vertical).distinct())).scalars()}
         for vertical in sorted(verticals or {"cyber"}):
-            await forget_all_views(vertical)
+            await view_generation.forget_all_views(vertical)
     logger.info("CTEM #4566 OpenAEV link repair: %s", out)
     return out
 

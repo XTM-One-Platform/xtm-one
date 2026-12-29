@@ -29,6 +29,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.core import verticals
+from app.services.ctem.reporting import cases_view as view_of
+
 #: The chat adds no tool: the case tools are the owning agent's own.
 CASE_CHAT_TOOL_IDS: tuple[str, ...] = ()
 
@@ -135,9 +139,6 @@ async def load_case_chat_context(
     if case_id is None:
         return None
     from app.models.user import User
-    from app.services.ctem.cases import cases_store as store
-    from app.services.ctem.core.verticals import normalize_vertical
-    from app.services.ctem.reporting import cases_view as view_of
     from app.services.organizations import get_primary
 
     try:
@@ -151,7 +152,7 @@ async def load_case_chat_context(
         case, rows, events = found
         if bool(getattr(case, "demo", False)) and not bool(getattr(user, "is_admin", False)):
             return None
-        vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+        vertical = verticals.normalize_vertical(getattr(user, "ctem_vertical", None))
         members = [f"{r.source}:{r.external_id}" for r in rows]
         view = await view_of.viewer_view(db, str(user_id), vertical, members=members)
         rendered = view_of.hydrate(case, rows, events, view)

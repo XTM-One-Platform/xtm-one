@@ -46,7 +46,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.scoping import same_upgrade
+from app.services.ctem.cases import (
+    case_due,
+    case_open,
+    case_publish,
+    case_scoping_origin,
+    case_severity,
+    case_title_count,
+)
+from app.services.ctem.core import clock, system_actor
+from app.services.ctem.scoping import advisory_members, open_cases, pending_events, same_upgrade, scoped_join
+from app.services.ctem.signals import case_link
 
 if TYPE_CHECKING:
     from app.services.ctem.scoping.pending_events import PendingEvents
@@ -78,10 +88,6 @@ def _member(signal_id: Any) -> str:
     return f"signal:{signal_id}"
 
 
-
-
-
-
 def joined_elsewhere(
     case: Any, signals: Iterable[Any], issues: Mapping[str, Any], written_by_someone: set[str]
 ) -> list[tuple[Any, str]]:
@@ -90,10 +96,12 @@ def joined_elsewhere(
     *issues* are the case's issue rows by member id (``signal:<id>``); *written_by_someone* the member ids its
     history names in a line the platform did not write.
     """
-    from app.services.ctem.scoping.advisory_members import FOLDED_INTO
-
     signals = list(signals)
-    stays = {*(case.pinned_issues or []), *written_by_someone, *(same_upgrade.decision_of_signal(s).get(FOLDED_INTO) for s in signals)}
+    stays = {
+        *(case.pinned_issues or []),
+        *written_by_someone,
+        *(same_upgrade.decision_of_signal(s).get(advisory_members.FOLDED_INTO) for s in signals),
+    }
     found: list[tuple[Any, str]] = []
     for signal in signals:
         issue = issues.get(_member(signal.id))
@@ -107,12 +115,10 @@ def joined_elsewhere(
 
 def _asked(asks: Iterable[Mapping[str, Any]], joined_at: Mapping[str, datetime]) -> tuple[list[str], list[datetime]]:
     """The severities and the SLA dates the decisions *asks* (``{member id: decision}`` items) gave a case (pure)."""
-    from app.services.ctem.cases.case_severity import severity_of
-
     severities: list[str] = []
     dues: list[datetime] = []
     for ask in asks:
-        severity, hours, _ = severity_of(ask["decision"])
+        severity, hours, _ = case_severity.severity_of(ask["decision"])
         if severity:
             severities.append(severity)
         at = joined_at.get(ask["member"])
@@ -141,18 +147,14 @@ def put_back(
 
     It never becomes more urgent, and stays when no member that stays gives a value to go back to.
     """
-    from app.services.ctem.cases import case_due
-    from app.services.ctem.cases.case_severity import severity_rank
-    from app.services.ctem.core import clock
-
     notes = list(notes)
     gave, gave_dues = _asked(moved, joined_at)
     ask, ask_dues = _asked(kept, joined_at)
     lines: list[str] = []
     held = case.severity
     if held in gave and ask and not any(f"-> {held}" in n for n in notes):
-        severity = min(ask, key=severity_rank)
-        if severity_rank(severity) > severity_rank(held):
+        severity = min(ask, key=case_severity.severity_rank)
+        if case_severity.severity_rank(severity) > case_severity.severity_rank(held):
             lines.append(f"priority {held} -> {severity}")
             case.severity = severity
     sla = clock.as_utc(case.sla_due_at)
@@ -179,12 +181,6 @@ async def repair_case(
     because no case can open now). A dry run answers what would move, without the urgency. The caller commits,
     then publishes *events*.
     """
-    from app.services.ctem.cases import case_open
-    from app.services.ctem.cases.case_scoping_origin import event_time
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.scoping import open_cases
-    from app.services.ctem.signals import case_link
-
     now = now or datetime.now(UTC)
     out = dict.fromkeys(_COUNTS, 0)
     case = await db.get(CtemCase, case_id) if dry_run else await open_cases.locked_case(db, case_id)
@@ -197,7 +193,7 @@ async def repair_case(
         for i in await db.scalars(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case_id))
     }
     history = list(await db.scalars(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case_id)))
-    someone = {str(e.issue) for e in history if e.issue and e.actor != SYSTEM_ACTOR}
+    someone = {str(e.issue) for e in history if e.issue and e.actor != system_actor.SYSTEM_ACTOR}
     leaving = joined_elsewhere(case, signals, issues, someone)
     if not leaving:
         return out
@@ -212,7 +208,9 @@ async def repair_case(
         return out
 
     # What each signal asked of the case, read before it moves: its next case may decide it again.
-    asks = {_member(s.id): {"member": _member(s.id), "decision": dict(same_upgrade.decision_of_signal(s))} for s in signals}
+    asks = {
+        _member(s.id): {"member": _member(s.id), "decision": dict(same_upgrade.decision_of_signal(s))} for s in signals
+    }
     gone: dict[tuple[str, uuid.UUID | None], list[str]] = {}
     for signal, key in leaving:
         member = _member(signal.id)
@@ -244,7 +242,11 @@ async def repair_case(
             db.add(_note(target_id, MOVED_IN.format(count=len(members), case_id=case_id), members, now))
     if is_open and all(member.startswith("signal:") for member in issues):
         # An issue a source listed gives the case an urgency no signal explains: such a case keeps its own.
-        joined_at = {str(e.issue): event_time(e) for e in sorted(history, key=event_time) if case_link.signal_joined(e)}
+        joined_at = {
+            str(e.issue): case_scoping_origin.event_time(e)
+            for e in sorted(history, key=case_scoping_origin.event_time)
+            if case_link.signal_joined(e)
+        }
         lines = put_back(
             case,
             [asks[m] for m in moved],
@@ -257,9 +259,7 @@ async def repair_case(
             out["put_back"] = 1
             db.add(_note(case_id, f"{_PRIORITY_NOTE}{PUT_BACK}: {'; '.join(lines)}", [], now))
     if is_open:
-        from app.services.ctem.cases.case_title_count import follow_devices
-
-        await follow_devices(db, case, now=now)
+        await case_title_count.follow_devices(db, case, now=now)
     if events is not None:
         events.verticals.add(case.vertical)
         events.frame(case, "note", now)
@@ -268,11 +268,9 @@ async def repair_case(
 
 
 def _note(case_id: uuid.UUID, reason: str, members: list[str], now: datetime) -> CtemCaseEvent:
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-
     return CtemCaseEvent(
         case_id=case_id,
-        actor=SYSTEM_ACTOR,
+        actor=system_actor.SYSTEM_ACTOR,
         kind="note",
         at=now,
         reason=reason[:1000],
@@ -282,8 +280,6 @@ def _note(case_id: uuid.UUID, reason: str, members: list[str], now: datetime) ->
 
 async def cases_to_read(db: AsyncSession, organization_id: uuid.UUID) -> list[uuid.UUID]:
     """The cases of *organization_id* that hold a signal the scoped join put there, open or closed on a proof."""
-    from app.services.ctem.scoping.scoped_join import JOINED_SCOPED_CASE_CODE, SCOPED_JOIN_PATHS
-
     query = (
         select(CtemCase.id)
         .join(CtemSignal, CtemSignal.case_id == CtemCase.id)
@@ -294,8 +290,8 @@ async def cases_to_read(db: AsyncSession, organization_id: uuid.UUID) -> list[uu
                 CtemCase.state.in_((*OPEN_STATES, "mitigated_watching")),
                 and_(CtemCase.state == "resolved", CtemCase.resolution_kind.in_(PROVEN_KINDS)),
             ),
-            CtemSignal.trigger_path.in_(sorted(SCOPED_JOIN_PATHS)),
-            cast(CtemSignal.decision, String).contains(JOINED_SCOPED_CASE_CODE, autoescape=True),
+            CtemSignal.trigger_path.in_(sorted(scoped_join.SCOPED_JOIN_PATHS)),
+            cast(CtemSignal.decision, String).contains(scoped_join.JOINED_SCOPED_CASE_CODE, autoescape=True),
         )
         .distinct()
     )
@@ -309,9 +305,6 @@ async def repair_organization(
 
     A case that fails is counted ``failed`` and left as it was; the next ones are read.
     """
-    from app.services.ctem.cases import case_publish
-    from app.services.ctem.scoping import pending_events
-
     totals = dict.fromkeys(_COUNTS, 0)
     async with sessions() as db:
         case_ids = await cases_to_read(db, organization_id)

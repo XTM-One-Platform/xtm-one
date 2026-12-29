@@ -20,12 +20,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from app.services.ctem.validation import validation_scenario
+
 
 def option_intent(option: Mapping[str, Any]) -> str | None:
     """``cleanup``, ``manual``, ``complete``, ``launch`` or ``None``: what *option* does (pure)."""
-    from app.services.ctem.validation.validation_scenario import option_intent as intent_of
-
-    return intent_of(option)
+    return validation_scenario.option_intent(option)
 
 
 def confirm_cleanups(ask: Any) -> Any:

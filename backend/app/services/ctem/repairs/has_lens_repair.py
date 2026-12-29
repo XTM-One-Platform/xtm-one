@@ -38,9 +38,6 @@ UPGRADE_MARKER_KEY = f"ctem:has-lens-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-has-lens-repair"
 
 
-
-
-
 async def relabel_has_lens(db: AsyncSession) -> dict[str, int]:
     """Every decided OpenCTI ``has`` signal set to :func:`~app.services.ctem.scoping.lens_verdict.settled_lens`; the counts moved each way. Commits."""
     reason = CtemSignal.decision["reason_code"].as_string()

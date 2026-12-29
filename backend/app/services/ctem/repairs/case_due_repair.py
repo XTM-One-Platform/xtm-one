@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
-from app.services.ctem.cases import case_due
+from app.services.ctem.cases import case_due, case_merge, case_severity, view_generation
 from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
@@ -80,23 +80,19 @@ def chosen_by(history: History, case_id: uuid.UUID, due: datetime | None) -> str
 
 def _born_past(case: Any, history: History) -> bool:
     """Whether a split created *case* with an SLA that had already passed, still its own."""
-    from app.services.ctem.cases.case_merge import MERGE_PRIORITY_REASON
-
     sla, created = clock.as_utc(case.sla_due_at), clock.as_utc(case.created_at)
     splits = list(history.origins.get(case.id, {}).values())
     if sla is None or created is None or not splits or sla >= created:
         return False
     split_at = max(splits)
     return not any(
-        at > split_at and MERGE_PRIORITY_REASON in note and f"-> {sla.isoformat()}" in note
+        at > split_at and case_merge.MERGE_PRIORITY_REASON in note and f"-> {sla.isoformat()}" in note
         for at, note in history.merged.get(case.id, [])
     )
 
 
 def settle(case: Any, history: History) -> dict[str, Any]:
     """The columns of *case* that change, ``{}`` when none does; pure."""
-    from app.services.ctem.cases.case_severity import DEFAULT_SLA_HOURS
-
     values: dict[str, Any] = {}
     sla, due = clock.as_utc(case.sla_due_at), clock.as_utc(case.due_at)
     open_case = case.state in OPEN_STATES
@@ -105,7 +101,7 @@ def settle(case: Any, history: History) -> dict[str, Any]:
         values["due_set_by"], chosen = actor, True
     if open_case and _born_past(case, history):
         created = clock.as_utc(case.created_at)
-        hours = DEFAULT_SLA_HOURS.get(case.severity or "")
+        hours = case_severity.DEFAULT_SLA_HOURS.get(case.severity or "")
         if not chosen and due is not None and created is not None and due >= created:
             values["sla_due_at"] = sla = due
         elif chosen and created is not None and hours:
@@ -120,8 +116,6 @@ def settle(case: Any, history: History) -> dict[str, Any]:
 
 async def read_history(db: AsyncSession) -> History:
     """The ``due``, ``split`` and merge priority events of every case."""
-    from app.services.ctem.cases.case_merge import MERGE_PRIORITY_REASON
-
     history = History()
     columns = (
         CtemCaseEvent.case_id,
@@ -144,7 +138,7 @@ async def read_history(db: AsyncSession) -> History:
         history.origins.setdefault(created, {})[case_id] = _utc(at)
     notes = select(*columns).where(
         CtemCaseEvent.kind == "note",
-        CtemCaseEvent.reason.startswith(f"Priority {MERGE_PRIORITY_REASON}", autoescape=True),
+        CtemCaseEvent.reason.startswith(f"Priority {case_merge.MERGE_PRIORITY_REASON}", autoescape=True),
     )
     for case_id, at, _actor, _to, reason in (await db.execute(notes)).all():
         history.merged.setdefault(case_id, []).append((_utc(at), reason or ""))
@@ -267,10 +261,8 @@ async def run_upgrade_repair() -> dict[str, Any]:
                 async with async_session() as db:
                     totals = await repair(db)
                 if totals["repaired"]:
-                    from app.services.ctem.cases.view_generation import forget_all_views
-
                     for vertical in totals["verticals"]:
-                        await forget_all_views(vertical)
+                        await view_generation.forget_all_views(vertical)
                 await _mark_upgrade_done()
             finally:
                 await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})

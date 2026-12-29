@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import select
 
 from app.core.utils import format_exception_message
+from app.services.ctem.cases import view_generation
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,6 @@ async def run_upgrade_repair() -> int:
     from app.core.database import async_session
     from app.core.redis import redis_client
     from app.models.ctem_case import CtemCase
-    from app.services.ctem.cases.view_generation import forget_all_views
 
     try:
         client: Any = await redis_client()
@@ -36,7 +36,7 @@ async def run_upgrade_repair() -> int:
         async with async_session() as db:
             verticals = {str(v or "cyber") for v in (await db.execute(select(CtemCase.vertical).distinct())).scalars()}
         for vertical in sorted(verticals):
-            await forget_all_views(vertical)
+            await view_generation.forget_all_views(vertical)
         await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
         return len(verticals)
     except Exception as exc:

@@ -26,6 +26,8 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.signals.signal_sources import CRYPTO_READERS
+from app.services.ctem.surface import connected as ctem_connected
+from app.services.ctem.surface import crypto_store as ctem_crypto_store
 
 logger = logging.getLogger(__name__)
 
@@ -54,9 +56,6 @@ class CryptoRead:
 
 async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.UUID) -> dict[str, int]:
     """Read every connected integration of *provider* and store its components once; the counts. Commits."""
-    from app.services.ctem.surface import connected as ctem_connected
-    from app.services.ctem.surface import crypto_store as ctem_crypto_store
-
     counts = {"read": 0, "failed": 0, "components": 0}
     components: list[Any] = []
     partial = False
@@ -87,7 +86,3 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
         logger.warning("CTEM %s crypto inventory not stored", provider, exc_info=True)
         counts["failed"] += 1
     return counts
-
-
-
-

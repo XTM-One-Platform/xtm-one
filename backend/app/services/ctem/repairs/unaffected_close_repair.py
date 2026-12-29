@@ -35,6 +35,12 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.cases import case_publish, case_status, case_topics
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.core import system_actor
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import case_history, open_cases, pending_events
+from app.services.ctem.signals import case_link
 
 logger = logging.getLogger(__name__)
 
@@ -71,12 +77,6 @@ async def reopen_wrong_unaffected_closes(
     """Re-decide the cases the unaffected-close pass resolved; ``(reopened, read, last id read)``. The caller commits."""
     from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.cases import case_status, case_topics
-    from app.services.ctem.cases import case_unaffected_close as close
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import case_history, open_cases, pending_events
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     now = now or datetime.now(UTC)
     reopened = read = 0
@@ -98,7 +98,7 @@ async def reopen_wrong_unaffected_closes(
         if (
             last is None
             or last.to_value != "resolved"
-            or last.actor != SYSTEM_ACTOR
+            or last.actor != system_actor.SYSTEM_ACTOR
             or not str(last.reason or "").startswith(close.EVIDENCE)
         ):
             continue
@@ -148,7 +148,7 @@ async def reopen_wrong_unaffected_closes(
                 await db.execute(
                     select(CtemCaseIssue).where(
                         CtemCaseIssue.case_id == case_id,
-                        CtemCaseIssue.source == SIGNAL_SOURCE,
+                        CtemCaseIssue.source == case_link.SIGNAL_SOURCE,
                         CtemCaseIssue.external_id.in_(wanted),
                         CtemCaseIssue.open.is_(False),
                     )
@@ -162,10 +162,10 @@ async def reopen_wrong_unaffected_closes(
             db.add(
                 case_events.case_event(
                     case.id,
-                    SYSTEM_ACTOR,
+                    system_actor.SYSTEM_ACTOR,
                     "issue_reopened",
                     now,
-                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{case_link.SIGNAL_SOURCE}:{member.external_id}",
                     reason=reason,
                 )
             )
@@ -187,8 +187,6 @@ async def reopen_wrong_unaffected_closes(
 async def _candidates(db: AsyncSession, after: Any) -> AsyncIterator[Any]:
     """Every resolved ``not_relevant`` non-demo patch case with a system unaffected-close resolve, by id."""
     from app.models.ctem_case import CtemCase, CtemCaseEvent
-    from app.services.ctem.cases import case_unaffected_close as close
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     while True:
         query = (
@@ -197,7 +195,7 @@ async def _candidates(db: AsyncSession, after: Any) -> AsyncIterator[Any]:
             .where(
                 CtemCaseEvent.kind == "state",
                 CtemCaseEvent.to_value == "resolved",
-                CtemCaseEvent.actor == SYSTEM_ACTOR,
+                CtemCaseEvent.actor == system_actor.SYSTEM_ACTOR,
                 CtemCaseEvent.reason.like(close.EVIDENCE + "%"),
                 CtemCase.state == "resolved",
                 CtemCase.resolution_kind == close.RESOLUTION,
@@ -242,8 +240,6 @@ async def _mark_upgrade_done() -> None:
 async def run_upgrade_repair() -> dict[str, int]:
     """:func:`reopen_wrong_unaffected_closes` once per repair version, one replica at a time. Never raises."""
     from app.core.database import async_session
-    from app.services.ctem.cases import case_publish
-    from app.services.ctem.scoping import pending_events
 
     totals = {"cases_read": 0, "cases_reopened": 0}
     try:

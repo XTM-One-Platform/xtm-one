@@ -7,8 +7,6 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 
-from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
-
 #: The payload key of an execution-failure item listing every case it hits (#5558).
 CASE_IDS_KEY = "case_ids"
 
@@ -22,6 +20,8 @@ def uuid_text(value: object) -> str | None:
 
 def key_parts(correlation_key: object) -> tuple[str, str] | None:
     """(injector id, scope) of an execution-failure key, the scope empty in the former shape, else ``None``."""
+    from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
+
     key = str(correlation_key or "").strip()
     if not key.startswith(EXECUTION_FAILURE_PREFIX):
         return None

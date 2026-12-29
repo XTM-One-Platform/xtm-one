@@ -93,14 +93,12 @@ def test_no_module_is_in_a_cycle() -> None:
     assert not cyclic, f"In an import cycle: {sorted(cyclic)}"
 
 
-def test_a_settled_layer_imports_at_the_top() -> None:
+def test_the_package_imports_itself_at_the_top() -> None:
     """Without a cycle, nothing forces a CTEM import inside a function."""
-    layer = _layer_of()
     modules = _modules()
     deferred = {
         name
         for name, path in modules.items()
-        if layer[name] in LAYERS["settled"]
         for node in app_sources.walk(app_sources.tree(path))
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and imported(node, modules, _package(path))
     }

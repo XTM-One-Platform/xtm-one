@@ -33,6 +33,13 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_drift_declared as drift
+from app.services.ctem.cases import case_publish, case_topics
+from app.services.ctem.core import system_actor
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import case_history, pending_events
+from app.services.ctem.signals import case_link
 
 logger = logging.getLogger(__name__)
 
@@ -54,13 +61,6 @@ async def reopen_validation_declared_closes(
 ) -> int:
     """Reopen the cases a declared close resolved over an approved validation; how many. The caller commits."""
     from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-    from app.services.ctem.cases import case_asset_retire as retire
-    from app.services.ctem.cases import case_drift_declared as drift
-    from app.services.ctem.cases import case_topics
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import case_history, pending_events
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     now = now or datetime.now(UTC)
     reopened = 0
@@ -82,7 +82,11 @@ async def reopen_validation_declared_closes(
         if not states:
             continue
         last = max(states, key=lambda e: retire._aware_at(e.at) or now)
-        if last.to_value != "resolved" or last.evidence != drift.DECLARED_SINCE or last.actor != SYSTEM_ACTOR:
+        if (
+            last.to_value != "resolved"
+            or last.evidence != drift.DECLARED_SINCE
+            or last.actor != system_actor.SYSTEM_ACTOR
+        ):
             continue
         closed_at = retire._aware_at(last.at) or now
         case = await db.get(CtemCase, case_id, with_for_update=True, populate_existing=True)
@@ -103,7 +107,7 @@ async def reopen_validation_declared_closes(
                 await db.execute(
                     select(CtemCaseIssue).where(
                         CtemCaseIssue.case_id == case_id,
-                        CtemCaseIssue.source == SIGNAL_SOURCE,
+                        CtemCaseIssue.source == case_link.SIGNAL_SOURCE,
                         CtemCaseIssue.open.is_(False),
                     )
                 )
@@ -124,14 +128,14 @@ async def reopen_validation_declared_closes(
             ).all()
         }
         for member in members:
-            issue = f"{SIGNAL_SOURCE}:{member.external_id}"
+            issue = f"{case_link.SIGNAL_SOURCE}:{member.external_id}"
             if issue not in closed:
                 continue
             member.open = True
             db.add(
                 case_events.case_event(
                     case.id,
-                    SYSTEM_ACTOR,
+                    system_actor.SYSTEM_ACTOR,
                     "issue_reopened",
                     now,
                     issue=issue,
@@ -156,8 +160,6 @@ async def reopen_validation_declared_closes(
 async def _candidates(db: AsyncSession) -> AsyncIterator[Any]:
     """Every resolved, non-demo case with a system ``host declared since`` resolve, by id, in keyset batches."""
     from app.models.ctem_case import CtemCase, CtemCaseEvent
-    from app.services.ctem.cases import case_drift_declared as drift
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     after: Any = None
     while True:
@@ -168,7 +170,7 @@ async def _candidates(db: AsyncSession) -> AsyncIterator[Any]:
                 CtemCaseEvent.kind == "state",
                 CtemCaseEvent.to_value == "resolved",
                 CtemCaseEvent.evidence == drift.DECLARED_SINCE,
-                CtemCaseEvent.actor == SYSTEM_ACTOR,
+                CtemCaseEvent.actor == system_actor.SYSTEM_ACTOR,
                 CtemCase.state == "resolved",
                 CtemCase.demo.is_(False),
             )
@@ -210,8 +212,6 @@ async def _mark_upgrade_done() -> None:
 async def run_upgrade_repair() -> dict[str, int]:
     """#5144: :func:`reopen_validation_declared_closes` once per repair version, one replica at a time. Never raises."""
     from app.core.database import async_session
-    from app.services.ctem.cases import case_publish
-    from app.services.ctem.scoping import pending_events
 
     totals = {"cases_reopened": 0}
     try:

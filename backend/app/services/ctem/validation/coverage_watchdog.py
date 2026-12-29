@@ -30,7 +30,14 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.services.ctem.cases import case_facts, case_publish, decision_cancel, signal_record
+from app.services.ctem.core import clock
 from app.services.ctem.core.card_leads import MISSING_LEAD, has_lead
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import case_history, loop_requests, pending_events
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.validation import control_measurement
+from app.services.ctem.validation import validation_scenario as case_scenario
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +54,6 @@ MAX_CASES_PER_PASS = 200
 
 def missing_scenario(events: list[Any]) -> dict[str, Any] | None:
     """The threat package of the case when it names a coverage and no scenario is recorded, else ``None`` (pure)."""
-    from app.services.ctem.cases import case_facts
-    from app.services.ctem.validation import validation_scenario as case_scenario
-
     package = case_facts.threat_package_of(events)
     if not package or not package.get("coverage_id"):
         return None
@@ -63,14 +67,8 @@ def is_missing_ask(ask: object) -> bool:
     return isinstance(ask, Mapping) and has_lead(str(ask.get("context") or ""), MISSING_LEAD)
 
 
-
-
-
-
 def watchdog_due(events: list[Any], now: datetime, delay: timedelta) -> dict[str, Any] | None:
     """The package to report when its coverage waits past *delay* with no scenario and no note yet, else ``None`` (pure)."""
-    from app.services.ctem.core import clock
-
     package = missing_scenario(events)
     if package is None or delay <= timedelta(0):
         return None
@@ -100,9 +98,6 @@ def dedupe_key(coverage_id: str) -> str:
 
 async def _record_finding(db: Any, case: Any, package: Mapping[str, Any], text: str, now: datetime) -> None:
     """One blind-spot finding linked to *case*: never a new case, the case it is about already exists."""
-    from app.services.ctem.cases import signal_record
-    from app.services.ctem.signals import signals as ctem_signals
-
     signal, created = await signal_record.record_signal(
         db,
         organization_id=case.organization_id,
@@ -135,9 +130,8 @@ async def _record_finding(db: Any, case: Any, package: Mapping[str, Any], text: 
 
 async def _open_gates(db: Any, case_id: uuid.UUID) -> list[Any]:
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.validation.control_measurement import GATE_KEY_PREFIXES
 
-    keys = [f"{prefix}{case_id}" for prefix in GATE_KEY_PREFIXES]
+    keys = [f"{prefix}{case_id}" for prefix in control_measurement.GATE_KEY_PREFIXES]
     rows = await db.execute(
         select(WorkItem).where(
             WorkItem.correlation_key.in_(keys),
@@ -155,10 +149,6 @@ async def withdraw_stale_gates(db: Any, case: Any, events: list[Any], *, now: da
     "Scenario missing" card is filed. The ask is queued on *pending* (``pending_events.PendingEvents``,
     #5055): the caller commits, then raises it with ``publish_pending``.
     """
-    from app.services.ctem.cases.decision_cancel import cancel_decision_rows
-    from app.services.ctem.scoping import loop_requests
-    from app.services.ctem.validation import validation_scenario as case_scenario
-
     if missing_scenario(events) is None:
         return 0
     withdrawn = 0
@@ -170,7 +160,7 @@ async def withdraw_stale_gates(db: Any, case: Any, events: list[Any], *, now: da
         item.completed_at = now
         item.last_activity_at = now
         item.result = WITHDRAWN_RESULT
-        await cancel_decision_rows(db, item.id, "filed before the scenario existed (#4964)")
+        await decision_cancel.cancel_decision_rows(db, item.id, "filed before the scenario existed (#4964)")
         withdrawn += 1
     if withdrawn:
         loop_requests.request_loop(db, pending, case, actor="system", reason=WITHDRAWN_RESULT, history=events, now=now)
@@ -184,8 +174,6 @@ async def check_case(
 
     The caller commits, then raises the events queued on *pending* (#5055).
     """
-    from app.services.ctem.risks import case_events
-
     counts = {"reported": 0, "withdrawn": 0}
     package = watchdog_due(events, now, timedelta(minutes=minutes))
     if package is not None:
@@ -202,8 +190,6 @@ async def check(deadline: float, *, now: datetime | None = None) -> dict[str, in
     from app.core.config import settings
     from app.core.database import async_session
     from app.models.ctem_case import OPEN_STATES, CtemCase
-    from app.services.ctem.cases import case_publish
-    from app.services.ctem.scoping import case_history, pending_events
 
     counts = {"cases": 0, "reported": 0, "withdrawn": 0, "errors": 0, "published": 0}
     minutes = int(getattr(settings, "ctem_coverage_scenario_watchdog_minutes", 30) or 0)

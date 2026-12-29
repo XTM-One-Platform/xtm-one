@@ -45,7 +45,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.cases import decision_group_cards
+from app.services.ctem.cases import decision_group_cards, decision_recheck
+from app.services.ctem.decisions import decision_retarget
 from app.services.ctem.scoping import stale_decisions
 
 #: The decision keys that may join a group, each followed by the case id.
@@ -58,7 +59,6 @@ _LABEL_CHARS = 80
 
 #: A card number or range standing alone ("4", "7-9"), never digits inside a word such as "host-12".
 _NUMBERS = re.compile(r"(?<![\w-])(\d+)(?:\s*-\s*(\d+))?(?![\w-])")
-
 
 
 @dataclass(frozen=True)
@@ -84,8 +84,6 @@ def case_id_of(correlation_key: object) -> str | None:
             except ValueError:
                 return None
     return None
-
-
 
 
 def group_kind(case: CaseFacts) -> str | None:
@@ -122,8 +120,6 @@ def _iso(value: datetime | None) -> str | None:
     return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
 
 
-
-
 def member_choice(ask: object) -> tuple[tuple[str, ...], str, str] | None:
     """``(sorted option keys, recommended key, its label)`` of a gate's ask, ``None`` when it cannot join (pure).
 
@@ -142,8 +138,6 @@ def member_choice(ask: object) -> tuple[tuple[str, ...], str, str] | None:
     keys = tuple(sorted({str(o["key"]).strip() for o in options}))
     label = str(match.get("label") or match["key"]).strip()[:_LABEL_CHARS]
     return keys, str(match["key"]).strip(), label
-
-
 
 
 def member_answer(ask: object, *, approving: bool, legacy: bool) -> tuple[str, str] | None:
@@ -173,10 +167,6 @@ def member_answer(ask: object, *, approving: bool, legacy: bool) -> tuple[str, s
     return key, label[:_LABEL_CHARS]
 
 
-
-
-
-
 def selected_members(members: Sequence[Mapping[str, Any]], text: str | None) -> list[Mapping[str, Any]]:
     """The members whose number on the card (1-based, ranges allowed) the answer text names (pure)."""
     named: set[int] = set()
@@ -202,10 +192,6 @@ async def _case_facts(db: AsyncSession, case_id: str) -> CaseFacts | None:
         severity=getattr(case, "severity", None),
         sla_due_at=getattr(case, "sla_due_at", None),
     )
-
-
-
-
 
 
 async def join_group(
@@ -397,16 +383,8 @@ async def consolidate(db: AsyncSession, *, now: datetime | None = None, limit: i
     return folded
 
 
-
-
-
-
 #: Most open group cards one :func:`prune_open_groups` pass reads.
 PRUNE_BATCH = 200
-
-
-
-
 
 
 async def prune_open_groups(db: AsyncSession, *, now: datetime | None = None, limit: int = PRUNE_BATCH) -> int:
@@ -432,18 +410,6 @@ async def prune_open_groups(db: AsyncSession, *, now: datetime | None = None, li
         .all()
     )
     return await decision_group_cards.prune_groups(db, [str(i) for i in ids], now=now or datetime.now(UTC))
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def _restore_asks(db: AsyncSession, items: Sequence[Any]) -> None:
@@ -525,28 +491,20 @@ async def fan_out(
         .all()
     )
     await _restore_asks(db, rows)
-    from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
-    from app.services.ctem.decisions.decision_retarget import (
-        NOT_APPLIED_EVIDENCE,
-        join_not_applied_note,
-        rerun_for_joined_signals,
-        stale_evidence_close,
-        stale_retarget,
-    )
     from app.services.work_item_answer_consumers import BY_USER_KEY
 
     now = datetime.now(UTC)
     answered: list[uuid.UUID] = []
     returned: list[uuid.UUID] = []
     for item in rows:
-        stale = await stale_retarget(db, item)
+        stale = await decision_retarget.stale_retarget(db, item)
         if stale is not None:
             # Filed for a version the case left (#3496): never applied, asked again on its own card.
             decision_group_cards.back_to_own_card(item, group, now, why=decision_group_cards.stale_reason(*stale))
             returned.append(item.id)
             continue
         mapped = member_answer(item.ask, approving=approving, legacy=option_keys is None)
-        joined = stale_evidence_close(item, *mapped) if mapped is not None else None
+        joined = decision_retarget.stale_evidence_close(item, *mapped) if mapped is not None else None
         if mapped is not None and joined is not None:
             # A close asked before a signal joined its case (#5169): never applied through the group. The
             # member's own card holds the answer and says why, and its case runs again (#6580).
@@ -558,11 +516,11 @@ async def fan_out(
                     "label": mapped[1],
                     "via_group": str(group.id),
                     **({BY_USER_KEY: person} if person else {}),
-                    NOT_APPLIED_KEY: NOT_APPLIED_EVIDENCE,
+                    decision_recheck.NOT_APPLIED_KEY: decision_retarget.NOT_APPLIED_EVIDENCE,
                 },
             }
-            decision_group_cards.back_to_own_card(item, group, now, why=join_not_applied_note(joined))
-            rerun = await rerun_for_joined_signals(
+            decision_group_cards.back_to_own_card(item, group, now, why=decision_retarget.join_not_applied_note(joined))
+            rerun = await decision_retarget.rerun_for_joined_signals(
                 db, item, signals=joined, actor=str(answer.get("answered_by") or "system"), now=now
             )
             if rerun is not None and reruns is not None:

@@ -27,6 +27,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from app.services.ctem.assets import asset_keys, case_devices, signal_assets
+from app.services.ctem.cases import case_title_count
+from app.services.ctem.ticketing import links
 from app.services.ctem.ticketing.ticket_behaviors import DEFAULT_ID, Behavior, TicketBehaviors
 
 logger = logging.getLogger(__name__)
@@ -170,10 +173,14 @@ def assets_block(
     asset. With *base_url* (#5688) each asset the inventory holds links its own page.
     #6865: the line never points to the CSV, which says the assets of the day the ticket was opened.
     """
-    from app.services.ctem.ticketing.links import asset_url, md_link
-
     groups = [
-        (label, [md_link(a.name, asset_url(base_url, a.asset_id) if base_url and a.asset_id else "") for a in rows])
+        (
+            label,
+            [
+                links.md_link(a.name, links.asset_url(base_url, a.asset_id) if base_url and a.asset_id else "")
+                for a in rows
+            ],
+        )
         for label, rows in grouped_by_owner(assets)
     ]
     total = sum(len(names) for _, names in groups)
@@ -219,15 +226,12 @@ async def case_asset_facts(db: Any, case: Any) -> list[AssetFacts]:
     Raises :class:`AssetsUnreadError` when the signals or the inventory cannot be read: that is neither "no asset" nor
     "no owner", so nothing is routed, listed, opened or moved on it.
     """
-    from app.services.ctem.assets.case_devices import case_devices
-    from app.services.ctem.cases.case_title_count import counts_open_devices
-
     if getattr(case, "id", None) is None:
         return []
     await db.flush()
     try:
         async with db.begin_nested():
-            devices = await case_devices(db, case)
+            devices = await case_devices.case_devices(db, case)
             if not devices.read:
                 raise AssetsUnreadError
             assets = devices.assets()
@@ -237,7 +241,7 @@ async def case_asset_facts(db: Any, case: Any) -> list[AssetFacts]:
     except Exception as exc:  # the store never breaks a ticket
         logger.warning("CTEM case %s: its devices could not be read for its tickets", case.id, exc_info=True)
         raise AssetsUnreadError from exc
-    open_only = counts_open_devices(case)
+    open_only = case_title_count.counts_open_devices(case)
     return [
         replace(
             held.get(a.asset_id) or AssetFacts(a.name),
@@ -337,14 +341,18 @@ async def targets_by_name(db: Any, case: Any, behaviors: TicketBehaviors) -> tup
 
     from app.models.ctem_signal import CtemSignal
     from app.models.organization_asset import OrganizationAsset
-    from app.services.ctem.assets.asset_keys import asset_key
-    from app.services.ctem.assets.signal_assets import case_signal_asset_names
 
     case_owner = str(getattr(case, "owner_group_id", None) or "")
     try:
         async with db.begin_nested():
             signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
-            keys = sorted({asset_key(name) for signal in signals for name in case_signal_asset_names(signal)})
+            keys = sorted(
+                {
+                    asset_keys.asset_key(name)
+                    for signal in signals
+                    for name in signal_assets.case_signal_asset_names(signal)
+                }
+            )
             rows = (
                 await db.execute(
                     select(OrganizationAsset.id, OrganizationAsset.name_key).where(

@@ -48,6 +48,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import finding_reference
+from app.services.ctem.cases import openaev_events, view_generation
+from app.services.ctem.repairs import openaev_finding_relabel
+from app.services.ctem.scoping import fix_resolution, open_cases, openaev_injects
 
 logger = logging.getLogger(__name__)
 
@@ -78,15 +82,13 @@ def pseudo_case_keys(keys: list[str] | None, finding_id: str, *, finding_axis: b
     With *finding_axis*, also the ``<kind>:finding/<id>`` key the finding opened while it named no
     asset: the signal now has one, so that key moves to the asset's.
     """
-    from app.services.ctem.assets.finding_reference import finding_ref_id
-
     wanted = finding_id.strip().lower()
     out: list[str] = []
     for key in keys or []:
         head, sep, subject = str(key).partition("/")
         if not sep:
             continue
-        on_asset = head.endswith(":asset") and (finding_ref_id(subject) or "").lower() == wanted
+        on_asset = head.endswith(":asset") and (finding_reference.finding_ref_id(subject) or "").lower() == wanted
         on_finding = finding_axis and head.endswith(":finding") and subject.strip().lower() == wanted
         if on_asset or on_finding:
             out.append(key)
@@ -129,23 +131,20 @@ async def read_location_names(evidence: dict[str, Any], finding_id: str) -> list
     boot). Never raises.
     """
     from app.integrations.providers.openaev._common import parse_finding
-    from app.services.ctem.cases.openaev_events import read_asset_facts
-    from app.services.ctem.repairs.openaev_finding_relabel import _integration_of, _read
-    from app.services.ctem.scoping.openaev_injects import GONE
 
-    integration_id = _integration_of(evidence)
+    integration_id = openaev_finding_relabel._integration_of(evidence)
     if not integration_id:
         return []
     try:
-        body = await _read(integration_id, finding_id)
-        if body is GONE:
+        body = await openaev_finding_relabel._read(integration_id, finding_id)
+        if body is openaev_injects.GONE:
             return []
         finding = parse_finding(body) if isinstance(body, dict) else None
         if finding is None:
             return None
         names = [n for _i, n in finding.assets if n]
         for asset_id in [i for i, n in finding.assets if i and not n][:LOCATION_ASSETS_READ]:
-            facts = await read_asset_facts(integration_id, asset_id)
+            facts = await openaev_events.read_asset_facts(integration_id, asset_id)
             name = str((facts or {}).get("asset_name") or (facts or {}).get("asset_hostname") or "").strip()
             if name:
                 names.append(name[:300])
@@ -178,10 +177,6 @@ async def repair_finding_subjects(
 ) -> dict[str, Any]:
     """Give the OpenAEV finding signals of *organization_id* their asset subject (#4418). The caller commits."""
     from app.integrations.providers.openaev.deliveries import finding_subject
-    from app.services.ctem.assets.finding_reference import FINDING_REF_PREFIX, finding_ref_id
-    from app.services.ctem.repairs.openaev_finding_relabel import _integration_of
-    from app.services.ctem.scoping.fix_resolution import fix_of
-    from app.services.ctem.scoping.open_cases import locked_case
 
     out: dict[str, Any] = {
         "dry_run": dry_run,
@@ -204,13 +199,13 @@ async def repair_finding_subjects(
         query = select(CtemSignal).where(
             CtemSignal.organization_id == organization_id,
             CtemSignal.source_provider == "openaev",
-            CtemSignal.subject_ref.ilike(f"{FINDING_REF_PREFIX}%"),
+            CtemSignal.subject_ref.ilike(f"{finding_reference.FINDING_REF_PREFIX}%"),
         )
         if after is not None:
             query = query.where(CtemSignal.id > after)
         rows = list((await db.execute(query.order_by(CtemSignal.id).limit(size))).scalars())
         for row in rows:
-            finding = finding_ref_id(row.subject_ref)
+            finding = finding_reference.finding_ref_id(row.subject_ref)
             if not finding:
                 continue
             out["scanned"] += 1
@@ -219,7 +214,7 @@ async def repair_finding_subjects(
             located: list[str] = []
             nowhere = False
             if not subject and not dry_run and not evidence.get(LOCATION_READ_EVIDENCE):
-                if not _integration_of(evidence):
+                if not openaev_finding_relabel._integration_of(evidence):
                     # No integration to read it with: flagged, never read, never counted against the cap.
                     nowhere = True
                 elif reads >= MAX_READS_PER_RUN:
@@ -261,8 +256,8 @@ async def repair_finding_subjects(
                 row.subject_ref = subject
                 row.updated_at = at
             # #7243: replaced in the keys the case holds now, read again under its lock.
-            if case is not None and stale and (held := await locked_case(db, case.id)) is not None:
-                held.keys = replaced_keys(held.keys, stale, fix_of(row).key)
+            if case is not None and stale and (held := await open_cases.locked_case(db, case.id)) is not None:
+                held.keys = replaced_keys(held.keys, stale, fix_resolution.fix_of(row).key)
         if not dry_run:
             await db.flush()
         if len(rows) < size:
@@ -270,11 +265,9 @@ async def repair_finding_subjects(
         after = rows[-1].id
     out["verticals"] = sorted(verticals)
     if not dry_run and verticals:
-        from app.services.ctem.cases.view_generation import forget_all_views
-
         # The cached case views listed the pseudo row: the next read of each viewer rebuilds them.
         for vertical in sorted(verticals):
-            await forget_all_views(vertical)
+            await view_generation.forget_all_views(vertical)
     logger.info("CTEM #4418 finding subject repair: %s", out)
     return out
 

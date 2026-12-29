@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.scoping import scope_gate_store as store
 
 logger = logging.getLogger(__name__)
 
@@ -67,8 +68,6 @@ def _waiting_clause() -> Any:
 
 def requeued(previous: Any, at: datetime) -> dict[str, Any]:
     """The pending record a moved row keeps: waiting for OpenCTI since its first failed decision, due now."""
-    from app.services.ctem.scoping import scope_gate_store as store
-
     record: dict[str, Any] = previous if isinstance(previous, dict) else {}
     found = record.get("reconcile")
     reconcile: dict[str, Any] = found if isinstance(found, dict) else {}
@@ -87,8 +86,6 @@ def requeued(previous: Any, at: datetime) -> dict[str, Any]:
 
 async def requeue_waiting(db: AsyncSession, *, now: datetime | None = None, batch: int = REPAIR_BATCH) -> int:
     """Move every waiting row back to ``new`` (:func:`requeued`), *batch* a commit; how many moved."""
-    from app.services.ctem.scoping import scope_gate_store as store
-
     at = now or datetime.now(UTC)
     moved = 0
     while True:

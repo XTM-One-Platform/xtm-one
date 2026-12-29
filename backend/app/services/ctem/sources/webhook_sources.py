@@ -35,6 +35,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import decrypt_value, encrypt_value, timing_safe_str_eq
 from app.models.ctem_signal import SUBJECT_KINDS, TRIGGER_PATHS
 from app.models.ctem_webhook_source import CtemWebhookSource
+from app.services.ctem.cases import signal_record
+from app.services.ctem.signals import signals as ctem_signals
 
 #: The source provider and kind a webhook source records under.
 PROVIDER = "webhook"
@@ -138,10 +140,9 @@ def check_new(trigger_path: str, name: str, subject_kind: str) -> str:
         raise WebhookSourceError(f"trigger_path must be one of: {', '.join(TRIGGER_PATHS)}")
     if subject_kind not in SUBJECT_KINDS:
         raise WebhookSourceError(f"subject_kind must be one of: {', '.join(SUBJECT_KINDS)}")
-    from app.services.ctem.signals.signals import subject_kind_error
 
     # #2797: a source whose every event intake would refuse is refused at creation.
-    mismatch = subject_kind_error(trigger_path, subject_kind)
+    mismatch = ctem_signals.subject_kind_error(trigger_path, subject_kind)
     if mismatch:
         raise WebhookSourceError(mismatch)
     clean = (name or "").strip()[:120]
@@ -253,8 +254,6 @@ async def receive(db: AsyncSession, row: CtemWebhookSource, body: bytes, signatu
     """
     import json
 
-    from app.services.ctem.cases import signal_record
-    from app.services.ctem.signals import signals as ctem_signals
     from app.services.organizations import primary_for_signal
 
     if len(body) > MAX_BODY_BYTES:

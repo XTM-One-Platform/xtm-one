@@ -33,7 +33,9 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.signals import signal_sources
 from app.services.ctem.signals.signal_sources import CODE_HOSTS
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.ctem.sources import schedule
 
 logger = logging.getLogger(__name__)
@@ -122,18 +124,12 @@ async def sync_provider(
     findings; the counts. Commits."""
     from app.models.integration import Integration
     from app.services import exposure_finding_inventory, exposure_findings
-    from app.services.ctem.signals.signal_sources import (
-        excluded_integrations,
-        integration_excluded,
-        platform_connected_ids,
-    )
-    from app.services.ctem.sources import code_findings as ctem_code_findings
     from app.services.integration_tools import _get_token
     from app.services.inventory.connectors.code import code_host, token_api
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
-    connected = await platform_connected_ids(db, (provider,))
-    taken_off = await excluded_integrations(db, organization_id)
+    connected = await signal_sources.platform_connected_ids(db, (provider,))
+    taken_off = await signal_sources.excluded_integrations(db, organization_id)
     secrets = code_host(provider).secrets
     intake = await exposure_findings.intake_states(db)
     # #5219 S4: each integration's "Assets from findings" option (match only unless set to create).
@@ -143,7 +139,7 @@ async def sync_provider(
     for integration_id in sorted(connected.get(provider) or set()):
         if only and str(integration_id).lower() != only.lower():
             continue
-        if integration_excluded(taken_off, provider, SOURCE_KIND, "", integration_id):
+        if signal_sources.integration_excluded(taken_off, provider, SOURCE_KIND, "", integration_id):
             continue
         if not intake.get(str(integration_id).lower(), True):
             continue
@@ -338,11 +334,6 @@ async def start_read_now(db: AsyncSession, integration_id: uuid.UUID, *, trigger
     """
     from app.models.integration import Integration
     from app.services import exposure_findings
-    from app.services.ctem.signals.signal_sources import (
-        excluded_integrations,
-        integration_excluded,
-        platform_connected_ids,
-    )
     from app.services.organizations import get_primary
 
     integration = await db.get(Integration, integration_id)
@@ -353,7 +344,7 @@ async def start_read_now(db: AsyncSession, integration_id: uuid.UUID, *, trigger
         raise ReadNowRefusedError(
             400, f"No findings reader reads a {provider} integration (only {', '.join(PROVIDERS)})"
         )
-    connected = await platform_connected_ids(db, (provider,))
+    connected = await signal_sources.platform_connected_ids(db, (provider,))
     if str(integration_id).lower() not in {str(i).lower() for i in connected.get(provider) or set()}:
         raise ReadNowRefusedError(409, "This integration is not connected: connect it to read its findings")
     states = await exposure_findings.intake_states(db)
@@ -361,8 +352,8 @@ async def start_read_now(db: AsyncSession, integration_id: uuid.UUID, *, trigger
         raise ReadNowRefusedError(409, "This integration's intake is off: switch it on to read its findings")
     # The daily read skips an integration taken off this source: a read-now would record nothing (#5343 review).
     primary = await get_primary(db)
-    taken_off = await excluded_integrations(db, primary.id) if primary is not None else {}
-    if integration_excluded(taken_off, provider, SOURCE_KIND, "", str(integration_id)):
+    taken_off = await signal_sources.excluded_integrations(db, primary.id) if primary is not None else {}
+    if signal_sources.integration_excluded(taken_off, provider, SOURCE_KIND, "", str(integration_id)):
         raise ReadNowRefusedError(
             409, "This integration is taken off the code findings source: put it back to read its findings"
         )

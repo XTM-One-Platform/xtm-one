@@ -26,6 +26,8 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from app.services.ctem.assets import asset_keys, case_signal_devices
+
 logger = logging.getLogger(__name__)
 
 GATE = "ctem.validation.non_readonly"
@@ -68,10 +70,8 @@ def asset_ids(asset: Mapping[str, Any]) -> list[str]:
 
 def _asset_names(asset: Mapping[str, Any]) -> list[str]:
     """Every name a case asset row answers to, the one it shares with another device of the case included (#6688)."""
-    from app.services.ctem.assets.case_signal_devices import plain_name
-
     name = str(asset.get("name") or "")
-    shared = plain_name(name, str(asset.get("asset_id") or ""))
+    shared = case_signal_devices.plain_name(name, str(asset.get("asset_id") or ""))
     return [str(n) for n in (name, shared, *(asset.get("aliases") or ()), asset.get("matched")) if n]
 
 
@@ -89,16 +89,14 @@ def outside_targets(targets: Iterable[str], assets: Iterable[Mapping[str, Any]])
     While a row is unresolved (no inventory ``asset_id``), a target that is an id is let through:
     the guard cannot say that id is not the unresolved asset's.
     """
-    from app.services.ctem.assets.asset_keys import asset_key
-
     rows = [a for a in assets if isinstance(a, Mapping)]
-    names = {asset_key(n) for a in rows for n in _asset_names(a)} - {""}
+    names = {asset_keys.asset_key(n) for a in rows for n in _asset_names(a)} - {""}
     ids = {i.lower() for a in rows for i in asset_ids(a)}
     unresolved = any(not a.get("asset_id") for a in rows)
     return [
         t
         for t in targets
-        if asset_key(t) not in names and t.strip().lower() not in ids and not (unresolved and _is_id(t))
+        if asset_keys.asset_key(t) not in names and t.strip().lower() not in ids and not (unresolved and _is_id(t))
     ]
 
 
@@ -125,10 +123,6 @@ def refusal(outside: list[str], assets: Sequence[Mapping[str, Any]]) -> str:
         "or open or join the case of that asset and file its validation there; then file this gate again with the "
         "case's assets only. Nothing was written"
     )
-
-
-
-
 
 
 __all__ = [

@@ -34,11 +34,14 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.signals import signal_sources
 from app.services.ctem.signals.signal_sources import SCANNER_READERS
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.ctem.sources import schedule
 from app.services.ctem.sources.code_findings import FindingSpec
 from app.services.ctem.sources.scanner_findings import CVE_ID, ON_PAGE, OPEN_STATES, ScannerReading, strings
 from app.services.ctem.surface import connected as ctem_connected
+from app.services.ctem.surface import crypto_store as ctem_crypto_store
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +132,6 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     from datetime import UTC, datetime
 
     from app.services import exposure_finding_inventory, exposure_findings
-    from app.services.ctem.sources import code_findings as ctem_code_findings
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     crypto: list[Any] = []
@@ -285,9 +287,8 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     # source's refs no longer reported (or on an integration taken off) are cleared; with one unread,
     # the refs it carried are kept and only the refs read are replaced. A provider whose cryptography
     # the crypto sync reads (CrowdStrike) is never stored here: an empty store would clear it.
-    from app.services.ctem.signals.signal_sources import CRYPTO_READERS
 
-    if provider not in CRYPTO_READERS:
+    if provider not in signal_sources.CRYPTO_READERS:
         await _store_crypto(db, provider, organization_id, crypto, complete=counts["failed"] == 0)
     return counts
 
@@ -307,8 +308,6 @@ async def _store_crypto(
     db: AsyncSession, provider: str, organization_id: uuid.UUID, components: list[Any], *, complete: bool
 ) -> None:
     """Store the cryptographic inventory read in a pass (#3976); a failure leaves the findings recorded."""
-    from app.services.ctem.surface import crypto_store as ctem_crypto_store
-
     try:
         stored = await ctem_crypto_store.store_inventory(db, organization_id, provider, components, complete=complete)
         await db.commit()

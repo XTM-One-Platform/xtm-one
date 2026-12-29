@@ -82,6 +82,7 @@ from app.core.config import settings
 from app.core.json_sql import when_json_parseable
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 from app.services.ctem.cases import decision_notes
+from app.services.ctem.core import product_credentials
 from app.services.ctem.core.card_leads import (
     ACCEPT_UNAVAILABLE_LINE,
     CASES_LINE_LEAD,
@@ -93,6 +94,8 @@ from app.services.ctem.core.card_leads import (
     WAITS_REPAIR_LEAD,
 )
 from app.services.ctem.decisions import execution_failure_cases
+from app.services.ctem.scoping import case_history
+from app.services.ctem.validation import validation_scenario
 from app.services.decision_ask import normalize_ask, unreadable_reasons
 
 logger = logging.getLogger(__name__)
@@ -192,22 +195,22 @@ class CreateLink:
         return self.note
 
 
-
-
 def gate_case(correlation_key: object) -> str | None:
     """The case id of a ``ctem:validation:<case id>`` key, else ``None``. Pure."""
     key = str(correlation_key or "").strip()
-    return execution_failure_cases.uuid_text(key[len(VALIDATION_GATE_PREFIX) :]) if key.startswith(VALIDATION_GATE_PREFIX) else None
-
-
+    return (
+        execution_failure_cases.uuid_text(key[len(VALIDATION_GATE_PREFIX) :])
+        if key.startswith(VALIDATION_GATE_PREFIX)
+        else None
+    )
 
 
 def _payload_case(payload: object) -> str | None:
     if not isinstance(payload, Mapping):
         return None
-    return execution_failure_cases.uuid_text(payload.get("case_id")) or execution_failure_cases.uuid_text(payload.get("ctem_case_id"))
-
-
+    return execution_failure_cases.uuid_text(payload.get("case_id")) or execution_failure_cases.uuid_text(
+        payload.get("ctem_case_id")
+    )
 
 
 def _asset_text(value: object) -> str | None:
@@ -228,8 +231,6 @@ def failure_case(correlation_key: object, payload: object) -> str | None:
     simulation validates no case (#5197), never a case. :func:`~app.services.ctem.decisions.execution_failure_cases.failure_cases` lists them all.
     """
     return _payload_case(payload) if execution_failure_cases.key_parts(correlation_key) is not None else None
-
-
 
 
 def asset_of(correlation_key: object, payload: object = None) -> str | None:
@@ -601,7 +602,11 @@ async def _open_failures(db: AsyncSession, case_id: str) -> list[Any]:
         )
     )
     # A fault of one asset lists every case it hits (#5558): each of them waits on it.
-    return [f for f in rows.scalars().all() if case_id in execution_failure_cases.failure_cases(f.correlation_key, f.payload)]
+    return [
+        f
+        for f in rows.scalars().all()
+        if case_id in execution_failure_cases.failure_cases(f.correlation_key, f.payload)
+    ]
 
 
 async def _waiting_gates(db: AsyncSession, case_id: str) -> list[Any]:
@@ -747,7 +752,11 @@ async def join_case(
     failure.ask = with_cases_line(failure.ask, len(stored[execution_failure_cases.CASE_IDS_KEY]))
     failure.payload = stored
     failure.last_activity_at = now
-    return {"case_ids": stored[execution_failure_cases.CASE_IDS_KEY], "joined_case_ids": new_cases, GATE_IDS_KEY: parked}
+    return {
+        "case_ids": stored[execution_failure_cases.CASE_IDS_KEY],
+        "joined_case_ids": new_cases,
+        GATE_IDS_KEY: parked,
+    }
 
 
 async def _parked_on(db: AsyncSession, failure_id: str) -> list[Any]:
@@ -1059,13 +1068,12 @@ async def _read_scenario_side(
     if not user_id:
         return [], [], []
     from app.integrations.providers.openaev import scenario_reads
-    from app.services.ctem.core.product_credentials import user_creds
 
     scenario_id = str(payload.get(SCENARIO_ID_KEY) or "").strip() or await _case_scenario(db, payload)
     if not scenario_id:
         return [], [], []
     # release False: the work item write's transaction stays open under these reads.
-    cred = await user_creds(db, str(user_id), "openaev", release=False)
+    cred = await product_credentials.user_creds(db, str(user_id), "openaev", release=False)
     if cred is None:
         return [], [], []
     base_url, headers = cred
@@ -1111,12 +1119,9 @@ async def _case_scenario(db: AsyncSession, payload: Mapping[str, Any]) -> str:
     case = _payload_case(payload)
     if case is None:
         return ""
-    from app.services.ctem.scoping import case_history
-    from app.services.ctem.validation.validation_scenario import scenario_of
-
     case_id = uuid.UUID(case)
     events = (await case_history.events_of(db, [case_id])).get(case_id, [])
-    found = scenario_of(events) or {}
+    found = validation_scenario.scenario_of(events) or {}
     return str(found.get("scenario_id") or "").strip()
 
 

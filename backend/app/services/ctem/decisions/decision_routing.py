@@ -50,16 +50,6 @@ DECIDE_CAPABILITY = "ctem.cases.decide"
 OWNER_CANNOT_DECIDE = "owner_cannot_decide"
 
 
-
-
-
-
-
-
-
-
-
-
 def owner_pinned(events: Iterable[Any], *, system_actor: str = "system") -> bool:
     """Whether a person set the case owner (pure): an ``owner`` event by another actor than the system.
 
@@ -72,22 +62,10 @@ def owner_pinned(events: Iterable[Any], *, system_actor: str = "system") -> bool
     return False
 
 
-
-
 def first_answer_closes(answers: Sequence[Any]) -> Any:
     """The answer that decides a card sent to a group (pure): the earliest by its ``at``; ``None`` without one."""
     dated = [a for a in answers if getattr(a, "at", None) is not None]
     return min(dated, key=lambda a: a.at) if dated else None
-
-
-
-
-
-
-
-
-
-
 
 
 def gate_case_id(correlation_key: object) -> uuid.UUID | None:
@@ -132,13 +110,3 @@ async def gate_route(db: Any, correlation_key: object) -> decision_route.Decisio
         return None
     route = await decision_route.route_decision(db, case)
     return route if route.recipient else None
-
-
-
-
-
-
-
-
-
-

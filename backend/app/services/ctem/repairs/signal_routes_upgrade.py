@@ -41,6 +41,8 @@ from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.signal_sources import connected_integration_ids
 from app.services.ctem.signals.source_paths import PATH_SOURCES
 from app.services.ctem.signals.stored_routes import Route, SourceRef
+from app.services.ctem.sources import added_sources as added
+from app.services.ctem.sources import signal_route_store as store
 from app.services.ctem.sources.added_sources import MAX_SOURCES_PER_CALL, WEBHOOK_PROVIDER
 from app.services.ctem.sources.signal_route_store import MAX_ROUTES_PER_CALL
 from app.services.ctem.sources.signal_routes import routes_from_profile
@@ -152,9 +154,6 @@ async def write_upgrade(db: AsyncSession, organization_id: uuid.UUID, profile: A
     Answers the counts: ``sources``, ``paused`` and ``routes`` written, ``skipped`` 1 when the
     organization already held an added source or a route.
     """
-    from app.services.ctem.sources import added_sources as added
-    from app.services.ctem.sources import signal_route_store as store
-
     if await already_written(db, organization_id):
         return {"sources": 0, "paused": 0, "routes": 0, "skipped": 1}
     wanted = plan(profile, await _connected(db), intake_off=await _intake_off(db), webhooks=await _webhooks(db))

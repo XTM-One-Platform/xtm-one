@@ -40,6 +40,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import (
+    case_delete,
+    case_publish,
+    case_topics,
+    close_cancel,
+    decision_titles,
+    duplicate_merge,
+    family_titles,
+    openaev_events,
+)
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.core import system_actor
+from app.services.ctem.repairs import openaev_finding_relabel, scope_gate_backfill
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import (
+    case_history,
+    finding_families,
+    open_cases,
+    openaev_injects,
+    pending_events,
+    same_upgrade,
+    scope_gate_store,
+)
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import case_link
 
 logger = logging.getLogger(__name__)
 
@@ -94,10 +121,7 @@ def needs_read(evidence: Any) -> bool:
 
 def signal_class(row: Any) -> str:
     """The class the gate gives a stored finding signal (``ctem_scope_gate.finding_class``), pure."""
-    from app.services.ctem.scoping import scope_gate as gate
-    from app.services.ctem.scoping.scope_gate_store import facts_of
-
-    return gate.finding_class(facts_of(row))
+    return gate.finding_class(scope_gate_store.facts_of(row))
 
 
 def case_verdict(classes: list[str]) -> str | None:
@@ -132,8 +156,6 @@ def close_reason(classes: list[str]) -> str:
 
 def family_key_of(rows: list[Any]) -> tuple[str, str] | None:
     """The family key and title the weakness members of one case share, ``None`` when they name several (pure)."""
-    from app.services.ctem.scoping import finding_families
-
     fixes = [finding_families.finding_family_fix(r) for r in rows]
     keys = {f.key for f in fixes if f is not None}
     if len(keys) != 1 or any(f is None for f in fixes):
@@ -145,29 +167,26 @@ def family_key_of(rows: list[Any]) -> tuple[str, str] | None:
 async def _read_again(row: CtemSignal) -> str:
     """Read one stored finding again; answers ``read``, ``gone`` or ``unread``. Never raises."""
     from app.integrations.providers.openaev._common import parse_finding
-    from app.services.ctem.cases.openaev_events import with_inject_source
-    from app.services.ctem.repairs.openaev_finding_relabel import _integration_of, _read, relabelled
-    from app.services.ctem.scoping.openaev_injects import GONE
 
     evidence = row.evidence if isinstance(row.evidence, dict) else {}
-    integration_id = _integration_of(evidence)
+    integration_id = openaev_finding_relabel._integration_of(evidence)
     if not integration_id or not row.source_external_id:
         return "unread"
     try:
-        body = await _read(integration_id, row.source_external_id)
+        body = await openaev_finding_relabel._read(integration_id, row.source_external_id)
     except Exception as exc:
         logger.warning("CTEM #4557 finding %s not read: %s", row.source_external_id, format_exception_message(exc))
         return "unread"
-    if body is GONE:
+    if body is openaev_injects.GONE:
         row.evidence = {**evidence, "finding_orphan": True}
         return "gone"
     finding = parse_finding(body) if isinstance(body, dict) else None
     if finding is None:
         return "unread"
-    finding = await with_inject_source(integration_id, finding)
+    finding = await openaev_events.with_inject_source(integration_id, finding)
     from app.integrations.providers.openaev.deliveries import FINDING_CLASS_KEYS, finding_meta
 
-    name, merged = relabelled(finding, evidence, row.subject_label)
+    name, merged = openaev_finding_relabel.relabelled(finding, evidence, row.subject_label)
     meta = finding_meta(finding)
     for key in FINDING_CLASS_KEYS:
         if key in meta:
@@ -190,16 +209,6 @@ async def _cases(db: AsyncSession, organization_id: uuid.UUID, after: uuid.UUID 
 
 async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], classes: list[str], at: datetime) -> str:
     """Close *case* ``not_relevant`` (or propose it when its gate waits); answers ``closed``, ``proposed`` or ``kept``."""
-    from app.services.ctem.cases import case_asset_retire as retire
-    from app.services.ctem.cases import cases as rules
-    from app.services.ctem.cases.case_delete import cancel_case_work
-    from app.services.ctem.cases.close_cancel import answer_open_evidence_requests
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.repairs.scope_gate_backfill import _open_members
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import case_history, open_cases, same_upgrade
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-
     why = close_reason(classes)
     if await retire._gate_holds(db, case):
         # #4644: the close goes on the open decision as its recommended option, not only in the history.
@@ -210,14 +219,18 @@ async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], class
     locked = await open_cases.locked_case(db, case.id)
     if locked is None or locked.state not in REPAIR_STATES:
         return "kept"
-    open_rows = await _open_members(db, case.id)
+    open_rows = await scope_gate_backfill._open_members(db, case.id)
     mine = {str(r.id) for r in rows}
-    if any(not (m.source == SIGNAL_SOURCE and m.external_id in mine) for m in open_rows):
+    if any(not (m.source == case_link.SIGNAL_SOURCE and m.external_id in mine) for m in open_rows):
         return "kept"
-    who = SYSTEM_ACTOR
+    who = system_actor.SYSTEM_ACTOR
     if rules.ends_validation_plan(bool(locked.validation_plan), "resolved", same_upgrade.NOT_RELEVANT):
         locked.validation_plan = False
-        db.add(case_events.case_event(locked.id, who, "note", at, reason=f"{rules.VALIDATION_PLAN_ENDED}: {LEAD}, {why}"[:2000]))
+        db.add(
+            case_events.case_event(
+                locked.id, who, "note", at, reason=f"{rules.VALIDATION_PLAN_ENDED}: {LEAD}, {why}"[:2000]
+            )
+        )
     for member in open_rows:
         member.open = False
         db.add(
@@ -226,14 +239,18 @@ async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], class
                 who,
                 "issue_closed",
                 at,
-                issue=f"{SIGNAL_SOURCE}:{member.external_id}",
+                issue=f"{case_link.SIGNAL_SOURCE}:{member.external_id}",
                 evidence=LEAD,
                 reason=why[:300],
             )
         )
-    db.add(case_history.transition(locked, "resolved", at, reason=why[:300], evidence=f"{LEAD}; {at.isoformat()}", actor=who))
+    db.add(
+        case_history.transition(
+            locked, "resolved", at, reason=why[:300], evidence=f"{LEAD}; {at.isoformat()}", actor=who
+        )
+    )
     locked.resolution_kind = same_upgrade.NOT_RELEVANT
-    await cancel_case_work(
+    await case_delete.cancel_case_work(
         db,
         locked,
         item_result=f"Cancelled: CTEM case {locked.id} closed as not relevant ({REASON_CODE}: {why}).",
@@ -241,16 +258,13 @@ async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], class
         now=at,
         count_decision=True,
     )
-    await answer_open_evidence_requests(db, locked, now=at)
+    await close_cancel.answer_open_evidence_requests(db, locked, now=at)
     _redecide(rows, classes, at)
     return "closed"
 
 
 def _redecide(rows: list[CtemSignal], classes: list[str], at: datetime) -> None:
     """Free each signal's key and record the class it was taken off its case for."""
-    from app.services.ctem.cases import case_rescope as rescope
-    from app.services.ctem.scoping import scope_gate as gate
-
     for row, found in zip(rows, classes, strict=True):
         old = str(row.dedupe_key)
         row.dedupe_key = rescope._rekeyed(old, at)
@@ -271,12 +285,6 @@ async def _set_aside(
 
     The case itself stays open with its weakness members. Answers whether anything was set aside.
     """
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.repairs.scope_gate_backfill import _open_members
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import open_cases
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-
     if not rows:
         return False
     locked = await open_cases.locked_case(db, case.id)
@@ -284,16 +292,16 @@ async def _set_aside(
         return False
     why = close_reason(classes)
     mine = {str(r.id) for r in rows}
-    for member in await _open_members(db, case.id):
-        if member.source == SIGNAL_SOURCE and member.external_id in mine:
+    for member in await scope_gate_backfill._open_members(db, case.id):
+        if member.source == case_link.SIGNAL_SOURCE and member.external_id in mine:
             member.open = False
             db.add(
                 case_events.case_event(
                     locked.id,
-                    SYSTEM_ACTOR,
+                    system_actor.SYSTEM_ACTOR,
                     "issue_closed",
                     at,
-                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{case_link.SIGNAL_SOURCE}:{member.external_id}",
                     evidence=LEAD,
                     reason=f"Set aside: {why}"[:300],
                 )
@@ -304,8 +312,6 @@ async def _set_aside(
 
 async def _fold_key(db: AsyncSession, case: CtemCase, rows: list[CtemSignal]) -> bool:
     """Give *case* the family key its weakness members share; answers whether it changed."""
-    from app.services.ctem.scoping import open_cases
-
     found = family_key_of(rows)
     if found is None:
         return False
@@ -318,9 +324,7 @@ async def _fold_key(db: AsyncSession, case: CtemCase, rows: list[CtemSignal]) ->
     old = case.title or ""
     case.title = title
     if old != title:
-        from app.services.ctem.cases.decision_titles import refresh_open_decisions
-
-        await refresh_open_decisions(db, case.id, old, title)
+        await decision_titles.refresh_open_decisions(db, case.id, old, title)
     return True
 
 
@@ -328,10 +332,6 @@ async def repair_organization(
     db: AsyncSession, organization_id: uuid.UUID, *, now: datetime | None = None, max_reads: int = MAX_READS_PER_ORG
 ) -> dict[str, Any]:
     """One organization's open cases read, classified, closed or folded. The caller commits, then publishes ``pending``."""
-    from app.services.ctem.cases import case_topics, duplicate_merge
-    from app.services.ctem.repairs.scope_gate_backfill import _members
-    from app.services.ctem.scoping import pending_events
-
     at = now or datetime.now(UTC)
     counts: dict[str, Any] = dict.fromkeys(COUNTS, 0)
     pending = pending_events.PendingEvents()
@@ -343,7 +343,7 @@ async def repair_organization(
         if not cases:
             break
         after = cases[-1].id
-        members = await _members(db, [c.id for c in cases])
+        members = await scope_gate_backfill._members(db, [c.id for c in cases])
         for case in cases:
             rows = [r for r in members.get(case.id, []) if not is_set_aside(r)]
             if not rows or not all(is_finding_signal(r) for r in rows):
@@ -368,7 +368,9 @@ async def repair_organization(
                             pending.add(
                                 case_topics.CASE_RESOLVED,
                                 pending_events.case_data(case),
-                                pending_events.event_id_of(case_topics.CASE_RESOLVED, case, f"finding-class-repair:{at.isoformat()}"),
+                                pending_events.event_id_of(
+                                    case_topics.CASE_RESOLVED, case, f"finding-class-repair:{at.isoformat()}"
+                                ),
                             )
                             pending.verticals.add(case.vertical)
                             pending.frame(case, "state", at)
@@ -404,8 +406,6 @@ async def repair_organization(
 
 async def _retitle_families(db: AsyncSession, organization_id: uuid.UUID) -> int:
     """Count the hosts of every open weakness family case in its title; answers how many changed."""
-    from app.services.ctem.cases import family_titles
-
     rows = (
         (
             await db.execute(
@@ -465,7 +465,6 @@ async def run_upgrade_repair() -> dict[str, int]:
     """
     from app.core.database import async_session
     from app.models.organization import Organization
-    from app.services.ctem.cases import case_publish
 
     names = COUNTS
     totals: dict[str, int] = {"organizations": 0, **dict.fromkeys(names, 0)}

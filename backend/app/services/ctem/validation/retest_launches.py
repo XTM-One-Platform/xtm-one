@@ -36,6 +36,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.openaev_detection_desk import LAUNCH_PREFIX
+from app.services.ctem.validation import copy_simulation as copies
 from app.services.decision_ask import (
     MAX_CONTEXT_CHARS,
     REVISION_FIELD,
@@ -380,8 +381,6 @@ async def case_launch_refusal(correlation_key: object, payload: Mapping[str, Any
     at filing with the case's own path: a re-run gate of the case scoped to those injects. A gate that
     approved no launch refuses every inject (#6101).
     """
-    from app.services.ctem.validation import copy_simulation as copies
-
     scenario = scenario_of(correlation_key)
     injects = named_injects(payload)
     if scenario is None or not injects:

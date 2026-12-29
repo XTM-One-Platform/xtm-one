@@ -32,6 +32,9 @@ from typing import Any
 
 from prometheus_client import Counter, Gauge
 
+from app.services.ctem.core import pass_records
+from app.services.ctem.scoping import gate_reads
+
 logger = logging.getLogger(__name__)
 
 #: The dimensions :func:`composition` groups by.
@@ -263,8 +266,6 @@ async def accepted_per_minute(window_minutes: int, *, now: float | None = None) 
 
 async def settled_per_minute(window_minutes: int) -> float | None:
     """Deliveries the signal inbox pass settled per minute over the window, from its run history."""
-    from app.services.ctem.core import pass_records
-
     since = datetime.now(UTC) - timedelta(minutes=window_minutes)
     runs, _more = await pass_records.history("signal_inbox", since, None, pass_records.HISTORY_MAX)
     if not runs:
@@ -279,8 +280,6 @@ async def settled_per_minute(window_minutes: int) -> float | None:
 
 def deferral_reason(last_run: dict[str, Any] | None, depth: int | None) -> str | None:
     """Why the last signal inbox pass left deliveries waiting, from its kept run; ``None`` when none did. Pure."""
-    from app.services.ctem.scoping import gate_reads
-
     if not depth:
         return None
     if not isinstance(last_run, dict):
@@ -312,8 +311,6 @@ async def settled_run(last_run: dict[str, Any] | None) -> dict[str, Any] | None:
     carries no outcome; the newest run of the history (finished runs only) does. Without one kept, the
     running record itself is answered (read ``pass_running``).
     """
-    from app.services.ctem.core import pass_records
-
     if not isinstance(last_run, dict) or last_run.get("state") != pass_records.RUNNING:
         return last_run
     runs, _more = await pass_records.history("signal_inbox", None, None, 1)
@@ -361,7 +358,6 @@ def drain_eta_minutes(depth: int | None, settled: float | None, accepted: float 
 async def summary(depth: int | None) -> dict[str, Any]:
     """The inbox reading ``get_ctem_pass_outcomes`` answers beside the depth (#4281); never raises."""
     from app.core.database import intake_session
-    from app.services.ctem.core import pass_records
 
     answer: dict[str, Any] = {"depth": depth}
     if depth == 0:

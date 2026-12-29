@@ -30,6 +30,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from app.services.ctem.surface import surface_crypto
+
 #: Quantum vulnerability of a component.
 QV_YES = "yes"
 QV_NO = "no"
@@ -196,15 +198,13 @@ def quantum_vulnerability(name: object) -> str:
 
 def protocol_label(value: object) -> str:
     """``TLS 1.2`` for ``TLSv1.2`` / ``tls_1_2`` / ``1.2`` (``""`` when not a TLS or SSL version)."""
-    from app.services.ctem.surface.surface_crypto import tls_version
-
     text = str(value or "").strip()
     undotted = re.fullmatch(r"(?i)tlsv?1([0-3])", text)
     if undotted:
         text = f"TLS 1.{undotted.group(1)}"
     if re.fullmatch(r"1(\.\d)?", text):
         text = f"TLS {text if '.' in text else text + '.0'}"
-    return tls_version(text)
+    return surface_crypto.tls_version(text)
 
 
 def protocol_vulnerability(label: str) -> str:

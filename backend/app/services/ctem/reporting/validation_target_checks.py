@@ -11,6 +11,11 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import case_assets as ctem_case_assets
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases import open_gates
+from app.services.ctem.core import verticals
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.validation import validation_targets as ctem_validation_targets
 
 logger = logging.getLogger(__name__)
@@ -23,10 +28,6 @@ async def case_assets(db: AsyncSession, case_id: uuid.UUID, reader: object = Non
     """
     from app.models.ctem_case import CtemCase
     from app.models.user import User
-    from app.services.ctem.assets.case_assets import resolve_case_rows
-    from app.services.ctem.cases import cases_store as store
-    from app.services.ctem.core.verticals import normalize_vertical
-    from app.services.ctem.reporting import cases_view as view_of
 
     try:
         user_id = uuid.UUID(str(reader))
@@ -42,7 +43,7 @@ async def case_assets(db: AsyncSession, case_id: uuid.UUID, reader: object = Non
                 return None
             case, rows, events = found
             user = await db.get(User, user_id)
-            vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+            vertical = verticals.normalize_vertical(getattr(user, "ctem_vertical", None))
             members = [f"{r.source}:{r.external_id}" for r in rows]
             view = await view_of.viewer_view(db, str(user_id), vertical, members=members)
             rendered = view_of.hydrate(case, rows, events, view)
@@ -53,7 +54,7 @@ async def case_assets(db: AsyncSession, case_id: uuid.UUID, reader: object = Non
         return None
     # Copies: a cached view is never changed in place.
     assets = [dict(a) for a in rendered.get("assets") or () if isinstance(a, Mapping)]
-    await resolve_case_rows(db, case, assets)
+    await ctem_case_assets.resolve_case_rows(db, case, assets)
     return assets
 
 
@@ -61,9 +62,7 @@ async def refuse_targets_outside_case(
     db: AsyncSession, correlation_key: object, payload: object, ask: object, reader: object = None
 ) -> None:
     """``ValueError`` when a validation gate of a case names a target that is not an asset of the case."""
-    from app.services.ctem.cases.open_gates import gate_of
-
-    found = gate_of(correlation_key)
+    found = open_gates.gate_of(correlation_key)
     if found is None or found[0] != ctem_validation_targets.GATE:
         return
     targets = ctem_validation_targets.named_targets(payload, ask)

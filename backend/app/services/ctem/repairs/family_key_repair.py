@@ -45,6 +45,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import primary_assets
+from app.services.ctem.signals import signals
 
 logger = logging.getLogger(__name__)
 
@@ -75,19 +77,16 @@ UPGRADE_RETRY_SECONDS = 6 * 3600
 
 def corrected_key(row: CtemSignal) -> str | None:
     """The dedupe key #4282 and #4367 give *row*, ``None`` when it is not a (CVE, family) key or did not change."""
-    from app.services.ctem.assets.primary_assets import software_family
-    from app.services.ctem.signals.signals import SOFTWARE_VERSIONS_EVIDENCE, default_dedupe_key
-
     key = str(row.dedupe_key or "")
     if not key.startswith(KEY_PREFIX) or "|" not in key:
         return None
     subject, _, family = key[len(KEY_PREFIX) :].partition("|")
-    versions = (row.evidence or {}).get(SOFTWARE_VERSIONS_EVIDENCE) or []
+    versions = (row.evidence or {}).get(signals.SOFTWARE_VERSIONS_EVIDENCE) or []
     source = next((str(v) for v in versions if isinstance(v, str) and v.strip()), "")
-    fixed = software_family(source) if source else software_family(family.rstrip(" ([,;"))
+    fixed = primary_assets.software_family(source) if source else primary_assets.software_family(family.rstrip(" ([,;"))
     if not fixed or not subject:
         return None
-    new = default_dedupe_key("new_vulnerability", "opencti", f"{subject}|{fixed}", "", "")
+    new = signals.default_dedupe_key("new_vulnerability", "opencti", f"{subject}|{fixed}", "", "")
     return new if new != key else None
 
 
@@ -97,14 +96,12 @@ def _with_versions(row: CtemSignal) -> dict[str, Any]:
     Before #4367 a reference whose version was a commit id kept it in the family (``linux bbe7bd72...``),
     so the listener recorded no ``software_versions``: the key is then the only place the version is.
     """
-    from app.services.ctem.signals.signals import SOFTWARE_VERSIONS_EVIDENCE
-
     evidence = dict(row.evidence or {})
-    if evidence.get(SOFTWARE_VERSIONS_EVIDENCE):
+    if evidence.get(signals.SOFTWARE_VERSIONS_EVIDENCE):
         return evidence
     family = str(row.dedupe_key or "").partition("|")[2].strip()
     if family:
-        evidence[SOFTWARE_VERSIONS_EVIDENCE] = [family[:200]]
+        evidence[signals.SOFTWARE_VERSIONS_EVIDENCE] = [family[:200]]
     return evidence
 
 
@@ -122,8 +119,6 @@ async def repair_split_family_keys(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Merge the sibling signals a range suffix split (#4282); dry run unless told. The caller commits."""
-    from app.services.ctem.signals.signals import merge_evidence
-
     page = max(1, int(limit))
     scope = (
         CtemSignal.organization_id == organization_id,
@@ -196,7 +191,7 @@ async def repair_split_family_keys(
         seen = int(target.seen_count or 1)
         first, last = target.first_seen_at, target.last_seen_at
         for sibling in movable:
-            evidence = merge_evidence(evidence, _with_versions(sibling))
+            evidence = signals.merge_evidence(evidence, _with_versions(sibling))
             seen += int(sibling.seen_count or 1)
             first = min(first, sibling.first_seen_at) if first and sibling.first_seen_at else first
             last = max(last, sibling.last_seen_at) if last and sibling.last_seen_at else last

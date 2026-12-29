@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.cases import case_publish
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.ticketing import case_cleanup, label_cleanup, ticketing_targets
+from app.services.ctem.ticketing import ticket_behaviors as tb
 from app.services.ctem.ticketing import ticketing as ctem_ticketing
 from app.services.ctem.ticketing.ticket_contract import TicketingAdapter
 
@@ -50,14 +52,12 @@ async def sync_cases(
     if row is None:
         counts["not_connected"] = 1
         return counts
-    from app.services.ctem.ticketing import case_cleanup, label_cleanup
-    from app.services.ctem.ticketing import ticket_behaviors as tb
-    from app.services.ctem.ticketing.ticketing_targets import uses_team_behaviors
-
     behaviors = await tb.load(db, row.organization_id)
-    routed = uses_team_behaviors(behaviors)
+    routed = ticketing_targets.uses_team_behaviors(behaviors)
     default = behaviors.default()
-    adapter = await ctem_ticketing.adapter_for(db, target=default) if default is not None else ctem_ticketing.NOT_CONNECTED
+    adapter = (
+        await ctem_ticketing.adapter_for(db, target=default) if default is not None else ctem_ticketing.NOT_CONNECTED
+    )
     if isinstance(adapter, str) and not routed:
         counts["not_connected"] = 1
         return counts

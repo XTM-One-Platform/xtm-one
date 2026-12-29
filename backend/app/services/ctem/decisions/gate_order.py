@@ -45,8 +45,10 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services.ctem.cases import evidence_requests, open_gates
+from app.services.ctem.cases import case_scoping_origin, evidence_requests, open_gates, scoping_verdicts
 from app.services.ctem.cases.gate_keys import GATE_ITEM_PREFIXES
+from app.services.ctem.decisions import decision_retarget, execution_failure_cases
+from app.services.ctem.scoping import case_history, case_relevance, settled_relevance
 
 logger = logging.getLogger(__name__)
 
@@ -61,17 +63,9 @@ _RUN_POINTER = re.compile(
 )
 
 
-
-
-
-
 def prerequisite_keys(case_id: str) -> list[str]:
     """The keys of the review and validation decisions a mobilize decision of *case_id* waits behind. Pure."""
     return [prefix + case_id for gate in MOBILIZE_PREREQUISITES for prefix in GATE_ITEM_PREFIXES[gate]]
-
-
-
-
 
 
 def waited_refusal(gate: str, case_id: str, open_keys: set[str]) -> str | None:
@@ -193,7 +187,6 @@ async def pending_decisions(
     """
     from app.models.ctem_case import CLOSED_STATES
     from app.services import work_item as work_item_service
-    from app.services.ctem.decisions.decision_retarget import decision_version
 
     if state in CLOSED_STATES:
         return []
@@ -219,7 +212,7 @@ async def pending_decisions(
             "title": item.get("title"),
             "deadline": decision_deadline_of(item),
             "overdue": deadline_passed(decision_deadline_of(item)),
-            **decision_version(item.get("payload"), fixed_version),
+            **decision_retarget.decision_version(item.get("payload"), fixed_version),
             "_at": item.get("created_at") or "",
         }
         for item in found
@@ -254,8 +247,6 @@ async def _open_execution_faults(
     """
     from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
     from app.services import work_item as work_item_service
-    from app.services.ctem.decisions.decision_retarget import decision_version
-    from app.services.ctem.decisions.execution_failure_cases import failure_cases
 
     try:
         found = await work_item_service.list_work_items(
@@ -270,7 +261,7 @@ async def _open_execution_faults(
             "key": item.get("correlation_key"),
             "title": item.get("title"),
             "deadline": decision_deadline_of(item),
-            **decision_version(item.get("payload"), fixed_version),
+            **decision_retarget.decision_version(item.get("payload"), fixed_version),
             # The case's next re-run gate is parked behind it until it is answered fixed or accepted.
             "blocks": "validation",
             **({"family": "execution_fault", **_waiting(item)} if answered else {}),
@@ -278,7 +269,7 @@ async def _open_execution_faults(
         }
         for item in found
         # One fault on one asset lists every case it hits (#5558).
-        if case_id in failure_cases(item.get("correlation_key"), item.get("payload"))
+        if case_id in execution_failure_cases.failure_cases(item.get("correlation_key"), item.get("payload"))
     ]
 
 
@@ -344,7 +335,6 @@ async def _open_pir_desk_cards(
     Never raises: an unreadable list answers ``[]``.
     """
     from app.services import work_item as work_item_service
-    from app.services.ctem.decisions.decision_retarget import decision_version
     from app.services.work_item_ctem_case import DerivedBatch, derived_cases, payload_case_ids
 
     try:
@@ -371,7 +361,7 @@ async def _open_pir_desk_cards(
                 "key": item.get("correlation_key"),
                 "title": item.get("title"),
                 "deadline": decision_deadline_of(item),
-                **decision_version(payload, fixed_version),
+                **decision_retarget.decision_version(payload, fixed_version),
                 **({"family": "pir_desk", **_waiting(item)} if answered else {}),
                 "scope": pir_card_scope(payload, item.get("correlation_key")),
                 "_at": item.get("created_at") or "",
@@ -391,7 +381,6 @@ async def _open_detection_gap_cards(
     """
     from app.agents.openaev_detection_desk import REMEDIATION_PREFIX
     from app.services import work_item as work_item_service
-    from app.services.ctem.decisions.decision_retarget import decision_version
 
     try:
         found = await work_item_service.list_work_items(
@@ -414,7 +403,7 @@ async def _open_detection_gap_cards(
                 "title": item.get("title"),
                 "deadline": decision_deadline_of(item),
                 "overdue": deadline_passed(decision_deadline_of(item)),
-                **decision_version(payload, fixed_version),
+                **decision_retarget.decision_version(payload, fixed_version),
                 **({"family": "detection_gap", **_waiting(item)} if answered else {}),
                 "_at": item.get("created_at") or "",
             }
@@ -451,7 +440,6 @@ async def _open_rule_change_cards(
     names, as the per-case gap card it replaces was (#5206). Never raises: an unreadable list answers ``[]``.
     """
     from app.services import work_item as work_item_service
-    from app.services.ctem.decisions.decision_retarget import decision_version
 
     prefixes = (PRODUCTION_CHANGE_RULE_PREFIX, PRODUCTION_CHANGE_CONTROL_PREFIX)
     found: list[dict[str, Any]] = []
@@ -478,7 +466,7 @@ async def _open_rule_change_cards(
                 "title": item.get("title"),
                 "deadline": decision_deadline_of(item),
                 "overdue": deadline_passed(decision_deadline_of(item)),
-                **decision_version(payload, fixed_version),
+                **decision_retarget.decision_version(payload, fixed_version),
                 **({"family": "rule_change", **_waiting(item)} if answered else {}),
                 "_at": item.get("created_at") or "",
             }
@@ -547,15 +535,15 @@ def decisions_wait(
         return dict(waiting_on)
     # #5875: a PIR desk filing card decides an OpenCTI filing outside cases: it never names what the case waits on.
     open_cards = [
-        d for d in decisions if d.get("waiting") and (d.get("family") != "pir_desk" or d.get("scope") == open_gates.PIR_HUNT_SCOPE)
+        d
+        for d in decisions
+        if d.get("waiting") and (d.get("family") != "pir_desk" or d.get("scope") == open_gates.PIR_HUNT_SCOPE)
     ]
     if not open_cards:
         return dict(waiting_on) if waiting_on is not None else None
     asked = sorted(str(d.get("asked_at")) for d in open_cards if d.get("asked_at"))
     by = (waiting_on or {}).get("by") or (str(owner) if owner else None)
     return {"gate": None, "by": by, "since": asked[0] if asked else None, "decisions": len(open_cards)}
-
-
 
 
 async def waits_on_gate(db: Any, case: Any) -> bool:
@@ -748,10 +736,6 @@ def close_at_scoping_refusal(gate: str, state: str | None, kinds: set[str]) -> s
     )
 
 
-
-
-
-
 def _evidence_key(what: str) -> str:
     return " ".join(what.lower().split())
 
@@ -834,42 +818,23 @@ def answered_evidence_request(events: Iterable[Any], request: dict[str, Any]) ->
     return None, _unmatched_answer("the text answered matches no open evidence request", pending)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def unconfirmed_exposure(events: Iterable[Any]) -> dict[str, Any] | None:
     """``{score, bar}`` when the case's current scoping verdict is ``unproven`` and its newest relevance record is
     below the bar (#5986), else ``None``. Pure: reads the ``note`` and ``relevance`` events given, the case's own
     before those of a case folded into it (#6450).
     """
-    from app.services.ctem.cases.case_scoping_origin import current_scoping
-    from app.services.ctem.cases.scoping_verdicts import SCOPING_UNPROVEN, scoping_verdict
-    from app.services.ctem.scoping.case_relevance import RELEVANCE_KIND, relevance_of
-    from app.services.ctem.scoping.settled_relevance import settled_score
-
-    current = current_scoping(events)
-    if current is None or scoping_verdict(current[0].reason) != SCOPING_UNPROVEN:
+    current = case_scoping_origin.current_scoping(events)
+    if current is None or scoping_verdicts.scoping_verdict(current[0].reason) != scoping_verdicts.SCOPING_UNPROVEN:
         return None
     records = [
-        relevance_of(getattr(r, "evidence", None)) for r in current[1] if getattr(r, "kind", None) == RELEVANCE_KIND
+        case_relevance.relevance_of(getattr(r, "evidence", None))
+        for r in current[1]
+        if getattr(r, "kind", None) == case_relevance.RELEVANCE_KIND
     ]
     records = [r for r in records if r]
     if not records:
         return None
-    below, score, bar = settled_score(records[-1])
+    below, score, bar = settled_relevance.settled_score(records[-1])
     return {"score": score, "bar": bar} if below else None
 
 
@@ -889,7 +854,6 @@ async def unconfirmed_mobilize_warnings(db: Any, correlation_key: object, ask: o
     found = open_gates.gate_of(correlation_key)
     if found is None or found[0] != MOBILIZE or not isinstance(ask, Mapping):
         return []
-    from app.services.ctem.scoping import case_history
 
     try:
         case_id = uuid.UUID(found[1])
@@ -901,12 +865,6 @@ async def unconfirmed_mobilize_warnings(db: Any, correlation_key: object, ask: o
     return [warning] if warning else []
 
 
-
-
-
-
-
-
 def evidence_pending_refusal(gate: str, state: str | None, pending: list[Any]) -> str | None:
     """Why a close at scoping is refused while an evidence request is open (#2798), else ``None``. Pure.
 
@@ -914,7 +872,11 @@ def evidence_pending_refusal(gate: str, state: str | None, pending: list[Any]) -
     the refusal holds there too. *pending* is :func:`pending_evidence_requests` (or texts): every request is
     named by its id and its full text (#6286), never a cut, so the answer can name it.
     """
-    if gate not in (open_gates.SCOPING_GATE, CLOSE_WITHOUT_RETEST) or (state or "") not in EVIDENCE_HOLD_STATES or not pending:
+    if (
+        gate not in (open_gates.SCOPING_GATE, CLOSE_WITHOUT_RETEST)
+        or (state or "") not in EVIDENCE_HOLD_STATES
+        or not pending
+    ):
         return None
     return (
         f"this case waits on {len(pending)} open evidence request(s) ({_listed(pending)}); "
@@ -950,7 +912,6 @@ async def refuse_close_out_of_phase(db: Any, correlation_key: object, needs_huma
     from sqlalchemy import select
 
     from app.models.ctem_case import CtemCase
-    from app.services.ctem.scoping import case_history
 
     state = (await db.execute(select(CtemCase.state).where(CtemCase.id == case_id))).scalars().first()
     if state is None:

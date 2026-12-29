@@ -27,8 +27,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_delete, case_publish, case_topics, close_cancel
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.core import system_actor
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import case_history, open_cases, pending_events, same_upgrade
 from app.services.ctem.scoping import scope_gate as gate
 from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import case_link
 
 logger = logging.getLogger(__name__)
 
@@ -359,17 +367,6 @@ async def apply(
     A case that raises is rolled back alone and counted in ``errors``. Idempotent: a closed case
     leaves the selection, a proposal is written once. The caller commits, then publishes ``pending``.
     """
-    from app.services.ctem.cases import case_asset_retire as retire
-    from app.services.ctem.cases import case_rescope as rescope
-    from app.services.ctem.cases import case_topics
-    from app.services.ctem.cases import cases as rules
-    from app.services.ctem.cases.case_delete import cancel_case_work
-    from app.services.ctem.cases.close_cancel import answer_open_evidence_requests
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import case_history, open_cases, pending_events, same_upgrade
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-
     after: uuid.UUID | None = None
     if cursor:
         try:
@@ -402,7 +399,7 @@ async def apply(
     proposed: list[str] = []
     errors: list[str] = []
     read = unchanged = gates_cancelled = plans_ended = 0
-    who = actor or SYSTEM_ACTOR
+    who = actor or system_actor.SYSTEM_ACTOR
     for index, case in enumerate(cases):
         if index and clock() >= deadline:
             break
@@ -422,7 +419,7 @@ async def apply(
                 verdict = case_verdict([(d.outcome, str(d.record.get("reason_code") or "")) for _, d in decisions])
                 mine = {str(row.id) for row, _ in decisions}
                 open_rows = await _open_members(db, case.id)
-                others = [m for m in open_rows if not (m.source == SIGNAL_SOURCE and m.external_id in mine)]
+                others = [m for m in open_rows if not (m.source == case_link.SIGNAL_SOURCE and m.external_id in mine)]
                 if verdict is None or others or not policy_closes(decisions):
                     unchanged += 1
                     continue
@@ -469,17 +466,19 @@ async def apply(
                             who,
                             "issue_closed",
                             at,
-                            issue=f"{SIGNAL_SOURCE}:{member.external_id}",
+                            issue=f"{case_link.SIGNAL_SOURCE}:{member.external_id}",
                             evidence=APPLY_LEAD,
                             reason=member_reason,
                         )
                     )
                 evidence_text = (f"{APPLY_LEAD}; decided {at.isoformat()}: " + "; ".join(lines))[:4000]
                 db.add(
-                    case_history.transition(locked, "resolved", at, reason=member_reason, evidence=evidence_text, actor=who)
+                    case_history.transition(
+                        locked, "resolved", at, reason=member_reason, evidence=evidence_text, actor=who
+                    )
                 )
                 locked.resolution_kind = same_upgrade.NOT_RELEVANT
-                items, _ = await cancel_case_work(
+                items, _ = await case_delete.cancel_case_work(
                     db,
                     locked,
                     item_result=f"Cancelled: CTEM case {locked.id} closed as not relevant ({APPLY_REASON_CODE}: {why}).",
@@ -488,7 +487,7 @@ async def apply(
                     count_decision=True,
                 )
                 gates_cancelled += len(items)
-                await answer_open_evidence_requests(db, locked, now=at)
+                await close_cancel.answer_open_evidence_requests(db, locked, now=at)
                 for row, decision in decisions:
                     old = str(row.dedupe_key)
                     row.dedupe_key = rescope._rekeyed(old, at)
@@ -510,7 +509,9 @@ async def apply(
                 pending.add(
                     case_topics.CASE_RESOLVED,
                     pending_events.case_data(locked),
-                    pending_events.event_id_of(case_topics.CASE_RESOLVED, locked, f"vulnerability-backfill:{at.isoformat()}"),
+                    pending_events.event_id_of(
+                        case_topics.CASE_RESOLVED, locked, f"vulnerability-backfill:{at.isoformat()}"
+                    ),
                 )
                 pending.verticals.add(locked.vertical)
                 pending.frame(locked, "state", at)
@@ -626,7 +627,6 @@ async def run_upgrade_repair() -> dict[str, int]:
 
     from app.core.database import async_session
     from app.models.organization import Organization
-    from app.services.ctem.cases import case_publish
 
     names = ("cases_read", "re_decided", "close_proposed", "unchanged", "errors")
     totals: dict[str, int] = {"organizations": 0, "score_missing_decided": 0, **dict.fromkeys(names, 0)}

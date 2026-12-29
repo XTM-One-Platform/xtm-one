@@ -30,6 +30,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.cases import openaev_events
+from app.services.ctem.scoping import openaev_injects
+from app.services.ctem.scoping import scope_gate_store as scope_gate
+from app.services.ctem.signals import signal_listeners, signals
 
 logger = logging.getLogger(__name__)
 
@@ -62,21 +66,17 @@ def is_candidate(label: str | None, evidence: Any) -> bool:
 
 
 def _integration_of(evidence: dict[str, Any]) -> str | None:
-    from app.services.ctem.signals.signals import INTEGRATION_EVIDENCE, INTEGRATIONS_EVIDENCE
-
-    first = evidence.get(INTEGRATION_EVIDENCE)
+    first = evidence.get(signals.INTEGRATION_EVIDENCE)
     if first:
         return str(first)
-    seen = evidence.get(INTEGRATIONS_EVIDENCE)
+    seen = evidence.get(signals.INTEGRATIONS_EVIDENCE)
     return str(seen[0]) if isinstance(seen, list) and seen else None
 
 
 async def _read(integration_id: str, finding_id: str) -> Any:
     from urllib.parse import quote
 
-    from app.services.ctem.cases.openaev_events import _read_object
-
-    return await _read_object(integration_id, f"/api/findings/{quote(finding_id, safe='')}")
+    return await openaev_events._read_object(integration_id, f"/api/findings/{quote(finding_id, safe='')}")
 
 
 def relabelled(finding: Any, evidence: dict[str, Any], label: str | None) -> tuple[str, dict[str, Any]]:
@@ -86,7 +86,6 @@ def relabelled(finding: Any, evidence: dict[str, Any], label: str | None) -> tup
     signal carried is kept as ``openaev_message`` when it was OpenAEV's line.
     """
     from app.integrations.providers.openaev.deliveries import finding_evidence, finding_label, finding_meta
-    from app.services.ctem.signals.signal_listeners import DISPLAY_LABEL
 
     facts = finding_meta(finding)
     merged = dict(evidence)
@@ -99,7 +98,7 @@ def relabelled(finding: Any, evidence: dict[str, Any], label: str | None) -> tup
         merged["openaev_message"] = old[:300]
     name = finding_label(finding.type, finding.value, finding.asset_labels, finding.name)[:300]
     merged["message"] = name
-    merged[DISPLAY_LABEL] = True
+    merged[signal_listeners.DISPLAY_LABEL] = True
     return name, merged
 
 
@@ -187,8 +186,6 @@ async def _apply(
 ) -> dict[str, Any]:
     """One page read again, relabelled and decided again."""
     from app.integrations.providers.openaev._common import parse_finding
-    from app.services.ctem.scoping import scope_gate_store as scope_gate
-    from app.services.ctem.scoping.openaev_injects import GONE
 
     reader = evaluator_id or await scope_gate.default_scenario_reader(db)
     counts: dict[str, Any] = {
@@ -212,7 +209,7 @@ async def _apply(
             counts["no_integration"] += 1
             continue
         body = await _read(integration_id, row.source_external_id)
-        if body is GONE:
+        if body is openaev_injects.GONE:
             counts["gone"] += 1
             continue
         finding = parse_finding(body) if isinstance(body, dict) else None

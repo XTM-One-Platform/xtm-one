@@ -44,6 +44,8 @@ from typing import Any
 from sqlalchemy import select
 
 from app.services.ctem.cases import decision_cancel
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +128,6 @@ async def with_ticketing_premise(db: Any, correlation_key: object, payload: dict
         row = await oc.current_version(db, getattr(case, "organization_id", None)) if case is not None else None
         if case is None or row is None:
             return payload
-        from app.services.ctem.ticketing import ticket_behaviors as tb
 
         default = (await tb.load(db, row.organization_id)).default()
         if default is None:
@@ -136,8 +137,6 @@ async def with_ticketing_premise(db: Any, correlation_key: object, payload: dict
         logger.info("CTEM case %s: ticketing premise unreadable; decision filed without it", case_id, exc_info=True)
         return payload
     return payload if premise is None else {**given, PREMISE_KEY: premise}
-
-
 
 
 async def recheck(
@@ -152,7 +151,6 @@ async def recheck(
     """
     from app.models.ctem_case import CtemCase, CtemCaseEvent
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES
-    from app.services.ctem.ticketing import ticketing as ctem_ticketing
     from app.services.organization import profile as oc
     from app.services.work_item import stamped_note
 

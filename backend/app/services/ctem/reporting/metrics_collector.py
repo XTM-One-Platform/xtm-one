@@ -39,6 +39,8 @@ from app.integrations.providers.opencti import posture_reads as octi_posture
 from app.integrations.providers.opencti import stack_reads
 from app.integrations.providers.opencti.capabilities import attach_probe
 from app.integrations.providers.opencti.filters import filter_group
+from app.services.ctem.assets import primary_assets as ctem_primary_assets
+from app.services.ctem.assets import product_identity
 from app.services.ctem.cases import stack_matcher
 from app.services.ctem.core import product_credentials
 from app.services.ctem.core.scoring import pct
@@ -48,8 +50,10 @@ from app.services.ctem.core.verticals import (
     VERTICAL_FRAUD,
     normalize_vertical,
 )
+from app.services.ctem.reporting import funnel as ctem_funnel
 from app.services.ctem.reporting.funnel import EPSS_THRESHOLD as FUNNEL_EPSS_THRESHOLD
 from app.services.ctem.reporting.funnel import build_funnel
+from app.services.ctem.risks import accepted_risks
 
 logger = logging.getLogger(__name__)
 
@@ -242,8 +246,6 @@ def _stack_matches(node: dict[str, Any], stack: list[dict[str, Any]]) -> str | N
     another OS. A field unknown on either side never rejects: a name-only
     entry still matches by name.
     """
-    from app.services.ctem.assets import product_identity
-
     cpe = (node.get("cpe") or "").strip().lower()
     name = (node.get("name") or "").strip().lower()
     for entry in stack:
@@ -252,8 +254,6 @@ def _stack_matches(node: dict[str, Any], stack: list[dict[str, Any]]) -> str | N
         if entry["product"].lower() == name and product_identity.conflict(entry, node) is None:
             return entry["label"]
     return None
-
-
 
 
 async def _octi_kev_tailored(
@@ -351,9 +351,6 @@ async def _funnel_scope(db: AsyncSession | None, stack: list[dict[str, Any]]) ->
         return None
     from datetime import UTC, datetime
 
-    from app.services.ctem.assets import primary_assets as ctem_primary_assets
-    from app.services.ctem.reporting.funnel import funnel_scope
-    from app.services.ctem.risks.accepted_risks import cves_everywhere
     from app.services.organization import profile as org_context
 
     try:
@@ -361,13 +358,15 @@ async def _funnel_scope(db: AsyncSession | None, stack: list[dict[str, Any]]) ->
         if row is None:
             return None
         index = await ctem_primary_assets.load_index(db, row.organization_id)
-        accepted = await cves_everywhere(db, row.organization_id, VERTICAL_CYBER, now=datetime.now(UTC))
+        accepted = await accepted_risks.cves_everywhere(db, row.organization_id, VERTICAL_CYBER, now=datetime.now(UTC))
     except Exception as exc:  # a bad stored profile never breaks the posture
         logger.info("CTEM funnel scope unreadable: %s", format_exception_message(exc))
         return None
     # Pure CPU work over the whole inventory: off the event loop, so a large
     # inventory never starves /api/health (#2032).
-    return await asyncio.to_thread(funnel_scope, profile=profile, index=index, stack=stack, accepted=accepted)
+    return await asyncio.to_thread(
+        ctem_funnel.funnel_scope, profile=profile, index=index, stack=stack, accepted=accepted
+    )
 
 
 async def _octi_scope_counts(
@@ -420,8 +419,6 @@ async def _octi_scope_counts(
             return {}
         out.update(counts)
     return out
-
-
 
 
 async def _profile_asset_rows(db: AsyncSession | None) -> tuple[list[Any], list[Any]] | None:

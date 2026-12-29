@@ -40,8 +40,44 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.utils import format_exception_message
+from app.services.ctem.cases import case_drop_catch_up as ctem_case_drop_catch_up
+from app.services.ctem.cases import case_opening as ctem_case_opening
+from app.services.ctem.cases import (
+    case_publish,
+    case_routing,
+    exposure_settle,
+    inbox_drain,
+    intake_pause,
+    refused_replay,
+    rescan_plans,
+)
+from app.services.ctem.cases import cases_refresh as ctem_cases_refresh
+from app.services.ctem.cases import cases_source as ctem_cases_source
+from app.services.ctem.cases import cases_store as ctem_cases_store
+from app.services.ctem.cases import settled_recheck as ctem_settled_recheck
+from app.services.ctem.decisions import decision_groups as ctem_decision_groups
+from app.services.ctem.reporting import signal_inbox_metrics as ctem_signal_inbox_metrics
+from app.services.ctem.risks import accepted_risk_fill as ctem_accepted_risk_fill
+from app.services.ctem.risks import accepted_risk_notice as ctem_accepted_risk_notice
+from app.services.ctem.risks import accepted_risks as ctem_accepted_risks
+from app.services.ctem.scheduling import attack_surface_pass, case_sweep, evidence_health_pass, inventory_staleness_pass
 from app.services.ctem.scheduling import pass_budget as ctem_pass_budget
 from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+from app.services.ctem.scoping import acceptance_fill, gate_reads, parked_recheck, pending_events
+from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
+from app.services.ctem.signals import signal_listeners as ctem_signal_listeners
+from app.services.ctem.signals import signal_refused as ctem_signal_refused
+from app.services.ctem.sources import code_findings_sync as ctem_code_findings_sync
+from app.services.ctem.sources import crypto_schedule, reads
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
+from app.services.ctem.ticketing import mobilize_premise as ctem_mobilize_premise
+from app.services.ctem.ticketing import ticket_sync
+from app.services.ctem.ticketing import ticketing as ctem_ticketing
+from app.services.ctem.validation import atomic_test_watch as ctem_atomic_test_watch
+from app.services.ctem.validation import coverage_watchdog as ctem_coverage_watchdog
+from app.services.ctem.validation import retest
+from app.services.ctem.validation import retest_launches as ctem_retest_launches
 
 logger = logging.getLogger(__name__)
 
@@ -91,25 +127,16 @@ Pass = Callable[[float], Awaitable[Any]]
 
 async def _paused() -> bool:
     """#2528: a purge job runs; #2820: for the whole job, its resync included, though intake reopens after the delete."""
-    from app.services.ctem.cases.intake_pause import job_running
-
-    return bool(await job_running())
+    return bool(await intake_pause.job_running())
 
 
 async def _case_expiry(_deadline: float) -> None:
     """#11545: an accepted risk past its expiry returns to needs attention."""
     from app.core.database import async_session
-    from app.services.ctem.cases.case_publish import publish_pending
-    from app.services.ctem.cases.cases_store import expire_acceptances
-    from app.services.ctem.risks import accepted_risk_fill as ctem_accepted_risk_fill
-    from app.services.ctem.risks import accepted_risk_notice as ctem_accepted_risk_notice
-    from app.services.ctem.risks import accepted_risks as ctem_accepted_risks
-    from app.services.ctem.scoping import acceptance_fill
-    from app.services.ctem.scoping.pending_events import PendingEvents
 
-    events = PendingEvents()
+    events = pending_events.PendingEvents()
     async with async_session() as db:
-        expired = await expire_acceptances(db, events=events)
+        expired = await ctem_cases_store.expire_acceptances(db, events=events)
         # #6744: the ledger follows, then takes the acceptances it does not hold yet, a few a cycle.
         settled = await ctem_accepted_risks.settle(db, now=datetime.now(UTC))
         moved = await ctem_accepted_risk_fill.fill_policy(db)
@@ -121,7 +148,7 @@ async def _case_expiry(_deadline: float) -> None:
         # Always: an entry the repair read and left as it says keeps a mark, so it is not read again.
         await db.commit()
         if expired:
-            await publish_pending(events)
+            await case_publish.publish_pending(events)
             logger.info("Returned or resolved %d CTEM case(s) whose accepted risk expired", expired)
         if settled or moved or filled:
             logger.info("CTEM accepted risks: %d closed, %d moved from the policy, cases %s", settled, moved, filled)
@@ -146,13 +173,10 @@ async def _decide_within(
     The outcome carries the seconds each step of the decision took (``phases``).
     """
     from app.core.database import async_session
-    from app.services.ctem.scoping import gate_reads
-    from app.services.ctem.scoping.scope_gate_store import DECIDE_RESERVE_SECONDS, shared_reads
-    from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
     started = time.monotonic()
-    with shared_reads(ctem_signal_inbox.shared_gate_reads()):
-        ready = await gate_reads.gate_reads_ready(deadline - DECIDE_RESERVE_SECONDS)
+    with ctem_scope_gate_store.shared_reads(ctem_signal_inbox.shared_gate_reads()):
+        ready = await gate_reads.gate_reads_ready(deadline - ctem_scope_gate_store.DECIDE_RESERVE_SECONDS)
         progress.phases["gate_reads"] = round(time.monotonic() - started, 3)
         if not ready:
             logger.info("CTEM %s waits for the gate reads still building", name)
@@ -226,15 +250,11 @@ async def release_session(db: Any, name: str) -> None:
 
 def session_unusable(exc: BaseException) -> bool:
     """#4687: whether *exc* left the pass's session unusable (``ctem_scope_gate_store.session_unusable``)."""
-    from app.services.ctem.scoping.scope_gate_store import session_unusable as unusable
-
-    return unusable(exc)
+    return ctem_scope_gate_store.session_unusable(exc)
 
 
 async def _new_signal_recheck(deadline: float) -> None:
     """#2530: the signals left ``new`` past the grace, decided; #4349: under its own stop, on kept reads."""
-    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
-
     if not await ctem_scope_gate_store.recheck_new_due():
         return
 
@@ -262,15 +282,13 @@ def _settle_new_signal_regime(progress: Any) -> None:
     Logged once per pass with the settings this pass ran on, so the regime reads in the logs. A pass that
     counted nothing (a failed count, the gate reads still building) leaves the regime as it was.
     """
-    from app.services.ctem.scoping import scope_gate_store as store
-
     counted = progress.backlog
     if counted is None:
         return
-    ran, ran_why = store.new_backlog_regime()
+    ran, ran_why = ctem_scope_gate_store.new_backlog_regime()
     # #6237: a row left ``new`` (its read did not answer) or ``failed`` is not decided; it is still left.
     decided = sum(count for state, count in progress.committed.items() if state not in ("deferred", "failed", "new"))
-    regime, why = store.settle_backlog_regime(counted, decided)
+    regime, why = ctem_scope_gate_store.settle_backlog_regime(counted, decided)
     logger.info(
         "CTEM new-signal recheck ran on the %s settings (%s): %d rows past the grace, %d decided; next pass: %s (%s)",
         ran,
@@ -288,8 +306,6 @@ async def _lookup_retry(deadline: float) -> None:
     It ran after :func:`_new_signal_recheck` under the same deadline, which the drain of ``new``
     signals spent, so every retried row was deferred and the same oldest rows came back forever.
     """
-    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
-
     if await _paused():
         return
     # #4524 slice 5: on a ``new`` backlog, once per slot: its cycle time goes to the drain.
@@ -354,9 +370,6 @@ async def _signal_inbox(deadline: float) -> None:
 
 async def _drain_inbox(deadline: float) -> dict[str, int]:
     """One drain of the signal inbox up to *deadline*, tracked as the ``signal_inbox`` pass; its counts."""
-    from app.services.ctem.cases import inbox_drain
-    from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
-
     # #4172: its last run (counts recorded, retried, dropped, coalesced, deferred) is read by get_ctem_pass_outcomes.
     # #6288 slice 2: kept by one inbox process only (:func:`drain_signal_inbox_untracked`).
     work = inbox_drain.drain_within(deadline=deadline)
@@ -368,7 +381,6 @@ async def _drain_inbox(deadline: float) -> dict[str, int]:
         logger.info("CTEM signal inbox drained: %s", drained)
     # #4281: the pass's counts on the settled counter, the oldest-age gauge (0 once drained), and one
     # warning per source past its baseline.
-    from app.services.ctem.reporting import signal_inbox_metrics as ctem_signal_inbox_metrics
 
     ctem_signal_inbox_metrics.note_settled(drained)
     await ctem_signal_inbox_metrics.refresh_oldest_age()
@@ -421,8 +433,6 @@ async def run_signal_inbox_loop() -> None:
 
 async def _paced_opening(_deadline: float) -> None:
     """#2570: the paced opening pass, within the per-minute opening budget."""
-    from app.services.ctem.cases import case_opening as ctem_case_opening
-
     if await _paused() or not await ctem_case_opening.paced_pass_due():
         return
     paced = await ctem_case_opening.paced_pass("cyber")
@@ -432,8 +442,6 @@ async def _paced_opening(_deadline: float) -> None:
 
 async def _drop_catch_up(_deadline: float) -> None:
     """#4021: the owners whose ``ctem_case.opened`` was dropped at the queue limit, asked again within minutes."""
-    from app.services.ctem.cases import case_drop_catch_up as ctem_case_drop_catch_up
-
     if await _paused():
         return
     await ctem_case_drop_catch_up.run_due()
@@ -441,8 +449,6 @@ async def _drop_catch_up(_deadline: float) -> None:
 
 async def _atomic_test_watch(deadline: float) -> None:
     """#4879: the atomic tests a case waits on, read by the platform; a finished one moves its case."""
-    from app.services.ctem.validation import atomic_test_watch as ctem_atomic_test_watch
-
     if await _paused():
         return
     counts = await ctem_atomic_test_watch.check(deadline)
@@ -452,8 +458,6 @@ async def _atomic_test_watch(deadline: float) -> None:
 
 async def _retest_watch(deadline: float) -> None:
     """#6849: the re-tests a case waits on outside the native platform; a finished one moves its case."""
-    from app.services.ctem.validation import retest
-
     if await _paused():
         return
     counts = await retest.watch(deadline)
@@ -463,8 +467,6 @@ async def _retest_watch(deadline: float) -> None:
 
 async def _coverage_watchdog(deadline: float) -> None:
     """#4964: a coverage with no scenario is reported once; a launch card filed before the scenario is withdrawn."""
-    from app.services.ctem.validation import coverage_watchdog as ctem_coverage_watchdog
-
     if await _paused():
         return
     counts = await ctem_coverage_watchdog.check(deadline)
@@ -501,13 +503,6 @@ async def _case_sweep(deadline: float) -> None:
     (:func:`_parked_recheck`), so the whole budget is the steps'.
     """
     from app.core.database import async_session
-    from app.services.ctem.cases import case_publish
-    from app.services.ctem.cases import cases_store as ctem_cases_store
-    from app.services.ctem.cases.case_routing import catch_up
-    from app.services.ctem.decisions import decision_groups as ctem_decision_groups
-    from app.services.ctem.scheduling import case_sweep
-    from app.services.ctem.scoping import pending_events
-    from app.services.ctem.validation import retest_launches as ctem_retest_launches
 
     # #2528: no case sweep while a purge of every signal runs.
     if await _paused() or not await case_sweep.sweep_due():
@@ -519,7 +514,7 @@ async def _case_sweep(deadline: float) -> None:
     async def _work() -> dict[str, Any]:
         # #4049: the catch-up first, in its own session: a sweep that spends the budget
         # on a large backlog never leaves the cases the queue room left behind unasked for a cadence.
-        caught_up = await catch_up(deadline=deadline)
+        caught_up = await case_routing.catch_up(deadline=deadline)
         async with async_session() as db:
             pending = pending_events.PendingEvents()
             # #4063: each step of the sweep commits as it ends and the sweep stops at the deadline,
@@ -578,8 +573,6 @@ async def _score_recheck(deadline: float) -> None:
     A pass of its own: inside the case sweep it had half of the sweep's budget and no kept gate reads, so it
     decided 0 or 1 row a run, and the seconds it took got the sweep itself cancelled past its budget.
     """
-    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
-
     if await _paused() or not ctem_scope_gate_store.score_recheck_due():
         return
 
@@ -602,9 +595,6 @@ async def _parked_recheck(deadline: float) -> None:
     A pass of its own: inside the case sweep it had half of the sweep's budget and no kept gate reads, so it
     decided 0 or 1 row a run, and the seconds it took were the sweep's steps'.
     """
-    from app.services.ctem.scoping import parked_recheck
-    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
-
     if not ctem_scope_gate_store.parked_recheck_due() or await _paused():
         return
 
@@ -613,9 +603,7 @@ async def _parked_recheck(deadline: float) -> None:
 
         async def _recheck(db: Any) -> dict[str, int]:
             # #4282: every parked signal, whatever its age (no retention window bounds it any more).
-            return await parked_recheck.recheck_parked(
-                db, seen_within_days=0, deadline=deadline, progress=progress
-            )
+            return await parked_recheck.recheck_parked(db, seen_within_days=0, deadline=deadline, progress=progress)
 
         return await _decide_within("parked recheck", deadline, progress, _recheck)
 
@@ -626,9 +614,6 @@ async def _parked_recheck(deadline: float) -> None:
 
 async def _settled_recheck(deadline: float) -> None:
     """#6685, #6703: the signals held on a closed or accepted case before the devices were compared, read once."""
-    from app.services.ctem.cases import settled_recheck as ctem_settled_recheck
-    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
-
     if not ctem_settled_recheck.settled_recheck_due() or await _paused():
         return
 
@@ -653,7 +638,6 @@ REFRESH_BUDGET_SECONDS = 240.0
 
 async def _run_cases_refresh(deadline: float) -> None:
     from app.core.database import async_session
-    from app.services.ctem.cases import cases_refresh as ctem_cases_refresh
 
     try:
         async with async_session() as db:
@@ -708,7 +692,6 @@ async def _attack_surface(_deadline: float) -> None:
 async def _run_attack_surface_scan(limit: float | None = None) -> None:
     """One attack surface pass on its own session, cancelled past *limit* seconds (:data:`ATTACK_SURFACE_SCAN_SECONDS`)."""
     from app.core.database import async_session
-    from app.services.ctem.scheduling import attack_surface_pass
 
     seconds = ATTACK_SURFACE_SCAN_SECONDS if limit is None else limit
     try:
@@ -729,7 +712,6 @@ async def _run_attack_surface_scan(limit: float | None = None) -> None:
 async def _wiz_findings(deadline: float) -> None:
     """#3925 S3b: Wiz vulnerability findings read on a schedule, off until its source is switched on; batched to the deadline."""
     from app.core.database import async_session
-    from app.services.ctem.sources import reads
 
     if await _paused():
         return
@@ -742,7 +724,6 @@ async def _wiz_findings(deadline: float) -> None:
 async def _evidence_health(deadline: float) -> None:
     """CTEM-28: evidence decay and blind spots from OpenCRQ, opt-in; #4056: stopped at the deadline, resumed next cycle."""
     from app.core.database import async_session
-    from app.services.ctem.scheduling import evidence_health_pass
 
     if await _paused():
         return
@@ -758,7 +739,6 @@ async def _exposure_rescan_plans(deadline: float) -> None:
     #6698: first, the listed assets with no case yet are settled on the scans that read them.
     """
     from app.core.database import async_session
-    from app.services.ctem.cases import exposure_settle, rescan_plans
 
     if await _paused():
         return
@@ -775,7 +755,6 @@ async def _exposure_rescan_plans(deadline: float) -> None:
 async def _inventory_evaluation(deadline: float) -> None:
     """#2642: path 6 on the inventory as it stands, daily; #3578: stopped at the deadline, resumed next cycle."""
     from app.core.database import async_session
-    from app.services.ctem.scheduling import inventory_staleness_pass
 
     if await _paused():
         return
@@ -788,7 +767,6 @@ async def _inventory_evaluation(deadline: float) -> None:
 async def _dependabot_gone(deadline: float) -> None:
     """#4224: the members of Dependabot alerts GitHub deleted (no webhook says so), read daily and closed."""
     from app.core.database import async_session
-    from app.services.ctem.sources import reads
 
     if await _paused():
         return
@@ -802,10 +780,6 @@ async def _ticketing_sync(deadline: float) -> None:
     """#917: the ticket of a mobilized case, its status pulled, the case state pushed."""
     from app.core.config import settings as app_settings
     from app.core.database import async_session
-    from app.services.ctem.cases import case_publish
-    from app.services.ctem.scoping import pending_events
-    from app.services.ctem.ticketing import ticket_sync
-    from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
     if not await ctem_ticketing.sync_due():
         return
@@ -826,7 +800,6 @@ async def _ticketing_sync(deadline: float) -> None:
             # #5456: the throughput of every pass (walked, skipped_no_ticket, deferred, lap_complete, pass_ms).
             logger.info("CTEM ticketing sync: %s", counts)
     # #4421: a Mobilize decision filed under a ticketing setting that changed since is acted on.
-    from app.services.ctem.ticketing import mobilize_premise as ctem_mobilize_premise
 
     async with async_session() as db:
         pending = pending_events.PendingEvents()
@@ -841,9 +814,6 @@ async def _ticketing_sync(deadline: float) -> None:
 
 async def _refused_signal_replay(_deadline: float) -> None:
     """#2821: the signals refused while intake was paused, recorded once it reopens (a pause a lost pod left too)."""
-    from app.services.ctem.cases import refused_replay
-    from app.services.ctem.signals import signal_refused as ctem_signal_refused
-
     if await _paused():
         return
     await refused_replay.replay()
@@ -859,10 +829,6 @@ async def _scanner_sync(deadline: float) -> None:
     #3927 slice 5: and the daily SecurityScorecard read of tracked suppliers' ratings.
     #5219: and the daily GitHub and GitLab findings reads (``ctem_code_findings_sync``).
     """
-    from app.services.ctem.sources import code_findings_sync as ctem_code_findings_sync
-    from app.services.ctem.sources import crypto_schedule, reads
-    from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
-
     if await _paused():
         return
     started = await ctem_scanner_findings.scheduled_pass(deadline)
@@ -897,7 +863,6 @@ async def _exposure_findings_retention(deadline: float) -> None:
 
     from app.core.database import async_session
     from app.services import exposure_findings
-    from app.services.ctem.signals import signal_listeners as ctem_signal_listeners
 
     global _exposure_retention_at
     if _exposure_retention_at is not None and time.monotonic() - _exposure_retention_at < 3600:
@@ -932,8 +897,6 @@ async def _exposure_finding_states(deadline: float) -> None:
 
 async def _okta_risk(_deadline: float) -> None:
     """#3929: the hourly Okta System Log read of identities at risk, started detached, off until included."""
-    from app.services.ctem.sources import reads
-
     if await _paused():
         return
     if await reads.start("okta"):
@@ -942,8 +905,6 @@ async def _okta_risk(_deadline: float) -> None:
 
 async def _snyk_issues(_deadline: float) -> None:
     """#3929: the 6-hourly Snyk open issues read, started detached, off until included."""
-    from app.services.ctem.sources import reads
-
     if await _paused():
         return
     if await reads.start("snyk"):
@@ -952,8 +913,6 @@ async def _snyk_issues(_deadline: float) -> None:
 
 async def _prisma_alerts(_deadline: float) -> None:
     """#3929: the 6-hourly Prisma Cloud open alerts read, started detached, off until included."""
-    from app.services.ctem.sources import reads
-
     if await _paused():
         return
     if await reads.start("prisma_cloud"):
@@ -962,8 +921,6 @@ async def _prisma_alerts(_deadline: float) -> None:
 
 async def _validation_platforms(deadline: float) -> None:
     """#6849: the 6-hourly reads of the validation platforms, each started detached, off until included."""
-    from app.services.ctem.sources import reads
-
     if await _paused():
         return
     if started := await reads.scheduled_pass(deadline):
@@ -972,8 +929,6 @@ async def _validation_platforms(deadline: float) -> None:
 
 async def _matcher_stack_warm(_deadline: float) -> None:
     """#4152: the case view's matcher stack recomputed here, detached, before it goes cold, never on a view build."""
-    from app.services.ctem.cases import cases_source as ctem_cases_source
-
     if await ctem_cases_source.warm_matcher_stack():
         logger.debug("CTEM matcher stack refresh started")
 
@@ -1094,7 +1049,6 @@ def pass_budget(name: str) -> float:
     while its backlog is high (``ctem_scope_gate_store.new_recheck_budget``); every other pass keeps its own."""
     if name != "new-signal recheck":
         return ctem_pass_budget.PASS_BUDGET_SECONDS
-    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
     return ctem_scope_gate_store.new_recheck_budget(ctem_pass_budget.PASS_BUDGET_SECONDS)
 
@@ -1208,7 +1162,6 @@ def loop_sleep(elapsed: float, *, ran: bool) -> float:
     """
     if not ran:
         return LOOP_SECONDS
-    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
     if not ctem_scope_gate_store.new_backlog_high():
         return LOOP_SECONDS

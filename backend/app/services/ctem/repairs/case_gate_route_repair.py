@@ -29,6 +29,8 @@ from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.cases import decision_route
+from app.services.ctem.decisions import decision_routing as routing
 
 logger = logging.getLogger(__name__)
 
@@ -47,8 +49,6 @@ async def reroute_single_person_gates(db: AsyncSession, *, now: datetime | None 
     """Move the open case gates waiting for one person to their case's group route; how many. The caller commits."""
     from app.models.ctem_case import OPEN_STATES, CtemCase
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem.cases import decision_route
-    from app.services.ctem.decisions import decision_routing as routing
     from app.services.work_item_case_decision_fold import prepend_note
     from app.services.work_item_group_reroute import sync_open_decision
 

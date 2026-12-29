@@ -30,6 +30,10 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.services.ctem.cases import openaev_deliveries
+from app.services.ctem.cases import openaev_events as aev
+from app.services.ctem.scoping import openaev_injects
+
 logger = logging.getLogger(__name__)
 
 #: Seconds between two reads of one ref (Redis slot per ref).
@@ -122,9 +126,6 @@ async def check(deadline: float) -> dict[str, int]:
     """Read the pending atomic tests and move the cases of the finished ones; the counts. Stops at *deadline*."""
     from app.core.config import settings
     from app.core.database import async_session
-    from app.services.ctem.cases import openaev_deliveries
-    from app.services.ctem.cases import openaev_events as aev
-    from app.services.ctem.scoping import openaev_injects
 
     counts = {"refs": 0, "read": 0, "finished": 0, "events": 0}
     if settings.is_copilot_like:

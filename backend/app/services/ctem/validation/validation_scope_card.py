@@ -32,7 +32,10 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from app.services.ctem.cases import decision_recheck, open_gates
 from app.services.ctem.core.card_leads import INACTIVE_LEAD, LEFT_OUT_LEAD, SCOPE_LEAD
+from app.services.ctem.decisions import decision_retarget
+from app.services.ctem.validation import validation_healthcheck, validation_scenario, validation_targets
 
 logger = logging.getLogger(__name__)
 
@@ -63,11 +66,8 @@ _RESCOPE_WORDS = re.compile(
 
 
 def _gate_case(correlation_key: object) -> uuid.UUID | None:
-    from app.services.ctem.cases.open_gates import gate_of
-    from app.services.ctem.validation.validation_targets import GATE
-
-    found = gate_of(correlation_key)
-    if found is None or found[0] != GATE:
+    found = open_gates.gate_of(correlation_key)
+    if found is None or found[0] != validation_targets.GATE:
         return None
     try:
         return uuid.UUID(found[1])
@@ -141,8 +141,6 @@ def compose(ask: Mapping[str, Any], scopes: Mapping[str, Any] | None, *, held: b
     scopes leaves the ask as given. The agent's recommendation is kept (#6474), except where no person holds the
     launch (*held* False: its gate runs alone): a run on production hosts then gives way to the sample.
     """
-    from app.services.ctem.validation.validation_healthcheck import runs_sample
-    from app.services.ctem.validation.validation_scenario import _runs
     from app.services.decision_ask import MAX_CONTEXT_CHARS, MAX_OPTIONS, full_context, lead_full_context
 
     out = dict(ask)
@@ -152,7 +150,11 @@ def compose(ask: Mapping[str, Any], scopes: Mapping[str, Any] | None, *, held: b
     # Ours are found by label too: a not-playable completion rewrites every option key (A, B, C...).
     options = [o for o in options if str(o.get("key")) not in (SAMPLE_KEY, RESCOPE_KEY) and answer_scope(o) is None]
     sample = next((s for s in scopes.get("scopes") or [] if s.get("kind") == "sample"), None)
-    if sample is not None and not any(runs_sample(o) for o in options) and len(options) < MAX_OPTIONS:
+    if (
+        sample is not None
+        and not any(validation_healthcheck.runs_sample(o) for o in options)
+        and len(options) < MAX_OPTIONS
+    ):
         names, count = _sample_label(sample)
         options.append(
             {
@@ -170,8 +172,12 @@ def compose(ask: Mapping[str, Any], scopes: Mapping[str, Any] | None, *, held: b
     recommended = next((s for s in scopes.get("scopes") or [] if s.get("recommended")), None)
     current = next((o for o in options if str(o.get("key")) == str(out.get("recommendation") or "")), None)
     if recommended is not None and recommended.get("kind") == "sample":
-        sample_option = next((o for o in options if runs_sample(o)), None)
-        runs_elsewhere = current is not None and _runs(current) and not runs_sample(current)
+        sample_option = next((o for o in options if validation_healthcheck.runs_sample(o)), None)
+        runs_elsewhere = (
+            current is not None
+            and validation_scenario._runs(current)
+            and not validation_healthcheck.runs_sample(current)
+        )
         if sample_option is not None and (current is None or (runs_elsewhere and not held)):
             out["recommendation"] = sample_option["key"]
     lines = scope_lines(scopes)
@@ -179,8 +185,6 @@ def compose(ask: Mapping[str, Any], scopes: Mapping[str, Any] | None, *, held: b
     if lines:
         out = lead_full_context(out, "\n".join(lines), rest, MAX_CONTEXT_CHARS)
     return out
-
-
 
 
 def answer_scope(option: object) -> dict[str, Any] | None:
@@ -204,15 +208,12 @@ def rescope_close(item: Any, key: str, label: str | None, words: str | None) -> 
     A second answer with the same close, after a first was recorded not applied for that reason, is the
     person's confirmation: it is applied.
     """
-    from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
-    from app.services.ctem.decisions.decision_retarget import closes_on_answer
-
     if _gate_case(getattr(item, "correlation_key", None)) is None or not words or not _RESCOPE_WORDS.search(words):
         return False
-    if not (closes_on_answer(key) or closes_on_answer(label)):
+    if not (decision_retarget.closes_on_answer(key) or decision_retarget.closes_on_answer(label)):
         return False
     previous = (getattr(item, "payload", None) or {}).get("answer")
-    if isinstance(previous, Mapping) and previous.get(NOT_APPLIED_KEY) == NOT_APPLIED_RESCOPE:
+    if isinstance(previous, Mapping) and previous.get(decision_recheck.NOT_APPLIED_KEY) == NOT_APPLIED_RESCOPE:
         return str(previous.get("option") or "") != str(key or "")
     return True
 

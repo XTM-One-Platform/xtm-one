@@ -35,6 +35,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import case_versions
+from app.services.ctem.cases import case_delete
+from app.services.ctem.core import system_actor
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import case_join
 
 logger = logging.getLogger(__name__)
 
@@ -74,11 +79,6 @@ async def move_out_non_running_members(
     would leave: nothing moved), ``members_before`` / ``members_after`` and ``released`` (the signal
     ids released, for the scope gate). The caller commits, then decides the released signals.
     """
-    from app.services.ctem.assets.case_versions import running_asset_names
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import case_join
-
     now = now or datetime.now(UTC)
     before = await _member_count(db, organization_id)
     out: dict[str, Any] = {
@@ -116,7 +116,7 @@ async def move_out_non_running_members(
         ).all()
         if not found:
             continue
-        running = await running_asset_names(db, case)
+        running = await case_versions.running_asset_names(db, case)
         if not running:
             continue
         wrong = [(issue, signal) for issue, signal in found if case_join.runs_none_of(signal, running, reached=True)]
@@ -158,7 +158,7 @@ async def move_out_non_running_members(
         db.add(
             case_events.case_event(
                 case.id,
-                SYSTEM_ACTOR,
+                system_actor.SYSTEM_ACTOR,
                 "note",
                 now,
                 reason=MOVED_REASON.format(count=len(wrong), product=product)[:300],
@@ -207,7 +207,6 @@ async def run_upgrade_repair() -> dict[str, int]:
     """
     from app.core.database import maintenance_session as async_session
     from app.models.organization import Organization
-    from app.services.ctem.cases.case_delete import decide_released
 
     names = ("cases", "members_moved", "cases_kept_whole")
     totals: dict[str, int] = {"organizations": 0, **dict.fromkeys(names, 0)}
@@ -246,7 +245,7 @@ async def run_upgrade_repair() -> dict[str, int]:
                             out["members_after"],
                             out["cases"],
                         )
-                        await decide_released(list(out["released"]), sessions=async_session)
+                        await case_delete.decide_released(list(out["released"]), sessions=async_session)
                     for name in names:
                         totals[name] += int(out.get(name) or 0)
                 if not failed:

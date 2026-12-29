@@ -60,6 +60,12 @@ from typing import Any
 from sqlalchemy import func, select
 
 from app.integrations.signal_resync import SignalResync, signal_resyncs
+from app.services.ctem.cases import case_publish
+from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
+from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass, pass_runs
+from app.services.ctem.scoping import scope_gate_store
+from app.services.ctem.sources import evidence_health as ctem_evidence_health
+from app.services.ctem.surface import attack_surface as ctem_attack_surface
 
 logger = logging.getLogger(__name__)
 
@@ -555,12 +561,6 @@ async def resync_passes(sessions: Any, *, skip: Collection[str] = ()) -> dict[st
 
     A pass named in *skip* (unticked in the purge dialog, #2745) does not run.
     """
-    from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
-    from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
-    from app.services.ctem.scheduling.pass_runs import triggered_by
-    from app.services.ctem.sources import evidence_health as ctem_evidence_health
-    from app.services.ctem.surface import attack_surface as ctem_attack_surface
-
     out: dict[str, Any] = {}
     for name, release, scheduled_pass in (
         ("attack_surface", ctem_attack_surface.release_pass_slot, attack_surface_pass.scheduled_pass),
@@ -574,7 +574,7 @@ async def resync_passes(sessions: Any, *, skip: Collection[str] = ()) -> dict[st
         async with sessions() as db:
             try:
                 # #3059: the pass's kept run says it was started by the purge resync.
-                with triggered_by("purge_resync"):
+                with pass_runs.triggered_by("purge_resync"):
                     outcome = await scheduled_pass(db)
                 out[name] = pass_outcome(outcome)
             except Exception as exc:
@@ -589,9 +589,6 @@ async def reraise_held(sessions: Any) -> dict[str, Any]:
     raised again at once from the stored baseline, dated now. The pass itself runs only after every route
     (``resync_passes``), possibly 30 minutes later, and diffs against the pre-purge pass: without this, paths 5
     and 7 stay empty meanwhile and after. The counts per path; never raises (an ``error`` instead)."""
-    from app.services.ctem.cases import case_publish
-    from app.services.ctem.surface import attack_surface as ctem_attack_surface
-
     try:
         async with sessions() as db:
             held = await ctem_attack_surface.reraise_held(db)
@@ -647,14 +644,13 @@ async def resync(
     if spans is None:
         spans = {k: v for k, v in spans_from_days(windows).items() if k not in skipped}
     token = _ON_READ.set(on_read)
-    from app.services.ctem.scoping.scope_gate_store import shared_reads
 
     # #3139: one bound for every route of this resync, whichever runs at the same time.
     gate_token = _GATE.set(_Gate(concurrency()))
     try:
         # #3139 reopen: each entity records in its own session, so without this every one rebuilt
         # the software profile and link index (CPU in one thread pool, so the bound gained nothing).
-        with shared_reads():
+        with scope_gate_store.shared_reads():
             return await _resync(
                 sessions=sessions,
                 actor_id=actor_id,

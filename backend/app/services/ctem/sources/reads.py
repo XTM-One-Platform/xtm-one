@@ -32,8 +32,12 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.cases import source_contradiction
+from app.services.ctem.signals import signal_sources
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.ctem.sources import schedule
 from app.services.ctem.sources.contract import SourceRead, SourceReading
+from app.services.ctem.surface import connected as ctem_connected
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +46,7 @@ CADENCE_SECONDS = 6 * 3600
 
 def readings() -> tuple[SourceReading, ...]:
     """Every source read and recorded here: the ``READING`` of each declared module that has one."""
-    from app.services.ctem.signals.signal_sources import SCHEDULED_READERS
-
-    modules = (importlib.import_module(module) for module in SCHEDULED_READERS.values())
+    modules = (importlib.import_module(module) for module in signal_sources.SCHEDULED_READERS.values())
     return tuple(module.READING for module in modules if hasattr(module, "READING"))
 
 
@@ -66,10 +68,6 @@ async def sync(
     db: AsyncSession, organization_id: uuid.UUID, reading: SourceReading, paths: tuple[str, ...]
 ) -> dict[str, int]:
     """Read every connected integration of the source and record what it answers. Commits per kind of finding."""
-    from app.services.ctem.cases import source_contradiction
-    from app.services.ctem.sources import code_findings as ctem_code_findings
-    from app.services.ctem.surface import connected as ctem_connected
-
     counts = {"recorded": 0, "closed": 0, "observed": 0, "failed": 0}
     if not paths:
         return counts
@@ -135,9 +133,7 @@ def schedule_of(reading: SourceReading) -> schedule.ScheduledRead:
 
 def declared(provider: str) -> schedule.ScheduledRead:
     """The scheduled read *provider* declared: its own ``SCHEDULE``, else the 6-hourly read of its ``READING``."""
-    from app.services.ctem.signals.signal_sources import SCHEDULED_READERS
-
-    module = importlib.import_module(SCHEDULED_READERS[provider])
+    module = importlib.import_module(signal_sources.SCHEDULED_READERS[provider])
     return module.SCHEDULE if hasattr(module, "SCHEDULE") else schedule_of(module.READING)
 
 
@@ -148,18 +144,14 @@ async def start(provider: str) -> bool:
 
 async def read_in_pass(provider: str, db: AsyncSession, deadline: float) -> dict[str, Any] | None:
     """Run the read *provider* declared for a pass, to its *deadline*; ``None`` when off, not due or not connected."""
-    from app.services.ctem.signals.signal_sources import PASS_READERS
-
-    module = importlib.import_module(PASS_READERS[provider])
+    module = importlib.import_module(signal_sources.PASS_READERS[provider])
     counts: dict[str, Any] | None = await module.scheduled_pass(db, deadline=deadline)
     return counts
 
 
 async def after_asset_writes(db: AsyncSession, organization_id: uuid.UUID) -> None:
     """Run what the providers declared for after a write of inventory assets. The caller commits."""
-    from app.services.ctem.signals.signal_sources import ASSET_WRITE_READERS
-
-    for module in ASSET_WRITE_READERS.values():
+    for module in signal_sources.ASSET_WRITE_READERS.values():
         await importlib.import_module(module).evaluate(db, organization_id)
 
 

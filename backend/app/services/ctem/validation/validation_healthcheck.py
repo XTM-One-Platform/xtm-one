@@ -71,6 +71,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.core import product_credentials
 from app.services.ctem.core.card_leads import (
     DETAIL_LEAD,
     FINDINGS_LEAD,
@@ -85,7 +86,7 @@ from app.services.ctem.core.card_leads import (
     VERDICT_LEAD,
     WARNING_LEAD,
 )
-from app.services.ctem.validation import card_warnings
+from app.services.ctem.validation import card_warnings, validation_scenario
 
 logger = logging.getLogger(__name__)
 
@@ -253,9 +254,7 @@ def option_scope(option: Mapping[str, Any], payload: object = None) -> list[str]
 
     The ids the option names win; else the set the gate's *payload* approved (``approved_inject_ids``).
     """
-    from app.services.ctem.validation.validation_scenario import approved_inject_ids
-
-    return option_inject_ids(option) or approved_inject_ids(payload)
+    return option_inject_ids(option) or validation_scenario.approved_inject_ids(payload)
 
 
 def card_scope(options: object, payload: object = None) -> list[str] | None:
@@ -264,12 +263,10 @@ def card_scope(options: object, payload: object = None) -> list[str] | None:
     An option that runs now or once a repair is done counts. ``None`` (the whole scenario) when no option runs
     or when neither a running option nor the gate's *payload* names injects.
     """
-    from app.services.ctem.validation.validation_scenario import _runs
-
     scope: list[str] = []
     running = False
     for option in options if isinstance(options, list) else []:
-        if not isinstance(option, Mapping) or not (_runs(option) or runs_after_repair(option)):
+        if not isinstance(option, Mapping) or not (validation_scenario._runs(option) or runs_after_repair(option)):
             continue
         running = True
         ids = option_scope(option, payload)
@@ -281,10 +278,8 @@ def card_scope(options: object, payload: object = None) -> list[str] | None:
 
 def _runs_now(options: object) -> bool:
     """Whether some option of *options* runs the scenario, now or once a repair is done (pure, #6665)."""
-    from app.services.ctem.validation.validation_scenario import _runs
-
     return any(
-        isinstance(o, Mapping) and (_runs(o) or runs_after_repair(o))
+        isinstance(o, Mapping) and (validation_scenario._runs(o) or runs_after_repair(o))
         for o in (options if isinstance(options, list) else [])
     )
 
@@ -500,14 +495,12 @@ def _text(option: Mapping[str, Any]) -> str:
 
 def _agent_text(option: Mapping[str, Any]) -> str:
     """The label and effect of *option* without the platform's closing sentences (pure, #5662)."""
-    from app.services.ctem.validation.validation_scenario import PARTIAL_RUN, _closing_tails
-
     effect = str(option.get("effect") or "").strip()
-    for tail in _closing_tails(effect):
+    for tail in validation_scenario._closing_tails(effect):
         if tail and effect.endswith(tail):
             effect = effect[: -len(tail)]
             break
-    return f"{option.get('label') or ''} {effect.replace(PARTIAL_RUN, ' ')}"
+    return f"{option.get('label') or ''} {effect.replace(validation_scenario.PARTIAL_RUN, ' ')}"
 
 
 def verdict_source(payload: object) -> str:
@@ -570,9 +563,7 @@ def runs_after_repair(option: Mapping[str, Any]) -> bool:
 
 def runs_sample(option: Mapping[str, Any]) -> bool:
     """Whether *option* runs the scenario on a sample (pure)."""
-    from app.services.ctem.validation.validation_scenario import _runs
-
-    return _runs(option) and bool(_SAMPLE.search(_text(option)))
+    return validation_scenario._runs(option) and bool(_SAMPLE.search(_text(option)))
 
 
 def unscored_sentence(types: Iterable[str]) -> str:
@@ -591,11 +582,10 @@ def trailed_effect(effect: str, sentence: str) -> str:
     sentences (what a launch does not test, the partial-run line, a patch case rule) stay last. Only the
     option's own text is shortened, at a sentence end first, then on a word boundary.
     """
-    from app.services.ctem.validation.validation_scenario import _closing_tails, _keeps_guarded
     from app.services.decision_ask import CUT_MARK, MAX_EFFECT_CHARS, fit, fit_sentences
 
     effect = effect.strip()
-    tail = next(iter(_closing_tails(effect)), "")
+    tail = next(iter(validation_scenario._closing_tails(effect)), "")
     body = effect[: len(effect) - len(tail)].strip() if tail else effect
     whole = " ".join(part for part in (body, sentence, tail) if part)
     if len(whole) <= MAX_EFFECT_CHARS:
@@ -605,7 +595,7 @@ def trailed_effect(effect: str, sentence: str) -> str:
         body = body[: ends[-1] + 1] if ends else ""
     room = MAX_EFFECT_CHARS - len(sentence) - len(tail) - (2 if tail else 1)
     if room > 0:
-        kept = fit_sentences(body, room, _keeps_guarded) or (fit(body, room) if body else "")
+        kept = fit_sentences(body, room, validation_scenario._keeps_guarded) or (fit(body, room) if body else "")
         return " ".join(part for part in (kept, sentence, tail) if part)
     return fit(whole, MAX_EFFECT_CHARS)
 
@@ -667,8 +657,6 @@ def _mark_unscored(
     An option *declared* read outside OpenAEV scoring (``verdict_source_by_option``) and an option that runs
     only after the repair (:func:`runs_after_repair`) keep their effect too (#6179).
     """
-    from app.services.ctem.validation.validation_scenario import _runs
-
     lead = unscored_sentence(types)
     collector_only = list(types) == [card_warnings.COLLECTOR_CHECK]
     out: list[Any] = []
@@ -682,13 +670,11 @@ def _mark_unscored(
         if isinstance(option, Mapping) and (_option_source(option, declared or {}) or runs_after_repair(option)):
             out.append(option)
             continue
-        if isinstance(option, Mapping) and _runs(option):
+        if isinstance(option, Mapping) and validation_scenario._runs(option):
             effect = str(option.get("effect") or "").strip()
             option = {**option, "effect": trailed_effect(effect, lead)}
         out.append(option)
     return out
-
-
 
 
 def take_warnings() -> list[str]:
@@ -798,7 +784,6 @@ def apply_errors(
     steps of *coverage* only their findings answer get their own lines (:func:`step_lines`) whatever the
     healthcheck says, counted instead of named when the names would push the agent's text off the card.
     """
-    from app.services.ctem.validation.validation_scenario import _MAX_CONTEXT_CHARS, _keeps_sentence, _runs
     from app.services.decision_ask import full_context, lead_full_context, shown_text
 
     out = dict(without_unscored(ask) or {})
@@ -806,7 +791,9 @@ def apply_errors(
     rest = _without_healthcheck_line(whole)
     # #6280: the injects the launch plays; the line and the repair judgement read only those.
     scope = card_scope(out.get("options"), payload)
-    collector_failed = card_warnings.COLLECTOR_CHECK in (types or []) and coverage is not None and _runs_now(out.get("options"))
+    collector_failed = (
+        card_warnings.COLLECTOR_CHECK in (types or []) and coverage is not None and _runs_now(out.get("options"))
+    )
     findings = coverage.findings_only(scope) if collector_failed and coverage is not None else []
     # #6665: the collector error of this launch comes from steps only their findings answer: no fault to repair.
     explained = bool(findings) and coverage is not None and not coverage.uncovered(scope)
@@ -815,7 +802,9 @@ def apply_errors(
     read_only = [str(r.get("inject_title") or "") for r in findings]
     if types == [card_warnings.COLLECTOR_CHECK] and coverage is not None:
         running = [
-            o for o in (out.get("options") or []) if isinstance(o, Mapping) and _runs(o) and not runs_after_repair(o)
+            o
+            for o in (out.get("options") or [])
+            if isinstance(o, Mapping) and validation_scenario._runs(o) and not runs_after_repair(o)
         ]
         waits_for_repair = any(
             isinstance(o, Mapping) and runs_after_repair(o) for o in (out.get("options") or [])
@@ -829,7 +818,7 @@ def apply_errors(
         """*head* and the step lines, and the named lines kept under Full context when only counted (#6665)."""
         named = step_lines(left_out or [], read_only)
         full = "\n".join(part for part in (head, named) if part)
-        room = _MAX_CONTEXT_CHARS - 1 - len(shown_text(rest))
+        room = validation_scenario._MAX_CONTEXT_CHARS - 1 - len(shown_text(rest))
         if not named or len(full) <= room:
             return full, ""
         counted = step_lines(left_out or [], read_only, short=True)
@@ -842,11 +831,20 @@ def apply_errors(
     if types is not None and not types:
         head, named = with_steps(warning_line(warnings) if warnings else "")
         if head:
-            return lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence, detail=named)
+            return lead_full_context(
+                out,
+                head,
+                rest,
+                validation_scenario._MAX_CONTEXT_CHARS,
+                keep=validation_scenario._keeps_sentence,
+                detail=named,
+            )
         if rest == whole and not str(out.get("context") or "").startswith(PLATFORM_LEADS):
             return out
         # A line that no longer holds left the card, or the card was stored with a platform line first.
-        return lead_full_context(out, "", rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
+        return lead_full_context(
+            out, "", rest, validation_scenario._MAX_CONTEXT_CHARS, keep=validation_scenario._keeps_sentence
+        )
     source = verdict_source(payload)
     # #6179: the per-option shape the agent writes; an option it names is declared, never undeclared.
     declared = option_verdict_sources(payload) if source == OPENAEV_SCORE else {}
@@ -878,7 +876,7 @@ def apply_errors(
         types is None
         and source == OPENAEV_SCORE
         and chosen is not None
-        and _runs(chosen)
+        and validation_scenario._runs(chosen)
         and not runs_after_repair(chosen)
         and not _option_source(chosen, declared)
     ):
@@ -902,7 +900,9 @@ def apply_errors(
         for key, option_source in per_option:
             head = f"{head}\n{option_verdict_line(key, option_source)}"
     head, under = with_steps(head.strip())
-    return lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence, detail=under)
+    return lead_full_context(
+        out, head, rest, validation_scenario._MAX_CONTEXT_CHARS, keep=validation_scenario._keeps_sentence, detail=under
+    )
 
 
 def _without_healthcheck_line(context: str) -> str:
@@ -930,11 +930,10 @@ async def scenario_errors(db: AsyncSession, user_id: object, scenario_id: object
         _unread(scenario_id, NO_READER if not user_id else "no scenario id")
         return None
     from app.integrations.providers.openaev import scenario_reads
-    from app.services.ctem.core.product_credentials import user_creds
 
     try:
         # release False: the work item write's transaction stays open under this read.
-        cred = await user_creds(db, str(user_id), "openaev", release=False)
+        cred = await product_credentials.user_creds(db, str(user_id), "openaev", release=False)
         if cred is None:
             _unread(scenario_id, "no OpenAEV credentials for the item's user")
             return None
@@ -959,10 +958,9 @@ async def scenario_injects(db: AsyncSession, user_id: object, scenario_id: objec
     if not user_id or not scenario_id:
         return None
     from app.integrations.providers.openaev import scenario_reads
-    from app.services.ctem.core.product_credentials import user_creds
 
     try:
-        cred = await user_creds(db, str(user_id), "openaev", release=False)
+        cred = await product_credentials.user_creds(db, str(user_id), "openaev", release=False)
         if cred is None:
             return None
         base_url, headers = cred
@@ -987,10 +985,9 @@ async def scenario_coverage(db: AsyncSession, user_id: object, rows: list[Any] |
     if not user_id or rows is None:
         return None
     from app.integrations.providers.openaev.expectation_coverage import read_tenant_coverage
-    from app.services.ctem.core.product_credentials import user_creds
 
     try:
-        cred = await user_creds(db, str(user_id), "openaev", release=False)
+        cred = await product_credentials.user_creds(db, str(user_id), "openaev", release=False)
         if cred is None:
             return None
         base_url, headers = cred

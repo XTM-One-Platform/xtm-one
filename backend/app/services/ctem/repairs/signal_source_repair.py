@@ -32,6 +32,7 @@ from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.signals import signals
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +49,6 @@ SIDE_FINDING_LABELS: frozenset[str] = frozenset({"ctem-case", "ctem-control-read
 
 def repaired_source(value: str | None, evidence: Any) -> tuple[str, str] | None:
     """The ``(source, text written)`` an agent's stored source becomes; ``None`` when it is a key (pure)."""
-    from app.services.ctem.signals import signals
-
     stored = " ".join(str(value or "").split()).lower()
     if not stored:
         return None
@@ -80,7 +79,6 @@ def _agent_written() -> Any:
 async def plan(db: AsyncSession) -> tuple[list[tuple[Any, str, str]], Counter[tuple[str, str]]]:
     """The agent-written signals to move and the count per (before, after) source. Reads only."""
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.signals import signals
 
     keys = sorted(signals.signal_source_keys())
     values = (
@@ -114,8 +112,6 @@ async def plan(db: AsyncSession) -> tuple[list[tuple[Any, str, str]], Counter[tu
 
 async def repair(db: AsyncSession, *, dry_run: bool = False) -> dict[str, int]:
     """Move the agent-written free-text sources to their keys; the counts. The caller commits."""
-    from app.services.ctem.signals import signals
-
     moves, counts = await plan(db)
     for (before, after), n in sorted(counts.items()):
         logger.info(

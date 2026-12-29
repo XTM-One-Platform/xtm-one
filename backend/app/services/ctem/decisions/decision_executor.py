@@ -33,7 +33,9 @@ from typing import Any
 from sqlalchemy import func, select, text
 
 from app.core.utils import format_exception_message
-from app.services.ctem.cases import agent_decisions
+from app.services.ctem.cases import agent_decisions, case_publish
+from app.services.ctem.core import system_actor
+from app.services.ctem.scoping import case_history, loop_requests, pending_events, stale_decisions
 
 logger = logging.getLogger(__name__)
 
@@ -44,15 +46,9 @@ UPGRADE_REPAIR_VERSION = "4435"
 UPGRADE_MARKER_KEY = f"ctem:executor-refile-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-executor-refile-repair"
 #: The ``loop_requested`` reason of the stranded-case repair; ends with :data:`~app.services.ctem.cases.agent_decisions.REFILE_MARKER`.
-STRANDED_REASON = "a flagged decision was cancelled before its replacement could be filed (#4435) " + agent_decisions.REFILE_MARKER
-
-
-
-
-
-
-
-
+STRANDED_REASON = (
+    "a flagged decision was cancelled before its replacement could be filed (#4435) " + agent_decisions.REFILE_MARKER
+)
 
 
 def stranded_keys(cancelled: dict[str, datetime], newest: dict[str, datetime]) -> list[str]:
@@ -81,9 +77,6 @@ async def repair_stranded_refiles(db: Any, *, now: datetime | None = None) -> di
     """
     from app.models.ctem_case import OPEN_STATES, CtemCase
     from app.models.work_item import WorkItem
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.scoping import case_history, loop_requests, pending_events
-    from app.services.ctem.scoping.stale_decisions import case_id_of_key
     from app.services.work_item_case_decision_fold import is_platform_cancel
 
     at = now or datetime.now(UTC)
@@ -106,7 +99,7 @@ async def repair_stranded_refiles(db: Any, *, now: datetime | None = None) -> di
     for row in rows:
         if is_platform_cancel(row.payload) or not isinstance(row.created_at, datetime):
             continue
-        case_id = str(case_id_of_key(row.correlation_key) or "")
+        case_id = str(stale_decisions.case_id_of_key(row.correlation_key) or "")
         if not case_id:
             continue
         counts["cancelled"] += 1
@@ -136,7 +129,9 @@ async def repair_stranded_refiles(db: Any, *, now: datetime | None = None) -> di
             continue
         counts["stranded"] += 1
         history = (await case_history.events_of(db, [case.id])).get(case.id, [])
-        if loop_requests.request_loop(db, pending, case, actor=SYSTEM_ACTOR, reason=STRANDED_REASON, history=history, now=at):
+        if loop_requests.request_loop(
+            db, pending, case, actor=system_actor.SYSTEM_ACTOR, reason=STRANDED_REASON, history=history, now=at
+        ):
             counts["requested"] += 1
     return counts
 
@@ -170,7 +165,6 @@ async def run_upgrade_repair() -> dict[str, int]:
     loop events are raised after the commit. Never raises; answers the counts.
     """
     from app.core.database import async_session
-    from app.services.ctem.cases import case_publish
 
     totals: dict[str, int] = {}
     try:

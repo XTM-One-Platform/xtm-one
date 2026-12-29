@@ -51,9 +51,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_surface_observation import CtemSurfaceObservation
 from app.models.ctem_surface_pass import CtemSurfacePass
-from app.services.ctem.cases import observed_hosts
-from app.services.ctem.scoping import surface_source
+from app.services.ctem.cases import (
+    case_delete,
+    case_publish,
+    case_topics,
+    close_cancel,
+    observed_hosts,
+    signal_admission,
+    signal_record,
+    validation_record,
+)
+from app.services.ctem.core import check_results, system_actor
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import (
+    case_history,
+    open_cases,
+    pending_events,
+    same_upgrade,
+    scope_gate_store,
+    surface_source,
+)
+from app.services.ctem.signals import case_link, signal_sources
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals.signal_sources import SURFACE_READERS
+from app.services.ctem.surface import crypto_store as ctem_crypto_store
+from app.services.ctem.surface import pqc_readiness
 from app.services.ctem.surface import surface_crypto as crypto
 from app.services.ctem.surface.surface_crypto import TlsPosture
 
@@ -713,7 +735,6 @@ async def release_pass_held(
     answers the count by path and writes nothing. A rollback discards held signals instead.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.scoping.scope_gate_store import UNDECIDED_GRACE
 
     at = now or datetime.now(UTC)
     rows = list(
@@ -735,7 +756,7 @@ async def release_pass_held(
         for row in rows:
             row.state = "new"
             row.decision = {"released": {"from": CAP_HELD_REASON_CODE, "at": at.isoformat()}}
-            row.updated_at = at - UNDECIDED_GRACE - timedelta(seconds=1)
+            row.updated_at = at - scope_gate_store.UNDECIDED_GRACE - timedelta(seconds=1)
             row.gate_attempted_at = row.updated_at  # #4972: the recheck clock, past the grace too
         await db.flush()
     return {
@@ -814,8 +835,6 @@ def signal_source(saw: Iterable[str], provider: str) -> tuple[str, dict[str, Any
     The signal names the providers that saw its host, never the pass's joined key: ``censys`` when
     only Censys's read saw it, ``shodan+censys`` only when both did (read as a list, #4013). The
     signal sources view counts it under each provider's own ``<provider>:pass`` key (#2436, #2543)."""
-    from app.services.ctem.signals import signals as ctem_signals
-
     named = list(dict.fromkeys(p for p in saw if p)) or pass_providers(provider)
     if not named:
         return provider, {ctem_signals.SOURCE_KEY_EVIDENCE: f"{provider}:pass"}
@@ -896,9 +915,7 @@ async def run_pass(
         row.signalled = _still_holding(row.signalled or [], obs)
     await db.flush()
 
-    from app.services.ctem.signals.signal_sources import excluded_for
-
-    excluded = await excluded_for(db, organization_id, profile)
+    excluded = await signal_sources.excluded_for(db, organization_id, profile)
     seen_by = {observed_hosts.host_key(obs.host): list(obs.providers or [reader.provider]) for obs in observations}
     counts: dict[str, Any] = {"observed": len(observations), "recorded": 0}
     # #3950: past the per-pass cap, drift and new-exposure findings are recorded held for review.
@@ -1049,10 +1066,6 @@ async def _record_findings(
     *hold* (#3950, the per-pass cap): a new signal is put on the watchlist with the reason code
     :data:`CAP_HELD_REASON_CODE`, no gate run and no case opened, counted under ``pass_cap_held`` and
     ``pass_cap_held_by_path``; :func:`release_pass_held` sends them to the gate."""
-    from app.services.ctem.cases import signal_admission, signal_record
-    from app.services.ctem.scoping import pending_events
-    from app.services.ctem.signals import signals as ctem_signals
-
     pending = pending_events.PendingEvents()
     counts.setdefault("recorded", 0)
     for finding in findings:
@@ -1124,14 +1137,13 @@ MEASURED_READ_CAP = 2000
 async def _measured_verdicts(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, str]:
     """Endpoint key to the key exchange class an OpenAEV ``tls-pqc`` result measured (latest wins)."""
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.surface import pqc_readiness as readiness
 
     rows = (
         await db.execute(
             select(CtemSignal.evidence)
             .where(
                 CtemSignal.organization_id == organization_id,
-                cast(CtemSignal.evidence, Text).contains(f'"{readiness.MEASURED_EVIDENCE}"'),
+                cast(CtemSignal.evidence, Text).contains(f'"{pqc_readiness.MEASURED_EVIDENCE}"'),
             )
             .order_by(CtemSignal.last_seen_at.asc())
             .limit(MEASURED_READ_CAP)
@@ -1139,7 +1151,7 @@ async def _measured_verdicts(db: AsyncSession, organization_id: uuid.UUID) -> di
     ).scalars()
     out: dict[str, str] = {}
     for evidence in rows:
-        found = readiness.measured_of(evidence)
+        found = pqc_readiness.measured_of(evidence)
         if found is not None:
             out[found[0]] = found[1]
     return out
@@ -1147,8 +1159,6 @@ async def _measured_verdicts(db: AsyncSession, organization_id: uuid.UUID) -> di
 
 async def _stored_components(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, list[Any]]:
     """The stored cryptographic inventories by host key (#3976); none when they cannot be read."""
-    from app.services.ctem.surface import crypto_store as ctem_crypto_store
-
     try:
         return await ctem_crypto_store.load_components(db, organization_id)
     except Exception:  # an unreadable inventory leaves the readiness as the TLS reading states it
@@ -1166,8 +1176,6 @@ async def _readiness_findings(
     provider: str,
 ) -> dict[str, Any]:
     """The readiness findings of a pass (one per group with debt) and the groups with none."""
-    from app.services.ctem.surface import pqc_readiness as readiness
-
     domains = list(getattr(profile, "owned_domains", []) or [])
     declared = observed_hosts.declared_hosts(profile)
     postures: dict[str, dict[str, TlsPosture]] = {}
@@ -1179,7 +1187,7 @@ async def _readiness_findings(
         found = _postures(obs.ports) if host and host not in out_of_scope else {}
         if not found:
             continue
-        group = readiness.group_of(host, observed_hosts.declared_match(declared, host, obs.ip)[0], domains)
+        group = pqc_readiness.group_of(host, observed_hosts.declared_match(declared, host, obs.ip)[0], domains)
         kept: dict[str, TlsPosture] = {}
         for port_key, posture in found.items():
             if crypto.ip_level(posture):
@@ -1197,9 +1205,9 @@ async def _readiness_findings(
     for host in components:
         if host in out_of_scope:
             continue
-        groups.setdefault(host, readiness.group_of(host, observed_hosts.declared_match(declared, host)[0], domains))
+        groups.setdefault(host, pqc_readiness.group_of(host, observed_hosts.declared_match(declared, host)[0], domains))
     components = {h: c for h, c in components.items() if h not in out_of_scope}
-    rolled = readiness.rollup(
+    rolled = pqc_readiness.rollup(
         postures, groups, await _measured_verdicts(db, organization_id) if postures else {}, components
     )
     candidates: list[Finding] = []
@@ -1211,7 +1219,7 @@ async def _readiness_findings(
                 ready.append(name)
             continue
         evidence = {"source": surface_source.SOURCE, "provider": provider, "passive": True, **debt.evidence()}
-        candidates.append(Finding("new_exposure", name, debt.title(), readiness.DETAIL, evidence))
+        candidates.append(Finding("new_exposure", name, debt.title(), pqc_readiness.DETAIL, evidence))
     stored = await _stored_fingerprints(db, organization_id, [f.dedupe_key for f in candidates])
     # The same debt set as the stored signal records nothing: a second pass changes nothing.
     findings = [f for f in candidates if stored.get(f.dedupe_key) != f.evidence["pqc_readiness"]["fingerprint"]]
@@ -1230,7 +1238,6 @@ async def _stored_fingerprints(db: AsyncSession, organization_id: uuid.UUID, key
     if not keys:
         return {}
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.signals import signals as ctem_signals
 
     rows = await db.execute(
         select(CtemSignal.dedupe_key, CtemSignal.evidence).where(
@@ -1253,22 +1260,17 @@ async def _close_ready_groups(
     """A group whose every endpoint now reads hybrid closes its open readiness case on a passing retest."""
     if not ready:
         return 0
-    from app.services.ctem.cases import validation_record
-    from app.services.ctem.core.check_results import RESCAN_KIND
-    from app.services.ctem.scoping import open_cases
-    from app.services.ctem.surface import pqc_readiness as readiness
-
     closed = 0
     for name in ready:
-        case = await open_cases.open_case_for_key(db, organization_id, "cyber", readiness.case_key(name))
+        case = await open_cases.open_case_for_key(db, organization_id, "cyber", pqc_readiness.case_key(name))
         if case is None:
             continue
         await validation_record.record_validation(
             db,
             case,
             provider=surface_source.SOURCE,
-            kind=RESCAN_KIND,
-            ref=f"pqc_readiness:{readiness.case_key(name)}@{now.isoformat()}",
+            kind=check_results.RESCAN_KIND,
+            ref=f"pqc_readiness:{pqc_readiness.case_key(name)}@{now.isoformat()}",
             result="passed",
             conclusive=True,
             note=f"every TLS endpoint of {name} reads a post-quantum hybrid key exchange",
@@ -1357,7 +1359,6 @@ async def reraise_held(db: AsyncSession, *, now: datetime | None = None) -> dict
     the last pass saw still exist. Each re-raised key replaces its mark, so the next pass that
     sees the host dedupes on it. ``None`` when the pass is off.
     """
-    from app.services.ctem.signals.signal_sources import excluded_for
     from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
@@ -1399,7 +1400,7 @@ async def reraise_held(db: AsyncSession, *, now: datetime | None = None) -> dict
         rows=rows,
         provider=_baseline_provider(rows),
         at=at,
-        excluded=await excluded_for(db, primary.id, profile),
+        excluded=await signal_sources.excluded_for(db, primary.id, profile),
         seen_by={},
         counts=counts,
     )
@@ -1561,7 +1562,6 @@ async def reraise_baseline(
     known baseline. A host matching ``attack_surface.excluded_hosts`` is excluded with its pattern.
     The answer pages the whole decision list by *offset* (``RERAISE_PAGE`` per page).
     """
-    from app.services.ctem.signals.signal_sources import excluded_for
     from app.services.organization import profile as org_context
 
     _profile_row, profile = await org_context.current_profile(db, organization_id)
@@ -1632,7 +1632,7 @@ async def reraise_baseline(
         rows=rows,
         provider=_baseline_provider(rows),
         at=now or datetime.now(UTC),
-        excluded=await excluded_for(db, organization_id, profile),
+        excluded=await signal_sources.excluded_for(db, organization_id, profile),
         seen_by={},
         counts=counts,
     )
@@ -1803,7 +1803,6 @@ async def repair_partial_read_new_hosts(
     The caller commits; *dry_run* answers what it would discard and writes nothing.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.signals.signals import SYSTEM_ACTOR
 
     at = now or datetime.now(UTC)
     rows = (
@@ -1811,7 +1810,7 @@ async def repair_partial_read_new_hosts(
             await db.execute(
                 select(CtemSignal).where(
                     CtemSignal.organization_id == organization_id,
-                    CtemSignal.recorded_by == SYSTEM_ACTOR,
+                    CtemSignal.recorded_by == ctem_signals.SYSTEM_ACTOR,
                     CtemSignal.trigger_path == "surface_drift",
                     CtemSignal.state.in_(_REPAIRABLE_STATES),
                     CtemSignal.dedupe_key.like(f"%:{surface_source.SOURCE}:%:new_host"),
@@ -1917,14 +1916,6 @@ async def rollback_provider_added_pass(
     """
     from app.models.ctem_case import OPEN_STATES, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.cases import case_topics
-    from app.services.ctem.cases.case_delete import cancel_case_work
-    from app.services.ctem.cases.close_cancel import answer_open_evidence_requests
-    from app.services.ctem.core import system_actor
-    from app.services.ctem.risks import case_events
-    from app.services.ctem.scoping import case_history, open_cases, pending_events, same_upgrade
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-    from app.services.ctem.signals.signals import SYSTEM_ACTOR
 
     at = now or datetime.now(UTC)
     found = provider_added_pass(await _passes(db, organization_id), pass_at)
@@ -1939,7 +1930,7 @@ async def rollback_provider_added_pass(
                 select(CtemSignal)
                 .where(
                     CtemSignal.organization_id == organization_id,
-                    CtemSignal.recorded_by == SYSTEM_ACTOR,
+                    CtemSignal.recorded_by == ctem_signals.SYSTEM_ACTOR,
                     CtemSignal.lens == "outside",
                     CtemSignal.trigger_path.in_(ROLLBACK_PATHS),
                     CtemSignal.first_seen_at == pass_at_utc,
@@ -1971,7 +1962,7 @@ async def rollback_provider_added_pass(
             .scalars()
             .all()
         )
-        ours = [m for m in members if m.source == SIGNAL_SOURCE and m.external_id in rolled]
+        ours = [m for m in members if m.source == case_link.SIGNAL_SOURCE and m.external_id in rolled]
         others = [m for m in members if m not in ours]
         if dry_run:
             (kept_open if others else closed).append(str(case_id))
@@ -1987,7 +1978,7 @@ async def rollback_provider_added_pass(
                     system_actor.SYSTEM_ACTOR,
                     "issue_closed",
                     at,
-                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{case_link.SIGNAL_SOURCE}:{member.external_id}",
                     evidence=ROLLBACK_EVIDENCE,
                     reason=reason,
                 )
@@ -1997,7 +1988,7 @@ async def rollback_provider_added_pass(
             continue
         db.add(case_history.transition(case, "resolved", at, reason=reason, evidence=ROLLBACK_EVIDENCE))
         case.resolution_kind = same_upgrade.NOT_RELEVANT
-        items, _ = await cancel_case_work(
+        items, _ = await case_delete.cancel_case_work(
             db,
             case,
             item_result=f"Cancelled: CTEM case {case.id} closed as not relevant, {reason}.",
@@ -2005,7 +1996,7 @@ async def rollback_provider_added_pass(
             now=at,
         )
         cancelled_items += len(items)
-        await answer_open_evidence_requests(db, case, now=at)
+        await close_cancel.answer_open_evidence_requests(db, case, now=at)
         closed.append(str(case.id))
         pending.add(
             case_topics.CASE_RESOLVED,
@@ -2318,8 +2309,6 @@ async def _clear_failures() -> None:
 
 async def run_due_pass(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> dict[str, Any]:
     """The pass once its slot is taken: read, diff, record, commit (``attack_surface_pass.scheduled_pass``)."""
-    from app.services.ctem.cases import case_publish
-
     surface = profile.attack_surface
     completed = False
     try:

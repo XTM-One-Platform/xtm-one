@@ -33,6 +33,10 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.assets import opaque_ids
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.core import system_actor
+from app.services.ctem.risks import case_events, close_reasons
 
 logger = logging.getLogger(__name__)
 
@@ -57,14 +61,12 @@ def kept_unmatched(values: Iterable[Any], held: Callable[[str], bool]) -> list[s
     A value is dropped when it is an opaque device identifier or when *held* (the merged inventory read
     by device id, serial and source id) answers an asset for it.
     """
-    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
-
     out: dict[str, str] = {}
     for value in values:
         if not isinstance(value, str) or not value.strip():
             continue
         name = value.strip()
-        if is_opaque_identifier(name) or held(name):
+        if opaque_ids.is_opaque_identifier(name) or held(name):
             continue
         out.setdefault(name, name)
     return list(out.values())
@@ -93,14 +95,11 @@ def open_question_hosts(asked: Iterable[Any], evidence: str | None, resolved_at:
 
     *asked* are the case's ``evidence_request`` events; only those at or before *resolved_at* count.
     """
-    from app.services.ctem.cases.case_unaffected_close import _aware, unweighed_hosts
-    from app.services.ctem.risks.close_reasons import Verdict
-
-    bound = _aware(resolved_at)
-    before = [e for e in asked if bound is None or (_aware(getattr(e, "at", None)) or bound) <= bound]
-    before.sort(key=lambda e: _aware(getattr(e, "at", None)) or datetime.min.replace(tzinfo=UTC))
-    verdicts = [Verdict(name, "", "") for name in weighed_names(evidence)]
-    return unweighed_hosts(before, verdicts)
+    bound = close._aware(resolved_at)
+    before = [e for e in asked if bound is None or (close._aware(getattr(e, "at", None)) or bound) <= bound]
+    before.sort(key=lambda e: close._aware(getattr(e, "at", None)) or datetime.min.replace(tzinfo=UTC))
+    verdicts = [close_reasons.Verdict(name, "", "") for name in weighed_names(evidence)]
+    return close.unweighed_hosts(before, verdicts)
 
 
 async def _signal_batch(db: AsyncSession, after: Any) -> list[Any]:
@@ -164,7 +163,6 @@ async def rewrite_unmatched(db: AsyncSession, *, after: Any = None) -> tuple[dic
 async def _case_candidates(db: AsyncSession, after: Any) -> list[Any]:
     """Up to :data:`BATCH` resolved cases the unaffected-close pass resolved that carry an evidence request."""
     from app.models.ctem_case import CtemCase, CtemCaseEvent
-    from app.services.ctem.cases import case_unaffected_close as close
 
     asked = select(CtemCaseEvent.case_id).where(CtemCaseEvent.kind == "evidence_request")
     query = select(CtemCase).where(
@@ -183,9 +181,6 @@ async def note_open_questions(
 ) -> tuple[dict[str, int], Any, bool]:
     """Pass 2 on one batch: ``(counts, last id read, done)``. The caller commits."""
     from app.models.ctem_case import CtemCaseEvent
-    from app.services.ctem.cases import case_unaffected_close as close
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
 
     now = now or datetime.now(UTC)
     counts = {"cases_read": 0, "cases_noted": 0}
@@ -211,7 +206,7 @@ async def note_open_questions(
         if (
             last is None
             or last.to_value != "resolved"
-            or last.actor != SYSTEM_ACTOR
+            or last.actor != system_actor.SYSTEM_ACTOR
             or not str(last.reason or "").startswith(close.EVIDENCE)
         ):
             continue
@@ -223,7 +218,11 @@ async def note_open_questions(
             f"Resolved on its members alone while an evidence request about {', '.join(hosts)} was unanswered "
             "(#6306: the close now waits for that answer); not reopened, the request names a host, not an exposure"
         )
-        db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, from_value=NOTE_MARKER, reason=line[:_NOTE_MAX]))
+        db.add(
+            case_events.case_event(
+                case.id, system_actor.SYSTEM_ACTOR, "note", now, from_value=NOTE_MARKER, reason=line[:_NOTE_MAX]
+            )
+        )
         counts["cases_noted"] += 1
     if counts["cases_noted"]:
         await db.flush()

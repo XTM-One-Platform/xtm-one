@@ -22,8 +22,9 @@ from app.models.agent import Agent
 from app.models.decision import Decision
 from app.models.group import Group
 from app.models.user import User
-from app.services.ctem.cases import gate_keys
+from app.services.ctem.cases import case_audit, gate_keys, open_gates
 from app.services.ctem.decisions import case_gate_records as gates
+from app.services.ctem.decisions import gate_order as ctem_gate_order
 
 
 def _uuid(value: Any) -> uuid.UUID | None:
@@ -166,14 +167,10 @@ async def gate_records(
         if event.get("kind") == "gate" and event.get("actor_type") == "agent" and event.get("actor"):
             ids["agent"].add(event["actor"])
     names = await _names(db, ids, viewer_id)
-    from app.services.ctem.cases import open_gates
-    from app.services.ctem.cases.case_audit import GATE_PHASE
-    from app.services.ctem.decisions import gate_order as ctem_gate_order
-
     # Whether each gate's decision exists at all, whoever may read it (#1954): keys only, never content.
     if open_keys is None:
         open_keys = await open_gates.open_gate_item_keys(db, case_id)
-    filed = {gate: ctem_gate_order.waited_refusal(gate, case_id, open_keys) is None for gate in GATE_PHASE}
+    filed = {gate: ctem_gate_order.waited_refusal(gate, case_id, open_keys) is None for gate in case_audit.GATE_PHASE}
     # The open decision of each gate (#4643): the record resolves to it, as get_ctem_case.pending_decisions reads it.
     records = gates.resolve(history, decisions, names=names, filed=filed, open_items=gates.open_gate_items(items))
     gates.attach(history, records)
@@ -189,8 +186,6 @@ async def other_decisions(
     when the caller read it already, #3164); each item is then read with the viewer's own
     work-item visibility, so a decision the viewer may not read is never served.
     """
-    from app.services.ctem.cases import open_gates
-
     if open_keys is None:
         open_keys = await open_gates.open_gate_item_keys(db, case_id)
     keys = sorted(k for k in open_keys if gates.other_key(k, case_id))

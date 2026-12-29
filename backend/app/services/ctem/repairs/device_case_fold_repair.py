@@ -69,7 +69,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.cases import case_cves as ctem_case_cves
+from app.services.ctem.cases import (
+    case_fold,
+    case_publish,
+    control_cases,
+    control_members,
+    device_patch_folds,
+    duplicate_merge,
+)
+from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.risks import case_events, case_keys
+from app.services.ctem.scoping import case_fix, fix_resolution, join_keys, pending_events, stale_decisions
+from app.services.ctem.signals import signals as ctem_signals
 
 logger = logging.getLogger(__name__)
 
@@ -139,10 +152,6 @@ async def note_accepted_devices(db: AsyncSession, vertical: str, now: datetime) 
     The accepted case keeps its state, its devices and their signals: nothing moves. Only the note is
     written, so a reader of the CVE case sees the device and why it is not on the card.
     """
-    from app.services.ctem.cases import device_patch_folds
-    from app.services.ctem.risks import case_events, case_keys
-    from app.services.ctem.scoping import join_keys
-
     accepted = list(
         (
             await db.execute(
@@ -200,8 +209,6 @@ async def note_accepted_devices(db: AsyncSession, vertical: str, now: datetime) 
 
 def _finding_cves(reason: str | None) -> list[str]:
     """The CVEs a ``side_finding`` event's finding names (its ``cves`` field, else its text), in order (pure)."""
-    from app.services.ctem.cases import case_cves as ctem_case_cves
-
     try:
         finding = json.loads(reason or "")
     except ValueError:
@@ -221,10 +228,7 @@ def signal_cve_plan(evidence: Any, history_cves: list[str], case_cves: list[str]
     is keyed on, else the first CVE its summary names: the CVE it was opened for. Every other CVE its
     summary names is a sighting a later read wrote over it, and gets its own row.
     """
-    from app.services.ctem.cases import case_cves as ctem_case_cves
-    from app.services.ctem.signals.signals import evidence_cves
-
-    if evidence_cves(evidence):
+    if ctem_signals.evidence_cves(evidence):
         return "", []
     summary = ctem_case_cves.text_cves(evidence)
     keep = (history_cves or (case_cves if len(case_cves) == 1 else []) or summary or [""])[0]
@@ -304,9 +308,6 @@ async def repair_signal_cves(db: AsyncSession, vertical: str, now: datetime) -> 
     (its relevance bar included) instead of it overwriting the CVE of the first. A row already holding
     that key is not written twice. Answers ``{"signals_repaired": n, "signals_split": m}``.
     """
-    from app.services.ctem.risks import case_keys
-    from app.services.ctem.scoping import pending_events
-
     rows: list[tuple[Any, Any]] = list(
         (
             await db.execute(
@@ -320,9 +321,8 @@ async def repair_signal_cves(db: AsyncSession, vertical: str, now: datetime) -> 
             )
         ).tuples()
     )
-    from app.services.ctem.signals.signals import evidence_cves
 
-    rows = [(s, keys) for s, keys in rows if not evidence_cves(s.evidence)]
+    rows = [(s, keys) for s, keys in rows if not ctem_signals.evidence_cves(s.evidence)]
     out = {"signals_repaired": 0, "signals_split": 0}
     if not rows:
         return out
@@ -390,25 +390,21 @@ async def repair_signal_cves(db: AsyncSession, vertical: str, now: datetime) -> 
 
 
 def _age(case: Any) -> tuple[datetime, str]:
-    from app.services.ctem.core import clock
-
     created = clock.as_utc(getattr(case, "created_at", None)) or datetime.max.replace(tzinfo=UTC)
     return created, str(case.id)
 
 
 def _cve_keys(case: Any) -> list[str]:
     """The CVE ids *case* is keyed on (canonical ``patch:vulnerability/cve-...`` keys), upper case (pure)."""
-    from app.services.ctem.risks import case_keys
-
     keys = (case_keys.canonical_key(k) for k in getattr(case, "keys", None) or [] if isinstance(k, str))
     found = [k.removeprefix("patch:vulnerability/").upper() for k in keys if k.startswith("patch:vulnerability/cve-")]
     return list(dict.fromkeys(found))
 
 
 def _device_keys(case: Any) -> list[str]:
-    from app.services.ctem.risks import case_keys
-
-    return [k for k in getattr(case, "keys", None) or [] if isinstance(k, str) and k.startswith(case_keys.DEVICE_KEY_PREFIX)]
+    return [
+        k for k in getattr(case, "keys", None) or [] if isinstance(k, str) and k.startswith(case_keys.DEVICE_KEY_PREFIX)
+    ]
 
 
 def is_rekeyed_survivor(case: Any) -> bool:
@@ -485,9 +481,6 @@ async def _case_reads(
         return {}
     from types import SimpleNamespace
 
-    from app.services.ctem.risks import case_keys
-    from app.services.ctem.scoping import fix_resolution
-
     rows = (
         await db.execute(
             select(
@@ -541,11 +534,11 @@ async def _fold_all(
     counts: dict[str, int],
 ) -> int:
     """Fold each ``(survivor, others, extra key)``, urgency kept, cards superseded; how many cases folded."""
-    from app.services.ctem.cases import case_fold
-
     folded = 0
     for survivor, others, extra_key in folds:
-        if not await case_fold.fold_keeping_urgency(db, survivor.organization_id, vertical, survivor, others, reason, now):
+        if not await case_fold.fold_keeping_urgency(
+            db, survivor.organization_id, vertical, survivor, others, reason, now
+        ):
             continue
         if extra_key and extra_key not in (survivor.keys or []):
             survivor.keys = [*(survivor.keys or []), extra_key]
@@ -607,11 +600,6 @@ async def refresh_stale_cards(
     """
     from sqlalchemy import func
 
-    from app.services.ctem.cases import case_fold
-    from app.services.ctem.core import clock
-    from app.services.ctem.risks import case_keys
-    from app.services.ctem.scoping.stale_decisions import open_decisions
-
     survivors = [
         c for c in await _open_cases(db, vertical) if _device_keys(c) and len(c.keys or []) > len(_device_keys(c))
     ]
@@ -641,7 +629,7 @@ async def refresh_stale_cards(
         if len(devices) < 2:
             continue
         stale = None
-        for item in await open_decisions(db, str(case.id)):
+        for item in await stale_decisions.open_decisions(db, str(case.id)):
             if str(getattr(item, "correlation_key", "") or "") != f"{case_fold.REMEDIATION_DECISION_PREFIX}{case.id}":
                 continue
             filed = clock.as_utc(getattr(item, "created_at", None))
@@ -666,9 +654,6 @@ async def reconcile_control_cases(
     (:func:`control_members.record_control_members`); a case whose members changed has its open card
     superseded and the loop asked once, so the card never names a device the read shows healthy.
     """
-    from app.services.ctem.cases import case_fold, control_cases, control_members
-    from app.services.ctem.scoping import case_fix
-
     changed = 0
     for case in await _open_cases(db, vertical):
         key = control_cases.control_case_key(case)
@@ -690,15 +675,14 @@ async def repair_vertical(db: AsyncSession, vertical: str, *, now: datetime | No
 
     The caller commits, then publishes ``out["pending"]``.
     """
-    from app.services.ctem.cases import duplicate_merge
-    from app.services.ctem.scoping import pending_events
-
     at = now or datetime.now(UTC)
     pending = pending_events.PendingEvents()
     counts: dict[str, int] = {}
     repointed = await repoint_orphan_signals(db, vertical)
     signals = await repair_signal_cves(db, vertical, at)
-    merged = await duplicate_merge.merge_open_duplicates(db, vertical=vertical, events=pending, now=at, fold_counts=counts)
+    merged = await duplicate_merge.merge_open_duplicates(
+        db, vertical=vertical, events=pending, now=at, fold_counts=counts
+    )
     await db.flush()
     refolded = await refold_rekeyed_survivors(db, vertical, pending, at, counts)
     await db.flush()
@@ -753,7 +737,6 @@ async def run_upgrade_repair() -> dict[str, int]:
     events. Recorded only when no vertical failed. Answers the summed counts.
     """
     from app.core.database import async_session
-    from app.services.ctem.cases import case_publish
 
     totals: dict[str, int] = dict.fromkeys(COUNTS, 0)
     try:

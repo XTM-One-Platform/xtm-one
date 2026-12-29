@@ -17,9 +17,6 @@ order = [
     "repairs",
 ]
 
-# The layers without a cycle: their modules import CTEM code at the top of the file only.
-settled = ["core"]
-
 # The modules outside CTEM that call a one-time repair, by path under app/.
 repair_callers = [
     "api/v1/ctem_signals.py",

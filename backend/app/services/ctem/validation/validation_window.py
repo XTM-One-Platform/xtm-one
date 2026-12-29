@@ -33,7 +33,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.integrations.providers.openaev import paths
-from app.services.ctem.cases import validation_state
+from app.services.ctem.cases import case_routing, openaev_events, validation_state
+from app.services.ctem.core import product_credentials, system_actor
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.validation import validation_healthcheck
 
 logger = logging.getLogger(__name__)
 
@@ -51,8 +54,6 @@ MAX_ASSETS = 50
 MAX_INJECTS = 200
 
 Read = Callable[[str], Awaitable[Any]]
-
-
 
 
 def _rows(payload: Any) -> list[dict[str, Any]]:
@@ -183,10 +184,9 @@ async def executions_at_record(db: Any, user_id: str, simulation_id: str | None)
         return None, False
     try:
         from app.integrations.providers.openaev._common import _api
-        from app.services.ctem.core.product_credentials import user_creds
 
         # release False: the validation write's transaction stays open under this read.
-        cred = await user_creds(db, str(user_id), "openaev", release=False)
+        cred = await product_credentials.user_creds(db, str(user_id), "openaev", release=False)
         if cred is None:
             return None, True
         base_url, headers = cred
@@ -217,15 +217,13 @@ async def control_measurability(user_id: str, inject_id: str) -> tuple[set[str],
         from app.core.database import async_session
         from app.integrations.providers.openaev import scenario_reads
         from app.integrations.providers.openaev.expectation_coverage import read_registered_types, split_measurable
-        from app.services.ctem.core.product_credentials import user_creds
-        from app.services.ctem.validation.validation_healthcheck import _scope_like_the_tools
 
         async with async_session() as db:
-            cred = await user_creds(db, str(user_id), "openaev")
+            cred = await product_credentials.user_creds(db, str(user_id), "openaev")
             if cred is None:
                 return set(), set()
             base_url, headers = cred
-            await _scope_like_the_tools(db, str(user_id), base_url, headers)
+            await validation_healthcheck._scope_like_the_tools(db, str(user_id), base_url, headers)
         resp, err = await scenario_reads.inject(
             base_url, headers, quote(inject_id, safe=""), "read a gap's expectations"
         )
@@ -324,8 +322,6 @@ def _launched_by() -> dict[str, str | None]:
     return {"agent_id": str(scope.agent_id), "run_id": str(scope.run_id) if scope.run_id else None}
 
 
-
-
 async def _keep_window(window: Mapping[str, Any]) -> None:
     try:
         from app.core.redis import redis_client
@@ -335,10 +331,6 @@ async def _keep_window(window: Mapping[str, Any]) -> None:
         )
     except Exception:
         logger.warning("CTEM validation window of %s not kept", window.get("simulation_id"), exc_info=True)
-
-
-
-
 
 
 def window_reason(window: Mapping[str, Any]) -> str:
@@ -365,9 +357,6 @@ async def write_history(
 
     from app.core.database import async_session
     from app.models.ctem_case import CtemCase, CtemCaseEvent
-    from app.services.ctem.cases.openaev_events import PROVIDER, matching_cases
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.scoping.pending_events import case_data
 
     out: list[dict[str, Any]] = []
     async with (sessions or async_session)() as db:
@@ -382,13 +371,13 @@ async def write_history(
                 seen.add(str(own.id))
                 cases.append(own)
         for resource_id in resource_ids:
-            for case in await matching_cases(db, resource_id):
+            for case in await openaev_events.matching_cases(db, resource_id):
                 if str(case.id) not in seen:
                     seen.add(str(case.id))
                     cases.append(case)
         if not cases:
             return []
-        actor = str((window.get("launched_by") or {}).get("agent_id") or SYSTEM_ACTOR)[:64]
+        actor = str((window.get("launched_by") or {}).get("agent_id") or system_actor.SYSTEM_ACTOR)[:64]
         evidence = json.dumps(
             {k: window.get(k) for k in ("simulation_id", "scenario_id", "assets", "started_at", "planned_end")}
             | {k: window[k] for k in ("injects", "techniques", "plan_techniques", "played_source") if k in window}
@@ -402,12 +391,12 @@ async def write_history(
                     at=datetime.fromisoformat(str(window["started_at"])),
                     from_value=str(window.get("started_at"))[:300],
                     to_value=str(window.get("planned_end"))[:300],
-                    issue=f"{PROVIDER}:{window.get('simulation_id')}"[:220],
+                    issue=f"{openaev_events.PROVIDER}:{window.get('simulation_id')}"[:220],
                     reason=window_reason(window),
                     evidence=evidence,
                 )
             )
-            out.append(case_data(case))
+            out.append(pending_events.case_data(case))
         await db.commit()
     return out
 
@@ -525,10 +514,8 @@ async def _publish(window: Mapping[str, Any], cased: list[dict[str, Any]]) -> in
 
     datas = [{**data, **_started_payload(window)} for data in cased]
     if datas:
-        from app.services.ctem.cases.case_routing import stamp_owners
-
         # Exactly one fleet hears each case event: its owner (#1390).
-        await stamp_owners(datas)
+        await case_routing.stamp_owners(datas)
     else:
         datas = [{**validation_state.caseless_data(window), **_started_payload(window)}]
     raised = 0

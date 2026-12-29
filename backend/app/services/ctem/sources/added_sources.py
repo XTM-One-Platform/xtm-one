@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_added_source import ADDED_SOURCE_ORIGINS, CtemAddedSource
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, CtemSignalRoute
+from app.services.ctem.signals import evidence_pass, signal_sources, signals, source_paths
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.signal_sources import OAUTH_DEFAULT_INTEGRATION
 from app.services.ctem.signals.source_paths import INVENTORY_PASS, PATH_SOURCES
@@ -222,9 +223,7 @@ async def set_paused(db: AsyncSession, organization_id: uuid.UUID, refs: Iterabl
 
 def _forget_maps() -> None:
     """A source written: the recorders' cached exclusion maps of this pod are read again (#4686 slice 2b-ii)."""
-    from app.services.ctem.signals.signal_sources import forget_exclusions
-
-    forget_exclusions()
+    signal_sources.forget_exclusions()
 
 
 def _route_keys(provider: str) -> set[str]:
@@ -338,29 +337,24 @@ def pass_runs_on(
     ``ctem_signal_sources.bound_sources`` (the attack surface pass on its declared integrations when on, the
     evidence health pass on the one ``resolve_pass`` picks). Pure.
     """
-    from app.services.ctem.signals import evidence_pass
-    from app.services.ctem.signals.signal_sources import attack_surface_providers
-    from app.services.ctem.signals.source_paths import EVIDENCE_HEALTH_PROVIDERS
-
     out: dict[str, set[str]] = {}
     surface = profile.attack_surface
     declared = {str(i) for i in [surface.integration, *surface.integrations] if i}
-    for provider in attack_surface_providers():
+    for provider in signal_sources.attack_surface_providers():
         out[provider] = declared & set(platform.get(provider, set())) if surface.enabled else set()
     state, picked = evidence_pass.resolve_pass(profile.evidence_health, list(evidence_connected))
-    for provider in EVIDENCE_HEALTH_PROVIDERS:
+    for provider in source_paths.EVIDENCE_HEALTH_PROVIDERS:
         on = state == evidence_pass.PASS_ON and picked in platform.get(provider, set())
         out[provider] = {picked} if on else set()
     return out
 
 
 async def _pass_runs_on(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, set[str]]:
-    from app.services.ctem.signals import evidence_pass
-    from app.services.ctem.signals.signal_sources import attack_surface_providers, platform_connected_ids
-    from app.services.ctem.signals.source_paths import EVIDENCE_HEALTH_PROVIDERS
     from app.services.organization import profile as org_context
 
-    platform = await platform_connected_ids(db, attack_surface_providers() + EVIDENCE_HEALTH_PROVIDERS)
+    platform = await signal_sources.platform_connected_ids(
+        db, signal_sources.attack_surface_providers() + source_paths.EVIDENCE_HEALTH_PROVIDERS
+    )
     version = await org_context.current_version(db, organization_id)
     profile = await org_context.settings_profile(db, version)
     return pass_runs_on(profile, platform, await evidence_pass.connected_integration_ids(db))
@@ -527,10 +521,9 @@ async def list_sources(
     ).all()
     # What the recorders read (B1 of UX round 2 on #4760): a route the path settings take off records nothing, so
     # the source does not feed that path; a source whose every route is taken off is never Reading signals.
-    from app.services.ctem.signals.signal_sources import routed_maps
 
     try:
-        maps = await routed_maps(db, organization_id)
+        maps = await signal_sources.routed_maps(db, organization_id)
     except Exception:
         maps = None
     path_off, integration_off = maps if maps is not None else ({}, {})
@@ -543,7 +536,6 @@ async def list_sources(
     counts = await intake_counts(db, organization_id)
     # #5598: the signals of each source, on the Overview's definition, so the table and Top sources read the same
     # figures. A signal several providers saw counts on each of their rows (#6855), once in the signals tile.
-    from app.services.ctem.signals.signals import activity_by_integration, attribute_signals
 
     if signals_since is None:
         today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -551,7 +543,7 @@ async def list_sources(
     delivered: dict[tuple[str, str], dict[str, Any]] = {}
     if with_signals:
         try:
-            delivered = await activity_by_integration(
+            delivered = await signals.activity_by_integration(
                 db, organization_id=organization_id, recorded_by=signals_reader, since=signals_since
             )
         except Exception:
@@ -565,7 +557,7 @@ async def list_sources(
             )
         )
     ).all()
-    signals_of = attribute_signals([(p, i or "") for p, i in every], delivered)
+    signals_of = signals.attribute_signals([(p, i or "") for p, i in every], delivered)
     # #5219: what the source's findings reader did last, so a row never reads "0, no error" when nothing ran.
     runs = await last_runs(db)
     from app.services.exposure_finding_inventory import MATCH_ONLY, STATE_KEY, modes, reader_providers

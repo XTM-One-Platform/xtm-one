@@ -30,6 +30,7 @@ from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.cases import case_delete
 
 logger = logging.getLogger(__name__)
 
@@ -57,15 +58,14 @@ def result_case(result: object) -> uuid.UUID | None:
 
 def own_case(key: object, payload: object) -> uuid.UUID | None:
     """The case an item names as its own: ``case_id_of`` (payload ``case_id``, a ``ctem:`` key), else ``ctem_case_id``."""
-    from app.services.ctem.cases.case_delete import CASE_LINK_FIELD
     from app.services.work_item_ctem_case import case_id_of
 
     found = case_id_of(key, payload)
     if found is not None:
         return found
-    if isinstance(payload, dict) and payload.get(CASE_LINK_FIELD):
+    if isinstance(payload, dict) and payload.get(case_delete.CASE_LINK_FIELD):
         try:
-            return uuid.UUID(str(payload[CASE_LINK_FIELD]).strip())
+            return uuid.UUID(str(payload[case_delete.CASE_LINK_FIELD]).strip())
         except ValueError:
             return None
     return None

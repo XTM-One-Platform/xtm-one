@@ -40,6 +40,8 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.core.utils import format_exception_message
 from app.integrations.providers.openaev.copy_naming import copy_name, has_duplicate_suffix
 from app.models.ctem_case import CtemCase
+from app.services.ctem.cases import decision_notes, openaev_events
+from app.services.ctem.scoping import openaev_injects
 
 logger = logging.getLogger(__name__)
 
@@ -182,11 +184,10 @@ async def repair(db: AsyncSession, read: Read, write: Write, *, today: date | No
 async def _case_scenario(db: AsyncSession, case_id: uuid.UUID) -> str | None:
     """The case's validation scenario: its newest ``scenario`` event (#4934)."""
     from app.models.ctem_case import CtemCaseEvent
-    from app.services.ctem.cases.decision_notes import SCENARIO_KIND
 
     found = await db.scalar(
         select(CtemCaseEvent.to_value)
-        .where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == SCENARIO_KIND)
+        .where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == decision_notes.SCENARIO_KIND)
         .order_by(CtemCaseEvent.at.desc())
         .limit(1)
     )
@@ -203,15 +204,12 @@ async def _connected_integrations(db: AsyncSession) -> list[str]:
 
 
 def _io(integration_id: str) -> tuple[Read, Write]:
-    from app.services.ctem.cases.openaev_events import _read_object
-    from app.services.ctem.scoping.openaev_injects import GONE
-
     async def read(path: str) -> Any:
-        found = await _read_object(integration_id, path)
-        return MISSING if found is GONE else found
+        found = await openaev_events._read_object(integration_id, path)
+        return MISSING if found is openaev_injects.GONE else found
 
     async def write(path: str, body: dict[str, Any]) -> str | None:
-        found = await _read_object(integration_id, path, method="put", body=body)
+        found = await openaev_events._read_object(integration_id, path, method="put", body=body)
         return None if isinstance(found, dict) else "not written"
 
     return read, write

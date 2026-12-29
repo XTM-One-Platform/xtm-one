@@ -37,6 +37,13 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from app.services.ctem.cases import intake_pause
+from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
+from app.services.ctem.core import pass_records
+from app.services.ctem.scheduling import signal_purge as purge
+from app.services.ctem.sources import evidence_health as ctem_evidence_health
+from app.services.ctem.surface import attack_surface as ctem_attack_surface
+
 logger = logging.getLogger(__name__)
 
 #: The build claim: one release of the slots per build.
@@ -74,10 +81,6 @@ FINGERPRINT_KEY = "ctem:pass-release:fingerprint:{name}"
 
 
 def _modules() -> dict[str, Any]:
-    from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
-    from app.services.ctem.sources import evidence_health as ctem_evidence_health
-    from app.services.ctem.surface import attack_surface as ctem_attack_surface
-
     return {
         "attack_surface": ctem_attack_surface,
         "evidence_health": ctem_evidence_health,
@@ -87,9 +90,6 @@ def _modules() -> dict[str, Any]:
 
 async def _purge_running() -> bool:
     """Whether a purge job runs now (its status reads ``running`` or signal intake is paused)."""
-    from app.services.ctem.cases import intake_pause
-    from app.services.ctem.scheduling import signal_purge as purge
-
     try:
         status = await purge.read_status()
         return bool((status or {}).get("state") == "running" or await intake_pause.intake_paused())
@@ -165,8 +165,6 @@ async def _changed(name: str) -> tuple[bool, str | None]:
 
 
 async def _running(name: str) -> bool:
-    from app.services.ctem.core import pass_records
-
     record = await pass_records.read(name)
     return bool(record and record.get("state") == pass_records.RUNNING)
 

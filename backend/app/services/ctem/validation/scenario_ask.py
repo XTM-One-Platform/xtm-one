@@ -10,6 +10,10 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.scoping import case_history
+from app.services.ctem.validation import card_warnings, missing_scenario
+from app.services.ctem.validation import control_measurement as measurement
+from app.services.ctem.validation import validation_healthcheck as healthcheck
 from app.services.ctem.validation import validation_scenario as ctem_validation_scenario
 
 logger = logging.getLogger(__name__)
@@ -34,10 +38,6 @@ async def complete_gate_ask(
     """
     if not ask:
         return ask
-    from app.services.ctem.validation import card_warnings
-    from app.services.ctem.validation import control_measurement as measurement
-    from app.services.ctem.validation import validation_healthcheck as healthcheck
-
     # #6091: the card is completed from the agent's own effects; the unscored sentence is written again below.
     ask = healthcheck.without_unscored(ask)
 
@@ -45,7 +45,6 @@ async def complete_gate_ask(
     if case_id is None:
         return ask
     from app.models.ctem_case import CtemCase
-    from app.services.ctem.scoping import case_history
 
     try:
         case = await db.get(CtemCase, case_id)
@@ -66,9 +65,9 @@ async def complete_gate_ask(
     scoped = not atomic and ctem_validation_scenario.keeps_agent_card(ask, payload)
     if found is None and not atomic and not scoped and package and package.get("coverage_id"):
         # #4964: the coverage built no scenario yet: never a launch card on a test nobody can open.
-        from app.services.ctem.validation import missing_scenario
-
-        return ctem_validation_scenario.complete_ask(missing_scenario.scenario_missing_ask(ask, package), None, package, package.get("name"))
+        return ctem_validation_scenario.complete_ask(
+            missing_scenario.scenario_missing_ask(ask, package), None, package, package.get("name")
+        )
     # The threat is what the scenario emulates: the threat package, else the scenario itself; never
     # the case title, which names the remediation (UX round 1 of #2485).
     threat = (package or {}).get("name") or (found or {}).get("name") or None

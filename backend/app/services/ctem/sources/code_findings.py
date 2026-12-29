@@ -43,7 +43,19 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.cases import code_finding_events
+from app.services.ctem.cases import (
+    code_finding_events,
+    member_close,
+    signal_admission,
+    signal_record,
+    source_contradiction,
+)
+from app.services.ctem.cases import source_reopen as ctem_source_reopen
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
+from app.services.ctem.signals import signal_sources, source_paths
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.sources import packages
 from app.services.exposure_finding_holds import DeviceActivity
 
 logger = logging.getLogger(__name__)
@@ -183,8 +195,6 @@ async def _ids_in_a_case(db: AsyncSession, organization_id: uuid.UUID, provider:
     return {key for key in rows.scalars().all() if key}
 
 
-
-
 async def _commit_batch(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -199,7 +209,6 @@ async def _commit_batch(
     commit, so a read of 150,000 findings holds at most one batch of signals in memory, never the whole read.
     """
     from app.services import exposure_findings
-    from app.services.ctem.scoping import pending_events
 
     await exposure_findings.mark_used(
         db,
@@ -220,13 +229,12 @@ async def _routed_since(db: AsyncSession, organization_id: uuid.UUID, provider: 
     ``last_seen_at`` to that read. The next read skips them, so a cut read continues instead of restarting.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.signals.signals import SYSTEM_ACTOR
 
     rows = await db.execute(
         select(CtemSignal.source_external_id).where(
             CtemSignal.organization_id == organization_id,
             CtemSignal.source_provider == provider,
-            CtemSignal.recorded_by == SYSTEM_ACTOR,
+            CtemSignal.recorded_by == ctem_signals.SYSTEM_ACTOR,
             CtemSignal.last_seen_at >= since,
         )
     )
@@ -238,11 +246,10 @@ def _bulk_gate(enabled: bool) -> contextlib.AbstractContextManager[Any]:
     shared across the batches, and no OpenCTI read per finding (a new CVE signal is decided by ``drain_new``)."""
     if not enabled:
         return contextlib.nullcontext()
-    from app.services.ctem.scoping.scope_gate_store import local_record_time_gate, shared_reads
 
     stack = contextlib.ExitStack()
-    stack.enter_context(shared_reads())
-    stack.enter_context(local_record_time_gate())
+    stack.enter_context(ctem_scope_gate_store.shared_reads())
+    stack.enter_context(ctem_scope_gate_store.local_record_time_gate())
     return stack
 
 
@@ -251,7 +258,6 @@ async def _still_pinned(
 ) -> tuple[str, dict[str, Any]] | None:
     """``(reason, facts)`` when the dependency list still pins the package of the gone finding *key* (#4207)."""
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.sources.packages import still_listed
     from app.services.inventory.connectors.code import LABELS
 
     evidence = (
@@ -266,7 +272,7 @@ async def _still_pinned(
         )
     ).scalar_one_or_none()
     evidence = evidence if isinstance(evidence, dict) else {}
-    version = still_listed(evidence, rows)
+    version = packages.still_listed(evidence, rows)
     if version is None:
         return None
     package = str(evidence.get("affected_package") or "")
@@ -471,10 +477,6 @@ async def record_findings(
     if settings.is_copilot_like or not findings:
         return counts
     from app.services import exposure_finding_holds
-    from app.services.ctem.cases import member_close, source_contradiction
-    from app.services.ctem.cases import source_reopen as ctem_source_reopen
-    from app.services.ctem.scoping import pending_events
-    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
     from app.services.organizations import get_primary
 
     try:
@@ -487,19 +489,14 @@ async def record_findings(
 
         route = not spec.layer_only
         if route and spec.source_kind:
-            from app.services.ctem.signals.signal_sources import (
-                excluded_integrations,
-                excluded_sources,
-                integration_excluded,
-                is_excluded,
+            excluded = await signal_sources.excluded_sources(db, organization_id)
+            route = not signal_sources.is_excluded(
+                excluded, spec.trigger_path, spec.provider, spec.source_kind, spec.source_name
             )
-
-            excluded = await excluded_sources(db, organization_id)
-            route = not is_excluded(excluded, spec.trigger_path, spec.provider, spec.source_kind, spec.source_name)
             if route and spec.source_name:
                 # #6860: the caller asked for its own source, never for the one this spec records under.
-                taken_off = await excluded_integrations(db, organization_id)
-                route = not integration_excluded(
+                taken_off = await signal_sources.excluded_integrations(db, organization_id)
+                route = not signal_sources.integration_excluded(
                     taken_off, spec.provider, spec.source_kind, spec.source_name, integration_id
                 )
         projects = set(findings)
@@ -669,14 +666,9 @@ async def _route(
     #5403: called once per chunk; *routed_before* is what the earlier chunks routed, and a batch left open at the
     end of a chunk is committed with it, so no finding of a released chunk stays held.
     """
-    from app.services.ctem.cases import signal_admission, signal_record
-    from app.services.ctem.signals import signals as ctem_signals
-
     source = ""
     if spec.source_kind:
-        from app.services.ctem.signals.source_paths import source_key
-
-        source = source_key(spec.provider, spec.source_kind, spec.source_name)
+        source = source_paths.source_key(spec.provider, spec.source_kind, spec.source_name)
     routed = routed_before
     for items in findings.values():
         for finding in items:

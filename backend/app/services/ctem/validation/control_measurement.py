@@ -47,6 +47,8 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.core.card_leads import MEASUREMENT_LEAD
+from app.services.ctem.signals import signal_sources
+from app.services.ctem.validation import card_warnings
 
 logger = logging.getLogger(__name__)
 
@@ -284,9 +286,7 @@ async def complete_gate_ask(
         first = is_never_measured(case)
         warning = not_closing_warning(ask) if first else None
         if warning:
-            from app.services.ctem.validation.card_warnings import add_warning
-
-            add_warning(warning)
+            card_warnings.add_warning(warning)
         if has_line(ask) and not first:
             return ask
         days = await _max_age_days(db, getattr(case, "organization_id", None))
@@ -295,10 +295,8 @@ async def complete_gate_ask(
         return ask
     sources: list[str] = []
     if first:
-        from app.services.ctem.signals.signal_sources import measuring_sources
-
         try:
-            sources = await measuring_sources(db)
+            sources = await signal_sources.measuring_sources(db)
         except Exception:  # the line is written without the sources rather than not at all
             logger.info("CTEM measuring sources unavailable for %s", case_id, exc_info=True)
     return complete_ask(ask, days, never_measured=first, sources=sources)

@@ -38,6 +38,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.cases import case_rescope, openaev_events
+from app.services.ctem.signals import signal_listeners
+from app.services.ctem.signals import signals as ctem_signals
 
 logger = logging.getLogger(__name__)
 
@@ -56,9 +59,7 @@ Reader = Callable[[str, str], Awaitable[dict[str, Any] | None]]
 
 
 async def _read(integration_id: str, asset_id: str) -> dict[str, Any] | None:
-    from app.services.ctem.cases.openaev_events import read_asset_facts
-
-    return await read_asset_facts(integration_id, asset_id)
+    return await openaev_events.read_asset_facts(integration_id, asset_id)
 
 
 def decide(signal: Any, facts: dict[str, Any] | None) -> tuple[str, dict[str, Any] | None, str]:
@@ -104,7 +105,6 @@ def _relabel(signal: CtemSignal, exposure: dict[str, Any], label: str, facts: di
     sweep match the host on its own name before any shared address.
     """
     from app.integrations.providers.openaev.deliveries import asset_evidence
-    from app.services.ctem.signals.signal_listeners import DISPLAY_LABEL
 
     evidence = _evidence(signal)
     if signal.subject_label and "openaev_message" not in evidence:
@@ -112,16 +112,14 @@ def _relabel(signal: CtemSignal, exposure: dict[str, Any], label: str, facts: di
     evidence.update(asset_evidence(facts or {}))
     evidence.update(exposure)
     evidence["message"] = label
-    evidence[DISPLAY_LABEL] = True
+    evidence[signal_listeners.DISPLAY_LABEL] = True
     signal.evidence = evidence
     signal.subject_label = label
 
 
 def _flag(signal: CtemSignal, facts: dict[str, Any]) -> None:
-    from app.services.ctem.cases.case_rescope import NOT_SURFACE_FLAG
-
     evidence = _evidence(signal)
-    evidence[NOT_SURFACE_FLAG] = True
+    evidence[case_rescope.NOT_SURFACE_FLAG] = True
     category = str(facts.get("asset_category") or "")
     if category:
         evidence["asset_category"] = category.upper()
@@ -129,12 +127,10 @@ def _flag(signal: CtemSignal, facts: dict[str, Any]) -> None:
 
 
 def _withdraw(signal: CtemSignal, facts: dict[str, Any], at: datetime) -> None:
-    from app.services.ctem.cases.case_rescope import _rekeyed
-
     old = str(signal.dedupe_key)
     _flag(signal, facts)
     signal.evidence = {**_evidence(signal), "rescoped": REASON_CODE, "key": old}
-    signal.dedupe_key = _rekeyed(old, at)
+    signal.dedupe_key = case_rescope._rekeyed(old, at)
     signal.state = "discarded"
     category = str(facts.get("asset_category") or "unknown category").upper()
     signal.decision = {
@@ -165,10 +161,7 @@ async def redecide(
 
     ``ValueError`` on a bad cursor.
     """
-    from app.services.ctem.cases.case_rescope import _cursor
-    from app.services.ctem.signals.signals import INTEGRATION_EVIDENCE
-
-    after = _cursor(cursor)
+    after = case_rescope._cursor(cursor)
     size = max(1, min(int(limit or PAGE), PAGE))
     at = now or datetime.now(UTC)
     deadline = clock() + (DEADLINE_SECONDS if seconds is None else max(0.0, float(seconds)))
@@ -188,7 +181,7 @@ async def redecide(
             break
         read += 1
         by_state[str(signal.state)] += 1
-        integration_id = str(_evidence(signal).get(INTEGRATION_EVIDENCE) or "")
+        integration_id = str(_evidence(signal).get(ctem_signals.INTEGRATION_EVIDENCE) or "")
         asset_id = str(signal.source_external_id or "")
         facts: dict[str, Any] | None = None
         if integration_id and asset_id:

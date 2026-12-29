@@ -62,8 +62,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.ctem_surface_observation import CtemSurfaceObservation
-from app.services.ctem.cases import intake_pause
-from app.services.ctem.core import redis_connection
+from app.services.ctem.cases import case_artifacts as artifacts
+from app.services.ctem.cases import (
+    case_delete,
+    intake_pause,
+    observed_hosts,
+    refused_replay,
+    signal_joins,
+    view_generation,
+)
+from app.services.ctem.cases import cases_refresh as refresh
+from app.services.ctem.core import product_credentials, redis_connection, verticals
+from app.services.ctem.scheduling import signal_resync
+from app.services.ctem.scoping import surface_source
+from app.services.ctem.signals import signal_refused as kept_store
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.surface import attack_surface
 
 logger = logging.getLogger(__name__)
 
@@ -96,22 +110,11 @@ BUSY_DETAIL = "A purge of the signals is already running: wait for it to end."
 PURGE_FINISHED = "ctem_signal.purge_finished"
 
 
-
 class PurgeBusyError(RuntimeError):
     """A purge job already runs."""
 
 
 # ── the intake pause ────────────────────────────────────────────────────
-
-
-
-
-
-
-
-
-
-
 
 
 async def pause_intake() -> None:
@@ -168,8 +171,6 @@ async def _replay_refused(
     """#2821: record the signals refused during the pause; their counts (``replayed``, ``dropped``, ``left`` when any
     stays kept for the next replay, #2849). Never raises, never blocks the job (#2959): bounded by
     :data:`REFUSED_REPLAY_BUDGET_SECONDS` and a deadline per entry, the rest left to the background pass."""
-    from app.services.ctem.cases import refused_replay
-
     try:
         done = await refused_replay.replay(sessions, progress=progress, budget=REFUSED_REPLAY_BUDGET_SECONDS)
     except Exception:
@@ -203,13 +204,14 @@ def _signal_cases(*, keep_manual: bool = False) -> Any:
     but no signal points to it; only the demo-case delete removes it. A case that only held a
     signal never is on that event alone (#6729), as ``ctem_case_delete.origin`` reads it.
     """
-    from app.services.ctem.cases.signal_joins import signal_joined_clause
-
     named = select(CtemSignal.case_id).where(CtemSignal.case_id.is_not(None))
     member = exists().where(CtemCaseIssue.case_id == CtemCase.id, CtemCaseIssue.source == "signal")
     history = exists().where(
         CtemCaseEvent.case_id == CtemCase.id,
-        or_(signal_joined_clause(), (CtemCaseEvent.kind == "created") & CtemCaseEvent.reason.like("signal %")),
+        or_(
+            signal_joins.signal_joined_clause(),
+            (CtemCaseEvent.kind == "created") & CtemCaseEvent.reason.like("signal %"),
+        ),
     )
     found = and_(CtemCase.demo.is_(False), or_(CtemCase.id.in_(named), member, history))
     return and_(found, ~_hand_made()) if keep_manual else found
@@ -253,8 +255,6 @@ _ARTIFACT_KINDS = ("threat_package", "scenario")
 
 async def _artifacts(db: AsyncSession, cases: list[CtemCase]) -> list[dict[str, Any]]:
     """The module artifacts *cases* recorded (``ctem_case_artifacts.artifacts_of``), read before their delete."""
-    from app.services.ctem.cases import case_artifacts as artifacts
-
     if not cases:
         return []
     history: dict[uuid.UUID, list[CtemCaseEvent]] = {c.id: [] for c in cases}
@@ -273,8 +273,6 @@ async def artifact_counts(db: AsyncSession) -> dict[str, int]:
     The dry-run count: the objects the signal cases recorded, before the checks that keep
     one a person changed or the case did not create, which read the modules at the purge.
     """
-    from app.services.ctem.cases import case_artifacts as artifacts
-
     rows = await db.execute(
         select(CtemCaseEvent).where(
             CtemCaseEvent.kind.in_(_ARTIFACT_KINDS),
@@ -328,8 +326,6 @@ async def _case_batch(
     *removed* the ids of the cases deleted, by trigger path (#2880); *keep_manual* leaves
     the cases made by hand (#3114).
     """
-    from app.services.ctem.cases import case_delete
-
     wanted = _signal_cases(keep_manual=keep_manual)
     rows = list(
         (await db.execute(select(CtemCase).where(wanted).order_by(CtemCase.created_at).limit(CASE_BATCH))).scalars()
@@ -364,7 +360,6 @@ async def purge_cases(
     from sqlalchemy.exc import DBAPIError
 
     from app.models.user import User
-    from app.services.ctem.cases import case_delete
 
     total = 0
     tries = 0
@@ -428,8 +423,6 @@ async def snapshot_manual(sessions: Any, *, skip: Any = None) -> dict[str, int]:
     be kept is counted ``not_kept``. *skip* (a condition) leaves out the signals the purge does not
     delete (a case made by hand holds them, #3114).
     """
-    from app.services.ctem.signals import signal_refused as kept_store
-
     counts = {"kept": 0, "not_kept": 0}
     wanted = and_(_manual(), ~skip) if skip is not None else _manual()
     try:
@@ -511,9 +504,6 @@ async def _replay_manual(sessions: Any) -> dict[str, int]:
     good, ``manual_left`` still kept (intake paused again): the background pass replays those.
     A signal a route already brought back is the same row (same recorder and dedupe key), never a second one.
     """
-    from app.services.ctem.cases import refused_replay
-    from app.services.ctem.signals import signal_refused as kept_store
-
     counts = await refused_replay.replay(sessions, key=kept_store.MANUAL_KEY)
     return {
         "manual_replayed": int(counts.get("recorded") or 0),
@@ -559,10 +549,6 @@ async def clear_raised_state(db: AsyncSession) -> dict[str, int]:
     A raised port of path 5 or 7 also leaves its ``rearm_mark`` (#2634): when the resync's own
     pass does not complete, ``ctem_attack_surface.reraise_held`` raises it again from the mark.
     """
-    from app.services.ctem.cases.observed_hosts import host_key
-    from app.services.ctem.scoping.surface_source import SOURCE
-    from app.services.ctem.surface.attack_surface import REARM_NEW_HOST, REARMED_PATHS, rearm_mark
-
     rows = list(
         (
             await db.execute(
@@ -572,11 +558,11 @@ async def clear_raised_state(db: AsyncSession) -> dict[str, int]:
     )
     rearmed = 0
     for row in rows:
-        marker = f":{SOURCE}:{host_key(row.host)}:"
+        marker = f":{surface_source.SOURCE}:{observed_hosts.host_key(row.host)}:"
         details = [key.split(marker, 1)[1] for key in row.signalled or [] if marker in key]
         # A host still re-armed from an earlier purge (no pass saw it since) stays re-armed.
-        if "new_host" in details or REARM_NEW_HOST in (row.signalled or []):
-            row.signalled = [REARM_NEW_HOST]
+        if "new_host" in details or attack_surface.REARM_NEW_HOST in (row.signalled or []):
+            row.signalled = [attack_surface.REARM_NEW_HOST]
             rearmed += 1
             continue
         raised_ports = {d.removeprefix("port:") for d in details if d.startswith("port:")}
@@ -587,9 +573,11 @@ async def clear_raised_state(db: AsyncSession) -> dict[str, int]:
                 if not isinstance(p, dict) or f"{p.get('port')}/{p.get('transport') or 'tcp'}" not in raised_ports
             ]
         marks = [
-            rearm_mark(key)
+            attack_surface.rearm_mark(key)
             for key in row.signalled or []
-            if marker in key and key.split(":", 1)[0] in REARMED_PATHS and key.split(marker, 1)[1].startswith("port:")
+            if marker in key
+            and key.split(":", 1)[0] in attack_surface.REARMED_PATHS
+            and key.split(marker, 1)[1].startswith("port:")
         ]
         # A mark an earlier purge left that no pass consumed yet stays.
         kept = [key for key in row.signalled or [] if key.startswith("rearm:")]
@@ -652,8 +640,6 @@ async def _hold_recompute(sessions: Any) -> None:
     the purge just emptied; held, the list stays empty until a person asks for a recompute or a
     resync, or the hold ends. Never raises.
     """
-    from app.services.ctem.cases import cases_refresh as refresh
-
     try:
         async with sessions() as db:
             minutes = await refresh.interval_minutes(db)
@@ -677,8 +663,12 @@ async def read_status() -> dict[str, Any] | None:
         raw = await client.get(intake_pause.STATUS_KEY)
         if raw:
             stored: dict[str, Any] = json.loads(raw)
-            if stored.get("state") == "running" and not await intake_pause.held_by_live_process(client, await client.get(intake_pause.JOB_LOCK_KEY)):
-                paused = intake_pause.LOCAL["paused"] or await intake_pause.held_by_live_process(client, await client.get(intake_pause.PAUSE_KEY))
+            if stored.get("state") == "running" and not await intake_pause.held_by_live_process(
+                client, await client.get(intake_pause.JOB_LOCK_KEY)
+            ):
+                paused = intake_pause.LOCAL["paused"] or await intake_pause.held_by_live_process(
+                    client, await client.get(intake_pause.PAUSE_KEY)
+                )
                 return _interrupted(stored, paused=paused)
             return stored
     except Exception:
@@ -984,10 +974,8 @@ async def _preflight(status: dict[str, Any], actor_id: uuid.UUID, sessions: Any)
 
     Written before the delete step; never refuses nor stops the job.
     """
-    from app.services.ctem.scheduling.signal_resync import preflight
-
     try:
-        routes = await preflight(sessions, actor_id=actor_id, skip=status.get("skip") or ())
+        routes = await signal_resync.preflight(sessions, actor_id=actor_id, skip=status.get("skip") or ())
     except Exception:
         logger.info("CTEM signal purge %s: preflight not run", status["id"], exc_info=True)
         return
@@ -1025,15 +1013,12 @@ async def _resync_step(
     what they recorded (``counts.paths``, ``counts.routes``) stays as it was. *reraise* False
     (a resync of chosen routes with no purge, #3217) leaves the held signals alone: nothing was deleted.
     """
-    from app.services.ctem.scheduling.signal_resync import reraise_held, route_keys
-    from app.services.ctem.scheduling.signal_resync import resync as resync_all
-
     counts = status["steps"]["resync"]["counts"]
     kept = set(keep)
-    run_resync = resync or resync_all
+    run_resync = resync or signal_resync.resync
     before = counts.get("routes") or {}
     # #4290: the progress counts the chosen routes alone (a resync of routes: its ``routes``).
-    chosen = set(_chosen_routes(status)) if status.get("kind") == RESYNC_KIND else set(route_keys())
+    chosen = set(_chosen_routes(status)) if status.get("kind") == RESYNC_KIND else set(signal_resync.route_keys())
     # #4290: a kept route that read nothing by design counts as skipped, never as done.
     kept_chosen = kept & chosen
     kept_skipped = {key for key in kept_chosen if _skipped_route(before.get(key))}
@@ -1072,7 +1057,7 @@ async def _resync_step(
         if reraise and "held" not in counts:
             # The outside signals the last pass held come back first (#2634): the pass itself
             # only runs after every route, and diffs against the pre-purge pass.
-            counts["held"] = await reraise_held(sessions)
+            counts["held"] = await signal_resync.reraise_held(sessions)
             await _write_status(status)
         result = await run_resync(
             sessions=sessions,
@@ -1126,12 +1111,11 @@ def _cut_reason(status: dict[str, Any], step: str) -> str:
     reason = f"{step}: stopped by a platform restart before its end"
     if step != "resync":
         return reason
-    from app.services.ctem.scheduling.signal_resync import route_keys
 
     counts = status["steps"]["resync"]["counts"]
     done = set(counts.get("paths") or {})
     # #4290: a routes resync names only its chosen routes, never the ones it was not asked to read.
-    chosen = _chosen_routes(status) if status.get("kind") == RESYNC_KIND else list(route_keys())
+    chosen = _chosen_routes(status) if status.get("kind") == RESYNC_KIND else list(signal_resync.route_keys())
     missing = [key for key in chosen if key not in done]
     counts["not_reached"] = missing
     if not missing:
@@ -1167,8 +1151,6 @@ async def demo_held_artifact_ids(db: AsyncSession) -> set[str]:
     A demo copy carries its source's history, so its threat package and scenarios are the
     source's objects: the purge leaves the demo case, so it must leave what it shows too.
     """
-    from app.services.ctem.cases import case_artifacts as artifacts
-
     rows = await db.execute(
         select(CtemCaseEvent).where(
             CtemCaseEvent.kind.in_(_ARTIFACT_KINDS),
@@ -1200,8 +1182,6 @@ async def remove_module_artifacts(sessions: Any, actor_id: uuid.UUID, found: lis
 
     An artifact a demo case still records (#3475) is kept, named: the purge leaves demo cases.
     """
-    from app.services.ctem.cases import case_artifacts as artifacts
-
     if not found:
         return artifacts.tally([])
     try:
@@ -1214,13 +1194,12 @@ async def remove_module_artifacts(sessions: Any, actor_id: uuid.UUID, found: lis
     found, kept = split_demo_held(found, held)
     if not found:
         return artifacts.tally(kept)
-    from app.services.ctem.core.product_credentials import user_creds
 
     creds: dict[str, tuple[str, dict[str, str]] | None] = {}
     for module in sorted({a["module"] for a in found}):
         try:
             async with sessions() as db:
-                creds[module] = await user_creds(db, str(actor_id), module)
+                creds[module] = await product_credentials.user_creds(db, str(actor_id), module)
         except Exception:
             logger.info("CTEM signal purge: %s access unreadable", module, exc_info=True)
             creds[module] = None
@@ -1247,8 +1226,6 @@ class ResyncProgress:
     def __init__(
         self, status: dict[str, Any], *, done: int = 0, read: int = 0, skipped: int = 0, total: int | None = None
     ) -> None:
-        from app.services.ctem.scheduling.signal_resync import route_keys
-
         self.status = status
         self.started = time.monotonic()
         self.written = self.started
@@ -1259,7 +1236,7 @@ class ResyncProgress:
         self.routes_done_count = done
         self.routes_done_before = done
         self.routes_skipped = skipped
-        self.routes_total = len(route_keys()) if total is None else total
+        self.routes_total = len(signal_resync.route_keys()) if total is None else total
         # #4290: what each route in flight read so far, until its own counts replace it.
         self.live: dict[str, int] = {}
         self._store()
@@ -1288,10 +1265,8 @@ class ResyncProgress:
         _store_route_states(self.status, ended=False)
 
     async def read_one(self) -> None:
-        from app.services.ctem.scheduling.signal_resync import current_route
-
         self.read += 1
-        key = current_route()
+        key = signal_resync.current_route()
         if key is not None:
             self.live[key] = self.live.get(key, 0) + 1
         if time.monotonic() - self.written >= PROGRESS_WRITE_SECONDS:
@@ -1313,13 +1288,11 @@ class ResyncProgress:
 
 def _chosen_routes(status: dict[str, Any]) -> list[str]:
     """The routes *status*'s resync was asked to read (#4290): its ``routes``, else every route not unticked."""
-    from app.services.ctem.scheduling.signal_resync import route_keys
-
     chosen = status.get("routes")
     if chosen:
-        return [key for key in route_keys() if key in set(chosen)]
+        return [key for key in signal_resync.route_keys() if key in set(chosen)]
     unticked = set(status.get("skip") or [])
-    return [key for key in route_keys() if key not in unticked]
+    return [key for key in signal_resync.route_keys() if key not in unticked]
 
 
 def _store_route_states(status: dict[str, Any], *, ended: bool) -> None:
@@ -1385,11 +1358,8 @@ async def _audit(sessions: Any, actor_id: uuid.UUID, status: dict[str, Any]) -> 
 
 async def _announce(status: dict[str, Any]) -> None:
     try:
-        from app.services.ctem.cases.view_generation import forget_all_views
-        from app.services.ctem.core.verticals import CTEM_VERTICALS
-
-        for vertical in CTEM_VERTICALS:
-            await forget_all_views(vertical)
+        for vertical in verticals.CTEM_VERTICALS:
+            await view_generation.forget_all_views(vertical)
     except Exception:
         logger.info("CTEM signal purge: case views not dropped", exc_info=True)
 
@@ -1451,19 +1421,17 @@ def routes_plan(routes: Collection[str], sources: dict[str, Any] | None = None) 
     ``skip``. *sources* sets a chosen route's window as the purge dialog does
     (``{route: {window, unit}}``). :class:`ctem_signal_resync.WindowError` on an unknown route or value.
     """
-    from app.services.ctem.scheduling import signal_resync as resync
-
-    known = resync.route_keys()
+    known = signal_resync.route_keys()
     chosen = list(dict.fromkeys(str(r).strip() for r in routes or () if str(r).strip()))
     if not chosen:
-        raise resync.WindowError(f"routes: one or more of {', '.join(known)}")
+        raise signal_resync.WindowError(f"routes: one or more of {', '.join(known)}")
     unknown = [key for key in chosen if key not in known]
     if unknown:
-        raise resync.WindowError(f"unknown resync route: {', '.join(unknown)}")
+        raise signal_resync.WindowError(f"unknown resync route: {', '.join(unknown)}")
     extra = {key: value for key, value in (sources or {}).items() if key not in chosen}
     if extra:
-        raise resync.WindowError(f"a window for a route not chosen: {', '.join(sorted(extra))}")
-    planned = resync.plan(
+        raise signal_resync.WindowError(f"a window for a route not chosen: {', '.join(sorted(extra))}")
+    planned = signal_resync.plan(
         None,
         {
             **{key: dict(value) if isinstance(value, dict) else value for key, value in (sources or {}).items()},
@@ -1475,7 +1443,6 @@ def routes_plan(routes: Collection[str], sources: dict[str, Any] | None = None) 
 
 async def _state_counts(sessions: Any) -> dict[str, int]:
     """The signals of the organization by ``state/reason_code`` (``state`` alone when undecided). Never raises."""
-    from app.services.ctem.signals import signals as ctem_signals
     from app.services.organizations import get_primary
 
     try:
@@ -1644,8 +1611,6 @@ def resumable(job: dict[str, Any] | None) -> tuple[list[str], str]:
     that ended with an error and recorded nothing is read again (#3157), so a source fixed
     after the job (a credential re-authorized) is replayed without a new purge.
     """
-    from app.services.ctem.scheduling.signal_resync import route_keys
-
     if not job:
         return [], "No purge job ran yet: there is no resync to resume."
     if job.get("state") == "running":
@@ -1666,7 +1631,7 @@ def resumable(job: dict[str, Any] | None) -> tuple[list[str], str]:
     counts = (steps.get("resync") or {}).get("counts") or {}
     done = _finished_routes(counts)
     unticked = set(job.get("skip") or [])
-    routes = [key for key in route_keys() if key not in done and key not in unticked]
+    routes = [key for key in signal_resync.route_keys() if key not in done and key not in unticked]
     if not routes:
         return [], "Every route of the last resync already ended: there is nothing to resume."
     return routes, ""

@@ -35,8 +35,17 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services.ctem.cases import decision_notes, decision_recheck
-from app.services.ctem.scoping import stale_decisions
+from app.services.ctem.cases import (
+    case_facts,
+    case_publish,
+    case_status,
+    decision_notes,
+    decision_recheck,
+    threat_package,
+)
+from app.services.ctem.core import clock
+from app.services.ctem.scoping import case_history, loop_requests, open_cases, pending_events, stale_decisions
+from app.services.ctem.signals import case_link
 
 logger = logging.getLogger(__name__)
 
@@ -65,10 +74,6 @@ _CLOSE_LEADS: tuple[str, ...] = (
     "accept the risk",
     "resolve",
 )
-
-
-
-
 
 
 async def with_filed_for_version(db: Any, correlation_key: object, payload: dict[str, Any] | None) -> Any:
@@ -112,9 +117,6 @@ async def with_filed_for_package(db: Any, correlation_key: object, payload: dict
     case_id = stale_decisions.case_id_of_key(correlation_key)
     if case_id is None:
         return payload
-    from app.services.ctem.cases import case_facts, threat_package
-    from app.services.ctem.scoping import case_history
-
     try:
         events = (await case_history.events_of(db, [case_id])).get(case_id, [])
     except Exception:  # the item is written whatever the case read answers
@@ -124,10 +126,6 @@ async def with_filed_for_package(db: Any, correlation_key: object, payload: dict
     if ref is None:
         return payload
     return {**given, FILED_FOR_PACKAGE_KEY: ref}
-
-
-
-
 
 
 async def stale_retarget(db: Any, item: Any) -> tuple[str, str] | None:
@@ -177,14 +175,14 @@ def decision_version(payload: object, fixed_version: object = None) -> dict[str,
     filed = decision_recheck.version_text(data.get(decision_notes.FILED_FOR_KEY))
     current = decision_recheck.version_text(fixed_version)
     joined = stale_decisions.joined_signals(data)
-    stale = bool(data.get(decision_recheck.STALE_KEY)) or (filed is not None and current is not None and filed != current)
+    stale = bool(data.get(decision_recheck.STALE_KEY)) or (
+        filed is not None and current is not None and filed != current
+    )
     out: dict[str, Any] = {decision_notes.FILED_FOR_KEY: filed, "stale": stale or bool(joined)}
     if joined:
         out[stale_decisions.STALE_EVIDENCE_KEY] = True
         out[stale_decisions.JOINED_SIGNALS_KEY] = joined
     return out
-
-
 
 
 def held_answer(payload: object) -> dict[str, Any] | None:
@@ -194,7 +192,11 @@ def held_answer(payload: object) -> dict[str, Any] | None:
     option's label or the typed words, who and when, and how many signals joined the case after the filing.
     """
     answer = payload.get("answer") if isinstance(payload, dict) else None
-    if not isinstance(answer, dict) or not answer.get(decision_recheck.NOT_APPLIED_KEY) or not answer.get("answered_at"):
+    if (
+        not isinstance(answer, dict)
+        or not answer.get(decision_recheck.NOT_APPLIED_KEY)
+        or not answer.get("answered_at")
+    ):
         return None
     return {
         "reason": str(answer[decision_recheck.NOT_APPLIED_KEY]),
@@ -236,12 +238,6 @@ def join_not_applied_note(signals: list[str]) -> str:
     return JOIN_NOT_APPLIED_NOTE.format(signals=", ".join(signals))
 
 
-
-
-
-
-
-
 async def flag_joined_during_run(item_id: str, correlation_key: object) -> list[str]:
     """Flag a decision just filed when signals joined its case during the run that filed it (#6580); their ids.
 
@@ -257,10 +253,6 @@ async def flag_joined_during_run(item_id: str, correlation_key: object) -> list[
     from app.models.assignment import AssignmentRun
     from app.models.ctem_case import CtemCase
     from app.models.work_item import WorkItem
-    from app.services.ctem.cases import case_publish
-    from app.services.ctem.core import clock
-    from app.services.ctem.scoping import case_history, loop_requests, pending_events
-    from app.services.ctem.signals import case_link
 
     try:
         async with async_session() as db:
@@ -269,7 +261,9 @@ async def flag_joined_during_run(item_id: str, correlation_key: object) -> list[
                 return []
             run = await db.get(AssignmentRun, item.origin_run_id) if item.origin_run_id else None
             started = getattr(run, "started_at", None)
-            if started is None or not any(d.id == item.id for d in await stale_decisions.open_decisions(db, str(case_id))):
+            if started is None or not any(
+                d.id == item.id for d in await stale_decisions.open_decisions(db, str(case_id))
+            ):
                 return []
             history = list((await case_history.events_of(db, [case_id])).get(case_id, []))
             told = f"{item.description or ''} {item.payload or {}} {item.ask or {}}"
@@ -284,11 +278,15 @@ async def flag_joined_during_run(item_id: str, correlation_key: object) -> list[
             if case is None:
                 return []
             now = datetime.now(UTC)
-            flagged = [d for _, signal in late for d in await stale_decisions.flag_on_join(db, case, signal_id=signal, now=now)]
+            flagged = [
+                d for _, signal in late for d in await stale_decisions.flag_on_join(db, case, signal_id=signal, now=now)
+            ]
             signals = [signal for _, signal in late]
             events = pending_events.PendingEvents()
             newest = max(at for at, _ in late)
-            asked = any(e.kind == loop_requests.LOOP_REQUESTED and (clock.as_utc(e.at) or newest) > newest for e in history)
+            asked = any(
+                e.kind == loop_requests.LOOP_REQUESTED and (clock.as_utc(e.at) or newest) > newest for e in history
+            )
             if flagged and not asked:
                 await stale_decisions.request_recheck(db, case, events, signals=signals, decisions=[item], now=now)
             await db.commit()
@@ -311,8 +309,6 @@ async def rerun_for_joined_signals(db: Any, item: Any, *, signals: list[str], ac
     is unreadable, closed or a demo.
     """
     from app.models.ctem_case import OPEN_STATES
-    from app.services.ctem.cases import case_status
-    from app.services.ctem.scoping import case_history, loop_requests, open_cases, pending_events
 
     case_id = stale_decisions.case_id_of_key(getattr(item, "correlation_key", None))
     if case_id is None:

@@ -40,6 +40,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.scoping import scope_gate_store
+from app.services.ctem.signals import signals
 
 logger = logging.getLogger(__name__)
 
@@ -64,15 +66,13 @@ UPGRADE_RETRY_SECONDS = 6 * 3600
 
 def cve_key(dedupe_key: str | None) -> str | None:
     """The key #6311 gives a ``CVE|family`` signal (the CVE alone); ``None`` for any other key (pure)."""
-    from app.services.ctem.signals.signals import default_dedupe_key
-
     key = str(dedupe_key or "")
     if not key.startswith(KEY_PREFIX) or "|" not in key:
         return None
     subject = key[len(KEY_PREFIX) :].partition("|")[0].strip()
     if not subject:
         return None
-    return default_dedupe_key("new_vulnerability", "opencti", subject, "", "")
+    return signals.default_dedupe_key("new_vulnerability", "opencti", subject, "", "")
 
 
 def _movable(row: CtemSignal) -> bool:
@@ -107,9 +107,6 @@ async def repair_has_cve_keys(
     ``renamed`` (groups whose oldest row took the CVE key), ``kept_held`` (rows a case or a person holds),
     ``requeued`` (merged signals sent back to ``new`` to be decided again) and ``family_keys_after``.
     """
-    from app.services.ctem.scoping.scope_gate_store import UNDECIDED_GRACE
-    from app.services.ctem.signals.signals import merge_evidence
-
     page = max(1, int(limit))
     scope = (
         CtemSignal.organization_id == organization_id,
@@ -183,7 +180,7 @@ async def repair_has_cve_keys(
         first, last = target.first_seen_at, target.last_seen_at
         for sibling in movable:
             # The products of every sibling join ``software`` (relationship evidence, #6311), versions counted.
-            evidence = merge_evidence(evidence, dict(sibling.evidence or {}))
+            evidence = signals.merge_evidence(evidence, dict(sibling.evidence or {}))
             seen += int(sibling.seen_count or 1)
             first = min(first, sibling.first_seen_at) if first and sibling.first_seen_at else first
             last = max(last, sibling.last_seen_at) if last and sibling.last_seen_at else last
@@ -204,7 +201,7 @@ async def repair_has_cve_keys(
             # #6309: decided again on its merged products by the next new-signal drain pass, due at once.
             target.state = "new"
             target.decision = None
-            target.gate_attempted_at = at - UNDECIDED_GRACE
+            target.gate_attempted_at = at - scope_gate_store.UNDECIDED_GRACE
         await db.flush()
     out["family_keys_after"] = out["kept_held"] if dry_run else await _count_family_keys(db, organization_id)
     logger.info("CTEM #6301 has CVE key repair: %s", out)

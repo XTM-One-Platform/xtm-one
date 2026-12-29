@@ -36,6 +36,8 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signals
 
 logger = logging.getLogger(__name__)
 
@@ -90,14 +92,13 @@ def delivery_body(evidence: dict[str, Any]) -> dict[str, Any]:
 async def refresh_evidence(row: Any, *, read: Any = None) -> bool:
     """Run :func:`enrich` on a parked signal's recorded fields; whether its evidence changed."""
     from app.integrations.providers.aikido.repo_names import enrich
-    from app.services.ctem.signals.signals import INTEGRATION_EVIDENCE
 
     evidence = dict(row.evidence or {})
     body = delivery_body(evidence)
     if not body:
         return False
     fields: dict[str, Any] = {"ref": str(row.subject_ref or ""), "evidence": dict(evidence)}
-    await enrich(fields, {"payload": body}, str(evidence.get(INTEGRATION_EVIDENCE) or "") or None, read=read)
+    await enrich(fields, {"payload": body}, str(evidence.get(signals.INTEGRATION_EVIDENCE) or "") or None, read=read)
     if fields["evidence"] == evidence:
         return False
     row.evidence = fields["evidence"]
@@ -126,8 +127,6 @@ async def parked_signals(db: AsyncSession) -> list[Any]:
 
 async def redecide_parked(db: AsyncSession, *, now: datetime | None = None, read: Any = None) -> dict[str, int]:
     """Refresh the evidence of the parked Aikido signals and decide again those it changed. The caller commits."""
-    from app.services.ctem.scoping import scope_gate_store as store
-
     at = now or datetime.now(UTC)
     rows = await parked_signals(db)
     changed = [row for row in rows if await refresh_evidence(row, read=read)]

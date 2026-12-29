@@ -28,7 +28,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import REMEDIATION_KINDS
+from app.services.ctem.assets import case_check_evidence as evidence
+from app.services.ctem.assets import fixed_version as fixed_versions
+from app.services.ctem.assets import signal_names
+from app.services.ctem.assets import version_verdict as verdicts
 from app.services.ctem.assets.case_check_evidence import CHECK_KINDS
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.core import check_results
 
 logger = logging.getLogger(__name__)
 
@@ -89,9 +95,6 @@ def rests_on_old_check(row: Mapping[str, Any]) -> bool:
     Read from the dates and versions the row shows, in both directions: ``exposed`` on a check below the fix alone,
     ``fixed`` on one at the fix. A device last seen before its check contradicts nothing: it sent no newer reading.
     """
-    from app.services.ctem.assets import version_verdict as verdicts
-    from app.services.ctem.cases.case_asset_table import _device_build
-
     check, state = row.get("validated") or {}, row.get("state")
     said, at = check.get("status"), str(check.get("at") or "")
     if (state, said) not in {("exposed", "below_fixed"), ("fixed", "fixed")} or not at:
@@ -101,7 +104,7 @@ def rests_on_old_check(row: Mapping[str, Any]) -> bool:
     if row.get("last_seen") and str(row["last_seen"]) < at:
         return False
     labels = [str(v) for v in row.get("running_versions") or ()]
-    build = _device_build(check.get("version"), check.get("product"))
+    build = table._device_build(check.get("version"), check.get("product"))
     if build:
         lines = {line for v in labels if (line := verdicts.build_line(v))}
         if not lines:
@@ -118,9 +121,6 @@ def rests_on_old_check(row: Mapping[str, Any]) -> bool:
 
 def row_contradictions(row: Mapping[str, Any]) -> list[str]:
     """The contradictions of one asset row between its state and its own inputs (pure)."""
-    from app.services.ctem.assets import fixed_version as fixed_versions
-    from app.services.ctem.cases import case_asset_table as table
-
     out: list[str] = []
     state = row.get("state")
     if state not in table.STATES:
@@ -213,13 +213,9 @@ def fixed_over_exposed(answer: Mapping[str, Any], validations: Any) -> bool:
 
     A finding still open at a source is ``resolved_over_open``. An exposure with no date is not said older.
     """
-    from app.services.ctem.assets import case_check_evidence as evidence
-    from app.services.ctem.cases import case_asset_table as table
-    from app.services.ctem.core.check_results import passing
-
     entries = [dict(v) for v in validations or () if isinstance(v, Mapping)]
     fixed_at: Any = None
-    for at in (evidence.own_date(v) for v in entries if passing(v) and not v.get("mitigation_only")):
+    for at in (evidence.own_date(v) for v in entries if check_results.passing(v) and not v.get("mitigation_only")):
         fixed_at = at if fixed_at is None or evidence.is_before(fixed_at, at) else fixed_at
     if fixed_at is None:
         return False
@@ -241,8 +237,6 @@ def _check_contradictions(answer: Mapping[str, Any], validations: Any, kind: str
 
     The checks are read again from the case, never from the ``check`` the row carries.
     """
-    from app.services.ctem.assets import case_check_evidence as evidence
-
     rows = list(answer.get("rows") or [])
     total = evidence.assets_of_table(answer)
     names = {evidence.name_key(n) for r in rows for n in (r.get("name"), *(r.get("aliases") or ()))}
@@ -275,8 +269,6 @@ def table_contradictions(
     are then only checked when ``more`` is 0. *validations* and *remediation_kind* (the case's, #6581) add
     the rows that contradict the case's own checks.
     """
-    from app.services.ctem.cases import case_asset_table as table
-
     rows = list(answer.get("rows") or [])
     against = _check_contradictions(answer, validations, remediation_kind)
     per_row = {
@@ -388,11 +380,9 @@ async def _assets_of(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     if case.remediation_kind in VERSION_KINDS and (case.state, case.resolution_kind) != ("resolved", "fixed"):
         return None
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.assets.signal_names import signal_names
-    from app.services.ctem.cases import case_asset_table as table
 
     signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
-    named = await signal_names(db, case.organization_id, signals)
+    named = await signal_names.signal_names(db, case.organization_id, signals)
     return await table.affected_for_case(db, case, {"issues": named.issues()})
 
 
@@ -412,7 +402,6 @@ async def report(
     signals name (:func:`_assets_of`). A case whose read fails is counted in ``cases_unread``, never as consistent.
     """
     from app.models.ctem_case import CtemCase
-    from app.services.ctem.cases import case_asset_table as table
 
     query = select(CtemCase).where(CtemCase.demo.is_(False), CtemCase.remediation_kind.in_(CASE_KINDS))
     if organization_id is not None:

@@ -28,7 +28,8 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.cases import cases as rules
-from app.services.ctem.cases import close_answers
+from app.services.ctem.cases import close_answers, gate_answers, open_gates
+from app.services.ctem.decisions import gate_order
 
 
 @dataclass(frozen=True)
@@ -37,18 +38,6 @@ class LevelClose:
 
     by: str = ""
     refusal: str = ""
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _why_not(answer: close_answers.CloseAnswer) -> str:
@@ -76,12 +65,6 @@ async def superseded_refusal(db: AsyncSession, case: Any, item: Any) -> str | No
     return f"decision {item.id} was answered before: {_why_not(newest)}"
 
 
-
-
-
-
-
-
 async def not_relevant_superseded(db: AsyncSession, case: Any, item: Any, history: Iterable[Any]) -> str | None:
     """Why the not-relevant close decided on *item* no longer holds: a newer answer declined it, else ``None``."""
     if await close_answers.read_decision(db, case, str(item.id), close_answers.reads_not_relevant) is None:
@@ -107,26 +90,23 @@ async def level_close(
     (#2798; *order_checked* when the caller's gate write already went through that check), no person declined the
     close, no close card still waits, the newest validation did not fail, and the gate does not wait.
     """
-    from app.services.ctem.cases.gate_answers import gate_key
-    from app.services.ctem.cases.open_gates import open_gate_item_keys
-    from app.services.ctem.decisions.gate_order import (
-        close_at_scoping_refusal,
-        evidence_pending_refusal,
-        pending_evidence_requests,
-    )
-
     events = list(history)
     early = None
     if not order_checked:
-        early = close_at_scoping_refusal(close_answers.GATE, case.state, {str(e.kind) for e in events}) or evidence_pending_refusal(
-            close_answers.GATE, case.state, pending_evidence_requests(events)
+        early = gate_order.close_at_scoping_refusal(
+            close_answers.GATE, case.state, {str(e.kind) for e in events}
+        ) or gate_order.evidence_pending_refusal(
+            close_answers.GATE, case.state, gate_order.pending_evidence_requests(events)
         )
     if early:
         return LevelClose(refusal=early.removesuffix(" Nothing was changed.").rstrip("."))
     answer = await close_answers.newest_close_answer(db, case)
     if answer is not None and answer.verdict != close_answers.CLOSES:
         return LevelClose(refusal=_why_not(answer))
-    if any((gate_key(key) or ("",))[0] == close_answers.GATE for key in await open_gate_item_keys(db, str(case.id))):
+    if any(
+        (gate_answers.gate_key(key) or ("",))[0] == close_answers.GATE
+        for key in await open_gates.open_gate_item_keys(db, str(case.id))
+    ):
         return LevelClose(refusal=f"a {close_answers.GATE} decision of this case still waits for a person")
     if (rules.latest_validation(getattr(case, "validations", None)) or {}).get("result") == "failed":
         return LevelClose(

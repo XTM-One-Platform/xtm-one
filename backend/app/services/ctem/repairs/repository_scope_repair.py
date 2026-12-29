@@ -27,7 +27,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.scheduling import signal_resync
 from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +89,6 @@ async def repair_repository_scope(
     ``left_out`` (the kinds every enabled GitHub assets sync leaves out), ``would_discard`` (flagged
     signals of a kind left out) and, on a real run, ``decided`` (the states after the gate).
     """
-    from app.services.ctem.scoping import scope_gate_store as store
     from app.services.inventory.connectors.code import GITHUB
 
     at = now or datetime.now(UTC)
@@ -153,10 +154,8 @@ NO_CREDENTIAL = "no GitHub integration with a credential of this administrator"
 
 async def github_token(sessions: Any, actor_id: Any) -> str | None:
     """The administrator's token on the first GitHub integration they reach (the purge resync's rule, #3157)."""
-    from app.services.ctem.scheduling.signal_resync import starter_credential, visible_integrations
-
-    for integration in await visible_integrations(sessions, "github", actor_id):
-        _holder, token = await starter_credential(sessions, integration, "github", actor_id)
+    for integration in await signal_resync.visible_integrations(sessions, "github", actor_id):
+        _holder, token = await signal_resync.starter_credential(sessions, integration, "github", actor_id)
         if token:
             return token
     return None

@@ -44,6 +44,7 @@ from sqlalchemy import String, cast, delete, exists, or_, select
 
 from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.cases import intake_pause
 
 logger = logging.getLogger(__name__)
 
@@ -99,8 +100,6 @@ async def purge_running() -> bool:
     job lock in Redis. A Redis error answers False for the lock (the pause read fails
     open the same way): a lost store never stops retention for good.
     """
-    from app.services.ctem.cases import intake_pause
-
     return await intake_pause.job_running()
 
 

@@ -10,6 +10,9 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.signals import signal_sources
+from app.services.ctem.surface import source_kind
+
 
 @dataclass(frozen=True)
 class Connected:
@@ -29,18 +32,12 @@ async def walk(
     left out. The token is for the integration's owner and only reads.
     """
     from app.models.integration import Integration
-    from app.services.ctem.signals.signal_sources import (
-        excluded_integrations,
-        integration_excluded,
-        platform_connected_ids,
-    )
-    from app.services.ctem.surface.source_kind import SOURCE_KIND
     from app.services.integration_tools import _get_token
 
-    connected = await platform_connected_ids(db, (provider,))
-    taken_off = await excluded_integrations(db, organization_id)
+    connected = await signal_sources.platform_connected_ids(db, (provider,))
+    taken_off = await signal_sources.excluded_integrations(db, organization_id)
     for integration_id in sorted(connected.get(provider) or set()):
-        if integration_excluded(taken_off, provider, SOURCE_KIND, "", integration_id):
+        if signal_sources.integration_excluded(taken_off, provider, source_kind.SOURCE_KIND, "", integration_id):
             continue
         if keeps is not None and not keeps(integration_id):
             continue

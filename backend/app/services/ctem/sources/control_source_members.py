@@ -42,32 +42,6 @@ from app.services.ctem.cases import source_control_reads
 logger = logging.getLogger(__name__)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async def failing_devices(db: AsyncSession, key: str, *, now: float | None = None) -> list[str]:
     """The devices the source reports failing the control of case key *key* (#5584 reopen 3). Never raises.
 

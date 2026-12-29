@@ -28,6 +28,10 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from app.services.ctem.assets import case_assets
+from app.services.ctem.cases import case_asset_retire, case_routing, validation_record
+from app.services.ctem.cases import openaev_events as case_events
+from app.services.ctem.core import loop_stream, system_actor
 from app.services.ctem.core.validation_contract import (
     INCONCLUSIVE,
     RetestError,
@@ -39,6 +43,9 @@ from app.services.ctem.core.validation_contract import (
     platforms,
 )
 from app.services.ctem.decisions.validation_leads import LAUNCH_KEY
+from app.services.ctem.risks import case_events as ctem_case_events
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.validation import copy_simulation as gates
 from app.services.ctem.validation.copy_simulation import CaseGate
 
 if TYPE_CHECKING:
@@ -216,10 +223,8 @@ def retestable(signals: Iterable[CtemSignal]) -> list[CtemSignal]:
 
 def known_assets(case: CtemCase, signals: Iterable[CtemSignal]) -> list[str]:
     """The machines *case* names, from its signals and its validations (pure)."""
-    from app.services.ctem.assets.case_assets import attached_assets
-
     names = [str(a) for s in signals for a in (s.evidence or {}).get("assets") or [] if isinstance(a, str)]
-    names += [str(row.get("name") or "") for row in attached_assets(case.validations)]
+    names += [str(row.get("name") or "") for row in case_assets.attached_assets(case.validations)]
     return [n for n in dict.fromkeys(names) if n]
 
 
@@ -301,20 +306,15 @@ async def is_spent(db: AsyncSession, case: CtemCase, item: str) -> bool:
 
 async def authorise(db: AsyncSession, case: CtemCase, wanted: Wanted) -> Decision:
     """:func:`decide` for *case*, its gates, its fleet's level and its spent answers read now."""
-    from app.services.ctem.cases.case_asset_retire import autonomy_waits
-    from app.services.ctem.validation import copy_simulation as gates
-
     gate = await gates.case_gate(str(case.id), "Re-test gate (#6849)", every_platform=True)
     spent = False
     if gate is not None and gate.answered is not None and wanted.covered_by(gate.answered.payload):
         spent = await is_spent(db, case, gate.answered.id)
-    return decide(gate, await autonomy_waits(db, case, GATE_KEY), wanted, spent)
+    return decide(gate, await case_asset_retire.autonomy_waits(db, case, GATE_KEY), wanted, spent)
 
 
 def claim(db: AsyncSession, case: CtemCase, wanted: Wanted, item: str, *, actor: str, now: datetime) -> str:
     """Write the launch on *case* before it is sent, its approval spent; the claim's reference. The caller commits."""
-    from app.services.ctem.risks.case_events import case_event
-
     ref = f"launch-{uuid.uuid4()}"
     run = {
         "integration_id": wanted.integration_id,
@@ -336,7 +336,9 @@ def claim(db: AsyncSession, case: CtemCase, wanted: Wanted, item: str, *, actor:
     case.validations = [*(case.validations or []), entry][-50:]
     evidence = f"{SPENT}{item}" if item else f"{wanted.provider}:{ref}"
     db.add(
-        case_event(case.id, actor, "note", now, reason=f"Re-test started: {wanted.scope.target}"[:500], evidence=evidence)
+        ctem_case_events.case_event(
+            case.id, actor, "note", now, reason=f"Re-test started: {wanted.scope.target}"[:500], evidence=evidence
+        )
     )
     return ref
 
@@ -353,13 +355,14 @@ async def settle(
     events: Any = None,
 ) -> None:
     """Replace the claim by what the platform answered: a run, nothing, or a run nobody knows of."""
-    from app.services.ctem.cases import validation_record
-    from app.services.ctem.risks import case_events as ctem_case_events
-
     entry = next((v for v in case.validations or [] if isinstance(v, dict) and v.get("ref") == claimed), None)
     case.validations = [v for v in case.validations or [] if v is not entry]
     if launch.error and not launch.unknown:
-        db.add(ctem_case_events.case_event(case.id, actor, "note", now, reason=f"Re-test not started: {launch.error}"[:500]))
+        db.add(
+            ctem_case_events.case_event(
+                case.id, actor, "note", now, reason=f"Re-test not started: {launch.error}"[:500]
+            )
+        )
         return
     run = {**((entry or {}).get("run") or {}), "state": "unknown" if launch.unknown else "running"}
     if launch.unknown:
@@ -455,12 +458,6 @@ async def report(case_id: uuid.UUID, ref: str, provider: str, found: RetestResul
     """Raise ``ctem_case.validation_finished`` for one finished run, once; how many events were raised."""
     from app.core.database import async_session
     from app.models.ctem_case import CtemCase
-    from app.services.ctem.cases import openaev_events as case_events
-    from app.services.ctem.cases.case_routing import stamp_owners
-    from app.services.ctem.core.loop_stream import publish_case_updates
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks.case_events import case_event
-    from app.services.ctem.scoping.pending_events import case_data
     from app.services.platform_events import publish
 
     async with async_session() as db:
@@ -475,9 +472,9 @@ async def report(case_id: uuid.UUID, ref: str, provider: str, found: RetestResul
         reason = f"Re-test finished, {found.result}: {found.detail}"[:500]
         evidence = f"{provider}:{ref}"[:300]
         db.add(
-            case_event(
+            ctem_case_events.case_event(
                 case.id,
-                SYSTEM_ACTOR,
+                system_actor.SYSTEM_ACTOR,
                 case_events.HISTORY_KIND,
                 now,
                 to_value=RUN_FINISHED,
@@ -492,13 +489,13 @@ async def report(case_id: uuid.UUID, ref: str, provider: str, found: RetestResul
             "result": found.result,
             "detail": run["detail"],
         }
-        data = {**case_data(case), "validation": validation}
+        data = {**pending_events.case_data(case), "validation": validation}
         event_id = case_events.event_id(case, RUN_FINISHED, {"resource_id": ref, "occurrence": RUN_FINISHED})
         demo = {str(case.id)} if getattr(case, "demo", False) else None
         await db.commit()
     pending = [(case_events.CASE_VALIDATION_FINISHED, data, event_id)]
-    await publish_case_updates(case_events.case_frames(pending, now, demo))
-    await stamp_owners([data])
+    await loop_stream.publish_case_updates(case_events.case_frames(pending, now, demo))
+    await case_routing.stamp_owners([data])
     return int(bool(await publish(case_events.CASE_VALIDATION_FINISHED, data, event_id=event_id)))
 
 
@@ -517,7 +514,6 @@ async def watch(deadline: float) -> dict[str, int]:
     from app.core.config import settings
     from app.core.database import async_session
     from app.models.ctem_case import CtemCase
-    from app.services.ctem.cases.openaev_events import WAITING_STATES
 
     counts = {"runs": 0, "read": 0, "finished": 0}
     if settings.is_copilot_like:
@@ -525,7 +521,9 @@ async def watch(deadline: float) -> dict[str, int]:
     async with async_session() as db:
         rows = await db.execute(
             select(CtemCase)
-            .where(CtemCase.state.in_(WAITING_STATES), CtemCase.demo.is_(False) | CtemCase.demo_live.is_(True))
+            .where(
+                CtemCase.state.in_(case_events.WAITING_STATES), CtemCase.demo.is_(False) | CtemCase.demo_live.is_(True)
+            )
             .order_by(CtemCase.updated_at.desc())
         )
         waiting = [(case.id, entry) for case in rows.scalars().all() for entry in awaited(case)]

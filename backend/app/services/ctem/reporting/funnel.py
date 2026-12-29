@@ -53,6 +53,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from app.services.ctem.assets import primary_assets
+
 #: EPSS above which a vulnerability counts as likely exploited (the collector's
 #: ``_F_HIGH_EPSS`` and ``_F_EXPLOITABLE`` filters use the same value).
 EPSS_THRESHOLD = 0.5
@@ -151,9 +153,7 @@ def funnel_scope(
         Looked up by token (:class:`ProductIndex`), never as a products x stack
         scan: that scan blocked the event loop for minutes on a real inventory (#2032).
         """
-        from app.services.ctem.assets.primary_assets import ProductIndex
-
-        products = ProductIndex(p for r in holders for p in r.products.values())
+        products = primary_assets.ProductIndex(p for r in holders for p in r.products.values())
         if not products.values:
             return []
         verdicts: dict[str, bool] = {}

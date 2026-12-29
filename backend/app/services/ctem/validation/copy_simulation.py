@@ -32,7 +32,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
+from app.services.ctem.cases import decision_notes, decision_recheck, gate_keys, openaev_events
 from app.services.ctem.decisions import validation_leads
+from app.services.ctem.validation import validation_scenario
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +75,6 @@ async def scenario_owners(
 
     A staged demo copy is never an owner; a copy gone live (#3528) is, as in production.
     """
-    from app.services.ctem.cases.decision_notes import SCENARIO_KIND
-
     wanted = str(scenario_id or "").strip()
     if not wanted:
         return []
@@ -82,7 +82,7 @@ async def scenario_owners(
         select(CtemCase.id, CtemCase.state)
         .join(CtemCaseEvent, CtemCaseEvent.case_id == CtemCase.id)
         .where(
-            CtemCaseEvent.kind == SCENARIO_KIND,
+            CtemCaseEvent.kind == decision_notes.SCENARIO_KIND,
             CtemCaseEvent.to_value == wanted,
             or_(CtemCase.demo.is_(False), CtemCase.demo_live.is_(True)),
         )
@@ -151,10 +151,8 @@ def _answer_of(payload: Any) -> Mapping[str, Any] | None:
 
     An answer recorded but never applied (``not_applied``: the case moved on, #3496 and #5169) is no answer.
     """
-    from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
-
     answer = payload.get("answer") if isinstance(payload, Mapping) else None
-    if not isinstance(answer, Mapping) or not answer or answer.get(NOT_APPLIED_KEY):
+    if not isinstance(answer, Mapping) or not answer or answer.get(decision_recheck.NOT_APPLIED_KEY):
         return None
     return answer
 
@@ -200,8 +198,6 @@ def oldest_waiting(rows: Iterable[Any]) -> GateItem | None:
     return select_gate(waiting[-1:]).waiting
 
 
-
-
 def own_gates(rows: Iterable[Any]) -> list[Any]:
     """*rows* without the answered gates of another platform's launch: they authorise nothing here (pure, #6849)."""
     return [
@@ -226,9 +222,8 @@ async def case_gate(case_id: str, why: str = "Validation gate", *, every_platfor
     if not CASE_GUARD_ACTIVE or not wanted:
         return None
     from app.models.work_item import WorkItem
-    from app.services.ctem.cases.gate_keys import GATE_ITEM_PREFIXES
 
-    keys = [prefix + wanted for prefix in GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
+    keys = [prefix + wanted for prefix in gate_keys.GATE_ITEM_PREFIXES["ctem.validation.non_readonly"]]
     try:
         from app.core.database import async_session
 
@@ -265,17 +260,15 @@ async def _newest_gate_payload(case_id: str, why: str) -> Any:
 
 async def filed_activations(case_id: str) -> dict[str, bool] | None:
     """#5482: the inject activations the answered validation gate of *case_id* recorded at its filing. Never raises."""
-    from app.services.ctem.validation.validation_scenario import filed_activations_of
-
-    return filed_activations_of(await _newest_gate_payload(case_id, "Filed activations (#5482)"))
+    return validation_scenario.filed_activations_of(await _newest_gate_payload(case_id, "Filed activations (#5482)"))
 
 
 async def safety_fingerprints(case_id: str) -> dict[str, dict[str, Any]] | None:
     """#6026: the payload each inject disabled for safety carried when the answered validation gate of *case_id*
     was filed, ``{inject id: {contract, content, reason}}``. Never raises."""
-    from app.services.ctem.validation.validation_scenario import safety_fingerprints_of
-
-    return safety_fingerprints_of(await _newest_gate_payload(case_id, "Safety fingerprints (#6026)"))
+    return validation_scenario.safety_fingerprints_of(
+        await _newest_gate_payload(case_id, "Safety fingerprints (#6026)")
+    )
 
 
 async def approved_injects(case_id: str) -> list[str] | None:
@@ -287,9 +280,7 @@ async def approved_injects(case_id: str) -> list[str] | None:
     nobody approved. ``None`` when no answered gate item names a set or the database cannot be read: the
     launch keeps its own path.
     """
-    from app.services.ctem.validation.validation_scenario import approved_inject_ids
-
-    return approved_inject_ids(await _newest_gate_payload(case_id, "Approved injects (#5431)"))
+    return validation_scenario.approved_inject_ids(await _newest_gate_payload(case_id, "Approved injects (#5431)"))
 
 
 async def case_gate_owner(case_id: str) -> str | None:
@@ -360,12 +351,10 @@ async def nothing_approved_refusal(
     standing: refused, never an unbounded launch. A gate that declares nothing keeps the launch's own path.
     Never raises.
     """
-    from app.services.ctem.validation.validation_scenario import launches_nothing
-
     answered = gate.answered if gate is not None else None
-    if answered is None or not launches_nothing(answered.payload):
+    if answered is None or not validation_scenario.launches_nothing(answered.payload):
         return None
-    if not launches_nothing(answered.payload, await answered_card(answered.id)):
+    if not validation_scenario.launches_nothing(answered.payload, await answered_card(answered.id)):
         return None
     return (
         f"Refused: the newest answered validation gate of CTEM case {case_id} (item {answered.id}) approved no "
@@ -411,14 +400,12 @@ async def _connected_integrations(db: AsyncSession) -> list[str]:
 
 async def read_scenario(db: AsyncSession, simulation_id: str) -> str | None:
     """The scenario *simulation_id* ran, read from the first connected OpenAEV that answers. Never raises."""
-    from app.services.ctem.cases.openaev_events import simulation_scenario
-
     simulation = str(simulation_id or "").strip()
     if not simulation:
         return None
     try:
         for integration_id in await _connected_integrations(db):
-            found = await simulation_scenario(integration_id, simulation)
+            found = await openaev_events.simulation_scenario(integration_id, simulation)
             if found:
                 return found
     except Exception:

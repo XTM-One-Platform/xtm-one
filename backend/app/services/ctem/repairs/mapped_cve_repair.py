@@ -27,6 +27,9 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cve_mappings, mapped_cves, view_generation
+from app.services.ctem.scoping import case_relevance
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +45,6 @@ REPAIR_REASON = "CVEs the relevance analyst mapped the case's advisory id to, re
 
 def relevance_mappings(evidence: str | None) -> list[dict[str, str]]:
     """The ``mapped_cves`` a stored relevance record holds, checked; ``[]`` when none or unreadable (pure)."""
-    from app.services.ctem.cases import cases as rules
-    from app.services.ctem.cases import cve_mappings
-
     try:
         record = json.loads(evidence or "")
     except (TypeError, ValueError):
@@ -62,8 +62,6 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
     """Record the analyst's mapped CVEs on the open cases that lack them; the counts and the verticals
     of the cases written (their cached views to drop). The caller commits."""
     from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
-    from app.services.ctem.cases import mapped_cves
-    from app.services.ctem.scoping import case_relevance
 
     now = now or datetime.now(UTC)
     totals = {"cases": 0, "recorded": 0, "cves": 0}
@@ -150,10 +148,8 @@ async def run_upgrade_repair() -> dict[str, Any]:
                     totals = await repair(db)
                     await db.commit()
                 if totals["recorded"]:
-                    from app.services.ctem.cases.view_generation import forget_all_views
-
                     for vertical in totals["verticals"]:
-                        await forget_all_views(vertical)
+                        await view_generation.forget_all_views(vertical)
                 await _mark_upgrade_done()
             finally:
                 await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})

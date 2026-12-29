@@ -35,6 +35,7 @@ from app.core.utils import format_exception_message
 from app.integrations.providers.opencti import package_reads
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import review_gate, threat_package
 from app.services.ctem.core.product_credentials import user_creds
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
@@ -107,15 +108,13 @@ async def grouping_placement(
 
 
 def _grouping_page_of(package: dict[str, Any]) -> bool:
-    from app.services.ctem.cases import threat_package
-
     url = str(package.get("url") or "").strip()
-    return bool(url) and threat_package.DRAFT_URL.match(url) is None and threat_package.GROUPING_URL.match(url) is not None
+    return (
+        bool(url) and threat_package.DRAFT_URL.match(url) is None and threat_package.GROUPING_URL.match(url) is not None
+    )
 
 
 def _not_approved(review: str | None) -> bool:
-    from app.services.ctem.cases import review_gate
-
     return review in (review_gate.REVIEW_WAITING, review_gate.REVIEW_REJECTED, review_gate.REVIEW_REPLAN)
 
 
@@ -137,8 +136,6 @@ def _refuse_unapproved_grouping(
     the case recorded before this one: a Grouping drafted in another draft than
     the approved one (a rebuild under the same id) is refused too.
     """
-    from app.services.ctem.cases import threat_package
-
     bound = threat_package.parse_package_ref(approved)
     current = threat_package.parse_package_ref(threat_package.package_ref(package))
     if bound is None or current is None:
@@ -172,8 +169,6 @@ async def _validated_from_approved_draft(
     in another draft than the approved one is never accepted (#4177), whatever
     its standard id.
     """
-    from app.services.ctem.cases import threat_package
-
     bound = threat_package.parse_package_ref(approved)
     current = threat_package.parse_package_ref(threat_package.package_ref(package))
     if bound is None or current is None or bound[0] == current[0]:
@@ -360,8 +355,6 @@ async def repair_stored_packages(
     case. A demo copy (#3475) is never read or written: its copied history stays static.
     *dry_run* writes nothing. The caller commits.
     """
-    from app.services.ctem.cases import review_gate
-
     rows = (
         await db.execute(
             select(CtemCaseEvent)

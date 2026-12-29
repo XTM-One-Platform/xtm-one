@@ -31,6 +31,8 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.cases import observed_hosts, signal_record
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.surface import crypto_inventory as inventory
 from app.services.ctem.surface.crypto_inventory import CryptoComponent
 
@@ -77,14 +79,13 @@ def drifts(
 
 async def _critical_lookup(db: AsyncSession, organization_id: uuid.UUID) -> Any:
     """A callable: asset ref to whether the declared asset it matches is business-critical."""
-    from app.services.ctem.cases.observed_hosts import declared_hosts, declared_match
     from app.services.organization import profile as org_context
 
     _row, profile = await org_context.current_profile(db, organization_id)
-    declared = declared_hosts(profile)
+    declared = observed_hosts.declared_hosts(profile)
 
     def critical(ref: str) -> bool:
-        return inventory.business_critical(declared_match(declared, ref)[0])
+        return inventory.business_critical(observed_hosts.declared_match(declared, ref)[0])
 
     return critical
 
@@ -106,8 +107,6 @@ async def store_inventory(
     deleted, an empty read included. A partial read only replaces the refs it carries.
     """
     from app.models.ctem_crypto_inventory import CtemCryptoInventory
-    from app.services.ctem.cases import signal_record
-    from app.services.ctem.signals import signals as ctem_signals
 
     at = now or datetime.now(UTC)
     current = by_asset(components)
@@ -188,7 +187,6 @@ async def store_inventory(
 async def load_components(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, list[CryptoComponent]]:
     """Every stored component of *organization_id*, by the host key of its asset ref (every source merged)."""
     from app.models.ctem_crypto_inventory import CtemCryptoInventory
-    from app.services.ctem.cases.observed_hosts import host_key
 
     rows = (
         await db.execute(
@@ -200,7 +198,7 @@ async def load_components(db: AsyncSession, organization_id: uuid.UUID) -> dict[
     ).all()
     out: dict[str, list[CryptoComponent]] = {}
     for ref, data in rows:
-        key = host_key(ref) or ref
+        key = observed_hosts.host_key(ref) or ref
         items = [c for c in (CryptoComponent.from_dict(d) for d in data or [] if isinstance(d, dict)) if c]
         if items:
             out.setdefault(key, []).extend(items)
@@ -215,8 +213,6 @@ ASSET_REF_KINDS: tuple[str, ...] = ("fqdn", "hostname", "ip", "cloud_resource_id
 
 def asset_refs(name: object, records: Iterable[Any]) -> list[str]:
     """The host keys an asset answers to: its name and its records' FQDN, host name, address and cloud id (pure)."""
-    from app.services.ctem.cases.observed_hosts import host_key
-
     values: list[object] = [name]
     for record in records:
         identifiers = getattr(record, "identifiers", None)
@@ -227,7 +223,7 @@ def asset_refs(name: object, records: Iterable[Any]) -> list[str]:
         for kind in ASSET_REF_KINDS:
             value = identifiers.get(kind)
             values.extend(value if isinstance(value, list) else [value])
-    return sorted({key for key in (host_key(v) for v in values if v) if key})
+    return sorted({key for key in (observed_hosts.host_key(v) for v in values if v) if key})
 
 
 def _order(item: dict[str, Any]) -> tuple[int, str, str]:
@@ -272,9 +268,7 @@ CASE_REF_CAP = 500
 
 def case_refs(names: Iterable[object]) -> list[str]:
     """The host keys of a case's asset names, each once, cut at :data:`CASE_REF_CAP` (pure)."""
-    from app.services.ctem.cases.observed_hosts import host_key
-
-    return sorted({key for key in (host_key(n) for n in names if n) if key})[:CASE_REF_CAP]
+    return sorted({key for key in (observed_hosts.host_key(n) for n in names if n) if key})[:CASE_REF_CAP]
 
 
 async def components_for_case(

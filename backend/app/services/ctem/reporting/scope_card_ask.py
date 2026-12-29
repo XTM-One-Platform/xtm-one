@@ -11,7 +11,12 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.cases import case_asset_retire as ctem_case_asset_retire
+from app.services.ctem.reporting import validation_target_checks
+from app.services.ctem.validation import validation_scenario
 from app.services.ctem.validation import validation_scope_card as ctem_validation_scope_card
+from app.services.ctem.validation import validation_scopes as ctem_validation_scopes
+from app.services.ctem.validation import validation_targets as ctem_validation_targets
 
 logger = logging.getLogger(__name__)
 
@@ -29,15 +34,10 @@ async def complete_gate_ask(
     case_id = ctem_validation_scope_card._gate_case(correlation_key)
     if case_id is None:
         return ask
-    from app.services.ctem.validation.validation_scenario import is_atomic_gate, is_scoped_gate
 
-    if is_atomic_gate(payload) or is_scoped_gate(payload, ask):
+    if validation_scenario.is_atomic_gate(payload) or validation_scenario.is_scoped_gate(payload, ask):
         return ask
     from app.models.ctem_case import CtemCase
-    from app.services.ctem.cases import case_asset_retire as ctem_case_asset_retire
-    from app.services.ctem.reporting import validation_target_checks
-    from app.services.ctem.validation import validation_scopes as ctem_validation_scopes
-    from app.services.ctem.validation import validation_targets as ctem_validation_targets
 
     try:
         assets = await validation_target_checks.case_assets(db, case_id, user_id)

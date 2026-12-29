@@ -38,6 +38,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
 
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import case_history, pending_events
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.surface import pqc_readiness as readiness
 
 #: A deadline this close (in days) puts a requirement with open debt at risk.
@@ -310,7 +313,6 @@ async def _readiness_signals(db: Any, organization_id: uuid.UUID, recorded_by: s
     from sqlalchemy import select
 
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.signals import signals as ctem_signals
 
     statement = (
         select(CtemSignal)
@@ -429,8 +431,6 @@ async def evidence_export(
 ) -> dict[str, Any]:
     """The audit export: the view, every requirement's covering groups with their listed endpoint
     verdicts, the measured ``tls-pqc`` verdicts, and the state history of each covering case."""
-    from app.services.ctem.scoping import case_history
-
     body = await read(db, organization_id, recorded_by=recorded_by, now=now)
     groups: list[GroupState] = body.pop("_groups")
     verdicts: list[dict[str, Any]] = body.pop("_verdicts")
@@ -520,7 +520,6 @@ async def _risk_organizations(db: Any) -> list[uuid.UUID]:
     from sqlalchemy import select
 
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.signals import signals as ctem_signals
 
     statement = (
         select(CtemSignal.organization_id)
@@ -545,8 +544,6 @@ async def sweep_deadline_risks(db: Any, *, events: Any = None, now: datetime | N
     from sqlalchemy import select
 
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
-    from app.services.ctem.risks.case_events import case_event
-    from app.services.ctem.scoping.pending_events import case_data, event_id_of
 
     now = now or datetime.now(UTC)
     raised = 0
@@ -584,15 +581,21 @@ async def sweep_deadline_risks(db: Any, *, events: Any = None, now: datetime | N
                 if (str(case.id), marker) in seen:
                     continue
                 seen.add((str(case.id), marker))
-                db.add(case_event(case.id, "system", DEADLINE_RISK, now, to_value=marker, reason=risk_reason(risk)))
+                db.add(
+                    case_events.case_event(
+                        case.id, "system", DEADLINE_RISK, now, to_value=marker, reason=risk_reason(risk)
+                    )
+                )
                 raised += 1
                 if events is not None:
-                    data = case_data(case)
+                    data = pending_events.case_data(case)
                     data.update(
                         requirement=risk["requirement"],
                         requirement_status=risk["requirement_status"],
                         deadline=risk["deadline"],
                     )
-                    events.add(CASE_DEADLINE_AT_RISK, data, event_id_of(CASE_DEADLINE_AT_RISK, case, marker))
+                    events.add(
+                        CASE_DEADLINE_AT_RISK, data, pending_events.event_id_of(CASE_DEADLINE_AT_RISK, case, marker)
+                    )
                     events.frame(case, DEADLINE_RISK, now)
     return raised

@@ -243,10 +243,6 @@ class ReadinessGroup:
         }
 
 
-
-
-
-
 def measured_of(evidence: Any) -> tuple[str, str] | None:
     """``(endpoint key, kex_class)`` of a measured ``tls-pqc`` verdict on a signal's evidence, else None."""
     data = evidence.get(MEASURED_EVIDENCE) if isinstance(evidence, dict) else None

@@ -37,10 +37,18 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.services.ctem.assets import primary_assets, signal_facts
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import scoping_verdicts
 from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
+from app.services.ctem.core import system_actor
 from app.services.ctem.core.card_leads import PREVIOUS_ANSWER_LEAD
+from app.services.ctem.decisions import decision_retarget
 from app.services.ctem.decisions.decision_retarget import NOT_APPLIED_EVIDENCE
+from app.services.ctem.risks import case_events, close_reasons, new_facts
+from app.services.ctem.scoping import advisory_members, case_history, case_relevance, settled_relevance, stale_decisions
 from app.services.ctem.scoping.stale_decisions import DECISION_PREFIX, JOINED_AT_KEY, joined_signals
+from app.services.ctem.signals import case_link
 
 logger = logging.getLogger(__name__)
 
@@ -78,8 +86,6 @@ def is_not_relevant_close(option: object, label: object = None) -> bool:
     A narrower reading than ``closes_on_answer``, which holds a close: that one also covers an accepted risk
     and a resolve, never applied without the person.
     """
-    from app.services.ctem.cases import cases as rules
-
     key = str(option or "").strip()
     if not key or not rules.chooses_close(key, label):
         return False
@@ -113,35 +119,25 @@ def _utc(at: datetime) -> datetime:
 
 
 def _entry(signal: Any) -> str:
-    from app.services.ctem.scoping.advisory_members import SOURCE_ENTRY_EVIDENCE
-
-    return _text(_evidence(signal).get(SOURCE_ENTRY_EVIDENCE))
+    return _text(_evidence(signal).get(advisory_members.SOURCE_ENTRY_EVIDENCE))
 
 
 def _version(signal: Any) -> tuple[str, str]:
-    from app.services.ctem.assets.signal_facts import affected_package
-
     evidence = _evidence(signal)
-    return _text(affected_package(evidence)), _text(evidence.get("installed_version"))
+    return _text(signal_facts.affected_package(evidence)), _text(evidence.get("installed_version"))
 
 
 def _assets(signal: Any) -> set[str]:
-    from app.services.ctem.assets.primary_assets import decision_assets
-
     evidence = _evidence(signal)
     named = [evidence.get("code_repo_name"), evidence.get("container_repo_name")]
-    return {_text(a) for a in (*decision_assets(getattr(signal, "decision", None)), *named) if _text(a)}
+    return {_text(a) for a in (*primary_assets.decision_assets(getattr(signal, "decision", None)), *named) if _text(a)}
 
 
 def signal_changes(signal: Any, earlier: Sequence[Any]) -> list[str]:
     """What *signal* brings that no *earlier* signal of the case carried, its branch left aside (pure)."""
-    from app.services.ctem.risks.new_facts import new_relevance_fact
-    from app.services.ctem.scoping.advisory_members import advisory_ids
-    from app.services.ctem.scoping.settled_relevance import known_facts
-
     changes: list[str] = []
-    ids = advisory_ids(signal)
-    new = sorted(ids - {i for s in earlier for i in advisory_ids(s)})
+    ids = advisory_members.advisory_ids(signal)
+    new = sorted(ids - {i for s in earlier for i in advisory_members.advisory_ids(s)})
     if new or not ids:
         changes.append(f"new advisory {', '.join(new)}" if new else "an advisory that is not known")
     package, version = _version(signal)
@@ -156,8 +152,9 @@ def signal_changes(signal: Any, earlier: Sequence[Any]) -> list[str]:
     file = _text(_evidence(signal).get("affected_file"))
     if file not in {_text(_evidence(s).get("affected_file")) for s in earlier}:
         changes.append(f"new file {file}" if file else "a file that is not known")
-    fact = new_relevance_fact(
-        signal, known_facts((s.evidence, s.decision, s.trigger_path, s.source_provider) for s in earlier)
+    fact = new_facts.new_relevance_fact(
+        signal,
+        settled_relevance.known_facts((s.evidence, s.decision, s.trigger_path, s.source_provider) for s in earlier),
     )
     return [*changes, fact] if fact else changes
 
@@ -180,9 +177,6 @@ def _history_changes(history: Iterable[Any], *, since: datetime) -> list[str]:
 
     The newest scoping verdict counts, whether or not a score came with it.
     """
-    from app.services.ctem.cases import scoping_verdicts
-    from app.services.ctem.scoping import case_relevance
-
     changes: list[str] = []
     affected_before = affected_now = False
     for event in sorted(history, key=lambda e: _utc(e.at)):
@@ -207,10 +201,6 @@ async def assess(db: Any, item: Any) -> Assessment | None:
     """
     from app.models.ctem_case import OPEN_STATES, CtemCase
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.risks.close_reasons import SIGNAL_SOURCE
-    from app.services.ctem.scoping import case_history, case_relevance
-    from app.services.ctem.scoping.advisory_members import FOLDED_INTO
-    from app.services.ctem.signals.case_link import signal_joined
     from app.services.work_item_ctem_case import case_id_of
 
     joined = joined_signals(getattr(item, "payload", None))
@@ -230,25 +220,30 @@ async def assess(db: Any, item: Any) -> Assessment | None:
     signals = {
         str(s.id): s for s in (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars()
     }
-    wanted = {f"{SIGNAL_SOURCE}:{sid}": sid for sid in joined}
-    times = [(wanted[str(e.issue)], _utc(e.at)) for e in history if signal_joined(e) and e.issue in wanted]
+    wanted = {f"{close_reasons.SIGNAL_SOURCE}:{sid}": sid for sid in joined}
+    times = [(wanted[str(e.issue)], _utc(e.at)) for e in history if case_link.signal_joined(e) and e.issue in wanted]
     if {sid for sid, _ in times} != set(joined) or not set(joined) <= set(signals):
         return Assessment(("a signal that can no longer be read",), tuple(joined), False)
     first, last = min(at for _, at in times), max(at for _, at in times)
     with suppress(ValueError):  # flagged without that time: the history rows say when they joined
         last = max(last, _utc(datetime.fromisoformat(str((item.payload or {}).get(JOINED_AT_KEY)))))
     records = sorted(
-        ((_utc(e.at), case_relevance.relevance_of(e.evidence) or {}) for e in history if e.kind == case_relevance.RELEVANCE_KIND),
+        (
+            (_utc(e.at), case_relevance.relevance_of(e.evidence) or {})
+            for e in history
+            if e.kind == case_relevance.RELEVANCE_KIND
+        ),
         key=lambda pair: pair[0],
     )
     before = next((record for at, record in reversed(records) if at < first), None)
     recheck_at, recheck = next(((at, record) for at, record in reversed(records) if at > last), (None, None))
 
-    folded = {f"{SIGNAL_SOURCE}:{sid}" for sid in joined}
+    folded = {f"{close_reasons.SIGNAL_SOURCE}:{sid}" for sid in joined}
     earlier = [
         s
         for sid, s in signals.items()
-        if sid not in joined and not (isinstance(s.decision, dict) and s.decision.get(FOLDED_INTO) in folded)
+        if sid not in joined
+        and not (isinstance(s.decision, dict) and s.decision.get(advisory_members.FOLDED_INTO) in folded)
     ]
     entries = {e for s in earlier if (e := _entry(s))}
     covered = covered_branches(before)
@@ -306,8 +301,6 @@ def record_on_case(
     db: Any, item: Any, found: Assessment, *, label: object, who: str | None, answered_at: datetime, now: datetime
 ) -> None:
     """Write on the case history who closed it, when, the re-check and that the platform applied the answer."""
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.risks import case_events
     from app.services.work_item_ctem_case import case_id_of
 
     case_id = case_id_of(str(item.correlation_key))
@@ -320,7 +313,7 @@ def record_on_case(
         f"The re-check of {_when(found.recheck_at)} counts the {joined} the case: relevance score {found.score} under "
         f"the bar of {found.bar}, no new advisory, asset, branch, vulnerable version or exploitation report."
     )
-    db.add(case_events.case_event(case_id, SYSTEM_ACTOR, "note", now, reason=reason))
+    db.add(case_events.case_event(case_id, system_actor.SYSTEM_ACTOR, "note", now, reason=reason))
 
 
 async def apply_held_answers(case_id: uuid.UUID) -> list[dict[str, Any]]:
@@ -335,14 +328,15 @@ async def apply_held_answers(case_id: uuid.UUID) -> list[dict[str, Any]]:
     from app.models.work_item import WorkItem
     from app.services import work_item as items
     from app.services.company_managed_writes import person_writer
-    from app.services.ctem.scoping.stale_decisions import open_decisions
     from app.services.work_item_answer_consumers import BY_USER_KEY
 
     out: list[dict[str, Any]] = []
     try:
         async with async_session() as db:
             held = [
-                (i.id, answer) for i in await open_decisions(db, str(case_id)) if (answer := held_close_of(i.payload))
+                (i.id, answer)
+                for i in await stale_decisions.open_decisions(db, str(case_id))
+                if (answer := held_close_of(i.payload))
             ]
         for item_id, answer in held:
             async with async_session() as db:
@@ -419,7 +413,6 @@ async def with_previous_answer(db: Any, key: object, ask: Any, payload: Any) -> 
     A card filed again without an answer in between keeps the line. Never fails the filing.
     """
     from app.models.work_item import WorkItem
-    from app.services.ctem.decisions.decision_retarget import held_answer
     from app.services.decision_ask import MAX_CONTEXT_CHARS, full_context, lead_full_context
     from app.services.work_item_ctem_case import case_id_of
 
@@ -438,7 +431,7 @@ async def with_previous_answer(db: Any, key: object, ask: Any, payload: Any) -> 
             )
             for item in rows.scalars():
                 data = item.payload if isinstance(item.payload, dict) else {}
-                held = held_answer(data)
+                held = decision_retarget.held_answer(data)
                 if held is not None and held["reason"] == NOT_APPLIED_EVIDENCE and item.status == "cancelled":
                     found = await assess(db, item)
                     previous = {**held, "decision_id": str(item.id), "changed": list(found.changes) if found else []}
