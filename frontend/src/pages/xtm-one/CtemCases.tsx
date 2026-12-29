@@ -314,7 +314,9 @@ export default function CtemCases() {
       sortValue: (c) => c.asset_count,
       csv: (c) => c.asset_count,
       firstSort: "desc",
-      hideBelow: "6xl",
+      // Steps aside at 1728 with KEV and Created: on a list of mixed priorities and statuses the default columns
+      // must fit in FR and ES (UX round 1 on #7242, B1; pinned in cases-columns.test.ts).
+      hideBelow: "9xl",
       hideable: true,
     },
     {
@@ -596,7 +598,7 @@ export default function CtemCases() {
               { value: "time", label: t_i18n("A scheduled check (case filter)") },
               { value: "ticket", label: t_i18n("A ticket (case filter)") },
               { value: "agent", label: t_i18n("The CTEM loop (case filter)") },
-              { value: "nobody", label: t_i18n("Nobody") },
+              { value: "nobody", label: t_i18n("Nobody (case filter)") },
             ],
           },
           {

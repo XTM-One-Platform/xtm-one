@@ -39,7 +39,7 @@ function waitsOnTip(wait: CtemCaseWaitsOn, date: string | null, t_i18n: Translat
       ? t_i18n("Waits on ticket {key}. Its follow-up window ends on {date}. No check is scheduled.", { key, date })
       : t_i18n("Waits on ticket {key}. Its follow-up window is over. No check is scheduled.", { key });
   }
-  if (wait.kind === "none") return t_i18n("No decision, reminder, ticket or loop run is open on this case.");
+  if (wait.kind === "none") return t_i18n("No decision card, reminder, ticket or loop run is open on this case.");
   if (wait.kind === "unknown") return t_i18n("What this case waits on could not be read. Reload the page to try again.");
   return null;
 }
@@ -74,7 +74,7 @@ export function CaseWaitsOnCell({ c, ownerName }: { c: WaitingCase; ownerName: O
         : wait.kind === "stalled" && day
           ? t_i18n("Nobody, since {date}", { date: day })
           : wait.kind === "unknown"
-            ? t_i18n("Not known")
+            ? t_i18n("Not known (case wait)")
             : t_i18n("No next check");
   const date = wait.at ? intl.formatDate(wait.at, wait.kind === "ticket" ? DAY_MONTH : DATE_TIME) : null;
   return (
