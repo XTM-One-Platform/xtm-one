@@ -22,6 +22,8 @@ The rules, each one the counterpart of what the entry did to the case:
 - *Which is newest* (:func:`check_of`). The evidence's own time (``observed_at``, else ``at``) decides, so an
   old observation recorded late never hides a newer one; at the same time (or the same day when one side only
   carries a day) the entry written last wins, as it does for the case state.
+- *A pass that closed nothing* (#7279). One that left a device out while it was still exposed is kept with these
+  devices (:data:`LEFT_OPEN`): it speaks for the ones it names, never for the whole case.
 
 A patch or upgrade case is read from versions, but a check that proves the software was removed has no version to
 give: :func:`clearing_check` (#6839) reads that one pass with the same rules, and asks more of its coverage.
@@ -58,6 +60,10 @@ NOT_EXPOSED = "not_exposed"
 MITIGATED = "mitigated"
 #: The readings that say the asset needs nothing more, or nothing more than watching.
 CLEARED: frozenset[str] = frozenset({PASSED, NOT_EXPOSED, MITIGATED})
+
+#: #7279: the devices a pass left out, and the devices it named that its stored rows lost.
+LEFT_OPEN = "left_open"
+CHECKED_ASSETS = "checked_assets"
 
 
 def name_key(value: Any) -> str:
@@ -184,7 +190,7 @@ def own_date(entry: Mapping[str, Any]) -> Any:
     return entry.get("observed_at") or entry.get("at")
 
 
-def _named(entry: Mapping[str, Any]) -> tuple[set[str], set[str]]:
+def named(entry: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     """``(inventory ids, folded names)`` of the assets *entry* says it ran on."""
     ids: set[str] = set()
     names = {name_key(n) for field in ("run_order", "unresolved") for n in entry.get(field) or ()}
@@ -196,6 +202,12 @@ def _named(entry: Mapping[str, Any]) -> tuple[set[str], set[str]]:
         else:
             names.add(name_key(asset))
     return ids, {n for n in names if n}
+
+
+def read_names(entry: Mapping[str, Any]) -> set[str]:
+    """The folded names of the devices *entry* read, a version kept for each or not."""
+    read = [v.get("asset") for v in entry.get("running_versions") or () if isinstance(v, Mapping)]
+    return {n for n in map(name_key, [*read, *(entry.get(CHECKED_ASSETS) or ())]) if n}
 
 
 def _own_names(row: Mapping[str, Any]) -> set[str]:
@@ -221,7 +233,7 @@ def covers(
     from app.services.ctem.core.check_results import RUN_ORDER_MAX
 
     own = _own_names(row)
-    ids, names = _named(entry)
+    ids, names = named(entry)
     if (row.get("asset_id") and str(row["asset_id"]) in ids) or own & names:
         return "named"
     if ids or names:
@@ -230,8 +242,10 @@ def covers(
         groups = not ids and not names & set(case_names)
         if not cut and not groups:
             return None
-    if any(isinstance(v, Mapping) and name_key(v.get("asset")) in own for v in entry.get("running_versions") or ()):
+    if own & read_names(entry):
         return "named"
+    if (entry.get(LEFT_OPEN) or {}).get("held"):
+        return None
     return "all" if _whole_case(entry, total) else None
 
 
@@ -285,7 +299,7 @@ def _reads_version(entry: Mapping[str, Any], names: set[str]) -> bool:
     )
 
 
-def _of_another(entry: Mapping[str, Any], row: Mapping[str, Any], own: set[str]) -> bool:
+def of_another(entry: Mapping[str, Any], row: Mapping[str, Any], own: set[str]) -> bool:
     """Whether *entry* names a device of the same name as *row* that is another inventory asset (#6688)."""
     mine = str(row.get("asset_id") or "")
     same = {
@@ -310,7 +324,7 @@ def _clears(entry: Mapping[str, Any], row: Mapping[str, Any], scope: str, total:
         return False
     if entry.get("asset_count") is not None:
         return True
-    return total == 1 and entry.get("scope") == "case_assets" and not any(_named(entry))
+    return total == 1 and entry.get("scope") == "case_assets" and not any(named(entry))
 
 
 def clearing_check(
@@ -333,7 +347,7 @@ def clearing_check(
         scope = covers(entry, row, total=total if total is not None else sys.maxsize, case_names=names)
         if _reads_version(entry, {*own, ""} if scope else own):
             found = {"result": None, "at": own_date(entry)}
-        elif scope is None or result is None or _of_another(entry, row, own):
+        elif scope is None or result is None or of_another(entry, row, own):
             continue
         elif result in CLEARED:
             if entry.get("conclusive") is not True or _is_test(entry) or not _clears(entry, row, scope, total):

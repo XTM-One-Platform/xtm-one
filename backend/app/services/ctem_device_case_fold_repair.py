@@ -128,9 +128,18 @@ _VULNERABILITY_PATHS: tuple[str, ...] = ("new_vulnerability", "proven_exploitabl
 REPAIRED_FIELD = "cves_repaired"
 #: The note a survivor gets for a device whose own case is an accepted risk.
 ACCEPTED_NOTE = (
-    "Device {device} stays an accepted risk on case {case_id} (#5572): its case is not folded into this one "
-    "and its device is never asked again here."
+    "Device {device} stays an accepted risk on case {case_id} for {flaws} only (#5572): its case is not folded into "
+    "this one. Any other flaw of this case on that device is still to be checked."
 )
+#: How many CVEs that note names; the rest is counted.
+_NOTED_CVES = 10
+
+
+def accepted_note(device: str, case_id: uuid.UUID, cves: list[str]) -> str:
+    """The note of an accepted *device*: it names the flaws the risk covers, never the whole device (#7279, pure)."""
+    more = len(cves) - _NOTED_CVES
+    flaws = ", ".join(cves[:_NOTED_CVES]) + (f" and {more} more" if more > 0 else "")
+    return ACCEPTED_NOTE.format(device=device, case_id=case_id, flaws=flaws or "what that case is about")
 
 
 async def note_accepted_devices(db: AsyncSession, vertical: str, now: datetime) -> int:
@@ -189,7 +198,7 @@ async def note_accepted_devices(db: AsyncSession, vertical: str, now: datetime) 
                     SYSTEM_ACTOR,
                     "note",
                     now,
-                    reason=ACCEPTED_NOTE.format(device=device, case_id=case.id),
+                    reason=accepted_note(device, case.id, cves),
                 )
             )
             noted += 1
