@@ -26,6 +26,7 @@ from app.models.work_item import WorkItem
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signals
+from app.services.ctem.core import redis_connection
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -50,7 +51,7 @@ def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _no_gate(db: Any, row: Any, *, created: bool) -> None:
         return None
 
-    monkeypatch.setattr(purge, "_redis", _down)
+    monkeypatch.setattr(redis_connection, "connect", _down)
     monkeypatch.setitem(purge._LOCAL, "paused", False)
     monkeypatch.setattr("app.services.ctem_scope_gate_store.evaluate_after_record", _no_gate)
 

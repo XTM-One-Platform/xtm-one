@@ -28,7 +28,8 @@ from app.services import (
     organizations,
 )
 from app.services import ctem_signal_sources as sources
-from app.services.ctem.sources import deliveries, reads, schedule
+from app.services.ctem.signals import deliveries
+from app.services.ctem.sources import reads, schedule
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000007c8")
 HOUR = 3600

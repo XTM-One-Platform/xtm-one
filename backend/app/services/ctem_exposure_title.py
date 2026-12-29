@@ -37,6 +37,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_exposure_read as read
+from app.services.ctem.signals import listed_assets
+from app.services.ctem.signals.listed_assets import OPEN_PORT_UNNAMED
 
 if TYPE_CHECKING:
     from app.services.ctem_case_loop import PendingEvents
@@ -189,8 +191,10 @@ def reading_of(
     from app.services.ctem_case_check_evidence import proves_exposure
 
     listed = _is_listed(signal)
-    active: dict[str, Any] = {read.PORTS: read.named_ports(_evidence(signal))} if listed else {read.PORTS: []}
-    proven = listed and _evidence(signal).get(read.OPEN_PORT_UNNAMED) is True
+    active: dict[str, Any] = (
+        {listed_assets.PORTS: read.named_ports(_evidence(signal))} if listed else {listed_assets.PORTS: []}
+    )
+    proven = listed and _evidence(signal).get(OPEN_PORT_UNNAMED) is True
     reported = False
     checked: list[Mapping[str, Any]] = list(found)
     for entry in validations:

@@ -21,6 +21,7 @@ import pytest
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_refused as refused
 from app.services import ctem_signals
+from app.services.ctem.core import redis_connection
 
 ORG = uuid.UUID("00000000-0000-4000-8000-0000000000aa")
 ADMIN = "00000000-0000-4000-8000-000000000001"
@@ -75,7 +76,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
     async def _client() -> _Redis:
         return fake
 
-    monkeypatch.setattr(purge, "_redis", _client)
+    monkeypatch.setattr(redis_connection, "connect", _client)
     monkeypatch.setitem(purge._LOCAL, "paused", False)
     monkeypatch.setitem(purge._LOCAL, "status", None)
     return fake
@@ -178,7 +179,7 @@ async def test_a_store_down_falls_back_to_the_retryable_refusal(monkeypatch: pyt
     async def _down() -> Any:
         raise ConnectionError("no redis")
 
-    monkeypatch.setattr(purge, "_redis", _down)
+    monkeypatch.setattr(redis_connection, "connect", _down)
     exc = await _refuse(_cve(["a"]))
     assert exc.kept is False and str(exc) == ctem_signals.INTAKE_PAUSED_DETAIL
 
@@ -225,7 +226,7 @@ async def test_a_transient_replay_failure_keeps_the_signal_for_the_next_replay(
 async def test_a_malformed_kept_entry_is_dropped(redis: _Redis) -> None:
     """#2849: an entry that cannot be read back is refused for good, never retried."""
     await purge.resume_intake()
-    client = await refused._redis()
+    client = await redis_connection.connect()
     await client.hset(refused.KEY, "org:tool:k", "{not json")
     assert await refused.replay(sessions=object()) == {"recorded": 0, "dropped": 1, "left": 0}
     assert await refused.kept_count() == 0

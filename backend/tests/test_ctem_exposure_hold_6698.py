@@ -15,6 +15,8 @@ from app.services import ctem_exposure_read as read
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
+from app.services.ctem.signals import listed_assets
+from app.services.ctem.signals.listed_assets import OPEN_PORT_UNNAMED
 from app.services.organization import profile as oc
 from tests.ctem_related import echo
 
@@ -84,12 +86,12 @@ def test_a_web_application_on_a_web_port_opens_at_p3_with_the_cap_named() -> Non
 
 
 def test_a_clean_wide_scan_settles_and_a_narrow_or_silent_one_does_not() -> None:
-    clean = read.with_scan_read({}, "i1", read.NONE_OPEN, WIDE, NOW)[read.SCAN_READS]
+    clean = read.with_scan_read({}, "i1", read.NONE_OPEN, WIDE, NOW)[listed_assets.SCAN_READS]
     settled = _decide(_listed(port_scan_reads=clean))
     assert settled.outcome == "discarded"
     assert settled.record["reason_code"] == gate.NO_OPEN_PORT_CODE
     for result, wide in ((read.NONE_OPEN, False), (read.NO_ANSWER, True)):
-        reads = read.with_scan_read({}, "i1", result, {**WIDE, "wide": wide}, NOW)[read.SCAN_READS]
+        reads = read.with_scan_read({}, "i1", result, {**WIDE, "wide": wide}, NOW)[listed_assets.SCAN_READS]
         assert _decide(_listed(port_scan_reads=reads)).outcome == "to_validate"
 
 
@@ -145,11 +147,11 @@ def test_a_port_finding_keeps_its_host_whatever_follows_the_port() -> None:
 def test_the_protocol_is_the_one_of_the_scan_and_never_guessed() -> None:
     base = {"finding_type": "portscan", "finding_value": "203.0.113.7:53 (domain)"}
     udp = read.with_ports({}, hold.finding_ports({**base, listeners.FINDING_PROTOCOL: "udp"})) or {}
-    assert udp[read.PORTS] == ["53/udp"] and read.PORTS_WITHOUT_PROTOCOL not in udp
+    assert udp[listed_assets.PORTS] == ["53/udp"] and listed_assets.PORTS_WITHOUT_PROTOCOL not in udp
     unknown = read.with_ports({}, hold.finding_ports(base)) or {}
-    assert unknown[read.PORTS] == ["53"] and unknown[read.PORTS_WITHOUT_PROTOCOL] == ["53"]
+    assert unknown[listed_assets.PORTS] == ["53"] and unknown[listed_assets.PORTS_WITHOUT_PROTOCOL] == ["53"]
     known = read.with_ports(unknown, hold.finding_ports({**base, listeners.FINDING_PROTOCOL: "tcp"})) or {}
-    assert known[read.PORTS] == ["53/tcp"] and read.PORTS_WITHOUT_PROTOCOL not in known
+    assert known[listed_assets.PORTS] == ["53/tcp"] and listed_assets.PORTS_WITHOUT_PROTOCOL not in known
     assert hold.finding_ports({**base, "finding_observation": "PASSIVE"}) == []
 
 
@@ -205,17 +207,17 @@ def test_the_scan_that_settled_the_asset_outlives_later_silent_ones() -> None:
     evidence = read.with_scan_read({}, "clean", read.NONE_OPEN, WIDE, NOW)
     for n in range(read.READS_KEPT + 3):
         evidence = read.with_scan_read(evidence, f"silent-{n}", read.NO_ANSWER, WIDE, NOW)
-    assert len(evidence[read.SCAN_READS]) == read.READS_KEPT
+    assert len(evidence[listed_assets.SCAN_READS]) == read.READS_KEPT
     assert (read.clean_read(evidence) or {})["inject_id"] == "clean"
 
 
 def test_open_ports_openaev_never_names_stop_the_wait_on_the_second_read() -> None:
     look = hold._Look(reads=[("i1", read.OPEN, WIDE)], unnamed=["i1"])
     first = hold.apply_look({"event": "asset_created"}, look, NOW)
-    assert read.due_scans(first) == ["i1"] and read.OPEN_PORT_UNNAMED not in first
+    assert read.due_scans(first) == ["i1"] and OPEN_PORT_UNNAMED not in first
     waiting = _decide(_listed(**first))
     assert (waiting.outcome, waiting.record["reason_code"]) == ("to_validate", gate.EXPOSURE_NOT_CONFIRMED_CODE)
     assert waiting.record["reason_params"] == {"open_port": "unnamed"}
     second = hold.apply_look(first, look, NOW)
-    assert second[read.OPEN_PORT_UNNAMED] is True and not read.awaits_port_name(second)
+    assert second[OPEN_PORT_UNNAMED] is True and not read.awaits_port_name(second)
     assert _decide(_listed(open_port_unnamed=True)).outcome == "case"

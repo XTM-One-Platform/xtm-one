@@ -19,6 +19,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.services import ctem_pass_runs, ctem_signals
 from app.services import ctem_signal_inbox_metrics as metrics
+from app.services.ctem.core import pass_records
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 
@@ -231,7 +232,7 @@ async def test_settled_per_minute_reads_the_pass_history(monkeypatch: pytest.Mon
         ]
         return runs, False
 
-    monkeypatch.setattr(ctem_pass_runs, "history", _history)
+    monkeypatch.setattr(pass_records, "history", _history)
     assert await metrics.settled_per_minute(15) == round(151 / 15, 2)
 
 
@@ -271,7 +272,7 @@ async def test_a_pass_in_flight_reads_the_reason_of_the_last_finished_run(monkey
     async def _rate(*_a: Any) -> None:
         return None
 
-    monkeypatch.setattr(ctem_pass_runs, "history", _history)
+    monkeypatch.setattr(pass_records, "history", _history)
     monkeypatch.setattr(metrics, "accepted_per_minute", _rate)
     monkeypatch.setattr(metrics, "settled_per_minute", _rate)
     running = {"state": "running", "started_at": NOW.isoformat()}
@@ -288,7 +289,7 @@ async def test_a_pass_in_flight_with_no_finished_run_kept_reads_running(monkeypa
     async def _history(*_a: Any) -> tuple[list[Any], bool]:
         return [], False
 
-    monkeypatch.setattr(ctem_pass_runs, "history", _history)
+    monkeypatch.setattr(pass_records, "history", _history)
     running = {"state": "running", "started_at": NOW.isoformat()}
     assert await metrics.settled_run(running) is running
     assert metrics.deferral_reason(await metrics.settled_run(running), 1_000) == "pass_running"
@@ -427,8 +428,8 @@ async def test_the_inbox_tool_is_admin_only_and_read_only(monkeypatch: pytest.Mo
     async def _rate(*_a: Any, **_k: Any) -> None:
         return None
 
-    monkeypatch.setattr(ctem_pass_runs, "read", _read)
-    monkeypatch.setattr(ctem_pass_runs, "history", _history)
+    monkeypatch.setattr(pass_records, "read", _read)
+    monkeypatch.setattr(pass_records, "history", _history)
     monkeypatch.setattr(metrics, "accepted_per_minute", _rate)
     answer = json.loads(await handler(inbox="true"))
     assert answer["total"] == len(SEED) and answer["group_by"] == dims

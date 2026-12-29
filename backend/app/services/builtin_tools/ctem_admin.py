@@ -274,12 +274,12 @@ async def named_pass_outcome(db: Any, organization_id: uuid.UUID, name: str) -> 
     from app.services import (
         ctem_evidence_health,
         ctem_inventory_staleness,
-        ctem_pass_runs,
         ctem_signal_inbox,
         ctem_signal_inbox_metrics,
     )
+    from app.services.ctem.core import pass_records
 
-    answer: dict[str, Any] = {"run": await ctem_pass_runs.read(name)}
+    answer: dict[str, Any] = {"run": await pass_records.read(name)}
     # #4703: its budget and the cancellations of the rolling hour, as get_fleet_health counts them.
     answer.update((await cancellable_passes(name)).get(name) or {})
     if name == "attack_surface":
@@ -324,6 +324,7 @@ async def ticket_priority_view(db: Any, target: Any) -> dict[str, Any]:
 async def pass_history(name: str, since: Any, until: Any, limit: Any) -> dict[str, Any]:
     """The finished runs of pass *name* (every pass when blank) started in the window (#4236)."""
     from app.services import ctem_pass_runs
+    from app.services.ctem.core import pass_records
 
     try:
         bound = min(max(int(limit), 1), HISTORY_LIMIT_MAX)
@@ -332,7 +333,7 @@ async def pass_history(name: str, since: Any, until: Any, limit: Any) -> dict[st
     history: dict[str, list[dict[str, Any]]] = {}
     truncated: list[str] = []
     for each in (name,) if name else ctem_pass_runs.PASS_NAMES:
-        runs, more = await ctem_pass_runs.history(each, since, until, bound)
+        runs, more = await pass_records.history(each, since, until, bound)
         history[each] = runs
         if more:
             truncated.append(each)
@@ -503,6 +504,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     async def _run_pass(name: str = "", dry_run: bool = False, offset: int = 0) -> str:
         from app.core.database import async_session
         from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness, ctem_pass_runs
+        from app.services.ctem.core import pass_records
         from app.services.ctem_signal_resync import pass_outcome
 
         wanted = PASS_ALIASES.get(str(name or "").strip(), str(name or "").strip())
@@ -542,7 +544,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     await db.rollback()
                     logger.warning("CTEM pass %s failed", wanted, exc_info=True)
                     outcome = {"recorded": 0, "error": f"{type(exc).__name__}: {exc}"[:300]}
-            run = await ctem_pass_runs.read(wanted)
+            run = await pass_records.read(wanted)
             return _dump({"pass": wanted, "settings": settings, **outcome, "run": run})
         except Exception:
             logger.warning("CTEM pass %s could not run", wanted, exc_info=True)
@@ -860,7 +862,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         or a list; ``true`` or ``all`` reads provider and event key.
         """
         from app.core.database import async_session, intake_session
-        from app.services import ctem_pass_runs, ctem_signal_inbox_metrics
+        from app.services import ctem_signal_inbox_metrics
+        from app.services.ctem.core import pass_records
 
         if isinstance(group_by, str):
             group_by = [] if group_by.strip().lower() in ("true", "all") else group_by.split(",")
@@ -876,7 +879,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 answer = await ctem_signal_inbox_metrics.composition(db, dimensions)
                 answer["head"] = await ctem_signal_inbox_metrics.head(db, INBOX_HEAD)
             answer.update(
-                await ctem_signal_inbox_metrics.rates(answer["total"], await ctem_pass_runs.read("signal_inbox"))
+                await ctem_signal_inbox_metrics.rates(answer["total"], await pass_records.read("signal_inbox"))
             )
         except ValueError as exc:
             return f"Refused: {exc}. Nothing was read."

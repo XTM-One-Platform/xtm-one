@@ -198,7 +198,7 @@ def test_the_catalog_without_activity_keeps_its_former_shape_plus_sources() -> N
 
 def test_a_source_in_error_carries_its_reason_last_attempt_and_fix_on_its_path() -> None:
     """#2637: an error on a path says why, when it was last tried and what fixes it, in the path answer."""
-    from app.services.ctem_platform_sources import error_detail
+    from app.services.ctem.signals.source_status import error_detail
 
     bound = sources.BoundSources()
     bound.error[("opencti", "listener")] = 1
@@ -231,7 +231,7 @@ def test_a_source_off_for_a_missing_setting_reads_not_configured_never_error() -
 def test_the_agent_tool_reads_the_same_status_and_errors_as_the_page() -> None:
     """#2637: list_ctem_signal_sources answers each path's status and each source's state and error."""
     from app.services.builtin_tools.ctem_signals import signal_sources_report
-    from app.services.ctem_platform_sources import error_detail
+    from app.services.ctem.signals.source_status import error_detail
 
     bound = sources.BoundSources()
     bound.error[("opencti", "listener")] = 1

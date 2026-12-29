@@ -75,6 +75,7 @@ async def reopen_wrong_unaffected_closes(
     from app.services import ctem_case_status as case_status
     from app.services import ctem_case_unaffected_close as close
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     now = now or datetime.now(UTC)
     reopened = read = 0
@@ -146,7 +147,7 @@ async def reopen_wrong_unaffected_closes(
                 await db.execute(
                     select(CtemCaseIssue).where(
                         CtemCaseIssue.case_id == case_id,
-                        CtemCaseIssue.source == loop.SIGNAL_SOURCE,
+                        CtemCaseIssue.source == SIGNAL_SOURCE,
                         CtemCaseIssue.external_id.in_(wanted),
                         CtemCaseIssue.open.is_(False),
                     )
@@ -163,7 +164,7 @@ async def reopen_wrong_unaffected_closes(
                     SYSTEM_ACTOR,
                     "issue_reopened",
                     now,
-                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                     reason=reason,
                 )
             )

@@ -26,6 +26,7 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_pass_runs
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.core import pass_records
 from tests.opencrq_stub import stub_trpc
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
 
@@ -197,7 +198,7 @@ async def test_a_pass_that_only_keeps_decisions_reads_stalled(monkeypatch: pytes
     async def history(_name: str, **_kw: Any) -> tuple[list[dict[str, Any]], bool]:
         return runs, False
 
-    monkeypatch.setattr(ctem_pass_runs, "history", history)
+    monkeypatch.setattr(pass_records, "history", history)
     assert "parked_recheck" in ctem_pass_runs.DECIDE_PASSES
     found = await ctem_pass_runs.stalled_passes(("parked_recheck",))
     assert found["parked_recheck"]["deferred"] == 7

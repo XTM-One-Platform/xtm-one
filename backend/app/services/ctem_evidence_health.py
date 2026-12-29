@@ -37,9 +37,10 @@ from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.signals import evidence_pass
+
 logger = logging.getLogger(__name__)
 
-PROVIDER = "opencrq"
 #: The two event kinds of the pass, by the trigger path each records on.
 EVIDENCE_EXPIRED = "evidence_expired"
 COVERAGE_GAP = "coverage_gap"
@@ -163,7 +164,7 @@ def gaps_of(scenario: dict[str, Any], health: dict[str, Any]) -> list[Gap]:
                 subject_label=f"{name}: {reason}",
                 state=state,
                 reason=reason,
-                dedupe_key=f"{EVENT_PATHS[event]}:{PROVIDER}:asset:{asset_id}:{state}:{last or 'never'}",
+                dedupe_key=f"{EVENT_PATHS[event]}:{evidence_pass.PROVIDER}:asset:{asset_id}:{state}:{last or 'never'}",
                 evidence={
                     "event": event,
                     "state": state,
@@ -192,11 +193,11 @@ def gaps_of(scenario: dict[str, Any], health: dict[str, Any]) -> list[Gap]:
         out.append(
             Gap(
                 event=COVERAGE_GAP,
-                subject_ref=f"{PROVIDER}:{kind}",
+                subject_ref=f"{evidence_pass.PROVIDER}:{kind}",
                 subject_label=reason[:300],
                 state="source_emptied",
                 reason=reason,
-                dedupe_key=f"blind_spot:{PROVIDER}:source:{kind}:{last or 'never'}",
+                dedupe_key=f"blind_spot:{evidence_pass.PROVIDER}:source:{kind}:{last or 'never'}",
                 evidence={
                     "event": COVERAGE_GAP,
                     "state": "source_emptied",
@@ -242,7 +243,7 @@ async def inventory_cover(db: AsyncSession, organization_id: uuid.UUID) -> Cover
     by_record: dict[str, set[uuid.UUID]] = {}
     for asset in index.assets.values():
         for source, external_id in asset.refs:
-            if source == PROVIDER:
+            if source == evidence_pass.PROVIDER:
                 by_record.setdefault(external_id, set()).add(asset.id)
 
     def covered(name: str, field_name: str, record_ids: Sequence[str]) -> bool:
@@ -421,7 +422,7 @@ async def run_pass(
             if mark in seen:
                 continue
             seen.add(mark)
-            if is_excluded(excluded, gap.trigger_path, PROVIDER, "pass"):
+            if is_excluded(excluded, gap.trigger_path, evidence_pass.PROVIDER, "pass"):
                 counts["excluded"] = counts.get("excluded", 0) + 1
                 continue
             if _covered_gap(gap, covered):
@@ -434,7 +435,7 @@ async def run_pass(
                 organization_id=organization_id,
                 signal=ctem_signals.SignalInput(
                     trigger_path=gap.trigger_path,
-                    source_provider=PROVIDER,
+                    source_provider=evidence_pass.PROVIDER,
                     subject_kind="asset",
                     subject_ref=gap.subject_ref,
                     lens="inside",
@@ -445,7 +446,7 @@ async def run_pass(
                         "reason": gap.reason,
                         **_asset_link(reader, gap),
                         # #2436: the source that recorded it, counted apart on the signal sources view.
-                        ctem_signals.SOURCE_KEY_EVIDENCE: f"{PROVIDER}:pass",
+                        ctem_signals.SOURCE_KEY_EVIDENCE: f"{evidence_pass.PROVIDER}:pass",
                     },
                     dedupe_key=gap.dedupe_key,
                 ),
@@ -485,7 +486,7 @@ async def run_pass(
         db,
         organization_id=organization_id,
         measured_asset_ids=measured - unmeasured,
-        provider=PROVIDER,
+        provider=evidence_pass.PROVIDER,
         events=pending,
         now=at,
     )
@@ -493,7 +494,12 @@ async def run_pass(
         counts["first_measured"] = first
     # #5587: a device the inventory now covers leaves its coverage case; the last one resolves it.
     covered_closed = await ctem_case_loop.close_covered(
-        db, organization_id=organization_id, covered_asset_ids=covered_ids, provider=PROVIDER, events=pending, now=at
+        db,
+        organization_id=organization_id,
+        covered_asset_ids=covered_ids,
+        provider=evidence_pass.PROVIDER,
+        events=pending,
+        now=at,
     )
     if covered_closed:
         counts["covered_closed"] = covered_closed
@@ -502,7 +508,7 @@ async def run_pass(
         db,
         organization_id=organization_id,
         covered_asset_ids=version_read - version_missing - covered_ids,
-        provider=PROVIDER,
+        provider=evidence_pass.PROVIDER,
         reason=ctem_case_loop.VERSION_READ_BY_SOURCE,
         events=pending,
         now=at,
@@ -511,7 +517,7 @@ async def run_pass(
         counts["version_read_closed"] = read_closed
     # #6497: one open member per device, and the title counts the devices, on the cases already open too.
     replaced = await ctem_case_loop.settle_coverage_members(
-        db, organization_id=organization_id, provider=PROVIDER, events=pending, now=at
+        db, organization_id=organization_id, provider=evidence_pass.PROVIDER, events=pending, now=at
     )
     if replaced:
         counts["replaced"] = replaced
@@ -631,17 +637,17 @@ async def reader_for(db: AsyncSession, profile: Any) -> OpenCrqEvidenceReader | 
         return f"the evidence health integration {integration_id!r} is not an integration id"
     if integration is None:
         return "the declared evidence health integration no longer exists"
-    if integration.provider != PROVIDER:
+    if integration.provider != evidence_pass.PROVIDER:
         return f"{integration.provider} is not an OpenCRQ integration"
     run_as = (getattr(settings, "run_as_user_id", None) or "").strip()
     if run_as:
-        refusal = await run_as_refusal(db, settings, str(integration.id))
+        refusal = await evidence_pass.run_as_refusal(db, settings, str(integration.id))
         if refusal:
             return refusal
         acting = run_as
     else:
         acting = str(integration.user_id) if integration.user_id else ""
-    token = await _get_token(db, integration_id, PROVIDER, user_id=acting or None, integ=integration)
+    token = await _get_token(db, integration_id, evidence_pass.PROVIDER, user_id=acting or None, integ=integration)
     base_url, sep, api_token = str(token or "").partition("||")
     base_url = base_url.strip().rstrip("/")
     if not sep or not base_url or not api_token.strip():
@@ -654,62 +660,6 @@ async def reader_for(db: AsyncSession, profile: Any) -> OpenCrqEvidenceReader | 
 
 
 # ── which integration the pass reads (#1344) ───────────────────────────
-
-#: The states of the pass for one platform: it runs on an integration, an
-#: OpenCRQ integration is connected but the pass is off or has none it can pick,
-#: or no OpenCRQ integration is connected.
-PASS_ON, PASS_OFF, PASS_NONE = "on", "off", "none"
-
-
-def resolve_pass(settings: Any, connected: Any) -> tuple[str, str]:
-    """``(state, integration id)`` of the pass for the connected OpenCRQ integration ids *connected*.
-
-    One rule for the signal sources badge (``ctem_signal_sources.bound_sources``)
-    and the tick (:func:`scheduled_pass`), so the badge never reads Connected
-    when the pass would skip:
-
-    - no OpenCRQ integration connected: ``none``;
-    - turned off by an administrator (``enabled`` false with an integration
-      declared): ``off``;
-    - an integration declared: ``on`` when it is connected, else ``off``
-      (never another one picked silently);
-    - none declared and ``enabled`` unset (or the legacy stored default, false
-      with none declared): ``on`` on the single connected integration, ``off``
-      when several are connected and none is declared.
-    """
-    ids = sorted({str(i) for i in connected or () if i})
-    if not ids:
-        return PASS_NONE, ""
-    declared = (getattr(settings, "integration", "") or "").strip()
-    if getattr(settings, "enabled", None) is False and declared:
-        return PASS_OFF, ""
-    if declared:
-        return (PASS_ON, declared) if declared in ids else (PASS_OFF, "")
-    return (PASS_ON, ids[0]) if len(ids) == 1 else (PASS_OFF, "")
-
-
-async def run_as_refusal(db: AsyncSession, settings: Any, integration_id: str) -> str | None:
-    """Why the picked run-as user cannot read *integration_id*, or ``None`` (none picked, or it can; #2739)."""
-    from app.services import module_run_as
-
-    run_as = (getattr(settings, "run_as_user_id", None) or "").strip()
-    if not run_as or not integration_id:
-        return None
-    return await module_run_as.integration_refusal(db, run_as, integration_id)
-
-
-async def connected_integration_ids(db: AsyncSession) -> list[str]:
-    """The ids of the connected OpenCRQ integrations of the platform (the pass is organization-wide)."""
-    from sqlalchemy import select
-
-    from app.models.integration import Integration
-
-    rows = (
-        await db.execute(
-            select(Integration.id).where(Integration.provider == PROVIDER, Integration.status == "connected")
-        )
-    ).scalars()
-    return [str(i) for i in rows]
 
 
 # ── the schedule ────────────────────────────────────────────────────────
@@ -808,7 +758,7 @@ async def release_pass_slot() -> None:
 
 
 async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> dict[str, Any] | None:
-    """The tick's pass on the primary organization; ``None`` when off (:func:`resolve_pass`).
+    """The tick's pass on the primary organization; ``None`` when off (``evidence_pass.resolve_pass``).
 
     #4056: *deadline* (``time.monotonic()``) is the background pass budget: the pass stops there,
     keeps its cursor and gives the slot back, and the next tick goes on from the cursor.
@@ -830,8 +780,8 @@ async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> 
     if settings.enabled is False and declared:
         return None
     if not declared:
-        state, picked = resolve_pass(settings, await connected_integration_ids(db))
-        if state != PASS_ON:
+        state, picked = evidence_pass.resolve_pass(settings, await evidence_pass.connected_integration_ids(db))
+        if state != evidence_pass.PASS_ON:
             return None
         settings = settings.model_copy(update={"integration": picked})
         profile = profile.model_copy(update={"evidence_health": settings})

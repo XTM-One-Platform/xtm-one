@@ -214,8 +214,8 @@ async def assess(db: Any, item: Any) -> Assessment | None:
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases_store as store
+    from app.services.ctem.signals.case_link import signal_joined
     from app.services.ctem_case_issue_fold import FOLDED_INTO, SIGNAL_SOURCE
-    from app.services.ctem_cases import signal_joined
     from app.services.work_item_ctem_case import case_id_of
 
     joined = joined_signals(getattr(item, "payload", None))

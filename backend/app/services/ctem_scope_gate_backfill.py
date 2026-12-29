@@ -364,6 +364,7 @@ async def apply(
     from app.services import ctem_case_rescope as rescope
     from app.services import ctem_cases as rules
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_case_delete import cancel_case_work
     from app.services.ctem_cases_store import answer_open_evidence_requests
 
@@ -419,7 +420,7 @@ async def apply(
                 verdict = case_verdict([(d.outcome, str(d.record.get("reason_code") or "")) for _, d in decisions])
                 mine = {str(row.id) for row, _ in decisions}
                 open_rows = await _open_members(db, case.id)
-                others = [m for m in open_rows if not (m.source == loop.SIGNAL_SOURCE and m.external_id in mine)]
+                others = [m for m in open_rows if not (m.source == SIGNAL_SOURCE and m.external_id in mine)]
                 if verdict is None or others or not policy_closes(decisions):
                     unchanged += 1
                     continue
@@ -466,7 +467,7 @@ async def apply(
                             who,
                             "issue_closed",
                             at,
-                            issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                            issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                             evidence=APPLY_LEAD,
                             reason=member_reason,
                         )

@@ -13,9 +13,9 @@ from types import SimpleNamespace
 import pytest
 
 from app.services import ctem_pass_release as rel
-from app.services import ctem_pass_runs
 from app.services import platform_builds as pb
 from app.services import platform_events as pe
+from app.services.ctem.core import pass_records
 
 
 class _FakeRedis:
@@ -69,7 +69,7 @@ def world(monkeypatch):
         return state.purge
 
     async def read(name):
-        return {"state": ctem_pass_runs.RUNNING} if name in state.running else {"state": "completed"}
+        return {"state": pass_records.RUNNING} if name in state.running else {"state": "completed"}
 
     import app.core.redis as redis_mod
 
@@ -77,7 +77,7 @@ def world(monkeypatch):
     monkeypatch.setattr(rel, "_modules", lambda: {n: module(n) for n in rel.PASSES})
     monkeypatch.setattr(rel, "_purge_running", purge_running)
     monkeypatch.setattr(rel, "pass_fingerprint", lambda name: state.fp.get(name))
-    monkeypatch.setattr(ctem_pass_runs, "read", read)
+    monkeypatch.setattr(pass_records, "read", read)
     return state
 
 

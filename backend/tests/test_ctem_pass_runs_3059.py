@@ -23,6 +23,7 @@ from app.services import (
 )
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, RUN_PASS_TOOL, build_ctem_admin_tools
+from app.services.ctem.core import pass_records
 from app.services.organization import profile as org_context
 
 ORG = uuid.uuid4()
@@ -133,7 +134,7 @@ async def test_a_pass_run_through_run_ctem_pass_keeps_its_timing_and_settings(
     assert answer["recorded"] == 2
     assert answer["settings"]["stale_after_days"] == 21
     run = answer["run"]
-    assert run["state"] == ctem_pass_runs.COMPLETED and run["trigger"] == "run_ctem_pass"
+    assert run["state"] == pass_records.COMPLETED and run["trigger"] == "run_ctem_pass"
     assert datetime.fromisoformat(run["started_at"]) <= datetime.fromisoformat(run["finished_at"])
     assert run["duration_s"] >= 0
     assert run["settings"]["stale_after_days"] == 21 and run["settings"]["max_records"] > 0
@@ -146,12 +147,12 @@ async def test_a_running_marker_left_by_a_dead_process_reads_interrupted(redis: 
     started_at = "2026-11-29T10:00:00+00:00"
     record: dict[str, Any] = {"pass": "evidence_health", "state": "running", "started_at": started_at, "settings": {}}
     redis.store["ctem:pass-run:evidence_health"] = json.dumps(record)
-    run = await ctem_pass_runs.read("evidence_health")
-    assert run is not None and run["state"] == ctem_pass_runs.INTERRUPTED and "restart" in run["note"]
+    run = await pass_records.read("evidence_health")
+    assert run is not None and run["state"] == pass_records.INTERRUPTED and "restart" in run["note"]
     # A live heartbeat keeps it running.
     redis.store["ctem:pass-run:evidence_health:alive"] = started_at
-    run = await ctem_pass_runs.read("evidence_health")
-    assert run is not None and run["state"] == ctem_pass_runs.RUNNING
+    run = await pass_records.read("evidence_health")
+    assert run is not None and run["state"] == pass_records.RUNNING
 
 
 async def test_dry_run_answers_the_profile_settings_and_runs_nothing(
@@ -217,8 +218,8 @@ async def test_a_failed_pass_is_kept_failed_and_raised(redis: _Redis) -> None:
 
     with pytest.raises(RuntimeError):
         await ctem_pass_runs.track("evidence_health", {"max_age_days": 30}, _broken())
-    run = await ctem_pass_runs.read("evidence_health")
-    assert run is not None and run["state"] == ctem_pass_runs.FAILED and "OpenCRQ down" in run["error"]
+    run = await pass_records.read("evidence_health")
+    assert run is not None and run["state"] == pass_records.FAILED and "OpenCRQ down" in run["error"]
     assert run["settings"] == {"max_age_days": 30} and run["duration_s"] >= 0
 
 
@@ -228,8 +229,8 @@ async def test_a_skipped_pass_reads_skipped_and_the_resync_trigger_is_kept(redis
 
     with ctem_pass_runs.triggered_by("purge_resync"):
         await ctem_pass_runs.track("evidence_health", {}, _skipped())
-    run = await ctem_pass_runs.read("evidence_health")
-    assert run is not None and run["state"] == ctem_pass_runs.SKIPPED and run["trigger"] == "purge_resync"
+    run = await pass_records.read("evidence_health")
+    assert run is not None and run["state"] == pass_records.SKIPPED and run["trigger"] == "purge_resync"
 
 
 async def test_without_redis_nothing_is_kept_and_the_pass_still_runs() -> None:
@@ -237,7 +238,7 @@ async def test_without_redis_nothing_is_kept_and_the_pass_still_runs() -> None:
         return {"recorded": 1}
 
     assert await ctem_pass_runs.track("attack_surface", {}, _work()) == {"recorded": 1}
-    assert await ctem_pass_runs.read("attack_surface") is None
+    assert await pass_records.read("attack_surface") is None
 
 
 async def test_the_three_scheduled_passes_and_the_background_passes_are_tracked() -> None:

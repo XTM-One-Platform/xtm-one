@@ -2,10 +2,10 @@
 
 """The stored signal routes of an organization (#4686, distribution S1c, slice 2).
 
-``services/ctem_signal_routes`` is the pure model (:class:`~app.services.ctem_signal_routes.Route`,
+``services/ctem_signal_routes`` is the pure model (``stored_routes.Route``,
 ``is_routed``); this module reads and writes the ``ctem_signal_routes`` rows:
 
-- :func:`load_routes` answers the routes of one organization as :class:`Route` values;
+- ``stored_routes.load_routes`` answers the routes of one organization as :class:`Route` values;
 - :func:`add_routes` writes routes a person added, each checked against the compatibility table
   (``PATH_SOURCES``) or naming a custom webhook source of that path, idempotent on the unique key;
 - :func:`remove_routes` deletes routes; a route that does not exist is not an error.
@@ -27,7 +27,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, ROUTE_ORIGINS, CtemSignalRoute
-from app.services.ctem_signal_routes import Route, compatible
+from app.services.ctem.signals.stored_routes import Route
+from app.services.ctem_signal_routes import compatible
 
 #: The source key prefix of a custom webhook source (``ctem_webhook_sources.source_key``).
 WEBHOOK_KEY_PREFIX = "webhook:webhook:"
@@ -69,18 +70,6 @@ async def webhook_paths(db: AsyncSession) -> dict[str, str]:
 
     rows = (await db.execute(select(CtemWebhookSource.id, CtemWebhookSource.trigger_path))).all()
     return {source_key(r[0]): r[1] for r in rows}
-
-
-async def load_routes(db: AsyncSession, organization_id: uuid.UUID) -> set[Route]:
-    """The routes stored for *organization_id*."""
-    rows = (
-        await db.execute(
-            select(CtemSignalRoute.trigger_path, CtemSignalRoute.source_key, CtemSignalRoute.integration_id).where(
-                CtemSignalRoute.organization_id == organization_id
-            )
-        )
-    ).all()
-    return {Route(r[0], r[1], r[2] or ALL_INTEGRATIONS) for r in rows}
 
 
 async def list_rows(db: AsyncSession, organization_id: uuid.UUID) -> list[dict[str, Any]]:
@@ -192,7 +181,6 @@ __all__ = [
     "add_routes",
     "check",
     "list_rows",
-    "load_routes",
     "remove_routes",
     "webhook_paths",
 ]

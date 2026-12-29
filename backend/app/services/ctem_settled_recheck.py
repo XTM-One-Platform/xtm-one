@@ -37,6 +37,7 @@ from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CASE_HOLD_WHERE, HOLD_RULE_KEY, CtemSignal
 from app.services import ctem_member_devices as members
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.signals import gate_clock
 from app.services.ctem_settled_relevance import HOLD_RULE, read_hold, write_hold
 
 logger = logging.getLogger(__name__)
@@ -64,8 +65,8 @@ def settled_holds_select(at: datetime, size: int) -> Any:
     """The selection: the holds on a case that name no rule, oldest attempt first."""
     return (
         select(CtemSignal)
-        .where(text(CASE_HOLD_WHERE), store.recheck_clock() < at - timedelta(seconds=RETRY_SECONDS))
-        .order_by(store.recheck_clock())
+        .where(text(CASE_HOLD_WHERE), gate_clock.recheck_clock() < at - timedelta(seconds=RETRY_SECONDS))
+        .order_by(gate_clock.recheck_clock())
         .limit(size)
     )
 
@@ -110,7 +111,7 @@ async def accepted_due(db: AsyncSession, at: datetime, size: int) -> list[CtemSi
 
     Oldest attempt first, those tried before the change. An entry none is left for is due next on its end date.
     """
-    risk, clock = CtemAcceptedRisk, store.recheck_clock()
+    risk, clock = CtemAcceptedRisk, gate_clock.recheck_clock()
     query = select(risk).where(risk.recheck_at <= at).order_by(risk.recheck_at)
     out: list[CtemSignal] = []
     for entry in list((await db.execute(query)).scalars()):

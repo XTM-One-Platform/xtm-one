@@ -19,7 +19,9 @@ from app.models.organization import Organization
 from app.services import ctem_added_sources as added
 from app.services import ctem_signal_route_store as store
 from app.services import ctem_signal_sources as sources
-from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS, Route
+from app.services.ctem.signals import stored_routes
+from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
+from app.services.ctem.signals.stored_routes import Route, SourceRef
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 
@@ -73,7 +75,7 @@ async def test_adding_answers_the_sources_this_call_added(monkeypatch: pytest.Mo
 
     from app.api.v1 import ctem_signals as api
 
-    new = added.SourceRef("aikido", str(uuid.uuid4()))
+    new = SourceRef("aikido", str(uuid.uuid4()))
     monkeypatch.setattr(api, "_require_xtm_one", lambda: None)
     monkeypatch.setattr(api, "_organization_id", AsyncMock(return_value=uuid.uuid4()))
     monkeypatch.setattr(api, "_audit_sources", AsyncMock())
@@ -221,10 +223,10 @@ async def test_a_source_is_added_once_paused_resumed_and_removed_with_its_routes
         a, b = str(first.id), str(second.id)
 
         new = await added.add_sources(
-            session, org.id, [added.SourceRef(provider, a.upper()), added.SourceRef(provider, b)], created_by="u1"
+            session, org.id, [SourceRef(provider, a.upper()), SourceRef(provider, b)], created_by="u1"
         )
-        assert sorted(new) == sorted([added.SourceRef(provider, a), added.SourceRef(provider, b)])
-        assert await added.add_sources(session, org.id, [added.SourceRef(provider, a)]) == []
+        assert sorted(new) == sorted([SourceRef(provider, a), SourceRef(provider, b)])
+        assert await added.add_sources(session, org.id, [SourceRef(provider, a)]) == []
         await store.add_routes(session, org.id, [Route(path, key), Route(path, key, a)])
         await session.commit()
 
@@ -243,23 +245,23 @@ async def test_a_source_is_added_once_paused_resumed_and_removed_with_its_routes
             assert tuple(key.split(":", 2)) in routed[0].get(other, set())
         assert tuple(key.split(":", 2)) not in routed[0].get(path, set())
 
-        assert await added.set_paused(session, org.id, [added.SourceRef(provider, a)], True) == 1
-        assert await added.set_paused(session, org.id, [added.SourceRef(provider, a)], True) == 0
+        assert await added.set_paused(session, org.id, [SourceRef(provider, a)], True) == 1
+        assert await added.set_paused(session, org.id, [SourceRef(provider, a)], True) == 0
         await session.commit()
-        state = await added.load_sources(session, org.id)
-        assert state[added.SourceRef(provider, a)] is True and state[added.SourceRef(provider, b)] is False
-        assert len(await store.load_routes(session, org.id)) == 2  # pausing keeps the routes
+        state = await stored_routes.load_sources(session, org.id)
+        assert state[SourceRef(provider, a)] is True and state[SourceRef(provider, b)] is False
+        assert len(await stored_routes.load_routes(session, org.id)) == 2  # pausing keeps the routes
 
         # Removing one integration takes its own route; the route of every integration stays while
         # another integration of the provider is still added.
-        out = await added.remove_sources(session, org.id, [added.SourceRef(provider, a)])
+        out = await added.remove_sources(session, org.id, [SourceRef(provider, a)])
         assert out == {"sources": 1, "routes": 1}
-        assert await store.load_routes(session, org.id) == {Route(path, key)}
-        out = await added.remove_sources(session, org.id, [added.SourceRef(provider, b)])
+        assert await stored_routes.load_routes(session, org.id) == {Route(path, key)}
+        out = await added.remove_sources(session, org.id, [SourceRef(provider, b)])
         assert out == {"sources": 1, "routes": 1}
         await session.commit()
-        assert await store.load_routes(session, org.id) == set()
-        assert await added.load_sources(session, org.id) == {}
+        assert await stored_routes.load_routes(session, org.id) == set()
+        assert await stored_routes.load_sources(session, org.id) == {}
 
 
 @pytest.mark.integration
@@ -271,12 +273,12 @@ async def test_a_source_outside_the_catalog_or_of_another_provider_writes_nothin
         session.add_all([org, other])
         await session.flush()
         with pytest.raises(added.AddedSourceError, match="produces no signal"):
-            await added.add_sources(session, org.id, [added.SourceRef("not-a-signal-provider", str(other.id))])
+            await added.add_sources(session, org.id, [SourceRef("not-a-signal-provider", str(other.id))])
         with pytest.raises(added.AddedSourceError, match="is not a"):
-            await added.add_sources(session, org.id, [added.SourceRef(provider, str(other.id))])
+            await added.add_sources(session, org.id, [SourceRef(provider, str(other.id))])
         with pytest.raises(added.AddedSourceError, match="Unknown webhook source"):
-            await added.add_sources(session, org.id, [added.SourceRef("webhook", str(uuid.uuid4()))])
-        assert await added.load_sources(session, org.id) == {}
+            await added.add_sources(session, org.id, [SourceRef("webhook", str(uuid.uuid4()))])
+        assert await stored_routes.load_sources(session, org.id) == {}
 
 
 @pytest.mark.integration
@@ -289,7 +291,7 @@ async def test_the_list_filters_on_every_provider_and_names_xtm_one_by_its_produ
         first = Integration(id=uuid.uuid4(), provider=provider, name="Alpha", status="connected")
         session.add_all([org, first])
         await session.flush()
-        await added.add_sources(session, org.id, [added.SourceRef(provider, str(first.id)), added.SourceRef(own)])
+        await added.add_sources(session, org.id, [SourceRef(provider, str(first.id)), SourceRef(own)])
         await session.commit()
 
         both = await added.list_sources(session, org.id, providers=[provider, own.upper()])

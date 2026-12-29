@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 from app.services import ctem_signals
-from app.services import ctem_version_match as matching
+from app.services.ctem.signals import version_card
 
 DEFENDER_FORMS = [
     "defender",
@@ -32,7 +32,7 @@ DEFENDER_FORMS = [
 def test_every_defender_form_reads_the_integration(form: str) -> None:
     assert ctem_signals.canonical_provider(form) == "defender"
     assert ctem_signals.provider_name(form) == "Microsoft Defender XDR"
-    assert matching.reader_provider_name(form) == "Microsoft Defender XDR"
+    assert version_card.reader_provider_name(form) == "Microsoft Defender XDR"
 
 
 @pytest.mark.parametrize(

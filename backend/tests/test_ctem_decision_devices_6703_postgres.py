@@ -25,8 +25,8 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_view as view
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signals as signals
+from app.services.ctem.signals.case_link import COVERED_KIND
 from app.services.ctem_accepted_risk_fill import fill_cases
-from app.services.ctem_decision_devices import COVERED_KIND
 from tests import test_ctem_settled_devices_6685_postgres as base
 
 pytestmark = pytest.mark.integration

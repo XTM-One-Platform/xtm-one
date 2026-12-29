@@ -25,13 +25,15 @@ This read follows names. It does not see a module loaded from a string, or a fun
 
 ## Where it stands
 
-| Figure | Start | After the `assets` cut |
-|---|---|---|
-| Definitions in the wrong layer | 822 (10,206 lines) | 709 (9,123 lines) |
-| Pairs of modules where a lower layer imports a higher one | 195 | 156 |
-| Modules in an import cycle | 144 | 140 |
+| Figure | Start | After the `assets` cut | After the `signals` cut |
+|---|---|---|---|
+| Definitions in the wrong layer | 822 (10,206 lines) | 709 (9,123 lines) | 638 (8,521 lines) |
+| Pairs of modules where a lower layer imports a higher one | 195 | 156 | 142 |
+| Modules in an import cycle | 144 | 140 | 136 |
 
-That cut moved 94 definitions, not the 140 simulated. `ctem_case_asset_table.py` reads cases, so it belongs to `cases` whole: only its 16 definitions about products and findings came down, and the case code it reads stays where it is.
+The `assets` cut moved 94 definitions, not the 140 simulated. `ctem_case_asset_table.py` reads cases, so it belongs to `cases` whole: only its 16 definitions about products and findings came down, and the case code it reads stays where it is.
+
+The `signals` cut moved 80 definitions. The records of a pass and the Redis client went to `core`, the versions a signal states to `assets`: they read nothing higher, so the layers below `cases` can use them too. One constant is left for `signals`, `ctem_analyst_mark.MARKED_TYPE`: `ctem_signal_inbox.record` reads that module too, so the import stays until `record` moves to `cases`.
 
 ## Layers, lowest first
 
@@ -67,7 +69,7 @@ Each row is one pull request, or a few when it is too large to review. New files
 | Definitions moved into | Definitions | Lines | Code in a cycle after | Modules in a cycle after | Upward pairs after |
 |---|---|---|---|---|---|
 | `assets` (done) | 140 | 1,316 | 85% | 139 | 154 |
-| `signals` | 69 | 602 | 83% | 136 | 140 |
+| `signals` (done) | 69 | 602 | 83% | 136 | 140 |
 | `scheduling` | 5 | 469 | 83% | 140 | 136 |
 | `cases` | 319 | 4,369 | 69% | 111 | 70 |
 | `scoping` | 230 | 2,875 | 62% | 105 | 47 |
@@ -104,6 +106,7 @@ Once a layer has no cycle and its files have moved, its imports of CTEM modules 
 Checked at each move:
 
 - **Product rules guard.** `tests/product_rules.py` reads `ctem_*.py` by name and `services/ctem/` by folder: the files it covers are counted before and after.
+- **No-workaround guard.** `tests/test_no_workarounds.py` leaves the flat modules out and checks the package. Moved code it refuses keeps its exemption: its new file is named in `no_workaround_scope.py`, one by one, never the whole folder. Run this test before each push, because only the merge queue runs it.
 - **Pass slots.** `ctem_pass_release.py` hashes the name and the source of three passes' modules. A change to either gives the pass its slot back once after the deployment, and the attack surface pass spends provider credits. So the modules of one pass change in as few releases as possible, and `PASS_MODULES` gains each new file that takes logic of a pass.
 - **Migrations.** Four Alembic migrations import CTEM modules; their imports follow.
 - **Logger names** follow the module (`getLogger(__name__)`). Nothing in this repository filters on them; saved log queries and alerts outside it are checked before the first move.

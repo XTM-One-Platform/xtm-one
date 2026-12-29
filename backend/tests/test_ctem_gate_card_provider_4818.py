@@ -19,8 +19,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_version_match as matching
 from app.services import work_item
+from app.services.ctem.signals import version_card
 from app.services.ctem_card_quality import internal_name_check, refuse_low_quality
 from app.services.decision_ask import keep_composed_ask_readable, normalize_ask
 
@@ -100,7 +100,7 @@ async def _file_gate(monkeypatch: pytest.MonkeyPatch, provider: str) -> tuple[di
     ],
 )
 def test_a_provider_key_is_written_in_the_readers_words(key: str, name: str) -> None:
-    assert matching.reader_provider_name(key) == name
+    assert version_card.reader_provider_name(key) == name
 
 
 async def test_a_gate_card_proven_by_microsoft_defender_is_written(monkeypatch: pytest.MonkeyPatch) -> None:

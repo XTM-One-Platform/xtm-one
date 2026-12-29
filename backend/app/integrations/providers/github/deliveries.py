@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from app.services import ctem_signal_listeners as listeners
-from app.services.ctem.sources.deliveries import SourceDeliveries
+from app.services.ctem.signals.deliveries import SourceDeliveries
 
 from . import dependabot_close_guard as guard
 

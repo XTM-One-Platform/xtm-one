@@ -18,7 +18,9 @@ from app.models.ctem_signal_route import ALL_INTEGRATIONS
 from app.models.organization import Organization
 from app.services import ctem_signal_route_store as store
 from app.services import ctem_signal_sources as sources
-from app.services.ctem_signal_routes import Route, is_routed
+from app.services.ctem.signals import stored_routes
+from app.services.ctem.signals.stored_routes import Route
+from app.services.ctem_signal_routes import is_routed
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 
@@ -86,7 +88,7 @@ async def test_routes_are_added_once_removed_and_read_back() -> None:
         assert await store.add_routes(session, org.id, [Route(path, source.key)]) == []
         await session.commit()
 
-        routes = await store.load_routes(session, org.id)
+        routes = await stored_routes.load_routes(session, org.id)
         assert routes == {Route(path, source.key, ALL_INTEGRATIONS), Route(path, source.key, integration)}
         assert is_routed(routes, path, source.provider, source.kind, source.name, "any-other")
         rows = await store.list_rows(session, org.id)
@@ -94,7 +96,7 @@ async def test_routes_are_added_once_removed_and_read_back() -> None:
 
         assert await store.remove_routes(session, org.id, [Route(path, source.key), Route(path, "x:y")]) == 1
         await session.commit()
-        assert await store.load_routes(session, org.id) == {Route(path, source.key, integration)}
+        assert await stored_routes.load_routes(session, org.id) == {Route(path, source.key, integration)}
 
 
 @pytest.mark.integration
@@ -107,4 +109,4 @@ async def test_one_refused_route_writes_nothing() -> None:
         await session.flush()
         with pytest.raises(store.RouteError):
             await store.add_routes(session, org.id, [Route(path, source.key), Route(bad_path, bad_key)])
-        assert await store.load_routes(session, org.id) == set()
+        assert await stored_routes.load_routes(session, org.id) == set()

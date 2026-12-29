@@ -65,6 +65,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.ctem_surface_observation import CtemSurfaceObservation
+from app.services.ctem.core import redis_connection
 
 logger = logging.getLogger(__name__)
 
@@ -127,12 +128,6 @@ class PurgeBusyError(RuntimeError):
     """A purge job already runs."""
 
 
-async def _redis() -> Any:
-    from app.core.redis import redis_client
-
-    return await redis_client()
-
-
 # ── the intake pause ────────────────────────────────────────────────────
 
 
@@ -144,7 +139,7 @@ async def intake_paused() -> bool:
     if _LOCAL["paused"]:
         return True
     try:
-        client = await _redis()
+        client = await redis_connection.connect()
         return await _held(client, await client.get(PAUSE_KEY))
     except Exception:
         return False
@@ -199,7 +194,7 @@ async def job_running() -> bool:
     if await intake_paused():
         return True
     try:
-        client = await _redis()
+        client = await redis_connection.connect()
         return await _held(client, await client.get(JOB_LOCK_KEY))
     except Exception:
         return False
@@ -208,7 +203,7 @@ async def job_running() -> bool:
 async def pause_intake() -> None:
     _LOCAL["paused"] = True
     try:
-        client = await _redis()
+        client = await redis_connection.connect()
         await client.set(PAUSE_KEY, _OWNER, ex=PAUSE_TTL_SECONDS)
     except Exception:
         logger.warning("CTEM signal purge: intake pause not shared through Redis", exc_info=True)
@@ -222,7 +217,7 @@ async def _refresh_keys() -> None:
     """One heartbeat: the job lock, and the pause while this process holds intake paused, live for one more
     TTL; the liveness key for one more :data:`ALIVE_TTL_SECONDS` (#3129)."""
     try:
-        client = await _redis()
+        client = await redis_connection.connect()
         await client.set(ALIVE_KEY, _OWNER, ex=ALIVE_TTL_SECONDS)
         await client.set(JOB_LOCK_KEY, _OWNER, ex=PAUSE_TTL_SECONDS)
         if _LOCAL["paused"]:
@@ -247,7 +242,7 @@ async def _heartbeat() -> None:
 async def resume_intake() -> None:
     _LOCAL["paused"] = False
     try:
-        client = await _redis()
+        client = await redis_connection.connect()
         await client.delete(PAUSE_KEY)
     except Exception:
         logger.warning("CTEM signal purge: intake pause not lifted in Redis (its TTL ends it)", exc_info=True)
@@ -761,7 +756,7 @@ async def read_status() -> dict[str, Any] | None:
     dialog stops polling.
     """
     try:
-        client = await _redis()
+        client = await redis_connection.connect()
         raw = await client.get(STATUS_KEY)
         if raw:
             stored: dict[str, Any] = json.loads(raw)
@@ -792,7 +787,7 @@ async def clear_dead_lock(actor: Any, *, sessions: Any = None) -> dict[str, Any]
     """
     if any(not task.done() for task in _JOBS):
         raise ClearLockRefusedError("A purge job runs in this process: its lock is live.")
-    client = await _redis()
+    client = await redis_connection.connect()
     if await client.get(ALIVE_KEY):
         raise ClearLockRefusedError("A live purge job holds the lock (its liveness key is fresh): wait for it to end.")
     lock = await client.get(JOB_LOCK_KEY)
@@ -840,7 +835,7 @@ async def _write_status(status: dict[str, Any]) -> None:
     status["written_at"] = _now()
     _LOCAL["status"] = status
     try:
-        client = await _redis()
+        client = await redis_connection.connect()
         await client.set(STATUS_KEY, json.dumps(status), ex=STATUS_TTL_SECONDS)
     except Exception:
         logger.info("CTEM signal purge: status kept in this process only", exc_info=True)
@@ -850,7 +845,7 @@ async def _take_job() -> bool:
     if any(not t.done() for t in _JOBS):
         return False
     try:
-        client = await _redis()
+        client = await redis_connection.connect()
         if await client.set(JOB_LOCK_KEY, _OWNER, nx=True, ex=PAUSE_TTL_SECONDS):
             await client.set(ALIVE_KEY, _OWNER, ex=ALIVE_TTL_SECONDS)
             return True
@@ -868,7 +863,7 @@ async def _take_job() -> bool:
 
 async def _release_job() -> None:
     try:
-        client = await _redis()
+        client = await redis_connection.connect()
         await client.delete(JOB_LOCK_KEY)
         await client.delete(ALIVE_KEY)
     except Exception:

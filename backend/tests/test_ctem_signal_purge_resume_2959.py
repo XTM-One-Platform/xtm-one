@@ -21,6 +21,7 @@ import pytest
 
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_refused as refused
+from app.services.ctem.core import redis_connection
 
 ORG = "00000000-0000-4000-8000-0000000000aa"
 ADMIN = uuid.UUID("00000000-0000-4000-8000-000000000001")
@@ -74,7 +75,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
     async def _client() -> _Redis:
         return fake
 
-    monkeypatch.setattr(purge, "_redis", _client)
+    monkeypatch.setattr(redis_connection, "connect", _client)
     monkeypatch.setitem(purge._LOCAL, "paused", False)
     monkeypatch.setitem(purge._LOCAL, "status", None)
     return fake

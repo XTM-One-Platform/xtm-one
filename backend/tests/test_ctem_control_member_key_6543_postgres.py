@@ -31,6 +31,7 @@ from app.services import ctem_case_opening, ctem_scope_gate_store
 from app.services import ctem_case_side_findings as side
 from app.services import ctem_control_source_members as source
 from app.services import ctem_signals as signals
+from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 NOW = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
@@ -216,7 +217,7 @@ async def _stored_under_the_old_key(session: Any, on: CtemCase | None, key: str)
     session.add(row)
     await session.flush()
     if on is not None:
-        session.add(CtemCaseIssue(case_id=on.id, source=loop.SIGNAL_SOURCE, external_id=str(row.id), open=True))
+        session.add(CtemCaseIssue(case_id=on.id, source=SIGNAL_SOURCE, external_id=str(row.id), open=True))
         await session.flush()
     return row
 

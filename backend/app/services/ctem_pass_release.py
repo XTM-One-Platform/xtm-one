@@ -51,7 +51,7 @@ MAX_WAIT_SECONDS = 30 * 60.0
 #: The modules whose source makes each pass's logic: a build that changes one of them releases the pass (#5102).
 PASS_MODULES: dict[str, tuple[str, ...]] = {
     "attack_surface": ("app.services.ctem_attack_surface",),
-    "evidence_health": ("app.services.ctem_evidence_health",),
+    "evidence_health": ("app.services.ctem_evidence_health", "app.services.ctem.signals.evidence_pass"),
     "inventory_staleness": (
         "app.services.ctem_inventory_staleness",
         "app.services.ctem.assets.live_devices",
@@ -153,10 +153,10 @@ async def _changed(name: str) -> tuple[bool, str | None]:
 
 
 async def _running(name: str) -> bool:
-    from app.services import ctem_pass_runs
+    from app.services.ctem.core import pass_records
 
-    record = await ctem_pass_runs.read(name)
-    return bool(record and record.get("state") == ctem_pass_runs.RUNNING)
+    record = await pass_records.read(name)
+    return bool(record and record.get("state") == pass_records.RUNNING)
 
 
 async def release_pass_slots_for_build(

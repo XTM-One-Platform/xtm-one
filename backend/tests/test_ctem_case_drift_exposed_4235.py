@@ -16,6 +16,7 @@ from app.models.ctem_signal import CtemSignal
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_rescope as rescope
+from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 from tests.test_ctem_case_drift_declared_4026 import (
     HOST,
     NO_DB,
@@ -209,7 +210,7 @@ async def _close_all_declared(session: Any, made: dict[str, tuple[CtemCase, Ctem
                 SYSTEM_ACTOR,
                 "issue_closed",
                 NOW,
-                issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
+                issue=f"{SIGNAL_SOURCE}:{signal.id}",
                 evidence=drift.DECLARED_SINCE,
             )
         )
@@ -265,7 +266,7 @@ async def test_a_case_closed_declared_over_open_ports_is_reopened_once(monkeypat
                         SYSTEM_ACTOR,
                         "issue_closed",
                         NOW,
-                        issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
+                        issue=f"{SIGNAL_SOURCE}:{signal.id}",
                         evidence=drift.DECLARED_SINCE,
                     )
                 )

@@ -193,6 +193,7 @@ async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], class
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_case_delete import cancel_case_work
     from app.services.ctem_cases_store import answer_open_evidence_requests
     from app.services.ctem_scope_gate_backfill import _open_members
@@ -209,7 +210,7 @@ async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], class
         return "kept"
     open_rows = await _open_members(db, case.id)
     mine = {str(r.id) for r in rows}
-    if any(not (m.source == loop.SIGNAL_SOURCE and m.external_id in mine) for m in open_rows):
+    if any(not (m.source == SIGNAL_SOURCE and m.external_id in mine) for m in open_rows):
         return "kept"
     who = SYSTEM_ACTOR
     if rules.ends_validation_plan(bool(locked.validation_plan), "resolved", rules.NOT_RELEVANT):
@@ -223,7 +224,7 @@ async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], class
                 who,
                 "issue_closed",
                 at,
-                issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                 evidence=LEAD,
                 reason=why[:300],
             )
@@ -270,6 +271,7 @@ async def _set_aside(
     """
     from app.services import ctem_case_loop as loop
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_scope_gate_backfill import _open_members
 
     if not rows:
@@ -280,7 +282,7 @@ async def _set_aside(
     why = close_reason(classes)
     mine = {str(r.id) for r in rows}
     for member in await _open_members(db, case.id):
-        if member.source == loop.SIGNAL_SOURCE and member.external_id in mine:
+        if member.source == SIGNAL_SOURCE and member.external_id in mine:
             member.open = False
             db.add(
                 loop._event(
@@ -288,7 +290,7 @@ async def _set_aside(
                     SYSTEM_ACTOR,
                     "issue_closed",
                     at,
-                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                     evidence=LEAD,
                     reason=f"Set aside: {why}"[:300],
                 )

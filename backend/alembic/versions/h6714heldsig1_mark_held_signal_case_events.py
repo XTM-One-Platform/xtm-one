@@ -4,7 +4,7 @@ A hold of #5618, #5902, #5935, #5961 or #5971 leaves the signal on the
 watchlist and writes a ``signal`` event on the case. Until #6714 only its
 English reason told it from a signal that joined the case, so the History said
 it joined. The stored events get here the ``to`` value the holds now write
-(``ctem_cases.SIGNAL_HELD_CLOSED`` and ``SIGNAL_HELD_ACCEPTED``), read once
+(``case_link.SIGNAL_HELD_CLOSED`` and ``SIGNAL_HELD_ACCEPTED``), read once
 from the reason the platform wrote.
 
 No DDL: one row UPDATE per value on ``ctem_case_events``. A second run changes

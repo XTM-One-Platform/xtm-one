@@ -25,6 +25,7 @@ from app.services import ctem_case_loop, ctem_pass_runs, ctem_signal_inbox, ctem
 from app.services import fleet_health_signals as signals
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, build_ctem_admin_tools
+from app.services.ctem.core import pass_records
 
 ORG = uuid.uuid4()
 
@@ -157,8 +158,8 @@ async def test_a_completed_case_sweep_is_kept_with_its_settings_and_counts(
     redis: _Redis, sweep: dict[str, Any]
 ) -> None:
     await passes.run_pass("case sweep", passes._case_sweep)
-    run = await ctem_pass_runs.read("case_sweep")
-    assert run is not None and run["state"] == ctem_pass_runs.COMPLETED
+    run = await pass_records.read("case_sweep")
+    assert run is not None and run["state"] == pass_records.COMPLETED
     assert run["outcome"]["steps_done"] == 11 and run["outcome"]["caught_up"] == 2
     assert run["settings"]["budget_seconds"] == passes.PASS_BUDGET_SECONDS
     assert "recheck_budget_share" not in run["settings"]
@@ -172,8 +173,8 @@ async def test_a_sweep_stopped_at_its_deadline_reads_partial_and_gives_its_slot_
 ) -> None:
     sweep["sweep"] = {"steps_done": 1, "stopped_at_step": 1}
     await passes.run_pass("case sweep", passes._case_sweep)
-    run = await ctem_pass_runs.read("case_sweep")
-    assert run is not None and run["state"] == ctem_pass_runs.PARTIAL
+    run = await pass_records.read("case_sweep")
+    assert run is not None and run["state"] == pass_records.PARTIAL
     assert run["outcome"]["stopped_at_step"] == 1
     assert ctem_case_loop.SWEEP_SLOT_KEY not in redis.store
 
@@ -185,12 +186,12 @@ async def test_a_sweep_cancelled_past_its_budget_reads_interrupted_and_the_findi
     monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.05)
     sweep["sleep"] = 60.0
     await passes.run_pass("case sweep", passes._case_sweep)
-    run = await ctem_pass_runs.read("case_sweep")
-    assert run is not None and run["state"] == ctem_pass_runs.INTERRUPTED
+    run = await pass_records.read("case_sweep")
+    assert run is not None and run["state"] == pass_records.INTERRUPTED
     assert run["error"] == ctem_pass_runs.CANCELLED_PAST_BUDGET
     assert run["settings"]["budget_seconds"] == 0.05
-    history, _more = await ctem_pass_runs.history("case_sweep")
-    assert [r["state"] for r in history] == [ctem_pass_runs.INTERRUPTED]
+    history, _more = await pass_records.history("case_sweep")
+    assert [r["state"] for r in history] == [pass_records.INTERRUPTED]
     # #6628: with the step it was in and the steps done.
     assert run["outcome"] == {"step": "owners", "steps_done": 1}
     assert ctem_case_loop.SWEEP_SLOT_KEY not in redis.store
@@ -278,9 +279,9 @@ async def test_case_sweep_by_name_answers_its_run_and_history(redis: _Redis, swe
     for name in ("case_sweep", "case sweep"):
         answer = json.loads(await _handler(admin)(name=name))
         assert answer["name"] == "case_sweep" and answer["tracked"] is True
-        assert answer["run"]["state"] == ctem_pass_runs.COMPLETED
+        assert answer["run"]["state"] == pass_records.COMPLETED
         assert answer["run"]["settings"]["budget_seconds"] == passes.PASS_BUDGET_SECONDS
-        assert [r["state"] for r in answer["history"]["case_sweep"]] == [ctem_pass_runs.COMPLETED]
+        assert [r["state"] for r in answer["history"]["case_sweep"]] == [pass_records.COMPLETED]
         assert answer["cancelled_last_hour"] is None
 
 

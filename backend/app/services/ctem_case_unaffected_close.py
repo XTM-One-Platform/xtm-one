@@ -917,6 +917,7 @@ async def _settle_case(
     from app.services import ctem_case_loop as loop
     from app.services import ctem_case_side_findings as side
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_case_rescope import clip_at_word
 
     members = list(
@@ -924,7 +925,7 @@ async def _settle_case(
         .scalars()
         .all()
     )
-    if not members or any(m.source != loop.SIGNAL_SOURCE for m in members):
+    if not members or any(m.source != SIGNAL_SOURCE for m in members):
         return False
     ids: list[uuid.UUID] = []
     for member in members:
@@ -1002,7 +1003,7 @@ async def _settle_case(
                 SYSTEM_ACTOR,
                 "issue_closed",
                 now,
-                issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                 evidence=EVIDENCE,
                 reason=reason,
             )

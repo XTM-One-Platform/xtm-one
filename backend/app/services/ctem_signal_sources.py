@@ -14,7 +14,7 @@ each is bound for the caller. Three kinds of source:
   runs on a connected integration of the provider; ``off`` when the provider is
   connected but the pass is off or names none of its integrations (#1344: the
   evidence health pass runs by default on the single connected OpenCRQ
-  integration, ``ctem_evidence_health.resolve_pass``).
+  integration, ``evidence_pass.resolve_pass``).
 - ``pir_playbook``: the OpenCTI PIR playbook (CTEM-05) delivering flagged
   entities through the OpenCTI listener.
 
@@ -309,7 +309,7 @@ PASS_READERS: Mapping[str, str] = DeclaredView(
 ASSET_WRITE_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: signals.after_asset_writes for p, signals in declared.items() if signals.after_asset_writes}
 )
-#: #7208: the module that reads each provider's webhook deliveries (``services/ctem/sources/deliveries``).
+#: #7208: the module that reads each provider's webhook deliveries (``services/ctem/signals/deliveries``).
 DELIVERY_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: signals.deliveries for p, signals in declared.items() if signals.deliveries}
 )
@@ -629,15 +629,14 @@ async def routed_maps(
     ``None`` while the organization holds no route and no added source (the upgrade repair
     ``ctem-signal-routes-upgrade`` has not written them yet): the profile's lists stay in force until
     then. Once it holds rows, a source feeds a path only when routed there, and an integration feeds
-    only when added, not paused and named by a route (:func:`ctem_signal_routes.maps_from_routes`).
+    only when added, not paused and named by a route (:func:`route_maps.maps_from_routes`).
     Until the old Paths panel is deleted (#4686 slice 3), what it switches off in the profile
     (``signal_sources.excluded``, ``excluded_integrations``) stays off too: the maps are the union, so
     no switch records more than before. *organization_id* ``None`` reads the primary organization.
     Raises on a read failure: the caller keeps its own fallback.
     """
-    from app.services import ctem_added_sources as added
-    from app.services import ctem_signal_route_store as store
-    from app.services.ctem_signal_routes import maps_from_routes
+    from app.services.ctem.signals import stored_routes
+    from app.services.ctem.signals.route_maps import maps_from_routes
 
     if organization_id is None:
         from app.services.organizations import get_primary
@@ -646,8 +645,8 @@ async def routed_maps(
         if primary is None:
             return None
         organization_id = primary.id
-    routes = await store.load_routes(db, organization_id)
-    sources = await added.load_sources(db, organization_id)
+    routes = await stored_routes.load_routes(db, organization_id)
+    sources = await stored_routes.load_sources(db, organization_id)
     if not routes and not sources:
         return None
     providers = tuple(sorted({s.provider for row in PATH_SOURCES.values() for s in row}))
@@ -836,12 +835,12 @@ async def _added_integration_ids(db: AsyncSession, organization_id: Any) -> list
     Every CTEM right already reads their name and state (``ctem_added_sources.list_sources``), so the status of a
     path counts them for a reader who cannot open them.
     """
-    from app.services import ctem_added_sources as added
+    from app.services.ctem.signals import stored_routes
 
     providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
     out: list[uuid.UUID] = []
     try:
-        for ref in await added.load_sources(db, organization_id):
+        for ref in await stored_routes.load_sources(db, organization_id):
             if ref.provider in providers and ref.integration_id and ref.integration_id != OAUTH_DEFAULT_INTEGRATION:
                 out.append(uuid.UUID(ref.integration_id))
     except Exception:
@@ -984,7 +983,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     """
     from app.api.v1.helpers import integration_visible_filter
     from app.models.integration import Integration
-    from app.services import ctem_evidence_health as evidence_health
+    from app.services.ctem.signals import evidence_pass
     from app.services.organization import profile as org_context
     from app.services.organizations import get_primary
 
@@ -1032,24 +1031,24 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
             elif platform.get(provider):
                 bound.off.add((provider, "pass"))
         # The tick's rule, on the platform's connected integrations (the pass is organization-wide).
-        state, picked = evidence_health.resolve_pass(
-            profile.evidence_health, await evidence_health.connected_integration_ids(db)
+        state, picked = evidence_pass.resolve_pass(
+            profile.evidence_health, await evidence_pass.connected_integration_ids(db)
         )
         # #2739: a run-as user who cannot read the integration is the pass's error, with its reason.
         refusal = (
-            await evidence_health.run_as_refusal(db, profile.evidence_health, picked)
-            if state == evidence_health.PASS_ON
+            await evidence_pass.run_as_refusal(db, profile.evidence_health, picked)
+            if state == evidence_pass.PASS_ON
             else None
         )
         for provider in EVIDENCE_HEALTH_PROVIDERS:
             if refusal and picked in platform.get(provider, set()):
-                from app.services.ctem_platform_sources import error_detail
+                from app.services.ctem.signals.source_status import error_detail
 
                 bound.error[(provider, "pass")] = 1
                 bound.error_details[(provider, "pass")] = [error_detail(picked, refusal, None, enabled=True)]
-            elif state == evidence_health.PASS_ON and picked in platform.get(provider, set()):
+            elif state == evidence_pass.PASS_ON and picked in platform.get(provider, set()):
                 bound.add((provider, "pass"))
-            elif state != evidence_health.PASS_NONE and platform.get(provider):
+            elif state != evidence_pass.PASS_NONE and platform.get(provider):
                 bound.off.add((provider, "pass"))
 
     # A source XTM One provisions in its platform reads connected only when its objects
@@ -1134,7 +1133,7 @@ PROVISIONED_PAIRS: tuple[tuple[str, str], ...] = (
 
 def provisioned_pair(provider: str, state: Any) -> tuple[str, str] | None:
     """The source a provisioning *state* feeds when it is provisioned and its last check passed, else ``None``."""
-    from app.services.ctem_platform_sources import is_connected
+    from app.services.ctem.signals.source_status import is_connected
 
     if not is_connected(state):
         return None
@@ -1158,18 +1157,18 @@ async def provisioned_pairs(
     assignments that still hold a provisioned trigger until the migration moves them (#2434).
 
     *errors*, when given, receives per source the number of its integrations whose platform source
-    reads ``error`` (``ctem_platform_sources.status_of``: enabled and not provisioned, or a refused enable).
+    reads ``error`` (``source_status.status_of``: enabled and not provisioned, or a refused enable).
     *turned_off*, when given, receives the sources whose platform source exists switched off. An
     integration with a platform source row is read from that row alone: an assignment trigger left on
     it never makes a source switched off read on (#2436, Sam 26 Nov 2026).
 
     *details*, when given, receives per source in error one entry per integration: its reason, reason
-    code, last attempt and fix (``ctem_platform_sources.error_detail``, #2637). A source switched off
+    code, last attempt and fix (``source_status.error_detail``, #2637). A source switched off
     after a refused enable for a missing setting (``CONFIGURATION_CODES``) is never an error: it goes
     to *not_configured* when given, and reads Not configured (#2637)."""
     from app.models.assignment import Assignment
     from app.models.ctem_signal_source import CtemSignalSource
-    from app.services.ctem_platform_sources import error_detail, is_connected, status_of
+    from app.services.ctem.signals.source_status import error_detail, is_connected, status_of
     from app.services.openaev_trigger_provisioning import STATE_KEY as OPENAEV_STATE_KEY
     from app.services.opencti_trigger_provisioning import STATE_KEY as OPENCTI_STATE_KEY
 

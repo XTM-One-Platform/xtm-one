@@ -25,6 +25,7 @@ from app.services import ctem_case_side_findings as side
 from app.services import ctem_control_source_members as source
 from app.services.ctem.assets import live_devices
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 NOW = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
 NO_DATA_KEY = "restore_control:control/sensor-health-nosensordata"
@@ -124,8 +125,7 @@ def _members(*closed: str, state: str = "nosensordata") -> tuple[list[Any], list
         for name in NAMES
     ]
     issues = [
-        SimpleNamespace(external_id=str(s.id), source=loop.SIGNAL_SOURCE, open=s.subject_ref not in closed)
-        for s in signals
+        SimpleNamespace(external_id=str(s.id), source=SIGNAL_SOURCE, open=s.subject_ref not in closed) for s in signals
     ]
     return signals, issues
 
@@ -188,7 +188,7 @@ async def test_an_issue_closed_on_a_status_row_reopens_at_the_next_read() -> Non
     answer = source.within_threshold(await _read(_Defender({})), NO_DATA_KEY, 7, now=NOW)
     signals, issues = _members("mac-0")
     before = f"{loop.CONTROL_MEMBER_RECOVERED}: read at 11:11 shows mac-0 reporting (last EDR event 11:06)"
-    db = _Db(signals, issues, [(f"{loop.SIGNAL_SOURCE}:{signals[0].id}", before)])
+    db = _Db(signals, issues, [(f"{SIGNAL_SOURCE}:{signals[0].id}", before)])
     await loop._reconcile_control_members(db, _case(), NO_DATA_KEY, answer, now=NOW)  # type: ignore[arg-type]
     assert _open(signals, issues) == NAMES
     assert [e.kind for e in db.added] == ["issue_reopened"]
@@ -197,7 +197,7 @@ async def test_an_issue_closed_on_a_status_row_reopens_at_the_next_read() -> Non
 async def test_an_issue_closed_on_activity_reopens_once_the_device_is_silent() -> None:
     answer = source.within_threshold(await _read(_Defender({"mac-0": _ago(days=8)})), NO_DATA_KEY, 7, now=NOW)
     signals, issues = _members("mac-0")
-    db = _Db(signals, issues, [(f"{loop.SIGNAL_SOURCE}:{signals[0].id}", f"{loop.SENSOR_MEMBER_LEFT}: earlier")])
+    db = _Db(signals, issues, [(f"{SIGNAL_SOURCE}:{signals[0].id}", f"{loop.SENSOR_MEMBER_LEFT}: earlier")])
     await loop._reconcile_control_members(db, _case(), NO_DATA_KEY, answer, now=NOW)  # type: ignore[arg-type]
     assert _open(signals, issues) == NAMES
 

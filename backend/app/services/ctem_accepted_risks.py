@@ -680,6 +680,7 @@ async def accept_case(db: AsyncSession, case: Any, *, actor: str, at: datetime, 
     from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_loop as loop
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_decision_devices import member_of
 
     if getattr(case, "demo", False):
@@ -704,7 +705,7 @@ async def accept_case(db: AsyncSession, case: Any, *, actor: str, at: datetime, 
         actor=actor,
         at=at,
         members=[(member_of(s), source_issue_of(s)) for s in signals],
-        issues=[f"{source}:{ref}" for source, ref in held.all() if source != loop.SIGNAL_SOURCE],
+        issues=[f"{source}:{ref}" for source, ref in held.all() if source != SIGNAL_SOURCE],
         cves=loop.recorded_cves(list(recorded.scalars()))["cve_ids"],
         keys=case.keys or [],
         fix_keys={fix.key for s in signals if (fix := loop.device_fix_of(s))},

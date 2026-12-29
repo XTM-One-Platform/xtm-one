@@ -19,6 +19,7 @@ import pytest
 
 from app.services import ctem_version_match as matching
 from app.services import work_item
+from app.services.ctem.signals import version_card
 
 _BELOW = {
     "versions": [
@@ -58,14 +59,14 @@ def test_running_versions_below_the_fix_are_not_blind_without_an_affected_range(
     match = matching.version_match(_BELOW, product_label="Example NAS", fixed_version="24.09")
     assert match["blind"] is False
     assert match["fixed_comparison"] == "below" and match["assets_below_fixed"] == 3
-    text = _text(matching.card_lines(match))
+    text = _text(version_card.card_lines(match))
     assert matching.BLIND_LEAD not in text and _NOT_KNOWN not in text
     assert "Vulnerable by version: 3 asset(s) below the fixed version 24.09 per the asset inventory." in text
 
 
 def test_a_conclusive_exposure_validation_is_named_as_proof() -> None:
     match = matching.version_match(_BELOW, product_label="Example NAS", fixed_version="24.09", validations=[_EXPOSURE])
-    lines = matching.card_lines(match)
+    lines = version_card.card_lines(match)
     # Named by product and day, never by its reference or stored timestamp (#3262).
     assert "Exposure proven: conclusive exposure validation by OpenAEV on 30 Nov 2026." in lines
     assert _NOT_KNOWN not in _text(lines)
@@ -86,7 +87,7 @@ def test_only_a_conclusive_exposure_read_proves(entry: dict[str, Any]) -> None:
 
 def test_every_asset_on_the_fix_makes_no_below_fixed_claim() -> None:
     match = matching.version_match(_ON_FIXED, product_label="Example NAS", fixed_version="24.09")
-    text = _text(matching.card_lines(match))
+    text = _text(version_card.card_lines(match))
     assert match["blind"] is False and match["fixed_comparison"] == "none_below"
     assert "Vulnerable by version" not in text and "below the fixed version 24.09 per" in text
     assert "Not below the fixed version: no asset below the fixed version 24.09" in text
@@ -101,7 +102,7 @@ def test_an_uncompared_asset_leaves_the_card_blind_without_an_affected_range() -
 def test_an_unknown_running_version_keeps_the_blind_wording() -> None:
     """Regression guard #2174 / #2980: nothing known on the running side, nothing validated."""
     match = matching.version_match(None, product_label="Example NAS", fixed_version="24.09")
-    lines = matching.card_lines(match)
+    lines = version_card.card_lines(match)
     assert match["blind"] is True
     assert lines[1] == "Proposed without version matching: running version unknown, affected range unknown."
     assert lines[2] == matching.BLIND_ACTION and "upgrade" not in lines[2]
@@ -109,7 +110,7 @@ def test_an_unknown_running_version_keeps_the_blind_wording() -> None:
 
 def test_an_unknown_running_version_with_exposure_proof_drops_the_not_known_wording() -> None:
     match = matching.version_match(None, product_label="Example NAS", fixed_version="24.09", validations=[_EXPOSURE])
-    text = _text(matching.card_lines(match))
+    text = _text(version_card.card_lines(match))
     assert match["blind"] is True and matching.BLIND_LEAD in text
     assert _NOT_KNOWN not in text and "Exposure proven:" in text
 

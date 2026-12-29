@@ -37,9 +37,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import COVERED_WAITING_WHERE, OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.signals.case_link import COVERED_KIND
 from app.services.ctem_decision_devices import (
     COMPARED,
-    COVERED_KIND,
     Decision,
     case_members,
     compares_devices,
@@ -265,7 +265,7 @@ async def place(
 
 def waiting_members_select(before: datetime, size: int) -> Any:
     """The members of closed cases whose devices are to be compared, tried before *before*, oldest attempt first."""
-    from app.services.ctem_scope_gate_store import recheck_clock
+    from app.services.ctem.signals.gate_clock import recheck_clock
 
     return (
         select(CtemSignal, CtemCaseEvent, CtemCase)

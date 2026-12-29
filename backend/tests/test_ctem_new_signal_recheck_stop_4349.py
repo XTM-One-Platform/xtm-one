@@ -31,6 +31,7 @@ from app.services import ctem_pass_runs, ctem_signal_inbox
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services import fleet_health_signals as signals
+from app.services.ctem.core import pass_records, redis_connection
 
 NOW = datetime(2026, 12, 8, 20, 30, tzinfo=UTC)
 
@@ -175,7 +176,7 @@ async def test_the_new_signal_recheck_stops_itself_inside_the_grace_keeping_comm
     assert took < passes.PASS_BUDGET_SECONDS + passes.PASS_GRACE_SECONDS
     assert pass_env["cancelled"] == []  # never cut at the hard limit
     ((state, outcome),) = pass_env["kept"]
-    assert state == ctem_pass_runs.PARTIAL
+    assert state == pass_records.PARTIAL
     assert "gate_reads" in outcome.pop("phases")
     assert outcome == {"to_validate": 900, "discarded": 100, "deferred": 500, "stopped": 1}
 
@@ -208,7 +209,7 @@ async def test_a_hanging_profile_read_ends_the_recheck_partial_never_cancelled(
     assert took < passes.PASS_BUDGET_SECONDS + passes.PASS_GRACE_SECONDS
     assert pass_env["cancelled"] == []
     ((state, outcome),) = pass_env["kept"]
-    assert state == ctem_pass_runs.PARTIAL
+    assert state == pass_records.PARTIAL
     assert outcome["stopped"] == 1 and outcome["deferred"] == 10
     assert all(r.state == "new" for r in rows)
 
@@ -226,7 +227,7 @@ async def test_without_kept_gate_reads_the_pass_selects_nothing_and_says_why(
     monkeypatch.setattr(store, "drain_new", _never)
     await passes.run_pass("new-signal recheck", passes._new_signal_recheck)
     ((state, outcome),) = pass_env["kept"]
-    assert state == ctem_pass_runs.PARTIAL
+    assert state == pass_records.PARTIAL
     assert outcome["gate_reads_pending"] == 1 and outcome["stopped"] == 1
 
 
@@ -336,7 +337,7 @@ def history(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[str, Any]]]:
     async def _redis() -> _History:
         return _History(runs)
 
-    monkeypatch.setattr(ctem_pass_runs, "_redis", _redis)
+    monkeypatch.setattr(redis_connection, "connect", _redis)
     return runs
 
 

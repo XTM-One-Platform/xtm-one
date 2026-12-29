@@ -58,6 +58,7 @@ async def reopen_validation_declared_closes(
     from app.services import ctem_case_drift_declared as drift
     from app.services import ctem_case_loop as loop
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     now = now or datetime.now(UTC)
     reopened = 0
@@ -100,7 +101,7 @@ async def reopen_validation_declared_closes(
                 await db.execute(
                     select(CtemCaseIssue).where(
                         CtemCaseIssue.case_id == case_id,
-                        CtemCaseIssue.source == loop.SIGNAL_SOURCE,
+                        CtemCaseIssue.source == SIGNAL_SOURCE,
                         CtemCaseIssue.open.is_(False),
                     )
                 )
@@ -121,7 +122,7 @@ async def reopen_validation_declared_closes(
             ).all()
         }
         for member in members:
-            issue = f"{loop.SIGNAL_SOURCE}:{member.external_id}"
+            issue = f"{SIGNAL_SOURCE}:{member.external_id}"
             if issue not in closed:
                 continue
             member.open = True

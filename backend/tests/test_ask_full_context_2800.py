@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services import ctem_control_measurement, ctem_version_match
+from app.services.ctem.signals import version_card
 from app.services.decision_ask import (
     CUT_MARK,
     FULL_CONTEXT_FIELD,
@@ -91,7 +92,7 @@ def test_the_control_measurement_line_keeps_the_agent_context_reachable() -> Non
 def test_the_version_match_line_keeps_the_agent_context_reachable() -> None:
     stored = _stored(_long_ask())
     match = {"running": "1.24.0", "affected": "< 1.25.3", "fixed": "1.25.3"}
-    out = ctem_version_match.complete_ask(stored, match)
+    out = version_card.complete_ask(stored, match)
     assert len(out["context"]) <= MAX_CONTEXT_CHARS
     assert out[FULL_CONTEXT_FIELD].startswith(ctem_version_match.LINE_LEAD)
     assert out[FULL_CONTEXT_FIELD].endswith(_EVIDENCE)

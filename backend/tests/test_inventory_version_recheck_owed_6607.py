@@ -19,6 +19,7 @@ import pytest
 
 from app.services import ctem_pass_runs, organizations
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.core import pass_records
 from app.services.inventory import import_jobs
 from app.services.inventory import sync as osync
 
@@ -196,7 +197,7 @@ async def test_a_large_held_backlog_leaves_the_other_parts_their_share(
     assert stubs.signals.decided() == [1, 1, 1]
     assert stubs.held > 10 and result["held_recheck_pending"] is True
     assert "version_recheck_pending" not in result and "source_recheck_pending" not in result
-    assert stubs.tracked[0][0] == ctem_pass_runs.PARTIAL
+    assert stubs.tracked[0][0] == pass_records.PARTIAL
 
 
 @pytest.mark.asyncio
@@ -227,7 +228,7 @@ async def test_the_time_a_part_leaves_goes_to_the_one_its_share_cut(
     assert stubs.signals.decided() == [1] * 12
     assert "version_recheck_pending" not in result
     assert result["signal_recheck"]["versions"] == {"to_validate": 12}
-    assert stubs.tracked[0][0] == ctem_pass_runs.COMPLETED
+    assert stubs.tracked[0][0] == pass_records.COMPLETED
 
 
 @pytest.mark.asyncio
@@ -273,7 +274,7 @@ async def test_the_round_cap_with_candidates_left_is_owed_and_drained_with_no_ne
     first = await _run({}, read=[CHROME])
     assert sum(stubs.signals.decided()) == osync.RECHECK_MAX_ROUNDS
     assert first["signal_recheck"]["versions"]["truncated"] is True and first["signal_recheck"]["stopped"] is True
-    assert stubs.tracked[0][0] == ctem_pass_runs.PARTIAL
+    assert stubs.tracked[0][0] == pass_records.PARTIAL
     assert first["version_recheck_pending"]["after"]
     # No list of products on the sync row.
     assert CHROME not in json.dumps(first)
@@ -284,7 +285,7 @@ async def test_the_round_cap_with_candidates_left_is_owed_and_drained_with_no_ne
     assert stubs.stored_calls == 1 and stubs.tracked[1][1]["versions_owed"] is True
     assert stubs.signals.decided() == [1] * (osync.RECHECK_MAX_ROUNDS + 5)
     assert "version_recheck_pending" not in second
-    assert stubs.tracked[1][0] == ctem_pass_runs.COMPLETED
+    assert stubs.tracked[1][0] == pass_records.COMPLETED
 
 
 @pytest.mark.asyncio
@@ -295,7 +296,7 @@ async def test_an_end_on_an_unfinished_round_is_owed(monkeypatch: pytest.MonkeyP
     result = await _run({}, read=[CHROME])
     assert result["signal_recheck"]["versions"] == {"truncated": True}
     assert result["version_recheck_pending"]["after"][1] == str(uuid.UUID(int=6))
-    assert stubs.tracked[0][0] == ctem_pass_runs.PARTIAL
+    assert stubs.tracked[0][0] == pass_records.PARTIAL
 
 
 @pytest.mark.asyncio
@@ -365,7 +366,7 @@ async def test_a_failed_version_recheck_is_owed_at_its_position(
     assert "boom" in second["signal_recheck"]["error"]
     assert second["version_recheck_pending"] == first["version_recheck_pending"]
     # A part that returned an error never reads completed.
-    assert stubs.tracked[1][0] == ctem_pass_runs.PARTIAL
+    assert stubs.tracked[1][0] == pass_records.PARTIAL
 
 
 @pytest.mark.asyncio
@@ -373,7 +374,7 @@ async def test_a_first_held_failure_is_owed(stubs: SimpleNamespace) -> None:
     stubs.held_error = RuntimeError("boom")
     result = await _run({}, held=True)
     assert result["held_recheck_pending"] is True
-    assert stubs.tracked[0][0] == ctem_pass_runs.PARTIAL
+    assert stubs.tracked[0][0] == pass_records.PARTIAL
 
 
 def test_a_provider_error_or_a_failed_run_keeps_the_version_debt() -> None:

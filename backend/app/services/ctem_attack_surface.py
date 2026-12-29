@@ -2068,6 +2068,7 @@ async def rollback_provider_added_pass(
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
     from app.services.ctem.core import system_actor
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_case_delete import cancel_case_work
     from app.services.ctem_cases_store import answer_open_evidence_requests
     from app.services.ctem_signals import SYSTEM_ACTOR
@@ -2117,7 +2118,7 @@ async def rollback_provider_added_pass(
             .scalars()
             .all()
         )
-        ours = [m for m in members if m.source == loop.SIGNAL_SOURCE and m.external_id in rolled]
+        ours = [m for m in members if m.source == SIGNAL_SOURCE and m.external_id in rolled]
         others = [m for m in members if m not in ours]
         if dry_run:
             (kept_open if others else closed).append(str(case_id))
@@ -2133,7 +2134,7 @@ async def rollback_provider_added_pass(
                     system_actor.SYSTEM_ACTOR,
                     "issue_closed",
                     at,
-                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    issue=f"{SIGNAL_SOURCE}:{member.external_id}",
                     evidence=ROLLBACK_EVIDENCE,
                     reason=reason,
                 )

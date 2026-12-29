@@ -18,8 +18,8 @@ import pytest
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_write_guard as guard
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
+from app.services.ctem.signals.case_link import SIGNAL_HELD, SIGNAL_HELD_ACCEPTED, SIGNAL_HELD_CLOSED
 from tests.test_ctem_case_tools import NOW, env  # noqa: F401  (fixture)
 
 CLOSED = ["resolved", "accepted_risk"]
@@ -40,7 +40,7 @@ def _refusal(state: str, *since: CtemCaseEvent, validations: list[dict[str, Any]
 
 
 @pytest.mark.parametrize("state", CLOSED)
-@pytest.mark.parametrize("held", rules.SIGNAL_HELD)
+@pytest.mark.parametrize("held", SIGNAL_HELD)
 def test_a_held_signal_is_no_new_evidence(state: str, held: str) -> None:
     sighting = _row("signal", minutes=-25, to_value=held)
     refusal = _refusal(state, sighting)
@@ -108,7 +108,7 @@ async def test_the_tool_refuses_a_reopen_after_a_held_signal(
     monkeypatch: pytest.MonkeyPatch,
     state: str,
 ) -> None:
-    held = rules.SIGNAL_HELD_ACCEPTED if state == "accepted_risk" else rules.SIGNAL_HELD_CLOSED
+    held = SIGNAL_HELD_ACCEPTED if state == "accepted_risk" else SIGNAL_HELD_CLOSED
     _closed_case(env, monkeypatch, state, _row("signal", minutes=-25, case_id=env.case.id, to_value=held))
     answer = await _reopen(env)
     assert answer.startswith("Refused:") and "a person closed this case" in answer, answer

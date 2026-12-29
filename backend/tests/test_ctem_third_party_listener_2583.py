@@ -18,6 +18,7 @@ from app.services import ctem_platform_sources as sources
 from app.services import ctem_signal_inbox as inbox
 from app.services import ctem_signal_sources as catalog
 from app.services import opencti_trigger_provisioning as prov
+from app.services.ctem.signals import source_status
 from app.services.organization.profile import SignalSourcesSettings
 
 from .test_ctem_platform_sources import INTEGRATION, NOW, RUN_AS, FakeDb
@@ -78,7 +79,7 @@ async def test_the_listener_source_provisions_a_scoped_third_party_trigger(world
         run_as_user_id=RUN_AS,
         now=NOW,
     )
-    assert sources.status_of(row) == ("connected", None)
+    assert source_status.status_of(row) == ("connected", None)
     [trigger] = _third_party_triggers(octi)
     filters = json.loads(trigger["filters"])
     assert {"key": ["entity_type"], "values": ["Incident", "Report"], "operator": "eq", "mode": "or"} in filters[
@@ -104,7 +105,7 @@ async def test_path_11_off_or_nothing_tracked_removes_the_third_party_trigger(wo
     state["excluded"] = _excluded({"third_party_event": ["opencti:listener"]})
     row.state = await sources._reconcile(db, row, NOW + timedelta(hours=1))
     assert not _third_party_triggers(octi) and sources.THIRD_PARTY_PATH not in (row.state.get("paths") or {})
-    assert sources.status_of(row) == ("connected", None), "the other paths still deliver"
+    assert source_status.status_of(row) == ("connected", None), "the other paths still deliver"
     state["excluded"], state["refs"] = _excluded({}), []
     row.state = await sources._reconcile(db, row, NOW + timedelta(hours=2))
     assert not _third_party_triggers(octi), "no tracked organization: nothing to scope to"
@@ -125,7 +126,7 @@ async def test_every_other_path_off_keeps_path_11_and_reads_connected(world: dic
     )
     row.state = await sources._reconcile(db, row, NOW + timedelta(hours=1))
     assert [t["name"] for t in octi.triggers.values()] == [t["name"] for t in _third_party_triggers(octi)]
-    assert sources.status_of(row) == ("connected", None)
+    assert source_status.status_of(row) == ("connected", None)
 
 
 def test_the_receiver_names_the_tracked_organizations_of_a_delivery() -> None:

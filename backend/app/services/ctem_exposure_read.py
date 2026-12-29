@@ -21,33 +21,15 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
+from app.services.ctem.signals import listed_assets
+from app.services.ctem.signals.listed_assets import LISTED_EVENT, OPEN_PORT_UNNAMED
+
 PROVIDER = "openaev"
-#: The OpenAEV event and the trigger path of a listed asset.
-LISTED_EVENT = "asset_created"
 LISTED_PATH = "surface_drift"
 #: How the event of an asset no other inventory source knows ends, after the source that found it.
 UNKNOWN_ASSET_EVENT = "_unknown_asset"
 #: The trigger path of an OpenAEV finding.
 FINDING_PATH = "new_exposure"
-#: The evidence keys written on a listed asset's signal once a port or a scan result was read.
-PORTS = "ports"
-PORTS_WITHOUT_PROTOCOL = "ports_without_protocol"
-PORT_SERVICES = "port_services"
-SCAN_READS = "port_scan_reads"
-SCANS_DUE = "port_scans_due"
-SCANS_LOOKED_AT = "port_scans_looked_at"
-#: Set when a scan counted open ports on the asset and OpenAEV names none of them.
-OPEN_PORT_UNNAMED = "open_port_unnamed"
-#: The keys a new delivery of the same asset never carries, so never erases.
-CARRIED_KEYS: tuple[str, ...] = (
-    PORTS,
-    PORTS_WITHOUT_PROTOCOL,
-    PORT_SERVICES,
-    SCAN_READS,
-    SCANS_DUE,
-    SCANS_LOOKED_AT,
-    OPEN_PORT_UNNAMED,
-)
 #: Scan results and due scans kept per signal, the newest.
 READS_KEPT = 5
 DUE_KEPT = 10
@@ -89,7 +71,7 @@ def named_ports(evidence: Any) -> list[str]:
     """The ports *evidence* names, as written."""
     if not isinstance(evidence, Mapping):
         return []
-    values = [v for key in (PORTS, "port", "new_port") for v in _list(evidence.get(key))]
+    values = [v for key in (listed_assets.PORTS, "port", "new_port") for v in _list(evidence.get(key))]
     return list(dict.fromkeys(str(v).strip() for v in values if str(v or "").strip()))
 
 
@@ -125,13 +107,13 @@ def awaits_port_name(evidence: Any) -> bool:
     due = due_scans(evidence)
     return any(
         isinstance(read, dict) and read.get("result") == OPEN and read.get("inject_id") in due
-        for read in _list(evidence.get(SCAN_READS))
+        for read in _list(evidence.get(listed_assets.SCAN_READS))
     )
 
 
 def clean_read(evidence: Any) -> dict[str, Any] | None:
     """The newest scan result that settles a listed asset: wide enough over TCP, and no port open."""
-    reads = evidence.get(SCAN_READS) if isinstance(evidence, Mapping) else None
+    reads = evidence.get(listed_assets.SCAN_READS) if isinstance(evidence, Mapping) else None
     for read in reversed(reads if isinstance(reads, list) else []):
         if isinstance(read, dict) and read.get("result") == NONE_OPEN and read.get("wide") is True:
             return read
@@ -186,8 +168,8 @@ def with_ports(evidence: Mapping[str, Any], found: Iterable[Mapping[str, Any]]) 
     A port whose protocol is not known is written as its number and named in ``ports_without_protocol``.
     """
     ports = named_ports(evidence)
-    unknown = [str(p) for p in _list(evidence.get(PORTS_WITHOUT_PROTOCOL))]
-    services = dict(evidence.get(PORT_SERVICES) or {})
+    unknown = [str(p) for p in _list(evidence.get(listed_assets.PORTS_WITHOUT_PROTOCOL))]
+    services = dict(evidence.get(listed_assets.PORT_SERVICES) or {})
     added = False
     for entry in found:
         number = str(entry["port"])
@@ -210,12 +192,16 @@ def with_ports(evidence: Mapping[str, Any], found: Iterable[Mapping[str, Any]]) 
         added = True
     if not added:
         return None
-    out = {k: v for k, v in evidence.items() if k not in (PORTS_WITHOUT_PROTOCOL, PORT_SERVICES, SCANS_DUE)}
-    out[PORTS] = ports
+    out = {
+        k: v
+        for k, v in evidence.items()
+        if k not in (listed_assets.PORTS_WITHOUT_PROTOCOL, listed_assets.PORT_SERVICES, listed_assets.SCANS_DUE)
+    }
+    out[listed_assets.PORTS] = ports
     if unknown:
-        out[PORTS_WITHOUT_PROTOCOL] = unknown
+        out[listed_assets.PORTS_WITHOUT_PROTOCOL] = unknown
     if services:
-        out[PORT_SERVICES] = services
+        out[listed_assets.PORT_SERVICES] = services
     return out
 
 
@@ -292,24 +278,28 @@ def with_scan_read(
     evidence: Mapping[str, Any], inject_id: str, result: str, width: Mapping[str, Any], at: datetime
 ) -> dict[str, Any]:
     """*evidence* with the result of one scan recorded, its width beside it, and the scan no longer due."""
-    reads = [r for r in _list(evidence.get(SCAN_READS)) if isinstance(r, dict) and r.get("inject_id") != inject_id]
+    reads = [
+        r
+        for r in _list(evidence.get(listed_assets.SCAN_READS))
+        if isinstance(r, dict) and r.get("inject_id") != inject_id
+    ]
     reads.append({"inject_id": inject_id, "result": result, "read_at": at.isoformat(), **width})
     kept = reads[-READS_KEPT:]
-    clean = clean_read({SCAN_READS: reads})
+    clean = clean_read({listed_assets.SCAN_READS: reads})
     if clean is not None and clean not in kept:
         # The result that settled the asset stays, whatever number of scans got no answer since.
         kept = [clean, *kept[1:]]
-    return {**without_due(evidence, inject_id), SCAN_READS: kept}
+    return {**without_due(evidence, inject_id), listed_assets.SCAN_READS: kept}
 
 
 def due_scans(evidence: Any) -> list[str]:
     """The finished scans whose result on the asset is still to be read."""
-    return [str(i) for i in _list(evidence.get(SCANS_DUE)) if i] if isinstance(evidence, Mapping) else []
+    return [str(i) for i in _list(evidence.get(listed_assets.SCANS_DUE)) if i] if isinstance(evidence, Mapping) else []
 
 
 def read_scans(evidence: Any) -> set[str]:
     """The scans whose result on the asset is already recorded."""
-    reads = _list(evidence.get(SCAN_READS)) if isinstance(evidence, Mapping) else []
+    reads = _list(evidence.get(listed_assets.SCAN_READS)) if isinstance(evidence, Mapping) else []
     return {str(r.get("inject_id")) for r in reads if isinstance(r, dict)}
 
 
@@ -320,24 +310,15 @@ def with_due(evidence: Mapping[str, Any], inject_ids: Iterable[str]) -> dict[str
     added = [i for i in dict.fromkeys(inject_ids) if i and i not in known and i not in done]
     if not added:
         return None
-    out = {k: v for k, v in evidence.items() if k != SCANS_LOOKED_AT}
-    out[SCANS_DUE] = [*known, *added][-DUE_KEPT:]
+    out = {k: v for k, v in evidence.items() if k != listed_assets.SCANS_LOOKED_AT}
+    out[listed_assets.SCANS_DUE] = [*known, *added][-DUE_KEPT:]
     return out
 
 
 def without_due(evidence: Mapping[str, Any], inject_id: str) -> dict[str, Any]:
     """*evidence* with one scan no longer due."""
     left = [i for i in due_scans(evidence) if i != inject_id]
-    out = {k: v for k, v in evidence.items() if k != SCANS_DUE}
+    out = {k: v for k, v in evidence.items() if k != listed_assets.SCANS_DUE}
     if left:
-        out[SCANS_DUE] = left
+        out[listed_assets.SCANS_DUE] = left
     return out
-
-
-def carry(before: Mapping[str, Any], merged: dict[str, Any]) -> None:
-    """Keep on *merged*, a new delivery of a listed asset, what was read on it since the first one."""
-    if merged.get("event") != LISTED_EVENT or before.get("event") != LISTED_EVENT:
-        return
-    for key in CARRIED_KEYS:
-        if key in before and key not in merged:
-            merged[key] = before[key]

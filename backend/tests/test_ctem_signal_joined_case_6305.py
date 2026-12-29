@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_cases as rules
 from app.services import ctem_signals as signals
+from app.services.ctem.signals.case_link import SIGNAL_HELD_ACCEPTED, SIGNAL_HELD_CLOSED
 
 OPENED = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
 JOINED = datetime(2026, 12, 20, 7, 32, tzinfo=UTC)
@@ -54,7 +54,7 @@ def test_the_earliest_signal_event_is_the_join_and_another_member_never_counts()
     assert other["joined_at"] is None
 
 
-@pytest.mark.parametrize("held", [rules.SIGNAL_HELD_CLOSED, rules.SIGNAL_HELD_ACCEPTED])
+@pytest.mark.parametrize("held", [SIGNAL_HELD_CLOSED, SIGNAL_HELD_ACCEPTED])
 def test_a_hold_before_the_join_is_not_the_join_and_a_hold_alone_has_none(held: str) -> None:
     hold = SimpleNamespace(kind="signal", to_value=held, issue=MEMBER, at=JOINED - timedelta(hours=5))
     joined = signals.case_progress(_case(), [hold, *_history()], member=MEMBER)

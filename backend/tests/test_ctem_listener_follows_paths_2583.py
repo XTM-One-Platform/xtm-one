@@ -9,6 +9,7 @@ import pytest
 
 from app.services import ctem_platform_sources as sources
 from app.services import ctem_signal_sources as catalog
+from app.services.ctem.signals import source_status
 from app.services.organization.profile import SignalSourcesSettings
 
 from .test_ctem_platform_sources import INTEGRATION, NOW, RUN_AS, FakeDb, openaev  # noqa: F401
@@ -123,7 +124,7 @@ async def test_every_opencti_path_off_removes_the_trigger_and_reads_off(monkeypa
     )
     row.state = await sources._reconcile(db, row, NOW + timedelta(hours=1))
     assert not octi.triggers and not octi.notifiers, "OpenCTI stops delivering"
-    assert sources.status_of(row)[0] == "off", "every path off is a choice, never an error"
+    assert source_status.status_of(row)[0] == "off", "every path off is a choice, never an error"
     state["excluded"] = _excluded({})
     row.state = await sources._reconcile(db, row, NOW + timedelta(hours=2))
-    assert sources.status_of(row) == ("connected", None) and octi.triggers
+    assert source_status.status_of(row) == ("connected", None) and octi.triggers

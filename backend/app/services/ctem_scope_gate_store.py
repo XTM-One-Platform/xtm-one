@@ -74,6 +74,7 @@ from app.services import ctem_signals as signals
 from app.services.ctem.core import cpu_lanes
 from app.services.ctem.core.cpu_lanes import CPU_LANE_SIZE, EVALUATE_TIMINGS
 from app.services.ctem.scoping.same_finding import FindingMarks
+from app.services.ctem.signals import gate_clock
 
 logger = logging.getLogger(__name__)
 
@@ -4170,15 +4171,20 @@ def _parked_select(at: datetime, size: int, *, copies: dict[uuid.UUID, datetime]
         )
     rules = [
         *parked_owed(saves.c.organization_id, readable),
-        recheck_clock() < func.greatest(saves.c.changed_at, at - timedelta(seconds=PARKED_RETRY_SECONDS)),
+        gate_clock.recheck_clock() < func.greatest(saves.c.changed_at, at - timedelta(seconds=PARKED_RETRY_SECONDS)),
     ]
     if seen_within_days > 0:
         rules.append(CtemSignal.last_seen_at >= at - timedelta(days=seen_within_days))
     picked = (
-        select(CtemSignal.id.label("id")).where(*rules).order_by(recheck_clock()).limit(size).correlate(saves).lateral()
+        select(CtemSignal.id.label("id"))
+        .where(*rules)
+        .order_by(gate_clock.recheck_clock())
+        .limit(size)
+        .correlate(saves)
+        .lateral()
     )
     ids = select(picked.c.id).select_from(saves.join(picked, true()))
-    return select(CtemSignal).where(CtemSignal.id.in_(ids)).order_by(recheck_clock()).limit(size)
+    return select(CtemSignal).where(CtemSignal.id.in_(ids)).order_by(gate_clock.recheck_clock()).limit(size)
 
 
 async def count_parked_owed(db: AsyncSession) -> int | None:
@@ -4947,16 +4953,6 @@ _backlog_regime: bool | None = None
 _backlog_reason: str = ""
 
 
-def recheck_clock() -> Any:
-    """#4972: the clock the ``new`` recheck and its backlog count select on.
-
-    ``gate_attempted_at`` (moved by a decision attempt only, :func:`mark_gate_attempt`), or
-    ``updated_at`` on a row an older build wrote before the column existed. Never ``updated_at``
-    alone: every re-sighting moves it, and a signal seen more often than the grace never aged in.
-    """
-    return func.coalesce(CtemSignal.gate_attempted_at, CtemSignal.updated_at)
-
-
 def mark_gate_attempt(row: Any, at: datetime) -> None:
     """#4972: a gate decision attempt on *row* at *at*: ``updated_at`` (the read caches) and the recheck clock."""
     row.updated_at = at
@@ -5033,7 +5029,7 @@ async def _aged_new_rows(db: AsyncSession, at: datetime, grace: timedelta, limit
                         select(CtemSignal)
                         .where(
                             CtemSignal.state == "new",
-                            recheck_clock() < at - grace,
+                            gate_clock.recheck_clock() < at - grace,
                             CtemSignal.created_at < at - grace - RECHECK_NEW_MAX_AGE,
                             retry_due(at),
                         )
@@ -5060,7 +5056,7 @@ async def count_new_backlog(
     at = now or datetime.now(UTC)
     bounded = (
         select(CtemSignal.id)
-        .where(CtemSignal.state == "new", recheck_clock() < at - grace, retry_due(at))
+        .where(CtemSignal.state == "new", gate_clock.recheck_clock() < at - grace, retry_due(at))
         .limit(max(1, int(cap)) + 1)
         .subquery()
     )
@@ -5154,7 +5150,7 @@ async def recheck_new(
     (``ctem_case_delete._release_signals``) and whose background re-decision
     never ran (a task lost to a pod restart), would otherwise wait "for
     reconcile" for good: nothing else re-gates ``new``. The gate never decides
-    ``new``, so a decided signal leaves the selection; the recheck clock (:func:`recheck_clock`)
+    ``new``, so a decided signal leaves the selection; the recheck clock (``gate_clock.recheck_clock``)
     moves on each decision attempt, so a signal is read at most once per *grace*. #4972: a
     re-sighting moves ``updated_at`` but never that clock, so a signal seen again every minute
     still ages into the selection. The CVE reads are taken
@@ -5173,11 +5169,11 @@ async def recheck_new(
     # #6207: on a backlog the oldest rows by record time past the age bound take the first places of the batch: a
     # row rotated behind a backlog of thousands would otherwise reach its age bound and still wait for its turn.
     rows = await _aged_new_rows(db, at, grace, min(RECHECK_NEW_AGED_ROWS, size)) if new_backlog_high() else []
-    picked = select(CtemSignal).where(CtemSignal.state == "new", recheck_clock() < at - grace, retry_due(at))
+    picked = select(CtemSignal).where(CtemSignal.state == "new", gate_clock.recheck_clock() < at - grace, retry_due(at))
     if rows:
         picked = picked.where(CtemSignal.id.notin_([row.id for row in rows]))
     if size > len(rows):
-        rows += list((await db.execute(picked.order_by(recheck_clock()).limit(size - len(rows)))).scalars())
+        rows += list((await db.execute(picked.order_by(gate_clock.recheck_clock()).limit(size - len(rows)))).scalars())
     # #4409: rotate: the rows reached but left ``new`` move behind the backlog, never selected again first.
     if progress is None:
         return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline, rotate=True, lane=BULK_LANE_NEW)
@@ -5510,7 +5506,7 @@ def score_missing_due_filter(cutoff: datetime) -> tuple[Any, ...]:
     """#6320: the selection of :func:`recheck_score_missing_due`: held ``score_missing`` since before *cutoff*.
 
     #6539: or marked due by a sighting (:func:`note_scores_due`), on any path. On the recheck clock
-    (:func:`recheck_clock`): every sighting moves ``updated_at``, so a hold seen more than once a day never aged in.
+    (``gate_clock.recheck_clock``): every sighting moves ``updated_at``, so a hold seen more than once a day never aged in.
     """
     from sqlalchemy import or_
 
@@ -5520,7 +5516,7 @@ def score_missing_due_filter(cutoff: datetime) -> tuple[Any, ...]:
             CtemSignal.trigger_path.in_(sorted(gate.VULNERABILITY_PATHS)),
             CtemSignal.decision[SCORES_DUE_KEY].as_string().is_not(None),
         ),
-        recheck_clock() < cutoff,
+        gate_clock.recheck_clock() < cutoff,
     )
 
 
@@ -5557,7 +5553,7 @@ async def recheck_score_missing_due(
             await db.execute(
                 select(CtemSignal)
                 .where(*score_missing_due_filter(at - SCORE_MISSING_RECHECK_AFTER))
-                .order_by(recheck_clock())
+                .order_by(gate_clock.recheck_clock())
                 .limit(size)
             )
         ).scalars()
@@ -5846,7 +5842,7 @@ def _version_unverified_filter(
     *exclude_source* (the sync's own source, whose unmatched signals :func:`recheck_source_unmatched` took).
 
     #6607: with *until* (the start of a run that goes on with an owed recheck, later than *since*), a signal
-    only sighted again after *since* is still read: *since* bounds the last decision (:func:`recheck_clock`)
+    only sighted again after *since* is still read: *since* bounds the last decision (``gate_clock.recheck_clock``)
     and *until* the last write, so a signal this run writes is never read twice.
     """
     from sqlalchemy import and_, or_
@@ -5855,7 +5851,7 @@ def _version_unverified_filter(
     waiting: Any = reason == "version_not_verified"
     undecided: list[Any] = [CtemSignal.updated_at < (until or since)]
     if until is not None:
-        undecided.append(recheck_clock() < since)
+        undecided.append(gate_clock.recheck_clock() < since)
     if unresolved:
         parked: Any = reason == "subject_unresolved"
         if exclude_source:

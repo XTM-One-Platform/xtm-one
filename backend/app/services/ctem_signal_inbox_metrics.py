@@ -263,10 +263,10 @@ async def accepted_per_minute(window_minutes: int, *, now: float | None = None) 
 
 async def settled_per_minute(window_minutes: int) -> float | None:
     """Deliveries the signal inbox pass settled per minute over the window, from its run history."""
-    from app.services import ctem_pass_runs
+    from app.services.ctem.core import pass_records
 
     since = datetime.now(UTC) - timedelta(minutes=window_minutes)
-    runs, _more = await ctem_pass_runs.history("signal_inbox", since, None, ctem_pass_runs.HISTORY_MAX)
+    runs, _more = await pass_records.history("signal_inbox", since, None, pass_records.HISTORY_MAX)
     if not runs:
         return None
     settled = 0
@@ -312,11 +312,11 @@ async def settled_run(last_run: dict[str, Any] | None) -> dict[str, Any] | None:
     carries no outcome; the newest run of the history (finished runs only) does. Without one kept, the
     running record itself is answered (read ``pass_running``).
     """
-    from app.services import ctem_pass_runs
+    from app.services.ctem.core import pass_records
 
-    if not isinstance(last_run, dict) or last_run.get("state") != ctem_pass_runs.RUNNING:
+    if not isinstance(last_run, dict) or last_run.get("state") != pass_records.RUNNING:
         return last_run
-    runs, _more = await ctem_pass_runs.history("signal_inbox", None, None, 1)
+    runs, _more = await pass_records.history("signal_inbox", None, None, 1)
     finished = runs[0] if runs else None
     return finished if isinstance(finished, dict) else last_run
 
@@ -361,7 +361,7 @@ def drain_eta_minutes(depth: int | None, settled: float | None, accepted: float 
 async def summary(depth: int | None) -> dict[str, Any]:
     """The inbox reading ``get_ctem_pass_outcomes`` answers beside the depth (#4281); never raises."""
     from app.core.database import intake_session
-    from app.services import ctem_pass_runs
+    from app.services.ctem.core import pass_records
 
     answer: dict[str, Any] = {"depth": depth}
     if depth == 0:
@@ -377,7 +377,7 @@ async def summary(depth: int | None) -> dict[str, Any]:
         logger.debug("CTEM signal inbox composition not read", exc_info=True)
         answer["top"] = None
     try:
-        answer.update(await rates(depth, await ctem_pass_runs.read("signal_inbox")))
+        answer.update(await rates(depth, await pass_records.read("signal_inbox")))
     except Exception:
         logger.debug("CTEM signal inbox rates not read", exc_info=True)
     return answer

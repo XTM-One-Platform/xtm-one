@@ -456,6 +456,7 @@ async def flag_joined_during_run(item_id: str, correlation_key: object) -> list[
     from app.services import ctem_case_loop as case_loop
     from app.services import ctem_cases as rules
     from app.services import ctem_cases_store as store
+    from app.services.ctem.signals import case_link
 
     try:
         async with async_session() as db:
@@ -471,7 +472,7 @@ async def flag_joined_during_run(item_id: str, correlation_key: object) -> list[
             late = [
                 (at, str(e.issue).partition(":")[2])
                 for e in history
-                if rules.signal_joined(e) and str(e.issue or "").startswith("signal:")
+                if case_link.signal_joined(e) and str(e.issue or "").startswith("signal:")
                 if (at := rules.as_utc(e.at)) is not None and at > started
             ]
             late = [(at, signal) for at, signal in late if signal not in told]

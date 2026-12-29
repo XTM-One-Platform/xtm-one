@@ -26,7 +26,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_signal_route import ALL_INTEGRATIONS
 from app.services import ctem_added_sources as added_sources
 from app.services import ctem_signal_route_store as store
-from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS, Route, compatible
+from app.services.ctem.signals import stored_routes
+from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
+from app.services.ctem.signals.stored_routes import Route, SourceRef
+from app.services.ctem_signal_routes import compatible
 from app.services.ctem_signal_sources import (
     PATH_SOURCES,
     _key_tuple,
@@ -46,7 +49,7 @@ class SourceUse:
     used: bool
     added_routes: list[Route] = field(default_factory=list)
     removed_routes: list[Route] = field(default_factory=list)
-    added_sources: list[added_sources.SourceRef] = field(default_factory=list)
+    added_sources: list[SourceRef] = field(default_factory=list)
 
 
 def with_path_use(settings: dict[str, Any], path: str, key: str, use: bool, *, default_on: bool) -> dict[str, Any]:
@@ -69,12 +72,14 @@ def with_path_use(settings: dict[str, Any], path: str, key: str, use: bool, *, d
 
 async def _in_force(db: AsyncSession, organization_id: uuid.UUID) -> bool:
     """Whether the routes and added sources answer what feeds a path (the rule of ``routed_maps``)."""
-    return bool(await store.load_routes(db, organization_id) or await added_sources.load_sources(db, organization_id))
+    return bool(
+        await stored_routes.load_routes(db, organization_id) or await stored_routes.load_sources(db, organization_id)
+    )
 
 
 async def _route_on(
     db: AsyncSession, organization_id: uuid.UUID, path: str, key: str, provider: str, created_by: str
-) -> tuple[list[added_sources.SourceRef], list[Route]]:
+) -> tuple[list[SourceRef], list[Route]]:
     """Route *key* to *path*: the sources and the routes newly written.
 
     The integration map is per source key (``maps_from_routes``): an integration this path named would
@@ -82,15 +87,15 @@ async def _route_on(
     and one routed nowhere takes each added integration of its provider. A provider with none added yet
     gets its connected integrations added first: a route alone would record nothing.
     """
-    routed = {r.integration_id for r in await store.load_routes(db, organization_id) if r.source_key == key}
-    refs = [r for r in await added_sources.load_sources(db, organization_id) if r.provider == provider]
-    new_refs: list[added_sources.SourceRef] = []
+    routed = {r.integration_id for r in await stored_routes.load_routes(db, organization_id) if r.source_key == key}
+    refs = [r for r in await stored_routes.load_sources(db, organization_id) if r.provider == provider]
+    new_refs: list[SourceRef] = []
     if not refs:
         if provider in NO_INTEGRATION_PROVIDERS:
-            refs = [added_sources.SourceRef(provider)]
+            refs = [SourceRef(provider)]
         else:
             ids = (await connected_integration_ids(db, (provider,))).get(provider, set())
-            refs = [added_sources.SourceRef(provider, i) for i in sorted(ids)]
+            refs = [SourceRef(provider, i) for i in sorted(ids)]
         if not refs:
             raise SourceUseError("No integration of this source is connected")
         new_refs = await added_sources.add_sources(db, organization_id, refs, created_by=created_by)
@@ -119,7 +124,7 @@ async def set_source_use(
                 db, organization_id, path, key, source.provider, str(author_user_id)
             )
         else:
-            stored = await store.load_routes(db, organization_id)
+            stored = await stored_routes.load_routes(db, organization_id)
             result.removed_routes = sorted(r for r in stored if r.trigger_path == path and r.source_key == key)
             await store.remove_routes(db, organization_id, result.removed_routes)
     # Read again: with its last route gone and no source added, the organization is back on the profile's lists.

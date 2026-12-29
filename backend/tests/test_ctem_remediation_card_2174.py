@@ -18,6 +18,7 @@ import pytest
 from app.services import ctem_remediation_decision as rd
 from app.services import ctem_version_match as matching
 from app.services import work_item
+from app.services.ctem.signals import version_card
 from app.services.decision_ask import CUT_MARK, MAX_EFFECT_CHARS
 
 
@@ -148,7 +149,7 @@ def test_the_blind_action_never_prescribes_an_upgrade_and_is_not_repeated() -> N
         "question": "Accept as not affected?",
         "context": f"{matching.BLIND_ACTION}\nThe case is P1.",
     }
-    context = matching.complete_ask(ask, match)["context"]
+    context = version_card.complete_ask(ask, match)["context"]
     assert context.count(matching.BLIND_ACTION) == 1
 
 

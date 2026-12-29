@@ -17,6 +17,7 @@ import pytest
 
 from app.services import ctem_evidence_health as health
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.signals import evidence_pass
 from app.services.organization import profile as oc
 
 ONE = str(uuid.uuid4())
@@ -34,24 +35,24 @@ def test_the_switch_is_unset_by_default() -> None:
 @pytest.mark.parametrize(
     ("settings", "connected", "expected"),
     [
-        ({}, [], (health.PASS_NONE, "")),
-        ({}, [ONE], (health.PASS_ON, ONE)),
+        ({}, [], (evidence_pass.PASS_NONE, "")),
+        ({}, [ONE], (evidence_pass.PASS_ON, ONE)),
         # The legacy stored default (off, none declared) reads as unset.
-        ({"enabled": False}, [ONE], (health.PASS_ON, ONE)),
-        ({}, [ONE, TWO], (health.PASS_OFF, "")),
-        ({"enabled": False, "integration": ONE}, [ONE], (health.PASS_OFF, "")),
+        ({"enabled": False}, [ONE], (evidence_pass.PASS_ON, ONE)),
+        ({}, [ONE, TWO], (evidence_pass.PASS_OFF, "")),
+        ({"enabled": False, "integration": ONE}, [ONE], (evidence_pass.PASS_OFF, "")),
         # #1937: an explicit off from the path sources panel names the integration the pass ran on,
         # so it holds with one connected and none declared before; on again runs on that one.
-        ({"enabled": False, "integration": ONE}, [ONE, TWO], (health.PASS_OFF, "")),
-        ({"enabled": True, "integration": ONE}, [ONE], (health.PASS_ON, ONE)),
-        ({"enabled": True, "integration": ONE}, [ONE, TWO], (health.PASS_ON, ONE)),
-        ({"integration": ONE}, [ONE], (health.PASS_ON, ONE)),
+        ({"enabled": False, "integration": ONE}, [ONE, TWO], (evidence_pass.PASS_OFF, "")),
+        ({"enabled": True, "integration": ONE}, [ONE], (evidence_pass.PASS_ON, ONE)),
+        ({"enabled": True, "integration": ONE}, [ONE, TWO], (evidence_pass.PASS_ON, ONE)),
+        ({"integration": ONE}, [ONE], (evidence_pass.PASS_ON, ONE)),
         # A declared integration no longer connected is never swapped for another one.
-        ({"enabled": True, "integration": TWO}, [ONE], (health.PASS_OFF, "")),
+        ({"enabled": True, "integration": TWO}, [ONE], (evidence_pass.PASS_OFF, "")),
     ],
 )
 def test_resolve_pass(settings: dict[str, Any], connected: list[str], expected: tuple[str, str]) -> None:
-    assert health.resolve_pass(_settings(**settings), connected) == expected
+    assert evidence_pass.resolve_pass(_settings(**settings), connected) == expected
 
 
 class _Result:
@@ -96,7 +97,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, profile: dict[str, Any], connected: 
     monkeypatch.setattr(helpers, "integration_visible_filter", _visible)
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(oc, "current_version", _version)
-    monkeypatch.setattr(health, "connected_integration_ids", _ids)
+    monkeypatch.setattr(evidence_pass, "connected_integration_ids", _ids)
 
 
 async def _bound(

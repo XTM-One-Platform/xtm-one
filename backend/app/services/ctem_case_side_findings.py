@@ -473,7 +473,7 @@ def gate_answer(row: Any, earlier: Any = None) -> dict[str, Any]:
     Read once the gate ran. *earlier* is the decision a re-seen signal carried before: the same ``decided_at``
     after means the gate did not decide it again. A signal the gate has not decided is ``new``, never held.
     """
-    from app.services.ctem_scope_gate import has_version_fact
+    from app.services.ctem.assets.stated_versions import has_version_fact
 
     state = getattr(row, "state", None)
     if not state:

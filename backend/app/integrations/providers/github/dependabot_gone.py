@@ -368,7 +368,7 @@ async def closed_members(db: AsyncSession, organization_id: uuid.UUID) -> dict[s
 async def _members(db: AsyncSession, organization_id: uuid.UUID, *, open_: bool) -> dict[str, list[Member]]:
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_case_loop import SIGNAL_SOURCE
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     query = (
         select(CtemSignal.source_external_id, CtemSignal.evidence)

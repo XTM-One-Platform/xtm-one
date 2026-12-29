@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from app.services import ctem_remediation_decision as rd
 from app.services import ctem_version_match as matching
+from app.services.ctem.signals import version_card
 from app.services.decision_ask import CUT_MARK, MAX_CONTEXT_CHARS, MAX_LABEL_CHARS, fit, normalize_ask
 
 
@@ -68,7 +69,7 @@ def test_the_agent_blindness_lines_are_not_repeated() -> None:
         "context": "Proposed without version matching: the inventory is empty.\nThe case is P1.\n"
         + matching.BLIND_ACTION,
     }
-    context = matching.complete_ask(ask, match)["context"]
+    context = version_card.complete_ask(ask, match)["context"]
     assert context.count("Proposed without version matching") == 1
     assert context.count(matching.BLIND_ACTION) == 1
     assert context.endswith("The case is P1.")
