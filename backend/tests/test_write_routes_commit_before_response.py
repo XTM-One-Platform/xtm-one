@@ -140,6 +140,11 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
 # pattern of an escape site -> why the session cannot hold a write past the
 # response there.
 REVIEWED_ESCAPES: dict[str, str] = {
+    r"depth limit at (_holds_connection|_refresh) in app\.services\.agentic_gate\._licence_answer": (
+        "#7308: the background gate's licence read of a caller mid-transaction. _holds_connection asks the session "
+        "its state; _refresh reads on a session of the gate's own, bound to the caller's connection in a savepoint "
+        "that is rolled back, so nothing is written through the request's session"
+    ),
     r"passes the session to reader_of\(source\)\.(status|read|options)\(\) in "
     r"app\.services\.inventory\.platform_import\.(source_statuses|read_source|filter_options)": (
         "#6761: the reader of one inventory source (connectors/*.py). It hands the session to SELECTs and to the "

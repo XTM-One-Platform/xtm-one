@@ -7,6 +7,7 @@ minutes: the connection goes back to the pool in between.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from types import SimpleNamespace
 
@@ -47,10 +48,8 @@ def _remote(db: _Session, held: list[bool]):
 
 
 async def _first_remote_call(read, held: list[bool]) -> None:
-    try:
+    with contextlib.suppress(_RemoteCallError):
         await read
-    except _RemoteCallError:
-        pass
     assert held == [False], "the connection was held while the source answered"
 
 
