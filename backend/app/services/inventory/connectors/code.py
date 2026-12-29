@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import release_db_connection_before_loop
 from app.core.failures import FailureKind, failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.reading import (
@@ -594,6 +595,7 @@ class _CodeReader(SourceReader):
         token, api, reason = await access_token(db, user_id, source)
         if not token:
             return ReadResult(error=failure(f"{source}: {reason}", reason))
+        await release_db_connection_before_loop(db)  # never kept across the source's calls (#7308)
         found = await read_repositories(source, token, api, filters, limit=READ_ALL)
         result = checked_rows(found, source=source, noun="repository")
         if found.error:

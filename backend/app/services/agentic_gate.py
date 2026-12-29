@@ -28,6 +28,12 @@ that asks once per message, per tick or per execution:
 * Read on a session of its own, never the caller's: the caller may be a tick or
   a run mid-transaction, and resolving the edition loads the settings singleton
   and every platform registration.
+* Never waits for a second connection while the caller holds one (#7308). The
+  shared read takes a connection from the pool the callers hold theirs from: as
+  many callers as the pool has connections, all waiting on it, waited out the
+  pool timeout. A caller whose session is in a transaction therefore reads the
+  licence on the connection it already holds, through a session of the gate's
+  own in a savepoint; only a caller holding none joins the shared read.
 * Never raises. A licence read that fails answers with the last value read - a
   licence does not change in a database blip, and refusing on one would fail
   queued work nothing is wrong with - and fails closed when none was read since
@@ -56,8 +62,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import NoReturn
+from typing import NoReturn, TypeGuard
 
 from fastapi import HTTPException, status
 from sqlalchemy.exc import SQLAlchemyError
@@ -87,6 +95,7 @@ __all__ = [
     "refuse_ai_disabled",
     "refuse_ai_disabled_for_group",
     "refuse_licence_required",
+    "settle_on_held_connection",
 ]
 
 #: The refusal code for "not licensed": Community Edition in XTM One mode, no
@@ -162,12 +171,40 @@ def invalidate_cache() -> None:
     _generation += 1
 
 
-async def _read_licence() -> bool:
+def _holds_connection(db: object) -> TypeGuard[AsyncSession]:
+    """Whether waiting for another connection on *db*'s behalf could deadlock the pool.
+
+    A session in a transaction has, or is about to take, a connection it keeps
+    to its commit. A session-like stand-in (a test double) holds none.
+    """
+    return isinstance(db, AsyncSession) and db.in_transaction()
+
+
+@asynccontextmanager
+async def _licence_session(holder: AsyncSession | None) -> AsyncIterator[AsyncSession]:
+    """A session of the gate's own: on *holder*'s connection, or one from the pool.
+
+    On *holder*'s connection it works in a savepoint, rolled back at the end:
+    a failed read does not abort the caller's transaction, and nothing it loads
+    or creates reaches the caller's session. ``connection()`` does not flush, so
+    the caller's pending changes stay pending.
+    """
+    if holder is None:
+        from app.core.database import async_session
+
+        async with async_session() as own:
+            yield own
+        return
+    connection = await holder.connection()
+    async with AsyncSession(bind=connection, join_transaction_mode="create_savepoint", expire_on_commit=False) as own:
+        yield own
+
+
+async def _read_licence(holder: AsyncSession | None = None) -> bool:
     from app.api.v1.platform import is_agentic_ai_licensed
-    from app.core.database import async_session
     from app.services import licence_verdict
 
-    async with async_session() as own:
+    async with _licence_session(holder) as own:
         licensed = await is_agentic_ai_licensed(own)
     if licensed:
         await licence_verdict.publish_licensed_verdict()
@@ -177,10 +214,10 @@ async def _read_licence() -> bool:
     return await licence_verdict.peer_licensed_verdict()
 
 
-async def _refresh(generation: int) -> tuple[bool, bool]:
+async def _refresh(generation: int, holder: AsyncSession | None = None) -> tuple[bool, bool]:
     global _cache, _last_known, _last_known_generation
     try:
-        licensed = await _read_licence()
+        licensed = await _read_licence(holder)
     except (SQLAlchemyError, OSError):
         # Database trouble only, as in ``ai_state``: a programming error must
         # surface, not read as "unlicensed". Not cached, so the next caller
@@ -203,12 +240,19 @@ async def _refresh(generation: int) -> tuple[bool, bool]:
     return licensed, True
 
 
-async def _licence_answer() -> tuple[bool, bool]:
-    """``(licensed, read)``, cached; ``read`` is False for the failure fallback."""
+async def _licence_answer(db: object = None) -> tuple[bool, bool]:
+    """``(licensed, read)``, cached; ``read`` is False for the failure fallback.
+
+    *db* is the caller's session, when it has one: a caller holding a
+    connection reads on it and never waits on the shared read, which needs one
+    from the same pool.
+    """
     global _inflight
     cached = _cache
     if cached is not None and cached[1] > time.monotonic():
         return cached[0], True
+    if _holds_connection(db):
+        return await _refresh(_generation, db)
     loop = asyncio.get_running_loop()
     flight = _inflight
     if flight is None or flight[0] != _generation or flight[1].done() or flight[1].get_loop() is not loop:
@@ -238,10 +282,23 @@ async def agentic_verdict(db: AsyncSession) -> AgenticVerdict:
     """
     if not await ai_state.is_ai_enabled(db):
         return AgenticVerdict(AI_DISABLED_CODE, transient=ai_state.cached_state() is not False)
-    licensed, read = await _licence_answer()
+    licensed, read = await _licence_answer(db)
     if not licensed:
         return AgenticVerdict(LICENSE_REQUIRED_CODE, transient=not read)
     return AgenticVerdict(None)
+
+
+async def settle_on_held_connection(db: AsyncSession | None) -> None:
+    """Answer the gate on the connection *db* already holds, for a check about to ask it on another session.
+
+    A check that opens a session of its own (``assignment_engine._refuse_if_ai_disabled``)
+    takes a second connection on a cache miss while its caller holds the first:
+    a burst of those fills the pool with callers waiting for each other (#7308).
+    Settled here first, that check answers from the caches and takes none. Does
+    nothing for a caller holding no connection; never raises.
+    """
+    if _holds_connection(db):
+        await agentic_verdict(db)
 
 
 async def group_verdict(db: AsyncSession, user_id: object) -> AgenticVerdict:
@@ -283,9 +340,9 @@ async def agentic_refusal(db: AsyncSession) -> str | None:
     :data:`AI_DISABLED_CODE` when an administrator switched AI off - asked
     first, as the request gates do, because it is the deterministic and more
     actionable answer - then :data:`LICENSE_REQUIRED_CODE` when the deployment
-    is not licensed. ``db`` serves the AI switch only (read in a savepoint, see
-    ``ai_state``); the licence is read on a session of its own. A person's
-    groups are :func:`group_verdict`'s.
+    is not licensed. ``db`` serves the AI switch (read in a savepoint, see
+    ``ai_state``); the licence is read on a session of the gate's own, on *db*'s
+    connection when it holds one. A person's groups are :func:`group_verdict`'s.
     """
     return (await agentic_verdict(db)).refusal
 

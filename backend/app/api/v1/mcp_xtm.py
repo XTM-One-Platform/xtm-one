@@ -108,7 +108,7 @@ from app.api.v1.mcp_transport import (
 )
 from app.api.v1.mcp_transport import jsonrpc_error as _jsonrpc_error
 from app.api.v1.mcp_transport import jsonrpc_response as _jsonrpc_response
-from app.core.database import get_db
+from app.core.database import get_db, release_db_connection_before_loop
 from app.core.feature_flags import is_feature_enabled
 from app.core.utils import format_exception_message
 from app.models.user import User
@@ -520,6 +520,8 @@ async def _dispatch_xtm_mcp(
                 body.id,
                 {"tools": tools_to_mcp(definitions)},
             )
+        # Taken to authenticate and to build the tools: a tool that waits or calls out does not keep it (#7308).
+        await release_db_connection_before_loop(db)
         return await _handle_tools_call(body.id, body.params, definitions, executor)
 
     return _jsonrpc_error(body.id, METHOD_NOT_FOUND, f"Method not found: {method}")

@@ -3302,7 +3302,7 @@ async def test_work_item_trigger_claims_and_settles_the_item(monkeypatch):
     # unlicensed deployment. The scratch database has no licence: the test
     # states the licensed precondition instead of inheriting whatever the
     # process-wide database happened to say.
-    async def _licensed() -> bool:
+    async def _licensed(*_a) -> bool:
         return True
 
     monkeypatch.setattr("app.services.agentic_gate._read_licence", _licensed)
@@ -3375,7 +3375,7 @@ async def test_only_a_company_managed_flow_takes_over_a_company_managed_item(mon
 
     monkeypatch.setattr(agent_chat, "run_agent_chat", fake_run_agent_chat)
 
-    async def _licensed() -> bool:
+    async def _licensed(*_a) -> bool:
         return True
 
     monkeypatch.setattr("app.services.agentic_gate._read_licence", _licensed)
