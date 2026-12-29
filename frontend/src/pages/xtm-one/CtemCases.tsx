@@ -25,8 +25,6 @@ import {
   CASE_TOGGLES_PARAM,
   CASES_DEFAULT_SORT,
   CASES_TABLE_URL_KEY,
-  caseWaitFacet,
-  isStalledCase,
   readCaseScope,
   readCaseToggles,
   writeCaseToggles,
@@ -44,11 +42,7 @@ import { caseViewPath, readCaseView, type CaseView } from "./ctem/cases-kanban";
 import { CasesViewsPill } from "./ctem/CasesViewsPill";
 import { QuickFilterChips } from "@/components/ui/quick-filter-chips";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
-import { caseWaitWho, caseWaitWhoLabel } from "./ctem/case-wait";
-import { caseCatchUp, caseCatchUpCsv, caseCatchUpHint, caseCatchUpLabel, caseCatchUpSort } from "./ctem/case-catch-up";
-import { CatchUpCell } from "./ctem/CatchUpCell";
-import { CaseNextCheckCell, caseNextCheck } from "./ctem/case-next-check";
-import { CaseEvidenceReadCell, caseEvidenceRead } from "./ctem/case-evidence-read";
+import { CaseWaitsOnCell, caseWaitsOnCsv, caseWaitsOnSort } from "./ctem/case-waits-on";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
 import { useGroups } from "@/hooks/api/useGroupApi";
@@ -188,7 +182,7 @@ export default function CtemCases() {
   const meId = me?.id ?? null;
   // Owners, and the people a case waiting for decision waits on (a user id the loop wrote on its gate).
   const ownerIds = useMemo(
-    () => [...new Set(cases.flatMap((c) => [c.owner_user_id, c.waiting_on?.by ?? null]).filter((id): id is string => Boolean(id) && UUID.test(id ?? "")))],
+    () => [...new Set(cases.flatMap((c) => [c.owner_user_id, c.waits_on?.by ?? null]).filter((id): id is string => Boolean(id) && UUID.test(id ?? "")))],
     [cases],
   );
   const { data: owners } = useUserDirectoryByIds(ownerIds);
@@ -239,7 +233,7 @@ export default function CtemCases() {
       header: "Fix",
       // The title gives way first at 1080 so the State chip is never cut and the
       // table never scrolls (#865 prod retest D2; UX round 1 on #897, B1).
-      // 22rem at 1280 and up keeps every default column inside the container at 1728 in FR
+      // 20rem at 1280 and up keeps every default column inside the container at 1728 in FR
       // (prod retest of #1182, gap ctem-cases-fr-columns-overflow).
       // A demo copy reads exactly like a live case: no mark on its row (#3528).
       // 13rem below 1280 leaves room for Last change, the default sort column, at 1080 in FR (UX round 1 on #4198, B1).
@@ -257,7 +251,7 @@ export default function CtemCases() {
             </span>
           </span>
         ) : (
-          <TruncatedText text={c.title} className="max-w-[13rem] min-[1280px]:max-w-[22rem] font-medium" />
+          <TruncatedText text={c.title} className="max-w-[13rem] min-[1280px]:max-w-[20rem] font-medium" />
         ),
       sortValue: (c) => c.title.toLowerCase(),
       csv: (c) => c.title,
@@ -307,7 +301,9 @@ export default function CtemCases() {
       sortValue: (c) => c.kev_count,
       csv: (c) => c.kev_count,
       firstSort: "desc",
-      hideBelow: "6xl",
+      // Steps aside at 1728, as Created: every open case says what it waits on (#7226), and the table must not
+      // scroll in FR and ES. The priority already weighs it; the Columns picker brings it back.
+      hideBelow: "9xl",
       hideable: true,
     },
     {
@@ -318,7 +314,9 @@ export default function CtemCases() {
       sortValue: (c) => c.asset_count,
       csv: (c) => c.asset_count,
       firstSort: "desc",
-      hideBelow: "6xl",
+      // Steps aside at 1728 with KEV and Created: on a list of mixed priorities and statuses the default columns
+      // must fit in FR and ES (UX round 1 on #7242, B1; pinned in cases-columns.test.ts).
+      hideBelow: "9xl",
       hideable: true,
     },
     {
@@ -370,7 +368,7 @@ export default function CtemCases() {
       cell: (c) => <DateTimeCell value={caseOpenedAt(c)} />,
       sortValue: (c) => caseOpenedAt(c) ?? "",
       csv: (c) => caseOpenedAt(c) ?? "",
-      hideBelow: "6xl",
+      hideBelow: "9xl",
       hideable: true,
     },
     {
@@ -411,60 +409,12 @@ export default function CtemCases() {
       csv: (c) => c.state,
     },
     {
-      // Who a case waiting for decision waits on, and since when (#1503): the gate the loop parked it on.
+      // What an open case waits on, never "-" (#7226): the server's one reading, also the Kanban's and the case page's.
       key: "waits_on",
       header: "Waits on",
-      cell: (c) => {
-        const wait = c.state === "waiting_decision" ? c.waiting_on : null;
-        // A case waiting on an agent read says the read, never a person (#4849): no decision is owed for it.
-        if (!wait && caseEvidenceRead(c)) return <CaseEvidenceReadCell c={c} />;
-        // A case the loop deferred says when it looks again and for what (#4309): its armed loop reminder.
-        if (!wait && caseNextCheck(c)) return <CaseNextCheckCell c={c} />;
-        // An open case the sweep found waiting on nobody says so (#1736): no gate, no reminder, nothing moved it since.
-        if (!wait && isStalledCase(c) && c.stalled_since) {
-          return (
-            <span className="block max-w-[14rem] text-feedback-warning-primary" data-testid="ctem-case-waits-on-nobody">
-              <TruncatedText text={t_i18n("Nobody, since {date}", { date: intl.formatDate(c.stalled_since, { day: "numeric", month: "short" }) })} />
-            </span>
-          );
-        }
-        // A New case waiting in the catch-up backlog says its place, or that its asks are spent (#2811).
-        const catchUp = wait ? null : caseCatchUp(c);
-        const catchUpLabel = catchUp ? caseCatchUpLabel(catchUp, t_i18n) : null;
-        if (catchUp && catchUpLabel) {
-          return <CatchUpCell reading={catchUp} label={catchUpLabel} hint={caseCatchUpHint(catchUp, t_i18n)} />;
-        }
-        if (!wait) return <span className="text-default-secondary">-</span>;
-        // Never the raw `by`: a person by name, a role or policy in words, else "a person" (UX r1 B3 on #1515).
-        const who = caseWaitWhoLabel(caseWaitWho(wait.by, ownerName), t_i18n);
-        return (
-          <span className="block max-w-[14rem]">
-            <TruncatedText
-              text={wait.since ? t_i18n("{who}, since {date}", { who, date: intl.formatDate(wait.since, { day: "numeric", month: "short" }) }) : who}
-            />
-          </span>
-        );
-      },
-      sortValue: (c) =>
-        c.state === "waiting_decision"
-          ? (c.waiting_on?.since ?? "")
-          : caseEvidenceRead(c)
-            ? (caseEvidenceRead(c)?.next_try_at ?? "")
-            : caseNextCheck(c)
-            ? (caseNextCheck(c)?.due_at ?? "")
-            : isStalledCase(c)
-              ? (c.stalled_since ?? "")
-              : caseCatchUpSort(caseCatchUp(c)),
-      csv: (c) =>
-        c.state === "waiting_decision" && c.waiting_on
-          ? caseWaitWhoLabel(caseWaitWho(c.waiting_on.by, ownerName), t_i18n)
-          : caseEvidenceRead(c)
-            ? `agent read ${caseEvidenceRead(c)?.agent ?? ""}`.trim()
-            : caseNextCheck(c)
-            ? `time ${caseNextCheck(c)?.due_at ?? ""}`
-            : isStalledCase(c)
-              ? "nobody"
-              : caseCatchUpCsv(caseCatchUp(c)),
+      cell: (c) => <CaseWaitsOnCell c={c} ownerName={ownerName} />,
+      sortValue: caseWaitsOnSort,
+      csv: (c) => caseWaitsOnCsv(c, ownerName, t_i18n),
       hideBelow: "6xl",
       hideable: true,
     },
@@ -639,15 +589,16 @@ export default function CtemCases() {
             ],
           },
           {
-            // Whom an open case waits on (#1736): a person (a gate of the loop), time (an armed loop reminder, #4309)
-            // or nobody (the sweep found it stalled).
+            // Whom an open case waits on (#1736, #7226): one value per case, the server's `waits_on.facet`.
             key: "waits_on",
             label: "Waits on",
-            values: (c) => caseWaitFacet(c),
+            values: (c) => (c.waits_on?.facet ? [c.waits_on.facet] : []),
             options: [
               { value: "person", label: t_i18n("A person") },
               { value: "time", label: t_i18n("A scheduled check (case filter)") },
-              { value: "nobody", label: t_i18n("Stalled (case filter)") },
+              { value: "ticket", label: t_i18n("A ticket (case filter)") },
+              { value: "agent", label: t_i18n("The CTEM loop (case filter)") },
+              { value: "nobody", label: t_i18n("Nobody (case filter)") },
             ],
           },
           {

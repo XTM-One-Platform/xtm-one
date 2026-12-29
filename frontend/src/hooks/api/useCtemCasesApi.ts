@@ -169,6 +169,11 @@ export interface CtemCaseSummary {
    * SLA due date. Absent when no reminder is armed.
    */
   next_check?: { kind: "time"; due_at: string; action: string | null; after_sla: boolean } | null;
+  /**
+   * What the open case waits on, the server's one reading (#7226, `ctem_case_waits`); null on a closed case. The
+   * list, the Kanban, the filter and the case page draw it and derive nothing.
+   */
+  waits_on?: CtemCaseWaitsOn | null;
   /** Its place in the catch-up backlog, on an open case still waiting for the loop's ask (#2345, #2811); absent otherwise. */
   catch_up?: CtemCaseCatchUp | null;
   /** True when the loop asked its owner the most times it asks, with no run and no open case item (#2811): an orphan. */
@@ -183,6 +188,20 @@ export interface CtemCaseSummary {
   version_inventory_unread?: "failed" | "pending";
   /** The version the title names after the case's product when no recorded fix is that version (#6694); `fixes` is empty when none is recorded. */
   title_version_gap?: CtemCaseTitleVersionGap | null;
+}
+
+/** What an open case waits on (#7226), first match in this order. */
+export interface CtemCaseWaitsOn {
+  kind: "decision" | "read" | "loop" | "check" | "ticket" | "stalled" | "queued" | "spent" | "none" | "unknown";
+  /** The "Waits on" filter's value; null when it could not be read. */
+  facet: "person" | "agent" | "time" | "ticket" | "nobody" | null;
+  /** Since when it waits, or the date ahead; on a ticket, the end of its follow-up window, never a scheduled check. */
+  at: string | null;
+  /** `decision`: the person's id, else null, and the gate waited, null for a decision card. */
+  by?: string | null;
+  gate?: string | null;
+  /** `ticket`: its key. */
+  ticket?: string;
 }
 
 /** Which running version a case misses (#6705), from the issues this viewer sees. */

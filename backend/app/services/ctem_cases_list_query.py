@@ -10,9 +10,9 @@ database primary. The list now sends its state (``scope``, ``toggle``, ``f`` fil
 and its group headers draw, computed here over the whole read.
 
 Pure: the rows are the list rows of :func:`app.services.ctem_cases_view.list_for_viewer`, with the
-fields the case history gives (``phase``, ``opened_by``, ``waiting_on``, ``stalled_since``,
-``next_check``, ``evidence_read``) added by the route for the rows that need them. Every definition
-mirrors the list's own (``frontend/src/pages/xtm-one/ctem/cases-quick-filters.ts``, ``cases-due.ts``,
+fields the case history gives (``phase``, ``opened_by``, ``waits_on``) added by the route for the rows
+that need them. What a case waits on is read, never derived, here (``ctem/reporting/case_waits.py``, #7226).
+Every other definition mirrors the list's own (``frontend/src/pages/xtm-one/ctem/cases-quick-filters.ts``, ``cases-due.ts``,
 ``cases-created-range.ts``, ``cases-grouping.ts``), so a chip count and the rows it opens agree.
 """
 
@@ -156,24 +156,6 @@ def created_ranges(row: dict[str, Any], now: datetime) -> list[str]:
     return ranges or ["older"]
 
 
-def is_stalled(row: dict[str, Any]) -> bool:
-    """An open case the sweep found waiting on nobody (``isStalledCase``)."""
-    return bool(row.get("stalled_since")) and row.get("state") in OPEN_STATES
-
-
-def wait_facet(row: dict[str, Any]) -> list[str]:
-    """Whom an open case waits on: ``person``, ``time``, ``nobody`` (``caseWaitFacet``)."""
-    found: list[str] = []
-    if row.get("state") == "waiting_decision" and row.get("waiting_on"):
-        found.append("person")
-    check = row.get("next_check") or {}
-    if isinstance(check, dict) and check.get("due_at") and row.get("state") in OPEN_STATES:
-        found.append("time")
-    if not found and is_stalled(row):
-        found.append("nobody")
-    return found
-
-
 def facet_values(key: str, row: dict[str, Any], now: datetime) -> list[str]:
     """The values one case has for one filter of the list (the ``values`` of each filter in CtemCases.tsx)."""
     if key == "status":
@@ -192,7 +174,8 @@ def facet_values(key: str, row: dict[str, Any], now: datetime) -> list[str]:
     if key == "due":
         return due_flags(row, now)
     if key == "waits_on":
-        return wait_facet(row)
+        facet = (row.get("waits_on") or {}).get("facet")
+        return [facet] if facet else []
     if key in ("primary_assets", "kev"):
         count = row.get("primary_asset_count" if key == "primary_assets" else "kev_count")
         return [] if count is None else ["yes" if count > 0 else "no"]
@@ -329,15 +312,11 @@ def _owner_key(row: dict[str, Any], names: dict[str, str]) -> str:
 
 
 def _wait_sort(row: dict[str, Any]) -> str:
-    if row.get("state") == "waiting_decision":
-        return str((row.get("waiting_on") or {}).get("since") or "")
-    read = row.get("evidence_read")
-    if isinstance(read, dict) and read:
-        return str(read.get("next_try_at") or "")
-    check = row.get("next_check")
-    if isinstance(check, dict) and check.get("due_at"):
-        return str(check["due_at"])
-    return str(row.get("stalled_since") or "") if is_stalled(row) else ""
+    """The date of what the case waits on; the undated catch-up places follow, in backlog order (``caseWaitsOnSort``)."""
+    wait = row.get("waits_on") or {}
+    if wait.get("kind") == "queued":
+        return f"~queued {int((row.get('catch_up') or {}).get('position') or 0):07d}"
+    return "~~spent" if wait.get("kind") == "spent" else str(wait.get("at") or "")
 
 
 def sort_value(key: str, row: dict[str, Any], now: datetime, names: dict[str, str]) -> Any:

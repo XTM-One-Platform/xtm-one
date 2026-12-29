@@ -13,8 +13,6 @@ import {
   CASES_TABLE_URL_KEY,
   applyCaseQuickFilters,
   caseQuickFilterCount,
-  caseWaitFacet,
-  isStalledCase,
   readCaseScope,
   readCaseToggles,
   writeCaseToggles,
@@ -71,28 +69,6 @@ describe("cases quick filters (#1503)", () => {
     expect(ids(applyCaseQuickFilters(CASES, "open", ["mine"], NOW, "me"))).toEqual(["a"]);
     expect(ids(applyCaseQuickFilters(CASES, "open", ["overdue"], NOW, "me"))).toEqual(["b"]);
     expect(ids(applyCaseQuickFilters(CASES, "open", ["mine"], NOW, null))).toEqual([]);
-  });
-
-  it("reads an open case the sweep found waiting on nobody as stalled, never a closed one (#1736)", () => {
-    const at = new Date(NOW - DAY).toISOString();
-    expect(isStalledCase({ state: "analyzing", stalled_since: at })).toBe(true);
-    expect(isStalledCase({ state: "resolved", stalled_since: at })).toBe(false);
-    expect(isStalledCase({ state: "analyzing", stalled_since: null })).toBe(false);
-    expect(caseWaitFacet({ state: "analyzing", stalled_since: at, waiting_on: null })).toEqual(["nobody"]);
-    expect(caseWaitFacet({ state: "waiting_decision", stalled_since: null, waiting_on: { gate: "g", by: null, since: at } })).toEqual(["person"]);
-    expect(caseWaitFacet({ state: "remediating", stalled_since: null, waiting_on: null })).toEqual([]);
-  });
-
-  it("reads an open case with an armed loop reminder as waiting on time, never on nobody (#4309)", () => {
-    const at = new Date(NOW - DAY).toISOString();
-    const check = { kind: "time" as const, due_at: new Date(NOW + DAY).toISOString(), action: "read the scan", after_sla: false };
-    expect(caseWaitFacet({ state: "analyzing", stalled_since: null, waiting_on: null, next_check: check })).toEqual(["time"]);
-    expect(caseWaitFacet({ state: "analyzing", stalled_since: at, waiting_on: null, next_check: check })).toEqual(["time"]);
-    expect(
-      caseWaitFacet({ state: "waiting_decision", stalled_since: null, waiting_on: { gate: "g", by: null, since: at }, next_check: check }),
-    ).toEqual(["person", "time"]);
-    expect(caseWaitFacet({ state: "resolved", stalled_since: null, waiting_on: null, next_check: check })).toEqual([]);
-    expect(caseWaitFacet({ state: "analyzing", stalled_since: null, waiting_on: null, next_check: null })).toEqual([]);
   });
 
   it("counts on each chip what one click on it shows", () => {

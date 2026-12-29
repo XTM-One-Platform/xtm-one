@@ -346,31 +346,39 @@ def _pir_hunt_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     )
 
 
-def _waits_on_someone(case_id_text: ColumnElement[str], now: datetime | None = None) -> ColumnElement[bool]:
-    """SQL: an open needs_human ``ctem:`` item of the case, or an armed reminder due by its SLA (``waiting_on`` in SQL).
+def person_is_asked() -> ColumnElement[bool]:
+    """SQL: the work item waits for a person's answer, not one answered with "keep waiting" (#7227).
 
-    Once the SLA is past (``sla_due_at <= now``; *now* defaults to the database clock), any armed reminder is
-    a wait (#6226): every due time falls after a breached SLA, so the #5873 bound would raise the case on
-    every re-arm, the loop's own answer to the raise.
+    Such an answer started no run, so the person owes nothing more; an item blocked on another one still waits:
+    the end of that item gives the card back (#5447).
     """
-    from app.models.platform_timer import TIMER_ARMED, PlatformTimer
+    from app.models.work_item import WorkItem
+    from app.services.work_item import answered_keeps_waiting_clause
+
+    return and_(
+        WorkItem.needs_human.is_(True),
+        or_(WorkItem.blocked_on.is_not(None), ~answered_keeps_waiting_clause()),
+    )
+
+
+def _case_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
+    """SQL: the work item is an open ``ctem:...<case id>`` decision card the case waits on.
+
+    The one condition of the stall sweep (:func:`_waits_on_someone`) and of what an open case is said to wait
+    on (:func:`open_cards`, #7226), so a case the sweep leaves to a person is never listed as waiting on nothing.
+    """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
     from app.services.ctem_decision_retarget import STALE_EVIDENCE_KEY, STALE_KEY
     from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
-    from app.services.work_item import answered_keeps_waiting_clause
 
     stale = WorkItem.payload[STALE_KEY].as_string()
     outdated = WorkItem.payload[STALE_EVIDENCE_KEY].as_string()
-    gated = exists().where(
+    return and_(
         # A decision of its own, one grouped with others of the same kind (#2451), or a re-run
         # parked behind the injector fault the person answers first (#4334).
         or_(
-            and_(
-                WorkItem.needs_human.is_(True),
-                # Its person answered and no run started (#7227); one blocked on an item is given back with it.
-                or_(WorkItem.blocked_on.is_not(None), ~answered_keeps_waiting_clause()),
-            ),
+            person_is_asked(),
             WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
             WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
         ),
@@ -382,6 +390,18 @@ def _waits_on_someone(case_id_text: ColumnElement[str], now: datetime | None = N
         WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
         WorkItem.correlation_key.like(literal("%", String) + case_id_text),
     )
+
+
+def _waits_on_someone(case_id_text: ColumnElement[str], now: datetime | None = None) -> ColumnElement[bool]:
+    """SQL: an open needs_human ``ctem:`` item of the case, or an armed reminder due by its SLA (``waiting_on`` in SQL).
+
+    Once the SLA is past (``sla_due_at <= now``; *now* defaults to the database clock), any armed reminder is
+    a wait (#6226): every due time falls after a breached SLA, so the #5873 bound would raise the case on
+    every re-arm, the loop's own answer to the raise.
+    """
+    from app.models.platform_timer import TIMER_ARMED, PlatformTimer
+
+    gated = exists().where(_case_card(case_id_text))
     # #5875: a PIR desk hunt card is a decision of its hunting case (the rule of ``pir_card_scope``, legacy
     # follow-up and single-threat draft cards included); a filing card never is, so the sweep sees the case.
     hunt_card = _pir_hunt_card(case_id_text)
@@ -460,38 +480,79 @@ def _run_of_case(run: Any, case_id_text: ColumnElement[str]) -> ColumnElement[bo
     )
 
 
-def _in_flight(
-    case_id_text: ColumnElement[str], since: datetime, *, exclude_run: uuid.UUID | None = None
+def _works_case(
+    run: Any, case_id_text: ColumnElement[str], since: datetime, *, exclude_run: uuid.UUID | None = None
 ) -> ColumnElement[bool]:
-    """SQL: a loop run of the case is queued or working, or a background task it spawned is pending (#4885).
+    """SQL: *run* (an ``AssignmentRun`` alias) works the case now: queued or working, or a task it spawned is (#4885).
 
-    Only runs created after *since* count, so a run row a crash left active never holds a case for
-    good. *exclude_run*: the run asking (a stalled run checking its own event at start).
+    Only a run created after *since* counts, so a run row a crash left active never holds a case for
+    good. *exclude_run*: the run asking; a task it spawned still counts. The runs of the live tasks are
+    one subquery that names no case, so a page of cases reads them once (#7226).
     """
-    from app.models.assignment import AssignmentRun
     from app.models.orchestration import OrchestrationExecution
     from app.services.assignment_engine import ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS
 
-    run = aliased(AssignmentRun)
-    working = [
-        run.status.in_((*ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS)),
-        run.created_at > since,
-        _run_of_case(run, case_id_text),
-    ]
+    working = run.status.in_((*ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS))
     if exclude_run is not None:
-        working.append(run.id != exclude_run)
-    parent = aliased(AssignmentRun)
-    parents = (
-        select(cast(parent.id, String))
-        .where(parent.created_at > since, _run_of_case(parent, case_id_text))
-        .correlate(CtemCase)
-    )
-    spawned = exists().where(
+        working = and_(working, run.id != exclude_run)
+    parent_run_id = OrchestrationExecution.payload["parent_run_id"].astext
+    tasked = select(parent_run_id).where(
         OrchestrationExecution.adapter == BACKGROUND_TASK_ADAPTER,
         OrchestrationExecution.state.in_(BACKGROUND_TASK_LIVE_STATES),
-        OrchestrationExecution.payload["parent_run_id"].astext.in_(parents),
+        parent_run_id.is_not(None),
     )
-    return or_(exists().where(*working), spawned)
+    return and_(
+        run.created_at > since,
+        or_(working, cast(run.id, String).in_(tasked)),
+        _run_of_case(run, case_id_text),
+    )
+
+
+def _in_flight(
+    case_id_text: ColumnElement[str], since: datetime, *, exclude_run: uuid.UUID | None = None
+) -> ColumnElement[bool]:
+    """SQL: a loop run works the case now, or a background task it spawned is pending (#4885, :func:`_works_case`)."""
+    from app.models.assignment import AssignmentRun
+
+    run = aliased(AssignmentRun)
+    return exists().where(_works_case(run, case_id_text, since, exclude_run=exclude_run))
+
+
+async def open_cards(db: AsyncSession, case_ids: Iterable[uuid.UUID]) -> dict[str, datetime | None]:
+    """The cases of *case_ids* with an open ``ctem:`` decision card, with the oldest card's date (#7226).
+
+    One statement whatever the number of cases. Read without a viewer's visibility on purpose, as the
+    sweep reads it: it says that a decision is waiting, never which one.
+    """
+    from app.models.work_item import WorkItem
+
+    found = await db.execute(
+        select(CtemCase.id, func.min(WorkItem.created_at))
+        .join(WorkItem, _case_card(cast(CtemCase.id, String)))
+        .where(CtemCase.id.in_(list(case_ids)))
+        .group_by(CtemCase.id)
+    )
+    return {str(case_id): asked for case_id, asked in found.all()}
+
+
+async def working_runs(
+    db: AsyncSession, case_ids: Iterable[uuid.UUID], now: datetime | None = None
+) -> dict[str, datetime]:
+    """The cases of *case_ids* a loop run or its background task works now, with the oldest run's date (#7226).
+
+    One statement whatever the number of cases, by the sweep's own condition (:func:`_works_case`).
+    """
+    from app.models.assignment import AssignmentRun
+
+    since = (now or datetime.now(UTC)) - timedelta(hours=stall_hours())
+    run = aliased(AssignmentRun)
+    found = await db.execute(
+        select(CtemCase.id, func.min(run.created_at))
+        .join(run, _works_case(run, cast(CtemCase.id, String), since))
+        .where(CtemCase.id.in_(list(case_ids)))
+        .group_by(CtemCase.id)
+    )
+    return {str(case_id): started for case_id, started in found.all()}
 
 
 def _newer_than_stall() -> ColumnElement[bool]:

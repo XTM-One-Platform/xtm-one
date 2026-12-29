@@ -1574,9 +1574,26 @@ then the existing AI assessment and facts grid unchanged.
   decision, Closed, All) and the toggles (`?c_quick=`: Mine, Unassigned, Overdue,
   Critical and high; never `c_q`, the table's own search key under its `c_`
   prefix, #3319: a link that still carries the toggles in `c_q` is moved to
-  `c_quick` once). A case Waiting for decision says what it waits on, who
-  and since when (the "Waits on" column; `waiting_on` on each list row: the
-  newest unanswered waiting gate, `ctem_case_audit.open_wait`). One derivation
+  `c_quick` once). Every open case says what it waits on, never "-" (the "Waits
+  on" column, #7226): `waits_on` on each list row, on the case page and on
+  `get_ctem_case`, `{kind, facet, at, by?, gate?, ticket?}`, one reading on the
+  server (`services/ctem/reporting/case_waits.py`) that the list, the Kanban card, the
+  filter, the sort and the case page draw without deriving anything. First match
+  wins: `decision` (a gate or an open decision card, in any open state: the
+  person, else "A decision"), `read` (an agent read), `loop` (a loop run or a
+  background task it spawned: "Loop at work"), `check` (the armed reminder),
+  `ticket` (an open ticket by its key), `stalled`, `queued` or `spent` (the
+  catch-up place), then `none` ("No next check", warning tone), or `unknown` when
+  the store could not be read. The date of a `ticket` is the end of its follow-up
+  window, not an armed check: the wording says that no check is scheduled. The
+  cards and the runs are read by the stall sweep's own conditions
+  (`ctem_case_stall.open_cards`, `working_runs`), plus the cards the case page
+  lists under another key (#5740), in a fixed number of statements for a page of
+  rows, never one per case. A card is counted without the viewer's visibility: the
+  row says that a decision is waiting, never its title. `facet` is the filter's one
+  value per case: `person`, `agent`, `time`, `ticket` or `nobody`.
+  `waiting_on` stays the newest unanswered waiting gate
+  (`ctem_case_audit.open_wait`), who and since when. One derivation
   of who (#2452): `waiting_on.by` is the person the gate names (a user id),
   else the case owner, the person accountable for the case (the gate's decision
   item goes to the CTEM deciders, `ctem_access.gate_recipient`, who the owner

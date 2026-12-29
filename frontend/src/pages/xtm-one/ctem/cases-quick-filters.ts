@@ -94,26 +94,6 @@ function inCaseScope(scope: CaseScope, c: Pick<CtemCaseSummary, "state">): boole
 type ToggleCase = Pick<CtemCaseSummary, "state" | "owner_user_id" | "owner_group_id" | "due_at" | "accepted_until" | "priority" | "sla_breached_at" | "sla_provisional"> &
   Partial<Pick<CtemCaseSummary, "due_source" | "sla_due_at">>;
 
-/** True when an open case waits on nobody: the sweep found no gate and no reminder, and nothing moved it since (#1736). */
-export function isStalledCase(c: Pick<CtemCaseSummary, "state" | "stalled_since">): boolean {
-  return Boolean(c.stalled_since) && isOpenCaseState(c.state);
-}
-
-/**
- * Whom an open case waits on, the "Waits on" facet of the list (#1736): a person (a gate), time (an armed
- * loop reminder, #4309), nobody (stalled), else none. A case with a gate and a reminder is in both; an armed
- * reminder is never "nobody".
- */
-export function caseWaitFacet(
-  c: Pick<CtemCaseSummary, "state" | "stalled_since" | "waiting_on" | "next_check">,
-): ("person" | "time" | "nobody")[] {
-  const facets: ("person" | "time" | "nobody")[] = [];
-  if (c.state === "waiting_decision" && c.waiting_on) facets.push("person");
-  if (c.next_check?.due_at && isOpenCaseState(c.state)) facets.push("time");
-  if (facets.length === 0 && isStalledCase(c)) facets.push("nobody");
-  return facets;
-}
-
 /**
  * True when the case passes the toggle; `me` is the caller's user id, `myTeams` the groups they
  * manage or belong to: a case one of them owns is theirs too ("Mine", #5271).
