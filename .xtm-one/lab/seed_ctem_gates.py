@@ -18,11 +18,11 @@ On a second case when ``lab.py`` passes one (#4133), :data:`SECOND_GATES`: the r
 waiting with remediation options (effect lines as ``ctem_remediation_decision.option_effect`` writes
 them, :data:`REMEDIATION_OPTIONS`) and the analyst review answered in free text (no option).
 
-Plus one drafted threat package (``threat_package.record_threat_package``, :data:`PACKAGE`), recorded
+Plus one drafted threat package (``ctem_case_loop.record_threat_package``, :data:`PACKAGE`), recorded
 after the review answer so the package card reads ``drafted`` with its coverage drafted (gap
 lab-ctem-screens-no-threat-package: a UX round no longer overrides ``window.fetch`` for it).
 
-The ``gate`` events go through ``threat_package.record_gate``, the loop's own writer. A restart
+The ``gate`` events go through ``ctem_case_loop.record_gate``, the loop's own writer. A restart
 finds the gate work items by their correlation keys and writes only the rows it has not written. Arguments: the
 administrator's id, the case id, the JSON file the answer is written to (gate key -> status) and,
 optionally, a second case id (its gates are answered under ``<case id>:<gate key>``).
@@ -78,10 +78,29 @@ REMEDIATION_OPTIONS = [
     },
     {
         "key": "C",
-        "label": "Accept the risk for 30 days",
+        "label": "Accept the risk until the next maintenance window",
         "effect": "residual risk: high; time to apply immediate; not undone by reopening the case",
     },
+    {
+        "key": "D",
+        "label": "Accept the risk: the firewall is retired",
+        "effect": "accepted with no end date; residual risk: high",
+        "accepted_until": "none",
+    },
 ]
+#: How far ahead the option C of the remediation decision ends (#7270): past the 90 days of the default.
+ACCEPT_DAYS = 120
+
+
+def remediation_options(now: datetime) -> list[dict]:
+    """The remediation options, option C with its end date as data and in its effect, as the platform files it."""
+    until = (now + timedelta(days=ACCEPT_DAYS)).date().isoformat()
+    return [
+        {**o, "effect": f"accepted until {until}; {o['effect']}", "accepted_until": until} if o["key"] == "C" else o
+        for o in REMEDIATION_OPTIONS
+    ]
+
+
 #: (gate key, correlation key prefix, record status) of the second case (#4133).
 SECOND_GATES: tuple[tuple[str, str, str], ...] = (
     ("ctem.remediation.decision", "ctem:remediation:", "waiting"),
@@ -97,7 +116,7 @@ def ask(gate: str, deadline: datetime | None) -> dict:
     body = {
         "question": f"Lab sample: decide gate {gate} for this case?",
         "context": "Seeded by the lab so the case page renders every gate record state.",
-        "options": REMEDIATION_OPTIONS if remediation else OPTIONS,
+        "options": remediation_options(datetime.now(UTC)) if remediation else OPTIONS,
         "recommendation": "A",
     }
     if deadline is not None:
@@ -141,8 +160,7 @@ async def seed(admin_id: str, case_id: str, second_case_id: str | None = None) -
     from app.models.ctem_case import CtemCase
     from app.models.decision import Decision, DecisionEvent
     from app.models.work_item import WorkItem
-    from app.services.ctem.cases.threat_package import record_gate
-    from app.services.ctem.cases.threat_package import record_threat_package
+    from app.services.ctem_case_loop import record_gate, record_threat_package
 
     admin = uuid.UUID(admin_id)
     now = datetime.now(UTC)

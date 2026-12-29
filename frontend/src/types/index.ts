@@ -75,7 +75,7 @@ export interface User {
    *  on the platform config: read both through `useAiEnabled()`. */
   ai_disabled_by_group?: boolean;
   ai_disabled_group?: string | null;
-  /** The person's CTEM level (`services/ctem/core/access.py`): `decide` reads and acts on
+  /** The person's CTEM level (`services/ctem_access.py`): `decide` reads and acts on
    *  every signal and case and answers their gates, `view` reads them only; null = own
    *  signals only. Read it through `ctemMayDecide()`. */
   ctem_access?: "admin" | "decide" | "view" | null;
@@ -6012,7 +6012,7 @@ export interface CtemOutcomeMatrix {
   items: CtemMatrixItem[];
 }
 
-/** A layer of the CTEM prioritization funnel (#11546, `services/ctem/reporting/funnel.py`). */
+/** A layer of the CTEM prioritization funnel (#11546, `services/ctem_funnel.py`). */
 export type CtemFunnelLayerKey =
   | "known"
   | "relevant"
@@ -6780,6 +6780,8 @@ export interface WorkItemAskOption {
   keeps_waiting?: boolean;
   /** Its answer is a value the person types: refused without the text, the card requires the field (#4794). */
   needs_text?: boolean;
+  /** The end date of an option that accepts a risk: a day, or `none` for no end date (#6744, #7270). */
+  accepted_until?: string | null;
 }
 
 /** `work_items.ask` (#9437): the question a person answers, as the agent wrote it. */

@@ -213,7 +213,7 @@ def keep_composed_ask_readable(
     goes back to the agent's, an option text to the agent's option of the same key
     or the option is dropped. Never an unreadable card stored silently. *also* is a further
     check of the same kind on the platform's text (a CTEM gate's internal names,
-    ``card_quality.internal_name_check``, #4818): what it finds is cleaned the same way,
+    ``ctem_card_quality.internal_name_check``, #4818): what it finds is cleaned the same way,
     never refused. Pure.
     """
     if not isinstance(composed, dict) or composed is written:
@@ -864,13 +864,13 @@ def _options(value: object) -> list[dict[str, Any]]:
         if typed:
             # The answer is the value typed in the text field: refused without it (#4794).
             option["needs_text"] = True
-        if until := _accept_until(raw.get("accepted_until")):
+        if until := accept_until(raw.get("accepted_until")):
             option["accepted_until"] = until
         out.append(option)
     return out
 
 
-def _accept_until(value: object) -> str:
+def accept_until(value: object) -> str:
     """The end date an accept option carries (#6744): a day, or ``none`` for no end date; empty when it has none."""
     raw = _text(value, 40)
     if not raw or raw == "none":

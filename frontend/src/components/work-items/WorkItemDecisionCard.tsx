@@ -63,7 +63,7 @@ import {
   type DecisionOption,
   type DecisionView,
 } from "@/components/decisions/DecisionCard";
-import { changedDecisionToast, heldAnswered, isHeldAnswer } from "@/components/decisions/held-answer";
+import { changedDecisionToast, endDatePassed, heldAnswered, isHeldAnswer } from "@/components/decisions/held-answer";
 import { useToast } from "@/components/ui/toast";
 import { useOpenAcceptedRisk } from "@/hooks/useOpenAcceptedRisk";
 import { formatEndDay } from "@/lib/accepted-risk-end-day";
@@ -72,6 +72,8 @@ import { WorkItemCaseLink, itemCases, linksWithoutCase, noCasePirLink } from "@/
 import { useAnswerWorkItem } from "@/hooks/api/useWorkItemApi";
 import { useFormatter } from "@/i18n";
 import {
+  NO_END_DATE,
+  acceptanceDayPassed,
   acceptanceEndOfDay,
   acceptanceMaxDay,
   acceptsRisk,
@@ -97,8 +99,12 @@ export function askOptions(
   return options.map(({ confirm, needs_text: needsText, ...option }) => {
     // Accepting the risk on a remediation decision records it on the case (#5174): a reason and a review date.
     if (remediation && acceptsRisk(option.key, option.label)) return acceptRiskOption(option, t_i18n);
+    const { accepted_until: until, ...shown } = option;
+    // On another card of a case the click sends the option's own end date, unless it has passed: a new one is asked (#7270).
+    const lapsed = (correlationKey ?? "").startsWith("ctem:") && acceptanceDayPassed(until);
     return {
-      ...option,
+      ...shown,
+      ...(lapsed ? { needsDate: acceptDateField(until, t_i18n) } : {}),
       ...(confirm
         ? {
             confirm: t_i18n("The agent acts on this answer as soon as it is sent, and it cannot be changed afterwards."),
@@ -114,28 +120,41 @@ export function askOptions(
 
 /**
  * The accept option of a CTEM remediation decision (#5174): it records the accepted risk on the case, so its panel
- * asks what the case page's Accept risk dialog asks, a reason and a review date (default and latest day: today + 90).
+ * asks a reason and the end date. The date opens on the one the option carries, with no latest day, and is not asked
+ * when the option says there is none (#7270).
  */
 function acceptRiskOption(option: Omit<WorkItemAskOption, "confirm" | "needs_text">, t_i18n: Translate): DecisionOption {
+  const { accepted_until: until, ...shown } = option;
   return {
-    ...option,
+    ...shown,
     needsText: t_i18n("Reason"),
-    needsDate: {
-      label: t_i18n("Expires on"),
-      helper: t_i18n("The case returns to New on that day."),
-      min: utcDayIn(1),
-      max: acceptanceMaxDay(),
-      initial: acceptanceMaxDay(),
-    },
+    ...(until === NO_END_DATE
+      ? { confirm: t_i18n("It never ends by itself: a person ends it.") }
+      : { needsDate: acceptDateField(until, t_i18n) }),
+  };
+}
+
+/** The end date field of an accept option: its own day, today + 90 when it carries none, empty when its day has passed. */
+function acceptDateField(until: string | null | undefined, t_i18n: Translate): DecisionOption["needsDate"] {
+  const passed = acceptanceDayPassed(until);
+  const tomorrow = utcDayIn(1);
+  return {
+    label: t_i18n("Expires on"),
+    helper: t_i18n("The case returns to New on that day."),
+    // Said only until a new day is picked (#7270, UX r1 B2).
+    ...(passed ? { emptyHelper: t_i18n("The end date on this decision has passed. Pick a new one.") } : {}),
+    min: until && !passed && until < tomorrow ? until : tomorrow,
+    initial: passed ? "" : until || acceptanceMaxDay(),
   };
 }
 
 /**
  * Why the server refused an accept-risk answer, translated, from its rule message (ctem_cases.check_transition and
- * gate_answer.check_acceptance, #5174, UX r1 B2); null for any other failure, which keeps the generic toast. Pure.
+ * ctem_gate_answer.check_acceptance, #5174, UX r1 B2); null for any other failure, which keeps the generic toast. Pure.
  */
 export function acceptanceRefusal(message: string | null | undefined, t_i18n: Translate): string | null {
   const text = (message ?? "").toLowerCase();
+  if (endDatePassed(message)) return t_i18n("The end date on this decision has passed. Pick a new one.");
   if (/the expiry date is at most \d+ days away/.test(text)) return t_i18n("The expiry date is past the latest day allowed. Pick an earlier day.");
   if (text.includes("the expiry date must be in the future")) return t_i18n("The expiry date must be after today.");
   if (text.includes("needs a review date") || text.includes("needs an expiry date")) return t_i18n("Pick the expiry date.");
@@ -291,6 +310,10 @@ export function WorkItemDecisionCard({
       // Only an owner agent that cannot run leaves the answer waiting, named (#3127, #5996); any other
       // answer is applied by the platform, a run of the owner when nothing else takes it: "sent".
       const unapplied = keeps ? null : unappliedAnswerToast(t_i18n, answered);
+      // Reopened to its agent, the item is not accepted yet: the agent applies the answer.
+      const accepted = !keeps && answered?.status !== "open";
+      const chosen = item.ask?.options?.find((o) => o.key === option);
+      const noEnd = accepted && chosen?.accepted_until === NO_END_DATE && isRemediationDecision(item.correlation_key);
       toast(
         unapplied
           ? unapplied
@@ -298,12 +321,14 @@ export function WorkItemDecisionCard({
               title: keeps ? t_i18n("Answer recorded") : t_i18n("Answer sent"),
               description: keeps
                 ? t_i18n("Your answer is recorded; the work item keeps waiting.")
-                : acceptedUntil
+                : accepted && acceptedUntil
                   ? t_i18n("The risk is accepted until {date}.", { date: formatEndDay(intl, acceptedUntil) })
-                  : t_i18n("The work item is back with its agent, with your answer."),
+                  : noEnd
+                    ? t_i18n("The risk is accepted with no end date.")
+                    : t_i18n("The work item is back with its agent, with your answer."),
               // An acceptance is found again in the ledger (#6744).
               action:
-                acceptedUntil && !keeps
+                (accepted && acceptedUntil) || noEnd
                   ? { label: t_i18n("Open the accepted risk"), onClick: () => openAcceptedRisk(remediationCaseId(item.correlation_key)) }
                   : undefined,
               variant: "success",
@@ -322,7 +347,8 @@ export function WorkItemDecisionCard({
       // Refused or failed: the options come back with the error, the decision is never lost.
       setSending(null);
       // A refused acceptance says why in the panel, where the person fixes it; never only the generic toast.
-      const refusal = date ? acceptanceRefusal(e instanceof Error ? e.message : String(e), t_i18n) : null;
+      const message = e instanceof Error ? e.message : String(e);
+      const refusal = date || endDatePassed(message) ? acceptanceRefusal(message, t_i18n) : null;
       if (refusal) {
         setAnswerError(refusal);
         return;
