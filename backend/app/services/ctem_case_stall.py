@@ -14,7 +14,10 @@ Rules here, no model call, run by the scheduled case sweep
   followed by the case id is open (a gate of the case, any prefix). A decision
   a retarget flagged stale (``stale_target``, #3484) waits on nobody: its answer
   is never applied (#3496), so a case whose only decisions are stale is raised
-  like any idle case, the backstop of ``ctem_case.retargeted`` (#3882).
+  like any idle case, the backstop of ``ctem_case.retargeted`` (#3882). A decision
+  its person answered with a ``keeps_waiting`` option waits on nobody too (#7227):
+  the answer started no run, so the stalled run applies it. One blocked on another
+  item still waits: the end of that item gives the card back (#5447).
 - A case waits on a person too when that person cancelled its remediation
   decision (``ctem:remediation:CASE_ID``) and nothing about the case changed
   since (no validation result, signal, member, retarget, fold, applied change,
@@ -355,6 +358,7 @@ def _waits_on_someone(case_id_text: ColumnElement[str], now: datetime | None = N
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
     from app.services.ctem_decision_retarget import STALE_EVIDENCE_KEY, STALE_KEY
     from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
+    from app.services.work_item import answered_keeps_waiting_clause
 
     stale = WorkItem.payload[STALE_KEY].as_string()
     outdated = WorkItem.payload[STALE_EVIDENCE_KEY].as_string()
@@ -362,7 +366,11 @@ def _waits_on_someone(case_id_text: ColumnElement[str], now: datetime | None = N
         # A decision of its own, one grouped with others of the same kind (#2451), or a re-run
         # parked behind the injector fault the person answers first (#4334).
         or_(
-            WorkItem.needs_human.is_(True),
+            and_(
+                WorkItem.needs_human.is_(True),
+                # Its person answered and no run started (#7227); one blocked on an item is given back with it.
+                or_(WorkItem.blocked_on.is_not(None), ~answered_keeps_waiting_clause()),
+            ),
             WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
             WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
         ),
