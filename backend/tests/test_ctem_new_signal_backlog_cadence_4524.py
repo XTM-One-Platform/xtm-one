@@ -21,6 +21,7 @@ import pytest
 from app.services import ctem_background_passes as passes
 from app.services import ctem_pass_runs
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.scheduling import pass_budget
 
 
 class _Nested:
@@ -85,8 +86,8 @@ def test_the_slot_and_budget_follow_the_backlog(
     monkeypatch.setattr(store, "_new_backlog", backlog)
     assert store.new_backlog_high() is high
     assert store.new_recheck_cadence() == cadence
-    budget = store.new_recheck_budget(passes.PASS_BUDGET_SECONDS)
-    assert budget == (store.RECHECK_NEW_BACKLOG_BUDGET_SECONDS if high else passes.PASS_BUDGET_SECONDS)
+    budget = store.new_recheck_budget(pass_budget.PASS_BUDGET_SECONDS)
+    assert budget == (store.RECHECK_NEW_BACKLOG_BUDGET_SECONDS if high else pass_budget.PASS_BUDGET_SECONDS)
 
 
 def test_the_backlog_slot_lets_the_drain_run_every_cycle_of_the_loop() -> None:
@@ -122,9 +123,9 @@ def test_only_the_new_signal_recheck_gets_the_longer_budget(monkeypatch: pytest.
     assert passes.pass_budget("new-signal recheck") == store.RECHECK_NEW_BACKLOG_BUDGET_SECONDS
     for name, _call in passes.PASSES:
         if name != "new-signal recheck":
-            assert passes.pass_budget(name) == passes.PASS_BUDGET_SECONDS, name
+            assert passes.pass_budget(name) == pass_budget.PASS_BUDGET_SECONDS, name
     monkeypatch.setattr(store, "_new_backlog", 0)
-    assert passes.pass_budget("new-signal recheck") == passes.PASS_BUDGET_SECONDS
+    assert passes.pass_budget("new-signal recheck") == pass_budget.PASS_BUDGET_SECONDS
 
 
 async def test_run_pass_hands_the_drain_its_backlog_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -137,9 +138,9 @@ async def test_run_pass_hands_the_drain_its_backlog_deadline(monkeypatch: pytest
         seen["left"] = deadline - time.monotonic()
 
     await passes.run_pass("new-signal recheck", _call)
-    assert seen["left"] > passes.PASS_BUDGET_SECONDS
+    assert seen["left"] > pass_budget.PASS_BUDGET_SECONDS
     await passes.run_pass("case sweep", _call)
-    assert seen["left"] <= passes.PASS_BUDGET_SECONDS
+    assert seen["left"] <= pass_budget.PASS_BUDGET_SECONDS
 
 
 async def test_drain_new_counts_the_backlog_and_keeps_deciding_for_the_backlog_budget(
@@ -215,6 +216,6 @@ def test_the_pass_settings_say_the_cadence_it_runs_on(monkeypatch: pytest.Monkey
     monkeypatch.setattr(store, "_new_backlog", 0)
     low = ctem_pass_runs.new_signal_recheck_settings()
     assert low["cadence_seconds"] == store.RECHECK_NEW_SECONDS
-    assert low["budget_seconds"] == min(store.RECHECK_NEW_BUDGET_SECONDS, passes.PASS_BUDGET_SECONDS)
+    assert low["budget_seconds"] == min(store.RECHECK_NEW_BUDGET_SECONDS, pass_budget.PASS_BUDGET_SECONDS)
     assert low["backlog_high"] is False
     assert low["backlog_rows"] == 0

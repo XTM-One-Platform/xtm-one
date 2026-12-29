@@ -156,9 +156,9 @@ async def test_the_pass_closes_n_keeps_m_and_counts(monkeypatch: pytest.MonkeyPa
     async def publish(_pending: Any) -> None:
         return None
 
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", publish)
+    monkeypatch.setattr(case_publish, "publish_pending", publish)
     get = _get({"state=open&per_page=100": (200, [_alert(749)]), "/alerts/745": (404, None)})
     db = _Db()
     counts = await gone.run_pass(db, ORG, get, close=close)  # type: ignore[arg-type]
@@ -190,9 +190,9 @@ async def test_the_pass_stops_at_its_deadline_and_names_the_next_repository(monk
     async def publish(_pending: Any) -> None:
         return None
 
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
 
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", publish)
+    monkeypatch.setattr(case_publish, "publish_pending", publish)
     counts = await gone.run_pass(_Db(), ORG, _get({}), deadline=0.0)  # type: ignore[arg-type]
     assert counts["stopped_at"] == "a/one" and counts["repositories"] == 0
 

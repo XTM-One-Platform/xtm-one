@@ -16,6 +16,7 @@ from app.services import ctem_decision_groups as groups
 from app.services import ctem_gate_options as gate_options
 from app.services import ctem_validation_scenario as scenario
 from app.services import work_item
+from app.services.ctem.cases import decision_group_cards
 from app.services.organization import profile as org_context
 
 _DO_NOT_RUN = {
@@ -71,9 +72,9 @@ def test_a_not_playable_card_keeps_the_stock_cleanup_confirmed() -> None:
 
 def test_a_grouped_card_offers_decline_all_on_any_decline_key() -> None:
     members = [{"item_id": str(uuid.uuid4()), "title": "web-01", "severity": "P2"}]
-    offered = groups.build_ask(groups.FIRST_MEASURE, members, option_keys=["do_not_run", "run"])["options"]
-    assert groups.DECLINE_ALL in [o["key"] for o in offered]
-    assert groups.decline_key(None) == groups.CASE_DECLINE
+    offered = decision_group_cards.build_ask(decision_group_cards.FIRST_MEASURE, members, option_keys=["do_not_run", "run"])["options"]
+    assert decision_group_cards.DECLINE_ALL in [o["key"] for o in offered]
+    assert decision_group_cards.decline_key(None) == decision_group_cards.CASE_DECLINE
     ask = {"options": [_RUN, _DO_NOT_RUN], "recommendation": "run"}
     assert groups.member_answer(ask, approving=False, legacy=False) == ("do_not_run", "Do not run")
     assert groups.member_answer(ask, approving=True, legacy=False) == ("run", "Launch the scenario")

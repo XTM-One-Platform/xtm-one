@@ -21,6 +21,7 @@ from sqlalchemy.dialects import postgresql
 from app.models.organization_asset import OrganizationAssetSoftware
 from app.services import ctem_case_versions as versions
 from app.services import ctem_version_match as version_match
+from app.services.ctem.assets import inventory_rows
 
 
 def _sql(*conditions: object) -> str:
@@ -29,7 +30,7 @@ def _sql(*conditions: object) -> str:
 
 
 def test_a_dependency_signal_admits_the_repository_package_rows() -> None:
-    sql = _sql(*versions.package_case_rows(OrganizationAssetSoftware, uuid.uuid4()))
+    sql = _sql(*inventory_rows.package_case_rows(OrganizationAssetSoftware, uuid.uuid4()))
     assert "language_package" in sql
     assert "trigger_path = 'code_flaw'" in sql
     assert "evidence ->> 'purl'" in sql and "pkg:npm/%" in sql
@@ -37,7 +38,7 @@ def test_a_dependency_signal_admits_the_repository_package_rows() -> None:
 
 
 def test_a_case_without_a_signal_still_reads_no_package_rule() -> None:
-    assert versions.package_case_rows(OrganizationAssetSoftware, None) == []
+    assert inventory_rows.package_case_rows(OrganizationAssetSoftware, None) == []
 
 
 def _evidence(version: str, repository: str = "acme/web") -> dict[str, Any]:

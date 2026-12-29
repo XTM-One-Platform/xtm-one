@@ -74,7 +74,7 @@ def _patch_reads(
             return None
         return []
 
-    monkeypatch.setattr(source, "_organization_software", stack)
+    monkeypatch.setattr(source, "organization_software", stack)
     monkeypatch.setattr(source, "user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti", read_opencti)
     monkeypatch.setattr(source, "_read_openaev", read_openaev)

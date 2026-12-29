@@ -20,8 +20,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_status as status
+from app.services.ctem.cases import evidence_waits
 
 _T0 = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
 _WHAT = "Confirm the agent version on build-01 at its source"
@@ -75,7 +75,7 @@ def _session(db: _SweepDb) -> AsyncSession:
 
 
 def _key(case: CtemCase) -> str:
-    return f"{loop.EVIDENCE_ITEM_PREFIX}{case.id}"
+    return f"{evidence_waits.EVIDENCE_ITEM_PREFIX}{case.id}"
 
 
 @pytest.mark.asyncio
@@ -83,7 +83,7 @@ async def test_a_case_parked_with_no_decision_item_goes_back_to_analysis_past_th
     """Regression replay of the reported history: the sweep after the upgrade repairs the case."""
     case = _case("waiting_decision")
     db = _SweepDb([case], _parked_history(case))
-    assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 1
+    assert await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 1
     assert case.state == "analyzing"
     moves = [r for r in db.rows if r.kind == "state"]
     assert [(m.from_value, m.to_value, m.reason) for m in moves] == [
@@ -96,9 +96,9 @@ async def test_the_repair_is_idempotent_and_never_parks_the_case_again() -> None
     case = _case("waiting_decision")
     history = _parked_history(case)
     db = _SweepDb([case], history)
-    await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1))
+    await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1))
     again = _SweepDb([case], [*history, *db.rows])
-    assert await loop.sweep_evidence_waits(_session(again), now=_T0 + timedelta(hours=2)) == 0
+    assert await evidence_waits.sweep_evidence_waits(_session(again), now=_T0 + timedelta(hours=2)) == 0
     assert case.state == "analyzing" and again.rows == []
 
 
@@ -106,7 +106,7 @@ async def test_the_repair_is_idempotent_and_never_parks_the_case_again() -> None
 async def test_inside_the_grace_the_writer_still_has_time_to_file_the_item() -> None:
     case = _case("waiting_decision")
     db = _SweepDb([case], _parked_history(case))
-    assert await loop.sweep_evidence_waits(_session(db), now=_T0 + loop.EVIDENCE_ITEM_GRACE / 2) == 0
+    assert await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + evidence_waits.EVIDENCE_ITEM_GRACE / 2) == 0
     assert case.state == "waiting_decision" and db.rows == []
 
 
@@ -114,7 +114,7 @@ async def test_inside_the_grace_the_writer_still_has_time_to_file_the_item() -> 
 async def test_an_open_evidence_item_keeps_the_case_waiting() -> None:
     case = _case("waiting_decision")
     db = _SweepDb([case], _parked_history(case), decisions=[_key(case)])
-    assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(days=2)) == 0
+    assert await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + timedelta(days=2)) == 0
     assert case.state == "waiting_decision"
 
 
@@ -122,15 +122,15 @@ async def test_an_open_evidence_item_keeps_the_case_waiting() -> None:
 async def test_another_open_decision_of_the_case_also_counts() -> None:
     case = _case("waiting_decision")
     db = _SweepDb([case], _parked_history(case), decisions=[f"ctem:review:{case.id}"])
-    assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(days=2)) == 0
+    assert await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + timedelta(days=2)) == 0
     assert case.state == "waiting_decision"
 
 
 @pytest.mark.asyncio
 async def test_a_decision_of_another_case_does_not_count() -> None:
     case = _case("waiting_decision")
-    db = _SweepDb([case], _parked_history(case), decisions=[f"{loop.EVIDENCE_ITEM_PREFIX}{uuid.uuid4()}"])
-    assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 1
+    db = _SweepDb([case], _parked_history(case), decisions=[f"{evidence_waits.EVIDENCE_ITEM_PREFIX}{uuid.uuid4()}"])
+    assert await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 1
     assert case.state == "analyzing"
 
 
@@ -138,7 +138,7 @@ async def test_a_decision_of_another_case_does_not_count() -> None:
 async def test_a_case_in_analysis_is_parked_once_its_evidence_item_is_open() -> None:
     case = _case("analyzing")
     db = _SweepDb([case], _parked_history(case)[:1], decisions=[_key(case)])
-    assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 1
+    assert await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 1
     assert case.state == "waiting_decision"
 
 
@@ -153,7 +153,7 @@ def test_the_status_rule_parks_only_a_routed_request() -> None:
 def test_the_routed_check_reads_the_newest_evidence_park() -> None:
     case = _case("waiting_decision")
     events = _parked_history(case)
-    assert loop.evidence_routed(case, events, has_decision=False, now=_T0 + timedelta(minutes=5))
-    assert not loop.evidence_routed(case, events, has_decision=False, now=_T0 + timedelta(minutes=30))
-    assert loop.evidence_routed(case, events, has_decision=True, now=_T0 + timedelta(days=9))
-    assert not loop.evidence_routed(_case("analyzing"), events, has_decision=False, now=_T0)
+    assert evidence_waits.evidence_routed(case, events, has_decision=False, now=_T0 + timedelta(minutes=5))
+    assert not evidence_waits.evidence_routed(case, events, has_decision=False, now=_T0 + timedelta(minutes=30))
+    assert evidence_waits.evidence_routed(case, events, has_decision=True, now=_T0 + timedelta(days=9))
+    assert not evidence_waits.evidence_routed(_case("analyzing"), events, has_decision=False, now=_T0)

@@ -29,6 +29,7 @@ from app.services import ctem_family_key_repair as repair
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
+from app.services.ctem.signals import listener
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 CVE = "CVE-2026-443801"
@@ -63,7 +64,7 @@ def test_software_family_drops_servicing_branches_and_architectures(ref: str, fa
     assert pa.software_family(ref) == family
 
 
-def _row() -> listeners.Listener:
+def _row() -> listener.Listener:
     return next(
         r
         for r in listeners.LISTENERS

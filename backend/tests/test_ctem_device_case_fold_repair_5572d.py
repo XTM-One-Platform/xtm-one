@@ -25,8 +25,10 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_case_loop as loop
 from app.services import ctem_device_case_fold_repair as repair
+from app.services.ctem.cases import case_fold
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import pending_events
 
 pytestmark = pytest.mark.integration
 
@@ -106,12 +108,12 @@ async def _world(session: Any) -> dict[str, Any]:
     session.add_all([*signals, orphan])
     await session.flush()
     session.add(CtemCaseIssue(case_id=split_to.id, source="signal", external_id=str(orphan.id), open=True))
-    session.add(loop._event(survivor.id, "system", "merge", NOW - timedelta(days=1), reason="fold"))
+    session.add(case_events.case_event(survivor.id, "system", "merge", NOW - timedelta(days=1), reason="fold"))
     session.add(
         WorkItem(
             user_id=person.id,
             title="Patch lapt-1",
-            correlation_key=f"{loop.REMEDIATION_DECISION_PREFIX}{survivor.id}",
+            correlation_key=f"{case_fold.REMEDIATION_DECISION_PREFIX}{survivor.id}",
             status="blocked",
             needs_human=True,
             created_at=NOW - timedelta(days=2),
@@ -134,14 +136,14 @@ async def test_the_stale_card_step_reads_the_last_merge_without_raising() -> Non
         async with sessions() as session:
             world = await _world(session)
         async with sessions() as session:
-            pending = loop.PendingEvents()
+            pending = pending_events.PendingEvents()
             counts: dict[str, int] = {}
             assert await repair.refresh_stale_cards(session, "cyber", pending, NOW, counts) == 1
             await session.commit()
             card = (
                 await session.execute(
                     select(WorkItem).where(
-                        WorkItem.correlation_key == f"{loop.REMEDIATION_DECISION_PREFIX}{world['survivor']}"
+                        WorkItem.correlation_key == f"{case_fold.REMEDIATION_DECISION_PREFIX}{world['survivor']}"
                     )
                 )
             ).scalar_one()

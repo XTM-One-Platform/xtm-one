@@ -12,6 +12,7 @@ import pytest
 
 from app.services import ctem_case_versions as versions
 from app.services.builtin_tools.ctem_read import empty_sections
+from app.services.ctem.assets import inventory_rows, product_keys
 
 _SPLITS = [
     ("Node.js Foundation", "Node.js"),
@@ -30,14 +31,14 @@ def _sql_rule(stored_key: str, keys: tuple[str, ...]) -> bool:
 
 
 def test_the_keys_of_a_multiword_vendor_label_cover_the_bare_product() -> None:
-    assert versions.product_keys("Node.js Foundation Node.js") == (
+    assert product_keys.product_keys("Node.js Foundation Node.js") == (
         "node.js foundation node.js",
         "foundation node.js",
         "node.js",
     )
-    assert versions.product_keys("Microsoft Windows") == ("microsoft windows", "windows", "microsoft_windows")
-    assert versions.product_keys("nginx") == ("nginx",)
-    assert versions.product_keys("  ") == ()
+    assert product_keys.product_keys("Microsoft Windows") == ("microsoft windows", "windows", "microsoft_windows")
+    assert product_keys.product_keys("nginx") == ("nginx",)
+    assert product_keys.product_keys("  ") == ()
 
 
 def test_the_database_filter_covers_every_row_matches_case_accepts() -> None:
@@ -51,15 +52,15 @@ def test_the_database_filter_covers_every_row_matches_case_accepts() -> None:
         pairs.append((vendor, product))
     for vendor, product in pairs:
         label = f"{vendor} {product}".strip()
-        for candidate in {label, product, *versions.product_keys(label)}:
-            if versions.matches_case(candidate, vendor, product):
-                keys = versions.product_keys(candidate)
-                assert _sql_rule(versions._key(product), keys), (candidate, vendor, product)
+        for candidate in {label, product, *product_keys.product_keys(label)}:
+            if inventory_rows.matches_case(candidate, vendor, product):
+                keys = product_keys.product_keys(candidate)
+                assert _sql_rule(product_keys.folded_key(product), keys), (candidate, vendor, product)
 
 
 def test_the_bare_product_key_is_bound_in_the_read() -> None:
-    keys = versions.product_keys("Node.js Foundation Node.js")
-    assert versions.covered_keys(("node.js", "nginx"), keys) == ("node.js",)
+    keys = product_keys.product_keys("Node.js Foundation Node.js")
+    assert inventory_rows.covered_keys(("node.js", "nginx"), keys) == ("node.js",)
 
 
 def test_matching_product_keys_covers_the_multiword_vendor_product() -> None:
@@ -87,8 +88,8 @@ async def test_read_running_versions_finds_a_two_word_vendor_row(monkeypatch: py
     async def _platforms(_db: Any, _org: Any, _keys: Any) -> dict[str, str | None]:
         return {"a1": "Windows"}
 
-    monkeypatch.setattr(versions, "_read_rows", _rows)
-    monkeypatch.setattr(versions, "_read_platforms", _platforms)
+    monkeypatch.setattr(inventory_rows, "read_rows", _rows)
+    monkeypatch.setattr(inventory_rows, "read_platforms", _platforms)
     answer = await versions.read_running_versions(
         _Db(),  # type: ignore[arg-type]
         uuid.uuid4(),
@@ -116,11 +117,11 @@ def test_one_word_vendors_and_publisher_prefixes_still_match() -> None:
         fixed_version=None,
     )
     assert windows is not None and windows["asset_count"] == 1
-    assert _sql_rule("google llc google chrome", versions.product_keys("Google Chrome"))
-    assert _sql_rule("windows", versions.product_keys("Microsoft Windows"))
+    assert _sql_rule("google llc google chrome", product_keys.product_keys("Google Chrome"))
+    assert _sql_rule("windows", product_keys.product_keys("Microsoft Windows"))
     # The broader keys never widen the rule: a suffix alone is not the case's product.
-    assert not versions.matches_case("Node.js Foundation Node.js", "Joyent", "Node.js")
-    assert not versions.matches_case("Node.js Foundation Node.js", "", "Foundation Node.js")
+    assert not inventory_rows.matches_case("Node.js Foundation Node.js", "Joyent", "Node.js")
+    assert not inventory_rows.matches_case("Node.js Foundation Node.js", "", "Foundation Node.js")
 
 
 def test_a_language_package_row_stays_out_of_a_product_case() -> None:
@@ -129,7 +130,7 @@ def test_a_language_package_row_stays_out_of_a_product_case() -> None:
 
     from app.models.organization_asset import OrganizationAssetSoftware
 
-    case_rows = versions.package_case_rows(OrganizationAssetSoftware, uuid.uuid4())
+    case_rows = inventory_rows.package_case_rows(OrganizationAssetSoftware, uuid.uuid4())
     compiled = case_rows[0].compile(dialect=postgresql.dialect())  # type: ignore[no-untyped-call]
     assert "purl" in str(compiled) and "ctem_signals" in str(compiled)
     assert "case_fix" in compiled.params.values()

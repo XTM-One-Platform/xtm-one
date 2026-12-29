@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_gate_answer as answer
 from app.services import ctem_gate_order
+from app.services.ctem.cases import evidence_requests, gate_answers, open_gates
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
@@ -71,7 +72,7 @@ def _no_open_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(_db: Any, _case_id: str) -> set[str]:
         return set()
 
-    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _none)
+    monkeypatch.setattr(open_gates, "open_gate_item_keys", _none)
 
 
 def _case() -> CtemCase:
@@ -207,8 +208,8 @@ async def test_the_handed_back_case_waits_on_no_decision() -> None:
     events = [_request(case, "open", NOW - timedelta(hours=3), UNREADABLE), _waited(case, NOW - timedelta(hours=1))]
     db = await _answer(case, events, text="we accept the risk")
     assert case.state == "analyzing"
-    assert answer.unpaired_gates(db.events) == []
-    assert ctem_gate_order.person_evidence_requests(db.events) == []
+    assert gate_answers.unpaired_gates(db.events) == []
+    assert evidence_requests.person_evidence_requests(db.events) == []
 
 
 # 5. The boot repair at the bumped version --------------------------------------------------------------------

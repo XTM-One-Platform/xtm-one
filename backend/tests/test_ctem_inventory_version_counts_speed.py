@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_versions as cv
+from app.services.ctem.assets import inventory_rows
 
 
 def _brute(rows, labels):
@@ -20,10 +21,10 @@ def _brute(rows, labels):
     for label in dict.fromkeys(labels):
         on = {}
         for vendor, product, version, ids in rows:
-            if not cv.matches_case(label, vendor, product):
+            if not inventory_rows.matches_case(label, vendor, product):
                 continue
             text = str(version or "").strip()
-            if text and text != cv.UNKNOWN:
+            if text and text != inventory_rows.UNKNOWN:
                 on.setdefault(text, set()).update(str(a) for a in ids)
         if on:
             out[label] = {v: len(i) for v, i in on.items()}

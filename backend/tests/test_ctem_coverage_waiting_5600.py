@@ -15,9 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
 from app.services import ctem_scope_gate_store as scope_gate
+from app.services.ctem.cases import case_open, coverage_cases, member_close
+from app.services.ctem.risks import case_events
+from app.services.ctem.scoping import pending_events, same_upgrade
 from app.services.ctem_cases_store import update_case
 from tests.test_ctem_coverage_rollup_5587 import (  # noqa: F401 - _quiet is a fixture
     NOW,
@@ -47,11 +48,11 @@ async def test_a_covered_device_waiting_for_its_case_is_set_aside() -> None:
         org_id = await _org(session)
         covered = await _waiting(session, org_id, "a1")
         other = await _waiting(session, org_id, "a2")
-        await loop.close_covered(session, organization_id=org_id, covered_asset_ids={"a1"}, now=NOW)
+        await member_close.close_covered(session, organization_id=org_id, covered_asset_ids={"a1"}, now=NOW)
         await session.flush()
         assert covered.state == "discarded" and covered.case_id is None
         assert scope_gate.dismissed(covered)
-        assert loop.COVERED_BY_INVENTORY in (covered.decision or {})["reason"]
+        assert case_events.COVERED_BY_INVENTORY in (covered.decision or {})["reason"]
         assert other.state == "confirmed"
 
 
@@ -62,7 +63,7 @@ async def test_a_coverage_case_closed_not_relevant_takes_its_waiting_blind_spots
         org_id = await _org(session)
         for n in range(2):
             await _per_device_case(session, org_id, _signal(f"a{n}"), n)
-        await loop.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW)
+        await coverage_cases.merge_coverage_cases(session, vertical="cyber", events=None, now=NOW)
         await session.flush()
         (case,) = await _open_cases(session, org_id)
         waiting = [await _waiting(session, org_id, f"w{n}") for n in range(3)]
@@ -73,7 +74,7 @@ async def test_a_coverage_case_closed_not_relevant_takes_its_waiting_blind_spots
             actor="analyst",
             actor_kind="user",
             state="resolved",
-            resolution_kind=rules.NOT_RELEVANT,
+            resolution_kind=same_upgrade.NOT_RELEVANT,
             reason="not relevant",
             evidence="the devices report their OS version through another source",
             now=NOW,
@@ -83,7 +84,7 @@ async def test_a_coverage_case_closed_not_relevant_takes_its_waiting_blind_spots
         assert all(scope_gate.dismissed(s) for s in waiting)
         assert foreign.state == "confirmed"
         counts: dict[str, int] = {"opened": 0, "joined": 0, "skipped": 0}
-        await loop.open_waiting(session, vertical="cyber", events=loop.PendingEvents(), now=NOW, counts=counts)
+        await case_open.open_waiting(session, vertical="cyber", events=pending_events.PendingEvents(), now=NOW, counts=counts)
         await session.flush()
         assert all(c.id != case.id for c in await _open_cases(session, org_id))
         assert counts["opened"] + counts["joined"] <= 1  # the foreign no_source signal alone
@@ -116,7 +117,7 @@ async def test_another_case_closed_not_relevant_leaves_the_blind_spots_waiting()
         session.add(case)
         waiting = await _waiting(session, org_id, "w1")
         await session.flush()
-        assert await loop.settle_waiting_of_closed_cause(session, case, now=NOW) == 0
+        assert await coverage_cases.settle_waiting_of_closed_cause(session, case, now=NOW) == 0
         assert waiting.state == "confirmed"
 
 

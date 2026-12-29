@@ -15,9 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.integrations.providers.opencti import vulnerability_reads
-from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
 from app.services import ctem_dependency_matches as dm
+from app.services.ctem.cases import signal_admission, signal_record
 from app.services.ctem.core import package_urls
+from app.services.ctem.scoping import fix_resolution, pending_events
 
 ORG = uuid.uuid4()
 REPOS = {"77": {"name": "acme/web", "identity_key": "github.com:repository:77"}}
@@ -100,7 +101,7 @@ def test_the_case_reads_upgrade_library_to_fixed_version_in_repository() -> None
         trigger_path="code_flaw",
         evidence=fields["evidence"],
     )
-    fix = ctem_case_loop.fix_of(signal)  # type: ignore[arg-type]
+    fix = fix_resolution.fix_of(signal)  # type: ignore[arg-type]
     assert fix.title == "Upgrade lodash to 4.17.21 in acme/web" and fix.fixed_version == "4.17.21"
 
 
@@ -161,7 +162,7 @@ def xtm_one(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("xtm_one")
 async def test_record_matches_records_through_the_intake(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_code_findings
+    from app.services.ctem.cases import code_finding_events
     from app.services.ctem.core import product_credentials
 
     recorded: list[Any] = []
@@ -170,8 +171,8 @@ async def test_record_matches_records_through_the_intake(monkeypatch: pytest.Mon
         recorded.append(kw)
         return SimpleNamespace(id=uuid.uuid4()), True
 
-    async def _gate(_db: Any, _signal: Any, *, created: bool) -> ctem_case_loop.PendingEvents:
-        return ctem_case_loop.PendingEvents()
+    async def _gate(_db: Any, _signal: Any, *, created: bool) -> pending_events.PendingEvents:
+        return pending_events.PendingEvents()
 
     async def _creds(_db: Any, _user: Any, _provider: Any) -> tuple[str, dict[str, str]]:
         return "https://octi", {"Authorization": "Bearer t"}
@@ -180,11 +181,11 @@ async def test_record_matches_records_through_the_intake(monkeypatch: pytest.Mon
         lodash = next(c for c in wanted if c.product == "lodash")
         return [(lodash, {"id": "v1", "name": "CVE-2021-23337"}, "4.17.21")]
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(dm, "read_matches", _read)
-    monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
+    monkeypatch.setattr(code_finding_events, "publish_after_commit", lambda _db, _p: None)
 
     counts = await dm.record_matches(
         _db(), organization_id=ORG, user_id=str(uuid.uuid4()), software=SOFTWARE, repositories=REPOS

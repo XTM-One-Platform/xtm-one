@@ -14,6 +14,7 @@ import pytest
 
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.validation import scenario_ask
 from app.services.decision_ask import normalize_ask
 
 _FOUND: dict[str, Any] = {
@@ -143,8 +144,8 @@ def test_case_checks_reads_the_last_version_read_and_the_remediation_change_afte
 
 
 async def test_the_gate_passes_the_case_checks(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_cases_store as store
-    from app.services import ctem_cases_view as view_of
+    from app.services.ctem.cases import case_facts
+    from app.services.ctem.scoping import case_history
 
     seen: dict[str, Any] = {}
     case = SimpleNamespace(id="c1", remediation_kind="patch", validations=[_FAILED_READ])
@@ -161,11 +162,11 @@ async def test_the_gate_passes_the_case_checks(monkeypatch: pytest.MonkeyPatch) 
         return dict(ask)
 
     monkeypatch.setattr(measurement, "case_id_of", lambda _key: "c1")
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     monkeypatch.setattr(scenario_mod, "scenario_of", lambda _events: _FOUND)
-    monkeypatch.setattr(view_of, "threat_package_of", lambda _events: None)
+    monkeypatch.setattr(case_facts, "threat_package_of", lambda _events: None)
     monkeypatch.setattr(scenario_mod, "complete_ask", _record)
-    await scenario_mod.complete_gate_ask(_Db(), "ctem:validation:c1", {"question": "Q?"})  # type: ignore[arg-type]
+    await scenario_ask.complete_gate_ask(_Db(), "ctem:validation:c1", {"question": "Q?"})  # type: ignore[arg-type]
     assert seen == {
         "patch_case": True,
         "checks_ran": 1,

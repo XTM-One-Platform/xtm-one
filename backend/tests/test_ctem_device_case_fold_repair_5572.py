@@ -16,8 +16,9 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
-from app.services import ctem_case_loop as loop
 from app.services import ctem_device_case_fold_repair as repair
+from app.services.ctem.cases import case_fold, device_patch_folds, duplicate_merge
+from app.services.ctem.scoping import loop_requests
 from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY, is_platform_cancel
 
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -91,8 +92,7 @@ class _Db:
 
 
 def _stub_decisions(monkeypatch: pytest.MonkeyPatch, items: list[Any]) -> list[dict[str, Any]]:
-    from app.services import ctem_cases_store as store
-    from app.services import ctem_decision_retarget as retarget
+    from app.services.ctem.scoping import case_history, stale_decisions
 
     async def open_decisions(_db: object, _case_id: str) -> list[Any]:
         return [i for i in items if i.status not in ("cancelled", "done")]
@@ -106,9 +106,9 @@ def _stub_decisions(monkeypatch: pytest.MonkeyPatch, items: list[Any]) -> list[d
         asked.append({"case": case.id, **kw})
         return True
 
-    monkeypatch.setattr(retarget, "open_decisions", open_decisions)
-    monkeypatch.setattr(store, "events_of", events_of)
-    monkeypatch.setattr(loop, "request_loop", request_loop)
+    monkeypatch.setattr(stale_decisions, "open_decisions", open_decisions)
+    monkeypatch.setattr(case_history, "events_of", events_of)
+    monkeypatch.setattr(loop_requests, "request_loop", request_loop)
     return asked
 
 
@@ -123,14 +123,14 @@ async def test_a_fold_supersedes_the_survivors_open_card_and_asks_the_loop_once(
     db = _Db()
     counts: dict[str, int] = {}
 
-    superseded = await loop.supersede_after_fold(cast("Any", db), survivor, 6, None, NOW, counts)
+    superseded = await case_fold.supersede_after_fold(cast("Any", db), survivor, 6, None, NOW, counts)
 
     assert superseded == 1
     assert card.status == "cancelled" and card.needs_human is None and card.ask is None
     assert is_platform_cancel(card.payload)
-    assert card.result == loop.SUPERSEDED_DECISION_RESULT
+    assert card.result == case_fold.SUPERSEDED_DECISION_RESULT
     assert validation.status == "open"  # only the remediation card is superseded
-    assert len(asked) == 1 and asked[0]["reason"] == loop.FOLD_REFILE_REASON
+    assert len(asked) == 1 and asked[0]["reason"] == case_fold.FOLD_REFILE_REASON
     assert counts == {"superseded": 1, "requested": 1}
     notes = [r for r in db.added if getattr(r, "kind", None) == "note"]
     assert len(notes) == 1 and "6 per-device case(s)" in notes[0].reason
@@ -148,7 +148,7 @@ async def test_an_answered_or_held_card_is_never_touched(monkeypatch: pytest.Mon
     held = _item(f"ctem:remediation:{survivor.id}", status="in_progress", claimed_by_run_id=uuid.uuid4())
     _stub_decisions(monkeypatch, [answered, held])
 
-    assert await loop.supersede_after_fold(cast("Any", _Db()), survivor, 2, None, NOW) == 0
+    assert await case_fold.supersede_after_fold(cast("Any", _Db()), survivor, 2, None, NOW) == 0
     assert answered.status == "done" and answered.payload.get(PLATFORM_CANCEL_KEY) is None
     assert held.status == "in_progress"
 
@@ -156,7 +156,7 @@ async def test_an_answered_or_held_card_is_never_touched(monkeypatch: pytest.Mon
 @pytest.mark.asyncio
 async def test_a_merged_cases_cancelled_cards_carry_the_platform_cancel_marker(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_case_delete
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import case_merge
 
     card = _item("ctem:remediation:x")
 
@@ -167,7 +167,7 @@ async def test_a_merged_cases_cancelled_cards_carry_the_platform_cancel_marker(m
     monkeypatch.setattr(ctem_case_delete, "cancel_case_work", cancel_case_work)
     source = _case(["patch:asset/laptop-a"], NOW)
     target = _case([f"patch:vulnerability/{CVE.lower()}"], NOW)
-    items, _ = await store._cancel_merged_work(cast("Any", None), source, target, now=NOW, keep_held=True)
+    items, _ = await case_merge.cancel_merged_work(cast("Any", None), source, target, now=NOW, keep_held=True)
     assert items == [card] and is_platform_cancel(card.payload)
 
 
@@ -201,7 +201,7 @@ async def test_an_accepted_device_case_is_not_folded_and_its_device_is_named_on_
     async def reads(_db: object, cases: list[Any]) -> tuple[dict[Any, list[str]], dict[Any, Any]]:
         return {c.id: [CVE] for c in cases}, {}
 
-    monkeypatch.setattr(loop, "_device_patch_case_reads", reads)
+    monkeypatch.setattr(device_patch_folds, "device_patch_case_reads", reads)
     db = _AcceptedDb([accepted], [target])
     assert await repair.note_accepted_devices(cast("Any", db), "cyber", NOW) == 1
     note = db.added[0]
@@ -234,7 +234,7 @@ async def test_repair_vertical_reports_the_counts(monkeypatch: pytest.MonkeyPatc
     async def signals(*_a: object) -> dict[str, int]:
         return {"signals_repaired": 0, "signals_split": 0}
 
-    monkeypatch.setattr(loop, "merge_open_duplicates", merge)
+    monkeypatch.setattr(duplicate_merge, "merge_open_duplicates", merge)
     monkeypatch.setattr(repair, "note_accepted_devices", accepted)
     monkeypatch.setattr(repair, "repair_signal_cves", signals)
     for name in (

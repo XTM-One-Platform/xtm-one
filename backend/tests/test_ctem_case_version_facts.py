@@ -15,6 +15,7 @@ from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_mod
 from app.services import ctem_version_match as version_match
 from app.services.ctem.assets.source_issue import VersionFact
+from app.services.ctem.cases import case_facts
 
 LABEL = "Google Chrome"
 VERSIONS = [f"147.0.{i}.1" for i in range(41)]
@@ -139,11 +140,11 @@ def test_a_version_the_inventory_does_not_report_keeps_its_own_source() -> None:
 def test_a_view_cached_before_the_typed_facts_still_reads() -> None:
     stack = source.with_inventory_versions(_stack(), {LABEL: {VERSIONS[0]: 2, VERSIONS[20]: 1}})
     (issue,) = source.opencti_issues(SOFTWARE, stack, RELATIONS, [], FIXES)
-    stored = view_mod._issue_json(issue)
-    assert view_mod._issue_from_json(stored) == issue
+    stored = case_facts.issue_json(issue)
+    assert case_facts.issue_from_json(stored) == issue
     # Before #2038 the cache held [version, outcome] pairs.
     legacy = dict(stored, version_outcomes=[[VERSIONS[0], "affected"], [VERSIONS[20], "unknown"]])
-    read = view_mod._issue_from_json(legacy)
+    read = case_facts.issue_from_json(legacy)
     assert read.version_outcomes == (
         VersionFact(version=VERSIONS[0], outcome="affected"),
         VersionFact(version=VERSIONS[20], outcome="unknown"),

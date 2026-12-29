@@ -17,7 +17,7 @@ import pytest
 
 from app.integrations.providers.github import dependabot_close_guard as close_guard
 from app.integrations.providers.github import dependabot_gone as gone
-from app.services import ctem_case_loop as loop
+from app.services.ctem.cases import case_publish
 from tests.test_ctem_case_loop import ORG
 
 REPO = "FiligranHQ/example"
@@ -74,7 +74,7 @@ def closed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(gone, "open_members", members)
     monkeypatch.setattr(gone, "closed_members", none)
-    monkeypatch.setattr(loop, "publish_pending", publish)
+    monkeypatch.setattr(case_publish, "publish_pending", publish)
     return found
 
 

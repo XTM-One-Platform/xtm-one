@@ -16,10 +16,10 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import ctem_cases as tools_module
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.scoping import case_history
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 
 GATE = {"key": "ctem.remediation.decision", "outcome": "passed_automatically", "by": "level low"}
@@ -36,7 +36,7 @@ def history(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleName
     for event in env.db.added:
         if isinstance(event, CtemCaseEvent) and event.id is None:
             event.id = uuid.uuid4()
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     original_add = env.db.add
 
     def _add(row: Any) -> None:
@@ -81,7 +81,7 @@ async def test_a_committed_write_never_reports_a_failure(
     history: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = {"n": 0}
-    real = store.events_of
+    real = case_history.events_of
 
     async def _events(db: Any, case_ids: list[Any]) -> dict[Any, list[Any]]:
         calls["n"] += 1
@@ -89,7 +89,7 @@ async def test_a_committed_write_never_reports_a_failure(
             raise RuntimeError("pool exhausted")
         return await real(db, case_ids)
 
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     body = json.loads(
         await history.call("update_ctem_case", case_id=str(history.case.id), note="checked", state="analyzing")
     )

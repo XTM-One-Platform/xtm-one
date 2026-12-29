@@ -19,6 +19,7 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_signals as signals
+from app.services.ctem.cases import signal_record
 from tests.scratch_database import scratch_database, with_referenced_tables
 
 pytestmark = pytest.mark.integration
@@ -110,7 +111,7 @@ async def test_any_other_sighting_keeps_the_first_source() -> None:
         org = await _organization(session)
         stored = []
         for provider in ("shodan", "censys"):
-            row, _created = await signals.record_signal(
+            row, _created = await signal_record.record_signal(
                 session,
                 organization_id=org,
                 signal=signals.SignalInput("new_exposure", provider, "asset", "h", dedupe_key="same"),
@@ -127,7 +128,7 @@ async def test_a_signal_two_integrations_delivered_counts_on_both() -> None:
         org = await _organization(session)
         for alert, integrations in (("1", ("I-1", "i-2")), ("2", ("i-2",)), ("3", ("i-2", "i-2"))):
             for integration in integrations:
-                await signals.record_signal(
+                await signal_record.record_signal(
                     session,
                     organization_id=org,
                     signal=signals.SignalInput(

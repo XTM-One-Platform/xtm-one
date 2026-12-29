@@ -19,7 +19,8 @@ from sqlalchemy.sql.dml import Delete
 from app.integrations.providers.tenable import findings as tenable_findings
 from app.integrations.providers.tenable.crypto import TENABLE_CERTIFICATE
 from app.services import ctem_crypto_inventory as inventory
-from app.services import ctem_crypto_store, ctem_scanner_findings, ctem_signals
+from app.services import ctem_crypto_store, ctem_scanner_findings
+from app.services.ctem.cases import signal_record
 from app.services.ctem.sources import scanner_findings
 
 ORG = uuid.uuid4()
@@ -105,7 +106,7 @@ async def test_store_replaces_the_inventory_and_records_one_drift(monkeypatch: p
         recorded.append(kw["signal"])
         return SimpleNamespace(), True
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
     counts = await ctem_crypto_store.store_inventory(
         cast(AsyncSession, db), ORG, "tenable", [old, _rsa(), _rsa(ref="new.acme.io")], critical=lambda _ref: True
     )

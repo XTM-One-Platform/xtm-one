@@ -11,6 +11,8 @@ import pytest
 from app.integrations.providers.openaev import _common as aev
 from app.services import ctem_exposure_rescan as rescan
 from app.services import ctem_openaev_events as events
+from app.services.ctem.cases import rescan_plans
+from app.services.ctem.scoping import openaev_injects
 
 HOST = "web-01.example.com"
 _REFUSED = "Error: OpenAEV authentication failed — the token may be expired or revoked."
@@ -70,7 +72,7 @@ async def test_the_default_reader_finds_the_recurring_port_scan_covering_the_hos
 ) -> None:
     """#4558, #4563: the real reader (no reader stub), against a mocked OpenAEV HTTP layer only."""
     asked = _serve(monkeypatch, ["analyst"], set())
-    assert await rescan.covering_scenarios(rescan._identity_reader, "i", HOST) == ["S"]
+    assert await rescan.covering_scenarios(rescan_plans._identity_reader, "i", HOST) == ["S"]
     assert ("analyst", "post", "/api/endpoints/search") in asked
     assert ("analyst", "get", "/api/scenarios/S") in asked
 
@@ -78,7 +80,7 @@ async def test_the_default_reader_finds_the_recurring_port_scan_covering_the_hos
 @pytest.mark.asyncio
 async def test_a_refused_identity_hands_the_coverage_read_to_the_next_one(monkeypatch: pytest.MonkeyPatch) -> None:
     asked = _serve(monkeypatch, ["seed", "analyst"], {"seed"})
-    assert await rescan.covering_scenarios(rescan._identity_reader, "i", HOST) == ["S"]
+    assert await rescan.covering_scenarios(rescan_plans._identity_reader, "i", HOST) == ["S"]
     assert asked[:2] == [("seed", "post", "/api/endpoints/search"), ("analyst", "post", "/api/endpoints/search")]
     # Every read the seed account was refused is made next by the analyst, on the same path.
     for at, (who, method, path) in enumerate(asked):
@@ -90,7 +92,7 @@ async def test_a_refused_identity_hands_the_coverage_read_to_the_next_one(monkey
 @pytest.mark.asyncio
 async def test_a_not_found_reads_as_unread(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _gone(*_a: Any, **_k: Any) -> Any:
-        return events.GONE
+        return openaev_injects.GONE
 
     monkeypatch.setattr(events, "_read_object", _gone)
-    assert await rescan._identity_reader("i", "get", "/api/scenarios/S", None) is None
+    assert await rescan_plans._identity_reader("i", "get", "/api/scenarios/S", None) is None

@@ -21,6 +21,8 @@ from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_signal_listeners as listeners
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_facts
+from app.services.ctem.risks import signal_facts
 from app.services.ctem_scope_gate import case_cve_ids, signal_cve_ids
 
 NOW = datetime.now(UTC)
@@ -60,7 +62,7 @@ def _member(external_id: str, evidence: dict[str, Any]) -> tuple[SourceIssue, li
         name="tar",
         assets=("filigran/xtm-one",),
         first_seen_at=NOW,
-        **source.signal_own_facts(evidence),
+        **signal_facts.signal_own_facts(evidence),
     )
     return issue, case_cve_ids("tar", "CVE-X: tar in xtm-one", evidence)
 
@@ -177,12 +179,12 @@ def test_development_only_is_set_only_when_every_member_is_development() -> None
 
 def test_a_member_cached_before_the_new_fields_still_reads() -> None:
     issue, _ = _member("s1", _evidence(_alert(cve="CVE-2026-0001", scope="development")))
-    data = view_of._issue_json(issue)
+    data = case_facts.issue_json(issue)
     data.pop("advisory_severity")
     data.pop("dependency_scope")
-    restored = view_of._issue_from_json(data)
+    restored = case_facts.issue_from_json(data)
     assert restored.advisory_severity is None and restored.dependency_scope is None
-    assert view_of._issue_from_json(view_of._issue_json(issue)).dependency_scope == "development"
+    assert case_facts.issue_from_json(case_facts.issue_json(issue)).dependency_scope == "development"
 
 
 def test_the_case_detail_names_the_gate_it_waits_on_as_the_list_rows_do() -> None:

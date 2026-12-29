@@ -14,7 +14,9 @@ import pytest
 
 from app.core.config import settings
 from app.integrations.providers.gitlab.code_findings import GITLAB, signal_fields
-from app.services import ctem_case_loop, ctem_code_findings, ctem_scope_gate_store, ctem_signals, ctem_source_reopen
+from app.services import ctem_code_findings, ctem_source_reopen
+from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
+from app.services.ctem.scoping import pending_events
 
 ORG = uuid.uuid4()
 
@@ -80,7 +82,7 @@ async def test_record_findings_records_through_the_intake_and_closes_the_gone(mo
         return SimpleNamespace(id=uuid.uuid4()), True
 
     async def _gate(_db, _signal, *, created):
-        return ctem_case_loop.PendingEvents()
+        return pending_events.PendingEvents()
 
     async def _stored(_db: Any, _org: Any, _projects: set[str], provider: str) -> set[str]:
         assert provider == "gitlab"
@@ -90,12 +92,12 @@ async def test_record_findings_records_through_the_intake_and_closes_the_gone(mo
         closed.append(kw["external_id"])
         return 1
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
-    monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
+    monkeypatch.setattr(member_close, "close_signal_members", _close)
     monkeypatch.setattr(ctem_source_reopen, "reopen_listed", AsyncMock(return_value=0))
-    monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
+    monkeypatch.setattr(code_finding_events, "publish_after_commit", lambda _db, _p: None)
 
     counts = await ctem_code_findings.record_findings(_Db(), {"77": [FINDING]}, organization_id=ORG, spec=GITLAB)
     assert counts == {"recorded": 1, "closed": 1}
@@ -117,7 +119,7 @@ async def test_record_findings_is_off_in_copilot_and_never_raises(monkeypatch) -
     async def _boom(_db, **_kw):
         raise RuntimeError("database down")
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _boom)
+    monkeypatch.setattr(signal_record, "record_signal", _boom)
     counts = await ctem_code_findings.record_findings(_Db(), {"77": [FINDING]}, organization_id=ORG, spec=GITLAB)
     # #5136: the failure is carried to the caller with its reason, never only logged.
     assert (counts["recorded"], counts["closed"]) == (0, 0) and "database down" in counts["error"]

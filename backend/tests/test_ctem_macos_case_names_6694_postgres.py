@@ -12,7 +12,7 @@ import pytest
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import inventory_rows, product_keys
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -53,6 +53,6 @@ async def test_every_stored_name_of_macos_is_read_for_every_label() -> None:
 
         for label in ("macOS", "mac_os", "Apple Mac Os"):
             for names in (None, ["mac-1", "mac-2", "srv-1", "pc-1"]):
-                rows = await versions._read_asset_rows(session, org.id, versions.product_keys(label), names)
-                kept = {r["name"] for r in rows if versions.matches_case(label, r["vendor"], r["product"])}
+                rows = await inventory_rows.read_asset_rows(session, org.id, product_keys.product_keys(label), names)
+                kept = {r["name"] for r in rows if inventory_rows.matches_case(label, r["vendor"], r["product"])}
                 assert kept == {"mac-1", "mac-2"}, (label, names)

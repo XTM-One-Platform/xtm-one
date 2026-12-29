@@ -14,9 +14,9 @@ import pytest
 
 from app.api.v1.ctem_cases import CaseValidation
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services.builtin_tools import ctem_cases as ctem_tools
+from app.services.ctem.cases import validation_record
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 
@@ -47,7 +47,7 @@ class _Session:
 @pytest.mark.asyncio
 async def test_exposure_evidence_records_a_failed_conclusive_read_and_keeps_its_type() -> None:
     case = _case()
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),  # type: ignore[arg-type]
         case,
         provider="intune",
@@ -70,7 +70,7 @@ async def test_exposure_evidence_records_a_failed_conclusive_read_and_keeps_its_
 async def test_a_pass_with_exposure_evidence_is_refused(result: str) -> None:
     case = _case()
     with pytest.raises(rules.CaseRuleError, match="exposure evidence"):
-        await loop.record_validation(
+        await validation_record.record_validation(
             _Session(),  # type: ignore[arg-type]
             case,
             provider="intune",
@@ -86,7 +86,7 @@ async def test_a_pass_with_exposure_evidence_is_refused(result: str) -> None:
 @pytest.mark.asyncio
 async def test_exposure_evidence_on_a_config_case_is_kept_too() -> None:
     case = _case(remediation_kind="config")
-    await loop.record_validation(
+    await validation_record.record_validation(
         _Session(),  # type: ignore[arg-type]
         case,
         provider="openaev",
@@ -101,7 +101,7 @@ async def test_exposure_evidence_on_a_config_case_is_kept_too() -> None:
 
 
 def test_the_tool_and_the_api_accept_exposure_evidence() -> None:
-    assert "exposure" in loop.EVIDENCE_TYPES
+    assert "exposure" in validation_record.EVIDENCE_TYPES
     body = CaseValidation(provider="intune", ref="inventory-1", result="failed", evidence_type="exposure")
     assert body.evidence_type == "exposure"
     import inspect

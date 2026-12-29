@@ -61,7 +61,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, db: FakeSession) -> None:
     async def closed(out: Any, creds: Any, members: Any, **_: Any) -> None:
         return None
 
-    monkeypatch.setattr(source, "_organization_software", stack)
+    monkeypatch.setattr(source, "organization_software", stack)
     monkeypatch.setattr(source, "user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti", read_opencti)
     monkeypatch.setattr(source, "_read_opencti_scoped", read_scoped)

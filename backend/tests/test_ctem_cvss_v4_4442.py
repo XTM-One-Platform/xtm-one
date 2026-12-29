@@ -19,6 +19,7 @@ from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_signal_listeners as listeners
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.risks import signal_facts
 from app.services.ctem_scope_gate import case_cve_ids
 
 NOW = datetime.now(UTC)
@@ -64,7 +65,7 @@ def _member(external_id: str, evidence: dict[str, Any]) -> tuple[SourceIssue, li
         name="tar",
         assets=("filigran/xtm-one",),
         first_seen_at=NOW,
-        **source.signal_own_facts(evidence),
+        **signal_facts.signal_own_facts(evidence),
     )
     return issue, case_cve_ids("tar", None, evidence)
 

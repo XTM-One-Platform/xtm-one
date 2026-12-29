@@ -14,6 +14,7 @@ from app.services import ctem_inventory_staleness as staleness
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
 from app.services.ctem.scheduling import inventory_staleness_pass
+from app.services.ctem.signals import source_paths
 
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
 
@@ -60,9 +61,9 @@ def test_nothing_past_the_threshold_finds_nothing() -> None:
 
 
 def test_the_inventory_evaluation_is_a_source_of_path_6_always_on() -> None:
-    keys = {s.key for s in sources.PATH_SOURCES["stale_asset"]}
+    keys = {s.key for s in source_paths.PATH_SOURCES["stale_asset"]}
     assert "xtm_one:pass" in keys
-    row = {s["key"]: s for s in sources.path_sources("stale_asset", sources.BoundSources({sources.INVENTORY_PASS}))}
+    row = {s["key"]: s for s in sources.path_sources("stale_asset", sources.BoundSources({source_paths.INVENTORY_PASS}))}
     assert row["xtm_one:pass"]["bound"] is True
 
 
@@ -128,7 +129,7 @@ def test_a_listener_path_that_never_fired_says_so() -> None:
 
 
 def test_the_catalog_carries_the_reason_through_the_api_shape() -> None:
-    bound = sources.BoundSources({sources.INVENTORY_PASS})
+    bound = sources.BoundSources({source_paths.INVENTORY_PASS})
     rows = {
         r["id"]: r
         for r in ctem_signals.path_catalog(

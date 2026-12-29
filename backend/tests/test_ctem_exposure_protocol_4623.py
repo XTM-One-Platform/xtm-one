@@ -20,6 +20,7 @@ import pytest
 
 from app.agents import builtin_agents as ba
 from app.services import ctem_exposure_rescan as rescan
+from app.services.ctem.cases import rescan_plans
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 from tests.test_ctem_exposure_rescan_4301 import HOST, INTEGRATION, NOW, _case, _Session
 
@@ -94,7 +95,7 @@ async def test_a_recurring_scan_covers_a_case_only_over_its_ports_protocol(
 
     monkeypatch.setattr(rescan, "case_ports", _ports)
     case = _case()
-    count = await rescan.attach_rescan_plans(
+    count = await rescan_plans.attach_rescan_plans(
         _Session([case]),  # type: ignore[arg-type]
         now=NOW,
         reader=_openaev_with(scan),

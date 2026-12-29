@@ -16,10 +16,10 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening as case_opening
 from app.services import ctem_validation_targets as targets
-from app.services.ctem_cases_source import signal_own_facts
+from app.services.ctem.reporting import validation_target_checks
+from app.services.ctem.risks.signal_facts import signal_own_facts
+from app.services.ctem.scoping import admission, case_join, opening_pause
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -103,8 +103,8 @@ def _opening_on(monkeypatch: pytest.MonkeyPatch) -> None:
     async def no_flag(*_a: object, **_k: object) -> list[Any]:
         return []
 
-    monkeypatch.setattr(case_opening, "is_on", is_on)
-    monkeypatch.setattr(loop, "flag_decisions_on_join", no_flag)
+    monkeypatch.setattr(opening_pause, "is_on", is_on)
+    monkeypatch.setattr(case_join, "flag_decisions_on_join", no_flag)
 
 
 @pytest.mark.asyncio
@@ -115,11 +115,11 @@ async def test_a_side_finding_held_score_missing_joins_its_cve_case() -> None:
     )
     session = _Session([case], [first])
     side = _held("laptop-2", "score_missing", found_on=case.id)
-    joined = await loop.join_held_signal(_db(session), side)
+    joined = await case_join.join_held_signal(_db(session), side)
     assert joined is case
     assert side.case_id == case.id
     decision = side.decision or {}
-    assert decision["reason_code"] == loop.JOINED_OPEN_CASE_CODE
+    assert decision["reason_code"] == admission.JOINED_OPEN_CASE_CODE
     assert decision["reason_params"]["held_on"] == "score_missing"
     # The case keeps its CVE key; two signals now name two assets.
     assert case.keys == [f"patch:vulnerability/{CVE.lower()}"]
@@ -133,8 +133,8 @@ async def test_an_inventory_signal_held_below_policy_joins_the_same_case() -> No
     case = _case()
     session = _Session([case])
     third = _held("server-3", "score_below_policy")
-    assert await loop.join_held_signal(_db(session), third) is case
-    assert (third.decision or {})["reason_code"] == loop.JOINED_OPEN_CASE_CODE
+    assert await case_join.join_held_signal(_db(session), third) is case
+    assert (third.decision or {})["reason_code"] == admission.JOINED_OPEN_CASE_CODE
 
 
 @pytest.mark.asyncio
@@ -142,7 +142,7 @@ async def test_the_case_it_was_found_on_wins_over_another_case_of_the_cve() -> N
     other, mine = _case(), _case()
     session = _Session([other, mine])
     side = _held("laptop-2", "score_missing", found_on=mine.id)
-    assert await loop.covering_case(_db(session), side) is mine
+    assert await case_join.covering_case(_db(session), side) is mine
 
 
 @pytest.mark.asyncio
@@ -150,14 +150,14 @@ async def test_a_case_of_another_cve_or_an_upgrade_case_does_not_cover_it() -> N
     session = _Session(
         [_case(keys=["patch:vulnerability/cve-2026-99999"]), _case(kind="upgrade", keys=[f"upgrade:-/x@{CVE}"])]
     )
-    assert await loop.covering_case(_db(session), _held("laptop-2", "score_missing")) is None
+    assert await case_join.covering_case(_db(session), _held("laptop-2", "score_missing")) is None
 
 
 @pytest.mark.asyncio
 async def test_a_hold_that_is_not_an_admission_code_stays_on_the_watchlist() -> None:
     session = _Session([_case()])
     side = _held("laptop-2", "version_unverified")
-    assert await loop.join_held_signal(_db(session), side) is None
+    assert await case_join.join_held_signal(_db(session), side) is None
     assert side.case_id is None
 
 
@@ -167,7 +167,7 @@ async def test_the_joined_signal_reads_the_scores_the_case_holds() -> None:
     first = SimpleNamespace(case_id=case.id, evidence={"epss": 0.42, "cvss": 8.1}, decision={})
     session = _Session([case], [first])
     side = _held("laptop-2", "score_missing", found_on=case.id)
-    await loop.join_held_signal(_db(session), side)
+    await case_join.join_held_signal(_db(session), side)
     facts = signal_own_facts(side.evidence, side.decision)
     assert facts["epss"] == pytest.approx(0.42)
     assert facts["cvss"] == pytest.approx(8.1)
@@ -200,16 +200,16 @@ async def test_a_validation_gate_naming_a_non_case_host_is_refused(monkeypatch: 
     async def held(_db: object, _case_id: uuid.UUID, _reader: object = None) -> list[dict[str, object]]:
         return [{"name": "laptop-1", "asset_id": "a1"}, {"name": "laptop-2", "asset_id": "a2"}]
 
-    monkeypatch.setattr(targets, "case_assets", held)
+    monkeypatch.setattr(validation_target_checks, "case_assets", held)
     key = f"ctem:validation:{case_id}"
     with pytest.raises(ValueError, match="not assets of its case: srv-a") as refused:
-        await targets.refuse_targets_outside_case(
+        await validation_target_checks.refuse_targets_outside_case(
             cast("AsyncSession", None), key, {"targets": ["srv-a", "laptop-1"]}, {}
         )
     assert "Bring each asset into the case first" in str(refused.value)
     # Case assets only: accepted, on both keys of the gate.
-    await targets.refuse_targets_outside_case(cast("AsyncSession", None), key, {"targets": ["laptop-1"]}, {})
-    await targets.refuse_targets_outside_case(
+    await validation_target_checks.refuse_targets_outside_case(cast("AsyncSession", None), key, {"targets": ["laptop-1"]}, {})
+    await validation_target_checks.refuse_targets_outside_case(
         cast("AsyncSession", None), f"ctem:f2:validate:{case_id}", {}, {"options": [{"asset_ids": ["LAPTOP-2"]}]}
     )
 
@@ -221,8 +221,8 @@ async def test_no_target_another_gate_or_an_unreadable_case_is_never_refused(mon
     async def unreadable(_db: object, _case_id: uuid.UUID, _reader: object = None) -> None:
         return None
 
-    monkeypatch.setattr(targets, "case_assets", unreadable)
+    monkeypatch.setattr(validation_target_checks, "case_assets", unreadable)
     db = cast("AsyncSession", None)
-    await targets.refuse_targets_outside_case(db, f"ctem:validation:{case_id}", {"targets": ["srv-a"]}, {})
-    await targets.refuse_targets_outside_case(db, f"ctem:validation:{case_id}", {}, {})
-    await targets.refuse_targets_outside_case(db, f"ctem:review:{case_id}", {"targets": ["srv-a"]}, {})
+    await validation_target_checks.refuse_targets_outside_case(db, f"ctem:validation:{case_id}", {"targets": ["srv-a"]}, {})
+    await validation_target_checks.refuse_targets_outside_case(db, f"ctem:validation:{case_id}", {}, {})
+    await validation_target_checks.refuse_targets_outside_case(db, f"ctem:review:{case_id}", {"targets": ["srv-a"]}, {})

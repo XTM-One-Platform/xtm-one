@@ -26,6 +26,7 @@ from jsonschema import validate
 from app.agents import builtin_agents
 from app.services import ctem_cases_view as view_of
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import view_generation
 
 
 class FakeRedis:
@@ -69,7 +70,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> FakeRedis:
     async def session() -> Any:
         yield None
 
-    monkeypatch.setattr(view_of, "_redis", _redis)
+    monkeypatch.setattr(view_generation, "redis", _redis)
     monkeypatch.setattr(view_of, "signal_members", no_signals)
     monkeypatch.setattr(view_of, "source_signal_members", no_signals)
     monkeypatch.setattr(view_of, "signal_details", no_details)
@@ -100,7 +101,7 @@ async def test_an_over_bound_view_with_a_failing_build_answers_partial_and_warns
     async def failing(db: Any, user_id: str, vertical: str) -> view_of.ViewerView:
         raise RuntimeError("openaev rejected the token (403)")
 
-    monkeypatch.setattr("app.services.ctem_cases_source.read_view", failing)
+    monkeypatch.setattr("app.services.ctem_cases_view.read_view", failing)
     monkeypatch.setattr(view_of, "LIST_BUILD_WAIT_SECONDS", 0.3)
     monkeypatch.setattr(view_of, "LIST_POLL_SECONDS", 0.01)
     _keep_previous(redis, "u-5984", 211182)
@@ -125,7 +126,7 @@ async def test_an_over_bound_view_whose_build_lands_in_the_wait_answers_the_fres
     async def read_view(db: Any, user_id: str, vertical: str) -> view_of.ViewerView:
         return view_of.ViewerView(issues={"opencti:a": _issue()}, judged={"opencti:a"}, built_at=datetime.now(UTC))
 
-    monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
+    monkeypatch.setattr("app.services.ctem_cases_view.read_view", read_view)
     monkeypatch.setattr(view_of, "LIST_POLL_SECONDS", 0.01)
     redis.data[view_of._build_failures_key("u-fresh", "cyber")] = '{"failures": 2, "cause": "x", "since": "s"}'
     _keep_previous(redis, "u-fresh", view_of.STALE_VIEW_SERVE_SECONDS + 600)

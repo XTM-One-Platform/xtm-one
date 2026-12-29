@@ -22,6 +22,7 @@ from app.services import ctem_family_key_repair as repair
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
+from app.services.ctem.signals import listener
 
 CVE = "CVE-2024-58400"
 
@@ -64,7 +65,7 @@ def test_the_earlier_families_are_unchanged(ref: str, family: str) -> None:
     assert pa.software_family(ref) == family
 
 
-def _row() -> listeners.Listener:
+def _row() -> listener.Listener:
     return next(
         r
         for r in listeners.LISTENERS

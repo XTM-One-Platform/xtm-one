@@ -16,10 +16,11 @@ from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
 from app.models.role import Role
 from app.services import capabilities as caps
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening, ctem_code_findings, ctem_signal_sources
+from app.services import ctem_code_findings, ctem_signal_sources
 from app.services import ctem_signals as signals
 from app.services.builtin_tools.ctem_signals import reader_scope
+from app.services.ctem.cases import case_open
+from app.services.ctem.scoping import case_join, opening_pause
 from tests import test_ctem_silent_device_6632_postgres as base
 from tests.test_work_item_workspace_scope_postgres import _make_user
 
@@ -50,7 +51,7 @@ def _included(monkeypatch: pytest.MonkeyPatch) -> None:
         return True
 
     monkeypatch.setattr(ctem_signal_sources, "excluded_sources", _none)
-    monkeypatch.setattr(ctem_case_opening, "is_on", _on)
+    monkeypatch.setattr(opening_pause, "is_on", _on)
 
 
 async def _read(world: base.World, findings: list[dict[str, Any]]) -> dict[str, Any]:
@@ -88,9 +89,9 @@ async def test_a_proven_cve_joins_the_case_another_source_opened_on_it(world: ba
     world.session.add(case)
     await world.session.flush()
     signal.state, signal.decision = "confirmed", {**(signal.decision or {}), "outcome": "case", "state": "confirmed"}
-    covering = await loop.covering_case(world.session, signal)
+    covering = await case_join.covering_case(world.session, signal)
     assert covering is not None and covering.id == case.id
-    assert await loop.join_case(world.session, signal, case)
+    assert await case_open.join_case(world.session, signal, case)
     members = (await world.session.execute(select(CtemCaseIssue.external_id))).scalars().all()
     assert signal.case_id == case.id and list(members) == [str(signal.id)]
     assert (await world.session.execute(select(CtemCase.id))).scalars().all() == [case.id]

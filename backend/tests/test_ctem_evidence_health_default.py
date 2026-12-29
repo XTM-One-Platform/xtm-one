@@ -183,7 +183,8 @@ async def test_a_reader_reads_the_evidence_health_pass_of_the_platform(monkeypat
 
 @pytest.mark.asyncio
 async def test_the_tick_runs_on_the_single_connected_integration_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
     _patch(monkeypatch, {}, [ONE])
     seen: dict[str, Any] = {}
@@ -196,7 +197,7 @@ async def test_the_tick_runs_on_the_single_connected_integration_when_unset(monk
         return object()
 
     async def _ok(db: Any, **kw: Any) -> dict[str, Any]:
-        return {"pending": ctem_case_loop.PendingEvents(), "counts": {"new": 0}}
+        return {"pending": pending_events.PendingEvents(), "counts": {"new": 0}}
 
     async def _publish(pending: Any) -> None:
         return None
@@ -211,7 +212,7 @@ async def test_the_tick_runs_on_the_single_connected_integration_when_unset(monk
     monkeypatch.setattr(health, "pass_due", _due)
     monkeypatch.setattr(health, "reader_for", _reader)
     monkeypatch.setattr(health, "run_pass", _ok)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     assert await evidence_health_pass.scheduled_pass(_TickDb()) == {"new": 0}  # type: ignore[arg-type]
     assert seen["integration"] == ONE
 

@@ -1,6 +1,6 @@
 """The OpenCRQ treatment plan of a case (CTEM-18-UI, #1068).
 
-``ctem_case_loop.record_treatment_plan`` (the fleet's write after a decision)
+``change_record.record_treatment_plan`` (the fleet's write after a decision)
 and ``ctem_cases_view.treatment_plan_for`` (what one viewer reads): the id must
 be a UUID and the link the OpenCRQ page of that plan, the same plan twice
 writes one event, and the plan's id, name and link go only to a viewer who
@@ -15,9 +15,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import change_record
 
 NOW = datetime(2026, 11, 22, 3, 0, tzinfo=UTC)
 PLAN_ID = "4f1c2a8e-6b7d-4e1a-9c3b-2d5e8f7a1b90"
@@ -42,7 +42,7 @@ def _case() -> CtemCase:
 
 def test_record_writes_one_event_with_id_name_and_link() -> None:
     db, case = FakeSession(), _case()
-    loop.record_treatment_plan(db, case, PLAN, actor="agent-1", now=NOW)
+    change_record.record_treatment_plan(db, case, PLAN, actor="agent-1", now=NOW)
     (event,) = db.events()
     assert event.actor == "agent-1"
     assert (event.to_value, event.reason, event.evidence) == (PLAN_ID, PLAN["name"], URL)
@@ -51,14 +51,14 @@ def test_record_writes_one_event_with_id_name_and_link() -> None:
 
 def test_same_plan_again_writes_nothing() -> None:
     db, case = FakeSession(), _case()
-    loop.record_treatment_plan(db, case, PLAN, {"id": PLAN_ID, "name": PLAN["name"], "url": URL}, now=NOW)
+    change_record.record_treatment_plan(db, case, PLAN, {"id": PLAN_ID, "name": PLAN["name"], "url": URL}, now=NOW)
     assert db.events() == []
 
 
 def test_a_new_plan_names_the_previous_one() -> None:
     db, case = FakeSession(), _case()
     other = str(uuid.uuid4())
-    loop.record_treatment_plan(db, case, PLAN, {"id": other, "name": "Old", "url": None}, now=NOW)
+    change_record.record_treatment_plan(db, case, PLAN, {"id": other, "name": "Old", "url": None}, now=NOW)
     (event,) = db.events()
     assert event.from_value == other
 
@@ -76,13 +76,13 @@ def test_a_new_plan_names_the_previous_one() -> None:
 def test_bad_id_or_link_is_refused_and_nothing_written(plan: object) -> None:
     db, case = FakeSession(), _case()
     with pytest.raises(rules.CaseRuleError):
-        loop.record_treatment_plan(db, case, plan, now=NOW)  # type: ignore[arg-type]
+        change_record.record_treatment_plan(db, case, plan, now=NOW)  # type: ignore[arg-type]
     assert db.events() == []
 
 
 def test_a_plan_without_link_is_kept() -> None:
     db, case = FakeSession(), _case()
-    loop.record_treatment_plan(db, case, {"id": PLAN_ID.upper(), "name": "P"}, now=NOW)
+    change_record.record_treatment_plan(db, case, {"id": PLAN_ID.upper(), "name": "P"}, now=NOW)
     (event,) = db.events()
     assert event.to_value == PLAN_ID
     assert event.evidence is None

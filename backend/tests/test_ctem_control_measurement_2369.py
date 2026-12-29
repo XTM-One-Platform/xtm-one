@@ -14,6 +14,7 @@ import pytest
 from app.agents import builtin_agents as ba
 from app.services import ctem_control_measurement as measurement
 from app.services import work_item
+from app.services.ctem.decisions import validation_leads
 from app.services.organization import profile as org_context
 
 _PERSONA = Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"
@@ -65,7 +66,7 @@ def test_the_recurrence_period_is_always_below_the_re_test_delay(days: int) -> N
 
 def test_the_card_line_says_permanent_or_one_off_and_what_opencrq_updates() -> None:
     line = measurement.card_line(30)
-    assert line.startswith(measurement.LINE_LEAD)
+    assert line.startswith(validation_leads.LINE_LEAD)
     # The re-run period belongs to the recurring option only, never to a one-off.
     assert "recurring OpenAEV scenario repeating weekly" in line
     assert "a one-off test counts once and its evidence expires after 30 days" in line

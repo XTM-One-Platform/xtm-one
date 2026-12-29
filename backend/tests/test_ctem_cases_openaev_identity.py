@@ -147,7 +147,7 @@ async def test_the_remap_runs_only_when_openaev_answered(monkeypatch):
         return None
 
     monkeypatch.setattr(source, "_remap_gone_openaev", remap)
-    monkeypatch.setattr(source, "_organization_software", nothing)
+    monkeypatch.setattr(source, "organization_software", nothing)
     monkeypatch.setattr(source, "user_creds", nothing)
     read = await source.read_open_issues(None, "u", "cyber", remap=True)
     assert "openaev" in read.missing and called == []

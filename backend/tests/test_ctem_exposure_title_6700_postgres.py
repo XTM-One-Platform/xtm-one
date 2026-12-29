@@ -17,8 +17,7 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_case_loop as loop
-from app.services import ctem_exposure_title as titles
+from app.services.ctem.cases import drift_titles, validation_record
 from app.services.ctem_exposure_hold import flag_listed
 from app.services.ctem_patch_case_title import set_case_title
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -100,7 +99,7 @@ class World:
 
     async def sweep(self) -> int:
         async with self.sessions() as db:
-            changed = await titles.retitle_open_drift_cases(db, vertical="cyber", now=NOW)
+            changed = await drift_titles.retitle_open_drift_cases(db, vertical="cyber", now=NOW)
             await db.commit()
             return changed
 
@@ -108,7 +107,7 @@ class World:
         async with self.sessions() as db:
             row = await db.get(CtemCase, case)
             fields: dict[str, Any] = {"kind": "rescan", "result": "failed", "conclusive": True, "source_mode": "active"}
-            await loop.record_validation(db, row, provider="openaev", ref=ref, now=NOW, **{**fields, **over})
+            await validation_record.record_validation(db, row, provider="openaev", ref=ref, now=NOW, **{**fields, **over})
             await db.commit()
 
     async def set_title(self, case: uuid.UUID, title: str) -> None:

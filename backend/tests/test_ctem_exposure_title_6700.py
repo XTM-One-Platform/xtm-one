@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_exposure_title as titles
-from app.services.ctem_case_loop import fix_of
+from app.services.ctem.scoping.fix_resolution import fix_of
 from app.services.ctem_cases_view import surface_change
 
 ASSET_ID = "0d2c6f1e-7a55-4a39-9c7e-1b7f3f0c2a11"

@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from app.services import ctem_code_findings_sync as sync
 from app.services import ctem_signal_sources as sources
 from app.services import exposure_findings as ef
+from app.services.ctem.signals import source_paths
 from app.services.ctem.sources import schedule
 
 IID = uuid.UUID("9f0c0000-0000-4000-8000-000000000042")
@@ -149,7 +150,7 @@ async def test_read_now_refusals(redis: _Redis, wired: dict[str, Any]) -> None:
 @pytest.mark.asyncio
 async def test_read_now_on_an_integration_taken_off_the_source_is_409(redis: _Redis, wired: dict[str, Any]) -> None:
     # The daily read skips it (sync_provider), so a read-now would answer 202 and record nothing (#5343 review).
-    wired["excluded"] = {sources.source_key("github", sync.SOURCE_KIND): {str(IID)}}
+    wired["excluded"] = {source_paths.source_key("github", sync.SOURCE_KIND): {str(IID)}}
     with pytest.raises(sync.ReadNowRefusedError) as taken_off:
         await sync.start_read_now(_Db(), IID, trigger="t", actor="a")  # type: ignore[arg-type]
     assert taken_off.value.status == 409 and "taken off" in taken_off.value.message

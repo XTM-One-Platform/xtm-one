@@ -12,9 +12,11 @@ from typing import Any
 import pytest
 
 from app.agents import builtin_agents as ba
-from app.services import ctem_case_loop, work_item
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services import work_item
+from app.services.ctem.decisions import validation_leads
+from app.services.ctem.scoping import control_signals
 from app.services.organization import profile as org_context
 
 _PERSONA = Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"
@@ -50,9 +52,9 @@ class _Db:
 
 def _case(state: str = "never_measured") -> SimpleNamespace:
     if state == "never_measured":  # rolled up per group since #3202
-        title = ctem_case_loop.first_measurement_title("Data theft", 1)
+        title = control_signals.first_measurement_title("Data theft", 1)
     else:
-        title = ctem_case_loop._CONTROL_DECAY_TITLES[state].format(asset="web-01")
+        title = control_signals.CONTROL_DECAY_TITLES[state].format(asset="web-01")
     return SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), trigger_path="control_decay", title=title)
 
 
@@ -81,7 +83,7 @@ def test_the_rule_asks_each_option_for_its_closing_outcome() -> None:
 
 def test_the_card_line_says_what_closes_a_never_measured_case() -> None:
     line = measurement.never_measured_line(10)
-    assert line.startswith(measurement.LINE_LEAD)
+    assert line.startswith(validation_leads.LINE_LEAD)
     assert "DETECTION or PREVENTION" in line and "CVE findings from a scan that reads versions" in line
     assert f"its pass {measurement.NOT_CLOSING_WORDS}" in line
     assert "expires after 10 days" in line

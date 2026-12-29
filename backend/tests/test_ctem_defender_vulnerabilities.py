@@ -17,8 +17,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.services import ctem_case_loop, ctem_code_findings, ctem_scope_gate_store, ctem_signals
+from app.services import ctem_code_findings, ctem_signals
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import source_paths
 from app.services.inventory.connectors import microsoft
 
 ORG = uuid.uuid4()
@@ -81,7 +84,7 @@ def test_a_finding_is_a_path_1_signal_on_the_cve_with_the_measured_version() -> 
 
 
 def test_the_defender_sync_source_is_on_path_1_on_by_default_and_bound_when_connected() -> None:
-    (source,) = [s for s in sources.PATH_SOURCES["new_vulnerability"] if s.provider == "defender"]
+    (source,) = [s for s in source_paths.PATH_SOURCES["new_vulnerability"] if s.provider == "defender"]
     assert (source.kind, source.default_on) == ("sync", True)
     assert sources.sync_pairs({"defender": {"i-1"}, "github": {"i-2"}}) == {("defender", "sync")}
     assert ctem_signals.provider_name("defender") == "Microsoft Defender XDR"
@@ -188,8 +191,8 @@ def _wire(
         recorded.append(kw)
         return SimpleNamespace(id=uuid.uuid4()), True
 
-    async def _gate(_db: Any, _signal: Any, *, created: bool) -> ctem_case_loop.PendingEvents:
-        return ctem_case_loop.PendingEvents()
+    async def _gate(_db: Any, _signal: Any, *, created: bool) -> pending_events.PendingEvents:
+        return pending_events.PendingEvents()
 
     async def _stored(_db: Any, _org: Any, _devices: set[str], provider: str) -> set[str]:
         assert provider == "defender"
@@ -202,11 +205,11 @@ def _wire(
     async def _excluded(_db: Any, _org: Any) -> dict[str, set[tuple[str, ...]]]:
         return excluded
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
-    monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
-    monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
+    monkeypatch.setattr(member_close, "close_signal_members", _close)
+    monkeypatch.setattr(code_finding_events, "publish_after_commit", lambda _db, _p: None)
     monkeypatch.setattr(sources, "excluded_sources", _excluded)
 
 

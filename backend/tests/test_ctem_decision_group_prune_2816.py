@@ -21,6 +21,7 @@ from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import ctem_case_delete as case_delete
 from app.services import ctem_decision_groups as groups
+from app.services.ctem.cases import decision_group_cards
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -124,7 +125,7 @@ async def _world(session: Any, n: int = 3) -> dict[str, Any]:
     assert await groups.consolidate(session, now=NOW) == n
     await session.commit()
     group = (
-        await session.execute(select(WorkItem).where(WorkItem.correlation_key.like(f"{groups.GROUP_PREFIX}%")))
+        await session.execute(select(WorkItem).where(WorkItem.correlation_key.like(f"{decision_group_cards.GROUP_PREFIX}%")))
     ).scalar_one()
     assert group.title.startswith(f"CTEM: {n} decision(s) grouped") and group.needs_human is True
     return {
@@ -169,7 +170,7 @@ async def test_a_bulk_delete_of_every_case_closes_the_card() -> None:
         await _delete(session, world, world["cases"])
         group = await _group(session, world["group"])
         assert group.status == "cancelled" and group.needs_human is False
-        assert group.result == groups.EMPTIED_GROUP_RESULT and group.completed_at is not None
+        assert group.result == decision_group_cards.EMPTIED_GROUP_RESULT and group.completed_at is not None
 
 
 async def test_a_purge_of_every_signal_case_closes_the_card() -> None:
@@ -201,7 +202,7 @@ async def test_a_card_left_stale_by_an_earlier_delete_heals_and_approve_all_answ
         group = await _group(session, world["group"])
         assert _member_items(group) == [str(i) for i in world["items"][1:]]
         answered, waiting = await groups.fan_out(
-            session, group, option=groups.APPROVE_ALL, answer={"option": groups.APPROVE_ALL}, note="ANSWERED"
+            session, group, option=decision_group_cards.APPROVE_ALL, answer={"option": decision_group_cards.APPROVE_ALL}, note="ANSWERED"
         )
         assert set(answered) == set(world["items"][1:]) and waiting is False
 

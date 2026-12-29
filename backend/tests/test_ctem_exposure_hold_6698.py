@@ -15,6 +15,7 @@ from app.services import ctem_exposure_read as read
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
+from app.services.ctem.scoping import exposure_codes
 from app.services.ctem.signals import listed_assets
 from app.services.ctem.signals.listed_assets import OPEN_PORT_UNNAMED
 from app.services.organization import profile as oc
@@ -64,7 +65,7 @@ def _decide(facts: gate.SignalFacts, profile: Any = None) -> Any:
 def test_a_listed_asset_with_no_port_read_waits(category: str) -> None:
     decision = _decide(_listed(asset_category=category, urls=["https://app.example.com"]))
     assert decision.outcome == "to_validate"
-    assert decision.record["reason_code"] == gate.EXPOSURE_NOT_CONFIRMED_CODE
+    assert decision.record["reason_code"] == exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE
 
 
 def test_an_open_port_opens_the_case_on_the_severity_table() -> None:
@@ -89,7 +90,7 @@ def test_a_clean_wide_scan_settles_and_a_narrow_or_silent_one_does_not() -> None
     clean = read.with_scan_read({}, "i1", read.NONE_OPEN, WIDE, NOW)[listed_assets.SCAN_READS]
     settled = _decide(_listed(port_scan_reads=clean))
     assert settled.outcome == "discarded"
-    assert settled.record["reason_code"] == gate.NO_OPEN_PORT_CODE
+    assert settled.record["reason_code"] == exposure_codes.NO_OPEN_PORT_CODE
     for result, wide in ((read.NONE_OPEN, False), (read.NO_ANSWER, True)):
         reads = read.with_scan_read({}, "i1", result, {**WIDE, "wide": wide}, NOW)[listed_assets.SCAN_READS]
         assert _decide(_listed(port_scan_reads=reads)).outcome == "to_validate"
@@ -109,13 +110,13 @@ def test_an_asset_the_gate_refuses_keeps_its_own_reason() -> None:
     decision = _decide(_listed(), strict)
     exposed = _decide(_listed(ports=["443/tcp"]), strict)
     assert decision.outcome == exposed.outcome != "case"
-    assert decision.record["reason_code"] == exposed.record["reason_code"] != gate.EXPOSURE_NOT_CONFIRMED_CODE
+    assert decision.record["reason_code"] == exposed.record["reason_code"] != exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE
 
 
 def test_another_surface_signal_is_decided_as_before() -> None:
     assert _decide(_listed(provider="attack_surface", detail="new_host", ports=[])).severity == "P3"
     assert _decide(_listed(event="", source="attack_surface")).outcome == "case"
-    assert _decide(_listed(cves=["CVE-2026-1000"])).record.get("reason_code") != gate.EXPOSURE_NOT_CONFIRMED_CODE
+    assert _decide(_listed(cves=["CVE-2026-1000"])).record.get("reason_code") != exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE
 
 
 @pytest.mark.parametrize(
@@ -216,7 +217,7 @@ def test_open_ports_openaev_never_names_stop_the_wait_on_the_second_read() -> No
     first = hold.apply_look({"event": "asset_created"}, look, NOW)
     assert read.due_scans(first) == ["i1"] and OPEN_PORT_UNNAMED not in first
     waiting = _decide(_listed(**first))
-    assert (waiting.outcome, waiting.record["reason_code"]) == ("to_validate", gate.EXPOSURE_NOT_CONFIRMED_CODE)
+    assert (waiting.outcome, waiting.record["reason_code"]) == ("to_validate", exposure_codes.EXPOSURE_NOT_CONFIRMED_CODE)
     assert waiting.record["reason_params"] == {"open_port": "unnamed"}
     second = hold.apply_look(first, look, NOW)
     assert second[OPEN_PORT_UNNAMED] is True and not read.awaits_port_name(second)

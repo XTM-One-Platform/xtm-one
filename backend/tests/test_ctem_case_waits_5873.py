@@ -18,10 +18,10 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.services import ctem_case_audit as audit
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_stall as stall
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_gate_order as gate_order
+from app.services.ctem.scoping import pending_events
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -96,7 +96,7 @@ async def test_the_reminder_wait_is_bounded_by_the_case_sla() -> None:
     from sqlalchemy.dialects import postgresql
 
     db = _Session()
-    await stall.sweep_stalled(cast("AsyncSession", db), events=loop.PendingEvents(), now=NOW)
+    await stall.sweep_stalled(cast("AsyncSession", db), events=pending_events.PendingEvents(), now=NOW)
     sql = str(cast("Any", db.statements[0]).compile(dialect=postgresql.dialect()))
     where, _, _ = sql.partition(" ORDER BY ")
     timers = where[where.index("platform_timers") :]
