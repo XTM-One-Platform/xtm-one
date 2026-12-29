@@ -41,6 +41,7 @@ from sqlalchemy import String, Text, and_, cast, delete, false, func, literal, o
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import exposure_finding_issues as finding_issues
+from app.services.ctem.core import evidence_scores
 from app.services.exposure_finding_holds import DeviceActivity, settle_device
 from app.services.software_names import display_software
 
@@ -95,14 +96,6 @@ def _text(value: Any, limit: int) -> str:
     return str(value or "").strip()[:limit]
 
 
-def _float(value: Any) -> float | None:
-    try:
-        out = float(value)
-    except (TypeError, ValueError):
-        return None
-    return out if out == out else None  # NaN is no score
-
-
 def cwe_ids(values: Any) -> tuple[str, ...]:
     """#5230: the CWE ids of *values* as ``CWE-<n>``, in order, deduplicated, capped (pure).
 
@@ -127,6 +120,15 @@ def _bool(value: Any) -> bool | None:
     if text in ("false", "no", "0", "n"):
         return False
     return None
+
+
+def _kev(evidence: Mapping[str, Any]) -> bool | None:
+    """Whether *evidence* says known exploited under any key; ``None`` when none answers (pure).
+
+    The words of :func:`_bool` are read, so a source's "yes" or "no" is kept as its answer.
+    """
+    said = {_bool(evidence.get(key)) for key in evidence_scores.KEV_KEYS}
+    return True if True in said else (False if False in said else None)
 
 
 def fingerprint(secret_ref: str) -> str:
@@ -463,9 +465,10 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
         kind=kind,
         external_id=_text(fields.get("external_id"), _MAX["key"]),
         severity=normalize_severity(evidence.get("severity")),
-        cvss=_float(evidence.get("cvss") or evidence.get("cvss_score")),
-        epss=_float(evidence.get("epss") or evidence.get("epss_score")),
-        kev=_bool(evidence.get("kev") if "kev" in evidence else evidence.get("cisa_kev")),
+        # A CVSS of 0 is no score, as for the scope gate; an EPSS of 0 is one.
+        cvss=evidence_scores.score(evidence, evidence_scores.CVSS_KEYS) or None,
+        epss=evidence_scores.score(evidence, evidence_scores.EPSS_KEYS),
+        kev=_kev(evidence),
         fix_available=fix_flag if fix_flag is not None else (True if fixed else None),
         installed_version=_text(evidence.get("installed_version"), _MAX["version"]),
         fixed_version=fixed,

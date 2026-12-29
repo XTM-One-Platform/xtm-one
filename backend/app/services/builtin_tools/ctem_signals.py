@@ -873,11 +873,14 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     "signal_id": {"type": "string"},
                     "source_provider": {"type": "string"},
                     "since": {"type": "string", "description": "ISO-8601, on last seen."},
-                    "reason_code": {"type": "string", "description": "Gate reason_code."},
+                    "reason_code": {"type": "string"},
                     "cve": {"type": "string"},
                     "compact": {
                         "type": "boolean",
-                        "description": "Short decision, facts, software {first, names}. Not on signal_id.",
+                        "description": (
+                            "Short decision, facts (false: not seen, not a check), software {first, names}. "
+                            "Not on signal_id."
+                        ),
                     },
                     "fields": {"type": "array", "items": {"type": "string"}, "description": "Keep only these keys."},
                 },
