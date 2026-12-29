@@ -206,7 +206,7 @@ EXECUTION_FAILURE_STATUSES: tuple[str, ...] = ("ERROR", "TIMEOUT")
 #: alone or the injector and the case; ``injector_of`` reads every shape.
 EXECUTION_FAILURE_PREFIX = "openaev:detection-desk:execution-failure:"
 #: The option keys of an execution-failure card (#4334): the platform releases the CTEM re-run gate
-#: parked behind the item on either (``services/ctem_execution_failure_link.py``); accept narrows it.
+#: parked behind the item on either (``services/ctem/validation/execution_failure_link.py``); accept narrows it.
 EXECUTION_FAILURE_FIXED = "fixed"
 EXECUTION_FAILURE_ACCEPT = "accept"
 #: The injector-wide accept (#5646): every inject of the injector leaves the case's re-run, not only the

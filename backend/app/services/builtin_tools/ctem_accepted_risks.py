@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from app.models.ctem_accepted_risk import CtemAcceptedRisk
-    from app.services.ctem_accepted_risks import Acceptance, Item
+    from app.services.ctem.risks.accepted_risks import Acceptance, Item
 
 LIST_TOOL = "list_ctem_accepted_risks"
 GET_TOOL = "get_ctem_accepted_risk"
@@ -83,8 +83,8 @@ def _id(value: Any) -> uuid.UUID | None:
 
 def _day(value: str, name: str) -> datetime | None:
     """The end of the day *value*, as an accept option carries it; :class:`RiskChangeError` when it is no day."""
-    from app.services.ctem_accepted_risk_edit import RiskChangeError
-    from app.services.ctem_gate_answer import option_until
+    from app.services.ctem.decisions.gate_answer import option_until
+    from app.services.ctem.risks.accepted_risk_edit import RiskChangeError
 
     if not str(value or "").strip():
         return None
@@ -101,8 +101,8 @@ def _names(value: Any) -> list[str]:
 
 def _items(covers: Any) -> tuple[Item, ...]:
     """The rows an agent gives, where each applies always said; :class:`RiskChangeError` when it is not."""
-    from app.services import ctem_accepted_risks as ledger
-    from app.services.ctem_accepted_risk_edit import RiskChangeError
+    from app.services.ctem.risks import accepted_risks as ledger
+    from app.services.ctem.risks.accepted_risk_edit import RiskChangeError
 
     out: list[Item] = []
     for row in [covers] if isinstance(covers, dict) else covers or []:
@@ -126,7 +126,7 @@ def _row(row: dict[str, Any]) -> dict[str, Any]:
 
 def _named(items: Any) -> dict[str, str]:
     """The note an entry on a product or a finding carries (#6744)."""
-    from app.services import ctem_accepted_risks as ledger
+    from app.services.ctem.risks import accepted_risks as ledger
 
     return {"note": FUTURE_FLAWS} if any(k == ledger.NAMED for item in items for k, _ in item.subjects) else {}
 
@@ -134,7 +134,7 @@ def _named(items: Any) -> dict[str, str]:
 def _within_answer(until: datetime | None, no_end_date: bool, accepted: Acceptance, allowed: datetime | None) -> None:
     """Refuse a date past the one the person chose on a card; the date in their own words is read by the agent."""
     from app.models.ctem_accepted_risk import REASON_PERSON
-    from app.services.ctem_accepted_risk_edit import RiskChangeError
+    from app.services.ctem.risks.accepted_risk_edit import RiskChangeError
 
     if accepted.reason_source == REASON_PERSON or accepted.no_end_date or allowed is None:
         return
@@ -144,7 +144,7 @@ def _within_answer(until: datetime | None, no_end_date: bool, accepted: Acceptan
 
 def _applied(row: CtemAcceptedRisk, item: Any, answered_at: datetime | None) -> str:
     """Why the decision *item* no longer changes *row*: applied already, or a person changed the entry since (pure)."""
-    from app.services import ctem_accepted_risks as ledger
+    from app.services.ctem.risks import accepted_risks as ledger
 
     edits = [line for line in row.history or [] if line.get("change") == "edited"]
     if any(line.get("decision") == str(item) for line in edits):
@@ -162,8 +162,8 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
     async def _context(db: AsyncSession) -> tuple[uuid.UUID, str] | str:
         """The organization and vertical, or why nothing is read."""
         from app.models.user import User
-        from app.services import ctem_access
-        from app.services.ctem_verticals import normalize_vertical
+        from app.services.ctem.core import access as ctem_access
+        from app.services.ctem.core.verticals import normalize_vertical
         from app.services.organizations import get_primary
 
         primary = await get_primary(db) if scope is not None else None
@@ -177,8 +177,8 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
     async def _found(db: AsyncSession, raw: str, *, lock: bool = False) -> CtemAcceptedRisk | str:
         """The entry, or the words of a miss: unknown here, or of a case the acting person does not see."""
         from app.models.ctem_accepted_risk import CtemAcceptedRisk
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.reporting import cases_view as view_of
 
         risk_id, context = _id(raw), await _context(db)
         if isinstance(context, str):
@@ -202,9 +202,9 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
         return row
 
     async def _whole(db: AsyncSession, entry: CtemAcceptedRisk, view: Any = None) -> dict[str, Any]:
-        from app.services import ctem_accepted_risk_edit as edits
-        from app.services import ctem_accepted_risk_view as views
-        from app.services import ctem_accepted_risks as ledger
+        from app.services.ctem.risks import accepted_risk_edit as edits
+        from app.services.ctem.risks import accepted_risk_view as views
+        from app.services.ctem.risks import accepted_risks as ledger
 
         rows, _ = await views.read_rows(
             db,
@@ -230,10 +230,10 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
     async def _guarded(call: Any, what: str) -> str:
         """Run *call* on a session: a refusal in plain words, a busy case or a failure said, nothing half written."""
         from app.core.database import async_session
-        from app.services import ctem_cases as rules
-        from app.services import ctem_cases_store as store
-        from app.services.ctem_accepted_risk_edit import RiskChangeError
-        from app.services.ctem_cases_view import ViewRebuildingError
+        from app.services.ctem.cases import case_locks
+        from app.services.ctem.cases import cases as rules
+        from app.services.ctem.reporting.cases_view import ViewRebuildingError
+        from app.services.ctem.risks.accepted_risk_edit import RiskChangeError
 
         try:
             async with async_session() as db:
@@ -244,7 +244,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
         except ViewRebuildingError as exc:
             return f"Busy: {exc} Retry; nothing was changed."
         except Exception as exc:
-            if store.is_lock_wait(exc):
+            if case_locks.is_lock_wait(exc):
                 return "Busy: this accepted risk or its case is being changed. Retry; nothing was changed."
             logger.warning("CTEM accepted risk %s failed", what, exc_info=True)
             return f"Error: the accepted risk {what} failed right now. Say so; do not guess it."
@@ -261,8 +261,8 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
         limit: int = 0,
     ) -> str:
         async def read(db: AsyncSession) -> Any:
-            from app.services import ctem_accepted_risk_view as views
-            from app.services import ctem_cases_view as view_of
+            from app.services.ctem.reporting import cases_view as view_of
+            from app.services.ctem.risks import accepted_risk_view as views
 
             context = await _context(db)
             if isinstance(context, str):
@@ -303,7 +303,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
 
     async def _get(accepted_risk_id: str = "") -> str:
         async def read(db: AsyncSession) -> Any:
-            from app.services import ctem_cases_view as view_of
+            from app.services.ctem.reporting import cases_view as view_of
 
             entry = await _found(db, accepted_risk_id)
             if isinstance(entry, str):
@@ -329,10 +329,10 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
             from app.models.ctem_accepted_risk import ORIGIN_DIRECT, CtemAcceptedRisk
             from app.models.user import User
             from app.models.work_item import WorkItem
-            from app.services import ctem_accepted_risk_edit as edits
-            from app.services import ctem_accepted_risks as ledger
             from app.services.ctem.cases.gate_answers import case_decision_key
-            from app.services.ctem_gate_answer import answered_acceptance
+            from app.services.ctem.decisions.gate_answer import answered_acceptance
+            from app.services.ctem.risks import accepted_risk_edit as edits
+            from app.services.ctem.risks import accepted_risks as ledger
 
             context = await _context(db)
             if isinstance(context, str):
@@ -407,9 +407,9 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
     ) -> str:
         async def write(db: AsyncSession) -> Any:
             from app.models.user import User
-            from app.services import ctem_accepted_risk_edit as edits
-            from app.services import ctem_accepted_risks as ledger
             from app.services.ctem.cases import acceptance_edit, case_publish
+            from app.services.ctem.risks import accepted_risk_edit as edits
+            from app.services.ctem.risks import accepted_risks as ledger
             from app.services.ctem.scoping import acceptance_reach, pending_events
 
             entry = await _found(db, accepted_risk_id, lock=True)
@@ -485,9 +485,9 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
         One decision may review several entries: its payload lists them (``accepted_risk_ids``).
         """
         from app.models.work_item import WorkItem
-        from app.services import ctem_accepted_risk_edit as edits
         from app.services.ctem.cases.gate_answers import case_decision_key
-        from app.services.ctem_gate_answer import answered_acceptance
+        from app.services.ctem.decisions.gate_answer import answered_acceptance
+        from app.services.ctem.risks import accepted_risk_edit as edits
 
         if not item.strip():
             live = await edits.live_case(db, entry)

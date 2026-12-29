@@ -245,7 +245,7 @@ def is_pool_timeout(exc: BaseException) -> bool:
     """Whether *exc* is a pool checkout that timed out (``sqlalchemy.exc.TimeoutError``, #2561).
 
     Reads the error, the driver error a wrapper carries (``.orig``) and its causes,
-    as ``ctem_cases_store.is_lock_wait`` does, so a pool timeout re-raised by a
+    as ``case_locks.is_lock_wait`` does, so a pool timeout re-raised by a
     service is still found. A statement or lock timeout is not one: those are
     PostgreSQL errors, answered by their own paths.
     """

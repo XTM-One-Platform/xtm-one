@@ -56,10 +56,10 @@ def build_retest_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinit
     async def _case(db: AsyncSession, raw: str, *, lock: bool = False) -> CtemCase | str:
         """The case, when the acting person sees it and may act on it; else why not."""
         from app.models.user import User
-        from app.services import ctem_access
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
-        from app.services.ctem_verticals import normalize_vertical
+        from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.core import access as ctem_access
+        from app.services.ctem.core.verticals import normalize_vertical
+        from app.services.ctem.reporting import cases_view as view_of
         from app.services.organizations import get_primary
 
         case_id, primary = _uuid(raw), await get_primary(db) if scope is not None else None
@@ -85,9 +85,9 @@ def build_retest_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinit
     async def retest_ctem_case(case_id: str = "", finding: str = "") -> str:
         """List what a case can re-test on the platforms that raised it, or re-test one finding."""
         from app.core.database import async_session
-        from app.services import ctem_cases as rules
+        from app.services.ctem.cases import cases as rules
+        from app.services.ctem.core.validation_contract import RetestError, adapter_of, platform_of
         from app.services.ctem.validation import retest
-        from app.services.ctem.validation.contract import RetestError, adapter_of, platform_of
 
         async with async_session() as db:
             case = await _case(db, case_id)

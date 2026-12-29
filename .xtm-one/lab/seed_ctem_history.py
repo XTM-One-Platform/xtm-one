@@ -3,7 +3,7 @@
 Started by ``lab.py`` (``seed_ctem_sample``) with the backend's interpreter, from ``backend/``
 and with the backend's environment. No API writes a past snapshot: ``GET /ctem-metrics/posture``
 records today only. This writes one ``ctem_posture_snapshots`` row per earlier day of
-``ctem_sample.DAYS_AGO``, scored by the platform's own :func:`app.services.ctem_scoring.compute_posture`
+``ctem_sample.DAYS_AGO``, scored by the platform's own :func:`app.services.ctem.core.scoring.compute_posture`
 with the sample's present products, so the history and the live answer agree. Arguments: the
 administrator's id and the JSON file the row ids are written to.
 
@@ -23,7 +23,7 @@ import ctem_sample  # beside this file
 
 def plan(today: date) -> list[dict]:
     """The ``CtemPostureSnapshot`` columns of every recorded day, oldest first."""
-    from app.services.ctem_scoring import compute_posture
+    from app.services.ctem.core.scoring import compute_posture
 
     rows = []
     for days_ago in sorted((d for d in ctem_sample.DAYS_AGO if d > 0), reverse=True):

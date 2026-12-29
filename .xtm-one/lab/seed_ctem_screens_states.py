@@ -94,7 +94,7 @@ def signal_rows(admin_id: str, peer_id: str | None, now: datetime) -> list[dict]
 
 def version_events(now: datetime) -> list[dict]:
     """The ``versions`` case events of :data:`VERSION_SNAPSHOTS`: a baseline, then one change a day later."""
-    from app.services import ctem_case_version_history as history
+    from app.services.ctem.assets import case_version_history as history
 
     events = []
     before = None
@@ -109,7 +109,7 @@ def version_events(now: datetime) -> list[dict]:
 
 def skipped_run(agent_id: str, peer_id: str, now: datetime) -> dict:
     """The ``AssignmentRun`` columns of the peer's stage run the preflight skipped (#2042)."""
-    from app.services.ctem_module_preflight import NO_MODULE_ACCOUNT
+    from app.services.ctem.scheduling.module_preflight import NO_MODULE_ACCOUNT
 
     at = now - timedelta(minutes=10)
     return {

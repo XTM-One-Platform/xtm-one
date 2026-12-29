@@ -12376,7 +12376,7 @@ def build_agent_builder_tool(
 
     async def _list_platform_events(search: str = "") -> str:
         """The platform events a ``platform_event`` trigger subscribes to."""
-        from app.services import ctem_access
+        from app.services.ctem.core import access as ctem_access
         from app.services.platform_events import catalog
 
         needle = (search or "").strip().lower()

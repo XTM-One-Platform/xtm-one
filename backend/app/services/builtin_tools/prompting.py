@@ -126,7 +126,7 @@ def format_ctem_vertical_line(vertical: str | None) -> str | None:
     from app.core.config import settings
 
     if settings.is_xtm_one:
-        from app.services.ctem_verticals import VERTICAL_LABELS, normalize_vertical
+        from app.services.ctem.core.verticals import VERTICAL_LABELS, normalize_vertical
 
         v = normalize_vertical(vertical)
         return f"\nActive CTEM vertical: {v} ({VERTICAL_LABELS.get(v, v)})."

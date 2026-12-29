@@ -16,8 +16,8 @@
 Offered to the built-in CTEM agents that work a case (``dev-docs/ctem-cases.md``
 section 8): the two loop orchestrators, the Remediation Coordinator and the
 Mobilization Analyst, in XTM One mode, as the person
-the turn or run acts for. The rules are ``services/ctem_cases.py``'s, the
-writes ``services/ctem_cases_store.py``'s: an agent never accepts risk,
+the turn or run acts for. The rules are ``services/ctem/cases/cases.py``'s, the
+writes ``services/ctem/cases/cases_store.py``'s: an agent never accepts risk,
 resolves only with evidence, and every write is a case event with the agent
 as actor. The answers are the API's own shapes (``api/v1/ctem_cases.py``).
 """
@@ -37,9 +37,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CASE_PRIORITIES, CASE_STATES, CLOSED_STATES, RESOLUTION_KINDS
 from app.models.ctem_signal import TRIGGER_PATHS
-from app.services import ctem_copy_simulation as copy_sim
-from app.services import ctem_remediation_decision as _rd
-from app.services.ctem_fixed_version import fixes_of_product
+from app.services.ctem.assets.fixed_version import fixes_of_product
+from app.services.ctem.decisions import remediation_decision as _rd
+from app.services.ctem.validation import copy_simulation as copy_sim
 from app.services.decision_ask import MAX_EFFECT_CHARS as _MAX_EFFECT_CHARS
 from app.services.time_after_write import times_after, write_note
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -53,7 +53,7 @@ from .ctem_retest import RETEST_TOOL, build_retest_tools
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from app.services.ctem_case_history import HistoryRead
+    from app.services.ctem.reporting.case_history import HistoryRead
 
 
 def _option_text(name: str) -> dict[str, Any]:
@@ -411,7 +411,7 @@ def note_not_parsed_hint(remediation_kind: str | None, note: str | None) -> str 
     A case whose fix is no version (``close_exposure``, ``config``, ``restore_control``) is never
     "to validate" for a running version: an IP address or a scanner version in its note is no hint.
     """
-    from app.services import ctem_remediation_decision as decision_rules
+    from app.services.ctem.decisions import remediation_decision as decision_rules
 
     if not decision_rules.checks_versions(remediation_kind):
         return None
@@ -533,7 +533,7 @@ async def _asset_filter(
     in the inventory, then on the visible cases: the view keeps the id of an asset deleted or merged since it was
     built. The next build reads the ids again, and the case is then found by the asset's name alone.
     """
-    from app.services import ctem_cases_view as view_of
+    from app.services.ctem.reporting import cases_view as view_of
     from app.services.inventory import asset_store
 
     wanted = _uuid(text)
@@ -573,7 +573,7 @@ async def resolve_case_id(
     A write passes ``follow_merge=False`` (#4245): a merged-away prefix is then refused with
     its survivor named, as the merged-away full id is, never written on the survivor.
     """
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import cases_store as store
 
     full = _uuid(case_id)
     if full is not None:
@@ -593,7 +593,7 @@ async def resolve_case_id(
         ids = ", ".join(str(m.case_id) for m in merged)
         return None, f"case_id {case_id!r} matches several merged cases: {ids}. Pass the full id."
     # A deleted case's prefix answers its tombstone (#2880), as its full id does (#2328).
-    from app.services.ctem_case_delete import deleted_case_answer, deleted_with_prefix
+    from app.services.ctem.cases.case_delete import deleted_case_answer, deleted_with_prefix
 
     deleted = await deleted_with_prefix(db, str(case_id or ""))
     if len(deleted) == 1:
@@ -645,7 +645,7 @@ async def missing_case_answer(
     A case merged into another answers the survivor, when and by whom, so the caller
     follows it; an id never created (or deleted) keeps ``No case <id>.``.
     """
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import cases_store as store
 
     if wanted is not None and organization_id is not None:
         merged = await store.merged_into(db, wanted, organization_id=organization_id)
@@ -653,7 +653,7 @@ async def missing_case_answer(
             return merged.answer()
     if wanted is not None:
         # Every case tool answers a deleted case's tombstone (#2880), not only the reads (#2328).
-        from app.services.ctem_case_delete import deleted_case_answer
+        from app.services.ctem.cases.case_delete import deleted_case_answer
 
         deleted = await deleted_case_answer(db, wanted)
         if deleted:
@@ -790,10 +790,9 @@ async def _write_failed(exc: BaseException, case_id: object, what: str) -> str:
     from sqlalchemy.exc import SQLAlchemyError
 
     from app.core.db_availability import POOL_BUSY_WRITE_ANSWER, is_pool_timeout
-    from app.services import ctem_cases_store as store
-    from app.services.ctem.cases import recompute_answer
+    from app.services.ctem.cases import case_locks, recompute_answer
 
-    if store.is_lock_wait(exc):
+    if case_locks.is_lock_wait(exc):
         return await recompute_answer.busy_answer_now(case_id)
     # No pooled connection became free in time (#2561): busy too, never a failure.
     if is_pool_timeout(exc):
@@ -1086,7 +1085,7 @@ def case_answer(
     here, so the head and ``asset_table`` agree whatever group serves the tool. The head counts are taken
     once per answer: a second pass would overwrite ``open_at_source_issue_count`` with the table's count.
     """
-    from app.services.ctem_case_asset_table import with_head_counts
+    from app.services.ctem.cases.case_asset_table import with_head_counts
 
     return with_head_counts(_bounded_issues(rendered, offset, limit=limit, fields=fields, extra=extra))
 
@@ -1211,10 +1210,10 @@ async def case_read_extra(
     case not asked yet (#2345), the open decisions the case waits on (#2782) and the case page's
     per-asset table with its provenance (#6307).
     """
-    from app.services import ctem_case_routing as routing
-    from app.services import ctem_case_versions as case_versions
-    from app.services import ctem_gate_order
-    from app.services import ctem_version_match as matching
+    from app.services.ctem.assets import case_versions
+    from app.services.ctem.assets import version_match as matching
+    from app.services.ctem.cases import case_routing as routing
+    from app.services.ctem.decisions import gate_order as ctem_gate_order
 
     if case.remediation_kind == "upgrade" and (not running or not running.get("versions")):
         # No asset reports the product: the case's own signals may name the running version (#3244),
@@ -1223,7 +1222,7 @@ async def case_read_extra(
         if signal:
             history = (running or {}).get("history")
             running = {**signal, "history": history} if history is not None else signal
-    from app.services import ctem_case_asset_table
+    from app.services.ctem.cases import case_asset_table as ctem_case_asset_table
 
     # #6307: one row per asset with the live state per source, and the signals per source, folded as
     # the case page folds them; ``issues`` and ``assets`` stay served (additive) for the existing readers.
@@ -1272,7 +1271,7 @@ async def case_read_extra(
             [{**p, "waiting": True, "asked_at": None} for p in extra["pending_decisions"]],
             getattr(case, "owner_user_id", None),
         )
-    from app.services import ctem_validation_scopes
+    from app.services.ctem.validation import validation_scopes as ctem_validation_scopes
 
     # The scopes a validation offers, with their counts, read without opening a gate (#3052).
     extra["validation_scopes"] = await ctem_validation_scopes.for_case(db, case, rendered)
@@ -1286,8 +1285,8 @@ async def case_read_extra(
 
 async def _ticket_follow_up(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     """The case's ``ticket_follow_up`` (#5620); ``None`` when it holds no open ticket or the read fails."""
-    from app.services import ctem_ticket_behaviors as tb
-    from app.services import ctem_ticketing as tk
+    from app.services.ctem.ticketing import ticket_behaviors as tb
+    from app.services.ctem.ticketing import ticketing as tk
 
     if not isinstance(getattr(case, "tickets", None), list) or not tk.managed_tickets(case):
         return None
@@ -1310,10 +1309,10 @@ async def _title_devices(
 
     The count reads every member; the devices named are those of the members *rendered* for the person.
     """
-    from app.services import ctem_case_title_count as title_count
     from app.services.ctem.assets.asset_keys import asset_key
+    from app.services.ctem.assets.case_devices import case_devices
+    from app.services.ctem.cases import case_title_count as title_count
     from app.services.ctem.scoping import claimed_devices
-    from app.services.ctem_case_devices import case_devices
 
     unread = {"count": None, "note": "The devices of the case could not all be read: the title was not checked."}
     try:
@@ -1444,7 +1443,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     the scope gate reads its scores with that person's OpenCTI and OpenCRQ access, never an agent id's.
 
     They render every case through the acting user's own source read (#11613,
-    ``services/ctem_cases_view.py``): a case with no issue that user sees does
+    ``services/ctem/reporting/cases_view.py``): a case with no issue that user sees does
     not exist for the agent, an issue they cannot see is a Restricted row, and
     a new owner must see the case too. Without a user there is no case.
     """
@@ -1453,7 +1452,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     scope = _uuid(user_id)
 
     async def _context(db: AsyncSession) -> tuple[uuid.UUID | None, str]:
-        from app.services.ctem_verticals import normalize_vertical
+        from app.services.ctem.core.verticals import normalize_vertical
         from app.services.organizations import get_primary
 
         if scope is None:
@@ -1481,8 +1480,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         *lock* (#2373): a write reads the case row locked until its commit, so a
         concurrent write of the same case waits and then reads what this one wrote.
         """
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.reporting import cases_view as view_of
 
         found = await store.get_case(db, case_id, organization_id=org_id, for_update=lock)
         if found is None:
@@ -1503,17 +1502,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         rendered = view_of.hydrate(case, rows, events, view, history_page=_HISTORY_PAGE)
         if rendered is None:
             return None
-        from app.services import ctem_case_history as case_history
+        from app.services.ctem.reporting import case_history
 
         if history is not None:
             # The history alone (#6473), on a case this person is served.
             return case, rows, case_history.history_answer(case, events, view, history, budget=_ANSWER_BUDGET)
         rendered.update(case_history.first_page_facts(events, _HISTORY_PAGE))
-        from app.services import ctem_case_version_history as version_history
+        from app.services.ctem.assets import case_version_history as version_history
 
         # The list's asset-count rule on the single read (#1704), on every event of the case.
         version_history.with_asset_count(rendered, events)
-        from app.services import ctem_ticketing
+        from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
         # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
         await ctem_ticketing.person_ticket_links(db, [rendered])
@@ -1521,7 +1520,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         await view_of.with_case_pir(db, rendered, case)
         # The detection gaps from the whole history (#2393), never the newest page alone.
         rendered["detection_gaps"] = view_of.detection_gaps_of(events)
-        from app.services.ctem_gate_order import pending_evidence_requests
+        from app.services.ctem.decisions.gate_order import pending_evidence_requests
 
         # #6286: the open evidence requests by id and full text, whatever the history page.
         rendered["pending_evidence_requests"] = pending_evidence_requests(events)
@@ -1530,7 +1529,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         rendered["detection_coverage"] = view_of.detection_coverage_of(events)
         # The controls accepted as unmet (#4384): a later simulation's gap on them asks nobody.
         rendered["accepted_controls"] = view_of.accepted_controls_of(events)
-        from app.services import ctem_case_assets as case_assets
+        from app.services.ctem.assets import case_assets
 
         # Each attached host's module ids, rows stored before #2448 included: asset_id is the inventory id.
         await case_assets.enrich_source_ids(db, rendered.get("assets"))
@@ -1553,8 +1552,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
     async def _view_only(db: AsyncSession, rows: list[Any], vertical: str) -> str | None:
         """The refusal of a write on a case the acting person sees only through a CTEM view right (#1748)."""
-        from app.services import ctem_access
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.core import access as ctem_access
+        from app.services.ctem.reporting import cases_view as view_of
 
         if await view_of.acts_on_case(db, str(scope), rows, vertical):
             return None
@@ -1570,8 +1569,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         acts on the case (its owner or a writer); the agent is named in the event's evidence. ``None``
         when written, else the plain reason it was not, for ``unchanged_why``.
         """
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.reporting import cases_view as view_of
 
         if case.state != "accepted_risk":
             return store.REASON_NEEDS_STATE.format(state=case.state)
@@ -1605,8 +1604,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         fields: list[str] | str | None = None,
     ) -> str:
         from app.core.database import async_session
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.reporting import cases_view as view_of
         from app.services.ctem.scoping import case_history as ctem_case_history
 
         if state and state not in _STATES:
@@ -1677,7 +1676,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     offset=0,
                 )
                 rows = matching[start : start + page_size]
-                from app.services import ctem_case_version_history as version_history
+                from app.services.ctem.assets import case_version_history as version_history
 
                 # #6996: a read whose keys the answer leaves out is not made, so a short answer is a cheap one.
                 versions_wanted = options.wants(VERSION_KEYS)
@@ -1689,8 +1688,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     version_history.with_asset_count(row, history.get(uuid.UUID(row["id"]), []))
                     # The case page on the XTM One host (#3063), as get_ctem_case serves it.
                     row["url"] = case_page_url(row["id"])
-                from app.services import ctem_version_match as version_match
-                from app.services import ctem_version_missing as version_missing
+                from app.services.ctem.assets import version_match, version_missing
 
                 # #6705: the machines the open evidence requests ask the version of, as the case read says them.
                 version_missing.with_requests(rows, history)
@@ -1704,7 +1702,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 # #2113), each a count only with the view's condition, so a page is never the org total.
                 scope_block = await case_signal_scope(db, scope, view.signals)
                 scope_block.update(view_of.list_visibility(cases, view))
-                from app.services import ctem_case_routing as routing
+                from app.services.ctem.cases import case_routing as routing
 
                 # A case the catch-up has not asked yet names its place in the backlog (#2345).
                 places: dict[str, dict[str, Any]] = {}
@@ -1743,7 +1741,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         history_id: str = "",
     ) -> str:
         from app.core.database import async_session
-        from app.services.ctem_case_history import history_options
+        from app.services.ctem.reporting.case_history import history_options
 
         if not str(case_id or "").strip():
             return CASE_ID_HINT
@@ -1764,7 +1762,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     return why
                 shown = await _shown(db, wanted, org_id, vertical, history=history)
                 if shown is None:
-                    from app.services.ctem_case_delete import deleted_case_answer
+                    from app.services.ctem.cases.case_delete import deleted_case_answer
 
                     # A deleted case says so, from its audit row (#2328): never a bare miss.
                     return await deleted_case_answer(db, wanted) or await missing_case_answer(
@@ -1772,13 +1770,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 if history is not None:
                     return shown[2] if isinstance(shown[2], str) else _dump(shown[2])
-                from app.services import ctem_case_versions as case_versions
+                from app.services.ctem.assets import case_versions
 
                 # The versions the case's product runs on the assets (#1252), and
                 # what a proposal may claim from them (#1472): blind when unknown.
                 running = await case_versions.for_case(db, shown[0])
                 if running is not None:
-                    from app.services import ctem_case_version_history as version_history
+                    from app.services.ctem.assets import case_version_history as version_history
                     from app.services.ctem.scoping import case_history as ctem_case_history
 
                     # The asset count agrees with the running versions this read serves (#2225).
@@ -1804,10 +1802,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         title: str = "", issue_ids: list[str] | None = None, reason: str = "", inherit: bool = True
     ) -> str:
         from app.core.database import async_session
-        from app.services import ctem_cases as rules
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
         from app.services.ctem.cases import case_publish
+        from app.services.ctem.cases import cases as rules
+        from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.reporting import cases_view as view_of
         from app.services.ctem.scoping import pending_events
 
         try:
@@ -1815,7 +1813,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 org_id, vertical = await _context(db)
                 if org_id is None or scope is None:
                     return "No organization is set up yet: no case can be created."
-                from app.services import ctem_access
+                from app.services.ctem.core import access as ctem_access
 
                 view = await view_of.viewer_view(db, str(scope), vertical)
                 visible = set(view.open_ids)
@@ -1823,7 +1821,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused is not None:
                     # Checked at call time for the person the turn or run acts for (#1748, #2441).
                     return f"Refused: {refused} Nothing was changed."
-                from app.services.ctem_case_split_inherit import Inheritance
+                from app.services.ctem.cases.case_split_inherit import Inheritance
 
                 pending = pending_events.PendingEvents()
                 inherited = Inheritance()
@@ -1850,9 +1848,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 return _dump({"created": created, "inheritance": inherited.answer()})
         except rules.CaseRuleError as exc:
             return f"Refused: {exc}."
-        except Exception:
+        except Exception as exc:
             logger.warning("CTEM case create failed", exc_info=True)
-            return "Error: the case could not be created right now. Say so; nothing was changed."
+            return await _write_failed(exc, store.SPLIT_SOURCE, "the case could not be created")
 
     async def _update(
         case_id: str = "",
@@ -1885,12 +1883,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         priority: str = "",
     ) -> str:
         from app.core.database import async_session
-        from app.services import ctem_case_side_findings as side
-        from app.services import ctem_case_write_guard as write_guard
-        from app.services import ctem_cases as rules
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
-        from app.services import ctem_patch_case_title as case_title
         from app.services.ctem.cases import (
             case_facts,
             case_fixes,
@@ -1905,9 +1897,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             review_gate,
             side_finding_record,
         )
+        from app.services.ctem.cases import case_side_findings as side
+        from app.services.ctem.cases import case_write_guard as write_guard
+        from app.services.ctem.cases import cases as rules
+        from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.cases import patch_case_title as case_title
         from app.services.ctem.cases import threat_package as ctem_threat_package
         from app.services.ctem.core import check_results
         from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+        from app.services.ctem.reporting import cases_view as view_of
         from app.services.ctem.scoping import case_history as ctem_case_history
         from app.services.ctem.scoping import loop_requests, pending_events, same_upgrade
 
@@ -2004,7 +2002,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     isinstance(evidence_request, dict)
                     and str(evidence_request.get("status") or "").strip() == "answered"
                 ):
-                    from app.services.ctem_gate_order import answered_evidence_request
+                    from app.services.ctem.decisions.gate_order import answered_evidence_request
 
                     # #6286: an answer names one open request (by id, text or the refusal's prefix) and is
                     # written with that request's full text, so every reader pairing by text clears it;
@@ -2022,7 +2020,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 # #6126: True once a reason sent alone edited the accepted reason (listed in changed).
                 reason_edited = False
                 if isinstance(gate, dict) and str(gate.get("outcome") or "") in ("waited", "passed_automatically"):
-                    from app.services.ctem_gate_order import (
+                    from app.services.ctem.decisions.gate_order import (
                         close_at_scoping_refusal,
                         evidence_pending_refusal,
                         pending_evidence_requests,
@@ -2056,7 +2054,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         raise rules.CaseRuleError(bound_refusal)
                 if isinstance(gate, dict) and str(gate.get("outcome") or "") == "waited":
                     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
-                    from app.services import ctem_gate_order
+                    from app.services.ctem.decisions import gate_order as ctem_gate_order
 
                     if str(gate.get("key") or "").strip() not in CTEM_GATE_KEYS:
                         raise rules.CaseRuleError(
@@ -2073,7 +2071,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     if refusal:
                         raise rules.CaseRuleError(refusal)
                 elif str(state or "").strip() == "waiting_decision" and case.state != "waiting_decision":
-                    from app.services import ctem_gate_order
+                    from app.services.ctem.decisions import gate_order as ctem_gate_order
 
                     # An agent's move to waiting_decision names a decision the page can show (#2782):
                     # one open needs_human item keyed ctem:<x>:<case id>, checked before any write.
@@ -2082,7 +2080,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                     if refusal:
                         raise rules.CaseRuleError(refusal)
-                from app.services import ctem_gate_order
+                from app.services.ctem.decisions import gate_order as ctem_gate_order
 
                 wait_warning: str | None = None
                 if note and ctem_gate_order.announces_person_wait(note):
@@ -2109,7 +2107,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # The API's rule (#5246, #5271): a team with an active manager or member, one of
                     # whom sees the case's issues; it owns the case alone, the person cleared.
                     from app.api.v1.ctem_cases import NO_ACTIVE_MEMBER_MESSAGE, check_team_sees
-                    from app.services import ctem_case_owner as owner_of
+                    from app.services.ctem.cases import case_owner as owner_of
 
                     team = await owner_of.team_of(db, team_id)
                     if team is None:
@@ -2125,7 +2123,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 accepting = str(state or "").strip() == "accepted_risk"
                 acceptance = None
                 if accepting:
-                    from app.services.ctem_gate_answer import ANSWERED_ACCEPT_EVIDENCE, answered_acceptance
+                    from app.services.ctem.decisions.gate_answer import ANSWERED_ACCEPT_EVIDENCE, answered_acceptance
 
                     accept_reason, accept_until, acceptance = await answered_acceptance(
                         db, case, decision_item_id, now=datetime.now(UTC)
@@ -2138,7 +2136,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 # from that answered decision, checked for provenance only; the agent read the words by meaning.
                 # #6506, #6601: the close option they chose counts the same for a resolved close: it never stands
                 # for the passing re-test of a mitigated case.
-                from app.services import ctem_close_decision as close_decision
+                from app.services.ctem.decisions import close_decision
 
                 decided_in_words_by: str | None = None
                 applied_decision: str | None = None
@@ -2150,7 +2148,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     and str(decision_item_id or "").strip()
                     and str(state or "").strip() in ("resolved", "mitigated_watching")
                 ):
-                    from app.services.ctem_gate_answer import ANSWERED_ACCEPT_EVIDENCE, answered_close
+                    from app.services.ctem.decisions.gate_answer import ANSWERED_ACCEPT_EVIDENCE, answered_close
 
                     closer, in_words, decided = await answered_close(
                         db, case, decision_item_id, not_relevant=not_relevant
@@ -2344,7 +2342,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 gated = False
                 if applied_change is not None or treatment_plan is not None:
-                    from app.services.ctem_gate_order import waits_on_gate
+                    from app.services.ctem.decisions.gate_order import waits_on_gate
 
                     # #5115: a plan or an applied change under an open gate never takes the case out of
                     # waiting_decision; the event is written and the gate's answer sets the next state.
@@ -2352,9 +2350,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if applied_change is not None:
                     change_record.record_applied_change(db, case, applied_change, actor=agent_id, gated=gated)
                 if evidence_request is not None:
+                    from app.services.ctem.assets.case_assets import evidence_host_parts
                     from app.services.ctem.cases.evidence_requests import NO_READER
-                    from app.services.ctem_case_assets import evidence_host_parts
-                    from app.services.ctem_gate_order import unconfirmed_warning
+                    from app.services.ctem.decisions.gate_order import unconfirmed_warning
 
                     # The request parks the case on the person asked, its last answer resumes scoping.
                     evidence_waits.record_evidence_request(db, case, evidence_request, actor=agent_id, history=before)
@@ -2366,7 +2364,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         str(evidence_request.get("status") or "").strip() == "answered"
                         and case.state == "waiting_decision"
                     ):
-                        from app.services.ctem_gate_answer import hand_back_after_evidence
+                        from app.services.ctem.decisions.gate_answer import hand_back_after_evidence
 
                         # #5892: a case parked by a gate already answered goes back once nothing a person owes is left.
                         history = (await ctem_case_history.events_of(db, [case.id])).get(case.id, [])
@@ -2389,7 +2387,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     ):
                         unchanged.append("request_loop")
                 if threat_package is not None:
-                    from app.services import ctem_threat_package_live as package_live
+                    from app.services.ctem.validation import threat_package_live as package_live
 
                     # A Grouping page is recorded only once the Grouping is in OpenCTI's live
                     # graph, read with the acting user's own access (#1547), and only once the
@@ -2407,7 +2405,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         db, case, threat_package, case_facts.threat_package_of(history), actor=agent_id
                     )
                 if scenario is not None:
-                    from app.services import ctem_validation_scenario as case_scenario
+                    from app.services.ctem.validation import validation_scenario as case_scenario
 
                     history = (await ctem_case_history.events_of(db, [case.id])).get(case.id, [])
                     case_scenario.record_scenario(
@@ -2423,7 +2421,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 await case_publish.publish_pending(owner_events)
                 held_answers: list[dict[str, Any]] = []
                 if relevance is not None:
-                    from app.services.ctem_held_close import apply_held_answers
+                    from app.services.ctem.decisions.held_close import apply_held_answers
 
                     # #6580: a close held for joined signals applies once this score says nothing changed.
                     held_answers = await apply_held_answers(case.id)
@@ -2452,7 +2450,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     from app.services.work_item_case_decision_fold import settle_refiled_after_answer
 
                     await settle_refiled_after_answer(case.id)
-                from app.services.ctem_case_due import due_of
+                from app.services.ctem.cases.case_due import due_of
 
                 warned = [w for w in (exposure_warning, wait_warning) if w]
                 return _dump(
@@ -2547,13 +2545,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         weakness: bool | None = None,
     ) -> str:
         from app.core.database import async_session
-        from app.services import ctem_cases as rules
-        from app.services import ctem_exposure_rescan as rescan
-        from app.services import ctem_reachability_control as reach
         from app.services.ctem.cases import case_publish, validation_record
+        from app.services.ctem.cases import cases as rules
         from app.services.ctem.core.check_results import PASSING_RESULTS
+        from app.services.ctem.scoping import exposure_rescan as rescan
         from app.services.ctem.scoping import pending_events
-        from app.services.ctem_signals import canonical_provider
+        from app.services.ctem.signals.signals import canonical_provider
+        from app.services.ctem.validation import reachability_control as reach
 
         # #5629: a vendor or product form of an integration (``microsoft_defender_tvm``, ``mde``) is stored
         # under the integration's key, so the case page draws its name and logo; any other name as written.
@@ -2626,7 +2624,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 # the events this call writes are both taken from it, so the post-commit read stays the
                 # only other history read and its failure never fails the answer (#2473).
                 history_before: list[Any] | None = None
-                from app.services import ctem_validation_scenario as scenario_mod
+                from app.services.ctem.validation import validation_scenario as scenario_mod
 
                 if scenario_mod.runs_scenario(provider):
                     from app.services.ctem.scoping import case_history as ctem_case_history
@@ -2637,7 +2635,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # #5432: the techniques of the launch this validation refers to (its simulation id).
                     # #5720: what that launch executed, read now from its inject statuses: an inject that
                     # ended in ERROR or TIMEOUT, or never started, is not played.
-                    from app.services import ctem_validation_window as window_mod
+                    from app.services.ctem.validation import validation_window as window_mod
 
                     launch = scenario_mod.launch_of(history_before, ref)
                     executions, unread = await window_mod.executions_at_record(
@@ -2787,7 +2785,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         f"observed_at {newest.get('observed_at')} read from the reference; pass observed_at "
                         "when the source states it"
                     )
-                from app.services.ctem_execution_failure_link import open_failure_ids
+                from app.services.ctem.validation.execution_failure_link import open_failure_ids
 
                 try:
                     faults = await open_failure_ids(db, case.id)
@@ -2828,7 +2826,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
     async def _ticket(case_id: str, integration: str = "", key: str = "", url: str = "", status: str = "open") -> str:
         from app.core.database import async_session
-        from app.services import ctem_cases as rules
+        from app.services.ctem.cases import cases as rules
         from app.services.ctem.cases import ticket_record
 
         bad_id = case_id_shape_error(case_id)
@@ -2856,11 +2854,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 case = shown[0]
                 state_before = case.state
                 known = {e.id for e in (await ctem_case_history.events_of(db, [case.id])).get(case.id, [])}
-                from app.services import ctem_ticketing
+                from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
                 # The declared ticketing integration is stored by its id, so the sync adopts the ticket (#3112).
                 integration = await ctem_ticketing.declared_integration_key(db, case, integration)
-                from app.services.ctem_gate_order import waits_on_gate
+                from app.services.ctem.decisions.gate_order import waits_on_gate
 
                 # #4974: a ticket written under an open gate leaves the case in waiting_decision.
                 ticket_record.record_ticket(
@@ -2899,10 +2897,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         summary: str = "",
     ) -> str:
         from app.core.database import async_session
-        from app.services import ctem_cases as rules
-        from app.services import ctem_remediation_decision as decision_rules
+        from app.services.ctem.cases import cases as rules
         from app.services.ctem.cases import decision_notes, risk_facts
         from app.services.ctem.cases import threat_package as ctem_threat_package
+        from app.services.ctem.decisions import remediation_decision as decision_rules
         from app.services.ctem.risks import case_events
         from app.services.ctem.scoping import case_history as ctem_case_history
 
@@ -2984,7 +2982,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 waits, by, level = await _gate_state(db, case)
                 history: list[Any] | None = None
                 if figures:
-                    from app.services.ctem_cases_view import risk_of
+                    from app.services.ctem.reporting.cases_view import risk_of
 
                     # #5564: never a gate on pricing. A risk record already on the case prices the
                     # recommended option; none at all means the Risk step was skipped, and the card says so.
@@ -3128,7 +3126,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         fleet that does not declare the gate: it waits (fail closed). The level lets only Full
         autonomous pass an irreversible option or one with preconditions (#2947).
         """
-        from app.services import ctem_case_routing
+        from app.services.ctem.cases import case_routing as ctem_case_routing
         from app.services.ctem.cases import decision_notes
         from app.services.fleet_autonomy import effective_level, fleet_autonomy_for_run, gate_waits
         from app.services.fleet_runs import home_fleet_defaults_of
@@ -3177,7 +3175,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
     async def _figure_currency(db: AsyncSession, org_id: uuid.UUID | None, given: str) -> Any:
         """The figures' currency (*given*, else the profile's) and its reference rate into the profile's (#3068)."""
-        from app.services import ctem_remediation_decision as decision_rules
+        from app.services.ctem.decisions import remediation_decision as decision_rules
         from app.services.organization import profile as org_context
 
         profile = await _currency(db, org_id)
@@ -3200,8 +3198,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from sqlalchemy import select
 
         from app.models.agent import Agent
-        from app.services import ctem_access
         from app.services.ctem.cases import decision_route
+        from app.services.ctem.core import access as ctem_access
 
         if case is not None:
             route = await decision_route.route_decision(db, case)
@@ -3232,9 +3230,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         *summary* is the case facts (#4793): they lead the card and the item description, the gate's
         internals (its key, level and fleet) stay in one trailing references line.
         """
-        from app.services import ctem_remediation_decision as decision_rules
         from app.services.company_managed_writes import agent_writer
         from app.services.ctem.cases import decision_notes
+        from app.services.ctem.decisions import remediation_decision as decision_rules
         from app.services.work_item import create_work_item
 
         ask = decision_rules.decision_ask(
@@ -3323,10 +3321,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ):
             return "Refused: move_to and adopt_url each go alone, without create, relink_key, recreate or detach."
         from app.core.database import async_session
-        from app.services import ctem_ticketing
         from app.services.ctem.cases import case_publish, remediation_preconditions
+        from app.services.ctem.cases.cases import CaseRuleError
         from app.services.ctem.scoping import pending_events
-        from app.services.ctem_cases import CaseRuleError
+        from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
         bad_id = case_id_shape_error(case_id)
         if bad_id:
@@ -3459,8 +3457,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """
         from app.core.database import async_session
         from app.models.user import User
-        from app.services import ctem_cases as rules
         from app.services.ctem.cases import case_merge
+        from app.services.ctem.cases import cases as rules
 
         raw = [str(c) for c in case_ids or []]
         bad_id = case_id_shape_error(target_id, "target_id") or next(
@@ -3529,7 +3527,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """Delete cases as the acting administrator (#1723); a dry run (default) writes nothing."""
         from app.core.database import async_session
         from app.models.user import User
-        from app.services import ctem_case_delete as case_delete
+        from app.services.ctem.cases import case_delete
 
         raw = [str(c) for c in case_ids or []]
         bad_id = next((case_id_shape_error(c, "case_ids") for c in raw if case_id_shape_error(c)), "")
@@ -3585,8 +3583,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """Re-scope open cases as the acting administrator (#4181), as POST /ctem-cases/rescope."""
         from app.core.database import async_session
         from app.models.user import User
-        from app.services import ctem_case_rescope as rescope
         from app.services.ctem.cases import case_publish, case_rescope_run
+        from app.services.ctem.cases import case_rescope as rescope
 
         raw = [str(c) for c in case_ids or []]
         bad_id = next((case_id_shape_error(c, "case_ids") for c in raw if case_id_shape_error(c)), "")
@@ -3608,7 +3606,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if why:
                     return why
                 try:
-                    from app.services import ctem_stale_signal_rescope as caseless
+                    from app.services.ctem.cases import stale_signal_rescope as caseless
 
                     # #4283: the stale_asset signals that opened no case, first page (the route pages them).
                     signals = (
@@ -3650,8 +3648,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """
         from app.core.database import async_session
         from app.models.user import User
-        from app.services import ctem_case_demo
-        from app.services import ctem_cases_store as store
+        from app.services.ctem.cases import case_demo as ctem_case_demo
+        from app.services.ctem.cases import cases_store as store
 
         bad_id = case_id_shape_error(case_id)
         if bad_id:
@@ -3750,8 +3748,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """
         from app.core.database import async_session
         from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.reporting import cases_view as view_of
 
         if action not in ("propose", "answer", "accept", "rule_change"):
             return "action is propose, answer, accept or rule_change."
@@ -3794,7 +3792,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return "outcome is the answer the person gave (done, declined, deferred)."
         if action == "propose":
             # #6665: a control no registered security platform can score expired unmeasured: never a gap.
-            from app.services.ctem_validation_window import measured_gap
+            from app.services.ctem.validation.validation_window import measured_gap
 
             controls, unmeasured = await measured_gap(user_id, validation_provider, inject, controls)
             if unmeasured:
@@ -4062,8 +4060,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         rule: a second gap on the same rule, from another technique or another case, joins it.
         """
         from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
-        from app.services import ctem_cases_view as view_of
         from app.services.ctem.cases import threat_package as ctem_threat_package
+        from app.services.ctem.reporting import cases_view as view_of
 
         rule_key = production_change_rule_key(rule_id)
         action = response_action[:300]
@@ -4462,8 +4460,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         per control (:func:`production_change_control_key`) lists every case and technique needing it.
         """
         from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
-        from app.services import ctem_cases_view as view_of
         from app.services.ctem.cases import threat_package as ctem_threat_package
+        from app.services.ctem.reporting import cases_view as view_of
 
         control_key = production_change_control_key(prevention)
         detail = {**detail, "prevention_change": prevention, "production_change_key": control_key}
@@ -4724,7 +4722,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         techniques of one asset sharing a root cause and a remediation are one card.
         """
         from app.agents.openaev_detection_desk import CONFIGURATION_PREFIX, REMEDIATION_PREFIX
-        from app.services.ctem_detection_gap_merge import case_gap_item_key, fix_fingerprint
+        from app.services.ctem.cases.detection_gap_merge import case_gap_item_key, fix_fingerprint
 
         if decision_key.startswith(REMEDIATION_PREFIX) and not decision_key.startswith(CONFIGURATION_PREFIX):
             fix = fix_fingerprint(remediation) if asset and str(remediation or "").strip() else ""
@@ -4754,7 +4752,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         no decision item, no person card, and the case's detection figure counts the direct read.
         """
         from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.reporting import cases_view as view_of
 
         now = datetime.now(UTC)
         score, source = view_of.parse_collector_score(evidence_text)
@@ -4842,7 +4840,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         filed: dict[str, Any], detail: dict[str, Any], before: dict[str, Any] | None
     ) -> tuple[str, dict[str, Any] | None, dict[str, Any]]:
         """The note, the payload and the card fields a new sighting writes on the gap item *filed*, as read."""
-        from app.services.ctem_detection_gap_merge import refresh_drafted_rule
+        from app.services.ctem.cases.detection_gap_merge import refresh_drafted_rule
 
         technique = f", technique {detail['technique']}" if detail.get("technique") else ""
         lines = [
@@ -4885,7 +4883,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         in-place ask update a waiting gate allows); a technique that came with another control is named
         as one "Done" does not cover.
         """
-        from app.services.ctem_detection_gap_merge import corrected_gap_ask, gap_card_title, gap_done_effect
+        from app.services.ctem.cases.detection_gap_merge import corrected_gap_ask, gap_card_title, gap_done_effect
 
         technique = str(detail.get("technique") or "").strip()
         if not technique or technique in before:
@@ -4907,7 +4905,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
     def _gap_controls(missing: Any) -> tuple[list[str], list[str]]:
         """The gap's missing controls, known ones in order (#4384), and the unknown values named."""
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.reporting import cases_view as view_of
 
         values = [missing] if isinstance(missing, str) else list(missing or [])
         names = [str(v or "").strip().lower() for v in values if str(v or "").strip()]
@@ -4928,8 +4926,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         The case's own acceptances and those of every other case of the organization on the same
         asset and technique (a copy simulation recorded on a new case honours them too).
         """
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.reporting import cases_view as view_of
         from app.services.ctem.scoping import case_history as ctem_case_history
 
         technique = str(technique or "").strip()
@@ -4959,8 +4957,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         The acceptance is recorded as evidence on the newest case that accepted it.
         """
         from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.reporting import cases_view as view_of
 
         accepted = await _accepted_on(db, org_id, asset, technique, controls)
         if not accepted:
@@ -4995,7 +4993,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """
         from app.core.database import async_session
         from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.reporting import cases_view as view_of
 
         if not str(case_id or "").strip() or not asset or not technique or not controls:
             return "accept needs case_id, asset_id, technique and missing (the controls accepted as unmet)."
@@ -5063,7 +5061,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
     async def _copied_scenario(db: AsyncSession, case: Any, simulation_id: str) -> str | None:
         """The scenario *simulation_id* copies when *case* ran it in its validation (#4377), else ``None``."""
-        from app.services.ctem_case_delete import case_simulations
+        from app.services.ctem.cases.case_delete import case_simulations
 
         if simulation_id in case_simulations(case):
             return None
@@ -5085,7 +5083,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         the rule ``case_ids_for_validation_ref`` applies on the path without a case id.
         A refusal lists the validation references the case holds, raw.
         """
-        from app.services.ctem_case_delete import case_simulations
+        from app.services.ctem.cases.case_delete import case_simulations
 
         simulation = str(simulation_id or "").strip()
         if not simulation or not str(case_id or "").strip():
@@ -5143,8 +5141,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         that takes in the gap's asset (tenant-wide or that asset). Related: same technique, another
         asset scope: the card names them and never recommends deploying the draft.
         """
-        from app.services import ctem_cases_view as view_of
         from app.services.ctem.cases import case_facts
+        from app.services.ctem.reporting import cases_view as view_of
         from app.services.ctem.scoping import case_history as ctem_case_history
         from app.services.work_item_case_decision_fold import approved_mobilize_changes
 
@@ -5179,7 +5177,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     ) -> str:
         """A gap the case already fixed (#6043): its event linked to the fix and answered covered, no card."""
         from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.reporting import cases_view as view_of
 
         words = "; ".join(_fix_words(c) for c in covered)
         for to_value, reason, evidence in (
@@ -5222,7 +5220,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         """
 
         from app.services.company_managed_writes import agent_writer
-        from app.services.ctem_detection_gap_merge import (
+        from app.services.ctem.cases.detection_gap_merge import (
             corrected_gap_ask,
             gap_card_title,
             gap_done_effect,
@@ -5325,9 +5323,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     async def _header_texts(only_needing: bool = True, limit: int = 20, offset: int = 0) -> str:
         """The header texts of the cases the acting person sees, open and closed (#5284)."""
         from app.core.database import async_session
-        from app.services import ctem_case_header_rewrite as header
-        from app.services import ctem_cases_store as store
-        from app.services import ctem_cases_view as view_of
+        from app.services.ctem.cases import case_header_rewrite as header
+        from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.reporting import cases_view as view_of
         from app.services.ctem.scoping import case_history as ctem_case_history
 
         page_size = max(1, min(int(limit or 20), 50))
@@ -5367,7 +5365,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     async def _rewrite_header(case_id: str = "", texts: dict[str, Any] | None = None) -> str:
         """Rewrite the header texts of one case, audited on its history (#5284)."""
         from app.core.database import async_session
-        from app.services import ctem_case_header_rewrite as header
+        from app.services.ctem.cases import case_header_rewrite as header
         from app.services.ctem.scoping import case_history as ctem_case_history
 
         if not str(case_id or "").strip():

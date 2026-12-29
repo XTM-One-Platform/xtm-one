@@ -98,7 +98,7 @@ def build_ctem_repair_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
     async def _passes(limit: int = 10) -> str:
         """The latest attack surface passes, as GET /ctem-signals/attack-surface/passes."""
         from app.core.database import async_session
-        from app.services import ctem_attack_surface as surface
+        from app.services.ctem.surface import attack_surface as surface
 
         try:
             bounded = max(1, min(int(limit or 10), surface.MAX_PASSES))

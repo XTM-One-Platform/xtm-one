@@ -15,7 +15,7 @@
 
 ``record_ctem_signal``, ``record_ctem_signals`` (a sweep's rows in one call, #1726)
 and ``list_ctem_signals`` act for the person the turn
-or run acts for, through ``services/ctem_signals.py`` (the API's rules and
+or run acts for, through ``services/ctem/signals/signals.py`` (the API's rules and
 shapes). XTM One mode only. Granted to the built-in CTEM agents of
 :data:`CTEM_SIGNAL_AGENT_SLUGS`: the orchestrators and analysts that see a
 trigger first; the seeded fleets are rewired to use them in a later step of
@@ -75,7 +75,7 @@ def facts_read(evidence: Any) -> list[str]:
     ``fixes`` counts only when one of its entries names a product and a fixed version.
     """
     from app.services.ctem.assets.signal_facts import signal_fixes_of
-    from app.services.ctem_scope_gate import evidence_read_keys
+    from app.services.ctem.scoping.scope_gate import evidence_read_keys
 
     if not isinstance(evidence, dict):
         return []
@@ -96,7 +96,7 @@ _PIR_DESK_PREFIX = "pir-desk:"
 def evidence_hint(evidence: Any, decision: Any, dedupe_key: object = "") -> str | None:
     """#2171: the line answered when the gate left the signal unresolved and *evidence* holds no key
     it reads, else ``None``. #5525: a ``pir-desk:`` key the gate does not recognise is named first."""
-    from app.services.ctem_scope_gate import evidence_read_keys
+    from app.services.ctem.scoping.scope_gate import evidence_read_keys
 
     code = decision.get("reason_code") if isinstance(decision, dict) else None
     if code != "subject_unresolved":
@@ -235,9 +235,9 @@ def signal_sources_report(
     ``reader_failing`` is true on a path when a ``last_run`` there ended on an error or a source used there has a
     gap. ``status`` is the page's and says neither.
     """
+    from app.services.ctem.signals.signal_sources import path_sources, path_status
+    from app.services.ctem.signals.signals import silent_reason, source_activity
     from app.services.ctem.signals.source_paths import PATH_SOURCES
-    from app.services.ctem_signal_sources import path_sources, path_status
-    from app.services.ctem_signals import silent_reason, source_activity
     from app.services.exposure_finding_inventory import reader_covers
 
     paths: list[dict[str, Any]] = []
@@ -302,7 +302,7 @@ async def reader_scope(db: Any, user_id: uuid.UUID, *, agent_reach: bool = True)
     """
     from app.api.v1.helpers import agent_tool_admin_bypass
     from app.models.user import User
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
     from app.services.health.identity import in_health_reach
 
     user = await db.get(User, user_id)
@@ -393,7 +393,7 @@ async def joined_fields(db: Any, row: Any, *, created: bool) -> dict[str, Any]:
     ``{}`` on a first sighting; the case, its state and how to record a different finding apart only when the
     signal is (or was, before a changed claim sent it back to the gate) in a case. Read before the gate runs.
     """
-    from app.services import ctem_case_side_findings as side
+    from app.services.ctem.cases import case_side_findings as side
 
     if created:
         return {}
@@ -426,7 +426,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         **_ignored: Any,
     ) -> Any:
         """One row as a ``SignalInput``; :class:`SignalError` on a bad date."""
-        from app.services import ctem_signals as signals
+        from app.services.ctem.signals import signals
 
         try:
             text = str(observed_at or "")
@@ -456,9 +456,9 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         A repeated dedupe key (in the batch or already stored) only moves last_seen_at.
         """
         from app.core.database import async_session
-        from app.services import ctem_signals as store
         from app.services.ctem.cases import case_publish, signal_admission, signal_record
-        from app.services.ctem_loop_stream import publish_signal_update
+        from app.services.ctem.core.loop_stream import publish_signal_update
+        from app.services.ctem.signals import signals as store
         from app.services.organizations import get_primary
 
         rows_in = signals
@@ -556,9 +556,9 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         dedupe_key: str = "",
     ) -> str:
         from app.core.database import async_session
-        from app.services import ctem_signals as signals
         from app.services.ctem.cases import signal_record
-        from app.services.ctem_loop_stream import publish_signal_update
+        from app.services.ctem.core.loop_stream import publish_signal_update
+        from app.services.ctem.signals import signals
         from app.services.organizations import get_primary
 
         if scope is None:
@@ -639,7 +639,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         fields: list[str] | str | None = None,
     ) -> str:
         from app.core.database import async_session
-        from app.services import ctem_signals as signals
+        from app.services.ctem.signals import signals
         from app.services.organizations import get_primary
 
         if scope is None:
@@ -735,10 +735,10 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         """The page's activity reads under the reader's scope (#3042), ``{}`` with no organization."""
         from datetime import timedelta
 
-        from app.services import ctem_signal_purge
-        from app.services import ctem_signals as signals
-        from app.services.ctem_attack_surface import quiet_reasons
-        from app.services.ctem_inventory_staleness import last_outcome
+        from app.services.ctem.cases.inventory_staleness import last_outcome
+        from app.services.ctem.scheduling import signal_purge as ctem_signal_purge
+        from app.services.ctem.signals import signals
+        from app.services.ctem.surface.attack_surface import quiet_reasons
         from app.services.organizations import get_primary
 
         primary = await get_primary(db)
@@ -788,8 +788,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
 
     async def _list_sources(trigger_path: str = "") -> str:
         from app.core.database import async_session
+        from app.services.ctem.signals.signal_sources import bound_sources, provider_integrations
         from app.services.ctem.signals.source_paths import PATH_SOURCES
-        from app.services.ctem_signal_sources import bound_sources, provider_integrations
 
         if scope is None:
             return "No user: there are no signal sources to read."
@@ -807,7 +807,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             logger.warning("CTEM signal sources list failed", exc_info=True)
             return "Error: the signal sources could not be read right now. Say so; do not guess their state."
 
-    from app.services.ctem_signals import SIGNAL_FILTER_STATES
+    from app.services.ctem.signals.signals import SIGNAL_FILTER_STATES
 
     executor = CallableToolExecutor()
     executor.register("record_ctem_signal", _record)

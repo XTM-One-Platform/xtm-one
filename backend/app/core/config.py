@@ -2769,7 +2769,7 @@ class Settings(BaseSettings):
     #     Observability wins. 0 (or negative) keeps every run.
     assignment_run_retention_days: int = 90
 
-    # --- CTEM signal retention (#2581, services/ctem_signal_retention.py) ---
+    # --- CTEM signal retention (#2581, services/ctem/scheduling/signal_retention.py) ---
     #   - A signal the scope gate discarded is deleted by the hourly retention
     #     pass once not seen (``last_seen_at``) for this many days; a later
     #     sighting records it again through the gate. A signal a person
@@ -2798,14 +2798,14 @@ class Settings(BaseSettings):
     #     0 makes every passive exposure read not conclusive.
     ctem_passive_exposure_max_age_days: int = 7
 
-    # --- CTEM coverage watchdog (#4964, services/ctem_coverage_watchdog.py) ---
+    # --- CTEM coverage watchdog (#4964, services/ctem/validation/coverage_watchdog.py) ---
     #   - A case whose security coverage was requested this many minutes ago with
     #     no OpenAEV scenario recorded gets one case note and one blind-spot
     #     finding. 0 turns the watchdog off; the validation card of such a case
     #     never offers a launch whatever this value.
     ctem_coverage_scenario_watchdog_minutes: int = 30
 
-    # --- CTEM TLS version floor (#4790, services/ctem_surface_crypto.py) ---
+    # --- CTEM TLS version floor (#4790, services/ctem/surface/surface_crypto.py) ---
     #   - The lowest protocol version the policy accepts (TLS 1.2, TLS 1.3). A
     #     service now accepting a lower version than before is a crypto drift
     #     only when that version is below this floor; above it the new posture

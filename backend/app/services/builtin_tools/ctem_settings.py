@@ -132,7 +132,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
 
     async def _gate(db: Any) -> tuple[Any, str]:
         from app.core.config import settings
-        from app.services import ctem_access
+        from app.services.ctem.core import access as ctem_access
         from app.services.organizations import get_primary
 
         if settings.is_copilot_like:
@@ -193,7 +193,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
                 primary, stop = await _gate(db)
                 if stop:
                     return stop
-                from app.services import ctem_ticket_behaviors as tb
+                from app.services.ctem.ticketing import ticket_behaviors as tb
 
                 profile = await _profile(db, primary.id)
                 answer = {name: _dump(getattr(profile, name, None)) for name in CASES_FIELDS}
@@ -306,7 +306,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         )
 
     async def _behavior_rows(db: Any, organization_id: uuid.UUID) -> list[Any]:
-        from app.services import ctem_ticket_behaviors as tb
+        from app.services.ctem.ticketing import ticket_behaviors as tb
 
         rows = await tb.rows(db, organization_id)
         return sorted(rows, key=lambda r: (not r.is_default, (r.name or "").casefold(), str(r.id)))
@@ -318,10 +318,10 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         from app.core.config import settings
         from app.core.database import async_session
         from app.models.user import User
-        from app.services import ctem_ticket_behaviors as tb
         from app.services.audit import log_audit
-        from app.services.ctem_ticketing import target_problem
-        from app.services.ctem_ticketing_targets import rebind_ticketing_capability
+        from app.services.ctem.ticketing import ticket_behaviors as tb
+        from app.services.ctem.ticketing.ticketing import target_problem
+        from app.services.ctem.ticketing.ticketing_targets import rebind_ticketing_capability
 
         if settings.is_copilot_like:
             return COPILOT

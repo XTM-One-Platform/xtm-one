@@ -1601,7 +1601,7 @@ async def _ensure_ctem_signal_filter_keys() -> None:
     As for the finding counts below: a fresh install never runs the migration body, a later boot finds the trigger
     with a catalog read and takes no lock, a database without ``ctem_signals`` has nothing to keep.
     """
-    from app.services import ctem_signal_filter_keys
+    from app.services.ctem.signals import signal_filter_keys as ctem_signal_filter_keys
 
     async with engine.begin() as conn:
         has_table = (await conn.execute(text("SELECT to_regclass('ctem_signals') IS NOT NULL"))).scalar()
