@@ -25332,6 +25332,7 @@
   "{count, plural, one {Record the fix of Windows build line {lines}, or accept the risk on those devices.} other {Record the fixes of Windows build lines {lines}, or accept the risk on those devices.}}": "{count, plural, one {Registre la corrección de la rama de compilación de Windows {lines}, o acepte el riesgo en esos dispositivos.} other {Registre las correcciones de las ramas de compilación de Windows {lines}, o acepte el riesgo en esos dispositivos.}}",
   "Read those devices (an inventory sync or a retest), or set them apart.": "Lea esos dispositivos (una sincronización del inventario o una nueva prueba), o apártelos.",
   "Answer the pending evidence requests of the case.": "Responda a las solicitudes de evidencia pendientes del caso.",
+  "{answer} {step}": "{answer} {step}",
   "{count, plural, one {At least {matched} device matched by software name, {shown} listed here} other {At least {matched} devices matched by software name, {shown} listed here}}": "{count, plural, one {Al menos {matched} dispositivo coincide por nombre de software, {shown} en esta lista} other {Al menos {matched} dispositivos coinciden por nombre de software, {shown} en esta lista}}",
   "Have those devices report again or retest them, else set them apart or accept the risk.": "Haga que esos dispositivos vuelvan a comunicarse o vuelva a probarlos; si no, apártelos o acepte el riesgo.",
   "What closes this case: {text}": "Qué cierra este caso: {text}",
