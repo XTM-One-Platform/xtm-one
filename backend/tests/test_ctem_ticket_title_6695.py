@@ -19,9 +19,9 @@ import pytest
 from app.integrations.providers.github import ticketing as gh_tk
 from app.integrations.providers.jira import ticketing as jira_tk
 from app.integrations.providers.servicenow import ticketing as sn_tk
+from app.services.ctem.core import case_tickets
 from app.services.ctem.ticketing import ticket_contract as contract
 from app.services.ctem.ticketing import ticket_ownership as ownership
-from app.services.ctem.ticketing import ticket_state
 from app.services.ctem.ticketing import ticketing as tk
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticket_leave_shared_6692 import (  # noqa: F401 (world is a fixture)
@@ -309,7 +309,7 @@ async def test_a_moved_ticket_keeps_the_title_it_was_closed_with(world: World, i
     a.title = NEW
     await tk._move_ticket(world.db, a, BEHAVIORS, a.tickets[0], to=["infra"], links=[], now=NOW)
     assert world.issue.status == "cancelled" and its.writes[-1] == NEW
-    assert a.tickets[0]["sync"]["title_written"] == NEW and ticket_state.is_retired(a.tickets[0])
+    assert a.tickets[0]["sync"]["title_written"] == NEW and case_tickets.is_retired(a.tickets[0])
 
 
 @pytest.mark.asyncio

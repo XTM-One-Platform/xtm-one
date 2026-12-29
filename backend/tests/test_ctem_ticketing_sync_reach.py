@@ -19,8 +19,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
+from app.services.ctem.core import case_tickets
 from app.services.ctem.ticketing import ticket_behaviors as tb
-from app.services.ctem.ticketing import ticket_state, ticket_sync
+from app.services.ctem.ticketing import ticket_sync
 from app.services.ctem.ticketing import ticketing as tk
 from app.services.ctem.ticketing import ticketing_targets as tt
 from tests.test_ctem_ticketing import NOW, FakeAdapter, _case, _CommitSession, _ticketed
@@ -143,7 +144,9 @@ async def test_one_pass_pulls_every_ticket_of_500_cases_within_its_budget(
     clock = _slow(monkeypatch, adapter)
     db = _TicketedSession(_five_hundred(org, adapter))
 
-    counts = await ticket_sync.sync_cases(_session(db), now=NOW + timedelta(minutes=5), deadline=BUDGET, commit_each=True)
+    counts = await ticket_sync.sync_cases(
+        _session(db), now=NOW + timedelta(minutes=5), deadline=BUDGET, commit_each=True
+    )
 
     assert counts["pulled"] == 20 and counts["deferred"] == 0
     assert counts["walked"] == 20 and counts["lap_complete"] == 1
@@ -165,10 +168,12 @@ async def test_a_wont_do_ticket_is_detached_by_the_next_scheduled_run(monkeypatc
     key = target.tickets[0]["key"]
     adapter.tickets[key] = tk.RemoteTicket(key=key, url="u", status="cancelled", external_status="Won't Do")
 
-    counts = await ticket_sync.sync_cases(_session(db), now=NOW + timedelta(minutes=5), deadline=BUDGET, commit_each=True)
+    counts = await ticket_sync.sync_cases(
+        _session(db), now=NOW + timedelta(minutes=5), deadline=BUDGET, commit_each=True
+    )
 
     assert counts["deferred"] == 0
-    assert tk.managed_ticket(target) is None and ticket_state.is_detached(target.tickets[0])
+    assert tk.managed_ticket(target) is None and case_tickets.is_detached(target.tickets[0])
 
 
 @pytest.mark.asyncio

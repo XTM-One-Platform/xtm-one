@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import CtemCase
 from app.services.ctem.cases import case_status
 from app.services.ctem.cases import cases as rules
+from app.services.ctem.core.case_tickets import keep_listed
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
 
@@ -83,12 +84,12 @@ def record_ticket(
             return case
         if same_status:
             entry["at"] = previous.get("at", entry["at"])
-            case.tickets = [entry if t is previous else t for t in tickets][-20:]
+            case.tickets = keep_listed([entry if t is previous else t for t in tickets], written=entry)
             return case
         tickets = [entry if t is previous else t for t in tickets]
     else:
         tickets.append(entry)
-    case.tickets = tickets[-20:]
+    case.tickets = keep_listed(tickets, written=entry)
     db.add(
         case_events.case_event(
             case.id,

@@ -19,7 +19,7 @@ import pytest
 
 from app.integrations.providers.jira import ticketing as jira_tk
 from app.models.ctem_case import CtemCaseEvent
-from app.services.ctem.ticketing import ticket_state
+from app.services.ctem.core import case_tickets
 from app.services.ctem.ticketing import ticketing as tk
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, _case
@@ -126,7 +126,11 @@ async def test_a_wont_do_ticket_asks_no_retest_is_detached_and_a_failed_retest_n
     assert not outcome.retest_requested
     assert tk.managed_ticket(case) is None
     kept = next(t for t in case.tickets if t["key"] == "ITS-1")
-    assert ticket_state.is_detached(kept) and ticket_state.is_retired(kept) and "Won't Do" in kept["sync"]["detached_reason"]
+    assert (
+        case_tickets.is_detached(kept)
+        and case_tickets.is_retired(kept)
+        and "Won't Do" in kept["sync"]["detached_reason"]
+    )
     assert any(n.reason == tk.DETACH_NOTE_REASON for n in _notes(db))
 
     # A later failed re-test: the next sync pass writes nothing on the detached ticket.
@@ -148,7 +152,7 @@ async def test_a_ref_set_cancelled_by_hand_is_not_overwritten_by_the_pull() -> N
 
     assert not outcome.retest_requested
     assert tk.managed_ticket(case) is None
-    assert case.tickets[0]["status"] == "cancelled" and ticket_state.is_detached(case.tickets[0])
+    assert case.tickets[0]["status"] == "cancelled" and case_tickets.is_detached(case.tickets[0])
 
 
 @pytest.mark.asyncio
@@ -171,7 +175,7 @@ async def test_detach_retires_the_ticket_opens_none_and_the_next_pass_neither_pu
     assert outcome.action == "detached" and outcome.updated
     assert tk.managed_ticket(case) is None and adapter.created == 1
     kept = case.tickets[0]
-    assert ticket_state.is_detached(kept) and "not an IT action" in kept["sync"]["detached_reason"]
+    assert case_tickets.is_detached(kept) and "not an IT action" in kept["sync"]["detached_reason"]
     assert [n.actor for n in _notes(db) if n.reason == tk.DETACH_NOTE_REASON] == ["user-1"]
 
     class _Counting(FakeAdapter):

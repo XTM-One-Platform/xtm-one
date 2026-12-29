@@ -1247,7 +1247,9 @@ async def case_read_extra(
     from app.services.ctem.assets import case_versions
     from app.services.ctem.assets import version_match as matching
     from app.services.ctem.cases import case_routing as routing
+    from app.services.ctem.cases import case_stall as stall
     from app.services.ctem.decisions import gate_order as ctem_gate_order
+    from app.services.ctem.reporting import case_waits
 
     if case.remediation_kind == "upgrade" and (not running or not running.get("versions")):
         # No asset reports the product: the case's own signals may name the running version (#3244),
@@ -1313,6 +1315,13 @@ async def case_read_extra(
     follow_up = await _ticket_follow_up(db, case)
     if follow_up is not None:
         extra["ticket_follow_up"] = follow_up
+    # #7226: the armed reminder the case page shows, and the one reading of what the case waits on.
+    row = {**rendered, **extra, "id": str(case.id)}
+    await stall.with_next_check(db, [row])
+    if row.get("next_check"):
+        extra["next_check"] = row["next_check"]
+    await case_waits.with_waits(db, [row], getattr(case, "organization_id", None))
+    extra["waits_on"] = row["waits_on"]
     extra.update(folded)
     return extra
 

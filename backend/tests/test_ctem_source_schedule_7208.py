@@ -26,7 +26,6 @@ from app.services.ctem.signals import signal_sources as sources
 from app.services.ctem.sources import code_findings_sync as ctem_code_findings_sync
 from app.services.ctem.sources import crypto_schedule, reads, schedule
 from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
-from app.services.ctem.surface import crypto_sync as ctem_crypto_sync
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000007c8")
 HOUR = 3600
@@ -120,7 +119,7 @@ async def test_every_declared_read_is_started_by_one_pass(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(schedule, "start", _start)
     monkeypatch.setattr(ctem_background_passes, "_paused", _open)
-    for module in (ctem_scanner_findings, ctem_code_findings_sync, ctem_crypto_sync):
+    for module in (ctem_scanner_findings, ctem_code_findings_sync, crypto_schedule):
         monkeypatch.setattr(module, "scheduled_pass", _none)
     passes = dict(ctem_background_passes.PASSES)
     for name in ("scanner sync", "okta risk events", "snyk issues", "prisma cloud alerts", "validation platforms"):

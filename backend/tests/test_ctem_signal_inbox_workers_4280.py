@@ -195,11 +195,11 @@ async def test_four_workers_drain_a_slow_backlog_faster_than_one(monkeypatch: py
 
         table = _Table(5000)
         _patch(monkeypatch, table, record, workers=workers)
-        monkeypatch.setattr(
-            inbox,
-            "time",
-            SimpleNamespace(monotonic=clock.monotonic, process_time=time.process_time, thread_time=time.thread_time),
+        virtual = SimpleNamespace(
+            monotonic=clock.monotonic, process_time=time.process_time, thread_time=time.thread_time
         )
+        for module in (inbox, inbox_drain):
+            monkeypatch.setattr(module, "time", virtual)
         # The recording window is the budget past the timeout, 0.5 s of the virtual clock; the timeout itself
         # runs on the loop's real clock and stays far above the few loop turns a virtual recording takes.
         monkeypatch.setattr(inbox, "RECORD_TIMEOUT_SECONDS", 1.0)

@@ -22,7 +22,8 @@ from app.models.group import Group
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.models.organization_asset_owner import OrganizationAssetOwner
 from app.services.ctem.assets import identifier_index
-from app.services.ctem.ticketing import links, ticket_state
+from app.services.ctem.core import case_tickets
+from app.services.ctem.ticketing import links
 from app.services.ctem.ticketing import ticket_behaviors as tb
 from app.services.ctem.ticketing import ticketing as tk
 from app.services.ctem.ticketing import ticketing_targets as tt
@@ -131,7 +132,7 @@ class Desk:
         return str(ticket["key"])
 
     def held(self) -> dict[str, str]:
-        return {ticket_state.ticket_target(t): str(t["status"]) for t in tk.managed_tickets(self.world.case)}
+        return {case_tickets.ticket_target(t): str(t["status"]) for t in tk.managed_tickets(self.world.case)}
 
     def body(self, target: str) -> str:
         return next(iter(self.trackers[target].issues.values())).body

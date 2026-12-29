@@ -59,7 +59,8 @@ def test_a_run_of_the_case_is_read_from_its_ordering_key_or_its_event() -> None:
     assert {"ordering_key", "object_id", "object_type", "ctem:%", "ctem_case"} <= {str(p) for p in params}
     # Only the runs of the stall window count, so a crashed run row never holds a case for good.
     assert "assignment_runs_1.created_at >" in sql
-    assert params.count(NOW - timedelta(hours=6)) == 2
+    # One bound for a working run and for the run of a live background task (#7226).
+    assert params.count(NOW - timedelta(hours=6)) == 1
     assert "parent_run_id" in params
 
 
@@ -68,8 +69,8 @@ def test_a_reminder_run_of_the_case_is_read_from_its_timer_key() -> None:
     from app.agents.builtin_agents import CTEM_LOOP_REMINDER_PREFIX
 
     _, params = _compiled(stall._in_flight(sql_cast(CtemCase.id, String), NOW - timedelta(hours=6)))
-    # Once for the runs, once for the parents of the background tasks.
-    assert params.count(CTEM_LOOP_REMINDER_PREFIX) == 2
+    # Once: a working run and the run of a live background task are one condition (#7226).
+    assert params.count(CTEM_LOOP_REMINDER_PREFIX) == 1
 
 
 def test_the_asking_run_is_left_out_of_its_own_check() -> None:

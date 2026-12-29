@@ -21,10 +21,11 @@ from typing import Any
 
 import pytest
 
+from app.services.ctem.core import case_tickets
 from app.services.ctem.decisions import gate_order as ctem_gate_order
 from app.services.ctem.scoping import pending_events
 from app.services.ctem.ticketing import ticket_behaviors as tb
-from app.services.ctem.ticketing import ticket_state, ticket_sync
+from app.services.ctem.ticketing import ticket_sync
 from app.services.ctem.ticketing import ticketing as tk
 from app.services.ctem.ticketing import ticketing_targets as tt
 from tests.test_ctem_ticketing import NOW, SYNC, FakeSession, _case, _SyncSession
@@ -80,7 +81,7 @@ async def _relinked(adapter: _GoneAdapter, *, legacy: bool) -> Any:
             else t
             for t in case.tickets
         ]
-        assert ticket_state.is_retired(_entry(case, "ITS-1"))
+        assert case_tickets.is_retired(_entry(case, "ITS-1"))
     assert [t["key"] for t in tk.followed_tickets(case)] == ["ITS-1"]
     adapter.tickets["ITS-1"] = tk.RemoteTicket(key="ITS-1", url="u1", status="done", external_status="Done")
     return case
@@ -96,7 +97,7 @@ def _its1_events(db: FakeSession) -> list[tuple[str, str]]:
 
 def _assert_done_reached(case: Any, db: FakeSession) -> None:
     old = _entry(case, "ITS-1")
-    assert old["status"] == "done" and not ticket_state.is_retired(old) and old["sync"]["followed"] is True
+    assert old["status"] == "done" and not case_tickets.is_retired(old) and old["sync"]["followed"] is True
     assert "retired_at" not in old["sync"]
     assert _its1_events(db) == [("ticket", "i:ITS-1"), ("retest_requested", "i:ITS-1")]
 

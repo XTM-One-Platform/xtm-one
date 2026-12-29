@@ -30,6 +30,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
+from app.services.ctem.core import case_tickets
 from app.services.ctem.scoping import open_cases
 from app.services.ctem.ticketing import ticket_ownership as ownership
 from app.services.ctem.ticketing import ticket_state
@@ -77,10 +78,6 @@ def tickets_to_check(case: CtemCase, now: datetime) -> list[dict[str, Any]]:
     return list(found.values())
 
 
-
-
-
-
 async def _clean(
     db: AsyncSession,
     case: CtemCase,
@@ -114,7 +111,7 @@ async def _clean(
         if origin or going:
             await _stamp(db, ids, integration, key, origin=origin, labels_going=former or None)
         writing = True
-        follows = any(not ticket_state.is_retired(entry) and not ticket_state.is_detached(entry) for entry in entries)
+        follows = any(not case_tickets.is_retired(entry) and not case_tickets.is_detached(entry) for entry in entries)
         if follows and ownership.TICKET_LABEL not in {label.lower() for label in labels}:
             await adapter.add_labels(key, [ownership.TICKET_LABEL])
         if going:
@@ -234,13 +231,13 @@ async def _own_names(
     organization, or a case merged into another; the team it ends with must be a ticket behaviour or one a record names.
     """
     recorded = [str(_sync(entry).get("correlation") or "") for entry in entries]
-    targets = {b.id for b in behaviors.all()} | {ticket_state.ticket_target(entry) for entry in entries}
+    targets = {b.id for b in behaviors.all()} | {case_tickets.ticket_target(entry) for entry in entries}
     ours = {case for reference in recorded if (case := ownership.case_of_reference(reference))}
     for named in {case for label in labels if (case := ownership.case_of_reference(label))} - ours:
         found = await _case_named(db, organization_id, named)
         if found is not None:
             ours.add(named)
-            targets |= {ticket_state.ticket_target(ticket) for ticket in found}
+            targets |= {case_tickets.ticket_target(ticket) for ticket in found}
     return {
         *(reference for reference in recorded if ownership.case_of_reference(reference)),
         *(correlation_for(case, target) for case in ours for target in targets),

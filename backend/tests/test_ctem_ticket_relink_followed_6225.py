@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 
 from app.services.ctem.cases import ticket_record
+from app.services.ctem.core import case_tickets
 from app.services.ctem.scoping import pending_events
-from app.services.ctem.ticketing import ticket_state
 from app.services.ctem.ticketing import ticketing as tk
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
 from tests.test_ctem_ticketing_relink_3174 import _case_with_deleted_ticket, _GoneAdapter
@@ -43,7 +43,7 @@ async def test_a_relink_onto_another_ticket_keeps_the_live_one_followed() -> Non
     assert outcome.action == "relinked" and not outcome.error
     assert tk.managed_ticket(case)["key"] == "ITS-9"  # type: ignore[index]
     old = _entry(case, "ITS-1")
-    assert not ticket_state.is_retired(old) and old["sync"]["followed"] is True
+    assert not case_tickets.is_retired(old) and old["sync"]["followed"] is True
     assert [t["key"] for t in tk.followed_tickets(case)] == ["ITS-1"]
     assert any("ITS-1 stays followed" in n for n in outcome.notes)
     assert "relinked_from" not in tk.managed_ticket(case)["sync"]  # type: ignore[index]
@@ -96,7 +96,7 @@ async def test_a_relink_still_retires_a_ticket_that_is_gone() -> None:
     outcome = await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", key="ITS-9", now=NOW)
 
     old = _entry(case, "ITS-1")
-    assert ticket_state.is_retired(old) and old["sync"]["retired_reason"] == "relinked to ITS-9"
+    assert case_tickets.is_retired(old) and old["sync"]["retired_reason"] == "relinked to ITS-9"
     assert tk.followed_tickets(case) == []
     assert any("ITS-1 is retired" in n for n in outcome.notes)
 
@@ -108,7 +108,7 @@ async def test_an_explicit_replace_retires_the_live_ticket() -> None:
     await tk.relink_ticket(FakeSession(), case, adapter, SYNC, integration="i", key="ITS-9", now=NOW, replace=True)
 
     old = _entry(case, "ITS-1")
-    assert ticket_state.is_retired(old) and old["sync"]["retired_reason"] == "relinked to ITS-9"
+    assert case_tickets.is_retired(old) and old["sync"]["retired_reason"] == "relinked to ITS-9"
     assert tk.managed_ticket(case)["sync"]["relinked_from"] == "ITS-1"  # type: ignore[index]
     assert tk.followed_tickets(case) == []
 
@@ -135,7 +135,7 @@ async def test_a_ticket_retired_by_a_relink_before_the_fix_is_read_again() -> No
     await tk.pull_followed_tickets(db, case, adapter, SYNC, now=NOW)
 
     old = _entry(case, "ITS-1")
-    assert old["status"] == "done" and not ticket_state.is_retired(old) and old["sync"]["followed"] is True
+    assert old["status"] == "done" and not case_tickets.is_retired(old) and old["sync"]["followed"] is True
     assert "retest_requested" in [getattr(e, "kind", None) for e in db.added]
 
 
