@@ -57,7 +57,7 @@ def scoping_of(
     """``{verdict, score, bar, below_bar_settled}`` of the case's newest scoping verdict, ``None`` without one (pure).
 
     The verdict *note* states in this same write (with its *relevance* record), else the case's current stored one
-    (``ctem_case_scoping_origin.current_scoping``: never a folded case's over its own, #6450) and the ``relevance``
+    (``case_scoping_origin.current_scoping``: never a folded case's over its own, #6450) and the ``relevance``
     event written at its instant. A record without the flag takes it from the newest earlier record with the same
     score and bar (the same scoring, restated); a verdict with no record takes the newest stored record's flag,
     except ``proven not affected`` (an exposure proof settles it). A scoring run keeps the first flag recorded for it.

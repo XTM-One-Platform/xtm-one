@@ -27,7 +27,7 @@ _ANY_SCOPING_VERDICT = "|".join(SCOPING_VERDICTS)
 
 
 #: The scoping verdict a case note states (``Verdict scoping: <verdict>``), the case's own newest one
-#: holding over a folded case's (``ctem_case_scoping_origin.current_scoping``, #6450).
+#: holding over a folded case's (``case_scoping_origin.current_scoping``, #6450).
 _SCOPING_VERDICT = re.compile(rf"verdict\s+scoping\s*:\s*`?\s*({_ANY_SCOPING_VERDICT})", re.I)
 
 

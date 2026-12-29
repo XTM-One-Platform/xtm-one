@@ -37,7 +37,7 @@ PER_ASSET_CONTROL_PREFIX = "restore_control:asset/"
 UNSCOPED_GROUP = "unscoped"
 
 
-#: The tail every first-measurement title ends with (``ctem_control_measurement.NEVER_MEASURED_TITLE_TAIL``).
+#: The tail every first-measurement title ends with (``control_measurement.NEVER_MEASURED_TITLE_TAIL``).
 FIRST_MEASUREMENT_TAIL = "for the first time (no test evidence yet)"
 
 
@@ -228,7 +228,7 @@ def first_measurement_group(signal: Any) -> str:
     The scenario comes first (#3202 reopened): a supporting asset registered as a primary
     asset of its own (a repository, a CI workflow) named a group of one, so a resync of a
     large inventory still opened one case per asset. A pass reads at most
-    ``ctem_evidence_health.MAX_SCENARIOS`` scenarios, which bounds the roll-ups.
+    ``evidence_health.MAX_SCENARIOS`` scenarios, which bounds the roll-ups.
     """
     decision = getattr(signal, "decision", None)
     scope = decision.get("scope") if isinstance(decision, dict) else None

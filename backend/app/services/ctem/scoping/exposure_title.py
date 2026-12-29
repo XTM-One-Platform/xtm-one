@@ -11,7 +11,7 @@ internet-facing host ... seen by OpenAEV``. Here the title is built from the ass
 - a port only a passive source reported, or an exposure no conclusive check proved: ``Check new host <name>: 443/tcp
   reported, not confirmed by an active check``.
 
-A check proves the exposure by the rule the case page reads (``ctem_case_check_evidence.proves_exposure``): a
+A check proves the exposure by the rule the case page reads (``case_check_evidence.proves_exposure``): a
 conclusive one does, passive or not.
 
 "Nothing read open" is the scope gate's own answer (``awaits_open_port`` and ``records_no_exposure``). A case follows
@@ -178,7 +178,7 @@ def reading_of(
     """What was read on the asset of *signal* (pure).
 
     *members*: the other signals of its case; *validations*: the checks recorded on the case; *found*: the open ports
-    of the active OpenAEV findings on the asset, as ``ctem_exposure_hold.finding_ports`` gives them. The ports on an
+    of the active OpenAEV findings on the asset, as ``exposure_hold.finding_ports`` gives them. The ports on an
     asset OpenAEV listed come from its active scans; the ports on any other surface signal from a passive source.
     """
     listed = _is_listed(signal)

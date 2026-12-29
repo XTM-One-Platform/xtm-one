@@ -111,10 +111,6 @@ FIXED = "fixed"
 NOT_REOPENED = "declared close kept: exposure not current"
 #: The case status of an approved validation under way (#5144): the sweep never closes it.
 VALIDATING = "validating"
-#: The reason of the one-off reopen of a case closed over an approved validation (#5144).
-VALIDATION_REOPEN_REASON = (
-    "reopened: closed as host declared since while a validation a person approved had not run (#5144)"
-)
 
 
 def is_new_host_drift(signal: Any) -> bool:

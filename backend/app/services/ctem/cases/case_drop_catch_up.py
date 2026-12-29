@@ -52,7 +52,7 @@ DROPS_KEY_PREFIX = "ctem:cases:drops:"
 WAITING_KEY_PREFIX = "ctem:cases:drop-catch-up:waiting:"
 #: The case event whose drop arms the short catch-up (its source is the routing catch-up).
 CASE_OPENED = "ctem_case.opened"
-#: The payload key a case event names its owner under (``ctem_case_routing.OWNER_KEY``).
+#: The payload key a case event names its owner under (``case_routing.OWNER_KEY``).
 OWNER_KEY = "owner_fleet"
 
 

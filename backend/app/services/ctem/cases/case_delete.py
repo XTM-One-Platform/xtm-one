@@ -928,7 +928,7 @@ async def decide_released(signal_ids: list[uuid.UUID], *, sessions: Any = None) 
     OpenCRQ read once per reader per batch (``_decide_again``). A released signal
     is never put in a case here: the scheduled case sweep groups the confirmed
     ones by fix key. A failure, or a task lost to a restart, leaves the rest
-    ``new``: the scheduled ``ctem_scope_gate_store.recheck_new`` decides them on
+    ``new``: the scheduled ``scope_gate_store.recheck_new`` decides them on
     the next case sweep past its grace. Answers how many were decided.
     """
     from app.models.ctem_signal import CtemSignal

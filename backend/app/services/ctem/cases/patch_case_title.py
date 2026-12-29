@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 TITLE_MAX = 300
 #: The most CVEs a title lists by id; past it the title counts them.
 LISTED_CVES = 3
-#: The event kind of a title set through ``update_ctem_case`` (``ctem_case_audit.CHANGE_KINDS``).
+#: The event kind of a title set through ``update_ctem_case`` (``case_audit.CHANGE_KINDS``).
 TITLE_EVENT = "title"
 #: The longest title an agent or a person may set.
 SET_TITLE_MAX = 200

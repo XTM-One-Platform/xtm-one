@@ -192,7 +192,7 @@ async def pair_waits_on_close(db: AsyncSession, case: Any, *, now: datetime) -> 
     A closed case waits on nobody: each unpaired ``waited`` gate event gets a
     :data:`WITHDRAWN` event at *now*, by the platform, evidence :data:`CLOSED_WITH_CASE`
     (never ``answered``: nobody answered, #4777); a gate already ended stays untouched,
-    so ``ctem_case_audit.open_wait`` and the History tell the same story. The
+    so ``case_audit.open_wait`` and the History tell the same story. The
     caller commits; a demo case is left as it is.
     """
     from app.models.ctem_case import CtemCaseEvent

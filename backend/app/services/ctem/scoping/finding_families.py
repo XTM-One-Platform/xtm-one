@@ -76,7 +76,7 @@ def finding_family(evidence: Any) -> str:
     """#4557: the weakness an OpenAEV finding names (its tag or TLS-PQC id), ``""`` for any other signal (pure).
 
     Only a ``vulnerability`` / ``weakness`` finding has a family: a CVE keeps its patch case, a note,
-    a passive or an orphan finding never reaches a case (``ctem_scope_gate.finding_class``). The
+    a passive or an orphan finding never reaches a case (``scope_gate.finding_class``). The
     family is read from the value by :func:`finding_family_of_value`, so two hosts or two
     certificates with the same weakness share it.
     """

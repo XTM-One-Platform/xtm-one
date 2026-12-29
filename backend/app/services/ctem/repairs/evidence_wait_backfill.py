@@ -2,7 +2,7 @@
 
 """Move the CTEM cases parked on evidence requests at the upgrade (#3887): the data migration's rules.
 
-``ctem_case_status.after_evidence_request`` moves a case at the write of an evidence request; the
+``case_status.after_evidence_request`` moves a case at the write of an evidence request; the
 case sweep (``evidence_waits.sweep_evidence_waits``) catches an answer written by another path,
 200 cases per pass. A case parked before that rule existed would wait for the sweep and be
 stamped at the sweep. :func:`backfill` moves every such case once, at the upgrade, with no cap:

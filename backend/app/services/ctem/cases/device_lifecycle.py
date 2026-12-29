@@ -7,7 +7,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-#: The inventory tags that state a lifecycle end (``ctem_case_asset_retire.LIFECYCLE_TAGS``).
+#: The inventory tags that state a lifecycle end (``case_asset_retire.LIFECYCLE_TAGS``).
 LIFECYCLE_TAGS: frozenset[str] = frozenset({"archived", "decommissioned", "retired"})
 
 

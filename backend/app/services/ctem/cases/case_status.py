@@ -240,7 +240,7 @@ def after_ticket(
     """A ticket in flight means the remediation is under way; a ticket done hands a re-test plan to validation.
 
     A case in ``waiting_decision`` that waits on an open gate (*gated*: an open decision item of the
-    case, ``ctem_gate_order.waits_on_gate``) is never moved here (#4974): the ticket event is recorded
+    case, ``gate_order.waits_on_gate``) is never moved here (#4974): the ticket event is recorded
     by the caller, and the gate's answer, read by the Gate answered run, sets the next state (#1675).
     """
     if case.state not in OPEN_STATES:
@@ -259,7 +259,7 @@ def after_remediation_plan(
 ) -> CtemCaseEvent | None:
     """A treatment plan attached to the case records the remediation decided.
 
-    *gated* (#5115): the case waits on an open gate (``ctem_gate_order.waits_on_gate``); it stays in
+    *gated* (#5115): the case waits on an open gate (``gate_order.waits_on_gate``); it stays in
     ``waiting_decision`` and the gate's answer sets the next state, as for a ticket (#4974).
     """
     if gated and case.state == "waiting_decision":

@@ -202,10 +202,10 @@ def open_gate_items(items: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str
     """The newest open ``needs_human`` item of each gate, ``{gate key: item}`` (#4643).
 
     *items* are the gate work items the viewer may read, each carrying its gate
-    key in ``_gate`` (``ctem_case_gate_records_view._gate_items``). An item is
+    key in ``_gate`` (``case_gate_records_view._gate_items``). An item is
     open when it waits for a person (``needs_human``) and is not done or
     cancelled, whatever its status otherwise (a blocked item waits all the same):
-    the reading of ``ctem_gate_order.pending_decisions``, so the page and
+    the reading of ``gate_order.pending_decisions``, so the page and
     ``get_ctem_case`` name the same open decisions.
     """
     found: dict[str, Mapping[str, Any]] = {}
@@ -259,7 +259,7 @@ def resolve(
 ) -> list[dict[str, Any]]:
     """One record per gate the case met, in the CTEM order of ``GATE_PHASE``.
 
-    *history* is the annotated history (``ctem_case_audit.annotate``);
+    *history* is the annotated history (``case_audit.annotate``);
     *decisions* the decision rows of the case's gate work items the viewer may
     read, each ``{gate, work_item_id, created_by_agent_id?, decision}`` where
     ``decision`` holds the row's ``id, public_id, status, ask, recipient,

@@ -20,7 +20,7 @@ that say what records today, so the slice that moves the recording points onto
 :func:`plan` is pure; :func:`write_upgrade` writes one organization (the caller commits) and skips an
 organization that already holds an added source or a route, so a person's choices are never
 overwritten; :func:`run_upgrade_repair` runs it for the primary organization once, under an advisory
-lock, from the worker's upgrade repairs (``ctem_upgrade_repairs``). Still no recording point reads the
+lock, from the worker's upgrade steps (``upgrade_repairs``). Still no recording point reads the
 rows: this slice changes no signal. No model call.
 """
 

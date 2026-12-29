@@ -16,7 +16,7 @@ A demo case is outside the loop:
   in their reads, :data:`NOT_DEMO`);
 - no ``ctem_case.*`` platform event is raised for it
   (``case_publish.publish_pending`` drops them, :func:`drop_demo_events`), and
-  a run started on one is skipped (``ctem_case_run_start.case_start``);
+  a run started on one is skipped (``case_run_start.case_start``);
 - it is in no count and not in the Cases list or board unless the
   ``include_demo`` filter is on;
 - a gate card may be filed on it; its answer is recorded on the case history
@@ -172,7 +172,7 @@ def reset_cut(events: list[Any], gate: str) -> int:
 def next_state(gate: str, source: Any) -> dict[str, Any]:
     """What the answer of a reset copy's card replays (pure): the state the gate leads to.
 
-    The gate's next step (``ctem_case_status.GATE_NEXT``); for a close at
+    The gate's next step (``case_status.GATE_NEXT``); for a close at
     scoping, the source's own close when it closed there, else analysis.
     """
     target = case_status.GATE_NEXT.get(gate)
@@ -258,7 +258,7 @@ async def _refuse_during_purge() -> None:
     """Raise :class:`CloneBusyError` while a signal purge job runs on any pod.
 
     The purge keeps the module objects a committed demo case records
-    (``ctem_signal_purge.demo_held_artifact_ids``); a clone committed while it
+    (``signal_purge.demo_held_artifact_ids``); a clone committed while it
     runs could miss that read, so none is made then.
     """
     if await intake_pause.job_running():

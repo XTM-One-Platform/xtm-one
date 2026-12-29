@@ -5,7 +5,7 @@
 ``get_ctem_case`` serves the newest 20 entries. With a history argument it answers the history
 alone: a page from an offset, one kind, or one entry by its id. Both handlers of the tool (the case
 tools and the ``ctem`` group) parse and answer here, on the entries the viewer's own case read
-serves (``ctem_cases_view._event``), so an older entry is redacted as a new one is.
+serves (``cases_view._event``), so an older entry is redacted as a new one is.
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ def history_answer(
 ) -> dict[str, Any] | str:
     """The history *read* asks of *case*, for a viewer the case is already served to.
 
-    *events* is the whole history as ``ctem_cases_store.get_case`` orders it (newest first, then by id),
+    *events* is the whole history as ``cases_store.get_case`` orders it (newest first, then by id),
     so chained pages serve every entry once. A page stops filling before it passes *budget* characters
     and always holds one entry. An id the case does not hold is a plain miss, whatever case holds it.
     """

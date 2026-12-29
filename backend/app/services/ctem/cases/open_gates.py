@@ -56,7 +56,7 @@ async def open_gate_item_keys(db: Any, case_id: str) -> set[str]:
 
     Read without the viewer's visibility on purpose: it answers whether a decision
     exists (a key, never its content), the same read as the stall sweep
-    (``ctem_case_stall._waits_on_someone``).
+    (``case_stall._waits_on_someone``).
     """
     from sqlalchemy import select
 

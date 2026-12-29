@@ -64,8 +64,8 @@ def move_sla(case: Any, sla: datetime | None) -> bool:
     """Set the SLA of *case*, its due date with it unless someone chose one; True when the SLA moved.
 
     An SLA that stays leaves the due date alone. One that moves takes it along only while it is the SLA (or
-    empty): a date that differs and that nobody is recorded to have chosen is left to ``ctem_case_due_repair``,
-    which reads who chose it. A breach recorded before the new SLA passes belongs to an earlier one and is cleared.
+    empty): a date that differs and that nobody is recorded to have chosen is left
+    as it is. A breach recorded before the new SLA passes belongs to an earlier one and is cleared.
     """
     before = clock.as_utc(case.sla_due_at)
     after = clock.as_utc(sla)

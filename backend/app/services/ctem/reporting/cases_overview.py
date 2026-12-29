@@ -11,7 +11,7 @@ prioritization funnel (the OpenCTI vulnerabilities carried by an open case).
 Pure: the route reads the cases, the viewer's view and the history of every
 visible case in one query each (no read per stage card), then calls
 :func:`build`. A case the viewer sees none of the issues of is in no figure,
-the same rule as the list (``ctem_cases_view.list_for_viewer``), so every count
+the same rule as the list (``cases_view.list_for_viewer``), so every count
 here equals the list it links to.
 """
 
@@ -81,7 +81,7 @@ def build(
     """The overview of the cases *view* sees (see the module docstring).
 
     *history*: per case, its event rows or the columns a position is read from
-    (``ctem_cases_store.position_events_of``, #4152).
+    (``cases_store.position_events_of``, #4152).
     """
     now = now or datetime.now(UTC)
     by_state = {s: 0 for s in CASE_STATES}

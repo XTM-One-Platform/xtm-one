@@ -326,7 +326,7 @@ async def record_validation(
     entry when given.
 
     ``control`` (#4772): the reachability control of a port check as
-    ``ctem_reachability_control.parse_control`` returns it, kept on the entry; ``answered`` is
+    ``reachability_control.parse_control`` returns it, kept on the entry; ``answered`` is
     ``None`` on a pending entry, and the final write of the same reference reads its target back.
 
     ``source_mode`` and ``observed_at`` (#4303): how the evidence was read (``active`` or

@@ -868,7 +868,7 @@ async def unconfirmed_mobilize_warnings(db: Any, correlation_key: object, ask: o
 def evidence_pending_refusal(gate: str, state: str | None, pending: list[Any]) -> str | None:
     """Why a close at scoping is refused while an evidence request is open (#2798), else ``None``. Pure.
 
-    A case parked on its open request waits for a decision (``ctem_case_status.after_evidence_request``):
+    A case parked on its open request waits for a decision (``case_status.after_evidence_request``):
     the refusal holds there too. *pending* is :func:`pending_evidence_requests` (or texts): every request is
     named by its id and its full text (#6286), never a cut, so the answer can name it.
     """

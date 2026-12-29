@@ -552,7 +552,7 @@ def price_from_case_risk(
 ) -> CasePricing:
     """Price the options from the risk already recorded on the case, never gate on it (#5564).
 
-    *risk* is ``ctem_cases_view.risk_of`` of the case events, or ``None`` when no risk read is on the
+    *risk* is ``cases_view.risk_of`` of the case events, or ``None`` when no risk read is on the
     case. When the case holds a before and an after on one scenario (a plan's simulated or a
     re-priced figure), in the caller's *currency* or with none given, and no option carries a
     figure, that pair prices the recommended option: the figures are the case's own record, never

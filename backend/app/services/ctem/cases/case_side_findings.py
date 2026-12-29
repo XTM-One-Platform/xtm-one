@@ -11,16 +11,14 @@ history, so a close (a person's, an agent's, the re-scope sweep's) lost it. Now:
   joins a subject already recorded, never a duplicate) and one ``side_finding`` history event links
   the signal (``issue`` ``signal:<id>``);
 * every close first records the side findings of the case not recorded yet
-  (:func:`~app.services.ctem.cases.side_finding_record.record_pending_before_close`); one that still cannot be recorded holds the close;
-* a one-off pass at upgrade (:func:`~app.services.ctem.cases.side_finding_record.run_upgrade_repair`, dry run first) reads the notes of the cases
-  closed in the last :data:`BACKFILL_DAYS` days and records the side findings an agent marked there.
+  (:func:`~app.services.ctem.cases.side_finding_record.record_pending_before_close`); one that still cannot be recorded holds the close.
 
 A side finding keeps its CVE (#5572): ``cves`` (and ``fixed_version``) on the write go to the signal's
 evidence, the CVE ids its evidence text names are read into ``evidence.cves`` when the write names
 none, and a device finding of a vulnerability path written on a CVE case inherits that case's CVEs.
 Without a CVE the loop keyed the device on its own ``patch:asset/<device>`` case, one per device.
 
-#6416: the key also holds what was found (``ctem_signals.finding_discriminator``: ATT&CK technique ids, else a
+#6416: the key also holds what was found (``signals.finding_discriminator``: ATT&CK technique ids, else a
 hash of the title), so two findings on one subject are two signals; a finding that joins a signal already
 recorded is answered with that signal's case and state (``joined_case``) so the agent can record it apart.
 
@@ -41,23 +39,19 @@ person's claim, never a sensor's, so no retry path bypasses a refusal.
 from __future__ import annotations
 
 import json
-import logging
 import re
 import uuid
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import format_exception_message
 from app.services.ctem.assets import stated_versions
 from app.services.ctem.core import system_actor
 from app.services.ctem.scoping import control_findings
 from app.services.ctem.signals import signals
-
-logger = logging.getLogger(__name__)
 
 #: The case history event kind of a side finding.
 EVENT_KIND = "side_finding"
@@ -96,20 +90,6 @@ _CVE_KEYS = ("cve", "cve_id", "cves")
 _VULNERABILITY_PATHS = frozenset({"new_vulnerability", "proven_exploitable"})
 #: The case key prefix of a per-CVE patch case.
 _CVE_CASE_KEY = "patch:vulnerability/"
-
-#: Days of closed cases the backfill reads.
-BACKFILL_DAYS = 30
-#: The repair version the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "4994"
-UPGRADE_MARKER_KEY = f"ctem:side-finding-backfill:{UPGRADE_REPAIR_VERSION}"
-_UPGRADE_LOCK_KEY = "ctem-side-finding-backfill"
-#: A note line an agent marked as a side finding.
-_MARKED_LINE = re.compile(r"\bside[ -]findings?\b", re.IGNORECASE)
-_IPV4 = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])")
-_ACCOUNT = re.compile(r"(?<![\w.@-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?![\w-])")
-#: The path and kind a backfilled finding takes: an account is an identity leak, an IP a new exposure.
-BACKFILL_IDENTITY = ("credential_leak", "identity")
-BACKFILL_ADDRESS = ("new_exposure", "asset")
 
 
 class SideFindingError(ValueError):
@@ -550,39 +530,3 @@ def merge_pending(events: Any, outcomes: list[Any]) -> None:
 
 
 # -- the one-off backfill at upgrade -------------------------------------------------------------
-
-
-def marked_findings(note: str) -> list[SideFinding]:
-    """The side findings an agent marked in a note: accounts and IPv4 addresses on a line naming a side finding."""
-    found: dict[tuple[str, str], SideFinding] = {}
-    for line in (note or "").splitlines():
-        if not _MARKED_LINE.search(line):
-            continue
-        excerpt = line.strip()[:500]
-        for account in _ACCOUNT.findall(line):
-            path, kind = BACKFILL_IDENTITY
-            found.setdefault(
-                (kind, account.lower()),
-                SideFinding(account, kind, path, DEFAULT_SOURCE, {"summary": excerpt, "backfill": "4994"}),
-            )
-        for address in _IPV4.findall(line):
-            path, kind = BACKFILL_ADDRESS
-            found.setdefault(
-                (kind, address),
-                SideFinding(address, kind, path, DEFAULT_SOURCE, {"summary": excerpt, "backfill": "4994"}),
-            )
-    return list(found.values())
-
-
-async def _marker(write: bool) -> bool | None:
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        if write:
-            await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
-            return True
-        return bool(await client.exists(UPGRADE_MARKER_KEY))
-    except Exception as exc:
-        logger.warning("CTEM side-finding backfill: marker not read or written (%s)", format_exception_message(exc))
-        return None

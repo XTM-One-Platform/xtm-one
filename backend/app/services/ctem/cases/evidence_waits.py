@@ -43,9 +43,9 @@ def record_evidence_request(
     readable proof of it), never parks the case on a person and goes to the ``ctem.mobilize`` gate instead.
     One ``evidence_request`` event: ``to`` the status, ``reason`` what, ``evidence`` the assets, ``from``
     the reader of an agent read (``evidence_requests.evidence_reader_value``). While a
-    request is open, the case goes to no close gate at scoping (``ctem_gate_order.close_at_scoping_refusal``).
+    request is open, the case goes to no close gate at scoping (``gate_order.close_at_scoping_refusal``).
     With *history* (the case events before this write), the request also moves the case status
-    (``ctem_case_status.after_evidence_request``): an open request parks a case in scoping on the person
+    (``case_status.after_evidence_request``): an open request parks a case in scoping on the person
     asked (``waiting_decision``), the last answer sends it back to ``analyzing``. The caller commits.
     """
     if not isinstance(request, dict):
@@ -139,7 +139,7 @@ def _evidence_move(
     Only the requests a person answers park a case (#4849); a case parked while its open requests are
     all agent reads goes back to ``analyzing``, its reason naming the read, the agent and the next try.
     *routed* ``False`` (#6222): no open decision item asks the person, so the case is never parked and
-    a case parked on its requests goes back to ``analyzing`` (``ctem_case_status.after_evidence_request``).
+    a case parked on its requests goes back to ``analyzing`` (``case_status.after_evidence_request``).
     """
     ordered = sorted(events, key=lambda e: clock.as_utc(e.at) or at)
     return case_status.after_evidence_request(
@@ -334,7 +334,7 @@ EVIDENCE_ITEM_PREFIX = "ctem:evidence:"
 async def _withdrawn_evidence_bounds(db: AsyncSession, cases: list[CtemCase]) -> dict[uuid.UUID, datetime]:
     """Per case of *cases* with no open evidence question item but an ended one: when the newest ended was filed.
 
-    A requeue stamped on the payload counts as the filing (``ctem_case_delete.filed_at``). A case
+    A requeue stamped on the payload counts as the filing (``case_delete.filed_at``). A case
     with an open ``ctem:evidence:<case>`` item, or with none ever filed, is absent (#4847).
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem

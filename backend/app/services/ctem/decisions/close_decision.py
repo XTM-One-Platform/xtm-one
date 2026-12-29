@@ -16,7 +16,7 @@ A case with a validation plan resolves on a passing newest validation. Without o
 An agent's ``not_relevant`` close that the scoping or a proven exposure holds is a person's to decide too
 (:func:`~app.services.ctem.cases.close_answers.not_relevant_answer`, #6646), read from the same decisions.
 
-Reads only: the caller (``update_ctem_case``, ``ctem_cases_store.update_case``) writes.
+Reads only: the caller (``update_ctem_case``, ``cases_store.update_case``) writes.
 """
 
 from __future__ import annotations

@@ -9,10 +9,10 @@ refused every read (401), so the signal kept OpenAEV's generic line with the fin
 scope gate had nothing to resolve it on (``subject_unresolved``). A text finding read
 before #4292 was labelled with its whole composite DNS line.
 
-This repair reads each such finding again (``ctem_openaev_events._read_object``, the
+This repair reads each such finding again (``openaev_events._read_object``, the
 identities OpenAEV knows), writes the label the live path now composes
 (``app.integrations.providers.openaev.deliveries.finding_label``) and the finding facts on the evidence, then
-decides the signal again (``ctem_scope_gate_store.evaluate_one``). An administrator starts
+decides the signal again (``scope_gate_store.evaluate_one``). An administrator starts
 it, never startup. ``dry_run`` (the default) reads nothing from OpenAEV and writes nothing:
 it counts, over every finding signal, the ones that would be read again. Idempotent: a
 relabelled signal carries its ``finding_type`` and is no candidate any more. An apply reads

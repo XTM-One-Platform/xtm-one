@@ -3,7 +3,7 @@
 """Read-only consistency report of CTEM case asset tables (#6338 S4).
 
 :func:`row_contradictions` and :func:`table_contradictions` (pure) check a folded asset table
-(``ctem_case_asset_table.fold``) against its own inputs, independently of the rule that built it:
+(``case_asset_table.fold``) against its own inputs, independently of the rule that built it:
 a row whose state contradicts its sources, versions or retest, a row that rests on a check a newer reading
 contradicts (#6749), a row counted affected while its state says it is not, a head count that is not the rows'
 count, a closing line that says "every device is fixed" over an exposed row, and a case resolved while a source
@@ -433,7 +433,7 @@ async def report(
 ) -> dict[str, Any]:
     """The consistency report of the newest *limit* cases of :data:`CASE_KINDS` (read only, never a write).
 
-    Each case is read with ``ctem_case_asset_table.read`` (its signals, their findings, the accepted
+    Each case is read with ``case_asset_table.read`` (its signals, their findings, the accepted
     copies); the inventory input is the one the case page builds from the viewer's issues, which a
     report has no viewer for, so a row the inventory alone names is not read here on a patch or upgrade
     case, unless it is resolved as fixed (#6839); that one and any other case are read with the assets their

@@ -41,7 +41,7 @@ def package_ref(package: dict[str, Any] | None) -> str | None:
     a draft can get another internal id once the draft is validated (#4863).
     The reference is therefore only compared as written here; whether a live
     Grouping of another UUID is the approved one is read in OpenCTI by
-    ``ctem_threat_package_live.verify_package`` (its standard id).
+    ``threat_package_live.verify_package`` (its standard id).
     """
     if not isinstance(package, dict):
         return None
@@ -69,7 +69,7 @@ def same_package(ref: str | None, package: dict[str, Any] | None) -> bool:
     package rebuilt in another draft is another package, even under an equal
     Grouping id. A package validated into the live graph loses its draft page
     and may get another internal id (#4863): this pure comparison then answers
-    ``False``; the record-time check (``ctem_threat_package_live.verify_package``)
+    ``False``; the record-time check (``threat_package_live.verify_package``)
     accepts that live Grouping when its standard id is the approved one's.
     """
     bound = parse_package_ref(ref)
@@ -189,7 +189,7 @@ def record_gate(
     *option* the option chosen. One ``gate`` event: ``from`` the key, ``to`` the
     outcome, ``reason`` the by, ``evidence`` the option, so the loop trace shows
     every gate, never hides an automatic pass. The gate also moves the case
-    status (``ctem_case_status.after_gate``, #1503). *package* is the
+    status (``case_status.after_gate``, #1503). *package* is the
     :func:`package_ref` a review gate is bound to (#4177), kept in ``issue``
     (a gate names no member): the package the decision was filed for, passed
     or answered for. *history* (the case events before this write) makes a ``waited``

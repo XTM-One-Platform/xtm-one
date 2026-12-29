@@ -132,7 +132,7 @@ def funnel_scope(
     *profile* is the :class:`OrganizationProfile`, *index* the
     :class:`~app.services.ctem.assets.primary_assets.PrimaryAssetIndex` of its
     organization (``None``: not read), *accepted* the CVEs accepted as a risk everywhere
-    (``ctem_accepted_risks.cves_everywhere``), *stack* the software inventory the
+    (``accepted_risks.cves_everywhere``), *stack* the software inventory the
     relevant layer matches (``_organization_software``). Answers
     ``{"business": {...}, "policy": {...}}``; each holds ``configured``,
     ``labels`` (the stack labels whose vulnerabilities it counts, ``None``

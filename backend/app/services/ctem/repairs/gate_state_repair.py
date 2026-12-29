@@ -46,7 +46,7 @@ DUE_MARK_KEY = "_due_from_ask_deadline"
 #: The actor of the moves, as the sweep writes them.
 ACTOR = "system"
 #: The reasons of the automatic moves out of ``waiting_decision`` a pending decision now holds back
-#: (``ctem_case_status.after_ticket``, ``after_remediation_plan``, ``after_applied_change``).
+#: (``case_status.after_ticket``, ``after_remediation_plan``, ``after_applied_change``).
 AUTOMATIC_REASONS: frozenset[str] = frozenset(
     {"remediation ticket in flight", "remediation decided", "change applied through an integration"}
 )

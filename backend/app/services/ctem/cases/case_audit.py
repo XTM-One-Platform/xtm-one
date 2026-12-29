@@ -7,7 +7,7 @@ CTEM phase: when the case entered each phase, how long it stayed, what an
 agent did alone, what a person validated and who, what a runbook or threshold
 passed automatically, what changed from -> to and what still waits on whom.
 Everything here is derived at read time from the events as the viewer is
-served them (``ctem_cases_view._event``), so a restricted field stays
+served them (``cases_view._event``), so a restricted field stays
 restricted and no stored row is rewritten: an event written before this
 module renders with a phase and an autonomy class like a new one.
 
@@ -125,7 +125,7 @@ CARRY_KINDS: frozenset[str] = frozenset(
         "state",
         "owner",
         "due",
-        # The SLA date moved with the severity (#6869, ``ctem_case_due.SLA_KIND``).
+        # The SLA date moved with the severity (#6869, ``case_due.SLA_KIND``).
         "sla",
         "note",
         "sla_breached",
@@ -691,7 +691,7 @@ def open_wait(events: list[dict[str, Any]], owner: object = None) -> dict[str, A
     one to name. A gate whose reason names a person keeps that person; any other
     reason (a role, a policy, the loop's text, none) or a move by the system
     answers the case *owner*, the person accountable for the case; the gate's
-    decision item itself goes to the CTEM deciders (``ctem_access.gate_recipient``),
+    decision item itself goes to the CTEM deciders (``access.gate_recipient``),
     who the owner may not be. ``None`` only on a case with no owner, which the
     case sweep no longer leaves open.
     """

@@ -4,20 +4,15 @@
 
 from __future__ import annotations
 
-import logging
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import format_exception_message
-from app.services.ctem.cases import case_publish, signal_admission, signal_record
 from app.services.ctem.cases import case_side_findings as ctem_case_side_findings
+from app.services.ctem.cases import signal_admission, signal_record
 from app.services.ctem.core import system_actor
 from app.services.ctem.signals import signals
-
-logger = logging.getLogger(__name__)
 
 
 async def record(
@@ -146,97 +141,3 @@ async def record_pending_before_close(
         if why and getattr(event, "to_value", None) != ctem_case_side_findings.REFUSED_PREMISE:
             failed.append(f"{finding.subject} ({finding.trigger_path}): {why}")
     return failed
-
-
-async def backfill(
-    db: AsyncSession,
-    *,
-    dry_run: bool,
-    now: datetime | None = None,
-    days: int = ctem_case_side_findings.BACKFILL_DAYS,
-    pending: list[Any] | None = None,
-) -> dict[str, int]:
-    """Record the side findings marked in the notes of the cases closed in the last *days*; the counts.
-
-    Idempotent: a finding whose subject the case already holds as a ``side_finding`` event is skipped,
-    and the signal's dedupe key joins a subject recorded elsewhere. The caller commits.
-    """
-    from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
-
-    now = now or datetime.now(UTC)
-    counts = {"cases_read": 0, "findings_found": 0, "already_held": 0, "recorded": 0, "unrecorded": 0}
-    cases = (
-        await db.execute(
-            select(CtemCase).where(
-                CtemCase.state.in_(CLOSED_STATES), CtemCase.state_since >= now - timedelta(days=days)
-            )
-        )
-    ).scalars()
-    for case in list(cases):
-        counts["cases_read"] += 1
-        read = (
-            await db.execute(
-                select(CtemCaseEvent)
-                .where(
-                    CtemCaseEvent.case_id == case.id,
-                    CtemCaseEvent.kind.in_(("note", ctem_case_side_findings.EVENT_KIND)),
-                )
-                .order_by(CtemCaseEvent.at.asc())
-            )
-        ).scalars()
-        events = list(read)
-        held = {ctem_case_side_findings._identity(f) for e in events if (f := ctem_case_side_findings.finding_of(e))}
-        for event in events:
-            if event.kind != "note":
-                continue
-            for finding in ctem_case_side_findings.marked_findings(event.reason or ""):
-                counts["findings_found"] += 1
-                if ctem_case_side_findings._identity(finding) in held:
-                    counts["already_held"] += 1
-                    continue
-                held.add(ctem_case_side_findings._identity(finding))
-                if dry_run:
-                    continue
-                _, why = await record(db, case, finding, actor="system", now=now, pending=pending)
-                counts["unrecorded" if why else "recorded"] += 1
-    return counts
-
-
-async def run_upgrade_repair() -> dict[str, int]:
-    """#4994: the backfill once per repair version, a dry run logged first, one replica at a time. Never raises."""
-    from app.core.database import async_session
-
-    totals: dict[str, int] = {}
-    pending: list[Any] = []
-    try:
-        if await ctem_case_side_findings._marker(write=False):
-            return totals
-        async with async_session() as lock_db:
-            taken = await lock_db.scalar(
-                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": ctem_case_side_findings._UPGRADE_LOCK_KEY}
-            )
-            if not taken:
-                return totals
-            try:
-                async with async_session() as db:
-                    planned = await backfill(db, dry_run=True)
-                    logger.info("CTEM #4994 side-finding backfill, dry run: %s", planned)
-                    await db.rollback()
-                if planned.get("findings_found", 0) - planned.get("already_held", 0) > 0:
-                    async with async_session() as db:
-                        totals = await backfill(db, dry_run=False, pending=pending)
-                        await db.commit()
-                    for outcome in pending:
-                        await case_publish.publish_pending(outcome)
-                else:
-                    totals = planned
-                await ctem_case_side_findings._marker(write=True)
-            finally:
-                await lock_db.execute(
-                    text("SELECT pg_advisory_unlock(hashtext(:key))"),
-                    {"key": ctem_case_side_findings._UPGRADE_LOCK_KEY},
-                )
-        logger.info("CTEM #4994 side-finding backfill at upgrade: %s", totals)
-    except Exception as exc:
-        logger.error("CTEM side-finding backfill at upgrade not run: %s", format_exception_message(exc))
-    return totals

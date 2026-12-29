@@ -17,7 +17,7 @@ continue), reads each asset again in OpenAEV with the integration owner's creden
   re-keyed (``:rescoped:<ts>``), so a later exposure of the same asset records a new signal;
 - not exposed and holding a case: the evidence is flagged ``not_surface_drift``; the case is never
   closed here. The case re-scope (``POST /ctem-cases/rescope``, #4181) then decides it
-  (``ctem_case_rescope._decide_drift_asset``), so a case another member holds stays open;
+  (``case_rescope._decide_drift_asset``), so a case another member holds stays open;
 - an asset OpenAEV did not answer (unreachable, no credential, deleted since) holds as it is:
   never a decision on missing evidence.
 

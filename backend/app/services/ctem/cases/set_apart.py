@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 async def read_members(db: AsyncSession, case: Any, named: SignalNames) -> dict[str, Any]:
-    """The inventory's answer on the members of a patch case, ready for ``ctem_case_versions.set_apart_unaffected``."""
+    """The inventory's answer on the members of a patch case, ready for ``case_versions.set_apart_unaffected``."""
     answer = await versions.assets_for_case(db, case, named.issues())
     rows = answer.get("assets") or []
     await case_assets.resolve_named_rows(
@@ -39,7 +39,7 @@ async def read_members(db: AsyncSession, case: Any, named: SignalNames) -> dict[
 async def set_apart_members(db: AsyncSession, case: Any, signals: list[Any]) -> list[str] | None:
     """The inventory names of the members the table of a patch case sets apart (#7056), the "set apart" note's list.
 
-    One rule for the table and the note: ``ctem_case_versions.set_apart_unaffected`` with the versions *signals* report,
+    One rule for the table and the note: ``case_versions.set_apart_unaffected`` with the versions *signals* report,
     then the case's table, where a finding still open keeps its device affected. ``None`` when the case names no asset
     or when a read is not whole: the note then says nothing, never a device the next read takes back. Raises when the
     devices of the signals cannot be told.

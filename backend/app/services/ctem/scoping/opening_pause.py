@@ -20,7 +20,7 @@ _PASS_PAUSED: ContextVar[list[set[str]] | None] = ContextVar("ctem_case_opening_
 def paused_verticals_per_pass() -> Iterator[None]:
     """#6221 slice 2: inside it, :func:`paused_verticals` reads the switch once, not once per decided signal.
 
-    The recheck's decision batch (``ctem_scope_gate_store.decide_reads_per_pass``) read ``PlatformSettings`` for
+    The recheck's decision batch (``scope_gate_store.decide_reads_per_pass``) read ``PlatformSettings`` for
     every held row it joined. Its caller drops the read at each commit (:func:`forget_pass_paused`), so a pause an
     administrator commits is seen from the batch's next checkpoint on, as a drain sees it from its next pass. Outside
     the context (a drain, a sweep, a recording) every call reads the switch fresh, as before (#2536).

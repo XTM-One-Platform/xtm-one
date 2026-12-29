@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, and_, cast, func, or_, select, text, tuple_
+from sqlalchemy import String, and_, cast, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -60,7 +60,6 @@ from app.services.ctem.cases import (
     relevance_record,
     scoping_verdicts,
     side_finding_record,
-    signal_joins,
     signal_record,
 )
 from app.services.ctem.cases import case_side_findings as side
@@ -652,7 +651,7 @@ async def _source_signal(
     """Record the signal of one source issue keyed on *fix*, gated once when new; ``(row | None, created)``.
 
     Idempotent on the source, the external id and the fix key
-    (``ctem_source_signals.signal_of``): a re-read moves ``last_seen_at``. A
+    (``source_signals.signal_of``): a re-read moves ``last_seen_at``. A
     gate failure leaves the signal ``new`` for the on-demand pass.
     """
     inp = ctem_source_signals.signal_of(issue, fix)
@@ -877,7 +876,7 @@ async def update_case(
     written unchanged queues nothing. A move from a closed state back into an open one queues
     ``ctem_case.reopened`` the same way (#4231), one event per reopen.
 
-    One owner (#5271): *set_team* with *team* (a ``ctem_case_owner.Team``) gives the case to that team
+    One owner (#5271): *set_team* with *team* (a ``case_owner.Team``) gives the case to that team
     alone (no person); *owner_user_id* gives it to that person alone (the team is cleared); *clear_owner*
     clears both. Any other change keeps the owner as it is.
 
@@ -903,20 +902,20 @@ async def update_case(
     and the agent read a close in them: a dismissal or a close without its re-test is that person's decision, as
     the option ``reject_and_close`` or ``close_not_exposed`` would be. The words are never re-read here. On a
     ``resolved`` close it is also the person who chose the close option of any decision of this case (#6506, #6601,
-    ``ctem_gate_answer.answered_close``).
+    ``gate_answer.answered_close``).
 
     *decision_item_id* (#6646) names that decision. An agent's ``not_relevant`` close the scoping or a proven
     exposure holds reads what the person answered and when on it (``not_relevant_hold.held``).
 
     *closed_by_level* (#6601) is the level or the pin, and the fleet, the platform found lets this ``resolved``
-    close run without its re-test (``ctem_close_decision.level_close``); *close_held* why it does not, for the
+    close run without its re-test (``close_decision.level_close``); *close_held* why it does not, for the
     refusal. Never set from what an agent wrote.
 
     *accepted* (#6744) says who accepted the risk and how, for the ledger; without it a person's own write is
     theirs on the case page, and any other is not known.
 
     The caller has checked that the actor sees the case and, for a new owner,
-    that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
+    that the owner sees it too (``cases_view.owner_sees``). Raises
     :class:`ctem_cases.CaseRuleError` when the state rules refuse it; nothing
     is written then.
     """
@@ -1708,175 +1707,6 @@ async def _split_keys(db: AsyncSession, origins: list[CtemCase], signals: list[A
     return keys
 
 
-async def cancel_merged_away_work(db: AsyncSession, *, now: datetime | None = None) -> dict[str, int]:
-    """#4379: cancel the open items and armed timers left on cases merged away before the fix; the counts.
-
-    Every case a ``merge`` event names as merged away and that no longer exists has its
-    open work cancelled with :data:`~app.services.ctem.cases.case_merge.MERGED_ITEM_RESULT` (the survivor read from the
-    event, a survivor merged in turn followed). An item a run holds is left to its run.
-    Idempotent: a second pass finds nothing. The caller commits.
-    """
-    from types import SimpleNamespace
-
-    now = now or datetime.now(UTC)
-    survivors: dict[uuid.UUID, uuid.UUID] = {}
-    for row in (await db.execute(_merge_lookup(None))).all():
-        try:
-            merged_id = uuid.UUID(str(row.from_value))
-        except (TypeError, ValueError):
-            continue
-        survivors.setdefault(merged_id, row.case_id)
-    out = {"cases": 0, "items": 0, "timers": 0}
-    if not survivors:
-        return out
-    ids = list(survivors)
-    live: set[uuid.UUID] = set()
-    for start in range(0, len(ids), 500):
-        chunk = ids[start : start + 500]
-        live.update((await db.execute(select(CtemCase.id).where(CtemCase.id.in_(chunk)))).scalars())
-    for merged_id, survivor_id in survivors.items():
-        if merged_id in live:
-            continue
-        source = SimpleNamespace(id=merged_id, demo=False, validations=None, attack_path=None)
-        items, timers = await case_merge.cancel_merged_work(
-            db, source, SimpleNamespace(id=survivor_id, validations=None, attack_path=None), now=now, keep_held=True
-        )
-        if items or timers:
-            out["cases"] += 1
-            out["items"] += len(items)
-            out["timers"] += len(timers)
-    return out
-
-
-async def fold_emptied_split_sources(db: AsyncSession, *, now: datetime | None = None) -> dict[str, int]:
-    """#5672: fold every open case a manual split emptied before the fix into the case its issues went to.
-
-    An open case whose newest ``split`` event names a live open case, and whose open members are
-    none or only signals that joined it after that split (they belong to the fix the split moved),
-    is merged into that case (:func:`~app.services.ctem.cases.case_merge.merge_cases`, reason :data:`SPLIT_FOLD_REASON`): its keys,
-    signals, events and tickets move, its PIR desk draft cards follow the survivor. Idempotent: a
-    folded case is gone, so a second pass finds nothing. The caller commits.
-    """
-    now = now or datetime.now(UTC)
-    out = {"cases": 0}
-    splits: dict[uuid.UUID, CtemCaseEvent] = {}
-    query = (
-        select(CtemCaseEvent)
-        .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
-        .where(CtemCaseEvent.kind == "split", CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False))
-    )
-    for event in (await db.execute(query)).scalars():
-        held = splits.get(event.case_id)
-        if held is None or _utc(event.at) > _utc(held.at):
-            splits[event.case_id] = event
-    for source_id, split in splits.items():
-        try:
-            target_id = uuid.UUID(str(split.to_value))
-        except (TypeError, ValueError):
-            continue
-        if target_id == source_id:
-            # A folded source's split events moved to the case they name with its history: not a split of it.
-            continue
-        source, target = await db.get(CtemCase, source_id), await db.get(CtemCase, target_id)
-        if source is None or target is None or target.state not in OPEN_STATES or source.state not in OPEN_STATES:
-            continue
-        if (source.organization_id, source.vertical) != (target.organization_id, target.vertical):
-            continue
-        open_rows = [r for r in (await case_merge.members_by_case(db, [source_id]))[source_id] if r.open]
-        if open_rows and not await _all_joined_after(db, source_id, open_rows, _utc(split.at)):
-            continue
-        await case_merge.merge_cases(
-            db,
-            organization_id=source.organization_id,
-            vertical=source.vertical,
-            target_id=target_id,
-            source_ids=[source_id],
-            actor=SYSTEM_ACTOR,
-            reason=SPLIT_FOLD_REASON,
-            now=now,
-            born=target.created_at,
-        )
-        out["cases"] += 1
-    return out
-
-
-def _utc(value: datetime | None) -> datetime:
-    """*value* in UTC; the earliest time for none, so an undated event never reads as newer (#5672)."""
-    return clock.as_utc(value) or datetime.min.replace(tzinfo=UTC)
-
-
-async def _all_joined_after(db: AsyncSession, case_id: uuid.UUID, rows: list[CtemCaseIssue], after: datetime) -> bool:
-    """Whether every row is a ``signal:<id>`` member that joined *case_id* after *after* (#5672)."""
-    if any(r.source != case_link.SIGNAL_SOURCE for r in rows):
-        return False
-    wanted = {f"{case_link.SIGNAL_SOURCE}:{r.external_id}" for r in rows}
-    query = select(CtemCaseEvent).where(
-        CtemCaseEvent.case_id == case_id, signal_joins.signal_joined_clause(), CtemCaseEvent.issue.in_(wanted)
-    )
-    joined = {e.issue for e in (await db.execute(query)).scalars() if _utc(e.at) > after}
-    return wanted <= joined
-
-
-#: #5672: the Redis key that records the boot fold of the cases a manual split emptied ran.
-SPLIT_FOLD_MARKER_KEY = "ctem:split-fold-repair:5672"
-_SPLIT_FOLD_LOCK_KEY = "ctem-split-fold-repair"
-
-
-async def run_split_fold_repair() -> dict[str, int]:
-    """#5672: :func:`fold_emptied_split_sources` once, at boot, one replica at a time; never raises.
-
-    A Redis marker skips it on the next boots; a marker Redis cannot read only costs a pass that
-    finds nothing (the fold is idempotent). The survivors' case events are published after the commit.
-    """
-    import logging
-
-    from app.core.database import async_session
-    from app.core.redis import redis_client
-    from app.core.utils import format_exception_message
-
-    logger = logging.getLogger(__name__)
-    totals = {"cases": 0}
-    try:
-        client: Any = None
-        try:
-            client = await redis_client()
-            if await client.exists(SPLIT_FOLD_MARKER_KEY):
-                return totals
-        except Exception as exc:
-            logger.warning("CTEM split fold repair: marker not read (%s)", format_exception_message(exc))
-        async with async_session() as lock_db:
-            taken = await lock_db.scalar(
-                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _SPLIT_FOLD_LOCK_KEY}
-            )
-            if not taken:
-                return totals
-            try:
-                async with async_session() as db:
-                    totals = await fold_emptied_split_sources(db)
-                    await db.commit()
-                if client is not None:
-                    await client.set(SPLIT_FOLD_MARKER_KEY, datetime.now(UTC).isoformat())
-            finally:
-                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _SPLIT_FOLD_LOCK_KEY})
-        logger.warning("CTEM #5672 split fold repair at upgrade: %s", totals)
-    except Exception as exc:
-        logger.error("CTEM split fold repair at upgrade not run: %s", format_exception_message(exc))
-    return totals
-
-
-#: #5690: the reason of the note the boot repair writes on a case it gives a priority.
-PRIORITY_FILL_REASON = "priority restored from its members and its split history (#5690)"
-
-
-def _signal_severity(signal: Any) -> str | None:
-    """#5690: a signal's severity: its scope gate decision's, else the priority its own KEV / CVSS give."""
-    severity, _, _ = case_severity.severity_of(signal.decision if isinstance(signal.decision, dict) else None)
-    if severity:
-        return severity
-    issue = _own_issue(signal)
-    return PRIORITY_SEVERITY[rules.default_priority([issue])] if issue else None
-
-
 def _own_issue(signal: Any) -> SourceIssue | None:
     """A signal as the default priority policy reads it, from its own KEV, CVSS and EPSS; None when it has none."""
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
@@ -1907,164 +1737,6 @@ async def shown_priority(db: AsyncSession, case: CtemCase) -> str:
     found = [issues.get(str(r.external_id)) if r.source == "signal" else None for r in rows]
     known = [issue for issue in found if issue is not None]
     return rules.default_priority(known) if known and len(known) == len(found) else ""
-
-
-async def fill_missing_priority(db: AsyncSession, *, now: datetime | None = None) -> dict[str, int]:
-    """#5690: give every open case with no severity the one of its open members or of its split history.
-
-    The severity is the most urgent of: the signals the case holds as open members (their scope gate
-    decision, else their own KEV / CVSS), and the live cases whose ``split`` events name it. The SLA is
-    the earliest SLA of a split source holding that severity, else the case's creation plus the
-    severity's default SLA hours; the due date, when the case has none, that SLA. One ``note`` event per
-    case. A case none of them gives a severity is left to the reader's next read. Idempotent: a case
-    with a severity is never read again. The caller commits.
-    """
-    from app.models.ctem_signal import CtemSignal
-
-    now = now or datetime.now(UTC)
-    out = {"cases": 0}
-    query = select(CtemCase).where(
-        CtemCase.severity.is_(None), CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False)
-    )
-    cases = list((await db.execute(query)).scalars())
-    if not cases:
-        return out
-    ids = [c.id for c in cases]
-    members = await case_merge.members_by_case(db, ids)
-    sources: dict[uuid.UUID, list[CtemCase]] = {}
-    split_query = (
-        select(CtemCaseEvent.to_value, CtemCase)
-        .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
-        .where(CtemCaseEvent.kind == "split", CtemCaseEvent.to_value.in_([str(i) for i in ids]))
-    )
-    for to_value, source in (await db.execute(split_query)).all():
-        held = sources.setdefault(uuid.UUID(str(to_value)), [])
-        if source.id != uuid.UUID(str(to_value)) and source not in held:
-            held.append(source)
-    signal_query = select(CtemSignal).where(CtemSignal.case_id.in_(ids))
-    signals: dict[uuid.UUID, list[Any]] = {}
-    for signal in (await db.execute(signal_query)).scalars():
-        if signal.case_id is not None:
-            signals.setdefault(signal.case_id, []).append(signal)
-    for case in cases:
-        open_signals = {r.external_id for r in members.get(case.id, []) if r.open and r.source == "signal"}
-        found = [s for s in (_signal_severity(x) for x in signals.get(case.id, []) if str(x.id) in open_signals) if s]
-        found += [s.severity for s in sources.get(case.id, []) if s.severity in case_severity.DEFAULT_SLA_HOURS]
-        if not found:
-            continue
-        severity = min(found, key=case_severity.severity_rank)
-        sla = case_merge.earliest(s.sla_due_at for s in sources.get(case.id, []) if s.severity == severity)
-        created = clock.as_utc(case.created_at) or now
-        due = sla or created + timedelta(hours=case_severity.DEFAULT_SLA_HOURS[severity])
-        case.severity = severity
-        undated = case.due_at is None
-        case_due.move_sla(case, due)
-        line = f"priority none -> {severity}; SLA none -> {due.isoformat()}"
-        if undated:
-            line += "; due date set to the SLA"
-        db.add(
-            case_event_rows.stamped_event(
-                case.id, SYSTEM_ACTOR, "note", reason=f"Priority {PRIORITY_FILL_REASON}: {line}", at=now
-            )
-        )
-        out["cases"] += 1
-    return out
-
-
-#: #5690: the Redis key that records the boot fill of the open cases with no severity ran.
-PRIORITY_FILL_MARKER_KEY = "ctem:priority-fill-repair:5690"
-_PRIORITY_FILL_LOCK_KEY = "ctem-priority-fill-repair"
-
-
-async def run_priority_fill_repair() -> dict[str, int]:
-    """#5690: :func:`fill_missing_priority` once, at boot, one replica at a time; never raises.
-
-    A Redis marker skips it on the next boots; a marker Redis cannot read only costs a pass that
-    changes nothing it already filled (the fill is idempotent).
-    """
-    import logging
-
-    from app.core.database import async_session
-    from app.core.redis import redis_client
-    from app.core.utils import format_exception_message
-
-    logger = logging.getLogger(__name__)
-    totals = {"cases": 0}
-    try:
-        client: Any = None
-        try:
-            client = await redis_client()
-            if await client.exists(PRIORITY_FILL_MARKER_KEY):
-                return totals
-        except Exception as exc:
-            logger.warning("CTEM priority fill repair: marker not read (%s)", format_exception_message(exc))
-        async with async_session() as lock_db:
-            taken = await lock_db.scalar(
-                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _PRIORITY_FILL_LOCK_KEY}
-            )
-            if not taken:
-                return totals
-            try:
-                async with async_session() as db:
-                    totals = await fill_missing_priority(db)
-                    await db.commit()
-                if client is not None:
-                    await client.set(PRIORITY_FILL_MARKER_KEY, datetime.now(UTC).isoformat())
-            finally:
-                await lock_db.execute(
-                    text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _PRIORITY_FILL_LOCK_KEY}
-                )
-        logger.warning("CTEM #5690 priority fill repair at upgrade: %s", totals)
-    except Exception as exc:
-        logger.error("CTEM priority fill repair at upgrade not run: %s", format_exception_message(exc))
-    return totals
-
-
-#: #4379: the Redis key that records the boot cleanup of merged-away work ran.
-MERGED_WORK_MARKER_KEY = "ctem:merged-work-cleanup:4379"
-_MERGED_WORK_LOCK_KEY = "ctem-merged-work-cleanup"
-
-
-async def run_merged_work_cleanup() -> dict[str, int]:
-    """#4379: :func:`cancel_merged_away_work` once, at boot, one replica at a time; never raises.
-
-    A Redis marker skips it on the next boots; a marker Redis cannot read only costs a pass
-    that finds nothing (the cleanup is idempotent).
-    """
-    import logging
-
-    from app.core.database import async_session
-    from app.core.redis import redis_client
-    from app.core.utils import format_exception_message
-
-    logger = logging.getLogger(__name__)
-    totals = {"cases": 0, "items": 0, "timers": 0}
-    try:
-        client: Any = None
-        try:
-            client = await redis_client()
-            if await client.exists(MERGED_WORK_MARKER_KEY):
-                return totals
-        except Exception as exc:
-            logger.warning("CTEM merged work cleanup: marker not read (%s)", format_exception_message(exc))
-        async with async_session() as lock_db:
-            taken = await lock_db.scalar(
-                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _MERGED_WORK_LOCK_KEY}
-            )
-            if not taken:
-                return totals
-            try:
-                async with async_session() as db:
-                    totals = await cancel_merged_away_work(db)
-                    await db.commit()
-                if client is not None:
-                    await client.set(MERGED_WORK_MARKER_KEY, datetime.now(UTC).isoformat())
-            finally:
-                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _MERGED_WORK_LOCK_KEY})
-        logger.warning("CTEM #4379 merged work cleanup at upgrade: %s", totals)
-    except Exception as exc:
-        logger.error("CTEM merged work cleanup at upgrade not run: %s", format_exception_message(exc))
-    return totals
 
 
 async def list_cases(
@@ -2152,7 +1824,7 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     """The history a case's position and origin are read from (#4152), oldest first.
 
     ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor`` and ``at`` per event, as rows: what
-    ``ctem_cases_view.case_position`` and ``ctem_case_delete.origin`` read. :func:`~app.services.ctem.scoping.case_history.events_of` loads
+    ``cases_view.case_position`` and ``case_delete.origin`` read. :func:`~app.services.ctem.scoping.case_history.events_of` loads
     whole rows: for every case of a list page and of the overview that was each note's body, each
     evidence and every device snapshot of the ``versions`` records, materialised on the web event
     loop. Those records are left out (:func:`latest_versions_of` reads the newest one where a row
@@ -2186,7 +1858,7 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
 async def latest_versions_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
     """The newest ``versions`` record of each case (#4152): ``kind``, ``at`` and ``evidence``, as rows.
 
-    What ``ctem_case_version_history.with_asset_count`` reads for a case whose issues count no
+    What ``case_version_history.with_asset_count`` reads for a case whose issues count no
     asset: one record a case, never its whole history.
     """
     out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}

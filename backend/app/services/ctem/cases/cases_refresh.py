@@ -4,7 +4,7 @@
 
 Cases are inferred from the source products, so nobody presses a button to
 see them move. Two paths run the source recompute
-(``ctem_cases_source.recompute_for_user``, unchanged: merge only, a narrower
+(``cases_source.recompute_for_user``, unchanged: merge only, a narrower
 view never closes or shrinks a case, an outage writes nothing):
 
 - the scheduled pass, on the autonomous tick, once per

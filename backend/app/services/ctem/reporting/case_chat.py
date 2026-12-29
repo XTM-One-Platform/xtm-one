@@ -3,7 +3,7 @@
 """Chat about a case (#4629): a conversation bound to a CTEM case, with the agent that runs it.
 
 The case page's "Chat" button opens a conversation with the orchestrator of the
-fleet that owns the case (``ctem_case_routing.owner_view``), bound to the case by
+fleet that owns the case (``case_routing.owner_view``), bound to the case by
 ``Conversation.ctem_case_id`` - the twin of the studios' bindings
 (``fleet_studio``, ``dashboard_studio``). Two reads:
 
@@ -68,7 +68,7 @@ class CaseChatTarget:
 async def chat_target(db: AsyncSession, user: Any, owner: dict[str, Any] | None) -> CaseChatTarget:
     """The agent a chat about the case opens with for *user*, from the case's *owner* view.
 
-    *owner* is ``ctem_case_routing.owner_view``: ``{slug, name, active, fleet_id}``.
+    *owner* is ``case_routing.owner_view``: ``{slug, name, active, fleet_id}``.
     A fleet that is not active owns nothing; its orchestrator must be enabled,
     visible to *user* as themselves and open to chat.
     """

@@ -288,7 +288,7 @@ def source_fix_of(evidence: dict[str, Any]) -> case_fix.CaseFix | None:
     """The remediation a source reader named on its signal (#1529), else ``None``.
 
     The OpenCTI and OpenAEV readers record one signal per source issue with the
-    remediation key the case rules group it on (``ctem_cases.remediation_of``),
+    remediation key the case rules group it on (``cases.remediation_of``),
     so the signals of one fix open or join one case, the case a recompute
     built before signals included.
     """

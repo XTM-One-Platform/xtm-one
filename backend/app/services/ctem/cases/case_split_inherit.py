@@ -2,7 +2,7 @@
 
 """The loop context a manual split inherits from the case it comes from (#3111).
 
-A split (``ctem_cases_store.create_manual_case``) used to start from nothing: the
+A split (``cases_store.create_manual_case``) used to start from nothing: the
 threat package, the analyst review that approved it, the validation scenario,
 the treatment plan, the risk figures, the tickets and the validation results
 stayed on the source case, and the review guard (#1573, #2089) then refused

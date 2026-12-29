@@ -49,7 +49,7 @@ def record_ticket(
     ``{state, since, error, fix, provider, correlation, external_status}``; it
     replaces the stored one and alone never raises a ``ticket`` event.
 
-    *gated* (#4974): the case waits on an open gate (``ctem_gate_order.waits_on_gate``); the
+    *gated* (#4974): the case waits on an open gate (``gate_order.waits_on_gate``); the
     ``ticket`` event is still written, the case stays in ``waiting_decision``.
     """
     integration = (integration or "").strip()[:80]

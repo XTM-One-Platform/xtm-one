@@ -33,7 +33,7 @@ async def source_close_hold(db: AsyncSession, case: CtemCase, *, strict: bool = 
 
     * an open ``ctem.remediation.decision`` item of the case (``ctem:remediation:<id>``): the
       person's decision is not taken from them; the note proposes the close (:data:`CLOSE_PROPOSED`);
-    * a patch or upgrade case whose running versions (``ctem_case_versions.for_case``) still read
+    * a patch or upgrade case whose running versions (``case_versions.for_case``) still read
       an asset below the fixed version: the code says the fix is not in (:data:`CLOSE_HELD_BELOW_FIXED`).
 
     A read that fails holds nothing: the close keeps its earlier behaviour. *strict* (an accepted risk, #6841): it

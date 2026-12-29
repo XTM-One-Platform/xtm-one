@@ -20,16 +20,13 @@ one (``linux 42f0d3d8aa (<c741433faa)``) or a placeholder version (``libexpat 0`
 #4549: so are the siblings a Windows release id (``windows 10 version 1607``), an installation type
 (``windows server 2016 (server core installation)``) or an edition phrase split.
 #5677: so are the siblings a build tag split (``ggml llama.cpp b3309 (b3309)``).
-:func:`run_upgrade_repair` runs it once per build of :data:`UPGRADE_REPAIR_VERSION`, at boot, on every
-organization (one replica at a time, under an advisory lock).
+An administrator runs it with the CTEM administration tool.
 
 Dry run by default: it answers the counts and writes nothing. One call covers every row: it
 pages through the signals in the order of the unique index (:data:`REPAIR_SCAN_LIMIT` rows per page,
 keyset on ``(recorded_by, dedupe_key)``, #5677), keeps only the rows whose key changes, and looks
 each corrected key up in the whole table, so a family signal on another page is merged into, never
 collided with.
-At boot, an organization whose repair fails is logged and the next one runs; the marker is written
-only when every organization was repaired, so the next boot tries again (#5677).
 """
 
 from __future__ import annotations
@@ -40,10 +37,9 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, literal, select, text, tuple_
+from sqlalchemy import delete, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import format_exception_message
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets import primary_assets
 from app.services.ctem.signals import signals
@@ -60,19 +56,6 @@ REPAIR_SCAN_LIMIT = 2000
 TARGET_LOOKUP_BATCH = 500
 #: The states this repair may merge away; anything else (``case_opened``) stays as it is.
 MERGEABLE_STATES: frozenset[str] = frozenset({"new", "confirmed", "to_validate", "watchlist", "discarded"})
-#: #4367: the family rules the boot repair last ran for; a new rule bumps it so the next boot merges again.
-#: #4438: servicing branches (``(gdr)``, ``(cu28)``) and architecture phrases left the family.
-#: #4549: Windows release ids after ``version``, installation types and edition phrases left the family.
-#: #5677: build tags (``b3309``) and a token repeated in brackets (``b3309 (b3309)``) left the family.
-UPGRADE_REPAIR_VERSION = "5677"
-#: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
-UPGRADE_MARKER_KEY = f"ctem:family-key-repair:{UPGRADE_REPAIR_VERSION}"
-_UPGRADE_LOCK_KEY = "ctem-family-key-repair"
-#: #5703: the Redis key that records a boot repair was ATTEMPTED for this version, kept for
-#: :data:`UPGRADE_RETRY_SECONDS`: a worker restarted in that window (an OOMKilled loop) never starts
-#: the scan again; a failed attempt is retried after the window, not at every start.
-UPGRADE_ATTEMPT_KEY = f"ctem:family-key-repair:{UPGRADE_REPAIR_VERSION}:attempt"
-UPGRADE_RETRY_SECONDS = 6 * 3600
 
 
 def corrected_key(row: CtemSignal) -> str | None:
@@ -211,114 +194,3 @@ async def repair_split_family_keys(
         await db.flush()
     logger.info("CTEM #4282 family key repair: %s", out)
     return out
-
-
-async def _upgrade_done() -> bool | None:
-    """Whether the boot repair already ran for this version; ``None`` when Redis cannot say."""
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        return bool(await client.exists(UPGRADE_MARKER_KEY))
-    except Exception as exc:
-        logger.warning("CTEM family key repair: marker not read (%s)", format_exception_message(exc))
-        return None
-
-
-async def _mark_upgrade_done() -> None:
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
-    except Exception as exc:
-        logger.warning("CTEM family key repair: marker not written (%s)", format_exception_message(exc))
-
-
-async def _claim_attempt() -> bool:
-    """Record this attempt; False when one was recorded within :data:`UPGRADE_RETRY_SECONDS`.
-
-    An unreadable Redis answers True: the advisory lock still keeps one replica at a time.
-    """
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        taken = await client.set(UPGRADE_ATTEMPT_KEY, datetime.now(UTC).isoformat(), nx=True, ex=UPGRADE_RETRY_SECONDS)
-        return bool(taken)
-    except Exception as exc:
-        logger.warning("CTEM family key repair: attempt not recorded (%s)", format_exception_message(exc))
-        return True
-
-
-async def run_upgrade_repair() -> dict[str, int]:
-    """#4367: merge the split family signals of every organization once per repair version, at boot.
-
-    One replica at a time (a session advisory lock); a run already recorded for
-    :data:`UPGRADE_REPAIR_VERSION` is skipped. The repair is idempotent, so a marker Redis could not
-    read only costs a scan that finds nothing. Signals in a case, in ``case_opened`` or dismissed by a
-    person are never merged away (:func:`_movable`). Never raises; answers the summed counts.
-
-    #5703: it runs on the maintenance engine (``maintenance_session``, no pool), never on the pool the
-    worker's jobs and runs wait on, so a pool timeout no longer fails it; and an attempt is recorded
-    (:func:`_claim_attempt`): a worker restarted while it is recorded skips it instead of starting the
-    whole scan again at every start.
-    """
-    from app.core.database import maintenance_session as async_session
-    from app.models.organization import Organization
-
-    totals: dict[str, int] = {"organizations": 0, "groups": 0, "merged": 0, "renamed": 0, "kept_held": 0}
-    try:
-        if await _upgrade_done():
-            return totals
-        if not await _claim_attempt():
-            logger.info(
-                "CTEM family key repair %s: attempted within the last %d s, not started again at this start",
-                UPGRADE_REPAIR_VERSION,
-                UPGRADE_RETRY_SECONDS,
-            )
-            return totals
-        async with async_session() as lock_db:
-            taken = await lock_db.scalar(
-                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY}
-            )
-            if not taken:
-                return totals
-            try:
-                org_ids = list((await lock_db.execute(select(Organization.id))).scalars())
-                failed = 0
-                for org_id in org_ids:
-                    try:
-                        async with async_session() as db:
-                            out = await repair_split_family_keys(db, org_id, dry_run=False)
-                            await db.commit()
-                    except Exception as exc:
-                        # #5677: one organization's failure never stops the others nor marks the run done.
-                        failed += 1
-                        logger.error(
-                            "CTEM family key repair %s failed on organization %s: %s",
-                            UPGRADE_REPAIR_VERSION,
-                            org_id,
-                            format_exception_message(exc),
-                        )
-                        continue
-                    totals["organizations"] += 1
-                    if out.get("groups"):
-                        # #4549: the effect of each repair on an organization's backlog, visible at boot.
-                        logger.info(
-                            "CTEM family key repair %s on organization %s: groups=%s merged=%s",
-                            UPGRADE_REPAIR_VERSION,
-                            org_id,
-                            out.get("groups"),
-                            out.get("merged"),
-                        )
-                    for name in ("groups", "merged", "renamed", "kept_held"):
-                        totals[name] += int(out.get(name) or 0)
-                if not failed:
-                    await _mark_upgrade_done()
-            finally:
-                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
-        logger.info("CTEM #4367 family key repair at upgrade: %s", totals)
-    except Exception as exc:
-        logger.error("CTEM family key repair at upgrade not run: %s", format_exception_message(exc))
-    return totals

@@ -298,7 +298,7 @@ PIR_DESK_FOLLOWUP_KEY_PREFIX = "opencti:pir-desk:followup:"
 def _pir_hunt_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: an open PIR desk card waiting for a person that is a decision of the case (#5875).
 
-    The SQL form of ``ctem_gate_order.pir_card_scope`` on the cards naming the case (``ctem_case_id``
+    The SQL form of ``gate_order.pir_card_scope`` on the cards naming the case (``ctem_case_id``
     or ``ctem_case_ids``): a card whose ``draft_scope`` says ``hunt``; a legacy follow-up or hits card
     (no ``draft_scope``); a legacy draft card naming exactly one case and exactly one threat. A filing
     card, or a legacy draft serving several cases or threats, never makes the case wait. A payload

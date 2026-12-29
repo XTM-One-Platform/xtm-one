@@ -21,7 +21,7 @@ item saying so.
 * :func:`stale_retarget`: read where a person answers (#3496): a decision the
   retarget flagged is never applied while the case holds another version,
   on its own card (``work_item.answer_work_item``) or through its group's
-  card (``ctem_decision_groups.fan_out``); a grouped decision flagged at the
+  card (``decision_groups.fan_out``); a grouped decision flagged at the
   retarget leaves its group (``decision_group_cards.release_stale_members``).
 
 Never fails the write it rides on: an unreadable case leaves the payload as

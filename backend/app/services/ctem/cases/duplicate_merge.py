@@ -61,7 +61,7 @@ async def merge_open_duplicates(
 
     #5572: after each per-device patch fold the survivor's open remediation decisions are superseded
     and the loop asked again (:func:`supersede_after_fold`), so one card names every member device;
-    *fold_counts* (the boot repair's) receives the cards superseded and the loop requests written.
+    *fold_counts*, when given, receives the cards superseded and the loop requests written.
     """
     now = now or datetime.now(UTC)
     rows = list(

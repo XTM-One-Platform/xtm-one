@@ -3,7 +3,7 @@
 """Close the per-CVE patch cases no member of which is exposed any more (#5772).
 
 The case page sets apart the members of a patch case no affected product runs on
-(``ctem_case_versions.set_apart_unaffected``, #4331), but that verdict only fed the
+(``case_versions.set_apart_unaffected``, #4331), but that verdict only fed the
 page and the ticket scope: a case whose every member read "Not affected: product
 not seen", or whose assets no source had seen for weeks, stayed open with a
 remediation card asking a person to patch. This pass, run by the scheduled case
@@ -109,7 +109,7 @@ logger = logging.getLogger(__name__)
 STALE = "stale"
 EXPOSED = "exposed"
 #: #6723: a device the inventory alone added, last read below the fix, that no source returns or sees any more: it says
-#: nothing of a fix and does not hold the close (``ctem_old_reading.judge``).
+#: nothing of a fix and does not hold the close (``old_reading.judge``).
 LEFT_ASIDE = "left_aside"
 #: The evidence written on the closed members and the resolved case.
 EVIDENCE = "no member affected"
@@ -584,7 +584,7 @@ async def _moved_past(
     """#6721: the asset keys of the members on a build line without a fix whose device left the closed build.
 
     The findings behind the member's own signals are read, only when a member is in that case
-    (``ctem_version_verdict.moved_past``): the rule of the case's table, so the page and this pass agree. *named* are the
+    (``version_verdict.moved_past``): the rule of the case's table, so the page and this pass agree. *named* are the
     names of the signals: a device that shares its name is read on its own findings (#6688).
     """
     from app.models.exposure_finding import UNFIXED_STATES

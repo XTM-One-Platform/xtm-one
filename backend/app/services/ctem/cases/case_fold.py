@@ -107,8 +107,7 @@ async def supersede_after_fold(
     cancelled by the platform (never a person's cancel, ``work_item_case_decision_fold.platform_cancel``)
     and one ``loop_requested`` row asks the loop to file one decision naming every member device. A card
     a person answered is no longer open and is never touched; a card a run holds is left to it. A note on
-    the survivor names what was folded (*note* replaces it: the boot repair of a fold made before the
-    upgrade names why). Answers how many cards were superseded; never raises.
+    the survivor names what was folded (*note* replaces it). Answers how many cards were superseded; never raises.
     """
     from app.services.work_item_case_decision_fold import platform_cancel
 

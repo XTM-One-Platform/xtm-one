@@ -563,7 +563,7 @@ async def route_case(
     default case owner text the caller read (:func:`default_owner`); ``None`` reads the environment
     seed alone. *reads* are the organization's reads the cases of one pass share (#6596). *pinned* are the
     names a device id decided, each with its one inventory asset, *unknown* those of a device the inventory
-    does not hold (``ctem_case_signal_devices.SignalNames.routing``, #6688).
+    does not hold (``case_signal_devices.SignalNames.routing``, #6688).
     """
     from app.services.inventory.asset_owners import effective_owners
 

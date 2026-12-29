@@ -8,7 +8,7 @@ factory reset the path reads on with 0 signals while the inventory holds assets
 that no source has seen for weeks, or whose sync is gone.
 
 This pass reads the inventory records of the primary organization once per day,
-and once at the resync step of a purge (``ctem_signal_resync.resync_passes``):
+and once at the resync step of a purge (``signal_resync.resync_passes``):
 
 - ``unseen``: a record whose ``last_seen_at`` is older than the profile's
   ``attack_surface.stale_after_days`` (14 by default). A record whose sync failed
@@ -24,7 +24,7 @@ re-onboarded under a new source id) raises nothing and is counted apart as
 Each finding goes through ``signal_record.record_signal`` like every other source
 (same exclusions, dedupe key, scope gate). The outcome of the last evaluation is
 kept so the signal sources view says why the path records nothing
-(:func:`last_outcome`, ``ctem_signals.silent_reason``).
+(:func:`last_outcome`, ``signals.silent_reason``).
 """
 
 from __future__ import annotations

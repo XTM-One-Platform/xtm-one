@@ -5,7 +5,7 @@
 A confirmed, in-scope signal opens (or joins) its case on three paths, all
 through ``case_open.open_from_signal``: the scope gate's confirmation
 (``signal_admission.evaluate_after_record``), a source read
-(``ctem_cases_store._case_of_signal``) and the scheduled sweep
+(``cases_store._case_of_signal``) and the scheduled sweep
 (``case_sweep.sweep``). While case opening is paused for a vertical, none
 of them opens a case: the signal stays ``confirmed`` with ``case_id`` null and
 waits. The rest of the sweep (SLA breaches, announce, stall) keeps running; a
@@ -156,7 +156,7 @@ async def set_opening(db: AsyncSession, *, vertical: str, on: bool, actor: User)
 async def hold_vertical_lock(db: AsyncSession, vertical: str) -> None:
     """Take the transaction-scoped advisory lock that keeps the case writers of *vertical* apart.
 
-    A drain pass and the write phase of a source recompute (``ctem_cases_source.recompute_for_user``)
+    A drain pass and the write phase of a source recompute (``cases_source.recompute_for_user``)
     both write the vertical's signals and cases: holding one lock, they never interleave their row
     locks on ``ctem_signals`` and never deadlock (#2084). Released at the commit or the rollback.
     """

@@ -28,7 +28,7 @@ from app.models.group import Group
 from app.models.user import User
 from app.services.ctem.cases import case_audit as audit
 
-#: The prefix of a team owner in an ``owner`` event value (``ctem_case_owner.owner_value``, #5271).
+#: The prefix of a team owner in an ``owner`` event value (``case_owner.owner_value``, #5271).
 TEAM_PREFIX = "group:"
 #: The history kind of an edit of an accepted case's reason (``close_reasons.ACCEPTED_REASON_KIND``, #6126).
 ACCEPTED_REASON_KIND = "accepted_reason"

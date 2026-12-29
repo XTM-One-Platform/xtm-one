@@ -113,7 +113,7 @@ def queue_owner_changed(
     Nothing when *events* is None or the owner and its team are written unchanged. The id is one
     per case, kind, change and time, so a replayed publish of the same write is one delivery.
     *owner_fleet* stamps the new owning fleet of a fleet switch (a person change is stamped
-    with the case's current fleet at publish, ``ctem_case_routing.stamp_owners``). A person change
+    with the case's current fleet at publish, ``case_routing.stamp_owners``). A person change
     carries ``from_team`` / ``to_team`` (#5246): the platform group owning the case before and after;
     a team owner has no person (#5271), so ``from_owner`` / ``to_owner`` are then ``None``.
     """

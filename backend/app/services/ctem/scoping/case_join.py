@@ -52,7 +52,7 @@ async def upgrade_join_refused(db: AsyncSession, signal: Any, case: Any) -> bool
 
     An ``upgrade:<vendor>/<product>`` case is one product's upgrade: a signal joins it only when one of
     its assets (:func:`signal_member_assets`) runs that product, as the inventory reads it
-    (``ctem_case_versions.running_asset_names``: software rows or the OS family). A CVE shared with
+    (``case_versions.running_asset_names``: software rows or the OS family). A CVE shared with
     another product (a hardware SKU, a repository reached by a name match) never makes a member alone.
     Doubt never refuses: a case that is not an upgrade case, a dependency signal (a package in a
     repository: Dependabot, Aikido, a language package CVE, whose asset is the repository the inventory
@@ -67,37 +67,15 @@ async def upgrade_join_refused(db: AsyncSession, signal: Any, case: Any) -> bool
     return runs_none_of(signal, await case_versions.running_asset_names(db, case))
 
 
-def reached_assets(signal: Any) -> list[str]:
-    """Every folded asset a chain hop of *signal*'s decision reached, proven or not (#6328, pure).
-
-    A one-word ``name`` match (``cc`` inside ``siemens desigo_cc 10.0``) is among them: it is how a
-    member joined an upgrade case before #6329, and what the boot repair reads to move it out.
-    """
-    decision = getattr(signal, "decision", None)
-    if not isinstance(decision, dict):
-        return []
-    raw_reconcile, raw_scope = decision.get("reconcile"), decision.get("scope")
-    reconcile: dict[str, Any] = raw_reconcile if isinstance(raw_reconcile, dict) else {}
-    scope: dict[str, Any] = raw_scope if isinstance(raw_scope, dict) else {}
-    reached, sources = reconcile.get("primary_assets"), scope.get("sources")
-    hops: list[Any] = list(reached) if isinstance(reached, list) else []
-    for entry in sources if isinstance(sources, list) else []:
-        if isinstance(entry, dict) and isinstance(entry.get("chain"), list):
-            hops += entry["chain"]
-    names = [hop.get("asset") for hop in hops if isinstance(hop, dict) and isinstance(hop.get("asset"), str)]
-    return list(dict.fromkeys(fold(n) for n in names if fold(n)))
-
-
-def runs_none_of(signal: Any, running: Any, *, reached: bool = False) -> bool:
+def runs_none_of(signal: Any, running: Any) -> bool:
     """Whether none of *signal*'s assets is among *running*, the assets running an upgrade case's product (#6328, pure).
 
-    The assets are :func:`signal_member_assets`; with *reached*, a signal that has none is read by its
-    :func:`reached_assets` (the boot repair of the members joined before #6329). False on doubt: a
-    dependency signal, a signal that names no asset, or no running asset read.
+    The assets are :func:`signal_member_assets`. False on doubt: a dependency signal, a signal that names
+    no asset, or no running asset read.
     """
     if _dependency_signal(signal):
         return False
-    assets = signal_member_assets(signal) or (reached_assets(signal) if reached else [])
+    assets = signal_member_assets(signal)
     folded = {fold(n) for n in running or ()} - {""}
     if not assets or not folded:
         return False
@@ -250,7 +228,7 @@ async def join_threat_hits(
 ) -> CtemCase | None:
     """Join PIR desk hits on a threat to that threat's open case, asset match or not (#5178).
 
-    A ``pir-desk:hits:`` signal (``ctem_scope_gate.pir_desk_hits``) is evidence of the hunt on its
+    A ``pir-desk:hits:`` signal (``scope_gate.pir_desk_hits``) is evidence of the hunt on its
     threat: the accounts, IPs and hosts it names stay in its evidence and the signal joins the open
     case keyed on the threat's OpenCTI id (#4953), whatever the gate resolved. ``None`` when the
     signal is not such hits, is already in a case, was discarded (contradicted, excluded, disabled

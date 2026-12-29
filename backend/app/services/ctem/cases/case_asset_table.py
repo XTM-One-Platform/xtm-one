@@ -11,7 +11,7 @@ reported the finding open on three laptops. This module folds them into one view
   :data:`exposure_findings.CASE_MATCH_BATCH` keys) and the names of the inventory assets they sit on
   (one statement). It never reads per signal or per asset.
 - :func:`fold` (pure) joins the affected assets the inventory read already built
-  (``ctem_case_versions.assets_for_case``) with the findings, per asset: running version and status
+  (``case_versions.assets_for_case``) with the findings, per asset: running version and status
   against the fix, the live state per source (open / fixed), last seen, severity, CVSS, EPSS, KEV.
 - :func:`provenance` (pure) counts the signals that opened or joined the case per source.
 - :func:`row_state` (pure, #6338) is the one rule a row's state comes from (exposed, not proven fixed, fix unknown,
@@ -98,7 +98,7 @@ def provenance(signals: Iterable[tuple[Any, Any]]) -> dict[str, Any]:
     return {"by_source": by_source, "total": sum(counts.values())}
 
 
-#: #6386: the candidate ids an ambiguous row keeps, the cap of ``ctem_case_assets.AMBIGUOUS_IDS_CAP``.
+#: #6386: the candidate ids an ambiguous row keeps, the cap of ``case_assets.AMBIGUOUS_IDS_CAP``.
 AMBIGUOUS_IDS_CAP = 10
 #: #6338: the one state of a row, as the page and the agents read it, worst first (the sort order).
 #: #6581: ``to_check``, ``mitigated`` and ``not_exposed`` are the states only a case led by its checks has.
@@ -205,7 +205,7 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         # owner), carried when nothing else names a device of the case: never a silent empty table.
         "inferred": False,
         "reading_at": None,
-        # #6723: what a reading below the fix that is no longer current says (``ctem_old_reading.judge``).
+        # #6723: what a reading below the fix that is no longer current says (``old_reading.judge``).
         "old_reading": None,
         "state": None,
         "state_reason": None,
@@ -267,7 +267,7 @@ def _case_product_of(finding: Mapping[str, Any], case_products: Iterable[str], *
 
 #: What a source says of a finding, the word that wins first: it reports it open, it stopped listing it with no proof
 #: of a fix (#6632, a held finding, ``exposure_finding_holds``), it only lists the asset with nothing read open on it
-#: (#6698, ``ctem_exposure_hold.flag_listed``), it ignored or deleted it (#6858, no proof of a fix), it reports it
+#: (#6698, ``exposure_hold.flag_listed``), it ignored or deleted it (#6858, no proof of a fix), it reports it
 #: fixed.
 _SOURCE_RANK = {"open": 0, "not_proven": 1, "listed": 2, "ignored": 3, "deleted": 4, "fixed": 5}
 
@@ -1009,7 +1009,7 @@ def _added_decision(no_fix: int, others: int) -> str:
 def hold_when_alone(rows: Iterable[dict[str, Any]]) -> None:
     """Make the old readings hold the close when the case has nothing else (#6723).
 
-    A device set aside settles nothing (``ctem_case_unaffected_close.settles``): a case left with those alone stays
+    A device set aside settles nothing (``case_unaffected_close.settles``): a case left with those alone stays
     open, so each of its rows says it needs a new reading, as the closing line does.
     """
     rows = list(rows)
@@ -1412,7 +1412,7 @@ def _status_of(
 ) -> tuple[str | None, str | None, str | None]:
     """``(status, reason, fix)`` of the *versions* one device runs against *fix* (pure, #6694).
 
-    Each version is compared with the fix of its own release line (``ctem_case_versions.status_on_own_line``, the
+    Each version is compared with the fix of its own release line (``case_versions.status_on_own_line``, the
     rule of the inventory reads). One below its fix is below; with several lines, or on an operating system, one that cannot be
     compared keeps the device from reading fixed, and *reason* says why. The fix is the one of the version that
     decided. ``None`` status: nothing was compared. *flaw*: ``case_flaw.CaseFlaw``.
@@ -1583,7 +1583,7 @@ def fold(
 ) -> dict[str, Any]:
     """The case's assets, one row each (pure).
 
-    *affected* is the inventory read of the case (``ctem_case_versions.assets_for_case`` after its
+    *affected* is the inventory read of the case (``case_versions.assets_for_case`` after its
     patch-case passes); *findings* are the case's findings as :func:`exposure_findings.with_asset`
     renders them. A finding joins the row of its inventory asset, else the row of the affected asset
     of the same name (or alias), else a row of its own named by its asset key. #6688: a finding on an inventory
@@ -1598,14 +1598,14 @@ def fold(
     (:func:`row_state`), and the table ``closing`` (:func:`closing`).
 
     #6581: *remediation_kind* says whether a version can close the case at all
-    (``ctem_case_check_evidence.led_by_checks``). When none can, each row carries the newest ``check`` that
+    (``case_check_evidence.led_by_checks``). When none can, each row carries the newest ``check`` that
     speaks for it, ``by_check`` says its state rests on it, and the table is flagged ``led_by_checks``. #6839: on a
     patch or upgrade case only a row a check cleared with no version read carries them
-    (``ctem_case_check_evidence.clearing_check``), the table keeps its version rules.
+    (``case_check_evidence.clearing_check``), the table keeps its version rules.
 
     #6688: *contacts* is each inventory asset's last contact, replaced records left out: the row's ``last_seen``.
 
-    #6750: *flaw* is what the sources state on the case (``ctem_case_versions.flaw_of_case``).
+    #6750: *flaw* is what the sources state on the case (``case_versions.flaw_of_case``).
 
     #6724: ``rows`` holds every device, ``on_case`` true on the ones of the case. Every count is about those alone, so
     ``total`` is the case's one device count; the others are counted in ``added``. ``open_at_source`` (what contradicts

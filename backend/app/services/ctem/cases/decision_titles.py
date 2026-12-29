@@ -4,7 +4,7 @@
 
 A decision item copies the case title once, when it is filed: "Remediation
 decision: <case title>", and an ask whose question or context names the case
-(``ctem_remediation_decision.decision_ask``, ``gap_ask_context``). A
+(``remediation_decision.decision_ask``, ``gap_ask_context``). A
 first-measurement roll-up (#3202) keeps its title current as assets join or are
 measured (``first_measurement.retitle_first_measurement``), so the person deciding
 read a card whose count was the one at filing (499 assets on the case, 370 on

@@ -58,7 +58,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The resolution of a case a person closed by decision (``ctem_resolved_sighting.HOLDING_RESOLUTIONS``).
+#: The resolution of a case a person closed by decision (``resolved_sighting.HOLDING_RESOLUTIONS``).
 CLOSED_BY_DECISION = "closed_by_decision"
 #: The note the decided case's history gets for each held signal.
 SIGHTING_NOTE = "signal on what this case closed by decision, no new fact: case kept resolved (#5961)"

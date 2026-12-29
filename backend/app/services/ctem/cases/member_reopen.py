@@ -74,7 +74,7 @@ async def reopen_signal_members(
     The mirror of :func:`close_signal_members`. Each closed member a signal recorded
     for *external_id* holds is set open again with an ``issue_reopened`` event whose
     reason is *note* (the delivery). A case resolved by a source close
-    (:func:`_closed_by_source`) reopens to ``ctem_case_status.reopen_target`` and
+    (:func:`_closed_by_source`) reopens to ``case_status.reopen_target`` and
     raises ``ctem_case.reopened``; any other closed case (accepted risk, a person's
     resolve) keeps its state, the member counting under ``open_at_source_count``. A
     member already open writes nothing. *source_closed_only* (#6632, a sync that lists the object again): a member

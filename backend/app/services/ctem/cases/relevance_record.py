@@ -169,7 +169,7 @@ def relevance_record(relevance: Any) -> dict[str, Any]:
     the threat by a name match alone), ``mapped_cves`` (``[{cve, basis, source}]``, the CVEs the case's
     advisory id maps to, #6263), ``below_bar_settled`` (#6415: the finalize step's flag on a threat not
     relevant, true when no unread fact can lift the score to the bar; the close guard of
-    ``ctem_cases.not_relevant_close_refusal`` reads it), ``signals`` (``[{id, branch}]``, the case signals the
+    ``cases.not_relevant_close_refusal`` reads it), ``signals`` (``[{id, branch}]``, the case signals the
     score counts) and ``branches`` (the repository branches it covers), read to settle a close held for joined
     signals (#6580, ``ctem_held_close``). *relevance* is the Threat Relevance Analyst's answer for the
     case's threat, after its finalize step (``ctem_relevance_score``): ``score`` and ``bar``

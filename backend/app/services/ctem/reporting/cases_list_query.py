@@ -122,7 +122,7 @@ def due_flags(row: dict[str, Any], now: datetime) -> list[str]:
     """``overdue`` (an open case past its deadline) and ``expiring`` (an accepted risk ending soon): ``caseDueFlags``.
 
     The deadline is the earlier of the SLA that runs and the due date someone chose (#6869,
-    ``ctem_case_due.deadline_of``). An unproven case's SLA is indicative (#4312): it never counts.
+    ``case_due.deadline_of``). An unproven case's SLA is indicative (#4312): it never counts.
     """
     flags: list[str] = []
     deadline = deadline_of(

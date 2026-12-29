@@ -8,7 +8,7 @@ landing so ensure right tools are available." Two tools back it:
   stored header texts (product label, threat package name, open agent read, next check step) and
   ``needs_rewrite`` per field and per case, so the orchestrator pages the cases left to fix.
 - ``rewrite_ctem_case_header_texts``: rewrites those texts on ONE case, scoped to them alone.
-  Each value must already be clean header text (``ctem_case_header_text.rewrite_refusal``); each
+  Each value must already be clean header text (``case_header_text.rewrite_refusal``); each
   change is one case history event (``note`` "Header text rewritten: <field>", the old value in
   ``from``, the new one in ``to``), the audit of the rewrite. The product label is the case column;
   the threat package name is a new ``threat_package`` event repeating the newest one with the new

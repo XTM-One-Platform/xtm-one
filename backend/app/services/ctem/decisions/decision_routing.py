@@ -12,7 +12,7 @@ Every decision card of a case goes to the case owner. The chain, first match win
    only decider, or the group when several of its members decide);
 4. else the **Decision fallback** of the Response tab (a user or a group holding
    decide; ``case_decision_fallback`` on the organization profile);
-5. else the CTEM Operators (the groups granting decide, ``ctem_access.gate_recipient``).
+5. else the CTEM Operators (the groups granting decide, ``access.gate_recipient``).
 
 From step 3 on the case is flagged "owner can't decide" (:attr:`DecisionRoute.owner_cannot_decide`).
 
@@ -29,8 +29,7 @@ Every case gate follows the route (#6033), not only the remediation card the pla
 ``needs_human`` item keyed by one of :data:`~app.services.ctem.cases.decision_route.CASE_GATE_PREFIXES` and a case id waits for the case's
 route whatever recipient the agent named (:func:`gate_route`, read by ``create_work_item`` and
 ``update_work_item``); a person the agent named is kept on the card as context. An owner change
-re-addresses every open case gate of the case, and a boot repair (``ctem_case_gate_route_repair``)
-moves the gates filed before the fix.
+re-addresses every open case gate of the case.
 """
 
 from __future__ import annotations

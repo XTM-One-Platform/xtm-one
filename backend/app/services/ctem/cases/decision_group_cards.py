@@ -264,7 +264,7 @@ async def _prune(db: AsyncSession, group: Any, now: datetime) -> bool:
 async def prune_groups(db: AsyncSession, group_ids: Sequence[str], *, now: datetime) -> int:
     """Prune the open groups *group_ids* after their members were cancelled (#2816); how many changed.
 
-    Called by ``ctem_case_delete.cancel_case_work`` with the groups its cancelled
+    Called by ``case_delete.cancel_case_work`` with the groups its cancelled
     items waited on. Each group is locked as :func:`join_group` locks it. The caller commits.
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem

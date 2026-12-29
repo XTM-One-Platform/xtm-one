@@ -65,7 +65,7 @@ async def reopen_listed(
                 or_(
                     member.external_id == signal_id,
                     literal(f"{close_reasons.SIGNAL_SOURCE}:") + member.external_id == folded,
-                    # A signal the boot repair folded names no member: any closed member of its case may be its own.
+                    # A signal release 1.261228.1 folded names no member: any closed member of its case may be its own.
                     and_(folded.is_(None), ~has_own.exists()),
                 ),
             ),

@@ -15,7 +15,7 @@ manual recheck.
   case gets ``validation_plan`` (it then resolves only on a passing reference, never on
   absence at source). The pass runs off the case-opening write phase (#1953: that phase
   reads nothing remote), so a new case takes its plan on the next cycle.
-- ``ctem_openaev_events.route`` reads the scenario of a finished simulation and matches the
+- ``openaev_events.route`` reads the scenario of a finished simulation and matches the
   ``scenario:<id>`` reference, so every run of the recurring scenario (a new simulation id
   each time) raises ``ctem_case.validation_finished`` on the case; the loop fleet reads the
   result and writes it with ``record_ctem_case_validation`` (not exposed resolves, still

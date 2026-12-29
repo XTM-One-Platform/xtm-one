@@ -12,7 +12,7 @@ query run by hand.
 - :func:`head`: the first deliveries of the drain's claim order (fewest attempts, then the
   oldest), without their payload.
 - :func:`rates`: accepted per minute (counted by :func:`note_accepted`, called by the
-  signal-source webhook right after ``ctem_signal_inbox.accept``) and settled per minute (the signal inbox pass's run
+  signal-source webhook right after ``signal_inbox.accept``) and settled per minute (the signal inbox pass's run
   history), the estimated time to drain and the reason the last pass stopped short.
 - :func:`summary`: the reading ``get_ctem_pass_outcomes`` answers beside the depth.
 - :func:`refresh_oldest_age`: the oldest-age gauge, set on every inbox pass (0 once drained).
@@ -152,7 +152,7 @@ async def composition(
 
     Each row carries its count and the oldest and newest ``created_at``; rows sorted by count, the
     largest first, at most *limit* (``truncated`` says more were left out). ``total`` counts every
-    waiting row. Dead-lettered rows are left out, as ``ctem_signal_inbox.depth`` leaves them (#4499).
+    waiting row. Dead-lettered rows are left out, as ``signal_inbox.depth`` leaves them (#4499).
     """
     from sqlalchemy import func, select
 

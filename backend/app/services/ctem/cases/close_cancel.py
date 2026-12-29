@@ -36,7 +36,7 @@ async def cancel_on_close(
 
     A closed case waits on nobody: its pending gates leave the bell and its loop
     items and reminders stop, as a delete and a retired-asset resolve already do
-    (one helper, ``ctem_case_delete.cancel_case_work``). An agent closing the case
+    (one helper, ``case_delete.cancel_case_work``). An agent closing the case
     from the run that answers one of its items keeps that held item, to complete it
     itself. A reopen (an expired acceptance, a manual reopen) files fresh items.
     *closed_at* (the cleanup of an earlier close, #3560): only the items, timers and

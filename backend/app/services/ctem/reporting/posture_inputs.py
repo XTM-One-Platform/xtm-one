@@ -13,7 +13,7 @@ actually reads, declared here and nowhere else:
   the one store of the organization's software since #5261), read by
   ``stack_matcher.organization_software`` for the CVE matcher;
 * the asset rows and asset groups (``assets_exposure``, ``asset_groups``), read by
-  ``ctem_metrics_collector._profile_asset_rows`` for the reachability split and
+  ``metrics_collector._profile_asset_rows`` for the reachability split and
   the Exposed join (``asset_reachability``): :data:`ASSET_FIELDS`, :data:`GROUP_FIELDS`.
 
 Not inputs: Owned domains, address ranges, the policy, the PIRs, the

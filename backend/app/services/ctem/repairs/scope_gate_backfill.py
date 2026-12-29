@@ -13,7 +13,6 @@ moves a signal or a case: the count is what a person reads before deciding a pur
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 import uuid
 from collections import Counter, defaultdict
@@ -24,11 +23,10 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import format_exception_message
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.cases import case_asset_retire as retire
-from app.services.ctem.cases import case_delete, case_publish, case_topics, close_cancel
+from app.services.ctem.cases import case_delete, case_topics, close_cancel
 from app.services.ctem.cases import case_rescope as rescope
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core import system_actor
@@ -37,8 +35,6 @@ from app.services.ctem.scoping import case_history, open_cases, pending_events, 
 from app.services.ctem.scoping import scope_gate as gate
 from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.signals import case_link
-
-logger = logging.getLogger(__name__)
 
 #: Open cases one preview reads at most, oldest id first; the answer's ``next_cursor`` continues.
 PREVIEW_PAGE = 500
@@ -539,128 +535,3 @@ async def apply(
         "truncated": next_cursor is not None,
         "pending": pending,
     }
-
-
-#: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
-#: #4644: the cases proposed before it get the close option on their open decision at the next boot.
-#: #4876: the cases opened on a signal whose recorder inferred the version close at the next boot.
-#: #5723: the side findings an agent recorded under its own id, held ``score_missing``, are decided again with the
-#: evaluator / fallback reader at the next boot.
-#: #5986: the cases opened on an agent's signal naming a host with no version fact close at the next boot
-#: (``reconcile.version_basis`` ``none``); a case with a running version in range stays.
-UPGRADE_REPAIR_VERSION = "5986"
-#: The Redis key that records the boot run ran for :data:`UPGRADE_REPAIR_VERSION`.
-UPGRADE_MARKER_KEY = f"ctem:vulnerability-policy-backfill:{UPGRADE_REPAIR_VERSION}"
-_UPGRADE_LOCK_KEY = "ctem-vulnerability-policy-backfill"
-#: Pages one organization's boot run walks at most (200 cases each); the rest waits for an admin call.
-UPGRADE_PAGES = 10
-#: #4442: batches of ``score_missing`` watchlist signals one organization's boot run decides again at most.
-SCORE_MISSING_PAGES = 10
-#: #4442: the signals one such batch decides again.
-SCORE_MISSING_BATCH = 200
-
-
-async def _upgrade_done() -> bool | None:
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        return bool(await client.exists(UPGRADE_MARKER_KEY))
-    except Exception as exc:
-        logger.warning("CTEM vulnerability policy backfill: marker not read (%s)", format_exception_message(exc))
-        return None
-
-
-async def _mark_upgrade_done() -> None:
-    try:
-        from app.core.redis import redis_client
-
-        client: Any = await redis_client()
-        await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
-    except Exception as exc:
-        logger.warning("CTEM vulnerability policy backfill: marker not written (%s)", format_exception_message(exc))
-
-
-async def _recheck_score_missing(organization_id: uuid.UUID, since: datetime) -> int:
-    """#4442: the ``score_missing`` signals of one organization decided again, batch by batch.
-
-    Each batch commits on its own; a batch that raises is logged and ends the organization's
-    walk (the next boot of a new repair version, or the gate's next sighting, takes the rest).
-    Answers the signals decided.
-    """
-    from app.core.database import async_session
-
-    decided = 0
-    for _ in range(SCORE_MISSING_PAGES):
-        try:
-            async with async_session() as db:
-                counts = await store.recheck_score_missing(
-                    db, organization_id=organization_id, since=since, batch=SCORE_MISSING_BATCH
-                )
-                await db.commit()
-        except Exception as exc:
-            logger.warning("CTEM #4442 score_missing recheck stopped: %s", format_exception_message(exc))
-            break
-        done = sum(count for state, count in counts.items() if state not in ("deferred", "failed"))
-        decided += done
-        if sum(counts.values()) < SCORE_MISSING_BATCH or not done:
-            break
-    return decided
-
-
-async def run_upgrade_repair() -> dict[str, int]:
-    """#4444: apply the vulnerability policy to the open vulnerability cases once per repair version, at boot.
-
-    #4442: first, per organization, the ``code_flaw`` / ``new_vulnerability`` watchlist signals held
-    with no score read (``score_missing``) are decided again with the effective CVSS (v4, then v3,
-    then v2), at most :data:`SCORE_MISSING_PAGES` batches; then the open cases are re-decided, so a
-    case whose members were let through on "no score read" is weighed on its v4 score.
-
-    One replica at a time (a session advisory lock); a run already recorded for
-    :data:`UPGRADE_REPAIR_VERSION` is skipped. Each page commits on its own and publishes its case
-    events; at most :data:`UPGRADE_PAGES` pages per organization, so a large backlog never holds
-    the boot (an administrator continues with ``POST /ctem-signals/vulnerability-policy/apply``).
-    The apply is idempotent, so a marker Redis could not read only costs a pass that changes nothing.
-    Never raises; answers the summed counts.
-    """
-    from sqlalchemy import text
-
-    from app.core.database import async_session
-    from app.models.organization import Organization
-
-    names = ("cases_read", "re_decided", "close_proposed", "unchanged", "errors")
-    totals: dict[str, int] = {"organizations": 0, "score_missing_decided": 0, **dict.fromkeys(names, 0)}
-    since = datetime.now(UTC)
-    try:
-        if await _upgrade_done():
-            return totals
-        async with async_session() as lock_db:
-            taken = await lock_db.scalar(
-                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY}
-            )
-            if not taken:
-                return totals
-            try:
-                org_ids = list((await lock_db.execute(select(Organization.id))).scalars())
-                for org_id in org_ids:
-                    totals["score_missing_decided"] += await _recheck_score_missing(org_id, since)
-                    cursor: str | None = None
-                    for _ in range(UPGRADE_PAGES):
-                        async with async_session() as db:
-                            out = await apply(db, organization_id=org_id, user_id=None, cursor=cursor)
-                            pending = out.pop("pending", None)
-                            await db.commit()
-                        await case_publish.publish_pending(pending)
-                        for name in names:
-                            totals[name] += int(out.get(name) or 0)
-                        cursor = out.get("next_cursor")
-                        if not cursor:
-                            break
-                    totals["organizations"] += 1
-                await _mark_upgrade_done()
-            finally:
-                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
-        logger.info("CTEM #4444 vulnerability policy backfill at upgrade: %s", totals)
-    except Exception as exc:
-        logger.error("CTEM vulnerability policy backfill at upgrade not run: %s", format_exception_message(exc))
-    return totals

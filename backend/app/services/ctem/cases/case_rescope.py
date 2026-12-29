@@ -278,7 +278,7 @@ class DriftContext:
 class CoverageContext:
     """What the ``blind_spot`` rule reads (#4216).
 
-    ``sensor_seen`` maps a device key (``asset:<id>`` / ``record:<id>``, ``ctem_sensor_coverage.device_key``)
+    ``sensor_seen`` maps a device key (``asset:<id>`` / ``record:<id>``, ``sensor_coverage.device_key``)
     to the latest ``last_seen_at`` of an EDR record of the device (``None``: an EDR record with no date);
     a device absent has no EDR record. ``agents`` maps an OpenAEV asset id and a host name key to the
     inventory's OpenAEV record.
@@ -300,7 +300,7 @@ class CoverageContext:
     #: nothing fresher than a device's own sighting has stopped syncing, so its silence proves nothing.
     source_alive: dict[str, datetime] = dc_field(default_factory=dict)
     #: #6395: device key (``asset:<id>``) of a ``no_sensor`` gap -> its possible matches holding an EDR record
-    #: (``ctem_sensor_coverage.match_sensors``): a match with an active sensor ends the gap.
+    #: (``sensor_coverage.match_sensors``): a match with an active sensor ends the gap.
     sensor_matches: dict[str, list[dict[str, Any]]] = dc_field(default_factory=dict)
     #: #6616: the device keys of ``sensor_seen`` whose every EDR record is a silent sensor of unknown activity.
     silent_devices: frozenset[str] = frozenset()
@@ -1543,7 +1543,7 @@ EXECUTOR_ACTIVE_DAYS = 7
 async def _executor_mode(db: AsyncSession) -> ExecutorMode:
     """How OpenAEV reaches endpoints (#4391), from ``/api/executors`` of a connected OpenAEV integration.
 
-    Read with the integration's reader identities (``ctem_openaev_events._read_object``); no
+    Read with the integration's reader identities (``openaev_events._read_object``); no
     integration, or no answer, keeps the agent mode (the #4216 rule, unchanged).
     """
     from app.models.integration import Integration
