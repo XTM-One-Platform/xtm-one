@@ -207,6 +207,16 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "the findings of an accepted risk's signals and the flaw of its case: SELECTs only, nothing written; past the "
         "depth since a passing check asks whether all the accepted risk covers is fixed (#6841)"
     ),
+    r"depth limit at (_asset_names|_assets_by_record|_candidates|_case_names|_listed_on_records|_read_scope_ids"
+    r"|_replaced_by|asset_rows|case_device_ids|case_members|current_version|hydrated_profile|lookup_names"
+    r"|matches_of_names|resolve_named_rows|signal_names|software_read_at|with_software_listed) in "
+    r"app\.services\.(ctem_case_gate_products\.read_on_members|ctem_case_signal_devices\.(assets_by_device|_renamed)"
+    r"|ctem_settled_devices\.devices_covered|ctem\.assets\.live_devices\.live_devices"
+    r"|ctem_case_versions\.(names_of_several|patch_case_members|assets_with_known_software)"
+    r"|organization\.profile\.current_profile)": (
+        "#7279: the case's asset table and the inventory names of its devices, read before a passing check closes the "
+        "case: SELECTs only, nothing written; the case routes commit after record_validation before answering"
+    ),
     r"depth limit at _waiting_on in app\.services\.ctem_case_delete\._waiting_items": (
         "reads the items a case close cancels; past the depth since #4994; the case routes commit "
         "after update_case before answering"
@@ -320,6 +330,9 @@ REVIEWED_ESCAPES: dict[str, str] = {
     ),
     r"session captured by _Comparison\(\) in app\.services\.ctem_accepted_risks\.covering": (
         "compares the devices of a signal with those of accepted risks: it only reads the inventory (devices_covered)"
+    ),
+    r"session captured by _Offered\(\) in app\.services\.ctem_accepted_risks\.accept_case": (
+        "compares what a case holds with what its decision card listed: it only reads the inventory (devices_covered)"
     ),
     r"passes the session to opener\.open_data_context\(\) in app\.services\.ctem_data_context_loop\.providers_for": (
         "a declared data-context provider's opener (#6760; Purview's today) only reads the integration's configuration; "

@@ -20,6 +20,7 @@ from app.services import ctem_case_loop, ctem_case_opening, ctem_cve_software
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets.device_versions import DeviceCheck
 from app.services.organization import profile as oc
 
 CVE = "CVE-2024-11477"
@@ -107,6 +108,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         state["reads"].append("fixes")
         return state["fix"]
 
+    async def every_device_fixed(_db: Any, _row: Any, facts: Any, resolution: Any, *_a: Any) -> Any:
+        fixed = DeviceCheck(compared=1) if gate.closes_not_affected(facts, resolution) else None
+        return resolution, fixed
+
+    monkeypatch.setattr(store, "with_every_device", every_device_fixed)
     monkeypatch.setattr(store, "_profile", profile)
     monkeypatch.setattr(store, "_primary_assets", index)
     monkeypatch.setattr(store, "default_scenario_reader", none)
