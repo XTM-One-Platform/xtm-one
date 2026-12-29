@@ -172,7 +172,7 @@ def test_a_long_agent_context_keeps_its_figure_and_ask_lines() -> None:
     context = filler * 8 + "The upgrade costs 12 hours of IT time. Which validation do you choose?"
     out = _complete({**_ASK, "context": context})
     kept = str(out["context"])
-    assert kept.startswith(scenario_mod.NOT_PLAYABLE_LEAD)
+    assert scenario_mod.has_lead(kept, scenario_mod.NOT_PLAYABLE_LEAD)
     assert len(kept) <= MAX_CONTEXT_CHARS and CUT_MARK not in kept
     assert "The upgrade costs 12 hours of IT time." in kept
     assert "Which validation do you choose?" in kept

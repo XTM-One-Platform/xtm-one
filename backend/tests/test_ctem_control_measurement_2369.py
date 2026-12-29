@@ -103,9 +103,9 @@ async def test_the_platform_completes_the_validation_card_of_a_control_decay_cas
     case = _case()
     ask = await work_item._complete_case_ask(_Db(case), f"ctem:validation:{case.id}", _ASK)
     lines = ask["context"].splitlines()
-    assert lines[0] == measurement.card_line(10)
-    assert "expires after 10 days" in lines[0] and "repeating weekly" in lines[0]
-    assert lines[1] == _ASK["context"]
+    assert lines[1] == measurement.card_line(10)
+    assert "expires after 10 days" in lines[1] and "repeating weekly" in lines[1]
+    assert lines[0] == _ASK["context"]
     # Written once: a second completion keeps the card as is.
     assert await work_item._complete_case_ask(_Db(case), f"ctem:validation:{case.id}", ask) == ask
 

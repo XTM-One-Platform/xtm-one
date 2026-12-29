@@ -59,9 +59,9 @@ def test_a_fault_of_several_cases_says_one_answer_covers_them_once() -> None:
     ask = {"question": "Repair?", "context": "The implant could not start.", "options": []}
     assert link.with_cases_line(ask, 1) is ask
     two: dict[str, Any] = link.with_cases_line(ask, 2)
-    assert two["context"].startswith(link.cases_line(2)) and "The implant could not start." in two["context"]
+    assert two["context"] == f"The implant could not start.\n{link.cases_line(2)}"
     three: dict[str, Any] = link.with_cases_line(two, 3)
-    assert three["context"].count(link.CASES_LINE_LEAD) == 1 and three["context"].startswith(link.cases_line(3))
+    assert three["context"].count(link.CASES_LINE_LEAD) == 1 and link.cases_line(3) in three["context"]
 
 
 def test_an_asset_less_card_joins_the_one_asset_of_its_injector_only() -> None:
@@ -130,7 +130,7 @@ async def test_the_legacy_survivor_and_the_asset_card_merge_into_one_asset_keyed
             assert kept is not None and gone is not None
             assert kept.correlation_key == ASSET_KEY and kept.payload[link.ASSET_ID_KEY] == ASSET
             assert kept.payload[link.CASE_IDS_KEY] == cases
-            assert kept.ask["context"].startswith(link.cases_line(2))
+            assert link.cases_line(2) in kept.ask["context"].splitlines()
             assert kept.needs_human is True and not (kept.payload or {}).get("answer")
             assert gone.status == "cancelled"
             assert [m["text"] for m in kept.payload[link.MERGED_FAULTS_KEY]] == ["whole text"]

@@ -16,6 +16,7 @@ from typing import Any, cast
 
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services import decision_ask
 from app.services.ctem.core import card_leads
 from app.services.decision_ask import MAX_CONTEXT_CHARS, fit_sentences, lead_then_fit
 
@@ -159,8 +160,8 @@ def test_a_cut_never_joins_a_line_onto_the_next() -> None:
 
 
 def test_split_subject_takes_the_why_now_after_a_question_only() -> None:
-    subject, rest = healthcheck.split_subject(f"{_QUESTION}\n{_WHY_NOW} {_SECOND}")
+    subject, rest = decision_ask.split_subject(f"{_QUESTION}\n{_WHY_NOW} {_SECOND}")
     assert subject == f"{_QUESTION}\n{_WHY_NOW}"
     assert rest == _SECOND
-    plain, left = healthcheck.split_subject(f"{_WHY_NOW} {_SECOND}")
+    plain, left = decision_ask.split_subject(f"{_WHY_NOW} {_SECOND}")
     assert plain == _WHY_NOW and left == _SECOND

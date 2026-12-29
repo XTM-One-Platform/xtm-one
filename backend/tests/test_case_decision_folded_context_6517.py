@@ -1,6 +1,6 @@
 """Folding a card into a decision keeps the visible context in whole sentences (#6517).
 
-The platform line leads the decision's context; the agent's text after it was sliced at the cap,
+The platform line follows the subject of the decision's context (#6185); the agent's text after it was sliced at the cap,
 mid-word and unmarked, and each further fold cut the already cut text again.
 """
 
@@ -31,10 +31,11 @@ def _visible(context: str, entries: list[dict[str, Any]]) -> str:
     return str(ask["context"])
 
 
-def _text_after_line(context: str) -> str:
-    line, _, rest = context.partition("\n")
+def _agent_text(context: str) -> str:
+    """The agent's text, the platform line taken out from after its subject."""
+    subject, line, *rest = context.split("\n", 2)
     assert line.startswith(fold.FOLDED_CONTEXT_LEAD) and line.endswith("(#5611).")
-    return rest
+    return " ".join([subject, *rest])
 
 
 def test_a_context_the_line_pushes_over_the_cap_ends_on_a_whole_sentence() -> None:
@@ -42,18 +43,18 @@ def test_a_context_the_line_pushes_over_the_cap_ends_on_a_whole_sentence() -> No
     decision = _decision()
     fold.keep_artefact(decision, _entry("a"))
     shown = decision.ask["context"]
-    rest = _text_after_line(shown)
+    rest = _agent_text(shown)
     assert len(shown) <= MAX_CONTEXT_CHARS
     assert rest and rest == " ".join(SENTENCES[: rest.count("Sentence ")])
     assert len(shown) + 1 + len(SENTENCES[rest.count("Sentence ")]) > MAX_CONTEXT_CHARS
 
 
 def test_a_context_that_fits_with_the_line_is_shown_whole() -> None:
-    text = "Why now: the control changed.\n\n- first check\n  - nested check"
+    text = "Why now: the control changed. - first check\n  - nested check"
     decision = _decision(text)
     for key in ("a", "b"):
         fold.keep_artefact(decision, _entry(key))
-        assert _text_after_line(decision.ask["context"]) == text
+        assert _agent_text(decision.ask["context"]) == text
 
 
 def test_a_second_fold_reads_as_folding_both_from_the_original_text() -> None:
@@ -69,9 +70,9 @@ def test_a_redrafted_card_with_a_shorter_line_gives_the_agent_text_back() -> Non
     short_entry = _entry("a", text="new")
     decision = _decision()
     fold.keep_artefact(decision, long_entry)
-    before = _text_after_line(decision.ask["context"])
+    before = _agent_text(decision.ask["context"])
     fold.keep_artefact(decision, short_entry, replace=True)
-    after = _text_after_line(decision.ask["context"])
+    after = _agent_text(decision.ask["context"])
     assert len(after) > len(before)
     assert decision.ask["context"] == _visible(CONTEXT, [short_entry])
 
@@ -83,7 +84,7 @@ def test_a_context_the_card_already_cut_is_read_from_its_full_context() -> None:
     decision = SimpleNamespace(payload={}, ask=ask)
     fold.keep_artefact(decision, _entry("a"))
     assert decision.ask["context"].endswith("is stated here.")
-    assert long_context in decision.ask[FULL_CONTEXT_FIELD]
+    assert all(f"Fact {n} of" in decision.ask[FULL_CONTEXT_FIELD] for n in range(60))
 
 
 def test_a_context_sliced_before_the_fix_is_whole_again_at_the_next_fold() -> None:
@@ -101,7 +102,7 @@ def test_text_written_under_full_context_only_stays_there() -> None:
     decision = _decision("Short card text.", context_full=f"Short card text.\n{moved}")
     for key in ("a", "b"):
         fold.keep_artefact(decision, _entry(key))
-        assert _text_after_line(decision.ask["context"]) == "Short card text."
+        assert _agent_text(decision.ask["context"]) == "Short card text."
         assert moved in decision.ask[FULL_CONTEXT_FIELD]
 
 
@@ -112,7 +113,7 @@ def test_the_full_context_keeps_the_line_the_whole_text_and_each_draft() -> None
         fold.keep_artefact(decision, entry)
     line = fold.folded_context_line(entries)
     assert decision.ask[FULL_CONTEXT_FIELD] == (
-        f"{line}\n{CONTEXT}\n\nFolded draft a:\nDraft one.\n\nFolded draft b:\nDraft two."
+        f"{SENTENCES[0]}\n{line}\n{' '.join(SENTENCES[1:])}\n\nFolded draft a:\nDraft one.\n\nFolded draft b:\nDraft two."
     )
 
 

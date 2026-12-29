@@ -621,7 +621,7 @@ def compose_context(
     context only, as are the details already in *rest*.
     """
     given = _card_lines(rest)
-    lines = [part.strip() for part in str(line or "").splitlines() if part.strip()]
+    lines = [part.rstrip() for part in str(line or "").splitlines() if part.strip()]
     block = "\n".join([*lines, *(old for old in given.platform if old not in lines)])
     added = [f"{DETAIL_LEAD} {part.strip()}" for part in detail.splitlines() if part.strip()]
     details = [*added, *(old for old in given.details if old not in added)]

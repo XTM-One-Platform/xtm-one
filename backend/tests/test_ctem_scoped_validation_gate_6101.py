@@ -129,7 +129,7 @@ def test_a_build_gate_keeps_the_agent_question_options_and_recommendation() -> N
     assert out["options"] == _BUILD_ASK["options"]
     assert out["recommendation"] == "A"
     assert not any(o["label"].startswith("Play the ") for o in out["options"])
-    assert str(out["context"]).startswith(scenario_mod.PARTIAL_LEAD)
+    assert scenario_mod.has_lead(str(out["context"]), scenario_mod.PARTIAL_LEAD)
     assert "Five techniques were never tested" in _full(out)
     assert [link["url"] for link in out["links"]] == [_URL]
     assert _complete(out, _BUILD) == out
@@ -153,7 +153,7 @@ def test_a_scoped_re_test_keeps_question_and_options(payload: dict[str, Any]) ->
     labels = [o["label"] for o in out["options"]]
     assert "Complete the scenario, then validate" not in labels and "Validate manually" not in labels
     assert scenario_mod.PARTIAL_RUN not in " ".join(o["effect"] for o in out["options"])
-    assert str(out["context"]).startswith(scenario_mod.PARTIAL_LEAD)
+    assert scenario_mod.has_lead(str(out["context"]), scenario_mod.PARTIAL_LEAD)
     assert _complete(out, payload) == out
 
 
@@ -219,7 +219,7 @@ def test_an_empty_approved_list_keeps_a_card_that_launches_nothing() -> None:
     out = _complete(_CLOSE_OR_BUILD_ASK, payload)
     for field in ("question", "options", "recommendation"):
         assert out[field] == _CLOSE_OR_BUILD_ASK[field]
-    assert str(out["context"]).startswith(scenario_mod.PARTIAL_LEAD)
+    assert scenario_mod.has_lead(str(out["context"]), scenario_mod.PARTIAL_LEAD)
     assert "Two techniques were never tested" in _full(out)
     assert _complete(out, payload) == out
 

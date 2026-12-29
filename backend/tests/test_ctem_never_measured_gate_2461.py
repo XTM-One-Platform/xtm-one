@@ -94,7 +94,7 @@ async def test_the_agent_recommendation_is_stored_unchanged_with_a_warning() -> 
     case = _case()
     healthcheck.take_warnings()
     ask = await work_item._complete_case_ask(_Db(case), f"ctem:validation:{case.id}", _SCAN_FIRST)
-    assert ask["context"].splitlines()[0] == measurement.never_measured_line(10)
+    assert ask["context"].splitlines()[1] == measurement.never_measured_line(10)
     assert (ask["recommendation"], ask["options"]) == ("A", _SCAN_FIRST["options"])
     assert healthcheck.take_warnings() == [measurement.not_closing_warning(_SCAN_FIRST)]
     assert measurement.not_closing_warning(dict(_SCAN_FIRST, recommendation="B")) is None
@@ -106,5 +106,5 @@ async def test_the_agent_recommendation_is_stored_unchanged_with_a_warning() -> 
 async def test_an_expired_case_keeps_the_general_line_and_its_recommendation() -> None:
     case = _case("expired")
     ask = await work_item._complete_case_ask(_Db(case), f"ctem:validation:{case.id}", _SCAN_FIRST)
-    assert ask["context"].splitlines()[0] == measurement.card_line(10)
+    assert ask["context"].splitlines()[1] == measurement.card_line(10)
     assert ask["recommendation"] == "A"

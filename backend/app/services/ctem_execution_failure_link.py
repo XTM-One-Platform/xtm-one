@@ -81,6 +81,13 @@ from app.agents.openaev_detection_desk import (
 from app.core.config import settings
 from app.core.json_sql import when_json_parseable
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+from app.services.ctem.core.card_leads import (
+    ACCEPT_UNAVAILABLE_LINE,
+    CASES_LINE_LEAD,
+    DRAFTED_CHANGE_LEAD,
+    RESTORED_CARD_LINE,
+    ROUTE_UNAVAILABLE_LINE,
+)
 from app.services.decision_ask import normalize_ask, unreadable_reasons
 
 logger = logging.getLogger(__name__)
@@ -112,11 +119,6 @@ UNRESOLVED_INJECTS_KEY = "unresolved_failed_inject_ids"
 #: The payload keys naming the simulation the failure was read in and the case scenario it copies (#5670).
 SIMULATION_ID_KEY = "simulation_id"
 SCENARIO_ID_KEY = "scenario_id"
-#: The context line of a card whose failed step was not found in the case scenario (#5670).
-ACCEPT_UNAVAILABLE_LINE = (
-    "Leaving out the failed step alone is not offered: failed step not found in the scenario, so it would "
-    "remove nothing from the re-run."
-)
 #: At most this many failed simulation injects are read in OpenAEV per filing (#5670).
 _MAX_RESOLVED_READS = 20
 #: The payload key of a re-run gate approving its injects (mirrors ctem_validation_scenario, #5431).
@@ -351,10 +353,6 @@ def same_asset(correlation_key: object, payload: object, existing_key: object, e
     return wanted is not None and asset_key(existing_key, existing_payload) == wanted
 
 
-#: The lead of the line a fault's card context carries once it covers several cases (#5558).
-CASES_LINE_LEAD = "One fault for "
-
-
 def cases_line(count: int) -> str:
     """The card line of a fault covering *count* cases (#5558). Pure."""
     return (
@@ -396,11 +394,11 @@ def _prepend(item: Any, line: str) -> None:
     item.description = f"{line}\n\n{item.description}" if item.description else line
 
 
-def _with_context_line(ask: object, line: str) -> object:
+def _with_context_line(ask: object, line: str, *, detail: str = "") -> object:
     """*ask* with the platform's *line* after the agent's subject, capped as an ask context is.
 
     The card keeps whole sentences, never a raw slice (#6099); the context as it was stays under the full
-    context when the card cuts it.
+    context when the card cuts it, with *detail*, what the line leaves out.
     """
     if not isinstance(ask, Mapping):
         return ask
@@ -408,12 +406,8 @@ def _with_context_line(ask: object, line: str) -> object:
 
     context = str(ask.get("context") or "")
     shown, _ = compose_context(line, context, _CONTEXT_CHARS)
-    _, whole = compose_context(line, str(ask.get(FULL_CONTEXT_FIELD) or context), _CONTEXT_CHARS)
+    _, whole = compose_context(line, str(ask.get(FULL_CONTEXT_FIELD) or context), _CONTEXT_CHARS, detail=detail)
     return with_full_context({**ask, "context": shown}, whole)
-
-
-#: The card line of a re-run gate given back by the dependency sweep: the sweep's note stays in the description (#6099).
-RESTORED_CARD_LINE = "The execution fault this re-run waited on ended: the re-run is asked again."
 
 
 def _park(gate: Any, failure_id: str, now: datetime) -> None:
@@ -495,15 +489,10 @@ def recommendation_at_create(correlation_key: object, ask: object) -> tuple[obje
     return {**ask, "recommendation": chosen}, warning
 
 
-#: The lead of the context line carrying a payload fault's drafted change (#5724).
-DRAFTED_CHANGE_LEAD = "Drafted fix, applied if you choose to apply it: "
 #: The lead of the line a route option gains when it names no target (#5724).
 ROUTE_TARGET_LEAD = "Repair target: "
-#: The context line of an executor fault whose route was dropped: nothing names who repairs it (#5724).
-ROUTE_UNAVAILABLE_LINE = (
-    "Sending the repair to an owner is not offered: the card names no injector or integration to send it to."
-)
-_CHANGE_CHARS = 560
+#: A longer change is cut on the card, which leaves room for the agent's subject, and read whole under Full context.
+_CHANGE_CHARS = 400
 
 
 def _option_key(option: object) -> str:
@@ -588,12 +577,13 @@ def fault_card_at_create(correlation_key: object, ask: Any, payload: object) -> 
             out["recommendation"] = next(
                 o.get("key") for o in kept if _option_key(o) == EXECUTION_FAILURE_REPAIR_PAYLOAD
             )
-        cut = change if len(change) <= _CHANGE_CHARS else f"{change[:_CHANGE_CHARS].rstrip()}... (whole in the payload)"
+        long = len(change) > _CHANGE_CHARS
+        cut = f"{change[:_CHANGE_CHARS].rstrip()}... (whole under Full context)" if long else change
         context = str(out.get("context") or "")
         context = context.replace("Drafted payload change, applied on repair_payload: ", DRAFTED_CHANGE_LEAD)
         out["context"] = context
         if change[:80] not in context:
-            led = _with_context_line(out, f"{DRAFTED_CHANGE_LEAD}{cut}")
+            led = _with_context_line(out, f"{DRAFTED_CHANGE_LEAD}{cut}", detail=change if long else "")
             out = dict(led) if isinstance(led, Mapping) else out
         return out, data, warnings
     fault = type("_Fault", (), {"payload": data, "correlation_key": correlation_key})()
@@ -2033,13 +2023,11 @@ async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now
 
 __all__ = [
     "ACCEPT_ANSWERS",
-    "ACCEPT_UNAVAILABLE_LINE",
     "APPROVED_INJECTS_KEY",
     "ASSET_ID_KEY",
     "ASSET_SCOPE",
     "CANNOT_REPAIR",
     "CASE_IDS_KEY",
-    "DRAFTED_CHANGE_LEAD",
     "EXCLUDED_INJECTORS_KEY",
     "EXCLUDED_INJECTS_KEY",
     "FAILED_INJECTS_KEY",
@@ -2060,7 +2048,6 @@ __all__ = [
     "REPAIR_KEY_PREFIX",
     "REPAIR_WAITS_LEAD",
     "ROUTE_TARGET_LEAD",
-    "ROUTE_UNAVAILABLE_LINE",
     "SCENARIO_ID_KEY",
     "SCENARIO_INJECTS_KEY",
     "SIMULATION_ID_KEY",

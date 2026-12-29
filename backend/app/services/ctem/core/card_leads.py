@@ -82,6 +82,24 @@ HEALTHCHECK_LEADS = (
     *LEGACY_HEALTHCHECK_LEADS,
 )
 
+#: The lines of an execution fault's card: the cases it covers (#5558), the change a payload fault carries (#5724),
+#: and why an answer is not offered (#5670, #5724).
+CASES_LINE_LEAD = "One fault for "
+DRAFTED_CHANGE_LEAD = "Drafted fix, applied if you choose to apply it: "
+ACCEPT_UNAVAILABLE_LINE = (
+    "Leaving out the failed step alone is not offered: failed step not found in the scenario, so it would "
+    "remove nothing from the re-run."
+)
+ROUTE_UNAVAILABLE_LINE = (
+    "Sending the repair to an owner is not offered: the card names no injector or integration to send it to."
+)
+#: The line of a re-run gate given back by the dependency sweep: the sweep's note stays in the description (#6099).
+RESTORED_CARD_LINE = "The execution fault this re-run waited on ended: the re-run is asked again."
+#: The line the kept decision's card shows about its folded drafts (#5558).
+FOLDED_CONTEXT_LEAD = "Also decides the drafted text of "
+#: The line of a folded change asked again on its own card (#5611).
+REFILED_LEAD = "This drafted change ("
+
 #: What one platform line leaves out of the card, kept under Full context only (#6185).
 DETAIL_LEAD = "Detail:"
 #: What happens without an answer (#6185 fix 5): the last line of the card, whatever is cut before it.
@@ -105,6 +123,13 @@ PLATFORM_LEADS = (
     LEFT_OUT_LEAD,
     INACTIVE_LEAD,
     *HEALTHCHECK_LEADS,
+    CASES_LINE_LEAD,
+    DRAFTED_CHANGE_LEAD,
+    ACCEPT_UNAVAILABLE_LINE,
+    ROUTE_UNAVAILABLE_LINE,
+    RESTORED_CARD_LINE,
+    FOLDED_CONTEXT_LEAD,
+    REFILED_LEAD,
     "Overlap:",  # A line the platform wrote on cards filed before #6381, never the agent's subject.
 )
 

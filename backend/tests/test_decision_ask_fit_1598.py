@@ -73,4 +73,4 @@ def test_the_agent_blindness_lines_are_not_repeated() -> None:
     context = version_card.complete_ask(ask, match)["context"]
     assert context.count("Proposed without version matching") == 1
     assert context.count(card_leads.BLIND_ACTION) == 1
-    assert context.endswith("The case is P1.")
+    assert context.startswith("The case is P1.\n")

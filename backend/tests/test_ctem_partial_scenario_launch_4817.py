@@ -97,8 +97,10 @@ def test_16_of_18_incompatible_keeps_the_agent_launches_and_recommendation() -> 
     # Never "Complete the scenario" again: no completion can run the Linux-only techniques.
     assert not any("Complete" in label for label in _labels(out))
     context = str(out["context"])
-    assert context.startswith("Partial scenario: 16 of 18 techniques are playable")
-    assert "T1059.004" in context and "T1543.002" in context and "Linux-only" in context
+    assert "\nPartial scenario: 16 of 18 techniques are playable" in context
+    assert "T1059.004" in context and "T1543.002" in context
+    # #6185: the reason is read under Full context.
+    assert "Linux-only" not in context and "Linux-only" in str(out["context_full"])
     assert "not APT-X" not in context
     launch = next(o for o in out["options"] if o["label"] == "Launch on the target groups")
     assert scenario_mod.PARTIAL_RUN in launch["effect"] and "T1059.004" in launch["effect"]
@@ -149,7 +151,7 @@ def test_zero_of_18_is_the_not_playable_card_with_the_agent_launches_kept() -> N
     assert out["question"] == scenario_mod.NOT_PLAYABLE_QUESTION
     assert "Launch on the target groups" in _labels(out) and "Launch on the Windows sample" in _labels(out)
     assert _recommended(out)["label"] == "Launch on the target groups"
-    assert str(out["context"]).startswith(scenario_mod.NOT_PLAYABLE_LEAD)
+    assert scenario_mod.has_lead(str(out["context"]), scenario_mod.NOT_PLAYABLE_LEAD)
 
 
 def test_not_playable_fallback_never_recommends_the_cleanup() -> None:

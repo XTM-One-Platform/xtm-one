@@ -141,7 +141,7 @@ async def test_the_platform_completed_gate_card_states_the_proof(monkeypatch: py
     ask = {"question": "Upgrade or defer?", "context": "The case is P1.", "options": [], "recommendation": "A"}
     completed = await work_item._complete_case_ask(_Db(case), f"ctem:remediation:{case.id}", ask)
     context = completed["context"]
-    assert context.startswith("Version match: running 23.01 on 1 asset(s)")
+    assert context.startswith("The case is P1.\nVersion match: running 23.01 on 1 asset(s)")
     assert "Vulnerable by version: 3 asset(s) below the fixed version 24.09" in context
     assert "Exposure proven: conclusive exposure validation by OpenAEV on 30 Nov 2026." in context
     assert card_leads.BLIND_LEAD not in context and _NOT_KNOWN not in context

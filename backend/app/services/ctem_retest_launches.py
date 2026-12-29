@@ -42,6 +42,7 @@ from app.services.decision_ask import (
     card_revision,
     fit,
     full_context,
+    shown_text,
     with_full_context,
 )
 
@@ -225,7 +226,8 @@ def with_count(
         parts.append(f"One run re-tests {n} gaps.")
     tail = " ".join(parts)
     whole = _CARD_TAIL.sub("", full_context(dict(ask)))
-    shown = fit(whole, MAX_CONTEXT_CHARS - len(tail) - 1) if tail else fit(whole, MAX_CONTEXT_CHARS)
+    room = MAX_CONTEXT_CHARS - (len(tail) + 1 if tail else 0)
+    shown = fit(shown_text(whole), room)
     out = {**ask, "context": f"{shown} {tail}".strip()}
     return with_full_context(out, f"{whole} {tail}")
 

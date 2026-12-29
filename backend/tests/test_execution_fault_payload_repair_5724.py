@@ -69,7 +69,7 @@ def test_a_payload_fault_recommends_repair_payload_with_the_drafted_change_and_n
     keys = [o["key"] for o in ask["options"]]
     assert keys[0] == "repair_payload" and "route" not in keys
     assert ask["recommendation"] == "repair_payload"
-    assert ask["context"].startswith(link.DRAFTED_CHANGE_LEAD) and CHANGE in ask["context"]
+    assert f"\n{link.DRAFTED_CHANGE_LEAD}" in ask["context"] and CHANGE in ask["context"]
     assert payload["fault_kind"] == "payload" and payload["payload_change"]["change"] == CHANGE
     assert any("#5724" in w and "route" in w for w in warnings)
     added = ask["options"][0]
@@ -114,7 +114,7 @@ def test_a_route_with_no_readable_target_is_never_offered() -> None:
     ask, _payload, warnings = link.fault_card_at_create(hex_key, _card("route", "route", "fixed", "accept"), {})
     assert [o["key"] for o in ask["options"]] == ["fixed", "accept"]
     assert ask["recommendation"] == "accept"
-    assert ask["context"].startswith(link.ROUTE_UNAVAILABLE_LINE)
+    assert f"\n{link.ROUTE_UNAVAILABLE_LINE}" in ask["context"]
     assert warnings and "injector_name" in warnings[0]
 
 

@@ -64,7 +64,7 @@ def test_a_folded_card_keeps_its_whole_draft_on_the_decision() -> None:
     assert made.note is not None and "whole text in this decision's payload folded_artefacts" in made.note
     [kept] = decision.payload[fold.FOLDED_ARTEFACTS_KEY]
     assert LONG_RULE in kept["text"] and kept["technique"] == "T1046" and kept["root_cause"] == "no_rule"
-    assert decision.ask["context"].startswith(fold.FOLDED_CONTEXT_LEAD + "1 folded card (T1046 no_rule)")
+    assert fold.FOLDED_CONTEXT_LEAD + "1 folded card (T1046 no_rule)" in decision.ask["context"]
     assert "The case's rule change." in decision.ask["context"]
     # The rule is an artifact of the card (#5742): Full context names it in one line, never repeats it.
     assert LONG_RULE[:200] not in decision.ask[FULL_CONTEXT_FIELD]

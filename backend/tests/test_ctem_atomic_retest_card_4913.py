@@ -60,7 +60,7 @@ def test_an_atomic_retest_keeps_the_agent_card() -> None:
 def test_a_launch_gate_on_the_same_case_still_gets_the_not_playable_card() -> None:
     out = _complete(_RETEST, atomic=False)
     assert out["question"] == scenario_mod.NOT_PLAYABLE_QUESTION
-    assert str(out["context"]).startswith(scenario_mod.NOT_PLAYABLE_LEAD)
+    assert scenario_mod.has_lead(str(out["context"]), scenario_mod.NOT_PLAYABLE_LEAD)
 
 
 def test_the_marker_is_read_from_the_payload_only() -> None:

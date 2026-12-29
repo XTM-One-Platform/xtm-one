@@ -3,7 +3,7 @@
 """#6110: a launch of approved injects says what it plays, and an agent untested count is reconciled.
 
 Pinned without a database and without OpenAEV:
-- a scoped gate with ``approved_inject_ids`` leads with the approved step count and says the technique figures
+- a scoped gate with ``approved_inject_ids`` states the approved step count after the agent's subject and says the technique figures
   are the whole scenario's, never the launch's;
 - an agent count of untested techniques (digits or words up to twenty) that differs from the scenario record
   is followed by the record's count, in the option effects and the context; an equal count is unchanged;
@@ -74,7 +74,9 @@ def test_an_approved_inject_launch_names_its_steps_and_the_whole_scenario_figure
     found = _found()
     out = scenario_mod.complete_ask(_ASK, found, None, "APT-X", scoped=True, approved=5)
     context = str(out["context"])
-    assert context.startswith(f"{scenario_mod.PARTIAL_LEAD} this launch plays the 5 approved steps only.")
+    subject, line = context.splitlines()[:2]
+    assert subject == _ASK["context"]
+    assert line.startswith(f"{scenario_mod.PARTIAL_LEAD} this launch plays the 5 approved steps only.")
     assert "Whole scenario, not this launch: 14 of 16 techniques are playable" in context
     assert "2 will not be tested by any launch" in context and "T1566.002" in context
     assert scenario_mod.PARTIAL_RUN not in context
@@ -123,7 +125,8 @@ def test_the_count_check_reads_digits_and_words(text: str, expected: str) -> Non
 def test_the_agent_context_count_is_reconciled_too() -> None:
     ask = {**_ASK, "context": "After it, nine techniques stay untested."}
     out = scenario_mod.complete_ask(ask, _found(), None, "APT-X", scoped=True, approved=5)
-    assert "nine techniques stay untested. The scenario record counts 2 techniques untested" in _full(out)
+    assert str(out["context"]).startswith("After it, nine techniques stay untested.")
+    assert "The scenario record counts 2 techniques untested by any launch." in _full(out)
 
 
 def test_a_device_count_is_unchanged_and_a_legacy_note_is_removed() -> None:
@@ -137,7 +140,7 @@ def test_a_device_count_is_unchanged_and_a_legacy_note_is_removed() -> None:
 
 def test_a_scoped_gate_with_no_approved_set_keeps_the_scenario_line() -> None:
     out = scenario_mod.complete_ask(_ASK, _found(), None, "APT-X", scoped=True)
-    assert str(out["context"]).startswith(f"{scenario_mod.PARTIAL_LEAD} 14 of 16 techniques are playable")
+    assert f"\n{scenario_mod.PARTIAL_LEAD} 14 of 16 techniques are playable" in str(out["context"])
 
 
 def test_whole_scenario_and_atomic_gates_are_unchanged() -> None:
