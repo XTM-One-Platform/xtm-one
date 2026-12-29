@@ -2726,6 +2726,10 @@ async def create_work_item(
         from app.services.ctem_card_quality import with_unanswered_line
 
         structured_ask = with_unanswered_line(key, structured_ask)
+        # An option that accepts the risk carries and shows the end date its answer stores (#7270).
+        from app.services.ctem_gate_answer import with_accept_dates
+
+        structured_ask = with_accept_dates(key, structured_ask, now=datetime.now(UTC))
         named_workspace = workspace_id
         if workspace_id is None:
             workspace_id = await _default_workspace(db, user_id, creator_uuid)
@@ -3890,6 +3894,10 @@ async def update_work_item(
 
             completed = with_unanswered_line(item.correlation_key, completed)
             asked_before = getattr(item, "ask", None)
+            # An option that accepts the risk keeps the end date its card showed (#7270).
+            from app.services.ctem_gate_answer import with_accept_dates
+
+            completed = with_accept_dates(item.correlation_key, completed, now=now, before=asked_before)
             from app.services.ctem_retest_launches import rewritten_card
 
             # A launch approval re-tests joined keeps saying what it covers, whoever rewrites it (#7131).
@@ -6538,7 +6546,8 @@ async def answer_work_item(
     the review date, and moves the case to ``accepted_risk`` (#5174,
     ``ctem_gate_answer.apply_answer``); either missing refuses the answer, nothing written. On the
     dedicated ``ctem.accept_risk`` gate what the person did not send is what the option carries
-    (``ctem_gate_answer.option_acceptance``, #5298): its date, its label; there the option
+    (``ctem_gate_answer.option_acceptance``, #5298): its date, its label; a date that has passed
+    refuses the answer (#7270); there the option
     that carries ``accepted_until`` accepts (#6752), given by a person on any channel (#5445).
 
     *held_since*: when the person gave the answer, set by the platform alone when it applies a not-relevant
@@ -6671,6 +6680,9 @@ async def answer_work_item(
         if words:
             answer["text"] = words
         if accepting and accepted_until is not None:
+            answer["accepted_until"] = accepted_until.isoformat()
+        elif accepted_until is not None and (chosen or {}).get("accepted_until"):
+            # Another decision of a case, whose accept its agent applies: the day the person picked (#7270).
             answer["accepted_until"] = accepted_until.isoformat()
         elif accepting and no_end_date:
             answer["no_end_date"] = True

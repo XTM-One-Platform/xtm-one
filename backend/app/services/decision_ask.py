@@ -864,13 +864,13 @@ def _options(value: object) -> list[dict[str, Any]]:
         if typed:
             # The answer is the value typed in the text field: refused without it (#4794).
             option["needs_text"] = True
-        if until := _accept_until(raw.get("accepted_until")):
+        if until := accept_until(raw.get("accepted_until")):
             option["accepted_until"] = until
         out.append(option)
     return out
 
 
-def _accept_until(value: object) -> str:
+def accept_until(value: object) -> str:
     """The end date an accept option carries (#6744): a day, or ``none`` for no end date; empty when it has none."""
     raw = _text(value, 40)
     if not raw or raw == "none":
