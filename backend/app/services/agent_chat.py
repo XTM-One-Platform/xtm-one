@@ -3671,7 +3671,9 @@ async def run_agent_chat(
         # sub-agent, handover or background copy alike.
         from app.services.organization.injection import inventory_context_for, organization_summary_for
 
-        _organization_summary = await organization_summary_for(db, agent=agent)
+        _organization_summary = await organization_summary_for(
+            db, agent=agent, builtin_tool_ids=_agent_builtin_tool_ids
+        )
         # The inventory line is the inventory group's context, not the organization's (#5929).
         _inventory_context = await inventory_context_for(db, agent=agent, builtin_tool_ids=_agent_builtin_tool_ids)
         _opening = "\n".join(part for part in (_organization_summary, _inventory_context) if part)
@@ -5036,6 +5038,7 @@ async def run_agent_chat(
                         user_id=None if is_anonymous_user else user_id,
                         is_admin=bool(getattr(user_record, "is_admin", False)),
                         agent=agent,
+                        builtin_tool_ids=_agent_builtin_tool_ids,
                     )
                 )
             _caller_admin = bool(getattr(user_record, "is_admin", False))

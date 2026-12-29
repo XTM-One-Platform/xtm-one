@@ -470,6 +470,15 @@ def test_holding_ctem_tools_is_the_built_in_ctem_agents_and_the_read_group(agent
     assert oc.holds_ctem_tools(agent) is expected
 
 
+def test_the_groups_a_turn_wires_decide_over_the_stored_ones() -> None:
+    """An evaluation variant's removals: a built-in CTEM agent keeps its slug's tools whatever it binds."""
+    bound = SimpleNamespace(slug="x", is_builtin=False, builtin_tool_ids=["ctem"])
+    assert oc.holds_ctem_tools(bound, ["web"]) is False
+    assert oc.holds_ctem_tools(SimpleNamespace(slug="x", is_builtin=False, builtin_tool_ids=[]), ["signals"]) is True
+    builtin = SimpleNamespace(slug="ctem-remediation-coordinator", is_builtin=True, builtin_tool_ids=["ctem"])
+    assert oc.holds_ctem_tools(builtin, []) is True
+
+
 @pytest.mark.parametrize(
     ("slug", "is_builtin", "forked_from", "expected"),
     [
@@ -508,6 +517,9 @@ async def test_the_summary_of_an_agent_in_no_fleet_without_ctem_tools_has_no_not
         id=uuid.uuid4(), slug="x", is_builtin=False, builtin_tool_ids=["ctem"], organization_context_mode="inherit"
     )
     assert "Organization context incomplete: missing " in await inj.organization_summary_for(_NO_DB, agent=ctem)
+    # The groups the turn wires, when given, decide: an evaluation variant that removes ``ctem``.
+    without = await inj.organization_summary_for(_NO_DB, agent=ctem, builtin_tool_ids=["web"])
+    assert "Organization context incomplete" not in without
 
 
 async def test_the_summary_of_a_ctem_fleet_member_has_the_notice(monkeypatch: pytest.MonkeyPatch) -> None:

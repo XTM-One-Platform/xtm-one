@@ -243,6 +243,18 @@ async def _check(db: AsyncSession, agent: Agent, change: Change, removed_groups:
             )
 
 
+async def check_removals(db: AsyncSession, agent: Agent, changes: Sequence[Change]) -> None:
+    """:class:`ChangeRefusedError` naming the first removal of *changes* no run of *agent* would measure.
+
+    At run start, on the agent as it is then: since the launch it may have
+    gained a pipeline step running a removed element, or a group adding one back.
+    """
+    removed_groups = _removed_groups(changes)
+    for change in changes:
+        if change.op == "remove" and change.target.kind in REMOVED_ELEMENT_KEYS:
+            await _check_removal(db, agent, change.target, removed_groups)
+
+
 def _refuse_fast_path(agent: Agent) -> None:
     from app.services.decision_agent import is_decision_agent
 

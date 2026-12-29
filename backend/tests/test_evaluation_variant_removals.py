@@ -101,9 +101,17 @@ def test_a_removed_provider_leaves_the_bindings_with_every_slot_and_its_withheld
     assert resolved.without_providers(frozenset()) is resolved
 
 
+class _RowsExist:
+    """A session in which every row a removal names still exists."""
+
+    async def scalar(self, *_args, **_kwargs):
+        return uuid.uuid4()
+
+
 async def _applied(changes: list[dict], agent: SimpleNamespace | None = None, **overrides) -> dict[str, object]:
-    # A removal reads no version: the database is never reached.
-    return await variant_overrides(None, SimpleNamespace(), agent or _agent(), overrides, {"changes": changes})  # type: ignore[arg-type]
+    # A removal reads no version: the database only says its row exists.
+    checked = _checked(**vars(agent)) if agent is not None else _checked()
+    return await variant_overrides(_RowsExist(), SimpleNamespace(), checked, overrides, {"changes": changes})  # type: ignore[arg-type]
 
 
 async def test_each_removed_element_joins_its_kind_s_list():
@@ -316,3 +324,23 @@ async def test_the_evaluation_s_prebuilt_integration_tools_leave_a_removed_provi
         await evaluation_engine._build_evaluation_integration_tools(None, agent, None, overrides)  # type: ignore[arg-type]
 
     assert built == [{"opencti", "slack"}, {"opencti"}]
+
+
+@pytest.mark.asyncio
+async def test_a_run_whose_agent_now_runs_the_removed_element_in_its_pipeline_fails_naming_it():
+    """The agent gained, since the launch, a pipeline step running the removed group: removing it would measure nothing."""
+    agent = _agent(finalize_tool_ref={"source": "builtin", "tool_name": "web"})
+
+    with pytest.raises(VariantUnavailableError, match="pipeline runs built-in tool group 'web'"):
+        await _applied([{"op": "remove", "target": "builtin_tool:web"}], agent)
+
+
+@pytest.mark.asyncio
+async def test_a_run_whose_other_groups_now_add_the_removed_one_back_fails(monkeypatch):
+    from app.services.builtin_tools import presentation
+
+    monkeypatch.setattr(presentation, "DECK_COMPANION_TOOL_IDS", ("template_search", "web"))
+    agent = _agent(builtin_tool_ids=["generate_presentation", "web"])
+
+    with pytest.raises(VariantUnavailableError, match="adds built-in tool group 'web' back"):
+        await _applied([{"op": "remove", "target": "builtin_tool:web"}], agent)

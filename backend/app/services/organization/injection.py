@@ -395,13 +395,15 @@ async def organization_summary_for(
     *,
     agent: object = None,
     assignment: object = None,
+    builtin_tool_ids: object = None,
 ) -> str:
     """The block a turn's system prompt starts with, or ``""`` (resolved off, no profile, unreadable).
 
     The basic block (identity + category index) alone (#5929): the inventory
     line is the inventory group's (:func:`inventory_context_for`). A failed read
     never fails the turn: the profile is context, and ``get_organization`` stays
-    available.
+    available. *builtin_tool_ids*: the groups the turn wires, as
+    :func:`holds_inventory_tile` reads them.
     """
     try:
         if not await effective_for(db, agent=agent, assignment=assignment):
@@ -414,7 +416,7 @@ async def organization_summary_for(
         return render_summary(
             row,
             tracked_count=len(await _tracked(db)),
-            ctem_work=await ctem_work_for(db, agent),
+            ctem_work=await ctem_work_for(db, agent, builtin_tool_ids=builtin_tool_ids),
             asset_counts=await agent_list_counts(db, row.organization_id),
         )
     except Exception as exc:  # context, never a reason to fail a turn

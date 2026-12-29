@@ -30,8 +30,8 @@ from app.models.evaluation import EvaluationRun, EvaluationVariant
 from app.models.prompt_version import PromptVersion
 from app.models.skill_version import SkillVersion
 from app.services.evaluation.overrides import REMOVED_ELEMENT_KEYS, EvaluationOverrides
-from app.services.evaluation.variants.ops import KIND_LABELS, Change, check_changes
-from app.services.evaluation.variants.resolve import bound_elements, element_names
+from app.services.evaluation.variants.ops import KIND_LABELS, Change, ChangeRefusedError, check_changes
+from app.services.evaluation.variants.resolve import bound_elements, check_removals, element_names
 
 
 class VariantUnavailableError(Exception):
@@ -157,7 +157,8 @@ async def variant_overrides(
 
     Map keys merge entry by entry, never key by key: a change to one Prompt or skill leaves the others as the
     run's version snapshot has them; a removed element joins its kind's list. An element the agent no longer
-    binds fails the run: removing it would measure nothing.
+    binds fails the run: removing it would measure nothing; so does a removal the agent's pipeline or
+    its other groups now make unmeasurable (:func:`check_removals`).
     """
     from app.services.builtin_tools import SkillSubstitute
 
@@ -212,6 +213,11 @@ async def variant_overrides(
         applied["skill_substitutes"] = substitutes
     if removed_skills:
         applied["skill_ids_removed"] = list(dict.fromkeys(removed_skills))
+    if removed:
+        try:
+            await check_removals(db, agent, changes)
+        except ChangeRefusedError as refused:
+            raise VariantUnavailableError(str(refused)) from refused
     for key, ids in removed.items():
         already = [str(element) for element in current.get(key) or []]  # type: ignore[attr-defined]
         applied[key] = list(dict.fromkeys([*already, *ids]))
