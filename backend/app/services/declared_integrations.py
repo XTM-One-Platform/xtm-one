@@ -159,6 +159,7 @@ def validate_entry(raw: Any, catalog: dict[str, dict[str, Any]]) -> DeclaredEntr
     """One entry checked against its provider's catalog entry."""
     from app.api.v1.integration_catalog import (
         invalid_extra_fields,
+        is_provider_available,
         is_registration_only_provider,
         missing_required_extra_fields,
         supported_auth_types,
@@ -171,7 +172,7 @@ def validate_entry(raw: Any, catalog: dict[str, dict[str, Any]]) -> DeclaredEntr
         raise DeclaredIntegrationError("an entry has no 'provider'")
     provider = provider.strip()
     entry = catalog.get(provider)
-    if entry is None or provider.startswith("custom:"):
+    if entry is None or provider.startswith("custom:") or not is_provider_available(provider):
         raise DeclaredIntegrationError(f"{provider}: not a provider of the catalog")
     if is_registration_only_provider(provider):
         raise DeclaredIntegrationError(f"{provider}: created by platform registration only")

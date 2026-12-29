@@ -159,6 +159,7 @@ from app.integrations.providers.openapi import (
 from app.integrations.providers.openapi import build_tools as openapi_tools
 from app.integrations.providers.opencrq import build_tools as opencrq_tools
 from app.integrations.providers.opencti import build_tools as opencti_tools
+from app.integrations.providers.openmetadata import build_tools as openmetadata_tools
 from app.integrations.providers.ovhcloud import build_tools as ovhcloud_tools
 from app.integrations.providers.ovhcloud_ai_endpoints import build_tools as ovhcloud_ai_endpoints_tools
 from app.integrations.providers.pagerduty import build_tools as pagerduty_tools
@@ -347,6 +348,7 @@ def _binding_owner_user_id(integ: Integration) -> str | None:
 #     base URL stored
 _USER_FACING_BASE_URL_PROVIDERS: tuple[str, ...] = (
     "metabase",
+    "openmetadata",
     # Databricks' stored base_url is the workspace URL, which serves both the
     # REST API and the web UI - safe to surface for agent deep links.
     "databricks",
@@ -982,6 +984,7 @@ PROVIDER_TOOLS = {
     "onepassword": onepassword_tools,
     "planhat": planhat_tools,
     "metabase": metabase_tools,
+    "openmetadata": openmetadata_tools,
     "odoo": odoo_tools,
     "databricks": databricks_tools,
     "supabase": supabase_tools,
@@ -4433,6 +4436,7 @@ async def _resolve_token(
 
     if provider in (
         "metabase",
+        "openmetadata",
         "opencti",
         "openaev",
         "opencrq",
@@ -6126,7 +6130,9 @@ async def _build_integration_tools_inner(
                 )
                 continue
 
-            builder = PROVIDER_TOOLS.get(provider)
+            from app.api.v1.integration_catalog import is_provider_available
+
+            builder = PROVIDER_TOOLS.get(provider) if is_provider_available(provider) else None
             if not builder:
                 if provider.startswith("custom:"):
                     row_result = await db.execute(

@@ -345,6 +345,7 @@ export const INTEGRATION_PROVIDER_NAMES: Record<string, string> = {
   planhat: "Planhat",
   quotapath: "QuotaPath",
   metabase: "Metabase",
+  openmetadata: "OpenMetadata",
   odoo: "Odoo",
   openaev: "OpenAEV",
   opencti: "OpenCTI",

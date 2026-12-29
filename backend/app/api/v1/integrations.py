@@ -77,6 +77,7 @@ from app.api.v1.integration_catalog import (
     integration_owns_oauth_scopes,
     invalid_extra_fields,
     is_certified_provider,
+    is_provider_available,
     is_registration_only_provider,
     missing_required_extra_fields,
     missing_required_extra_fields_message,
@@ -909,6 +910,8 @@ async def list_provider_catalog(
         )
 
     for key, val in merged_catalog.items():
+        if not is_provider_available(key):
+            continue
         if category and val.get("category") != category:
             continue
 
@@ -1950,6 +1953,9 @@ async def create_integration(
                 status_code=403,
                 detail=f"Custom provider '{body.provider}' is disabled.",
             )
+
+    if not is_provider_available(body.provider):
+        raise HTTPException(status_code=400, detail=f"Unknown provider: {body.provider}")
 
     # In XTM One mode, registration-only integrations can only be created via
     # platform registration — block manual creation from the UI/API.
