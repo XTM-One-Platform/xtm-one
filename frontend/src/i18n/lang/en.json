@@ -25332,6 +25332,7 @@
   "{count, plural, one {Record the fix of Windows build line {lines}, or accept the risk on those devices.} other {Record the fixes of Windows build lines {lines}, or accept the risk on those devices.}}": "{count, plural, one {Record the fix of Windows build line {lines}, or accept the risk on those devices.} other {Record the fixes of Windows build lines {lines}, or accept the risk on those devices.}}",
   "Read those devices (an inventory sync or a retest), or set them apart.": "Read those devices (an inventory sync or a retest), or set them apart.",
   "Answer the pending evidence requests of the case.": "Answer the pending evidence requests of the case.",
+  "{answer} {step}": "{answer} {step}",
   "{count, plural, one {At least {matched} device matched by software name, {shown} listed here} other {At least {matched} devices matched by software name, {shown} listed here}}": "{count, plural, one {At least {matched} device matched by software name, {shown} listed here} other {At least {matched} devices matched by software name, {shown} listed here}}",
   "Have those devices report again or retest them, else set them apart or accept the risk.": "Have those devices report again or retest them, else set them apart or accept the risk.",
   "What closes this case: {text}": "What closes this case: {text}",

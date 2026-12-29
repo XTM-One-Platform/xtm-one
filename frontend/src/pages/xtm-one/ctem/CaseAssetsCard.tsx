@@ -443,7 +443,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   const recordLines = missingLines.length > 0 && unconfirmed === 0;
   // The Fix unknown devices those fixes do not settle: the sentence never promises more than its action does.
   const withoutLine = recordLines ? (table.closing?.fix_unknown_without_line ?? 0) : 0;
-  const decision =
+  const step =
     fixUnknown > 0
       ? recordLines
         ? t_i18n(
@@ -457,23 +457,24 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
             : noFixKnown === 0 && noRange === unconfirmed
               ? t_i18n("Have a source state the affected range, or accept the risk on those devices.")
               : t_i18n("Give what the state of each device says is missing, or accept the risk on those devices.")
-      : asked > 0
-        ? t_i18n("Answer the pending evidence requests of the case.")
-        : noData > 0
-          ? t_i18n("Read those devices (an inventory sync or a retest), or set them apart.")
-          : notProven > 0
-            ? t_i18n("Have those devices report again or retest them, else set them apart or accept the risk.")
-            : oldReading > 0
-              ? t_i18n("Read those devices again (an inventory sync or a retest), or set them apart.")
-              : addedUnsettled > 0
-                ? (table.closing?.added_no_range ?? 0) > 0
-                  ? t_i18n("Give what the state of each device that is not on this case says is missing.")
-                  : addedNoFix === 0
-                    ? t_i18n("Read the devices that are not on this case again.")
-                    : addedNoFix === addedUnsettled
-                      ? t_i18n("Set the fixed version of the product for the devices that are not on this case.")
-                      : t_i18n("Set the fixed version of the product for the devices that are not on this case and lack one, and read the others again.")
-                : null;
+      : noData > 0
+        ? t_i18n("Read those devices (an inventory sync or a retest), or set them apart.")
+        : notProven > 0
+          ? t_i18n("Have those devices report again or retest them, else set them apart or accept the risk.")
+          : oldReading > 0
+            ? t_i18n("Read those devices again (an inventory sync or a retest), or set them apart.")
+            : addedUnsettled > 0
+              ? (table.closing?.added_no_range ?? 0) > 0
+                ? t_i18n("Give what the state of each device that is not on this case says is missing.")
+                : addedNoFix === 0
+                  ? t_i18n("Read the devices that are not on this case again.")
+                  : addedNoFix === addedUnsettled
+                    ? t_i18n("Set the fixed version of the product for the devices that are not on this case.")
+                    : t_i18n("Set the fixed version of the product for the devices that are not on this case and lack one, and read the others again.")
+              : null;
+  // #7276: an answer settles the devices the case asks about alone, so the step of the other devices is said after it.
+  const answer = asked > 0 ? t_i18n("Answer the pending evidence requests of the case.") : null;
+  const decision = answer && step ? t_i18n("{answer} {step}", { answer, step }) : (answer ?? step);
   const decide = decision
     ? (n: Figure) =>
         withoutLine > 0
