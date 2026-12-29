@@ -330,6 +330,10 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
     ("services/shared_state.py", "_visible_state_query"): (
         "orders the visible rows of a company-managed agent's lookup; it filters nothing"
     ),
+    ("services/shared_state.py", "_archive_clause"): (
+        "pairs an archive with the entry that rolls into it (#7287), both company-managed and unfiled; "
+        "it answers a size and staleness flag on rows already selected, and lists nothing to a caller"
+    ),
     ("services/shared_state.py", "_created_entry"): (
         "leaves company-managed rows out of the personal entries an agent created and may clear itself (#6666); "
         "it narrows, never widens, and lists nothing to a caller"
@@ -443,7 +447,7 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
     ),
     ("services/builtin_tools/flow_builder.py", "_get_flow_examples"): "seeded examples",
     ("services/ctem/core/product_credentials.py", "user_creds"): "system credential lookup",
-    ("services/ctem/validation/validation_healthcheck.py", "_configured_tenant"): (
+    ("services/ctem_validation_healthcheck.py", "_configured_tenant"): (
         "the Tenant field of the company-managed OpenAEV row user_creds picks (#5552), ANDed with "
         "integration_visible_filter for the item's user; a system credential lookup, lists nothing to a caller"
     ),

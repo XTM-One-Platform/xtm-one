@@ -5,7 +5,7 @@
  * state words, why a row is in its state, what closes the case, the rows the table opens on (the devices still to act
  * on, #6693) and why it can list more devices than the header counts.
  *
- * The row state itself is the backend's (`case_asset_table.row_state`, one rule): the page never re-derives it,
+ * The row state itself is the backend's (`ctem_case_asset_table.row_state`, one rule): the page never re-derives it,
  * it only names it and explains it from the same row's data, in the catalog's words (never the backend's sentence).
  */
 import type {
@@ -275,6 +275,9 @@ export const STATE_REASON = {
   currentClean: "{source} no longer finds it on this device's current record",
   notAffected: "The inventory reads the device and the product is not on it",
   fixUnknown: "Version read, no fixed version known for this product or platform",
+  buildUnread: "{count, plural, one {{systems}: build not read, so its fix is not confirmed} other {{systems}: builds not read, so their fixes are not confirmed}}",
+  noRange: "{version} is later than the fix {fix}, but no affected range is stated, so it is not confirmed",
+  noReading: "No current version read on the device, so the fix its source reports is not confirmed",
   noLineFix: "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}",
   noProductFix: "{count, plural, one {Runs {versions}, an affected version: no fix recorded on the case} other {Runs {versions}, affected versions: no fix recorded on the case}}",
   noLineAndProductFix:
@@ -443,6 +446,11 @@ export function stateReason(
       return { key: STATE_REASON.notAffected };
     case "fix_unknown": {
       if (row.second_copy) return copyReason(row.second_copy, STATE_REASON.copyNoFix, STATE_REASON.copyNoFixIn);
+      // The case holds the fix: what is missing is what confirms it (#7280).
+      const missing = row.unconfirmed_fix;
+      if (missing?.kind === "build") return { key: STATE_REASON.buildUnread, values: { count: missing.systems.length, systems: list(missing.systems) } };
+      if (missing?.kind === "range") return { key: STATE_REASON.noRange, values: { version: missing.version, fix: missing.fix } };
+      if (missing?.kind === "reading") return { key: STATE_REASON.noReading };
       // The missing fact is named when the build says which release has no fix on the case (#6721).
       const lines = row.missing_fix_lines ?? [];
       const affected = row.affected_no_fix ?? [];
@@ -520,7 +528,7 @@ export function shortReason(row: CtemCaseAssetRow): string | null {
 
 /**
  * What a check must say to close the case (#6581), one plural sentence per kind of row, in the backend's order
- * (`case_asset_table._check_parts`); the counts are the server's. @i18n-keys
+ * (`ctem_case_asset_table._check_parts`); the counts are the server's. @i18n-keys
  */
 export const CHECK_CONDITION = {
   checked: "{count, plural, one {a new check no longer finds the exposure on {shown} device} other {a new check no longer finds the exposure on {shown} devices}}",

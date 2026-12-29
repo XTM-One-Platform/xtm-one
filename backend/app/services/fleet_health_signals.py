@@ -73,6 +73,10 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   ``archive_key``) is judged against the hard limit instead (#4338): the
   platform bounds it there and by the archive purge, so between the two
   limits it is working as designed and the fleet could not clear it.
+* ``stale_state``: an active shared-state entry of the fleet whose value has not
+  changed for ``shared_state_stale_after_days``, or past its ``expires_at`` (#7287).
+  A quiet archive is not stale: it waits for the next roll. Both kinds are the
+  counts of the fleet's hygiene, whether or not the orchestrator gets its item.
 * ``handover_not_allowed``: a handover into a non-exposed member
   (:func:`app.services.fleets.fleet_boundary_violations`).
 * ``cost_spike``: a member whose tokens of the last day are over
@@ -84,15 +88,15 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   Lending is the owner's choice, never a safe fix.
 * ``case_deliveries_dropped``: an enabled automation of a member whose re-raised
   case events were dropped at its queue limit in the last burst (#4021,
-  :mod:`app.services.ctem.cases.case_drop_catch_up`); evidence ``assignment_id:dropped``,
+  :mod:`app.services.ctem_case_drop_catch_up`); evidence ``assignment_id:dropped``,
   the summary names the cases still waiting for their catch-up.
 * ``ctem_pass_cancelled``: a fleet with a case automation (a ``platform_event``
   trigger on ``ctem_case.*``) while a CTEM background pass was cancelled past its
-  budget within the hour (#4049, :func:`app.services.ctem.scheduling.background_passes.cancelled_passes`);
+  budget within the hour (#4049, :func:`app.services.ctem_background_passes.cancelled_passes`);
   evidence ``pass name:count``, the summary says what the cancellation left.
 * ``ctem_pass_stalled``: same fleets, while a CTEM decide pass (the new-signal
   recheck, the lookup retry) decided 0 rows on each of its newest runs and left
-  rows waiting every time (#4349, :func:`app.services.ctem.scheduling.pass_runs.stalled_passes`);
+  rows waiting every time (#4349, :func:`app.services.ctem_pass_runs.stalled_passes`);
   evidence ``pass name:deferred``.
 * ``runs_expired_before_start``: member runs of the last :data:`UNSTARTED_WINDOW`
   that ended without any worker starting them (``stop_reason`` ``expired_not_started``
@@ -121,15 +125,18 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, and_, cast, func, not_, or_, select
+from sqlalchemy import and_, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import next_cron_run, schedule_timezone
 from app.models.fleet import Fleet
 from app.services.fleet_health_dismissals import finding_id, split_findings
 from app.services.run_outcome import OUTCOME_FAILED, OUTCOME_OK, run_outcome
+
+if TYPE_CHECKING:
+    from app.models.work_item import WorkItem
 
 #: Judged runs in a row that make an assignment failing.
 FAILING_RUNS = 3
@@ -184,6 +191,7 @@ FINDING_FIX: dict[str, str] = {
     "blocked_chain_stalled": FIX_OWNER,
     "disabled_owner": FIX_OWNER,
     "oversize_state": FIX_OWNER,
+    "stale_state": FIX_OWNER,
     "handover_not_allowed": FIX_OWNER,
     "cost_spike": FIX_OWNER,
     "shared_agent_without_lending": FIX_OWNER,
@@ -249,6 +257,10 @@ FINDING_ADVICE: dict[str, str] = {
     "oversize_state": (
         "Archive or split the entry (keep_last_json with archive_key, or one key per object); an archive key "
         "over the hard limit gets its own retention (keep_last or max_chars) instead."
+    ),
+    "stale_state": (
+        "Resolve the entries that have concluded; give the others what ends them: their work item (work_item_id) "
+        "or a date (expires_at)."
     ),
     "handover_not_allowed": (
         "The sources are agents outside this fleet (each named with its home fleet): point their handover at "
@@ -597,7 +609,7 @@ async def build_fleet_health_report(
     findings += await _assignment_findings(db, ids, run_scope=run_scope, now=now)
     findings += await _starvation_findings(db, now=now)
     findings += await _work_item_findings(db, fleet, ids, user_id=user_id, now=now, person_waits=person_waits)
-    findings += await _shared_state_findings(db, fleet, ids, user_id=user_id)
+    findings += await _shared_state_findings(db, fleet, user_id=user_id, now=now)
     findings += await _handover_findings(db, fleet)
     findings += await _cost_findings(db, ids, run_scope=run_scope, now=now)
     findings += await _lending_findings(db, ids)
@@ -798,7 +810,7 @@ def _hears_case_events(trigger: object, config: object) -> bool:
 
 async def _cancelled_pass_findings() -> list[FleetFinding]:
     """#4049, #4076: the CTEM passes cancelled past their budget in the rolling hour, each with its count and last time."""
-    from app.services.ctem.scheduling.background_passes import cancel_note, cancelled_passes, pass_id
+    from app.services.ctem_background_passes import cancel_note, cancelled_passes, pass_id
 
     cancelled = await cancelled_passes()
     if not cancelled:
@@ -815,7 +827,7 @@ async def _cancelled_pass_findings() -> list[FleetFinding]:
 
 async def _stalled_pass_findings() -> list[FleetFinding]:
     """#4349: the CTEM decide passes whose newest runs decided nothing while rows waited for them."""
-    from app.services.ctem.scheduling.pass_runs import stalled_passes
+    from app.services.ctem_pass_runs import stalled_passes
 
     stalled = await stalled_passes()
     if not stalled:
@@ -839,7 +851,7 @@ def _last_at_text(last_at: object) -> str:
 
 async def _dropped_delivery_findings(assignment_ids: Sequence[uuid.UUID]) -> list[FleetFinding]:
     """#4021: the automations whose re-raised case events were dropped at their queue limit this burst."""
-    from app.services.ctem.cases.case_drop_catch_up import dropped_bursts
+    from app.services.ctem_case_drop_catch_up import dropped_bursts
 
     bursts = await dropped_bursts(assignment_ids)
     if not bursts:
@@ -1085,17 +1097,7 @@ async def _not_picked_up(db: AsyncSession, scope: Any, now: datetime) -> list[uu
             .limit(NOT_PICKED_UP_SCAN)
         )
     ).all()
-    items = [
-        {
-            "id": str(wid),
-            "status": "open",
-            "owner_agent_id": str(owner) if owner else None,
-            "not_before": not_before.isoformat() if not_before else None,
-            "payload": payload or {},
-            "scheduled": None,
-        }
-        for wid, owner, not_before, payload, _key in rows
-    ]
+    items = [_open_item(wid, owner, not_before, payload) for wid, owner, not_before, payload, _key in rows]
     if not items:
         return []
     inboxes = await pickup_inboxes(db, items)
@@ -1106,6 +1108,33 @@ async def _not_picked_up(db: AsyncSession, scope: Any, now: datetime) -> list[uu
     ]
     listeners = await _work_item_listeners(db, {row[1] for row in stranded if row[1]})
     return [row[0] for row in stranded if not _heard_by_listener(row[1], row[4], listeners, status="open")]
+
+
+def _open_item(item_id: object, owner: object, not_before: Any, payload: Any) -> dict[str, Any]:
+    """An open, unscheduled item as ``pickup_state`` reads it."""
+    return {
+        "id": str(item_id),
+        "status": "open",
+        "owner_agent_id": str(owner) if owner else None,
+        "not_before": not_before.isoformat() if not_before else None,
+        "payload": payload or {},
+        "scheduled": None,
+    }
+
+
+async def new_item_not_picked_up(db: AsyncSession, item: WorkItem, now: datetime) -> bool:
+    """Whether *item*, built and not stored, would be a ``not_picked_up`` finding once filed open (#7287).
+
+    The answer of :func:`_not_picked_up`, on the item's own values.
+    """
+    from app.services.work_item_context import new_item_inboxes, pickup_state
+
+    owner = item.owner_agent_id
+    read = _open_item(item.id, owner, item.not_before, item.payload)
+    if pickup_state(read, await new_item_inboxes(db, item), now) not in STRANDED_PICKUP_STATES:
+        return False
+    listeners = await _work_item_listeners(db, {owner} if owner else set())
+    return not _heard_by_listener(owner, item.correlation_key, listeners, status="open")
 
 
 async def _stopped_answers(db: AsyncSession, unapplied: list[uuid.UUID]) -> list[uuid.UUID]:
@@ -1408,66 +1437,35 @@ def person_wait_rows(nodes: dict[str, Any], chains: Sequence[Sequence[str]], now
     return rows
 
 
-async def _shared_state_findings(
-    db: AsyncSession, fleet: Fleet, agent_ids: Sequence[uuid.UUID], *, user_id: str
-) -> list[FleetFinding]:
-    from app.core.config import settings
-    from app.core.utils import safe_uuid
-    from app.models.shared_state import SHARED_STATE_ACTIVE_STATUS, SharedState
-    from app.services.shared_state import ARCHIVE_STAMP, _workspace_tiers, shared_state_visible_clause
+async def _shared_state_findings(db: AsyncSession, fleet: Fleet, *, user_id: str, now: datetime) -> list[FleetFinding]:
+    """``oversize_state`` and ``stale_state``: the entries the fleet's hygiene counts count (#7287).
 
-    limit = int(settings.shared_state_value_soft_limit_chars)
-    hard = int(settings.shared_state_value_hard_limit_chars or 0)
-    readable, _ = await _workspace_tiers(db, user_id)
-    parts = [SharedState.workspace_id == fleet.workspace_id] if fleet.workspace_id else []
-    if agent_ids:
-        parts.append(SharedState.owner_agent_id.in_(list(agent_ids)))
-    if not parts:
-        return []
-    visible = (
-        shared_state_visible_clause(safe_uuid(user_id) if user_id else None, readable),
-        or_(*parts),
-        SharedState.status == SHARED_STATE_ACTIVE_STATUS,
-    )
-    size = func.length(cast(SharedState.value, String))
-    rows = (
-        await db.execute(
-            select(
-                SharedState.key,
-                size,
-                cast(SharedState.value, String).contains(f'"{ARCHIVE_STAMP}"'),
-            ).where(*visible, size > limit)
-        )
-    ).all()
-    if not rows:
-        return []
-    policies = (
-        (await db.execute(select(SharedState.retention).where(*visible, SharedState.retention.is_not(None))))
-        .scalars()
-        .all()
-    )
-    keys = oversize_state_keys(rows, archive_keys(policies), hard=hard)
-    if not keys:
-        return []
-    return [_finding("oversize_state", f"{len(keys)} shared-state entr(y/ies) over {limit:,} characters", keys)]
-
-
-def archive_keys(policies: Iterable[object]) -> set[str]:
-    """The keys the retention policies roll into (their ``archive_key``)."""
-    return {p["archive_key"] for p in policies if isinstance(p, dict) and isinstance(p.get("archive_key"), str)}
-
-
-def oversize_state_keys(rows: Iterable[Sequence[Any]], archives: set[str], *, hard: int) -> list[str]:
-    """The keys of *rows* (key, size, archive-stamped) that are an ``oversize_state`` finding (#4338).
-
-    *rows* are already over the soft limit. An archive (stamped items, or named
-    in *archives*) is reported only over the *hard* limit (0: never).
+    One definition and one population with ``GET /fleets/{id}/health`` and the
+    hourly sweep's item (``services/shared_state.py``, ``_hygiene_clauses``).
     """
-    out = []
-    for key, size, stamped in rows:
-        if (stamped or key in archives) and not (hard > 0 and (size or 0) > hard):
-            continue
-        out.append(key)
+    from app.core.config import settings
+    from app.services.coordination_scope import fleet_shared_states_clause
+    from app.services.shared_state import visible_shared_state_hygiene_keys
+
+    keys = await visible_shared_state_hygiene_keys(
+        db, user_id=user_id, scope=fleet_shared_states_clause(fleet.id), now=now
+    )
+    oversize, stale = keys["oversize_keys"], keys["stale_keys"]
+    out: list[FleetFinding] = []
+    if oversize:
+        limit = int(settings.shared_state_value_soft_limit_chars)
+        out.append(
+            _finding("oversize_state", f"{len(oversize)} shared-state entr(y/ies) over {limit:,} characters", oversize)
+        )
+    if stale:
+        days = settings.shared_state_stale_after_days
+        out.append(
+            _finding(
+                "stale_state",
+                f"{len(stale)} shared-state entr(y/ies) unchanged for {days} days, or past the date that ends them",
+                stale,
+            )
+        )
     return out
 
 

@@ -62,7 +62,7 @@ function row(name: string, state: CtemCaseAssetRowState, extra: Partial<CtemCase
     cvss_version: "3.1",
     epss: 0.97,
     kev: true,
-    // The backend invariant (case_asset_table.fold): a settled row (fixed, not affected, accepted) is never affected.
+    // The backend invariant (ctem_case_asset_table.fold): a settled row (fixed, not affected, accepted) is never affected.
     affected: state !== "not_affected" && state !== "fixed" && state !== "accepted",
     apart_reason: null,
     restricted: false,
@@ -613,6 +613,51 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     unmount();
     draw(table([win], { closing: { ...closing, fix_unknown_without_line: 0 } }));
     expect(decision()).not.toContain("no known fix");
+  });
+
+  it("says what keeps a recorded fix from being confirmed, never that no fix is known (#7280)", () => {
+    const unknown = (missing: CtemCaseAssetRow["unconfirmed_fix"]) => stateReason(row("a", "fix_unknown", { unconfirmed_fix: missing }), String);
+    expect(unknown({ kind: "build", systems: ["Windows 23H2"] })).toEqual({
+      key: "{count, plural, one {{systems}: build not read, so its fix is not confirmed} other {{systems}: builds not read, so their fixes are not confirmed}}",
+      values: { count: 1, systems: "Windows 23H2" },
+    });
+    expect(unknown({ kind: "range", version: "Google Chrome 159.0.8154.113", fix: "152.0.7977.82" })).toEqual({
+      key: "{version} is later than the fix {fix}, but no affected range is stated, so it is not confirmed",
+      values: { version: "Google Chrome 159.0.8154.113", fix: "152.0.7977.82" },
+    });
+    expect(unknown({ kind: "reading" }).key).toBe("No current version read on the device, so the fix its source reports is not confirmed");
+    expect(unknown(null).key).toBe("Version read, no fixed version known for this product or platform");
+  });
+
+  it.each([
+    [{ build: 0, range: 0, reading: 0 }, "2 devices have no known fix", "Set the fixed version of the product, or accept the risk on those devices."],
+    [{ build: 1, range: 0, reading: 1 }, "the fix is not confirmed on 2 devices", "Read the current version of those devices (an inventory sync or a retest), or accept the risk on those devices."],
+    [{ build: 0, range: 2, reading: 0 }, "the fix is not confirmed on 2 devices", "Have a source state the affected range, or accept the risk on those devices."],
+    [{ build: 0, range: 1, reading: 0 }, "1 device has no known fix and the fix is not confirmed on 1 device", "Give what the state of each device says is missing, or accept the risk on those devices."],
+  ])("asks for what is missing, never for a fix already recorded (#7280) %#", (fix_unconfirmed, blockers, decision) => {
+    const counts = { exposed: 0, fix_unknown: 2, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
+    draw(table([row("a", "fix_unknown"), row("b", "fix_unknown")], { closing: { counts, closable: false, fix_unconfirmed } }));
+    expect(screen.getByTestId("ctem-case-asset-closing").textContent).toContain(`No device is left to fix, but ${blockers}: a person decides.`);
+    expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toBe(`Decision needed: ${decision}`);
+  });
+
+  it("asks for what each device lacks when a build line has no fix and another fix is not confirmed (#7280)", () => {
+    const counts = { exposed: 0, fix_unknown: 3, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
+    const rows = [
+      row("a", "fix_unknown", { fixed_version: null, missing_fix_lines: ["10.0.26300"] }),
+      row("b", "fix_unknown", { unconfirmed_fix: { kind: "build", systems: ["Windows 23H2"] } }),
+      row("c", "fix_unknown", { fixed_version: null }),
+    ];
+    const closing = { counts, closable: false, missing_fix_lines: ["10.0.26300"], fix_unknown_without_line: 1 };
+    const decision = () => screen.getByTestId("ctem-case-asset-closing-decision").textContent;
+    const { unmount } = draw(table(rows, { closing: { ...closing, fix_unconfirmed: { build: 1, range: 0, reading: 0 } } }));
+    expect(decision()).toBe("Decision needed: Give what the state of each device says is missing, or accept the risk on those devices.");
+    unmount();
+    // Nothing left to confirm: the fix of the build line is named, with what it leaves out.
+    draw(table(rows, { closing: { ...closing, fix_unconfirmed: { build: 0, range: 0, reading: 0 } } }));
+    expect(decision()).toBe(
+      "Decision needed: Record the fix of Windows build line 10.0.26300, or accept the risk on those devices. Once recorded, 1 device still has no known fix.",
+    );
   });
 
   it("writes a fix and its record with one Japanese term each on the card (#6721)", () => {
