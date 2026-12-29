@@ -16,6 +16,8 @@ from typing import Any, cast
 
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services import decision_ask
+from app.services.ctem.core import card_leads
 from app.services.decision_ask import MAX_CONTEXT_CHARS, fit_sentences, lead_then_fit
 
 _QUESTION = "Run the FortiOS SSL VPN emulation on the edge firewalls to prove the exposure is closed?"
@@ -123,14 +125,14 @@ def test_the_lab_card_keeps_its_exact_text() -> None:
 
 
 def test_every_platform_line_stands_alone() -> None:
-    leads = healthcheck._platform_leads()
+    leads = card_leads.PLATFORM_LEADS
     for line in _lines(_card()):
         if line.startswith(leads):
             # A platform line holds no sentence of the agent's text.
             assert _SECOND not in line and _WHY_NOW not in line, line
-    partial = next(line for line in _lines(_card()) if line.startswith(scenario_mod.PARTIAL_LEAD))
+    partial = next(line for line in _lines(_card()) if line.startswith(card_leads.PARTIAL_LEAD))
     assert partial.endswith("techniques are playable; 1 will not be tested: 1 without a payload.") or (
-        partial.startswith(f"{scenario_mod.PARTIAL_LEAD} 3 of 4 techniques are playable") and partial.count(".") == 1
+        partial.startswith(f"{card_leads.PARTIAL_LEAD} 3 of 4 techniques are playable") and partial.count(".") == 1
     ), partial
 
 
@@ -158,8 +160,8 @@ def test_a_cut_never_joins_a_line_onto_the_next() -> None:
 
 
 def test_split_subject_takes_the_why_now_after_a_question_only() -> None:
-    subject, rest = healthcheck.split_subject(f"{_QUESTION}\n{_WHY_NOW} {_SECOND}")
+    subject, rest = decision_ask.split_subject(f"{_QUESTION}\n{_WHY_NOW} {_SECOND}")
     assert subject == f"{_QUESTION}\n{_WHY_NOW}"
     assert rest == _SECOND
-    plain, left = healthcheck.split_subject(f"{_WHY_NOW} {_SECOND}")
+    plain, left = decision_ask.split_subject(f"{_WHY_NOW} {_SECOND}")
     assert plain == _WHY_NOW and left == _SECOND

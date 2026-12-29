@@ -19,6 +19,7 @@ import pytest
 
 from app.agents import builtin_agents as ba
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services.ctem.core import card_leads
 
 _COLLECTOR = ["security_system_collector"]
 _PERSONAS = Path(ba.__file__).parent / "seed_data" / "agent_persona"
@@ -64,8 +65,8 @@ def _effect(ask: dict[str, Any], key: str) -> str:
 
 def test_a_declared_edr_verdict_shows_the_verdict_line_and_no_unscored_lead() -> None:
     out = healthcheck.apply_errors(_LOOP_ASK, _COLLECTOR, payload={"verdict_source": "edr_direct"})
-    assert healthcheck.VERDICT_LEAD in _context(out)
-    assert healthcheck.UNDECLARED_LEAD not in _context(out)
+    assert card_leads.VERDICT_LEAD in _context(out)
+    assert card_leads.UNDECLARED_LEAD not in _context(out)
     assert not any(healthcheck.UNSCORED_LEAD in str(o["effect"]) for o in out["options"])
     assert out["recommendation"] == "A"
 
@@ -75,9 +76,9 @@ def test_an_undeclared_edr_verdict_is_a_write_warning_not_card_prose() -> None:
     healthcheck.take_warnings()
     out = healthcheck.apply_errors(_LOOP_ASK, _COLLECTOR)
     context = _context(out)
-    assert healthcheck.UNDECLARED_LEAD not in context
+    assert card_leads.UNDECLARED_LEAD not in context
     assert healthcheck.take_warnings() == [healthcheck.UNDECLARED_WARNING]
-    assert healthcheck.HEALTHCHECK_LEAD in context
+    assert card_leads.HEALTHCHECK_LEAD in context
     # The claiming option is not also led by the unscored sentence.
     assert healthcheck.UNSCORED_LEAD not in _effect(out, "A")
     assert "Defender alert read" in _effect(out, "A")
@@ -89,27 +90,27 @@ def test_the_warning_goes_when_the_agent_declares_the_source() -> None:
     healthcheck.take_warnings()
     declared = healthcheck.apply_errors(flagged, _COLLECTOR, payload={"verdict_source": "edr_direct"})
     assert healthcheck.take_warnings() == []
-    assert healthcheck.VERDICT_LEAD in _context(declared)
+    assert card_leads.VERDICT_LEAD in _context(declared)
 
 
 def test_a_legacy_undeclared_line_is_removed_on_the_next_completion() -> None:
     legacy = {
         **_LOOP_ASK,
-        "context": f"{healthcheck.UNDECLARED_LEAD} the agent's text reads...\n{_LOOP_ASK['context']}",
+        "context": f"{card_leads.UNDECLARED_LEAD} the agent's text reads...\n{_LOOP_ASK['context']}",
     }
     out = healthcheck.apply_errors(legacy, _COLLECTOR)
-    assert healthcheck.UNDECLARED_LEAD not in str(out.get("context_full") or out["context"])
+    assert card_leads.UNDECLARED_LEAD not in str(out.get("context_full") or out["context"])
 
 
 def test_a_gate_without_a_claim_keeps_the_unscored_lead() -> None:
     out = healthcheck.apply_errors(_PLAIN_ASK, _COLLECTOR)
     assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
-    assert healthcheck.UNDECLARED_LEAD not in _context(out)
+    assert card_leads.UNDECLARED_LEAD not in _context(out)
 
 
 def test_a_healthy_scenario_never_flags_the_claim() -> None:
     out = healthcheck.apply_errors(_LOOP_ASK, [])
-    assert healthcheck.UNDECLARED_LEAD not in _context(out)
+    assert card_leads.UNDECLARED_LEAD not in _context(out)
 
 
 @pytest.mark.parametrize(

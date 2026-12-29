@@ -22,6 +22,7 @@ import pytest
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
 from app.services import work_item as work_item_mod
+from app.services.ctem.core import card_leads
 
 _NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 _SCENARIO_ID = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -124,9 +125,9 @@ async def test_a_company_managed_gate_reads_its_healthcheck_as_the_run_person(
     # The healthcheck and the scenario's injects (#6665), both read as the run's person.
     assert readers == [str(person)] * 2
     assert ok["recommendation"] == "A"
-    assert healthcheck.UNREAD_LEAD not in _full(ok)
+    assert card_leads.UNREAD_LEAD not in _full(ok)
     error, _ = await _gate(monkeypatch, reader, [{"type": "security_system_collector", "status": "ERROR"}])
-    assert healthcheck.HEALTHCHECK_LEAD in str(error["context"])
+    assert card_leads.HEALTHCHECK_LEAD in str(error["context"])
     assert error["recommendation"] == "A"
 
 
@@ -154,4 +155,4 @@ def test_an_unread_card_is_idempotent() -> None:
     twice = healthcheck.apply_errors(once, None, reason=healthcheck.NO_READER)
     assert once["recommendation"] == "A"
     assert twice == once
-    assert _full(twice).count(healthcheck.UNREAD_LEAD) == 1
+    assert _full(twice).count(card_leads.UNREAD_LEAD) == 1

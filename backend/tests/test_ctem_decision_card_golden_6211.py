@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_card_quality as quality
+from app.services.ctem.core import card_leads
 from app.services.decision_ask import normalize_ask
 
 _NOT_RELEVANT_KEY = "ctem:scoping-not-relevant:7e328a27-6506-4313-a7cd-423e3a29ccb7"
@@ -84,14 +85,14 @@ def _compose(key: str, ask: dict[str, Any]) -> dict[str, Any]:
 def test_the_lab_card_keeps_its_exact_text(key: str, ask: dict[str, Any]) -> None:
     card = _compose(key, ask)
     assert card["question"] == ask["question"]
-    assert card["context"] == f"{ask['context']}\n{quality.UNANSWERED_LINE}"
+    assert card["context"] == f"{ask['context']}\n{card_leads.UNANSWERED_LINE}"
     assert [(o["key"], o["label"], o["effect"]) for o in card["options"]] == [
         (o["key"], o["label"], o["effect"]) for o in ask["options"]
     ]
     assert card["recommendation"] == ask["recommendation"]
     # The agent's subject leads, the platform line stands alone at the end.
     assert card["context"].splitlines()[0].startswith(ask["context"].split(".")[0])
-    assert card["context"].count(quality.UNANSWERED_LINE) == 1
+    assert card["context"].count(card_leads.UNANSWERED_LINE) == 1
     assert _compose(key, card) == card
 
 

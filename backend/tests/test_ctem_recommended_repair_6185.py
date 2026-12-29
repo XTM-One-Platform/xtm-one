@@ -17,6 +17,7 @@ from typing import Any
 
 from app.integrations.providers.openaev import expectation_coverage as cov
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services.ctem.core import card_leads
 
 _COLLECTOR = ["security_system_collector"]
 _PLATFORMS = [{"asset_id": "edr-1", "security_platform_type": "EDR", "security_platform_collectors": ["col-1"]}]
@@ -83,7 +84,7 @@ def test_a_repair_first_recommendation_says_the_repair_and_its_owner() -> None:
     out = healthcheck.apply_errors(_card(), _COLLECTOR)
     assert out["recommendation"] == "A"
     context = str(out["context"])
-    assert healthcheck.REPAIR_LEAD in context
+    assert card_leads.REPAIR_LEAD in context
     assert "security system collector check passes in OpenAEV" in context
     assert "who repairs it: an OpenAEV administrator" in context
     assert healthcheck.apply_errors(out, _COLLECTOR) == out
@@ -102,9 +103,9 @@ def test_a_repair_that_cannot_clear_the_check_stays_recommended_and_says_why() -
     out = healthcheck.apply_errors(_card(), _COLLECTOR, coverage=coverage)
     assert out["recommendation"] == "A"
     context = str(out["context"])
-    assert healthcheck.UNREPAIRABLE_LEAD in context
+    assert card_leads.UNREPAIRABLE_LEAD in context
     assert "option A waits for a collector repair" in context
-    assert healthcheck.REPAIR_LEAD not in _full(out)
+    assert card_leads.REPAIR_LEAD not in _full(out)
     # The filing agent reads the same reason in its answer.
     (warning,) = healthcheck.take_warnings()
     assert healthcheck.repair_line("A", _COLLECTOR, coverage) in warning

@@ -17,6 +17,7 @@ from typing import Any
 
 from app.integrations.providers.openaev import expectation_coverage as cov
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services.ctem.core import card_leads
 
 _COLLECTOR = ["security_system_collector"]
 _PLATFORMS = [{"asset_id": "edr-1", "security_platform_type": "EDR", "security_platform_collectors": ["col-1"]}]
@@ -91,7 +92,7 @@ def test_the_at_risk_list_names_only_the_launch_injects() -> None:
     # Acceptance (a): options bounded to A and B, Logging uncovered only on C, D and E, option A not covered-bounded.
     out = healthcheck.apply_errors(_ask(["a", "b"], ["b"]), _COLLECTOR, coverage=_coverage())
     line = _context(out)
-    assert healthcheck.HEALTHCHECK_LEAD in line
+    assert card_leads.HEALTHCHECK_LEAD in line
     assert "Detection on 1 inject (Inject A)" in line
     for title in ("Inject C", "Inject D", "Inject E", "Logging"):
         assert title not in line
@@ -142,7 +143,7 @@ def test_a_payload_approving_covered_injects_has_no_at_risk_line() -> None:
     # The re-test gate of the reopening: the approved step is on the payload, the options name none.
     payload = {"approved_inject_ids": ["b"]}
     out = healthcheck.apply_errors(_ask(None), _COLLECTOR, payload=payload, coverage=_coverage())
-    assert healthcheck.HEALTHCHECK_LEAD not in _context(out)
+    assert card_leads.HEALTHCHECK_LEAD not in _context(out)
     assert healthcheck.UNSCORED_LEAD not in _effect(out, "A")
 
 
@@ -161,7 +162,7 @@ def test_the_ids_of_an_option_win_over_the_payload() -> None:
     covered = healthcheck.apply_errors(
         _ask(["b"]), _COLLECTOR, payload={"approved_inject_ids": ["a"]}, coverage=_coverage()
     )
-    assert healthcheck.HEALTHCHECK_LEAD not in _context(covered)
+    assert card_leads.HEALTHCHECK_LEAD not in _context(covered)
     uncovered = healthcheck.apply_errors(
         _ask(["a"]), _COLLECTOR, payload={"approved_inject_ids": ["b"]}, coverage=_coverage()
     )
@@ -184,5 +185,5 @@ def test_the_run_the_payload_bounds_is_scored_beside_a_repair_that_cannot_work()
     ask["recommendation"] = "R"
     out = healthcheck.apply_errors(ask, _COLLECTOR, payload={"approved_inject_ids": ["b"]}, coverage=_coverage())
     assert out["recommendation"] == "R"
-    assert healthcheck.UNREPAIRABLE_LEAD in _context(out)
+    assert card_leads.UNREPAIRABLE_LEAD in _context(out)
     assert healthcheck.UNSCORED_LEAD not in _effect(out, "A")

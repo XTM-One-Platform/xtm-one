@@ -22,6 +22,7 @@ import pytest
 
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.core import card_leads
 
 _NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
@@ -98,7 +99,7 @@ async def test_a_partial_scenario_with_a_collector_error_keeps_the_agent_questio
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     out = await _gate(monkeypatch, _ERROR_ROWS)
-    assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
+    assert card_leads.HEALTHCHECK_LEAD in str(out["context"])
     assert out["question"] == scenario_mod.PARTIAL_QUESTION
     assert _AGENT_QUESTION in _full(out)
     assert out["recommendation"] == "A"
@@ -110,7 +111,7 @@ async def test_an_unread_healthcheck_leads_with_the_unread_line_and_the_precondi
     out = await _gate(monkeypatch, None, payload=_PAYLOAD)
     context = str(out["context"])
     assert healthcheck.UNREAD_LINE in context
-    assert f"{healthcheck.PRECONDITION_LEAD} SECURITY_SYSTEM_COLLECTOR EMPTY / ERROR" in context
+    assert f"{card_leads.PRECONDITION_LEAD} SECURITY_SYSTEM_COLLECTOR EMPTY / ERROR" in context
     assert out["recommendation"] == "A"
     # Unread is never healthy: without a precondition the line still leads.
     bare = await _gate(monkeypatch, None, figures="2/2")
@@ -178,14 +179,14 @@ async def test_an_unread_card_is_idempotent_and_drops_its_lines_once_read(
     twice = await _gate(monkeypatch, None, figures=figures, ask=once, payload=_PAYLOAD)
     assert twice == once
     full = _full(twice)
-    assert full.count(healthcheck.UNREAD_LEAD) == 1
-    assert full.count(healthcheck.PRECONDITION_LEAD) == 1
+    assert full.count(card_leads.UNREAD_LEAD) == 1
+    assert full.count(card_leads.PRECONDITION_LEAD) == 1
     if figures != "2/2":
         assert full.count(_AGENT_QUESTION) == 1
     recovered = await _gate(monkeypatch, [{"type": "smtp", "status": "OK"}], figures=figures, ask=twice)
     full = _full(recovered)
-    assert healthcheck.UNREAD_LEAD not in full
-    assert healthcheck.PRECONDITION_LEAD not in full
+    assert card_leads.UNREAD_LEAD not in full
+    assert card_leads.PRECONDITION_LEAD not in full
     assert "85 workstations" in full
 
 
