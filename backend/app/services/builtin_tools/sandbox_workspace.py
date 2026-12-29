@@ -85,6 +85,7 @@ from app.services.sandbox_workspace import landed as landing
 from app.services.sandbox_workspace import rebase as rebasing
 from app.services.sandbox_workspace.checkout import RECORD_NAME, build_record, is_record_name, read_record_bytes
 from app.services.sandbox_workspace.checks import MAX_ARGS, WHOLE_ARG, ChecksError
+from app.services.sandbox_workspace.commands import commands_offered
 from app.services.sandbox_workspace.detect import WORKFLOWS_DIR
 from app.services.sandbox_workspace.gitignore import GitIgnore, gitignore_paths
 from app.services.sandbox_workspace.history import BUNDLE_NAME, is_bundle_name, stale_bundle_paths
@@ -165,13 +166,6 @@ _LIST_LIMIT_MAX = 500
 #: The largest text ``sandbox_write_file`` writes in one call (the size the
 #: read tools still open as text).
 MAX_WRITE_BYTES = reading.MAX_TEXT_FILE_BYTES
-
-
-def commands_offered() -> bool:
-    """Whether ``sandbox_run_command`` and the service tools are offered: the OpenSandbox backend runs commands, the local subprocess sandbox does not."""
-    from app.core.config import settings
-
-    return (getattr(settings, "custom_tool_sandbox", "auto") or "auto") == "opensandbox"
 
 
 class SandboxToolExecutor(CallableToolExecutor):
@@ -1299,15 +1293,9 @@ def build_sandbox_workspace_tools(
             )
         try:
             specs = await commands.checkout_checks(session, root, images=set(settings.opensandbox_images))
-        except ChecksError as exc:
+            name = str(check or "").strip() or codemod.pick_check(specs.specs, module, display(root))
+        except (ChecksError, codemod.CodemodError) as exc:
             return _error(str(exc))
-        name = str(check or "").strip() or next((n for n in sorted(specs.specs) if n.endswith("codemod")), "")
-        if not name:
-            return _error(
-                f"checkout {display(root)} declares no codemod check (a check whose name ends with codemod, "
-                "such as [check.frontend-codemod], in .xtm-one/checks.toml, "
-                "running the repository's codemod runner): the tool runs only a check the checkout declares."
-            )
         staging = codemod.staging_dir(uuid.uuid4().hex[:12])
         befores: list[tuple[str, str]] = []
         for rel in chosen:
@@ -4728,10 +4716,11 @@ def build_sandbox_workspace_tools(
                 effects=Effects.ASKS,
                 description=(
                     "Run a transform module of the workspace over the files of a path_prefix and/or include_globs, in "
-                    "the checkout's declared codemod check (its own node image and parser), written in ONE "
+                    "the checkout's declared codemod check (its own image and parser), written in ONE "
                     "all-or-nothing write: for a sweep a regex cannot express (the enclosing element, an import "
-                    "list, a ternary rewritten). The module's default export takes {path, source, parse} and returns "
-                    "the new text (null: unchanged). Refused, nothing written, when the transform throws or a changed "
+                    "list, a ternary rewritten). A JavaScript module's default export takes {path, source, parse}; a "
+                    "Python module defines transform(path, source, parse), called by keyword. Both return the new "
+                    "text (null / None: unchanged). Refused, nothing written, when the transform throws or a changed "
                     "file no longer parses (each named). Answers a diffstat per file and bounded diffs; dry_run=true previews."
                 ),
                 input_schema={
@@ -4743,7 +4732,7 @@ def build_sandbox_workspace_tools(
                         },
                         "transform": {
                             "type": "string",
-                            "description": "Workspace path of the transform module, e.g. work/spinners.mjs.",
+                            "description": "Workspace path of the transform module, e.g. work/spinners.mjs or work/imports.py.",
                         },
                         "path_prefix": {"type": "string", "description": "A workspace directory to transform under."},
                         "include_globs": {
@@ -4753,7 +4742,7 @@ def build_sandbox_workspace_tools(
                         },
                         "check": {
                             "type": "string",
-                            "description": "The codemod check (default: the one named *codemod).",
+                            "description": "The codemod check (default: the one that takes the transform's extension).",
                         },
                         "dry_run": {"type": "boolean", "description": "Report without writing."},
                     },

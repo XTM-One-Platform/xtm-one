@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import posixpath
 import re
 import time
 from dataclasses import dataclass, field
@@ -37,7 +38,11 @@ from app.services.sandbox_workspace.manifest import (
     format_diff,
     format_size,
 )
-from app.services.sandbox_workspace.session import WorkspaceSession, WorkspaceUnavailableError
+from app.services.sandbox_workspace.session import (
+    WorkspaceFileUnreadableError,
+    WorkspaceSession,
+    WorkspaceUnavailableError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -340,22 +345,46 @@ async def commit_scan(
         await _note_source_writes(session, [*plan.diff.added, *plan.diff.changed], call)
 
 
+async def _fitting_codemods(session: WorkspaceSession, groups: dict[str, list[str]]) -> dict[str, str]:
+    """Per checkout of *groups* with many written files: the codemod checks it declares for them; empty when none."""
+    from app.services.sandbox_workspace import codemod
+    from app.services.sandbox_workspace.checks import CHECKS_FILE, ChecksError, load_checks
+    from app.services.sandbox_workspace.commands import commands_offered
+
+    found: dict[str, str] = {}
+    if not commands_offered():
+        return found
+    for root, paths in groups.items():
+        if len(paths) < codemod.MANY_FILES:
+            continue
+        base = "" if root == "." else root
+        try:
+            _entry, raw = await session.get_bytes(posixpath.join(base, CHECKS_FILE))
+            specs = load_checks(raw.decode("utf-8", errors="replace"))
+        except (FileNotFoundError, ChecksError, WorkspaceFileUnreadableError):
+            continue
+        if fitting := codemod.fitting_checks(specs, base, paths):
+            found[root] = fitting
+    return found
+
+
 async def _note_source_writes(session: WorkspaceSession, written: list[str], call: WorkspaceCall) -> None:
     """Record the checkout files a code_interpreter run wrote as a friction, and its hints on *call*; never raises.
 
     A write to an i18n catalog of a checkout ends the result with the
     sandbox_json_keys call to use (``frictions.catalog_write_hint``), with or
-    without a friction scope; the ledger records it only under one.
+    without a friction scope; the ledger records it only under one. A write of
+    many files the checkout's codemod check parses names ``sandbox_codemod``.
     """
     from app.services import frictions
 
     try:
         entries = await session.entries()
-        call.hints.extend(
-            frictions.code_interpreter_write_hints(frictions.checkout_source_writes(written, entries.keys()))
-        )
+        groups = frictions.checkout_source_writes(written, entries.keys())
+        codemods = await _fitting_codemods(session, groups)
+        call.hints.extend(frictions.code_interpreter_write_hints(groups, codemods))
         if frictions.current_friction_scope() is not None:
-            frictions.note_code_interpreter_source_writes(written, entries.keys())
+            frictions.note_code_interpreter_source_writes(written, entries.keys(), codemods)
     except Exception as exc:  # best-effort: the ledger never changes the call
         logger.warning("Source-write friction not recorded: %s", format_exception_message(exc))
 
