@@ -225,6 +225,7 @@ from app.services.assignment_pause import (
     is_paused_by_deactivated_owner,
     owner_not_deactivated,
 )
+from app.services.ctem.cases import source_events
 from app.services.event_enrichment import (
     enrichment_for,
     enrichment_retryable,
@@ -1964,9 +1965,7 @@ async def _note_ctem_delivery(
     from app.core.config import settings
 
     if webhook_adapter(provider).signals_on_request or not ctem_signal_listeners.records_event(provider, event_key):
-        await ctem_signal_listeners.note_event(
-            provider, event_key, payload, verified=verified, integration_id=integration_id
-        )
+        await source_events.note_event(provider, event_key, payload, verified=verified, integration_id=integration_id)
         return
     if not verified or settings.is_copilot_like:
         return
@@ -1974,9 +1973,7 @@ async def _note_ctem_delivery(
         await ctem_signal_inbox.accept(provider, str(integration_id or ""), event_key, payload, verified=True)
     except Exception:
         logger.warning("CTEM %s %s delivery not queued; recorded on the request", provider, event_key, exc_info=True)
-        await ctem_signal_listeners.note_event(
-            provider, event_key, payload, verified=verified, integration_id=integration_id
-        )
+        await source_events.note_event(provider, event_key, payload, verified=verified, integration_id=integration_id)
 
 
 # ---------------------------------------------------------------------------
@@ -4080,8 +4077,8 @@ async def receive_ctem_webhook_source(source_id: str, request: Request) -> dict:
     """
     from app.api.v1.helpers import parse_path_id
     from app.models.ctem_webhook_source import CtemWebhookSource
-    from app.services import ctem_case_loop, ctem_scope_gate_store
     from app.services import ctem_webhook_sources as webhook_sources
+    from app.services.ctem.cases import case_publish, signal_admission
     from app.services.ctem_loop_stream import publish_signal_update
 
     source_uuid = parse_path_id(source_id, not_found_detail="webhook source not found")
@@ -4109,10 +4106,10 @@ async def receive_ctem_webhook_source(source_id: str, request: Request) -> dict:
         if signal is None:
             await db.commit()
             return result
-        pending = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=bool(result.get("created")))
+        pending = await signal_admission.evaluate_after_record(db, signal, created=bool(result.get("created")))
         result["signal_id"] = str(signal.id)
         await db.commit()
-        await ctem_case_loop.publish_pending(pending)
+        await case_publish.publish_pending(pending)
         await publish_signal_update(db, signal)
     return result
 
@@ -4133,8 +4130,8 @@ async def receive_signal_source_webhook(
     per-source throttle and the delivery de-duplication. A verified delivery
     is written to the durable inbox and answered at once (#2570:
     ``ctem_signal_inbox.accept``); the autonomous tick then records its signal
-    (``ctem_signal_listeners.note_event``) and moves the CTEM cases an OpenAEV
-    result concerns (``ctem_openaev_events.note_event``);
+    (``source_events.note_event``) and moves the CTEM cases an OpenAEV
+    result concerns (``openaev_deliveries.note_event``);
     fleets subscribe through ``ctem_signal.recorded``. A source that is off or
     unknown is ignored, so disabling it stops its deliveries at once.
 
@@ -4255,7 +4252,7 @@ async def _receive_signal_source_delivery(
             adapter.stamp_signal(facts, payload)
         webhook_deliveries.note_event(event_key)
         # #2570: written to the durable inbox and answered at once, never held while it is
-        # recorded; the autonomous tick records it off the request path (ctem_signal_inbox.drain),
+        # recorded; the autonomous tick records it off the request path (inbox_drain.drain),
         # on the intake engine's own connections (#2584). A burst waits at the admission before
         # the body is read, never refused (#4354).
         await ctem_signal_inbox.accept(provider, str(integration_id), event_key, payload, verified=verified)

@@ -28,7 +28,7 @@ its EDR record excluded from its sync; ``closed_not_relevant``: its latest case 
 ``not_relevant`` and no source has seen it since), nor when every device-reported source of a ``no_sensor``
 device is past the threshold (``no_sensor_offline``: the stale-asset path owns it).
 
-Each finding goes through ``ctem_signals.record_signal`` like every other source; the
+Each finding goes through ``signal_record.record_signal`` like every other source; the
 dedupe key is the canonical asset (or the record when the identity engine did not match
 it yet), so several records of one device raise one signal.
 """
@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -48,7 +47,7 @@ from app.services import source_types
 
 logger = logging.getLogger(__name__)
 
-#: The source of this evaluation in ``ctem_signal_sources.PATH_SOURCES``.
+#: The source of this evaluation in ``source_paths.PATH_SOURCES``.
 PROVIDER = "xtm_one"
 KIND = "pass"
 PATH = "blind_spot"
@@ -373,9 +372,9 @@ def settled_reason(
     and no source has seen the device since (*freshest*, its freshest sighting, not after the close). A new
     sighting after the close raises again.
     """
-    from app.services.ctem_inventory_staleness import _lifecycle_ended
+    from app.services.ctem.cases.device_lifecycle import lifecycle_ended
 
-    if _lifecycle_ended(record):
+    if lifecycle_ended(record):
         return "retired"
     if detail == "no_sensor" and excluded_edr:
         return "retired"
@@ -677,131 +676,3 @@ def _silenced(records: list[Any], sensor_seen: dict[str, datetime | None], limit
     return list(out)
 
 
-async def evaluate(
-    db: AsyncSession,
-    *,
-    organization_id: uuid.UUID,
-    profile: Any,
-    stale_days: int,
-    now: datetime | None = None,
-    deadline: float | None = None,
-    resume: dict[str, Any] | None = None,
-    keep: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
-) -> dict[str, Any]:
-    """Record the blind spots of the inventory's devices, committed page by page; the counts.
-
-    #6834: past *deadline* (``time.monotonic()``) it stops between two pages and answers ``complete`` False. *keep*
-    is given the position after each committed page (the last record id and the counts so far); *resume* is that
-    position, so the next run goes on after the last page committed and judges each device once.
-    """
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
-    from app.services.ctem_inventory_staleness import _past
-    from app.services.ctem_signal_sources import excluded_for, is_excluded
-
-    at = now or datetime.now(UTC)
-    if is_excluded(await excluded_for(db, organization_id, profile), PATH, PROVIDER, KIND):
-        return {"recorded": 0, "skipped": "excluded"}
-    if not await _edr_present(db, organization_id):
-        return {"recorded": 0, "skipped": "no_edr_source"}
-    from app.services.ctem_case_rescope import refused_premises
-
-    counts = {
-        "devices": 0,
-        "no_sensor": 0,
-        "sensor_silent": 0,
-        MERGE_CANDIDATE: 0,
-        "silent_everywhere": 0,
-        "no_sensor_offline": 0,
-        "closed_not_relevant": 0,
-        "retired": 0,
-        "recorded": 0,
-    }
-    done: set[str] = set()
-    after: uuid.UUID | None = None
-    truncated = False
-    if resume:
-        counts.update(resume["counts"])
-        after = uuid.UUID(resume["after"])
-        done = await _judged(db, organization_id, after, at)
-    while True:
-        if counts["devices"] >= MAX_RECORDS:
-            truncated = True
-            break
-        if _past(deadline):
-            return {**counts, "complete": False}
-        size = min(PAGE_SIZE, MAX_RECORDS - counts["devices"])
-        page = await _read_devices(db, organization_id, after, size)
-        if not page:
-            break
-        counts["devices"] += len(page)
-        seen = await _sensor_seen(db, organization_id, page)
-        matches = await match_sensors(db, organization_id, _unsensored(page, seen))
-        if silenced := _silenced(page, seen, at - timedelta(days=stale_days)):
-            matches = {**matches, **await replacing_sensors(db, organization_id, silenced)}
-        found = findings(page, seen, now=at, stale_days=stale_days, done=done, matches=matches)
-        # #6397: a device a person retired or closed not_relevant, unseen since, is not raised again.
-        settled = await _settled(db, organization_id, found)
-        # #4803: a silent sensor whose device every other source stopped seeing too is not a coverage gap;
-        # #6397: neither is a no_sensor device every device-reported source stopped seeing past the threshold.
-        refused = await refused_premises(
-            db,
-            organization_id,
-            [
-                (f"{PATH}:{PROVIDER}:{detail}:{device_key(record)}", evidence, at)
-                for record, detail, evidence in found
-                if device_key(record) not in settled
-            ],
-            now=at,
-            stale_days=stale_days,
-        )
-        pending = ctem_case_loop.PendingEvents()
-        for record, detail, evidence in found:
-            key = device_key(record)
-            if key in settled:
-                counts[settled[key]] += 1
-                continue
-            if f"{PATH}:{PROVIDER}:{detail}:{key}" in refused:
-                counts["no_sensor_offline" if detail == "no_sensor" else "silent_everywhere"] += 1
-                continue
-            counts[detail] += 1
-            signal, created = await ctem_signals.record_signal(
-                db,
-                organization_id=organization_id,
-                signal=ctem_signals.SignalInput(
-                    trigger_path=PATH,
-                    source_provider=PROVIDER,
-                    subject_kind="asset",
-                    subject_ref=str(record.name)[:300],
-                    lens="inside",
-                    subject_label=f"{record.name}: {reason(detail, evidence, stale_days)}"[:300],
-                    observed_at=at,
-                    evidence={
-                        **evidence,
-                        "event": "sensor_coverage_gap",
-                        "detail": detail,
-                        "record_id": str(record.id),
-                        "external_id": str(getattr(record, "external_id", None) or ""),
-                        "source": str(record.source),
-                        "assets": identity_keys(record),
-                        ctem_signals.SOURCE_KEY_EVIDENCE: f"{PROVIDER}:{KIND}",
-                    },
-                    dedupe_key=f"{PATH}:{PROVIDER}:{detail}:{key}",
-                ),
-                recorded_via="listener",
-                recorded_by=ctem_signals.SYSTEM_ACTOR,
-                now=at,
-            )
-            events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
-            if events:
-                pending.items.extend(events.items)
-                pending.verticals |= events.verticals
-                pending.frames.extend(events.frames)
-            counts["recorded"] += 1
-        after = page[-1].id
-        await db.commit()
-        await ctem_case_loop.publish_pending(pending)
-        if keep is not None:
-            await keep({"after": str(after), "counts": counts})
-        if len(page) < size:
-            break
-    return {**counts, "truncated": truncated}

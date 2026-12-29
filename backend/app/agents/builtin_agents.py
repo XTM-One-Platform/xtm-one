@@ -3892,7 +3892,7 @@ CTEM_SIDE_FINDING_COVERAGE_RULE = (
 
 
 #: A case event names its case (#5481): the caseless close of a declared OpenAEV window
-#: (``ctem_case.validation_finished`` with ``case_id`` null, ``ctem_validation_window.caseless_data``)
+#: (``ctem_case.validation_finished`` with ``case_id`` null, ``validation_state.caseless_data``)
 #: is for the CTEM readers only, never a case loop run with no case to act on.
 CTEM_CASE_PRESENT_FILTER: dict[str, Any] = {CTEM_CASE_ORDERING_KEY: {"exists": True}}
 
