@@ -156,7 +156,7 @@ if TYPE_CHECKING:
     from app.llm.base import BaseLLMProvider
     from app.models.user import User
     from app.services.consult_partner_tasks import ConsultPartnerTasks
-    from app.services.ctem.reporting.case_chat import CaseChatContext
+    from app.services.ctem_case_chat import CaseChatContext
     from app.services.dashboard_studio import DashboardStudioContext
     from app.services.desktop_session import DesktopContext
     from app.services.fleet_studio import FleetStudioContext
@@ -4085,7 +4085,7 @@ async def run_agent_chat(
             # hands work to. The run still executes as its owner for
             # credentials, visibility and quota.
             from app.services.builtin_tools import format_ctem_vertical_line
-            from app.services.ctem.core.verticals import DEFAULT_VERTICAL
+            from app.services.ctem_verticals import DEFAULT_VERTICAL
 
             _identity_parts = build_identity_context(None)
             _vertical_line = format_ctem_vertical_line(DEFAULT_VERTICAL)
@@ -5080,7 +5080,7 @@ async def run_agent_chat(
                 )
             # No CTEM tool of any kind for a person with no CTEM right (#2441): the
             # built-in CTEM agents' tools and the ctem group (#2443).
-            from app.services.ctem.core import access as _ctem_access
+            from app.services import ctem_access as _ctem_access
 
             _ctem_ok = await _ctem_access.wires_ctem(user_id)
             # The CTEM case tools (#11545): the Remediation Coordinator and
@@ -8069,32 +8069,11 @@ async def run_agent_chat(
                 else effective_max_iterations
             )
             # Resolve reasoning effort: evaluation override (snapshot replay)
-            # → agent override → platform default (PlatformSettings).
-            # The evaluation-override branch mirrors the pattern used for
-            # ``temperature`` and ``max_iterations`` below so a replayed
-            # run honours the snapshotted ``reasoning_effort`` from
-            # ``agent_config_versions`` instead of silently drifting back
-            # to the agent's current value.
-            _has_reasoning_effort_override = _overrides.has("reasoning_effort")
-            _override_reasoning_effort = _overrides.get("reasoning_effort")
-            if _has_reasoning_effort_override:
-                if isinstance(_override_reasoning_effort, str) and _override_reasoning_effort.strip():
-                    effective_reasoning_effort = _override_reasoning_effort
-                else:
-                    from app.api.v1.platform_settings_helpers import get_platform_settings
+            # → a flow node's pin → agent override → platform default, the
+            # resolution the evaluation run state reads too.
+            from app.services.evaluation.overrides import turn_reasoning_effort
 
-                    _ps = await get_platform_settings(db)
-                    effective_reasoning_effort = _ps.default_reasoning_effort
-            elif reasoning_effort_override and reasoning_effort_override.strip():
-                # Direct per-call pin (a flow's agent node), no eval snapshot.
-                effective_reasoning_effort = reasoning_effort_override
-            else:
-                effective_reasoning_effort = agent.reasoning_effort
-                if not effective_reasoning_effort:
-                    from app.api.v1.platform_settings_helpers import get_platform_settings
-
-                    _ps = await get_platform_settings(db)
-                    effective_reasoning_effort = _ps.default_reasoning_effort
+            effective_reasoning_effort = await turn_reasoning_effort(db, agent, _overrides, reasoning_effort_override)
 
             # No-tools contract: when every tool was denied (or none exist),
             # normalize ``tools`` to None AND drop the executor.  The deny
