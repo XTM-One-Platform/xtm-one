@@ -141,7 +141,7 @@ from app.services.builtin_tools import (
     merge_tool_allow_lists,
     offered_handover_types,
 )
-from app.services.ctem_module_preflight import guarding_module_accounts, stage_need
+from app.services.ctem.scheduling.module_preflight import guarding_module_accounts, stage_need
 from app.services.decision_waits import holds_assignment
 from app.services.element_scope import assignment_run_scope
 from app.services.event_bus import (
@@ -3691,7 +3691,7 @@ async def _skip_by_module_preflight(
     Any agent other than a seeded CTEM stage agent, a run with no member, and a
     preflight that cannot decide all let the run go ahead (#2042).
     """
-    from app.services import ctem_module_preflight as preflight_mod
+    from app.services.ctem.scheduling import module_preflight as preflight_mod
 
     need = preflight_mod.stage_need(getattr(agent, "slug", None), is_builtin=bool(getattr(agent, "is_builtin", False)))
     if need is None or not effective_user_id:
@@ -3761,7 +3761,7 @@ async def _skip_by_case_start(
     ``case_not_open`` and its state in the summary. ``True`` when the run was ended. Any
     other run, and a check that cannot decide, go ahead.
     """
-    from app.services import ctem_case_run_start as case_start_mod
+    from app.services.ctem.cases import case_run_start as case_start_mod
 
     context = getattr(run, "trigger_context", None)
     case_id = case_start_mod.case_of(context)
@@ -7185,7 +7185,7 @@ async def execute_assignment_run(
                 composite.add_tools(*build_organization_context_tool(user_id=run.user_id, agent=agent))
 
             # --- No CTEM tool for a run acting for a person with no CTEM right (#2441) ---
-            from app.services import ctem_access as _ctem_access
+            from app.services.ctem.core import access as _ctem_access
 
             _ctem_ok = bool(run.user_id) and await _ctem_access.wires_ctem(run.user_id)
             # --- CTEM case tools (#11545): the CTEM remediation agents, XTM One only ---
@@ -12801,7 +12801,7 @@ async def _ctem_case_gone(db: AsyncSession, run: Any) -> bool:
         return False
     if context.get("object_type") != "ctem_case":
         return False
-    from app.services import ctem_case_run_start as case_start_mod
+    from app.services.ctem.cases import case_run_start as case_start_mod
 
     payload = getattr(run, "trigger_payload", None)
     batch = isinstance(payload, dict) and payload.get("batch") is True

@@ -625,7 +625,7 @@ def is_work_item_stale(
 
 def _is_demo_card(item: Any) -> bool:
     """Whether *item* is a demo copy's gate card (#4385, pure): :func:`ctem_case_demo.demo_card_clause` in Python."""
-    from app.services.ctem_case_demo import DEMO_CARD_KEY, RESET_PAYLOAD_KEY
+    from app.services.ctem.cases.case_demo import DEMO_CARD_KEY, RESET_PAYLOAD_KEY
 
     payload = getattr(item, "payload", None)
     return isinstance(payload, dict) and (DEMO_CARD_KEY in payload or RESET_PAYLOAD_KEY in payload)
@@ -1931,7 +1931,7 @@ def parse_time_filter(value: str | datetime | None, name: str) -> datetime | Non
 
 def _demo_card_sql() -> ColumnElement[bool]:
     """SQL: a demo copy's gate card (#4385), left out of every person queue and stale count."""
-    from app.services.ctem_case_demo import demo_card_clause
+    from app.services.ctem.cases.case_demo import demo_card_clause
 
     return demo_card_clause()
 
@@ -2149,7 +2149,7 @@ async def _same_case_legacy_fault(
     carried the asset (injector and case), is still the one a recurring fault of
     that case notes; a fault of another case is never folded into it.
     """
-    from app.services.ctem_execution_failure_link import former_keys, injector_of, same_asset, same_case
+    from app.services.ctem.validation.execution_failure_link import former_keys, injector_of, same_asset, same_case
 
     keys = former_keys(correlation_key, payload)
     if not keys:
@@ -2645,7 +2645,7 @@ async def create_work_item(
         needs_human=needs_human,
         payload=payload,
     )
-    from app.services.ctem_execution_failure_link import scoped_key
+    from app.services.ctem.validation.execution_failure_link import scoped_key
 
     # An injector fault is keyed by its asset (#5558), else its case (#5197): the same injector
     # failing on the same asset for another case joins the one fault item.
@@ -2662,7 +2662,7 @@ async def create_work_item(
 
     # A text the card's caps cut is said to the writer, never lost silently (#2778).
     ask_warnings: list[str] = [*(cut_warnings(ask) if structured_ask else []), *([due_warning] if due_warning else [])]
-    from app.services.ctem_execution_failure_link import accept_effects_at_create, recommendation_at_create
+    from app.services.ctem.validation.execution_failure_link import accept_effects_at_create, recommendation_at_create
 
     # An execution fault is filed as it is seen, never fixed yet: no card recommends fixed (#4591).
     structured_ask, fixed_warning = recommendation_at_create(key, structured_ask)
@@ -2675,7 +2675,7 @@ async def create_work_item(
         if names_a2a_task(refs):
             # A task id no delegation of this user answered would never release it (#2265).
             await refuse_unknown_a2a_tasks(db, user_uuid, refs, agent_ids=delegating_agents(creator_uuid, owner_uuid))
-        from app.services.ctem_execution_failure_link import resolve_failed_injects_at_create
+        from app.services.ctem.validation.execution_failure_link import resolve_failed_injects_at_create
         from app.services.decision_ask import hidden_context_warning, keep_composed_ask_readable
 
         reader = _case_reader(user_uuid, writer)
@@ -2688,42 +2688,42 @@ async def create_work_item(
 
         await refuse_targets_outside_case(db, key, payload, structured_ask, reader)
         structured_ask = accept_effects_at_create(key, structured_ask, payload)
-        from app.services.ctem_execution_failure_link import fault_card_at_create
+        from app.services.ctem.validation.execution_failure_link import fault_card_at_create
 
         # A payload fault is repaired by the loop, an executor fault's route names its target (#5724).
         structured_ask, payload, kind_warnings = fault_card_at_create(key, structured_ask, payload)
         ask_warnings.extend(kind_warnings)
         written_ask = structured_ask
-        from app.services.ctem_validation_healthcheck import take_warnings
+        from app.services.ctem.validation.validation_healthcheck import take_warnings
 
         take_warnings()
         structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload, user_id=reader)
         # An agent-addressed diagnostic is a write warning, never card prose (#6185).
         ask_warnings.extend(take_warnings())
         # A CTEM decision records the fixed version of its case it is filed for (#3484).
-        from app.services.ctem_decision_retarget import with_filed_for_package, with_filed_for_version
+        from app.services.ctem.decisions.decision_retarget import with_filed_for_package, with_filed_for_version
 
         payload = await with_filed_for_version(db, key, payload)
         # A review decision records the threat package it asks a person to approve (#4177).
         payload = await with_filed_for_package(db, key, payload)
         # A validation gate records its scenario's inject activations, the state its launch restores (#5482).
-        from app.services.ctem_validation_scenario import with_filed_activations
+        from app.services.ctem.validation.validation_scenario import with_filed_activations
 
         payload = await with_filed_activations(db, key, payload, reader)
         # A Mobilize decision records the ticketing setting that refused the loop's create (#4421).
-        from app.services.ctem_mobilize_premise import with_ticketing_premise
+        from app.services.ctem.ticketing.mobilize_premise import with_ticketing_premise
 
         payload = await with_ticketing_premise(db, key, payload)
         # The card the platform completed is held to the same readability rule as the agent's text (#3262);
         # an internal name in a platform line of a CTEM gate is cleaned with a warning, never refused (#4818).
-        from app.services.ctem_card_quality import internal_name_check
+        from app.services.ctem.decisions.card_quality import internal_name_check
 
         structured_ask, composed_warnings = keep_composed_ask_readable(
             structured_ask, written_ask, internal_name_check(key, written_ask)
         )
         ask_warnings += composed_warnings
         # A gate card says what happens if nobody answers (#6185 fix 5).
-        from app.services.ctem_card_quality import with_unanswered_line
+        from app.services.ctem.decisions.card_quality import with_unanswered_line
 
         structured_ask = with_unanswered_line(key, structured_ask)
         named_workspace = workspace_id
@@ -2731,11 +2731,11 @@ async def create_work_item(
             workspace_id = await _default_workspace(db, user_id, creator_uuid)
         if require_person_ask:
             # A CTEM case's decision cards are self-contained (#1606).
-            from app.services import ctem_gate_order
+            from app.services.ctem.decisions import gate_order as ctem_gate_order
 
             ctem_gate_order.refuse_run_pointer(key, structured_ask)
             # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
-            from app.services.ctem_card_quality import refuse_low_quality, wording_advice
+            from app.services.ctem.decisions.card_quality import refuse_low_quality, wording_advice
             from app.services.decision_ask import RECOMMENDATION_DROPPED_LEAD
 
             refuse_low_quality(
@@ -2759,7 +2759,7 @@ async def create_work_item(
                 # A case the card names must exist (#2778): a warning, never a refusal.
                 ask_warnings += await ctem_gate_order.case_reference_warnings(db, key, structured_ask, reason)
         if needs_human and structured_ask:
-            from app.services.ctem_held_close import with_previous_answer
+            from app.services.ctem.decisions.held_close import with_previous_answer
 
             # A card replacing one that held a person's close shows that answer and what changed (#6580).
             structured_ask, payload = await with_previous_answer(db, key, structured_ask, payload)
@@ -2772,7 +2772,7 @@ async def create_work_item(
                 found = await get_work_item(str(carriers[0].id), user_id=user_id)
                 if found is not None:
                     return {**found, "deduplicated": True, "dedupe_by": "main_red"}
-        from app.services import ctem_retest_launches
+        from app.services.ctem.validation import retest_launches as ctem_retest_launches
 
         # A desk launch card a case launch would refuse is never written: the case's gate is the path (#5684).
         launch_refusal = await ctem_retest_launches.case_launch_refusal(key, payload)
@@ -2796,7 +2796,7 @@ async def create_work_item(
                     if existing is not None:
                         break
             if existing is not None:
-                from app.services.ctem_execution_failure_link import join_case
+                from app.services.ctem.validation.execution_failure_link import join_case
 
                 # One injector fault on one asset, one card (#5558): another case it hits joins it,
                 # its re-run gate parked behind it.
@@ -2886,8 +2886,9 @@ async def create_work_item(
         link_report: dict[str, Any] | None = None
         new_item_id = uuid.uuid4()
         if needs_human and key:
-            from app.services import ctem_decision_groups, ctem_execution_failure_link
+            from app.services.ctem.decisions import decision_groups as ctem_decision_groups
             from app.services.ctem.scoping import stale_decisions
+            from app.services.ctem.validation import execution_failure_link as ctem_execution_failure_link
 
             group_case = ctem_decision_groups.case_id_of(key)
             # A re-run of a case with an open injector fault is parked behind it (#4682), never grouped.
@@ -2981,7 +2982,7 @@ async def create_work_item(
                     "warnings": [warning],
                 }
         if key and grouped is None:
-            from app.services import ctem_execution_failure_link
+            from app.services.ctem.validation import execution_failure_link as ctem_execution_failure_link
 
             # One OpenAEV execution fault, one decision (#4334): a case's re-run gate and the
             # injector fault of the same case name each other, and the gate waits on the fault.
@@ -3052,7 +3053,7 @@ async def create_work_item(
     await _publish(events)
     if key and item.origin_run_id is not None:
         # A signal that joined the case while this run was filing its decision outdates it at once (#6580).
-        from app.services.ctem_decision_retarget import flag_joined_during_run
+        from app.services.ctem.decisions.decision_retarget import flag_joined_during_run
 
         await flag_joined_during_run(item_id, key)
     if blockers:
@@ -3134,7 +3135,7 @@ async def _absorb_case_cards(db: Any, item: WorkItem, now: datetime) -> None:
 
 async def _refuse_withdrawing_held_close(db: Any, item: WorkItem, writer: CompanyManagedWriter) -> None:
     """An agent re-scores a case before it cancels a decision holding a person's close (#6580): ``ValueError``."""
-    from app.services.ctem_held_close import refuse_withdrawal
+    from app.services.ctem.decisions.held_close import refuse_withdrawal
 
     await refuse_withdrawal(db, item, by_agent=writer.agent_id is not None)
 
@@ -3145,8 +3146,8 @@ async def _end_withdrawn_gate(db: Any, item: WorkItem, now: datetime) -> None:
     Any other item writes nothing (``ctem_gate_answer.pair_withdrawn`` reads its key first).
     Never raises: the cancel stands whatever the case bookkeeping does.
     """
-    from app.services import ctem_gate_answer
     from app.services.ctem.cases import gate_answers
+    from app.services.ctem.decisions import gate_answer as ctem_gate_answer
 
     if gate_answers.gate_key(getattr(item, "correlation_key", None)) is None:
         return
@@ -3605,7 +3606,7 @@ async def update_work_item(
         if require_person_ask:
             # A CTEM case's decisions wait in order, each card self-contained,
             # a changed question refiled, never edited in place (#1606).
-            from app.services import ctem_gate_order
+            from app.services.ctem.decisions import gate_order as ctem_gate_order
 
             if ask is not None:
                 ctem_gate_order.refuse_question_change(
@@ -3616,7 +3617,7 @@ async def update_work_item(
                 )
                 ctem_gate_order.refuse_run_pointer(item.correlation_key, new_ask)
                 # A card a person cannot understand, or with useless lines, is refused with its fix (#3024).
-                from app.services.ctem_card_quality import refuse_low_quality, wording_advice
+                from app.services.ctem.decisions.card_quality import refuse_low_quality, wording_advice
 
                 refuse_low_quality(item.correlation_key, new_ask)
             if needs_human and not stored_human:
@@ -3856,7 +3857,7 @@ async def update_work_item(
                 item.claimed_at = None
         if ask is not None:
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
-            from app.services.ctem_validation_healthcheck import take_warnings
+            from app.services.ctem.validation.validation_healthcheck import take_warnings
             from app.services.decision_ask import hidden_context_warning, keep_composed_ask_readable
             from app.services.work_item_ask import with_source_links
 
@@ -3872,18 +3873,18 @@ async def update_work_item(
             ask_warnings += take_warnings()
             # The card the platform completed is held to the same readability rule as the agent's text (#3262),
             # a CTEM gate's internal names in a platform line included (#4818).
-            from app.services.ctem_card_quality import internal_name_check
+            from app.services.ctem.decisions.card_quality import internal_name_check
 
             completed, composed_warnings = keep_composed_ask_readable(
                 completed, new_ask, internal_name_check(item.correlation_key, new_ask)
             )
             ask_warnings += composed_warnings
             # A gate card says what happens if nobody answers (#6185 fix 5).
-            from app.services.ctem_card_quality import with_unanswered_line
+            from app.services.ctem.decisions.card_quality import with_unanswered_line
 
             completed = with_unanswered_line(item.correlation_key, completed)
             asked_before = getattr(item, "ask", None)
-            from app.services.ctem_retest_launches import rewritten_card
+            from app.services.ctem.validation.retest_launches import rewritten_card
 
             # A launch approval re-tests joined keeps saying what it covers, whoever rewrites it (#7131).
             completed = rewritten_card(asked_before, completed, item.payload, item.description)
@@ -6431,8 +6432,8 @@ def accepts_risk_option(correlation_key: object, option: dict[str, Any], ask: di
     the option of the card's *ask* that carries ``accepted_until`` is the accept (#6752); elsewhere the option
     names the risk.
     """
-    from app.services import ctem_gate_answer
     from app.services.ctem.cases import gate_answers
+    from app.services.ctem.decisions import gate_answer as ctem_gate_answer
 
     found = gate_answers.gate_key(correlation_key)
     return found is not None and ctem_gate_answer.option_accepts(
@@ -6468,8 +6469,8 @@ def accepts_as_person(correlation_key: object, *, from_card: bool, by_person: bo
 
 def accepts_risk_text(correlation_key: object, text: object) -> bool:
     """Whether a free-text answer (no option) accepts the risk of a CTEM accept decision (#5483). Pure."""
-    from app.services import ctem_gate_answer
     from app.services.ctem.cases import gate_answers
+    from app.services.ctem.decisions import gate_answer as ctem_gate_answer
 
     found = gate_answers.gate_key(correlation_key)
     return found is not None and ctem_gate_answer.answer_accepts(found[0], None, None, text)
@@ -6611,7 +6612,7 @@ async def answer_work_item(
         accept_reason: str | None = None
         if accepting:
             from app.services.ctem.cases.gate_answers import gate_key
-            from app.services.ctem_gate_answer import (
+            from app.services.ctem.decisions.gate_answer import (
                 REMEDIATION_GATE,
                 check_acceptance,
                 option_acceptance,
@@ -6662,7 +6663,7 @@ async def answer_work_item(
             answer["answered_by"] = answered_by
         if acting_as:
             answer["actor"] = acting_as
-        from app.services import ctem_validation_scope_card as scope_card
+        from app.services.ctem.validation import validation_scope_card as scope_card
 
         # #6272: the scope a platform-added validation option runs is recorded with the answer.
         chosen_scope = scope_card.answer_scope(chosen) if chosen is not None else None
@@ -6681,10 +6682,10 @@ async def answer_work_item(
         )
         if resolved:
             answer["past_due"] = resolved
-        from app.services import ctem_decision_groups
         from app.services.ctem.cases import decision_group_cards
         from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
-        from app.services.ctem_decision_retarget import (
+        from app.services.ctem.decisions import decision_groups as ctem_decision_groups
+        from app.services.ctem.decisions.decision_retarget import (
             NOT_APPLIED_EVIDENCE,
             NOT_APPLIED_STALE,
             join_not_applied_note,
@@ -6712,8 +6713,8 @@ async def answer_work_item(
             held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
             return _with_held_warning(held_view, scope_card.NOT_APPLIED_RESCOPE)
         joined = None if grouped else stale_evidence_answer(item, key, label, words)
-        from app.services import ctem_held_close
         from app.services.ctem.cases import decision_notes
+        from app.services.ctem.decisions import held_close as ctem_held_close
 
         by_person = answered_as_person(uid, acting_as)
         recheck: ctem_held_close.Assessment | None = None
@@ -6800,7 +6801,7 @@ async def answer_work_item(
             note = stamped_note(f"ANSWERED{who}: {said} (keeps waiting)", now)
             item.description = f"{note}\n\n{item.description}" if item.description else note
             item.last_activity_at = now
-            from app.services import ctem_execution_failure_link
+            from app.services.ctem.validation import execution_failure_link as ctem_execution_failure_link
 
             # An execution fault answered route files its repair item and waits on it (#5447): the card
             # comes back on the person's list when the repair ends (``release_satisfied_dependencies``).
@@ -6815,7 +6816,7 @@ async def answer_work_item(
         item.description = f"{note}\n\n{item.description}" if item.description else note
         # The runs an earlier ask started read the item while it waited: they hear the answer (#4626).
         asked_runs, item_title = ask_run_ids(payload), item.title
-        from app.services import ctem_case_demo
+        from app.services.ctem.cases import case_demo as ctem_case_demo
 
         demo_case = await ctem_case_demo.demo_case_of_key(db, item.correlation_key)
         if demo_case is not None and ctem_case_demo.takes_production_answer(demo_case, item.payload):
@@ -6863,7 +6864,7 @@ async def answer_work_item(
             ctem_held_close.record_on_case(
                 db, item, recheck, label=label, who=answered_by, answered_at=answered_at, now=now
             )
-        from app.services import ctem_case_asset_retire
+        from app.services.ctem.cases import case_asset_retire as ctem_case_asset_retire
 
         if (
             key == ctem_case_asset_retire.PROPOSED_CLOSE_OPTION
@@ -6953,13 +6954,13 @@ async def answer_work_item(
             item.ask = None
             item.last_activity_at = now
             if not group_answer:
-                from app.services import ctem_execution_failure_link
+                from app.services.ctem.validation import execution_failure_link as ctem_execution_failure_link
 
                 # An injector fault answered fixed or accept gives the CTEM re-run gate it held its card (#4334).
                 await ctem_execution_failure_link.release_on_answer(db, item, option=key, now=now)
                 # A repair item answered repaired or cannot repair ends, and its fault card is back (#5486).
                 repaired_fault = await ctem_execution_failure_link.end_repair_on_answer(db, item, option=key, now=now)
-            from app.services import ctem_gate_answer
+            from app.services.ctem.decisions import gate_answer as ctem_gate_answer
 
             # A CTEM gate's answer pairs its wait on the case and moves it out of waiting_decision when
             # the answer starts work (#4655); grouped members are answered with their own option.
@@ -7029,7 +7030,7 @@ async def answer_work_item(
     for held in reruns:
         await case_publish.publish_pending(held)
     if repaired_fault is not None:
-        from app.services.ctem_execution_failure_link import publish_waiting
+        from app.services.ctem.validation.execution_failure_link import publish_waiting
 
         await publish_waiting([repaired_fault])
     for fanned_id in fanned:
@@ -7202,7 +7203,7 @@ async def _recheck_mobilize_premise(db: Any, item: Any, now: datetime) -> str | 
     the ticket, which commits (#6871), so no savepoint holds it: whatever it
     did is committed or rolled back here, then *item* is read and locked again.
     """
-    from app.services import ctem_mobilize_premise as premise
+    from app.services.ctem.ticketing import mobilize_premise as premise
 
     if not premise.is_mobilize_key(item.correlation_key):
         return None
@@ -8409,8 +8410,8 @@ async def _case_gate_route(
     """
     if not needs_human or not key:
         return None
-    from app.services import ctem_decision_routing
     from app.services.ctem.cases import decision_route
+    from app.services.ctem.decisions import decision_routing as ctem_decision_routing
 
     if ctem_decision_routing.gate_case_id(key) is None:
         return None
@@ -9572,9 +9573,11 @@ async def _complete_case_ask(
 
     if not ask or (isinstance(payload, dict) and payload.get(LAUNCH_KEY)):
         return ask
-    from app.services import ctem_case_assets, ctem_control_measurement, ctem_gate_options
+    from app.services.ctem.assets import case_assets as ctem_case_assets
     from app.services.ctem.cases import gate_keys
     from app.services.ctem.signals.version_card import complete_gate_ask
+    from app.services.ctem.validation import control_measurement as ctem_control_measurement
+    from app.services.ctem.validation import gate_options as ctem_gate_options
     from app.services.ctem.validation import scenario_ask
 
     if not gate_keys.is_gate_key(correlation_key):
@@ -9671,7 +9674,7 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
     Returns how many items were reopened.
     """
     from app.core.database import async_session
-    from app.services import ctem_execution_failure_link
+    from app.services.ctem.validation import execution_failure_link as ctem_execution_failure_link
 
     now = datetime.now(UTC)
     reopened = 0
