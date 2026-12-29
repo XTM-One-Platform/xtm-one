@@ -12,12 +12,12 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_openaev_events as events
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signal_listeners as listeners
-from app.services.ctem.cases import source_events
+from app.services.ctem.cases import openaev_deliveries, source_events
+from app.services.ctem.cases import openaev_events as events
 from app.services.ctem.scoping import openaev_injects
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.inventory import sync as osync
 from app.services.organization import profile as oc
 
@@ -172,8 +172,9 @@ async def test_a_queued_signal_source_delivery_is_stamped_with_the_asset_facts(
 
         return _call
 
-    for name in ("stamp_reachability_assertion", "stamp_finding_facts", "stamp_asset_facts", "note_event"):
+    for name in ("stamp_reachability_assertion", "stamp_finding_facts", "stamp_asset_facts"):
         monkeypatch.setattr(events, name, _stub(f"events.{name}"))
+    monkeypatch.setattr(openaev_deliveries, "note_event", _stub("events.note_event"))
     monkeypatch.setattr(source_events, "note_event", _stub("listeners.note_event"))
     await inbox_drain.record("openaev", "i", "asset_created", _delivery(), verified=True)
     # The asset facts are written before the listener reads the delivery, as on the assignment path.
@@ -245,7 +246,8 @@ async def test_the_source_recheck_selects_its_own_unmatched_signals_only() -> No
 
 @pytest.mark.asyncio
 async def test_the_sync_decides_its_source_signals_again_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_scope_gate_store, organizations
+    from app.services import organizations
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
     calls: list[tuple[str, int]] = []
     answers = iter([{"case": osync.RECHECK_SYNC_BATCH}, {"to_validate": 2}])
@@ -293,7 +295,8 @@ class _SavepointDb:
 @pytest.mark.asyncio
 async def test_a_failed_source_recheck_rolls_back_its_savepoint_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """Aikido review of #3510: a recheck error never fails the transaction holding the sync's asset rows."""
-    from app.services import ctem_scope_gate_store, organizations
+    from app.services import organizations
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
     batches: list[int] = []
 
@@ -322,7 +325,8 @@ async def test_a_failed_source_recheck_rolls_back_its_savepoint_only(monkeypatch
 @pytest.mark.asyncio
 async def test_a_failed_primary_lookup_rolls_back_its_savepoint_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """Aikido review of #3510: the lookup before the batches runs in a savepoint of its own."""
-    from app.services import ctem_scope_gate_store, organizations
+    from app.services import organizations
+    from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
     async def get_primary(_db: Any) -> Any:
         raise RuntimeError("connection lost")

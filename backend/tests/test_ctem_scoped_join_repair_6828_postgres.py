@@ -23,11 +23,11 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_case_title_count as title_count
-from app.services import ctem_scoped_join as scoped
-from app.services import ctem_scoped_join_repair as repair
 from app.services.ctem.cases import case_severity
+from app.services.ctem.cases import case_title_count as title_count
+from app.services.ctem.repairs import scoped_join_repair as repair
 from app.services.ctem.scoping import coverage_causes
+from app.services.ctem.scoping import scoped_join as scoped
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -41,7 +41,7 @@ SOMEONE = "9f0c1a52-6a3e-4a0f-8a43-0d2c55a0b111"
 
 @pytest.fixture
 async def sessions(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
     from app.services.ctem.cases import opening_budget
     from app.services.ctem.scoping import opening_pause
 
@@ -398,7 +398,7 @@ async def test_the_boot_repair_runs_once(
     sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app.core import database
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 
     done: list[bool] = []
 

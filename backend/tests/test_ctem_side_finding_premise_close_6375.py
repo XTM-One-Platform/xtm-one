@@ -19,11 +19,11 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_case_side_findings as side
-from app.services import ctem_cases_store as store
-from app.services import ctem_signals as signals
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import case_side_findings as side
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases import close_cancel, side_finding_record, signal_admission, signal_record
+from app.services.ctem.signals import signals
 
 NOW = datetime(2026, 12, 21, 7, 0, tzinfo=UTC)
 ORG = uuid.uuid4()

@@ -25,7 +25,6 @@ import pytest
 
 from app.core.config import settings
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_versions
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
 from app.services.builtin_tool_wiring import builtin_wiring_keys
 from app.services.builtin_tools import (
@@ -36,8 +35,9 @@ from app.services.builtin_tools import (
 )
 from app.services.builtin_tools.ctem_read import NOT_UPGRADE_RUNNING_VERSIONS, empty_sections, opened_by
 from app.services.builtin_tools.ctem_signals import _since
+from app.services.ctem.assets import case_versions as ctem_case_versions
 from app.services.ctem.assets import inventory_rows
-from app.services.ctem_signals import provider_name, to_dict
+from app.services.ctem.signals.signals import provider_name, to_dict
 from app.services.inventory.query import compact_asset
 from app.tools.base import ToolCall
 from tests.test_ctem_case_tools import AGENT, env  # noqa: F401  (the shared fixture)
@@ -315,7 +315,7 @@ def test_a_fix_per_product_says_why_fixed_version_is_null() -> None:
 
 async def test_get_carries_the_running_versions_history(read: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     """An exposed-device count that moved is explained on the read tool too, as on the case tools (#1694)."""
-    from app.services import ctem_case_version_history as version_history
+    from app.services.ctem.assets import case_version_history as version_history
 
     running = ctem_case_versions.running_versions(
         [{"vendor": "Acme", "product": "Browser", "version": "36.0", "asset_ids": ["w1"], "sources": ["intune"]}],

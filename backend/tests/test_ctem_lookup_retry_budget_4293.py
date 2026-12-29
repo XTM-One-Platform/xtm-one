@@ -21,11 +21,12 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import cve_reads
-from app.services import ctem_background_passes as passes
-from app.services import ctem_cve_software, ctem_threat_software
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets import cve_software as ctem_cve_software
+from app.services.ctem.assets import threat_software as ctem_threat_software
+from app.services.ctem.scheduling import background_passes as passes
 from app.services.ctem.scheduling import pass_budget
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 
 NOW = datetime(2026, 12, 8, 13, 0, tzinfo=UTC)
 #: The real OpenCRQ read, kept before the ``no_io`` fixture stubs it.
@@ -331,8 +332,8 @@ async def test_the_pass_stops_itself_within_the_grace_and_keeps_a_partial_outcom
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import app.core.database as database
-    from app.services import ctem_pass_runs
     from app.services.ctem.core import pass_records
+    from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
     from app.services.ctem.scoping import gate_reads
 
     kept: list[Any] = []

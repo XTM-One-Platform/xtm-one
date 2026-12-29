@@ -115,15 +115,13 @@ def _steps(
     slow: dict[str, float] | None = None,
 ) -> None:
     """Every sweep step recorded in *ran*; a step named in *slow* takes that long on *clock*, given with it."""
-    from app.services import (
-        ctem_case_asset_retire,
-        ctem_case_demo,
-        ctem_case_drift_declared,
-        ctem_case_owner,
-        ctem_case_stall,
-        ctem_case_title_count,
-    )
-    from app.services import ctem_case_opening as case_opening
+    from app.services.ctem.cases import case_asset_retire as ctem_case_asset_retire
+    from app.services.ctem.cases import case_demo as ctem_case_demo
+    from app.services.ctem.cases import case_drift_declared as ctem_case_drift_declared
+    from app.services.ctem.cases import case_opening
+    from app.services.ctem.cases import case_owner as ctem_case_owner
+    from app.services.ctem.cases import case_stall as ctem_case_stall
+    from app.services.ctem.cases import case_title_count as ctem_case_title_count
 
     slow = slow or {}
 
@@ -246,8 +244,8 @@ async def test_a_sweep_without_deadline_runs_every_step_and_leaves_the_commit_to
 
 async def test_a_sweep_stopped_at_its_deadline_gives_its_slot_back(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core import database
-    from app.services import ctem_background_passes as passes
-    from app.services import ctem_case_routing
+    from app.services.ctem.cases import case_routing as ctem_case_routing
+    from app.services.ctem.scheduling import background_passes as passes
     from app.services.ctem.scoping import parked_recheck
 
     released: list[bool] = []
@@ -284,7 +282,7 @@ async def test_a_sweep_stopped_at_its_deadline_gives_its_slot_back(monkeypatch: 
     monkeypatch.setattr(ctem_case_routing, "catch_up", no_catch_up)
     monkeypatch.setattr(parked_recheck, "recheck_parked", must_not_run)
     monkeypatch.setattr(database, "async_session", lambda: _Session())
-    from app.services import ctem_cases_store
+    from app.services.ctem.cases import cases_store as ctem_cases_store
 
     monkeypatch.setattr(ctem_cases_store, "cancel_orphaned_close_work", must_not_run)
     # The deadline has passed: no recheck, the sweep stops, no cleanup, the slot is given back.
@@ -295,9 +293,9 @@ async def test_a_sweep_stopped_at_its_deadline_gives_its_slot_back(monkeypatch: 
 async def test_the_scheduled_recompute_stops_at_its_deadline_and_resumes_the_identities_left(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_cases_refresh as refresh
-    from app.services import ctem_cases_source as source
     from app.services import organizations
+    from app.services.ctem.cases import cases_refresh as refresh
+    from app.services.ctem.cases import cases_source as source
 
     fake = _Redis()
     clock = _Clock()
@@ -339,8 +337,8 @@ async def test_the_scheduled_recompute_stops_at_its_deadline_and_resumes_the_ide
 
 
 async def test_a_recompute_with_its_deadline_past_does_no_work(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_cases_refresh as refresh
     from app.services import organizations
+    from app.services.ctem.cases import cases_refresh as refresh
 
     async def must_not_run(_db: Any) -> Any:
         raise AssertionError("no read past the deadline")
@@ -350,7 +348,7 @@ async def test_a_recompute_with_its_deadline_past_does_no_work(monkeypatch: pyte
 
 
 async def test_the_cases_recompute_pass_starts_the_recompute_detached_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_background_passes as passes
+    from app.services.ctem.scheduling import background_passes as passes
 
     gate = asyncio.Event()
     started: list[float] = []
@@ -384,8 +382,8 @@ async def test_a_slow_recorder_is_left_for_a_retry_within_its_timeout(
     attempts first, puts a delivery slow every time behind the others; MAX_SLOW_ATTEMPTS dead-letters it (#4280).
     """
     from app.core import database
-    from app.services import ctem_signal_inbox as inbox
     from app.services.ctem.cases import inbox_drain
+    from app.services.ctem.signals import signal_inbox as inbox
 
     assert attempts + 1 >= inbox.MAX_ATTEMPTS or attempts == 0
     rows = [

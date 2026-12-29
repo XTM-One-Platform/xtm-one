@@ -10,10 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
 from app.services import platform_events as pe
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 
 CASE_EVENTS = (
     "ctem_case.opened",
@@ -150,7 +150,7 @@ async def test_an_admin_scope_all_hears_every_case_as_itself_never_through_anoth
 @pytest.mark.asyncio
 async def test_an_unreadable_view_refuses_the_delivery(monkeypatch):
     import app.core.database as database
-    from app.services import ctem_cases_view
+    from app.services.ctem.reporting import cases_view as ctem_cases_view
 
     class _Session:
         async def __aenter__(self):

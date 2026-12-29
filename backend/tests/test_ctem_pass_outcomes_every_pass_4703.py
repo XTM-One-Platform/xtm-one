@@ -20,14 +20,17 @@ from typing import Any
 import pytest
 
 from app.core import database
-from app.services import ctem_background_passes as passes
-from app.services import ctem_pass_runs, ctem_signal_inbox, ctem_signal_inbox_metrics, organizations
 from app.services import fleet_health_signals as signals
+from app.services import organizations
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, build_ctem_admin_tools
 from app.services.ctem.cases import case_publish
 from app.services.ctem.core import pass_records
+from app.services.ctem.reporting import signal_inbox_metrics as ctem_signal_inbox_metrics
+from app.services.ctem.scheduling import background_passes as passes
 from app.services.ctem.scheduling import case_sweep, pass_budget
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
 ORG = uuid.uuid4()
 
@@ -117,12 +120,10 @@ class _Session:
 @pytest.fixture
 def sweep(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     """``_case_sweep`` with its collaborators stubbed; ``world['sweep']`` is the counts the sweep answers."""
-    from app.services import (
-        ctem_case_routing,
-        ctem_cases_store,
-        ctem_decision_groups,
-        ctem_retest_launches,
-    )
+    from app.services.ctem.cases import case_routing as ctem_case_routing
+    from app.services.ctem.cases import cases_store as ctem_cases_store
+    from app.services.ctem.decisions import decision_groups as ctem_decision_groups
+    from app.services.ctem.validation import retest_launches as ctem_retest_launches
 
     world: dict[str, Any] = {"sweep": {"steps_done": 11}, "sleep": 0.0}
 
@@ -239,7 +240,8 @@ def admin(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(ctem_signal_inbox, "dead_letter_count", _zero)
     monkeypatch.setattr(ctem_signal_inbox_metrics, "summary", _summary)
     # The outcomes the three profile passes keep are read elsewhere (#3042); here only their runs matter.
-    from app.services import ctem_evidence_health, ctem_inventory_staleness
+    from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
+    from app.services.ctem.sources import evidence_health as ctem_evidence_health
 
     async def _none(*_a: Any, **_k: Any) -> None:
         return None

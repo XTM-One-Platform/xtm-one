@@ -25,11 +25,11 @@ from pydantic import ValidationError
 
 import app.agents.builtin_agents as ba
 from app.models.ctem_case import CtemCase
-from app.services import ctem_gate_order
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
 from app.services.ctem.cases import ticket_record
+from app.services.ctem.decisions import gate_order as ctem_gate_order
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)

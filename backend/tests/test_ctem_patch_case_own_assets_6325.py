@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.cases import close_hold
 
 EDGE_ADVISORY = "Microsoft Edge (Chromium-based)"
@@ -204,7 +204,7 @@ async def test_a_multi_product_case_keeps_both_fixes_read_on_its_own_assets(monk
 async def test_a_case_device_read_below_the_fix_is_never_set_apart(
     scoped_reads: list[tuple[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_case_assets
+    from app.services.ctem.assets import case_assets as ctem_case_assets
     from app.services.ctem.assets import signal_assets
 
     async def _resolve(_db: Any, _org: Any, names: list[str]) -> dict[str, dict[str, Any]]:

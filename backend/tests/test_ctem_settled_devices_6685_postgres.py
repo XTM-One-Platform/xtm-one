@@ -26,11 +26,11 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_settled_recheck as recheck
 from app.services.ctem.assets import identifier_index
 from app.services.ctem.cases import case_open, opening_budget
+from app.services.ctem.cases import settled_recheck as recheck
 from app.services.ctem.scoping import case_relevance, opening_pause
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, scratch_database
 

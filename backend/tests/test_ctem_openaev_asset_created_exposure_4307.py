@@ -11,11 +11,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_openaev_asset_redecide as repair
-from app.services import ctem_openaev_events as events
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import openaev_events as events
+from app.services.ctem.repairs import openaev_asset_redecide as repair
 from app.services.ctem.scoping import openaev_injects
+from app.services.ctem.signals import signal_listeners as listeners
 
 ASSET_ID = "0d2c6f1e-7a55-4a39-9c7e-1b7f3f0c2a11"
 NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)

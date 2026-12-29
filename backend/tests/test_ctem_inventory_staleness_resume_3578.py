@@ -21,11 +21,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_inventory_staleness as staleness
-from app.services import ctem_signal_sources as sources
 from app.services import organizations
 from app.services.ctem.cases import case_publish, device_lifecycle, signal_admission, signal_record
+from app.services.ctem.cases import inventory_staleness as staleness
 from app.services.ctem.scheduling import inventory_staleness_pass
+from app.services.ctem.signals import signal_sources as sources
 from app.services.organization import profile as organization_context
 
 ORG = uuid.uuid4()
@@ -122,7 +122,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return False
 
     # #3927 slice 4b: every source reads included here, so the EDR coverage step runs: no EDR record.
-    from app.services import ctem_sensor_coverage
+    from app.services.ctem.cases import sensor_coverage as ctem_sensor_coverage
 
     monkeypatch.setattr(ctem_sensor_coverage, "_edr_present", _no_edr)
 

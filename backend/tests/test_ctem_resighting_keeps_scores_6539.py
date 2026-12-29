@@ -17,11 +17,11 @@ from typing import Any
 import pytest
 
 from app.models.ctem_signal import SCORES_DUE_KEY as DUE
-from app.services import ctem_cve_software
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets import cve_software as ctem_cve_software
 from app.services.ctem.cases import signal_admission
 from app.services.ctem.scoping import case_join, opening_pause
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization import profile as oc
 
 CVE = "CVE-2026-21932"

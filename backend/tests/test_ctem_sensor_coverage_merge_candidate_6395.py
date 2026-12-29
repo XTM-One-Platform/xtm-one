@@ -17,9 +17,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_sensor_coverage as coverage
 from app.services.ctem.cases import case_publish, sensor_pass
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import sensor_coverage as coverage
 from app.services.ctem.scoping import coverage_causes
 from app.services.inventory.asset_store import _key, name_possible_matches
 
@@ -218,8 +218,8 @@ async def test_a_match_with_no_edr_record_is_no_match() -> None:
 
 
 async def test_the_pass_records_one_merge_candidate_and_no_no_sensor(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_signal_sources as sources
     from app.services.ctem.cases import signal_admission, signal_record
+    from app.services.ctem.signals import signal_sources as sources
 
     a, b = uuid.uuid4(), uuid.uuid4()
     pages = [[_record("mac-01", asset_id=a)]]

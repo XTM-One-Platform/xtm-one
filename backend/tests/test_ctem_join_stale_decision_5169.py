@@ -18,9 +18,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_decision_retarget as retarget
 from app.services.ctem.cases import case_open, decision_group_cards, decision_notes
+from app.services.ctem.decisions import decision_retarget as retarget
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import loop_requests, open_cases, pending_events, stale_decisions
 
 NOW = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)

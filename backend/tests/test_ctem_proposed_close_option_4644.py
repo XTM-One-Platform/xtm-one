@@ -23,13 +23,13 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.work_item import WorkItem
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_openaev_finding_class_repair as repair
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_backfill as backfill
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.repairs import openaev_finding_class_repair as repair
+from app.services.ctem.repairs import scope_gate_backfill as backfill
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 
 NOW = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
 ASK = {

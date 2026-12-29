@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import ctem_module_preflight as pf
+from app.services.ctem.scheduling import module_preflight as pf
 
 
 @pytest.fixture(autouse=True)
@@ -124,7 +124,7 @@ def test_stage_need_is_for_seeded_stage_agents_only():
 
 
 def test_stage_needs_cover_every_ctem_stage_slug():
-    from app.services.ctem_verticals import CTEM_STAGE_AGENT_SLUGS
+    from app.services.ctem.core.verticals import CTEM_STAGE_AGENT_SLUGS
 
     assert set(CTEM_STAGE_AGENT_SLUGS.values()) <= set(pf.STAGE_NEEDS)
 

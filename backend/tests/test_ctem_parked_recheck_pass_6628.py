@@ -21,14 +21,14 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencrq import _common as opencrq
-from app.services import ctem_background_passes as passes
-from app.services import ctem_pass_runs
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
 from app.services.ctem.cases import duplicate_merge
 from app.services.ctem.core import pass_records
+from app.services.ctem.scheduling import background_passes as passes
 from app.services.ctem.scheduling import case_sweep
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from tests.opencrq_stub import stub_trpc
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
 
@@ -236,7 +236,7 @@ async def _cancelled(progress: dict[str, Any], seconds: float = 0.2) -> dict[str
 async def test_a_cancelled_sweep_names_its_step_and_the_steps_done(
     monkeypatch: pytest.MonkeyPatch, redis: _Redis
 ) -> None:
-    from app.services import ctem_case_drift_declared as drift
+    from app.services.ctem.cases import case_drift_declared as drift
 
     async def stuck(*_a: Any, **_k: Any) -> int:
         await asyncio.sleep(60)
@@ -251,7 +251,7 @@ async def test_a_cancelled_sweep_names_its_step_and_the_steps_done(
 async def test_an_owners_step_that_never_ends_still_lets_every_other_step_run(
     monkeypatch: pytest.MonkeyPatch, redis: _Redis
 ) -> None:
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
 
     async def stuck(*_a: Any, **_k: Any) -> int:
         await asyncio.sleep(60)

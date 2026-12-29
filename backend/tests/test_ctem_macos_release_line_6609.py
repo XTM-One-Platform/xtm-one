@@ -14,10 +14,10 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import cve_reads
-from app.services import ctem_case_versions as versions
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import inventory_rows
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.inventory import platform_import, sync, systems
 from app.services.organization import profile as oc
 

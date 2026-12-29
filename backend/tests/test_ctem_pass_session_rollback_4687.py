@@ -28,13 +28,14 @@ from typing import Any
 import pytest
 from sqlalchemy.exc import DBAPIError, PendingRollbackError
 
-from app.services import ctem_background_passes as passes
-from app.services import ctem_pass_runs, ctem_signal_inbox
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
 from app.services.ctem.core import pass_records
+from app.services.ctem.scheduling import background_passes as passes
 from app.services.ctem.scheduling import pass_budget
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 from app.services.ctem.scoping import gate_reads
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
 NOW = datetime(2026, 12, 10, 14, 0, tzinfo=UTC)
 

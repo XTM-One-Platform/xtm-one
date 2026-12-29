@@ -18,9 +18,8 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_versions as versions
-from app.services.ctem.assets import asset_keys, signal_facts
+from app.services.ctem.assets import asset_keys, case_assets, signal_facts
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.scoping import case_fix, fix_resolution
 
 ORG = uuid.uuid4()

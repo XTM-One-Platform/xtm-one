@@ -1,6 +1,6 @@
 """A Mobilize decision filed under a ticketing setting re-reads it (#4421, #5149).
 
-``services/ctem_mobilize_premise.py`` with the fakes of ``test_ctem_ticketing``.
+``services/ctem/ticketing/mobilize_premise.py`` with the fakes of ``test_ctem_ticketing``.
 #5149 removed ``create_on``: no premise is recorded any more, and a decision
 filed under an old premise (``create_on`` manual) is lifted at its next Re-check
 or sweep: the ticket opens once and the card is cancelled with a note naming the
@@ -16,9 +16,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_mobilize_premise as premise
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticketing as tk
+from app.services.ctem.ticketing import mobilize_premise as premise
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticketing as tk
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticketing import NOW, FakeAdapter, _case
 

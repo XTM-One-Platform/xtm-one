@@ -21,9 +21,9 @@ from typing import Any
 import pytest
 
 from app.agents import builtin_agents as ba
-from app.services import ctem_signals as signals
 from app.services import platform_events as pe
-from app.services.ctem_trigger_rules import PIR_FLOOR_KEY, pir_floor_met
+from app.services.ctem.scoping.trigger_rules import PIR_FLOOR_KEY, pir_floor_met
+from app.services.ctem.signals import signals
 from app.services.integration_event_filters import payload_filter_reason
 
 _PERSONAS = Path(ba.__file__).parent / "seed_data" / "agent_persona"

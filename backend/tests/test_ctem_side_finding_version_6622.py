@@ -17,11 +17,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_side_findings as side
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signals
 from app.services.ctem.assets import stated_versions
+from app.services.ctem.cases import case_side_findings as side
 from app.services.ctem.cases import side_finding_record, signal_admission, signal_record
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signals as ctem_signals
 
 CVE = "CVE-2025-49457"
 

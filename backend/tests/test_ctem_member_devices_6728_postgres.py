@@ -21,15 +21,15 @@ from sqlalchemy import select, text
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_member_devices as members
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_settled_devices as devices
-from app.services import ctem_settled_recheck as recheck
-from app.services import ctem_signals as signals
+from app.services.ctem.assets import settled_devices as devices
 from app.services.ctem.cases import case_open, signal_record
+from app.services.ctem.cases import settled_recheck as recheck
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.scoping.acceptance_fill import fill_cases
+from app.services.ctem.scoping.decision_devices import COMPARED
+from app.services.ctem.signals import member_devices as members
+from app.services.ctem.signals import signals
 from app.services.ctem.signals.case_link import COVERED_KIND
-from app.services.ctem_decision_devices import COMPARED
 from tests import test_ctem_decision_devices_6703_postgres as decisions
 from tests import test_ctem_settled_devices_6685_postgres as base
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -352,7 +352,7 @@ async def test_the_pass_settles_a_member_already_updated_once(
         assert row is not None
         before = dict(row.evidence)
         row.evidence = {**before, "assets": ["lap-b"]}
-        from app.services.ctem_decision_devices import note_covered
+        from app.services.ctem.scoping.decision_devices import note_covered
 
         await note_covered(session, row, before, at=NOW)
         await session.commit()

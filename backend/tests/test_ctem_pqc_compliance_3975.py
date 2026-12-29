@@ -10,10 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_pqc_compliance as compliance
-from app.services import ctem_pqc_readiness as readiness
-from app.services import ctem_surface_crypto as crypto
-from app.services.ctem_surface_crypto import TlsPosture
+from app.services.ctem.surface import pqc_compliance as compliance
+from app.services.ctem.surface import pqc_readiness as readiness
+from app.services.ctem.surface import surface_crypto as crypto
+from app.services.ctem.surface.surface_crypto import TlsPosture
 
 NOW = datetime(2026, 12, 6, 0, 30, tzinfo=UTC)
 GROUP_NAMES = ("x25519", "X25519MLKEM768")

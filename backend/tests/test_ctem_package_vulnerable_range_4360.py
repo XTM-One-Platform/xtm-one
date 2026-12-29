@@ -12,10 +12,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_case_versions as versions
-from app.services import ctem_fixed_version as fixed_versions
-from app.services import ctem_version_match as match
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import fixed_version as fixed_versions
 from app.services.ctem.assets import inventory_rows
+from app.services.ctem.assets import version_match as match
 
 EVIDENCES: list[dict[str, Any]] = [
     {

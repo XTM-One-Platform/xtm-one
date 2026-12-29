@@ -14,10 +14,10 @@ import pytest
 from app.integrations.providers.openaev import _common as aev
 from app.integrations.providers.openaev import deliveries as openaev
 from app.integrations.providers.openaev import signal_resync as openaev_resync
-from app.services import ctem_openaev_events as events
-from app.services import ctem_openaev_finding_relabel as relabel
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import openaev_events as events
+from app.services.ctem.repairs import openaev_finding_relabel as relabel
 from app.services.ctem.scoping import openaev_injects
+from app.services.ctem.signals import signal_listeners as listeners
 
 _REFUSED = "Error: OpenAEV authentication failed — the token may be expired or revoked."
 _DENIED = "Error: OpenAEV access denied while trying to GET x — insufficient permissions or scopes."

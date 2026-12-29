@@ -21,13 +21,12 @@ from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import ctem_case_delete as case_delete
-from app.services import ctem_signal_purge as purge
-from app.services import ctem_signal_refused as kept_store
-from app.services import ctem_signals
 from app.services.builtin_tools.ctem_cases import resolve_case_id
-from app.services.ctem.cases import case_merge, intake_pause
+from app.services.ctem.cases import case_delete, case_merge, intake_pause
 from app.services.ctem.core import redis_connection
+from app.services.ctem.scheduling import signal_purge as purge
+from app.services.ctem.signals import signal_refused as kept_store
+from app.services.ctem.signals import signals as ctem_signals
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -88,7 +87,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
     monkeypatch.setitem(intake_pause.LOCAL, "paused", False)
     monkeypatch.setitem(intake_pause.LOCAL, "status", None)
     monkeypatch.setattr("app.services.ctem.cases.case_publish.publish_pending", _nothing)
-    monkeypatch.setattr("app.services.ctem_loop_stream.publish_signal_update", _nothing)
+    monkeypatch.setattr("app.services.ctem.core.loop_stream.publish_signal_update", _nothing)
     return fake
 
 

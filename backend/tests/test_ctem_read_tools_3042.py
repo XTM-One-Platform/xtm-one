@@ -24,13 +24,14 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
-from app.services import ctem_signal_sources as sources
-from app.services import ctem_signals as signals
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import CTEM_ADMIN_TOOL_NAMES, PASS_OUTCOMES_TOOL, build_ctem_admin_tools
 from app.services.builtin_tools.ctem_signals import signal_sources_report
-from app.services.ctem.signals import source_paths
+from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals, source_paths
+from app.services.ctem.sources import evidence_health as ctem_evidence_health
+from app.services.ctem.surface import attack_surface as ctem_attack_surface
 from app.services.inventory import query as q
 
 ORG = uuid.uuid4()

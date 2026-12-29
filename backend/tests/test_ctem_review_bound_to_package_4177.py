@@ -24,11 +24,11 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_decision_retarget as retarget
-from app.services import ctem_threat_package_live as package_live
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import review_gate, threat_package
+from app.services.ctem.decisions import decision_retarget as retarget
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.validation import threat_package_live as package_live
 from app.services.fleet_autonomy import fleet_autonomy_block
 
 REVIEW = "ctem.analyst_review"

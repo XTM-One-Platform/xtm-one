@@ -19,10 +19,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.providers.github import deliveries as github
-from app.services import ctem_repository_scope_repair as repair
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.repairs import repository_scope_repair as repair
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.inventory.connectors.code import keep_repository, left_out_kinds
 from app.services.organization import profile as oc
 

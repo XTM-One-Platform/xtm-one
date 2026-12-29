@@ -23,17 +23,15 @@ from app.core.config import settings
 from app.integrations.providers.qualys import findings as qualys_findings
 from app.integrations.providers.rapid7 import findings as rapid7_findings
 from app.integrations.providers.tenable import findings as tenable_findings
-from app.services import (
-    ctem_code_findings,
-    ctem_scanner_findings,
-    ctem_signals,
-    ctem_source_reopen,
-)
-from app.services import ctem_signal_sources as sources
 from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
+from app.services.ctem.cases import source_reopen as ctem_source_reopen
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals import source_paths
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.ctem.sources import scanner_findings, schedule
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 
 ORG = uuid.uuid4()
 ASSET = "5b4f2a10-1c2d-4e5f-8a9b-0c1d2e3f4a5b"

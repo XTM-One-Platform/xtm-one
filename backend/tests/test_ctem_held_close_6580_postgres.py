@@ -26,9 +26,6 @@ from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
 from app.models.organization import Organization
 from app.models.work_item import WorkItem
-from app.services import ctem_case_stall as stall
-from app.services import ctem_decision_groups as groups
-from app.services import ctem_decision_retarget as retarget
 from app.services import decision_router
 from app.services.channel_notices import notice
 from app.services.company_managed_writes import person_writer
@@ -41,6 +38,9 @@ from app.services.ctem.cases import (
     member_close,
     member_reopen,
 )
+from app.services.ctem.cases import case_stall as stall
+from app.services.ctem.decisions import decision_groups as groups
+from app.services.ctem.decisions import decision_retarget as retarget
 from app.services.ctem.scoping import advisory_members, loop_requests, pending_events, stale_decisions
 from app.services.decision_cards import held_answer_key
 from tests.scratch_database import ALL_TABLES, scratch_database

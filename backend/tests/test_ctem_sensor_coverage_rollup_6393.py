@@ -97,7 +97,7 @@ async def _database() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 
 @pytest.fixture
 def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
     from app.services.ctem.cases import opening_budget
     from app.services.ctem.scoping import opening_pause
 

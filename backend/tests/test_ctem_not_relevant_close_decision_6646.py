@@ -17,9 +17,9 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_check_evidence as checks
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
+from app.services.ctem.assets import case_check_evidence as checks
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases import not_relevant_hold, relevance_record
 from app.services.ctem.scoping import case_relevance
 from tests.test_ctem_case_tools import _Db, env  # noqa: F401

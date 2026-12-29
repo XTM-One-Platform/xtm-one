@@ -9,11 +9,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_gate_products as gate_products
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
-from app.services import ctem_primary_assets as pa
+from app.services.ctem.assets import case_gate_products as gate_products
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.cases import case_unaffected_close as close
 
 NOW = datetime(2027, 1, 12, 9, 0, tzinfo=UTC)
 F25, F26 = "10.0.26200.10251", "10.0.26300.10251"

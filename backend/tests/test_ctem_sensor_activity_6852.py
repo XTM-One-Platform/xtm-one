@@ -19,11 +19,11 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.defender import control_members
-from app.services import ctem_accepted_risk_fixed as accepted
 from app.services.ctem.assets import live_devices
 from app.services.ctem.cases import control_members as ctem_control_members
 from app.services.ctem.cases import side_finding_record, source_control_reads
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.risks import accepted_risk_fixed as accepted
 from app.services.ctem.scoping import case_fix
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 

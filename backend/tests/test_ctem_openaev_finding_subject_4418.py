@@ -12,13 +12,13 @@ import pytest
 
 from app.integrations.providers.openaev import deliveries as openaev
 from app.integrations.providers.openaev import signal_resync as openaev_resync
-from app.services import ctem_cases_view as view
-from app.services import ctem_finding_subject_repair as repair
-from app.services import ctem_primary_assets as primary
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.assets import primary_assets as primary
 from app.services.ctem.assets.finding_reference import finding_ref_id
 from app.services.ctem.cases import view_generation
+from app.services.ctem.repairs import finding_subject_repair as repair
+from app.services.ctem.reporting import cases_view as view
 from app.services.ctem.scoping import fix_resolution
+from app.services.ctem.signals import signal_listeners as listeners
 
 
 def _fields(raw: dict[str, Any]) -> dict[str, Any]:
@@ -187,7 +187,7 @@ class _Db:
     async def execute(self, _query: Any) -> _Result:
         return _Result([s for s in self.signals if finding_ref_id(s.subject_ref)])
 
-    async def get(self, _model: Any, ident: uuid.UUID) -> Any:
+    async def get(self, _model: Any, ident: uuid.UUID, **_options: Any) -> Any:
         return self.cases.get(ident)
 
     async def flush(self) -> None:
@@ -239,7 +239,7 @@ async def test_a_legacy_finding_with_no_asset_in_its_evidence_is_located_in_open
         return {"78bc7186": ["Deborahs-MacBook-Air"], "gone-1": []}.get(finding_id)
 
     monkeypatch.setattr(repair, "read_location_names", _located)
-    from app.services.ctem_signals import INTEGRATION_EVIDENCE
+    from app.services.ctem.signals.signals import INTEGRATION_EVIDENCE
 
     legacy_evidence = {
         "event": "finding_created",
@@ -310,7 +310,7 @@ async def test_the_location_read_is_bounded_per_run(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(repair, "read_location_names", _located)
     monkeypatch.setattr(repair, "MAX_READS_PER_RUN", 2)
-    from app.services.ctem_signals import INTEGRATION_EVIDENCE
+    from app.services.ctem.signals.signals import INTEGRATION_EVIDENCE
 
     rows = [
         SimpleNamespace(
@@ -343,7 +343,7 @@ async def test_a_finding_with_no_integration_is_flagged_without_a_read_or_a_cap_
 
     monkeypatch.setattr(repair, "read_location_names", _located)
     monkeypatch.setattr(repair, "MAX_READS_PER_RUN", 1)
-    from app.services.ctem_signals import INTEGRATION_EVIDENCE
+    from app.services.ctem.signals.signals import INTEGRATION_EVIDENCE
 
     def _row(n: int, evidence: dict[str, Any]) -> Any:
         return SimpleNamespace(
@@ -469,8 +469,8 @@ async def test_the_boot_repair_is_recorded_done_only_when_no_finding_is_left_unl
 
 @pytest.mark.asyncio
 async def test_the_location_names_are_read_from_the_finding_then_its_assets(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_openaev_events as events
-    from app.services import ctem_openaev_finding_relabel as relabel
+    from app.services.ctem.cases import openaev_events as events
+    from app.services.ctem.repairs import openaev_finding_relabel as relabel
     from app.services.ctem.scoping import openaev_injects
 
     async def _read(integration_id: str, finding_id: str) -> Any:
@@ -481,7 +481,7 @@ async def test_the_location_names_are_read_from_the_finding_then_its_assets(monk
 
     monkeypatch.setattr(relabel, "_read", _read)
     monkeypatch.setattr(events, "read_asset_facts", _facts)
-    from app.services.ctem_signals import INTEGRATION_EVIDENCE
+    from app.services.ctem.signals.signals import INTEGRATION_EVIDENCE
 
     evidence = {INTEGRATION_EVIDENCE: "int-1"}
     assert await repair.read_location_names(evidence, "78bc7186") == ["Deborahs-MacBook-Air"]

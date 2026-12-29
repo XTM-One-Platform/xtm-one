@@ -11,21 +11,20 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_case_check_evidence as checks
-from app.services import ctem_cases_view as view
-from app.services import ctem_exposure_rescan as rescan
-from app.services import ctem_object_references as references
-from app.services import ctem_scope_gate_store as gate_store
-from app.services import ctem_signal_listeners as listeners
-from app.services.ctem.assets import signal_assets
+from app.services.ctem.assets import case_assets, signal_assets
+from app.services.ctem.assets import case_check_evidence as checks
+from app.services.ctem.assets import object_references as references
 from app.services.ctem.assets.listed_names import listed_assets
+from app.services.ctem.assets.primary_assets import decision_unmatched_assets, decision_unmatched_assets_more
+from app.services.ctem.cases import case_asset_table as table
 from app.services.ctem.cases import view_generation
+from app.services.ctem.reporting import cases_view as view
+from app.services.ctem.risks import accepted_risks as ledger
 from app.services.ctem.risks.decision_subject import member_of
 from app.services.ctem.scoping import acceptance_cover, fix_resolution
-from app.services.ctem_primary_assets import decision_unmatched_assets, decision_unmatched_assets_more
+from app.services.ctem.scoping import exposure_rescan as rescan
+from app.services.ctem.scoping import scope_gate_store as gate_store
+from app.services.ctem.signals import signal_listeners as listeners
 
 ASSET_ID = "85ecc3c5-1e76-4bf2-82d5-7ccef29a4709"
 REF = f"openaev asset {ASSET_ID}"
@@ -312,8 +311,8 @@ def test_only_an_asset_reference_is_read_by_its_id() -> None:
 @pytest.mark.asyncio
 async def test_the_cached_views_are_retired_once(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core import database, redis
-    from app.services import ctem_object_reference_views as upgrade
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
+    from app.services.ctem.reporting import object_reference_views as upgrade
 
     kept: dict[str, str] = {}
     forgotten: list[str] = []

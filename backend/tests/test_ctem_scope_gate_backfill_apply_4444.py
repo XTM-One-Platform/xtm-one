@@ -18,13 +18,13 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_delete
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_backfill as backfill
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_delete as ctem_case_delete
 from app.services.ctem.cases import case_topics, close_cancel
+from app.services.ctem.repairs import scope_gate_backfill as backfill
 from app.services.ctem.scoping import open_cases
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 ORG = uuid.uuid4()

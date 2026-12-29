@@ -13,18 +13,16 @@ from typing import Any
 import pytest
 
 from app.core import database
-from app.services import (
-    ctem_attack_surface,
-    ctem_inventory_staleness,
-    ctem_pass_runs,
-    ctem_signal_purge,
-    organizations,
-)
+from app.services import organizations
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, RUN_PASS_TOOL, build_ctem_admin_tools
 from app.services.ctem.cases import intake_pause
+from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
 from app.services.ctem.core import pass_records
 from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
+from app.services.ctem.scheduling import signal_purge as ctem_signal_purge
+from app.services.ctem.surface import attack_surface as ctem_attack_surface
 from app.services.organization import profile as org_context
 
 ORG = uuid.uuid4()
@@ -245,7 +243,7 @@ async def test_without_redis_nothing_is_kept_and_the_pass_still_runs() -> None:
 async def test_the_three_scheduled_passes_and_the_background_passes_are_tracked() -> None:
     import inspect
 
-    from app.services import ctem_background_passes as passes
+    from app.services.ctem.scheduling import background_passes as passes
 
     for module, name in (
         (attack_surface_pass, "attack_surface"),

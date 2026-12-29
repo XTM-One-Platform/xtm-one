@@ -13,13 +13,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_versions as versions
-from app.services import ctem_cases as rules
-from app.services import ctem_version_verdict as verdicts
 from app.services.ctem.assets import case_products, inventory_rows, product_fixes, product_keys
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import version_verdict as verdicts
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_asset_table as table
 from app.services.ctem.cases import case_fixes, cve_mappings, mapped_cves
+from app.services.ctem.cases import cases as rules
 from app.services.inventory import systems
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)

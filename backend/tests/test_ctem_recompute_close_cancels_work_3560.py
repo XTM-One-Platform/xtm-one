@@ -19,11 +19,13 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_case_delete, ctem_case_versions, roi_records
-from app.services import ctem_case_version_history as version_history
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
+from app.services import roi_records
+from app.services.ctem.assets import case_version_history as version_history
+from app.services.ctem.assets import case_versions as ctem_case_versions
+from app.services.ctem.cases import case_delete as ctem_case_delete
 from app.services.ctem.cases import case_merge, close_cancel, evidence_requests
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import close_reasons
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _assert_cancelled, _case, _item
@@ -311,7 +313,7 @@ async def test_a_system_close_keeps_an_item_a_flow_holds(work: dict[str, Any]) -
 
 
 async def test_a_retired_asset_resolve_answers_the_open_evidence_requests(work: dict[str, Any]) -> None:
-    from app.services import ctem_case_asset_retire as retire
+    from app.services.ctem.cases import case_asset_retire as retire
 
     case = _case(state="analyzing")
     work["bind"](case)

@@ -18,14 +18,14 @@ from app.integrations.providers.aikido import deliveries as aikido
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-from app.services import ctem_open_devices as opened
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_refused as refused
-from app.services import ctem_signals as signals
+from app.services.ctem.assets.settled_devices import named_devices
 from app.services.ctem.cases import signal_record
+from app.services.ctem.cases.case_unaffected_close import close_unaffected_patch_cases
 from app.services.ctem.scoping import advisory_members
-from app.services.ctem_case_unaffected_close import close_unaffected_patch_cases
-from app.services.ctem_settled_devices import named_devices
+from app.services.ctem.signals import open_devices as opened
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signal_refused as refused
+from app.services.ctem.signals import signals
 from tests import test_ctem_member_devices_6728_postgres as members
 from tests import test_ctem_settled_devices_6685_postgres as base
 

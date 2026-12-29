@@ -14,9 +14,9 @@ import pytest
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import vulnerability_reads
 from app.services import background_role
-from app.services import ctem_case_versions as cv
-from app.services import ctem_cases_source as source
+from app.services.ctem.assets import case_versions as cv
 from app.services.ctem.assets import product_keys
+from app.services.ctem.cases import cases_source as source
 from app.services.ctem.core import own_session
 from app.services.organization import profile as org_context
 

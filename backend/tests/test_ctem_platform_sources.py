@@ -8,11 +8,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_platform_sources as sources
-from app.services import ctem_signal_sources as catalog
 from app.services import openaev_trigger_provisioning as oaev
+from app.services.ctem.signals import signal_sources as catalog
 from app.services.ctem.signals import source_status
 from app.services.ctem.signals.source_status import CONFIGURATION_CODES, FIX_ACTIONS
+from app.services.ctem.sources import platform_sources as sources
 
 from .test_openaev_trigger_provisioning import FakeOpenAEV
 
@@ -264,7 +264,7 @@ def test_the_openaev_source_listens_to_the_loop_events():
 def test_the_opencti_live_listener_source_covers_every_opencti_listener_row():
     """The live listener source delivers what the OpenCTI rows of the listener table record."""
     from app.services import opencti_trigger_provisioning as prov
-    from app.services.ctem_signal_listeners import LISTENERS
+    from app.services.ctem.signals.signal_listeners import LISTENERS
 
     spec = sources.PROVISIONED[("opencti", "listener")].spec()
     assert spec["mode"] == prov.TRIGGER_MODE and set(spec["event_types"]) == {"create", "update"}
@@ -381,8 +381,8 @@ def test_the_analyst_mark_is_not_a_signal_source():
 
 def test_a_sighting_of_a_vulnerability_records_a_routable_signal():
     """#2434: the former 'Vulnerability sighted' trigger is a listener row of the live source."""
-    from app.services import ctem_signal_listeners as listeners
-    from app.services.ctem_signals import routing_facts
+    from app.services.ctem.signals import signal_listeners as listeners
+    from app.services.ctem.signals.signals import routing_facts
 
     payload = {
         "type": "create",

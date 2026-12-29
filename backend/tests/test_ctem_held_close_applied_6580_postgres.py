@@ -24,12 +24,12 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.decision import Decision
 from app.models.work_item import WorkItem
-from app.services import ctem_cases as rules
-from app.services import ctem_gate_answer
-from app.services import ctem_held_close as held
 from app.services.company_managed_writes import agent_writer, person_writer
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import close_answers, decision_notes, decision_recheck, relevance_record
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.decisions import gate_answer as ctem_gate_answer
+from app.services.ctem.decisions import held_close as held
 from app.services.ctem.scoping import case_relevance, stale_decisions
 from tests.test_ctem_held_close_6580_postgres import (
     CLOSE,

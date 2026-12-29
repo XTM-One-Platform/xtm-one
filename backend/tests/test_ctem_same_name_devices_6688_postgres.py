@@ -31,15 +31,15 @@ from app.models.organization_asset_record import (
     OrganizationAssetRecord,
 )
 from app.models.user import User
-from app.services import ctem_case_issue_fold as fold
-from app.services import ctem_case_owner as owner_of
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services import exposure_findings as ef
 from app.services.builtin_tools.ctem_cases import UNKNOWN_ASSET_ID, build_ctem_case_tools
 from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
+from app.services.ctem.cases import case_issue_fold as fold
 from app.services.ctem.cases import case_open, member_close
+from app.services.ctem.cases import case_owner as owner_of
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.risks import close_reasons
 from app.services.ctem.scoping import advisory_members, case_join, opening_pause
 from app.services.ctem.scoping.acceptance_fill import fill_cases

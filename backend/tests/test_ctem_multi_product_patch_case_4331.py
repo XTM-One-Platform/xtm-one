@@ -19,11 +19,11 @@ import pytest
 
 from app.integrations.providers.opencti import cve_reads
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_versions as versions
-from app.services import ctem_ticketing
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import inventory_rows, signal_facts
 from app.services.ctem.cases import case_fixes, product_fix_repair, product_labels
 from app.services.ctem.scoping import case_fix, fix_resolution
+from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 CVE = "CVE-2026-13579"

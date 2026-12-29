@@ -11,12 +11,12 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import inventory_reads
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_consistency as consistency
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_old_reading as old_reading
+from app.services.ctem.assets import old_reading
+from app.services.ctem.assets.old_reading import Contact
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.cases import case_unaffected_close as close
+from app.services.ctem.reporting import case_consistency as consistency
 from app.services.ctem.risks import close_reasons
-from app.services.ctem_old_reading import Contact
 from app.services.inventory import asset_records as records
 from app.services.inventory import platform_import as imp
 

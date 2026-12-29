@@ -17,9 +17,9 @@ from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetRecord
-from app.services import ctem_case_asset_table as asset_table
-from app.services import ctem_case_unaffected_close as close
 from app.services.ctem.assets import inventory_rows
+from app.services.ctem.cases import case_asset_table as asset_table
+from app.services.ctem.cases import case_unaffected_close as close
 from app.services.inventory import asset_records as records
 from app.services.inventory import asset_store as store
 from app.services.inventory import platform_import as imp

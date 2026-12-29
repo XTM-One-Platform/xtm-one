@@ -12,11 +12,11 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_resolved_sighting as sighting
-from app.services import ctem_settled_relevance as settled
 from app.services.ctem.cases import case_open, opening_budget
 from app.services.ctem.risks import new_facts
 from app.services.ctem.scoping import admission, open_cases, opening_pause, pending_events
+from app.services.ctem.scoping import resolved_sighting as sighting
+from app.services.ctem.scoping import settled_relevance as settled
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -179,7 +179,7 @@ def opening(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def known(*_a: object, **_k: object) -> dict[str, Any]:
         return dict(state["known"])
 
-    from app.services import ctem_case_drift_declared as drift
+    from app.services.ctem.cases import case_drift_declared as drift
 
     monkeypatch.setattr(opening_pause, "is_on", is_on)
     monkeypatch.setattr(opening_budget, "take_opening_token", take)
