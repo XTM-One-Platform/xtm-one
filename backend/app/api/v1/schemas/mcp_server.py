@@ -195,8 +195,9 @@ class MCPServerResponse(BaseModel):
     authorize_url: str | None = None
     token_url: str | None = None
     registration_url: str | None = None
-    # True when ``has_client_id`` came from dynamic registration rather than
-    # operator-entered credentials — the UI labels it so nobody goes looking
+    # True when ``has_client_id`` was obtained automatically - by dynamic
+    # registration, or as this platform's metadata document - rather than
+    # operator-entered — the UI labels it so nobody goes looking
     # for a client ID they never created.
     dcr_registered: bool = False
 
@@ -260,18 +261,21 @@ class MCPOAuthDiscoveryResponse(BaseModel):
     token_url: str | None = None
     #: The registration endpoint that would actually be used. Either the one
     #: the authorization server advertises or, when it advertises none, the
-    #: conventional ``{origin}/register``. Non-null exactly when
-    #: ``supports_dynamic_registration`` is true and registration is enabled.
+    #: conventional ``{origin}/register`` - never guessed where the server
+    #: accepts this platform's metadata document.
     registration_url: str | None = None
-    #: Whether ``registration_url`` was advertised by the server rather than
-    #: derived from convention — a derived one may simply 404.
+    #: Whether the server published the automatic way in (its registration
+    #: endpoint, or that it accepts a metadata document) rather than it being
+    #: derived from convention — a derived endpoint may simply 404.
     registration_url_advertised: bool = False
     resource: str | None = None
     scopes: str | None = None
     issuer: str | None = None
     #: The server answered at least one well-known probe.
     discovered: bool = False
-    #: A ``client_id`` can be obtained automatically — no credentials needed.
+    #: A ``client_id`` can be obtained automatically — no credentials needed:
+    #: by dynamic registration, or because the server accepts this platform's
+    #: metadata document.
     supports_dynamic_registration: bool = False
 
 
