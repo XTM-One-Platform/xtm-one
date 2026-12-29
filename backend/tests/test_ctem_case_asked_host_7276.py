@@ -99,9 +99,7 @@ async def _read(
         "asset_count_source": "unknown",
     }
     affected = await table.affected_for_case(_Db(decisions), case, body)  # type: ignore[arg-type]
-    body["asset_table"] = table.fold(
-        affected=affected, findings=list(findings), now=NOW, remediation_kind=kind, **fold
-    )
+    body["asset_table"] = table.fold(affected=affected, findings=list(findings), now=NOW, remediation_kind=kind, **fold)
     return table.with_head_counts(body)
 
 
@@ -111,7 +109,7 @@ async def test_the_host_the_case_asks_about_is_its_device_everywhere(named: list
     events = [_request("Which Windows build does it run?", SERVER)]
     if kind == "patch":
         # The version reads of a patch case are another subject: the fold alone is under test.
-        body = {"asset_count": None}
+        body: dict[str, Any] = {"asset_count": None}
         body["asset_table"] = table.fold(
             affected={"assets": [], "asked_assets": [{"name": SERVER}]}, findings=[], now=NOW, remediation_kind=kind
         )
@@ -233,14 +231,10 @@ def test_a_check_that_names_no_device_never_exposes_nor_clears_the_asked_host() 
     affected = {"assets": [], "asked_assets": [{"name": SERVER}]}
     for result in ("failed", "passed"):
         check = {"result": result, "conclusive": True, "scope": "case_assets", "at": NOW.isoformat()}
-        out = table.fold(
-            affected=affected, findings=[], now=NOW, remediation_kind="config", validations=[check]
-        )
+        out = table.fold(affected=affected, findings=[], now=NOW, remediation_kind="config", validations=[check])
         assert out["rows"][0]["state"] == "no_data"
         named_check = {**check, "run_order": [SERVER]}
-        out = table.fold(
-            affected=affected, findings=[], now=NOW, remediation_kind="config", validations=[named_check]
-        )
+        out = table.fold(affected=affected, findings=[], now=NOW, remediation_kind="config", validations=[named_check])
         assert out["rows"][0]["state"] == ("exposed" if result == "failed" else "fixed")
         # The question is still pending: the case waits for its answer whatever the check read.
         assert out["closing"]["closable"] is False

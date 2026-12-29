@@ -2114,7 +2114,7 @@ def fold(
         "cap": cap,
         # #6724: the devices of the case nothing settles yet, the ones past the cap included unless a risk accepted on
         # the whole case covers them.
-        "to_act_on": unsettled + (0 if all_accepted else waiting + asked_more),
+        "to_act_on": unsettled + (0 if all_accepted else waiting + (0 if case_closed else asked_more)),
         "affected_count": sum(1 for r in of_case if r["affected"]),
         # #7276: a device the case only asks about is in neither count until something reads it.
         "not_affected_count": sum(
