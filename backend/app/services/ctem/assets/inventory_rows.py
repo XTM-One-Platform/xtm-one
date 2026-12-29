@@ -15,11 +15,11 @@ from sqlalchemy import ColumnElement, Select, and_, false, func, literal_column,
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-from app.services import ctem_fixed_version as fixed_versions
-from app.services import ctem_version_verdict as verdicts
 from app.services.ctem.assets import case_flaw
+from app.services.ctem.assets import fixed_version as fixed_versions
 from app.services.ctem.assets import product_keys as ctem_product_keys
-from app.services.ctem_program_names import joined, program_key, program_words
+from app.services.ctem.assets import version_verdict as verdicts
+from app.services.ctem.core.program_names import joined, program_key, program_words
 from app.services.inventory import systems
 from app.services.inventory.asset_platforms import asset_platforms, os_fields
 
@@ -271,7 +271,7 @@ class FixResolver:
         product: str | None = None,
         flaw: case_flaw.CaseFlaw = case_flaw.NO_FLAW,
     ) -> None:
-        from app.services.ctem_primary_assets import FlawVersions, is_operating_system
+        from app.services.ctem.assets.primary_assets import FlawVersions, is_operating_system
 
         self._compared: dict[tuple[str, tuple[str, ...]], verdicts.CaseVerdict] = {}
         self.upgrade = flaw.upgrade
@@ -888,7 +888,7 @@ def language_package_row(soft: Any) -> ColumnElement[bool]:
 
     Distribution packages (``pkg:deb``, ``pkg:rpm``) and rows with no purl are not.
     """
-    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS
+    from app.services.ctem.assets.product_identity import ECOSYSTEM_TARGETS
 
     return or_(*(func.lower(soft.purl).like(f"pkg:{kind}/%") for kind in sorted(ECOSYSTEM_TARGETS)))
 
@@ -907,7 +907,7 @@ def package_flag(soft: Any, case_id: uuid.UUID | None) -> ColumnElement[bool]:
 def _is_package_case(case_id: uuid.UUID) -> ColumnElement[bool]:
     """Whether a signal of the case names a language package (#2223, :func:`package_case_rows`)."""
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS
+    from app.services.ctem.assets.product_identity import ECOSYSTEM_TARGETS
 
     flag = CtemSignal.evidence["case_fix"]["language_package"].astext
     purl = func.lower(CtemSignal.evidence["purl"].astext)
@@ -976,7 +976,7 @@ async def read_asset_rows(
     *readings* 2 (the case page, #4331) also keeps the reading before it, so a source that
     disagrees with the newest one is named; the caller still counts the newest only.
     *stored* (#6303): the stored product keys to read when the caller resolved them already, for
-    several products at once (:mod:`app.services.ctem_case_plan_reads`); *keys* is then not read.
+    several products at once (:mod:`app.services.ctem.assets.case_plan_reads`); *keys* is then not read.
     The platform is one value per asset, read once for each (:func:`asset_platforms`), never per row.
     """
     soft, asset = OrganizationAssetSoftware, OrganizationAsset

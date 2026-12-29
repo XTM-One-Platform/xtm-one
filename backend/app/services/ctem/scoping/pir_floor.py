@@ -17,7 +17,7 @@ async def pir_floor(db: Any, organization_id: Any, pirs: object, *, kind: str = 
     is kept for the weekly sweep and starts no run. A profile that cannot be
     read holds the policy defaults.
     """
-    from app.services.ctem_trigger_rules import pir_floor_met, threshold_for
+    from app.services.ctem.scoping.trigger_rules import pir_floor_met, threshold_for
     from app.services.organization import profile as org_context
 
     if not pirs:

@@ -12,8 +12,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_accepted_risks
-from app.services.ctem_settled_devices import named_devices
+from app.services.ctem.assets.settled_devices import named_devices
+from app.services.ctem.risks import accepted_risks as ctem_accepted_risks
 
 
 async def covering(
@@ -34,7 +34,7 @@ async def covering(
     from app.services.ctem.risks import case_keys
     from app.services.ctem.risks.decision_subject import subject_of
     from app.services.ctem.scoping import fix_resolution
-    from app.services.ctem_decision_devices import compares_devices
+    from app.services.ctem.scoping.decision_devices import compares_devices
 
     if entries is None:
         entries = await ctem_accepted_risks.entries_in_force(db, signal.organization_id, vertical, now=now)

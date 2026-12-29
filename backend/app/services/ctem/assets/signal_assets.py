@@ -27,9 +27,9 @@ def _scope_names(signal: Any, kinds: tuple[str, ...]) -> list[str]:
 
 def _every_asset_name(signal: Any) -> list[str]:
     """:func:`asset_names` before its bound (pure)."""
+    from app.services.ctem.assets.object_references import object_reference
+    from app.services.ctem.assets.primary_assets import decision_assets
     from app.services.ctem.assets.subject_assets import subject_assets
-    from app.services.ctem_object_references import object_reference
-    from app.services.ctem_primary_assets import decision_assets
 
     kind, ref = getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None)
     decision = getattr(signal, "decision", None)
@@ -53,11 +53,11 @@ def case_signal_asset_names(signal: Any) -> list[str]:
     """The affected asset names a signal gives its case, as the case page reads them (pure, #5145).
 
     :func:`asset_names`, then the inventory assets the gate decision matched
-    (:func:`~app.services.ctem_primary_assets.decision_assets`: ``reconcile.assets`` and the proven chain
+    (:func:`~app.services.ctem.assets.primary_assets.decision_assets`: ``reconcile.assets`` and the proven chain
     hops), lower-cased. A Defender signal names its host there only: without them a case of one
     desktop was routed on every install of its product.
     """
-    from app.services.ctem_primary_assets import decision_assets
+    from app.services.ctem.assets.primary_assets import decision_assets
 
     decision = getattr(signal, "decision", None)
     matched = decision_assets(decision if isinstance(decision, dict) else {})
@@ -69,9 +69,9 @@ def case_signal_assets_cut(signal: Any) -> bool:
     """Whether a signal reaches more assets than :func:`case_signal_asset_names` lists (pure, #6705).
 
     Past :data:`MAX_ASSETS`, or when its gate decision kept only the first of its proven links
-    (:func:`~app.services.ctem_primary_assets.decision_assets_cut`): such a list never proves a case fixed.
+    (:func:`~app.services.ctem.assets.primary_assets.decision_assets_cut`): such a list never proves a case fixed.
     """
-    from app.services.ctem_primary_assets import decision_assets, decision_assets_cut
+    from app.services.ctem.assets.primary_assets import decision_assets, decision_assets_cut
 
     decision = getattr(signal, "decision", None)
     if decision_assets_cut(decision):

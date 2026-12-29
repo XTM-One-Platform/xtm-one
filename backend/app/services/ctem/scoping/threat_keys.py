@@ -54,7 +54,7 @@ def pir_desk_threat_id(signal: Any) -> str:
     #4968: a hunt signal names it in its dedupe key (``pir-desk:hunt:`` then the id); #5178: a hits
     signal's dedupe key names the rule and its subject is the threat's id.
     """
-    from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX, pir_desk_hits, pir_desk_hunt
+    from app.services.ctem.scoping.scope_gate import PIR_DESK_HUNT_PREFIX, pir_desk_hits, pir_desk_hunt
 
     dedupe = str(getattr(signal, "dedupe_key", "") or "").strip()
     provider, subject_kind = getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None)

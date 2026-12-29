@@ -28,7 +28,7 @@ def signal_member_assets(signal: Any) -> list[str]:
     The assets its gate decision proved (:func:`ctem_primary_assets.decision_assets`, a name-only hop
     left out) and the assets its evidence names.
     """
-    from app.services.ctem_primary_assets import decision_assets
+    from app.services.ctem.assets.primary_assets import decision_assets
 
     evidence = getattr(signal, "evidence", None)
     evidence = evidence if isinstance(evidence, dict) else {}
@@ -52,7 +52,7 @@ async def upgrade_join_refused(db: AsyncSession, signal: Any, case: Any) -> bool
         return False
     if not signal_member_assets(signal):
         return False
-    from app.services.ctem_case_versions import running_asset_names
+    from app.services.ctem.assets.case_versions import running_asset_names
 
     return runs_none_of(signal, await running_asset_names(db, case))
 
@@ -152,7 +152,7 @@ async def covering_case(db: AsyncSession, signal: CtemSignal, *, vertical: str =
     fix = fix_resolution.fix_of(signal)
     if fix.kind != "upgrade" or not fix.fixed_version:
         return None
-    from app.services.ctem_fixed_version import compare_versions
+    from app.services.ctem.assets.fixed_version import compare_versions
 
     wanted = {fix.key, case_keys.canonical_key(fix.key), *fix.aliases}
     for case in cases:
@@ -247,7 +247,7 @@ async def join_threat_hits(
     account), no open case holds its threat, or case opening is paused (#1951): hits alone never
     open a case. The caller commits.
     """
-    from app.services.ctem_scope_gate import pir_desk_hits
+    from app.services.ctem.scoping.scope_gate import pir_desk_hits
 
     if not pir_desk_hits(
         getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")

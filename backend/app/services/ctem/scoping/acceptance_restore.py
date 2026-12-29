@@ -14,10 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_accepted_risk_fixed
+from app.services.ctem.risks import accepted_risk_fixed as ctem_accepted_risk_fixed
 
 if TYPE_CHECKING:
-    from app.services.ctem_accepted_risks import Reading
+    from app.services.ctem.risks.accepted_risks import Reading
 
 logger = logging.getLogger(__name__)
 
@@ -30,9 +30,9 @@ async def left_open(
     *checked*: a conclusive check proves the members no source reports on (a control, an exposure), but never one its
     source still lists. *inventory*: the inventory proves the source issues, open at source for a version nobody runs.
     """
+    from app.services.ctem.risks.accepted_risks import source_issue_of
     from app.services.ctem.scoping.same_upgrade import other_fix
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-    from app.services.ctem_accepted_risks import source_issue_of
 
     row = await ctem_accepted_risk_fixed.newest_entry(db, case.id)
     if row is None:
@@ -60,9 +60,9 @@ async def _held_open(db: AsyncSession, case: CtemCase, row: CtemAcceptedRisk, *,
 
     A signal two entries only hold together counts for both; one that others hold without *row* does not.
     """
-    from app.services import ctem_accepted_risks as ledger
+    from app.services.ctem.risks import accepted_risks as ledger
+    from app.services.ctem.risks.accepted_risk_edit import _held_signals
     from app.services.ctem.scoping import acceptance_cover
-    from app.services.ctem_accepted_risk_edit import _held_signals
 
     entry = ledger.entry_of(row)
     own = {str(row.id), str(case.id)}
@@ -92,8 +92,8 @@ async def _held_open(db: AsyncSession, case: CtemCase, row: CtemAcceptedRisk, *,
 
 
 def _put_back(db: AsyncSession, case: CtemCase, row: CtemAcceptedRisk, *, now: datetime, events: Any = None) -> None:
-    from app.services import ctem_accepted_risks as ledger
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.risks import accepted_risks as ledger
     from app.services.ctem.scoping import case_history
 
     row.ended_at, row.recheck_at = None, row.expires_at
@@ -114,7 +114,7 @@ async def restore(db: AsyncSession, case: CtemCase, *, now: datetime, events: An
     Every open member must be what the entry covers, and no signal of the case may bring a new fact. Otherwise the
     caller reopens the case as any other. The members are already set open; the caller holds the row and commits.
     """
-    from app.services import ctem_accepted_risks as ledger
+    from app.services.ctem.risks import accepted_risks as ledger
     from app.services.ctem.scoping import acceptance_cover
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
@@ -147,7 +147,7 @@ async def restore_for(db: AsyncSession, signal: CtemSignal, *, vertical: str, no
     A signal of no case yet: a new sighting of the flaw, or one the entry held. ``None`` when no such entry covers it.
     When the devices could not be compared the answer says so and nothing is restored: the signal waits.
     """
-    from app.services import ctem_accepted_risks as ledger
+    from app.services.ctem.risks import accepted_risks as ledger
     from app.services.ctem.scoping import acceptance_cover, open_cases
 
     risk = CtemAcceptedRisk

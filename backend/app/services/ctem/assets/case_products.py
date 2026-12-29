@@ -25,7 +25,7 @@ def as_fix(fixes: Iterable[str]) -> Fix | None:
 
 
 def is_system(reading: str) -> bool:
-    from app.services.ctem_case_versions import system_reading
+    from app.services.ctem.assets.case_versions import system_reading
 
     return system_reading(reading)[0]
 
@@ -87,7 +87,7 @@ def names_system(finding: Mapping[str, Any]) -> str | None:
 
 def named_products(finding: Mapping[str, Any], labels: Iterable[str], *, package: bool) -> list[str]:
     """The *labels* a finding that names a software is about (pure): the one it names, else those it is a word of."""
-    from app.services import ctem_version_verdict as verdicts
+    from app.services.ctem.assets import version_verdict as verdicts
     from app.services.ctem.assets.inventory_rows import matches_case
 
     vendor, product = finding.get("software_vendor"), finding.get("software_product")

@@ -11,7 +11,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_signal_devices
+from app.services.ctem.assets import case_signal_devices as ctem_case_signal_devices
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +70,7 @@ async def _renamed(
     """
     from app.services.ctem.assets.ambiguous_names import settle_ambiguous
     from app.services.ctem.assets.asset_keys import asset_key
-    from app.services.ctem_case_assets import matches_of_names
+    from app.services.ctem.assets.case_assets import matches_of_names
 
     named = {asset_key(n) for names, device in given.values() if device not in devices for n in names}
     found = await matches_of_names(db, organization_id, named, shown_first=True, strict=strict) if named else {}

@@ -224,7 +224,7 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
         subject = asset
     if kind == "close_exposure":
         # #6700: a new asset is no exposure: its case is titled on what was read on it, never on the source's label.
-        from app.services.ctem_exposure_title import opening_title
+        from app.services.ctem.scoping.exposure_title import opening_title
 
         observed = opening_title(signal)
         if observed is not None:

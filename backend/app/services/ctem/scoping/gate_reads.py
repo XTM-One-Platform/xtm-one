@@ -9,7 +9,7 @@ import logging
 import time
 from typing import Any
 
-from app.services import ctem_signal_inbox
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +86,7 @@ async def cached_reads_ready(deadline: float) -> bool:
 async def _prepare(organization_id: Any) -> None:
     """Build the gate reads of *organization_id* into the kept cache, in a session of its own; never raises."""
     from app.core.database import intake_session
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     started = time.monotonic()
     try:

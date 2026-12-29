@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 
-from app.services.ctem_signal_sources import SURFACE_READERS
+from app.services.ctem.signals.signal_sources import SURFACE_READERS
 
 #: The source label of a pass signal.
 SOURCE = "attack_surface"

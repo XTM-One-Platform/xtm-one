@@ -11,7 +11,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_gate_products
+from app.services.ctem.assets import case_gate_products as ctem_case_gate_products
 from app.services.ctem.assets import running_reads
 
 
@@ -67,8 +67,8 @@ async def read_on_members(
     Raises when the inventory cannot be read.
     """
     from app.services.ctem.assets import inventory_rows, product_keys
-    from app.services.ctem_case_assets import lookup_names
-    from app.services.ctem_primary_assets import is_family_word
+    from app.services.ctem.assets.case_assets import lookup_names
+    from app.services.ctem.assets.primary_assets import is_family_word
 
     members = list(dict.fromkeys(ctem_case_gate_products._key(n) for n in names if ctem_case_gate_products._key(n)))
     if not gate.labels or not members:

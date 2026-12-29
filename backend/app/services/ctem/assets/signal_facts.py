@@ -70,7 +70,7 @@ def evidence_values(evidence: dict[str, Any], keys: tuple[str, ...]) -> list[str
 
 def _run_first[T](entries: list[T], fixes: Callable[[T], Iterable[str]], running: set[Any], most: int) -> list[T]:
     """At most *most* of *entries*, those with a fix on a build line of *running* first, their order kept (#6721)."""
-    from app.services.ctem_version_verdict import build_line
+    from app.services.ctem.assets.version_verdict import build_line
 
     if len(entries) <= most:
         return entries
@@ -92,8 +92,8 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
     runs are kept first: the system builds of *runs* and of the entries' own running versions. What is left out is
     logged.
     """
-    from app.services.ctem_fixed_version import compare_versions, parse_version
-    from app.services.ctem_version_verdict import build_line, release_lines, system_line
+    from app.services.ctem.assets.fixed_version import compare_versions, parse_version
+    from app.services.ctem.assets.version_verdict import build_line, release_lines, system_line
     from app.services.inventory import systems
 
     raw = evidence.get("fixes") if isinstance(evidence, dict) else None

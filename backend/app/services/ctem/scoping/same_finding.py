@@ -22,7 +22,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from app.services import ctem_exposure_read as exposure_read
+from app.services.ctem.scoping import exposure_read
 
 #: The evidence keys that name a flaw: read as the flaw, never as another id of the finding.
 _FLAW_KEYS: frozenset[str] = frozenset({"cve", "cves", "cve_id", "cve_ids", "advisory_id", "ghsa_id"})
@@ -94,7 +94,7 @@ def _ports_and_services(evidence: Mapping[str, Any]) -> tuple[set[tuple[int, str
 
     ``new_port`` or ``port`` is the finding; ``ports`` beside it lists what else the host answers on.
     """
-    from app.services.ctem_exposure_hold import finding_ports
+    from app.services.ctem.scoping.exposure_hold import finding_ports
 
     read = [_port(v) for v in _values(evidence, "new_port", "port")] or [_port(v) for v in _values(evidence, "ports")]
     if not read:

@@ -14,9 +14,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import REASON_CARD, REASON_NONE, REASON_PERSON, VIA_AGENT, VIA_CARD, CtemAcceptedRisk
-from app.services import ctem_accepted_risk_facts as figures
-from app.services import ctem_accepted_risk_fill
-from app.services import ctem_accepted_risks as ledger
+from app.services.ctem.risks import accepted_risk_facts as figures
+from app.services.ctem.risks import accepted_risk_fill as ctem_accepted_risk_fill
+from app.services.ctem.risks import accepted_risks as ledger
 
 logger = logging.getLogger(__name__)
 
@@ -90,11 +90,11 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> ctem_accepte
     from app.models.ctem_signal import CtemSignal
     from app.services.ctem.core import clock
     from app.services.ctem.risks import case_keys
+    from app.services.ctem.risks.accepted_risk_edit import within
     from app.services.ctem.risks.decision_subject import member_of
     from app.services.ctem.scoping import fix_resolution
+    from app.services.ctem.scoping.decision_devices import recorded_members
     from app.services.ctem.signals.case_link import SIGNAL_HELD, SIGNAL_SOURCE
-    from app.services.ctem_accepted_risk_edit import within
-    from app.services.ctem_decision_devices import recorded_members
 
     event = CtemCaseEvent
     query = select(event).where(event.case_id == case.id).order_by(event.at.asc(), event.id.asc())
@@ -224,7 +224,7 @@ def _doubts(case: Any, covers: Sequence[dict[str, Any]], names: Sequence[str]) -
 async def fill_cases(db: AsyncSession, *, now: datetime | None = None, limit: int = ctem_accepted_risk_fill.BATCH) -> dict[str, int]:
     """Write the entry of the accepted cases that have none; ``{written, to_confirm, no_person, no_reason_source}``.
 
-    Every case gets one, so none keeps the signals waiting (:func:`app.services.ctem_accepted_risks.unfilled`).
+    Every case gets one, so none keeps the signals waiting (:func:`app.services.ctem.risks.accepted_risks.unfilled`).
     """
     from app.models.ctem_case import CtemCase
 
@@ -256,7 +256,7 @@ async def fill_cases(db: AsyncSession, *, now: datetime | None = None, limit: in
 async def _repair(db: AsyncSession, entry: CtemAcceptedRisk, case: Any, held: ctem_accepted_risk_fill._Held, *, now: datetime) -> bool:
     """Repair *entry* from what its *case* *held* when the risk was accepted; whether what it says changed."""
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem_accepted_risk_edit import within
+    from app.services.ctem.risks.accepted_risk_edit import within
 
     written, edited = ctem_accepted_risk_fill._written(entry)
     facts, doubt = ctem_accepted_risk_fill._figures_of(entry, held, ctem_accepted_risk_fill._read_a_member(entry, written))

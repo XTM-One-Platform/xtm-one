@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_fixed_version
+from app.services.ctem.assets import fixed_version as ctem_fixed_version
 from app.services.inventory import systems
 
 
@@ -16,7 +16,7 @@ def product_fixes(raw: Any) -> dict[str, list[str]]:
     A map stored with both ``mac_os`` and ``macOS`` holds the release lines of one product: it reads as the first of
     those names with every line, so no stored case needs an edit. Any other product is returned as stored.
     """
-    from app.services.ctem_version_verdict import highest_per_system_line
+    from app.services.ctem.assets.version_verdict import highest_per_system_line
 
     out: dict[str, list[str]] = {}
     first: dict[str, str] = {}

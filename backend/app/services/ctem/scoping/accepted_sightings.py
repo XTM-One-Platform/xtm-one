@@ -11,10 +11,10 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_accepted_device
+from app.services.ctem.risks import accepted_device as ctem_accepted_device
 
 if TYPE_CHECKING:
-    from app.services.ctem_accepted_risks import Entry
+    from app.services.ctem.risks.accepted_risks import Entry
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ async def hold_on_accepted(db: AsyncSession, signal: Any, fix: Any, *, vertical:
     When its devices could not be compared, or an acceptance is not in the ledger yet, something is answered and the
     signal left as it is, so the next sweep decides it (#6703). The caller holds the key lock and commits.
     """
-    from app.services import ctem_accepted_risks as ledger
+    from app.services.ctem.risks import accepted_risks as ledger
     from app.services.ctem.scoping import acceptance_cover
 
     reading = await acceptance_cover.covering(db, signal, vertical=vertical, now=now)

@@ -10,7 +10,7 @@ from collections.abc import Iterable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_plan_reads
+from app.services.ctem.assets import case_plan_reads as ctem_case_plan_reads
 
 logger = logging.getLogger(__name__)
 

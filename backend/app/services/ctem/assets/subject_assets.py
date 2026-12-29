@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from app.services import ctem_object_references
+from app.services.ctem.assets import object_references as ctem_object_references
 
 
 def subject_assets(subject_kind: object, subject_ref: object, decision: object, evidence: object) -> tuple[str, ...]:
@@ -19,7 +19,7 @@ def subject_assets(subject_kind: object, subject_ref: object, decision: object, 
     found = ctem_object_references.object_reference(subject_ref)
     if found is None:
         return (str(subject_ref),)
-    from app.services.ctem_primary_assets import decision_assets
+    from app.services.ctem.assets.primary_assets import decision_assets
 
     if found[0] == ctem_object_references.FINDING or decision_assets(decision):
         return ()

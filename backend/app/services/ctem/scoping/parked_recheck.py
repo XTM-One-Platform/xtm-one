@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_scope_gate_store
+from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 
 
 async def _kept_copies(db: AsyncSession) -> dict[uuid.UUID, datetime]:

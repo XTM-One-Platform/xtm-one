@@ -12,8 +12,8 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
-from app.services import ctem_accepted_risk_edit
-from app.services import ctem_accepted_risks as ledger
+from app.services.ctem.risks import accepted_risk_edit as ctem_accepted_risk_edit
+from app.services.ctem.risks import accepted_risks as ledger
 from app.services.ctem.scoping import acceptance_cover
 
 
@@ -41,7 +41,7 @@ async def _held_by(
     figure. A signal counted on another entry is judged again too when it needs one of *rows* beside it. *others*: the
     entries in force that are not *rows*. *left* ``None``: nothing they cover changes.
     """
-    from app.services import ctem_accepted_risk_view as views
+    from app.services.ctem.risks import accepted_risk_view as views
 
     organization_id, vertical = rows[0].organization_id, rows[0].vertical
     counts, keys = await views.signals_held(db, organization_id), views.holder_keys(rows)

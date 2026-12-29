@@ -16,10 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_member_devices
+from app.services.ctem.assets.settled_devices import devices_covered, named_devices
 from app.services.ctem.risks.decision_subject import Decision, member_of
-from app.services.ctem.signals.case_link import COVERED_KIND
-from app.services.ctem_decision_devices import (
+from app.services.ctem.scoping.decision_devices import (
     COMPARED,
     case_members,
     compares_devices,
@@ -27,10 +26,11 @@ from app.services.ctem_decision_devices import (
     members_about,
     recorded_member,
 )
-from app.services.ctem_settled_devices import devices_covered, named_devices
+from app.services.ctem.signals import member_devices as ctem_member_devices
+from app.services.ctem.signals.case_link import COVERED_KIND
 
 if TYPE_CHECKING:
-    from app.services.ctem_signals import SignalInput
+    from app.services.ctem.signals.signals import SignalInput
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ async def place(
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem.scoping import fix_resolution
     from app.services.ctem.scoping.accepted_sightings import signal_sides
-    from app.services.ctem_open_devices import place_open
+    from app.services.ctem.signals.open_devices import place_open
 
     if clean.subject_kind not in ctem_member_devices._SUBJECTS or ctem_member_devices._named(clean.evidence) == ctem_member_devices._named(held or {}):
         return None

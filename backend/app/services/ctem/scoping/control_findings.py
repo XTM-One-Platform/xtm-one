@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_signals
+from app.services.ctem.signals import signals as ctem_signals
 
 
 def control_finding(trigger_path: str, evidence: Any) -> str:

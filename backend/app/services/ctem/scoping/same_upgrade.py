@@ -60,7 +60,7 @@ def other_fix(signal: Any, case: Any) -> str | None:
     """The key of *signal*'s own fix when the scoped join put it on *case*, which does not hold that fix (pure)."""
     from app.services.ctem.risks.case_keys import canonical_key
     from app.services.ctem.scoping.fix_resolution import fix_of
-    from app.services.ctem_scoped_join import JOINED_SCOPED_CASE_CODE, scoped_path
+    from app.services.ctem.scoping.scoped_join import JOINED_SCOPED_CASE_CODE, scoped_path
 
     joined = decision_of_signal(signal).get("joined_case")
     if not isinstance(joined, dict) or joined.get("reason_code") != JOINED_SCOPED_CASE_CODE:
