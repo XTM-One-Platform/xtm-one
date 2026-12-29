@@ -151,9 +151,10 @@ WITH RECURSIVE names AS (
 )
 SELECT product_key FROM names WHERE product_key IS NOT NULL LIMIT :most
 """
+#: A record whose products are not a list gives no row: the function returns none for NULL.
 _DECLARED_OF = """
   CROSS JOIN LATERAL jsonb_array_elements_text(
-    CASE WHEN jsonb_typeof(r.fields -> 'products') = 'array' THEN r.fields -> 'products' ELSE '[]'::jsonb END
+    CASE WHEN jsonb_typeof(r.fields -> 'products') = 'array' THEN r.fields -> 'products' END
   ) AS declared(label)
 """
 _DECLARED_NAMES = f"""

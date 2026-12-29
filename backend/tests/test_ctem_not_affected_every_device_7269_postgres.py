@@ -227,6 +227,14 @@ async def test_a_product_a_record_only_declares_holds_the_signal(world: World) -
     assert await world.decide(await world.signal()) == [HELD]
 
 
+@pytest.mark.parametrize("products", [CHROME, {"name": CHROME}, None])
+async def test_a_record_whose_products_are_not_a_list_declares_none(world: World, products: Any) -> None:
+    await world.device("ws-text", None, products=products)
+    signal = await world.signal()
+    assert await world.decide(signal) == [CLOSED]
+    assert (await world.said(signal))["reconcile"]["inventory_devices"] == {"compared": 1}
+
+
 async def test_a_missing_device_is_decided_again_once_held_then_once_linked(world: World) -> None:
     signal = await world.signal(assets=["ws-new"], installed_version=OLD)
     assert await world.decide(signal) == [HELD]
