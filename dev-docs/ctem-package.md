@@ -106,6 +106,7 @@ Once a layer has no cycle and its files have moved, its imports of CTEM modules 
 Checked at each move:
 
 - **Product rules guard.** `tests/product_rules.py` reads `ctem_*.py` by name and `services/ctem/` by folder: the files it covers are counted before and after.
+- **No-workaround guard.** `tests/test_no_workarounds.py` leaves the flat modules out and checks the package. Moved code it refuses keeps its exemption: its new file is named in `no_workaround_scope.py`, one by one, never the whole folder. Run this test before each push, because only the merge queue runs it.
 - **Pass slots.** `ctem_pass_release.py` hashes the name and the source of three passes' modules. A change to either gives the pass its slot back once after the deployment, and the attack surface pass spends provider credits. So the modules of one pass change in as few releases as possible, and `PASS_MODULES` gains each new file that takes logic of a pass.
 - **Migrations.** Four Alembic migrations import CTEM modules; their imports follow.
 - **Logger names** follow the module (`getLogger(__name__)`). Nothing in this repository filters on them; saved log queries and alerts outside it are checked before the first move.
