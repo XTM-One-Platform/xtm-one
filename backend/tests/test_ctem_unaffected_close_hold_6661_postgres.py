@@ -25,12 +25,12 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware, OrganizationAssetSource
 from app.models.work_item import WorkItem
-from app.services import ctem_case_asset_table as asset_table
-from app.services import ctem_case_gate_products as gate_products
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
-from app.services import ctem_unaffected_close_repair as repair
+from app.services.ctem.assets import case_gate_products as gate_products
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_asset_table as asset_table
+from app.services.ctem.cases import case_unaffected_close as close
 from app.services.ctem.cases import evidence_waits, product_fix_repair, relevance_record
+from app.services.ctem.repairs import unaffected_close_repair as repair
 from app.services.ctem.scoping import case_relevance
 from tests.scratch_database import ALL_TABLES, scratch_database
 

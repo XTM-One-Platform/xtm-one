@@ -15,10 +15,10 @@ from typing import Any
 import pytest
 
 from app.models.ctem_signal import PARKED_PROOF
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
 from app.services.ctem.cases import signal_admission
 from app.services.ctem.scoping import parked_recheck
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
@@ -182,8 +182,8 @@ async def test_the_triage_route_reads_with_the_callers_rights(monkeypatch):
     from app.api.v1 import ctem_signals as api_module
     from app.core.config import settings
     from app.core.database import get_db
-    from app.services import ctem_access
-    from app.services import ctem_signals as signals
+    from app.services.ctem.core import access as ctem_access
+    from app.services.ctem.signals import signals
 
     alice = uuid.uuid4()
     seen: dict = {}

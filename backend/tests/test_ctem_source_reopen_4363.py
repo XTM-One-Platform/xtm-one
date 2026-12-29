@@ -25,11 +25,11 @@ import pytest
 from app.integrations.providers.github import deliveries as github
 from app.integrations.providers.github import dependabot_gone as gone
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_signal_listeners as listeners
 from app.services.ctem.cases import case_publish, case_topics, member_close, member_reopen, source_events
 from app.services.ctem.core.check_results import RESCAN_KIND
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import signal_listeners as listeners
 from tests.test_ctem_case_loop import CloseSession, FakeSession, _Rows, _signal
 
 NOW = datetime(2026, 12, 8, 21, 0, tzinfo=UTC)

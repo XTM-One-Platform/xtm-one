@@ -21,11 +21,11 @@ from app.models.ctem_signal import CtemSignal
 from app.models.group import Group
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.models.organization_asset_owner import OrganizationAssetOwner
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
 from app.services.ctem.assets import identifier_index
 from app.services.ctem.ticketing import links, ticket_state
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 from app.services.inventory import asset_store
 from tests.test_ctem_case_host_join_6596_postgres import NOW, _alone
 from tests.test_ctem_same_name_devices_6688_postgres import HOST, World, world

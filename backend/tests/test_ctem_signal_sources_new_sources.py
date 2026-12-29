@@ -11,10 +11,10 @@ from typing import Any
 import pytest
 
 from app.agents.builtin_agents import CTEM_OPENAEV_LOOP_EVENTS
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_sources as sources
 from app.services.ctem.cases import source_events
 from app.services.ctem.signals import listener, source_paths
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signal_sources as sources
 from app.services.organization.profile import SignalSourcesSettings
 
 NEW_SOURCES = {

@@ -19,13 +19,13 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_background_passes as passes
-from app.services import ctem_pass_runs
-from app.services import ctem_scope_gate_store as gate_store
-from app.services import ctem_signal_inbox as inbox
 from app.services.ctem.cases import inbox_drain
+from app.services.ctem.scheduling import background_passes as passes
 from app.services.ctem.scheduling import pass_budget
+from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 from app.services.ctem.scoping import gate_reads, read_cache
+from app.services.ctem.scoping import scope_gate_store as gate_store
+from app.services.ctem.signals import signal_inbox as inbox
 
 
 @pytest.fixture(autouse=True)
@@ -325,8 +325,10 @@ async def test_the_signal_inbox_pass_is_tracked_with_its_counts(monkeypatch: pyt
 
 
 async def test_the_pass_outcomes_answer_the_inbox_depth(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
     from app.services.builtin_tools import ctem_admin
+    from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
+    from app.services.ctem.sources import evidence_health as ctem_evidence_health
+    from app.services.ctem.surface import attack_surface as ctem_attack_surface
 
     async def none(*_a: Any, **_k: Any) -> Any:
         return None

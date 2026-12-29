@@ -20,8 +20,8 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_signal_inbox as inbox
 from app.services.ctem.cases import inbox_drain
+from app.services.ctem.signals import signal_inbox as inbox
 
 
 def _sql(statement: Any) -> str:
@@ -196,7 +196,9 @@ async def test_the_drain_pass_refreshes_the_dead_letter_gauge_without_an_admin_r
 
 
 async def test_the_signal_inbox_pass_calls_the_dead_letter_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_background_passes, ctem_pass_runs, ctem_signal_inbox_metrics
+    from app.services.ctem.reporting import signal_inbox_metrics as ctem_signal_inbox_metrics
+    from app.services.ctem.scheduling import background_passes as ctem_background_passes
+    from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 
     seen: list[int] = []
 
@@ -355,7 +357,7 @@ async def test_a_batch_deletes_its_settled_rows_in_one_statement(monkeypatch: py
 
 
 async def test_the_pass_settings_name_the_lease_and_the_fresh_lane() -> None:
-    from app.services import ctem_pass_runs
+    from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 
     settings = ctem_pass_runs.signal_inbox_settings()
     assert settings["claim_lease_seconds"] == inbox.CLAIM_LEASE_SECONDS

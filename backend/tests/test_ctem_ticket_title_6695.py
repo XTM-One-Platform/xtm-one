@@ -19,10 +19,10 @@ import pytest
 from app.integrations.providers.github import ticketing as gh_tk
 from app.integrations.providers.jira import ticketing as jira_tk
 from app.integrations.providers.servicenow import ticketing as sn_tk
-from app.services import ctem_ticket_contract as contract
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
+from app.services.ctem.ticketing import ticket_contract as contract
+from app.services.ctem.ticketing import ticket_ownership as ownership
 from app.services.ctem.ticketing import ticket_state
+from app.services.ctem.ticketing import ticketing as tk
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticket_leave_shared_6692 import (  # noqa: F401 (world is a fixture)
     BASE,

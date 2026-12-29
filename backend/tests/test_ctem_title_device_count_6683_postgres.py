@@ -22,14 +22,14 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAssetSource
 from app.models.user import User
-from app.services import ctem_case_title_count as title_count
-from app.services import ctem_cases_store as store
 from app.services.builtin_tools import build_ctem_case_tools
 from app.services.ctem.assets import identifier_index
+from app.services.ctem.assets.case_devices import case_devices
 from app.services.ctem.cases import case_merge, case_open, title_author
+from app.services.ctem.cases import case_title_count as title_count
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases.patch_case_title import set_case_title
 from app.services.ctem.scoping import pending_events
-from app.services.ctem_case_devices import case_devices
-from app.services.ctem_patch_case_title import set_case_title
 from app.services.inventory import asset_store
 from app.tools.base import ToolCall
 from tests.test_ctem_case_host_join_6596_postgres import _alone  # noqa: F401 - a fixture

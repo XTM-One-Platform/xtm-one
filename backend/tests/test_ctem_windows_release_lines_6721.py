@@ -13,15 +13,15 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import cve_reads
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
-from app.services import ctem_version_verdict as verdicts
 from app.services.ctem.assets import case_products, inventory_rows, signal_facts
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import version_verdict as verdicts
+from app.services.ctem.assets.settled_devices import _at_or_above_fix
+from app.services.ctem.cases import case_asset_table as table
 from app.services.ctem.cases import case_fixes, mapped_cves, product_fix_repair, product_labels
+from app.services.ctem.cases import case_unaffected_close as close
 from app.services.ctem.risks import close_reasons
 from app.services.ctem.scoping import case_fix, fix_resolution
-from app.services.ctem_settled_devices import _at_or_above_fix
 
 NOW = datetime(2027, 1, 12, 9, 0, tzinfo=UTC)
 CVE = "CVE-2027-10001"

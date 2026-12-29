@@ -23,12 +23,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import ctem_cases as api
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
 from app.services.ctem.cases import case_publish
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticket_ownership as ownership
 from app.services.ctem.ticketing import ticket_state, ticket_sync
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 from app.services.organization import profile as oc
 from tests.test_ctem_ticket_ownership_6448 import (  # noqa: F401
     BASE,

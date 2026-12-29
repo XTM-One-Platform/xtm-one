@@ -18,11 +18,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_signal_purge as purge
-from app.services import ctem_signal_refused as refused
-from app.services import ctem_signals
 from app.services.ctem.cases import intake_pause, refused_replay, signal_record
 from app.services.ctem.core import redis_connection
+from app.services.ctem.scheduling import signal_purge as purge
+from app.services.ctem.signals import signal_refused as refused
+from app.services.ctem.signals import signals as ctem_signals
 
 ORG = uuid.UUID("00000000-0000-4000-8000-0000000000aa")
 ADMIN = "00000000-0000-4000-8000-000000000001"
@@ -260,7 +260,7 @@ async def test_the_purge_replays_right_after_the_delete_step(
     async def _reraise(_sessions: Any) -> int:
         return 0
 
-    from app.services import ctem_signal_resync
+    from app.services.ctem.scheduling import signal_resync as ctem_signal_resync
 
     monkeypatch.setattr(purge, "purge_cases", _cases)
     monkeypatch.setattr(purge, "purge_signals", _signals)
@@ -303,7 +303,7 @@ async def test_the_purge_replays_right_after_the_delete_step(
 
 
 def test_the_background_passes_replay_first() -> None:
-    from app.services import ctem_background_passes as passes
+    from app.services.ctem.scheduling import background_passes as passes
 
     assert passes.PASSES[0][0] == "refused-signal replay"
 

@@ -15,9 +15,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_signal_purge as purge
 from app.services.ctem.cases import intake_pause
 from app.services.ctem.core import redis_connection
+from app.services.ctem.scheduling import signal_purge as purge
 
 ADMIN = uuid.UUID("00000000-0000-4000-8000-000000000001")
 #: One test second in real seconds: a 180 s resync runs 1.8 s, a 60 s TTL 0.6 s.
@@ -106,7 +106,7 @@ def _patch_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _noop(*args: Any, **kwargs: Any) -> None:
         return None
 
-    from app.services import ctem_signal_resync
+    from app.services.ctem.scheduling import signal_resync as ctem_signal_resync
 
     monkeypatch.setattr(purge, "purge_cases", _cases)
     monkeypatch.setattr(purge, "purge_signals", _signals)
@@ -366,7 +366,7 @@ async def test_clearing_is_refused_while_a_live_job_holds_its_liveness_key(
 
 
 def test_the_route_count_matches_the_progress_reports_of_one_resync() -> None:
-    from app.services import ctem_signal_resync as resync
+    from app.services.ctem.scheduling import signal_resync as resync
 
     world = sum(1 for w in resync.ENTITY_WINDOWS)
     # world routes, then pir, third_party, aikido, github, openaev_findings, then the three passes.

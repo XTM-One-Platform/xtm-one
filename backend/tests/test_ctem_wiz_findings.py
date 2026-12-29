@@ -15,7 +15,7 @@ import pytest
 
 from app.integrations.providers.wiz import client as wiz_client
 from app.integrations.providers.wiz import signals as findings
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.signals import signal_sources as sources
 from app.services.ctem.signals import source_paths
 
 _TOKEN = "https://api.eu1.app.wiz.io/graphql||client-id||client-secret"
@@ -205,8 +205,9 @@ async def test_a_graphql_refusal_names_the_scope_and_keeps_what_was_read() -> No
 
 
 async def test_record_findings_records_with_the_source_key_and_closes_resolved(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_signals, exposure_findings
+    from app.services import exposure_findings
     from app.services.ctem.cases import member_close, signal_admission, signal_record
+    from app.services.ctem.signals import signals as ctem_signals
 
     recorded: list[Any] = []
     closed: list[tuple[str, str]] = []

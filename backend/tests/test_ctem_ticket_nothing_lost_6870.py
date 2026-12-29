@@ -24,11 +24,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1 import ctem_cases as api
 from app.core.config import settings
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticket_contract as contract
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
 from app.services.ctem.cases import case_publish
+from app.services.ctem.ticketing import ticket_contract as contract
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 from tests import test_ctem_ticket_leave_shared_6692 as shared
 from tests.test_ctem_case_tools import env  # noqa: F401
 from tests.test_ctem_ticket_edited_parts_6865 import World, _pass

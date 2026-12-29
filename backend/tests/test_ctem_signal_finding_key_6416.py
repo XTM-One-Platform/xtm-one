@@ -25,9 +25,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_side_findings as side
-from app.services import ctem_signals as signals
+from app.services.ctem.cases import case_side_findings as side
 from app.services.ctem.scoping import control_findings
+from app.services.ctem.signals import signals
 
 ORG = uuid.UUID("00000000-0000-0000-0000-000000006416")
 NOW = datetime(2026, 12, 21, 13, 0, tzinfo=UTC)

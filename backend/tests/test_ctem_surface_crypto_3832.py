@@ -16,12 +16,12 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from app.integrations.providers.censys.crypto import censys_chain_fingerprints, from_censys
 from app.integrations.providers.censys.surface import _CENSYS_SEARCH_PAGES, CensysSurfaceReader
 from app.integrations.providers.shodan.crypto import from_shodan
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_surface_crypto as crypto
 from app.services.ctem.cases import observed_hosts
 from app.services.ctem.scoping import surface_source
-from app.services.ctem_signal_sources import SURFACE_READERS
-from app.services.ctem_surface_crypto import TlsPosture
+from app.services.ctem.signals.signal_sources import SURFACE_READERS
+from app.services.ctem.surface import attack_surface as surface
+from app.services.ctem.surface import surface_crypto as crypto
+from app.services.ctem.surface.surface_crypto import TlsPosture
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 4, 7, 0, tzinfo=UTC)

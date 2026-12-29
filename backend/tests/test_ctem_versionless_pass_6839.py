@@ -16,13 +16,13 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_consistency as consistency
-from app.services import ctem_case_unaffected_close as unaffected
-from app.services import ctem_version_match as matching
-from app.services import ctem_version_missing as missing
 from app.services.ctem.assets import validated_versions
+from app.services.ctem.assets import version_match as matching
+from app.services.ctem.assets import version_missing as missing
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.cases import case_unaffected_close as unaffected
 from app.services.ctem.cases import not_relevant_hold
+from app.services.ctem.reporting import case_consistency as consistency
 from app.services.ctem.risks import close_reasons
 
 PRODUCT, FIX, BELOW = "Acme Library", "2.17.1", "2.15.0"

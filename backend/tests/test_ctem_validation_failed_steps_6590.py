@@ -19,10 +19,10 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_validation_scenario as scenario_mod
-from app.services import ctem_validation_window as window_mod
 from app.services.ctem.cases import case_publish, validation_record
 from app.services.ctem.scoping import case_history, pending_events
+from app.services.ctem.validation import validation_scenario as scenario_mod
+from app.services.ctem.validation import validation_window as window_mod
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 _SCENARIO_ID = "5a2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b6590"

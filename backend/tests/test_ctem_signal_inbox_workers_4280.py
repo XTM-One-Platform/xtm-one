@@ -21,9 +21,9 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti.deliveries import OPENCTI_EXTENSION
-from app.services import ctem_signal_inbox as inbox
 from app.services.ctem.cases import inbox_drain
 from app.services.ctem.scoping import gate_reads
+from app.services.ctem.signals import signal_inbox as inbox
 
 
 class _Table:
@@ -317,6 +317,6 @@ async def test_accept_stores_the_object_key(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 async def test_the_pass_settings_name_the_workers() -> None:
-    from app.services import ctem_pass_runs
+    from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 
     assert ctem_pass_runs.signal_inbox_settings()["workers"] == inbox.drain_workers()

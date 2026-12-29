@@ -16,10 +16,10 @@ from app.api.deps import get_current_user
 from app.api.v1 import ctem_signals as api_module
 from app.core.config import settings
 from app.core.database import get_db
-from app.services import ctem_signal_purge as purge
-from app.services import ctem_signals
 from app.services.ctem.cases import intake_pause, signal_record
 from app.services.ctem.core import redis_connection
+from app.services.ctem.scheduling import signal_purge as purge
+from app.services.ctem.signals import signals as ctem_signals
 
 ADMIN = "00000000-0000-4000-8000-000000000001"
 OPERATOR = "00000000-0000-4000-8000-000000000002"
@@ -387,7 +387,7 @@ def client(redis: _Redis, monkeypatch: pytest.MonkeyPatch) -> httpx.AsyncClient:
 
     app.dependency_overrides[get_db] = _db
     app.dependency_overrides[get_current_user] = _user
-    monkeypatch.setattr("app.services.ctem_access.group_right", _right)
+    monkeypatch.setattr("app.services.ctem.core.access.group_right", _right)
     monkeypatch.setattr(purge, "counts", _counts)
     monkeypatch.setattr(purge, "read_artifact_counts", _artifact_counts)
     monkeypatch.setattr(purge, "start", _start)

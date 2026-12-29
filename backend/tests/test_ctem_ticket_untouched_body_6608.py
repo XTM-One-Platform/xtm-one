@@ -19,9 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.integrations.providers.github import ticketing as gh_tk
 from app.integrations.providers.jira import ticketing as jira_tk
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 from tests.test_ctem_ticket_approved_steps_only_6608 import (
     LOCATE,
     _before_6608,
@@ -93,7 +93,7 @@ def _change(case: CtemCase, what: str, monkeypatch: pytest.MonkeyPatch) -> None:
     if what in ("renamed", "both"):
         case.title = "Locate three Macs"
     if what in ("assets", "both"):
-        from app.services import ctem_case_versions
+        from app.services.ctem.assets import case_versions as ctem_case_versions
 
         async def _scope(*_a: Any, **_k: Any) -> dict[str, Any]:
             return {"names": ["web-2", "web-3"], "more": 0}

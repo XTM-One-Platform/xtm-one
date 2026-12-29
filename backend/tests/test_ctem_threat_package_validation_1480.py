@@ -23,12 +23,12 @@ from app.agents.builtin_fleet_docs import _ctem_gates
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import package_reads
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_threat_package_live as package_live
 from app.services import fleet_autonomy
 from app.services.ctem.cases import case_facts, review_gate, threat_package
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.validation import threat_package_live as package_live
 
 NOW = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
 GROUPING = "8a3e2f10-4c5d-4b6e-9f70-1a2b3c4d5e6f"

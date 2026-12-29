@@ -14,8 +14,8 @@ from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
 from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.providers.opencti import signal_resync as opencti_resync
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
+from app.services.ctem.scheduling import signal_resync as resync
+from app.services.ctem.signals import signal_listeners as listeners
 
 NOW = datetime(2026, 11, 26, 17, 0, tzinfo=UTC)
 
@@ -319,8 +319,10 @@ def test_a_pass_says_why_it_raised_nothing() -> None:
 
 @pytest.mark.asyncio
 async def test_each_pass_runs_once_with_its_slot_given_back(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
     from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
+    from app.services.ctem.sources import evidence_health as ctem_evidence_health
+    from app.services.ctem.surface import attack_surface as ctem_attack_surface
 
     calls: list[str] = []
 

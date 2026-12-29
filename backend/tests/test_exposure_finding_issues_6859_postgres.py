@@ -21,10 +21,11 @@ from app.core.database import Base
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding as F
 from app.models.organization import Organization
-from app.services import ctem_case_asset_table, exposure_finding_issues
 from app.services import exposure_finding_issue_repair as repair
+from app.services import exposure_finding_issues
 from app.services import exposure_findings as ef
-from app.services.ctem_accepted_risk_fixed import source_states
+from app.services.ctem.cases import case_asset_table as ctem_case_asset_table
+from app.services.ctem.risks.accepted_risk_fixed import source_states
 from tests.scratch_database import ScratchDatabase, scratch_database
 
 pytestmark = pytest.mark.integration

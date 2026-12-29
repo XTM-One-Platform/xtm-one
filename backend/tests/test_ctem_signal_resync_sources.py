@@ -21,7 +21,7 @@ from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
 from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.providers.opencti import signal_resync as opencti_resync
-from app.services import ctem_signal_resync as resync
+from app.services.ctem.scheduling import signal_resync as resync
 
 NOW = datetime(2026, 11, 26, 17, 0, tzinfo=UTC)
 
@@ -165,8 +165,10 @@ async def test_an_unticked_world_route_is_never_queried(monkeypatch: pytest.Monk
 
 @pytest.mark.asyncio
 async def test_unticked_passes_do_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness
+    from app.services.ctem.cases import inventory_staleness as ctem_inventory_staleness
     from app.services.ctem.scheduling import attack_surface_pass, evidence_health_pass, inventory_staleness_pass
+    from app.services.ctem.sources import evidence_health as ctem_evidence_health
+    from app.services.ctem.surface import attack_surface as ctem_attack_surface
 
     ran: list[str] = []
     for name, module, scheduled in (

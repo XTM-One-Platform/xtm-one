@@ -18,18 +18,15 @@ import pytest
 from app.core import database
 from app.core import redis as core_redis
 from app.core.config import settings
-from app.services import (
-    ctem_background_passes,
-    ctem_code_findings_sync,
-    ctem_crypto_sync,
-    ctem_scanner_findings,
-    ctem_signal_listeners,
-    exposure_findings,
-    organizations,
-)
-from app.services import ctem_signal_sources as sources
+from app.services import exposure_findings, organizations
+from app.services.ctem.scheduling import background_passes as ctem_background_passes
 from app.services.ctem.signals import deliveries, source_paths
+from app.services.ctem.signals import signal_listeners as ctem_signal_listeners
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.sources import code_findings_sync as ctem_code_findings_sync
 from app.services.ctem.sources import crypto_schedule, reads, schedule
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
+from app.services.ctem.surface import crypto_sync as ctem_crypto_sync
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000007c8")
 HOUR = 3600
@@ -200,9 +197,9 @@ def test_every_scanner_declared_is_read_and_recorded_under_its_own_name() -> Non
 
 async def test_a_control_is_read_with_the_bearer_of_each_connected_integration(monkeypatch: pytest.MonkeyPatch) -> None:
     """The case side reaches the source through the registry: its exchange, then its read; an intake off is skipped."""
-    from app.services import ctem_control_source_members as members
     from app.services import integration_tools
     from app.services.ctem.cases import source_control_reads
+    from app.services.ctem.sources import control_source_members as members
 
     assert set(sources.CONTROL_READERS) == {"defender"}
     module = importlib.import_module(sources.CONTROL_READERS["defender"])

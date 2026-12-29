@@ -19,10 +19,10 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti import deliveries as opencti
-from app.services import ctem_signal_inbox as inbox
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
 from app.services.ctem.cases import inbox_drain
+from app.services.ctem.signals import signal_inbox as inbox
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signals
 
 CVE = "CVE-2026-488801"
 
@@ -158,7 +158,7 @@ def test_other_deliveries_are_never_signal_folded() -> None:
 
 def test_the_signal_fold_reads_no_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
     """Order independence: the fold is pure; no profile or inventory read can drop a delivery."""
-    from app.services import ctem_primary_assets
+    from app.services.ctem.assets import primary_assets as ctem_primary_assets
 
     def _never(*_a: Any, **_k: Any) -> Any:
         raise AssertionError("the inbox fold never reads the inventory")

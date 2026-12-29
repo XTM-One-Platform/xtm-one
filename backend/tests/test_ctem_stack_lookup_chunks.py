@@ -17,7 +17,7 @@ import pytest
 
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import stack_reads, vulnerability_reads
-from app.services import ctem_cases_source as source
+from app.services.ctem.cases import cases_source as source
 
 #: The clause limit the fake OpenCTI enforces (a production tenant answered 7182).
 CLAUSE_LIMIT = 1024
@@ -388,7 +388,7 @@ async def _serve_and_refresh(
         async def __aexit__(self, *_: Any) -> None:
             return None
 
-    monkeypatch.setattr("app.services.ctem_cases_source.httpx.AsyncClient", _NoHttp)
+    monkeypatch.setattr("app.services.ctem.cases.cases_source.httpx.AsyncClient", _NoHttp)
     third = await source._read_opencti_live(NO_CLIENT, "http://octi", {}, stack, key)
     assert third is not None and len(third.issues) == 3
     # The refresh may already have ended while the relations were read: wait for it if not.

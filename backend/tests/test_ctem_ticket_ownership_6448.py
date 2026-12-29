@@ -27,13 +27,13 @@ from app.integrations.providers.jira import ticketing as jira_tk
 from app.integrations.providers.jira._common import adf_to_marked_text, markdown_to_adf
 from app.integrations.providers.servicenow import ticketing as sn_tk
 from app.models.ctem_case import OPEN_STATES, CtemCase
-from app.services import ctem_gate_order
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticket_contract as contract
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
 from app.services.ctem.cases import remediation_preconditions
+from app.services.ctem.decisions import gate_order as ctem_gate_order
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticket_contract as contract
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 12, 22, 8, 0, tzinfo=UTC)
@@ -158,7 +158,7 @@ UNAPPROVED: dict[uuid.UUID, list[str]] = {}
 
 @pytest.fixture(autouse=True)
 def _no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     async def _no_gate(*_a: Any, **_k: Any) -> bool:
         return False

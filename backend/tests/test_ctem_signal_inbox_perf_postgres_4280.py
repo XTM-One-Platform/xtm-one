@@ -36,9 +36,9 @@ from sqlalchemy import Table, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.ctem_signal_inbox import CtemSignalInbox
-from app.services import ctem_signal_inbox as inbox
 from app.services.ctem.cases import inbox_drain
 from app.services.ctem.scoping import gate_reads
+from app.services.ctem.signals import signal_inbox as inbox
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
@@ -110,7 +110,7 @@ def _stubbed(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def no_stamp(*_a: Any, **_k: Any) -> bool:
         return False
 
-    from app.services import ctem_signal_sources
+    from app.services.ctem.signals import signal_sources as ctem_signal_sources
 
     monkeypatch.setattr(inbox_drain, "record", record)
     monkeypatch.setattr(gate_reads, "cached_reads_ready", ready)

@@ -26,13 +26,13 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import ctem_cases_store as store
-from app.services import ctem_ticketing as tk
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_merge
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.scoping import open_cases, pending_events
 from app.services.ctem.ticketing import ticket_sync
-from app.services.ctem_ticket_contract import TicketingError
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing.ticket_contract import TicketingError
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_ticketing import FakeAdapter
@@ -52,7 +52,7 @@ async def _database() -> AsyncIterator[async_sessionmaker]:
 @pytest.fixture(autouse=True)
 def _gate_opens_a_case(monkeypatch: pytest.MonkeyPatch) -> None:
     """A source read's signal opens its case (#1529): the scope gate decides ``case`` here."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def evaluate(db: object, row: Any, **_: object) -> None:
         row.state = "confirmed"
@@ -101,7 +101,7 @@ async def _mobilized_case(session, *, severity: str = "P1", primary: bool = True
 
 def _declare(monkeypatch, organization_id: uuid.UUID, adapter: FakeAdapter) -> None:
     """The organization's Default ticket behaviour (#5258) is answered by *adapter*."""
-    from app.services import ctem_ticket_behaviors as tb
+    from app.services.ctem.ticketing import ticket_behaviors as tb
 
     row = type("V", (), {"organization_id": organization_id})()
     default = tb.Behavior(

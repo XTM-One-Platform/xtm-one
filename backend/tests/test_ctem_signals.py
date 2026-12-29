@@ -24,11 +24,10 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.integrations.providers.opencti import deliveries as opencti
 from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS, CtemSignal
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
 from app.services.builtin_tools import CTEM_SIGNAL_TOOL_NAMES, build_ctem_signal_tools, offers_ctem_signal_tools
 from app.services.ctem.cases import signal_record, source_events
-from app.services.ctem.signals import listener
+from app.services.ctem.signals import listener, signals
+from app.services.ctem.signals import signal_listeners as listeners
 from app.tools.base import ToolCall
 
 ORG = uuid.uuid4()
@@ -267,7 +266,7 @@ def _has_relationship(*, target_value: str | None = None, message: str | None = 
 
 def test_a_has_relationship_is_named_by_the_target_value_cve() -> None:
     """#2524: the subject is the target's CVE, the STIX id stays in evidence, the CVE reaches the gate."""
-    from app.services.ctem_scope_gate import signal_cve_ids
+    from app.services.ctem.scoping.scope_gate import signal_cve_ids
 
     _row, fields = _matched("create", _has_relationship(target_value="CVE-2026-123634"))
     assert (fields["ref"], fields["label"]) == ("CVE-2026-123634", "CVE-2026-123634")
@@ -862,24 +861,24 @@ def store(monkeypatch):
     fake.bound = set()  # type: ignore[attr-defined]
 
     async def _bound(_db: Any, _user_id: Any) -> set[tuple[str, str]]:
-        from app.services.ctem_signal_sources import BoundSources
+        from app.services.ctem.signals.signal_sources import BoundSources
 
         return BoundSources(fake.bound)  # type: ignore[attr-defined]
 
-    monkeypatch.setattr("app.services.ctem_signal_sources.bound_sources", _bound)
+    monkeypatch.setattr("app.services.ctem.signals.signal_sources.bound_sources", _bound)
     fake.integrations = {}  # type: ignore[attr-defined]
 
     async def _integrations(_db: Any, _user_id: Any) -> dict[str, list[dict[str, Any]]]:
         return dict(fake.integrations)  # type: ignore[attr-defined]
 
     # #2736: no integration named on a source unless a test adds one.
-    monkeypatch.setattr("app.services.ctem_signal_sources.provider_integrations", _integrations)
+    monkeypatch.setattr("app.services.ctem.signals.signal_sources.provider_integrations", _integrations)
 
     async def _no_webhooks(_db):
         return []
 
     # #2506: no webhook source on the paths unless a test adds one.
-    monkeypatch.setattr("app.services.ctem_webhook_sources.list_sources", _no_webhooks)
+    monkeypatch.setattr("app.services.ctem.sources.webhook_sources.list_sources", _no_webhooks)
     return fake
 
 
@@ -897,7 +896,7 @@ def client(store, monkeypatch):
     async def _no_quiet(_db: Any, _org: Any, *, resync_running: bool = False) -> dict[str, Any]:
         return {}  # the attack-surface reasons read the pass tables, out of this stub (#2634)
 
-    monkeypatch.setattr("app.services.ctem_attack_surface.quiet_reasons", _no_quiet)
+    monkeypatch.setattr("app.services.ctem.surface.attack_surface.quiet_reasons", _no_quiet)
 
     async def _db():
         yield _Db()
@@ -912,7 +911,7 @@ def client(store, monkeypatch):
     async def _right(_db: Any, user_id: Any) -> str | None:
         return "decide" if str(user_id) in (ALICE, BOB) else None  # no CTEM without a right (#2441)
 
-    monkeypatch.setattr("app.services.ctem_access.group_right", _right)
+    monkeypatch.setattr("app.services.ctem.core.access.group_right", _right)
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
 
 
@@ -1364,7 +1363,7 @@ async def _signal_with_evidence(call) -> dict:
 
 async def test_a_compact_list_answers_short_rows_with_the_routing_facts_and_no_evidence(tools):
     """#4225: compact rows carry exactly the listed keys, the same total and counts as the full read."""
-    from app.services.ctem_signals import COMPACT_SIGNAL_KEYS
+    from app.services.ctem.signals.signals import COMPACT_SIGNAL_KEYS
 
     _, alice = tools(ALICE)
     recorded = await _signal_with_evidence(alice)
@@ -1423,7 +1422,7 @@ def test_the_compact_software_is_the_first_name_and_how_many(
 
 async def test_fields_keep_only_the_named_keys_and_an_unknown_one_is_refused_with_the_valid_list(tools):
     """#4225: fields on the full shape and on the compact one; a bad name lists the valid keys."""
-    from app.services.ctem_signals import COMPACT_SIGNAL_KEYS, SIGNAL_KEYS
+    from app.services.ctem.signals.signals import COMPACT_SIGNAL_KEYS, SIGNAL_KEYS
 
     _, alice = tools(ALICE)
     await _signal_with_evidence(alice)
@@ -1459,7 +1458,7 @@ def test_the_state_filter_of_a_signal_tool_takes_every_state_the_counts_name(too
 
 async def test_the_default_and_signal_id_reads_keep_the_full_shape(tools):
     """#4225: no new argument, no change; a signal_id read ignores compact and fields."""
-    from app.services.ctem_signals import SIGNAL_KEYS
+    from app.services.ctem.signals.signals import SIGNAL_KEYS
 
     _, alice = tools(ALICE)
     recorded = await _signal_with_evidence(alice)

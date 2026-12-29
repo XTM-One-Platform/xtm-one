@@ -21,10 +21,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
-from app.services import ctem_gate_order
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
 from app.services.ctem.cases import remediation_preconditions
+from app.services.ctem.decisions import gate_order as ctem_gate_order
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticketing as tk
 from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 12, 16, 16, 0, tzinfo=UTC)
@@ -44,7 +44,7 @@ def _no_gate(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(db: object, case_id: object) -> list[str]:
         return []
 
-    from app.services import ctem_case_versions
+    from app.services.ctem.assets import case_versions as ctem_case_versions
 
     monkeypatch.setattr(ctem_gate_order, "waits_on_gate", _never)
     monkeypatch.setattr(ctem_case_versions, "ticket_scope", _scope)

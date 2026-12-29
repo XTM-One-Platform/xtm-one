@@ -25,14 +25,14 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_primary_assets as primary_assets
-from app.services import ctem_signal_inbox as inbox
-from app.services import ctem_signal_inbox_metrics as metrics
+from app.services.ctem.assets import primary_assets
+from app.services.ctem.cases import inbox_drain
+from app.services.ctem.reporting import signal_inbox_metrics as metrics
+from app.services.ctem.scoping import gate_reads
+from app.services.ctem.signals import signal_inbox as inbox
 
 # The inbox imports it on its first fold (0.2 s): loaded here, the load test measures the drain alone.
-from app.services import ctem_signal_listeners as _listeners  # noqa: F401
-from app.services.ctem.cases import inbox_drain
-from app.services.ctem.scoping import gate_reads
+from app.services.ctem.signals import signal_listeners as _listeners  # noqa: F401
 from app.services.inventory import asset_store as store
 
 
@@ -138,7 +138,7 @@ async def _claim_statements(module: Any, now: Any) -> list[Any]:
 
 
 def test_the_pass_settings_name_the_retry_share() -> None:
-    from app.services import ctem_pass_runs
+    from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
 
     assert ctem_pass_runs.signal_inbox_settings()["retry_share"] == inbox.RETRY_SHARE
 

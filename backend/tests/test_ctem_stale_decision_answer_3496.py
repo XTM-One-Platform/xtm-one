@@ -19,9 +19,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_decision_groups as groups
-from app.services import ctem_decision_retarget as retarget
 from app.services.ctem.cases import decision_group_cards, decision_notes, decision_recheck
+from app.services.ctem.decisions import decision_groups as groups
+from app.services.ctem.decisions import decision_retarget as retarget
 from app.services.ctem.scoping import stale_decisions
 
 NOW = datetime(2026, 12, 2, 20, 0, tzinfo=UTC)

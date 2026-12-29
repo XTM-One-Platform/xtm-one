@@ -1,6 +1,6 @@
 """Two-way ticketing sync for CTEM cases (#917): contract, idempotency, status mapping.
 
-``services/ctem_ticketing.py`` with a fake adapter and a fake session: one
+``services/ctem/ticketing/ticketing.py`` with a fake adapter and a fake session: one
 ticket per case whatever the replays, the status mapping both ways, the sync
 states (in sync, out of date with its since, error with its fix) and the
 re-test asked when a ticket reaches done.
@@ -18,11 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.integrations.providers.jira import ticketing as jira_tk
 from app.integrations.providers.servicenow import ticketing as sn_tk
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticket_contract as contract
-from app.services import ctem_ticketing as tk
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticket_contract as contract
 from app.services.ctem.ticketing import ticket_state, ticket_sync
-from app.services.ctem_ticket_behaviors import TicketBehaviorFields
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing.ticket_behaviors import TicketBehaviorFields
 from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 11, 21, 16, 0, tzinfo=UTC)
@@ -1190,7 +1190,7 @@ def _policy_world(
     monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], facts: dict[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Fakes the case's own members and the inventory facts; answers the asset answers read, in order."""
-    from app.services import ctem_case_versions as versions
+    from app.services.ctem.assets import case_versions as versions
 
     pages: list[dict[str, Any]] = []
 
@@ -1257,7 +1257,7 @@ async def test_policy_disabled_owner_is_set_apart_and_an_unreadable_owner_keeps_
 
 
 def test_policy_reason_reads_each_rule_and_keeps_what_is_not_known():
-    from app.services import ctem_case_versions as versions
+    from app.services.ctem.assets import case_versions as versions
 
     every = TicketingSync(max_asset_age_days=7, require_enabled_owner=True, require_managed=True)
     assert versions.policy_reason(_seen(8), every, NOW) == versions.POLICY_STALE
@@ -1480,7 +1480,7 @@ def test_a_ticket_not_pulled_for_several_cadences_reads_out_of_date():
 
 @pytest.mark.asyncio
 async def test_policy_unset_reads_no_eligibility_fact(monkeypatch: pytest.MonkeyPatch):
-    from app.services import ctem_case_versions as versions
+    from app.services.ctem.assets import case_versions as versions
 
     _policy_world(monkeypatch, FOUR, {})
 

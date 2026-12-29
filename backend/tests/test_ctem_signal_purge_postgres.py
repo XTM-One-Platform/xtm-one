@@ -23,11 +23,11 @@ from app.models.ctem_surface_observation import CtemSurfaceObservation
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_signal_purge as purge
-from app.services import ctem_signals
 from app.services.ctem.cases import intake_pause, signal_record
 from app.services.ctem.core import redis_connection
+from app.services.ctem.scheduling import signal_purge as purge
+from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.surface import attack_surface as surface
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 

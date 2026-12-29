@@ -26,8 +26,8 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.core import migrations
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_signal_filter_keys as keys
-from app.services import ctem_signals as signals
+from app.services.ctem.signals import signal_filter_keys as keys
+from app.services.ctem.signals import signals
 from tests.scratch_database import ScratchDatabase, scratch_database, with_referenced_tables
 
 pytestmark = pytest.mark.integration

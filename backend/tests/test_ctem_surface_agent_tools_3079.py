@@ -16,14 +16,7 @@ import pytest
 from app.core import database
 from app.integrations.providers.jira import ticketing as jira_tk
 from app.integrations.providers.shodan.surface import ShodanSurfaceReader
-from app.services import (
-    ctem_attack_surface,
-    ctem_signal_purge,
-    ctem_ticket_behaviors,
-    ctem_ticketing,
-    organizations,
-)
-from app.services import ctem_attack_surface as surface
+from app.services import organizations
 from app.services.builtin_tools.ctem_admin import (
     CTEM_ADMIN_TOOL_NAMES,
     NOT_ADMIN,
@@ -34,6 +27,11 @@ from app.services.builtin_tools.ctem_admin import (
     build_ctem_admin_tools,
 )
 from app.services.ctem.cases import case_publish, intake_pause
+from app.services.ctem.scheduling import signal_purge as ctem_signal_purge
+from app.services.ctem.surface import attack_surface as ctem_attack_surface
+from app.services.ctem.surface import attack_surface as surface
+from app.services.ctem.ticketing import ticket_behaviors as ctem_ticket_behaviors
+from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
 NOW = datetime(2026, 11, 29, 6, 0, tzinfo=UTC)
 ORG = uuid.uuid4()

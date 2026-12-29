@@ -22,11 +22,11 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_cases as rules
-from app.services import ctem_gate_answer as gate_answer
-from app.services import ctem_ticket_ownership as ownership
-from app.services import ctem_ticketing as tk
 from app.services.ctem.cases import case_publish, remediation_preconditions
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.decisions import gate_answer
+from app.services.ctem.ticketing import ticket_ownership as ownership
+from app.services.ctem.ticketing import ticketing as tk
 from tests.test_ctem_case_tools import env  # noqa: F401
 from tests.test_ctem_gate_answer_by_meaning_6279 import _decision, _Session
 from tests.test_ctem_gate_answer_mobilize_handback_5892 import _answer, _no_open_keys, _waited  # noqa: F401
