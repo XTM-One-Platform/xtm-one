@@ -18,9 +18,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cve_software
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets import cve_software as ctem_cve_software
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 
 NOW = datetime(2026, 12, 16, 15, 0, tzinfo=UTC)
 

@@ -16,11 +16,12 @@ from typing import Any
 import pytest
 
 from app.models.ctem_signal import SCORES_DUE_KEY as DUE
-from app.services import ctem_case_loop, ctem_case_opening, ctem_cve_software
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
-from app.services.ctem.assets.device_versions import DeviceCheck
+from app.services.ctem.assets import cve_software as ctem_cve_software
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.cases import signal_admission
+from app.services.ctem.scoping import case_join, opening_pause
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.organization import profile as oc
 
 CVE = "CVE-2024-11477"
@@ -122,16 +123,16 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(ctem_cve_software, "cve_scores", scores)
     monkeypatch.setattr(ctem_cve_software, "cve_software", software)
     monkeypatch.setattr(ctem_cve_software, "cve_fixes", fixes)
-    monkeypatch.setattr(ctem_case_loop, "join_held_signal", none)
-    monkeypatch.setattr(ctem_case_loop, "join_threat_hits", none)
-    monkeypatch.setattr(ctem_case_opening, "is_on", off)
+    monkeypatch.setattr(case_join, "join_held_signal", none)
+    monkeypatch.setattr(case_join, "join_threat_hits", none)
+    monkeypatch.setattr(opening_pause, "is_on", off)
     return state
 
 
 async def _sighted(row: Any, *, db: Any = None, changed: bool = False) -> None:
     row.gate_fields_changed = changed
     with store.local_record_time_gate():
-        await store.evaluate_after_record(db or _db(), row, created=False)
+        await signal_admission.evaluate_after_record(db or _db(), row, created=False)
 
 
 KINDS = pytest.mark.parametrize("kind", ["relationship:has", "vulnerability"])
