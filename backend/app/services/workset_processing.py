@@ -86,6 +86,7 @@ import json
 import logging
 import re
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -93,11 +94,12 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 
 from app.core.cancellation import run_cleanup_to_completion
+from app.core.config import settings
 from app.core.utils import format_exception_message
 from app.llm.cut_answers import chat_retrying_a_cut
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Coroutine, Iterable
+    from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -503,7 +505,6 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
     *write* transaction. The reservation holds the row for one statement, and
     an interrupted pass keeps what it finished.
     """
-    from app.core.database import async_session
     from app.models.knowledge_base import KnowledgeDocument
     from app.services.workset import is_lock_conflict
 
@@ -531,7 +532,7 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
         if verdict == "wait":
             return False
         await _promote_the_fully_derived(parsed_id)
-        async with async_session() as db:
+        async with _pass_session() as db:
             pending = await _load_pending(db, parsed_id)
             if not pending:
                 return False
@@ -562,7 +563,7 @@ async def run_auto_pass(document_id: str | uuid.UUID) -> bool:
         # those rows), so the postcondition below sees the truth.
         retry_scheduled = await _schedule_or_fail_deferred(parsed_id, processed, deferred, retry_key)
 
-        async with async_session() as db:
+        async with _pass_session() as db:
             touched = []
             await _lock_worksets(db, [target.workset_id for target in processed])
             for target in _in_lock_order(processed):
@@ -676,10 +677,9 @@ async def _process_one(
 
     A deferral is entered in *deferred* the moment it is committed.
     """
-    from app.core.database import async_session
     from app.services.workset import _settle_without_content
 
-    async with async_session() as db:
+    async with _pass_session() as db:
         pair = await _reload(db, target)
         if pair is None or not _still_needs_the_pass(pair[1]):
             # Another pass over the same document, or an agent, got there
@@ -758,7 +758,6 @@ async def _schedule_budget_resume_or_fail(target: _Target, document_id: uuid.UUI
     the queue is unreachable the item is failed with the budget's message,
     the rule every deferral keeps: no row waits on nothing.
     """
-    from app.core.database import async_session
     from app.services.workset import fail_item
 
     delay = int((resets_at - datetime.now(UTC)).total_seconds()) + 5
@@ -770,7 +769,7 @@ async def _schedule_budget_resume_or_fail(target: _Target, document_id: uuid.UUI
         document_id,
         target.item_id,
     )
-    async with async_session() as db:
+    async with _pass_session() as db:
         pair = await _reload(db, target, lock=True)
         if pair is not None and _still_needs_the_pass(pair[1]):
             await fail_item(
@@ -868,7 +867,6 @@ async def _schedule_or_fail_deferred(
     the SMALLEST of their attempts: sharing the largest would delay an item
     past its own policy.
     """
-    from app.core.database import async_session
     from app.services.workset import fail_item
 
     if not deferred:
@@ -885,7 +883,7 @@ async def _schedule_or_fail_deferred(
         document_id,
         len(deferred),
     )
-    async with async_session() as db:
+    async with _pass_session() as db:
         await _lock_worksets(db, [target.workset_id for target in processed if target.item_id in deferred])
         for target in _in_lock_order(processed):
             if target.item_id not in deferred:
@@ -963,7 +961,6 @@ async def _rescue_interrupted(
     by this pass's finished items, or by the rescue failing a last attempt -
     since nothing else would.
     """
-    from app.core.database import async_session
     from app.services.workset import _settle_without_content
 
     interrupted = _Verdict(
@@ -991,7 +988,7 @@ async def _rescue_interrupted(
             # promotion the pass opens with is re-run here: an interruption in
             # it would otherwise leave them waiting on nothing.
             await _promote_the_fully_derived(document_id)
-            async with async_session() as db:
+            async with _pass_session() as db:
                 targets = _targets_of(await _load_pending(db, document_id))
             if not targets:
                 return
@@ -1030,7 +1027,7 @@ async def _rescue_interrupted(
         if (unfinished or owed) and not requeued:
             deferred = await _in_one_transaction(_record)
             await _schedule_or_fail_deferred(document_id, targets, deferred, retry_key)
-        async with async_session() as db:
+        async with _pass_session() as db:
             touched = []
             for target in targets:
                 pair = await _reload(db, target)
@@ -1248,10 +1245,9 @@ async def _charge_retry(workset_id: uuid.UUID) -> str | None:
     across a model call. A database failure here propagates to the
     pass's rescue, as one in the prepare step does.
     """
-    from app.core.database import async_session
     from app.models.workset import Workset
 
-    async with async_session() as db:
+    async with _pass_session() as db:
         workset = await db.get(Workset, workset_id)
         if workset is None:
             # Deleted during the call: the write step drops the item's verdict
@@ -1395,7 +1391,6 @@ async def fail_items_left_unscheduled(document_id: str | uuid.UUID) -> int:
     itself back on the queue: a row may only wait on a scheduled retry.
     Never raises.
     """
-    from app.core.database import async_session
     from app.services.workset import fail_item
 
     try:
@@ -1404,7 +1399,7 @@ async def fail_items_left_unscheduled(document_id: str | uuid.UUID) -> int:
         return 0
 
     try:
-        async with async_session() as db:
+        async with _pass_session() as db:
             pending = await _load_pending(db, parsed_id)
             for workset, item in pending:
                 await fail_item(
@@ -1437,6 +1432,39 @@ _COULD_NOT_QUEUE_ERROR = (
 )
 
 
+#: Share of the process's connection pool the passes hold together: one transaction per this many connections.
+_POOL_SHARE_DIVISOR = 5
+
+# The slots of :func:`_pass_session` and the event loop they serve.
+_transaction_slots: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+
+
+def _slots() -> asyncio.Semaphore:
+    global _transaction_slots
+    loop = asyncio.get_running_loop()
+    if _transaction_slots is None or _transaction_slots[0] is not loop:
+        pool = int(settings.db_pool_size) + int(settings.db_max_overflow)
+        _transaction_slots = (loop, asyncio.Semaphore(max(1, pool // _POOL_SHARE_DIVISOR)))
+    return _transaction_slots[1]
+
+
+@asynccontextmanager
+async def _pass_session() -> AsyncIterator[AsyncSession]:
+    """A session for one short transaction of a pass, within the passes' share of the pool.
+
+    A large ingest queues a pass per document, and the passes over one workset
+    wait for its row lock with a connection in hand: unbounded, they take every
+    connection of the process while one of them works (#7308). The wait for a
+    slot holds no connection. Only the transactions are bounded, never the model
+    calls between them. Never nested: a transaction that waited for a second
+    slot could wait for itself.
+    """
+    from app.core.database import async_session
+
+    async with _slots(), async_session() as db:
+        yield db
+
+
 async def _in_one_transaction[T](step: Callable[[AsyncSession], Awaitable[T]]) -> T:
     """Run *step*, which commits, on a session of its own.
 
@@ -1447,10 +1475,9 @@ async def _in_one_transaction[T](step: Callable[[AsyncSession], Awaitable[T]]) -
     a writer that does not follow it.
     """
     from app.api.v1.helpers import run_with_deadlock_retry
-    from app.core.database import async_session
 
     async def _attempt() -> T:
-        async with async_session() as db:
+        async with _pass_session() as db:
             return await step(db)
 
     return await run_with_deadlock_retry(_attempt, max_retries=_DEADLOCK_ATTEMPTS, label="the workset auto pass")
@@ -1547,10 +1574,9 @@ async def _embedding_verdict(document_id: uuid.UUID) -> str | None:
     attempt's pass settles the items. ``error`` with no retry coming never
     will be searchable.
     """
-    from app.core.database import async_session
     from app.models.knowledge_base import KnowledgeDocument
 
-    async with async_session() as db:
+    async with _pass_session() as db:
         document = await db.get(KnowledgeDocument, document_id)
     if document is None:
         return None
@@ -1575,7 +1601,6 @@ async def _fail_items_behind_unembeddable_document(document_id: uuid.UUID) -> No
     ended - so a page an item was skipped on (finished meanwhile) is never
     read again and the loop ends.
     """
-    from app.core.database import async_session
     from app.models.workset import WORKSET_ITEM_PENDING_STATUS, Workset, WorksetItem
 
     after: uuid.UUID | None = None
@@ -1588,7 +1613,7 @@ async def _fail_items_behind_unembeddable_document(document_id: uuid.UUID) -> No
         if after is not None:
             conditions.append(WorksetItem.id > after)
         try:
-            async with async_session() as db:
+            async with _pass_session() as db:
                 page = list(
                     (
                         await db.execute(
@@ -1632,7 +1657,6 @@ async def settle_items_behind_abandoned_retries(*, limit: int = _SETTLE_PAGE_ITE
     from sqlalchemy import false, or_
 
     from app.core.config import settings as app_settings
-    from app.core.database import async_session
     from app.models.knowledge_base import KnowledgeDocument
     from app.models.workset import WORKSET_ITEM_PENDING_STATUS, Workset, WorksetItem
 
@@ -1651,7 +1675,7 @@ async def settle_items_behind_abandoned_retries(*, limit: int = _SETTLE_PAGE_ITE
             )
         )
     try:
-        async with async_session() as db:
+        async with _pass_session() as db:
             item_ids = list(
                 (
                     await db.execute(
@@ -1707,7 +1731,6 @@ async def run_pass_for_unqueued_items(item_ids: list[uuid.UUID]) -> None:
     An item whose borrowed document was deleted meanwhile is decided last
     (:func:`_settle_items_without_a_document`).
     """
-    from app.core.database import async_session
     from app.models.knowledge_base import KnowledgeDocument
     from app.models.workset import WORKSET_ITEM_PENDING_STATUS, Workset, WorksetItem
 
@@ -1715,7 +1738,7 @@ async def run_pass_for_unqueued_items(item_ids: list[uuid.UUID]) -> None:
     if not wanted:
         return
     try:
-        async with async_session() as db:
+        async with _pass_session() as db:
             rows = (
                 await db.execute(
                     select(WorksetItem.id, KnowledgeDocument)
@@ -1770,12 +1793,11 @@ async def _settle_items_without_a_document(item_ids: list[uuid.UUID]) -> None:
     decides an item with no content: ``ready`` with both values, otherwise
     failed.
     """
-    from app.core.database import async_session
     from app.models.workset import WORKSET_ITEM_PENDING_STATUS, Workset, WorksetItem
     from app.services.workset import _settle_without_content
 
     try:
-        async with async_session() as db:
+        async with _pass_session() as db:
             rows = (
                 await db.execute(
                     select(WorksetItem.workset_id, WorksetItem.id)
@@ -1892,11 +1914,10 @@ async def _pass_for_unqueued(document_id: uuid.UUID, item_ids: set[uuid.UUID]) -
     its pass scheduled. Only *item_ids* are failed when the pass cannot be
     queued: they are the ones this ingest left waiting.
     """
-    from app.core.database import async_session
     from app.services.workset import fail_item
 
     await _promote_the_fully_derived(document_id)
-    async with async_session() as db:
+    async with _pass_session() as db:
         waiting = [pair for pair in await _load_pending(db, document_id) if not pair[1].attempt_count]
     if not waiting:
         return

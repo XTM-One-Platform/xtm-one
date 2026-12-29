@@ -1405,7 +1405,7 @@ def _spawn_cancels(scopes: list[dict[str, Any]]) -> None:
         for scope in scopes:
             with suppress(Exception):
                 async with async_session() as own_db:
-                    await cancel_outstanding_for(own_db, **scope)
+                    await cancel_outstanding_for(own_db, **scope, release_connection=True)
                     await own_db.commit()
 
     _bg = asyncio.create_task(_run())
@@ -1871,6 +1871,7 @@ async def cancel_outstanding_for(
     integration_id=None,
     delegation_id=None,
     submitted_before=None,
+    release_connection: bool = False,
 ) -> CancelOutcome:
     """Cancel unconcluded partner tasks in scope. FR-005.
 
@@ -1890,7 +1891,15 @@ async def cancel_outstanding_for(
 
     Best-effort per task: a partner that cannot be told must not turn a
     teardown into a failure of its own.
+
+    ``release_connection`` is for a caller whose session holds nothing but this
+    work: *db* is committed before each partner call, so a slow partner does
+    not pin a pooled connection for its whole timeout, one after the other
+    (#7308), and a row is concluded as soon as its partner answered. A caller
+    with staged work or a row lock to keep (the owed-cancel sweep) leaves it off.
     """
+    from app.core.database import release_db_connection_before_loop
+
     cancelled = 0
     concluded = 0
     for row, integration in await _outstanding_rows(
@@ -1910,6 +1919,8 @@ async def cancel_outstanding_for(
                 row.partner_task_id,
             )
         else:
+            if release_connection:
+                await release_db_connection_before_loop(db)
             try:
                 await cancel(integration, target, row.partner_task_id)
                 told = True

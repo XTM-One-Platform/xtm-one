@@ -13,6 +13,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import release_db_connection_before_loop
 from app.core.failures import FailureKind, failure
 from app.integrations.providers.opencti import systems
 from app.services.inventory.connectors.reading import (
@@ -42,6 +43,7 @@ async def _read_opencti(
             error=failure("OpenCTI: not connected, or no token for this administrator", FailureKind.NO_CREDENTIAL)
         )
     base_url, headers = creds
+    await release_db_connection_before_loop(db)  # never kept across the source's calls (#7308)
     result = ReadResult()
     async with _client(headers, timeout=30) as client:
         if section == "pirs":

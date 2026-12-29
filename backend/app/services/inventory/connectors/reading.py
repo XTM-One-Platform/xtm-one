@@ -21,6 +21,7 @@ from typing import Any, Protocol, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import release_db_connection_before_loop
 from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.source_catalog import inventory_source
@@ -175,6 +176,8 @@ class CredentialReader(SourceReader):
         token, reason = await self.credential(db, user_id, source)
         if not token:
             return ReadResult(error=failure(f"{source}: {reason}", reason))
+        # The read is the source's own calls, minutes on a large estate: no connection waits for it (#7308).
+        await release_db_connection_before_loop(db)
         found = await self.assets(token, source, filters)
         result = checked_rows(found, source=source, noun=self.noun)
         result.software_error = found.software_error if result.software_unread else ""

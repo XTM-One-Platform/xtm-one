@@ -13,6 +13,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import release_db_connection_before_loop
 from app.core.failures import FailureKind, failure
 from app.integrations.providers.openaev import inventory_reads, paths
 from app.services.inventory.connectors.reading import (
@@ -57,6 +58,7 @@ async def _read_openaev(
             error=failure("OpenAEV: not connected, or no token for this administrator", FailureKind.NO_CREDENTIAL)
         )
     base_url, headers = creds
+    await release_db_connection_before_loop(db)  # never kept across the source's calls (#7308)
     text = str(filters.get("search") or "").strip()
     if section == "assets":
         asset_ids = None

@@ -10755,6 +10755,17 @@ async def execute_assignment_run(
                 )
 
 
+async def _settle_gate_on(db: AsyncSession | None) -> None:
+    """Have the gate answered on the caller's own connection before the refusals below ask it on theirs.
+
+    A burst of triggers whose callers are mid-transaction would otherwise each
+    wait for a second connection on a cache miss (#7308).
+    """
+    from app.services.agentic_gate import settle_on_held_connection
+
+    await settle_on_held_connection(db)
+
+
 async def _refuse_if_ai_disabled(assignment: Assignment) -> None:
     """Refuse this trigger when AI is off here: switched off by an
     administrator, or not licensed - Community Edition. Raises; never
@@ -11024,6 +11035,7 @@ async def trigger_assignment(
         from app.services.dashboard_refresh import hear_integration_event
 
         await hear_integration_event(trigger_context)
+    await _settle_gate_on(db)
     await _refuse_if_ai_disabled(assignment)
     await _refuse_if_group_ai_disabled(_run_person(assignment, triggered_by_user_id, agent))
     payload = _with_partner_scope(payload)
@@ -11888,6 +11900,7 @@ async def trigger_or_queue_assignment(
     Commits the session on every path (the advisory lock must not outlive the
     call), exactly like ``trigger_assignment``.
     """
+    await _settle_gate_on(db)
     await _refuse_if_ai_disabled(assignment)
     await _refuse_if_group_ai_disabled(_run_person(assignment, None, agent))
     # Before any path: a delivery folded into a waiting run merges its payload.

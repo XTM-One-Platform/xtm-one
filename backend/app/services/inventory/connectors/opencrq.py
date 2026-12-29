@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import release_db_connection_before_loop
 from app.core.failures import failure
 from app.integrations.providers.opencrq import primary_assets, supporting_assets
 from app.services.inventory.connectors.reading import (
@@ -55,6 +56,7 @@ async def _read_opencrq(db: AsyncSession, user_id: str, filters: dict[str, Any])
     if isinstance(connection, str):
         return ReadResult(error=failure(f"OpenCRQ: {connection}", connection))
     base_url, headers = connection
+    await release_db_connection_before_loop(db)  # never kept across the source's calls (#7308)
     tenant, err = await _resolve_tenant(base_url, headers, str(filters.get("tenant_id") or ""))
     if err:
         return ReadResult(error=failure(f"OpenCRQ: {err}", err))
@@ -64,6 +66,7 @@ async def _read_opencrq(db: AsyncSession, user_id: str, filters: dict[str, Any])
     level = str(filters.get("min_criticality") or "")
     # #5263: a primary asset an outbound sync created is XTM One's own row, never read back (no echo loop).
     pushed = await pushed_primary_asset_ids(db)
+    await release_db_connection_before_loop(db)
     rows = [
         j
         for j in (primary_assets.opencrq_primary_asset(a, level) for a in primary if str(a.get("id")) not in pushed)
@@ -84,6 +87,7 @@ async def _read_opencrq_assets(db: AsyncSession, user_id: str, filters: dict[str
     if isinstance(connection, str):
         return ReadResult(error=failure(f"OpenCRQ: {connection}", connection))
     base_url, headers = connection
+    await release_db_connection_before_loop(db)  # never kept across the source's calls (#7308)
     tenant, err = await _resolve_tenant(base_url, headers, str(filters.get("tenant_id") or ""))
     if err:
         return ReadResult(error=failure(f"OpenCRQ: {err}", err))

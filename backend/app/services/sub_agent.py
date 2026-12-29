@@ -1905,7 +1905,8 @@ async def _cancel_partner_tasks(db, conv_uuid, conversation_id: str, stopped_at:
             exc_info=True,
         )
     try:
-        await cancel_outstanding_for(db, conversation_ref=conv_uuid, submitted_before=stop)
+        # Its one caller has staged nothing yet: no connection is kept across the partner calls.
+        await cancel_outstanding_for(db, conversation_ref=conv_uuid, submitted_before=stop, release_connection=True)
     except Exception:
         logger.warning(
             "Could not cancel partner tasks for conversation %s",

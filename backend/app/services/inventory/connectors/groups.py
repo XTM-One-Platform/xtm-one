@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.core.database import release_db_connection_before_loop
 from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors import (
@@ -75,6 +76,7 @@ async def read_groups(db: Any, user_id: str, source: str, filters: dict[str, Any
         token, reason = await reader.credential(db, user_id)
         if not token:
             return GroupRead(error=failure(f"{source}: {reason}", reason))
+        await release_db_connection_before_loop(db)  # never kept across the source's calls (#7308)
         return await reader.read_groups(token, filters, limit=limit)
     except Exception as exc:  # reported, never guessed
         logger.warning("%s group read failed: %s", source, format_exception_message(exc))

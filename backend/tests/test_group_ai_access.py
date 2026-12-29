@@ -198,7 +198,7 @@ async def test_the_platform_switch_is_still_asked_first(disabled_group):
 def ai_on(monkeypatch):
     ai_state.prime_cache(True)
 
-    async def _licensed():
+    async def _licensed(*_a):
         return True, True
 
     monkeypatch.setattr(agentic_gate, "_licence_answer", _licensed)
