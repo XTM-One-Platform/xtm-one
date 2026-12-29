@@ -33,6 +33,20 @@ from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
 
+
+@pytest.fixture(autouse=True)
+def _no_graph_subscription_records(monkeypatch):
+    """Other integration tests record Graph subscriptions in the shared Redis for a minute.
+
+    A finding read from them can be gone by the next report of the same test.
+    """
+
+    async def _none(_redis):
+        return 0, []
+
+    monkeypatch.setattr(security_audit, "legacy_graph_subscription_assignments", _none)
+
+
 AUDIT = "/api/v1/security-audit"
 
 
