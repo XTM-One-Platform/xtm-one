@@ -208,6 +208,13 @@ LOSS_WINDOW_SECONDS = 3600.0
 CAUSE_READ_SECONDS = 5.0
 
 
+def commands_offered() -> bool:
+    """Whether the command and service tools are offered: the OpenSandbox backend runs commands, the local subprocess sandbox does not."""
+    from app.core.config import settings
+
+    return (getattr(settings, "custom_tool_sandbox", "auto") or "auto") == "opensandbox"
+
+
 @dataclass(frozen=True)
 class ResolvedCommand:
     """A command bound to the workspace: what runs, where, for how long, on which image."""
