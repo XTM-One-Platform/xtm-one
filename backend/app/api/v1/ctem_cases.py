@@ -21,6 +21,7 @@ import copy
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -32,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
 from app.core.config import settings
-from app.core.database import async_session, get_db
+from app.core.database import async_session, get_db, release_db_connection_before_loop
 from app.core.redis import redis_client
 from app.models.ctem_case import CASE_STATES, OPEN_STATES
 from app.models.ctem_signal import TRIGGER_PATHS
@@ -52,6 +53,7 @@ from app.services.ctem.cases import (
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import cases_store as store
 from app.services.ctem.core import access as ctem_access
+from app.services.ctem.core.shared_reads import SharedReads
 from app.services.ctem.core.verticals import normalize_vertical
 from app.services.ctem.decisions import case_gate_records_view as case_gates_view
 from app.services.ctem.reporting import case_audit_view, case_waits
@@ -392,6 +394,8 @@ async def list_ctem_cases(
 
     # Off the read (#3164): the check never changes this answer, the list re-reads on the frame.
     refresh.start_refresh_on_open(primary.id, str(user.id), vertical)
+    # #7315: no pooled connection is held while the read waits for its slot; the next statement takes one again.
+    await release_db_connection_before_loop(db)
     read = await _shared_list_read(
         _ListFilters(
             organization_id=primary.id,
@@ -673,6 +677,12 @@ async def _inventory_assets(
         raise HTTPException(status_code=404, detail=str(exc)) from None
 
 
+#: #7315: the reads of every case of the organization (the list, the overview, the measures) running at once on this
+#: worker, across every viewer: each holds all the cases, their members and their history in memory.
+WHOLE_READS_AT_ONCE = 4
+_whole_read_slots = asyncio.Semaphore(WHOLE_READS_AT_ONCE)
+
+
 @dataclass(frozen=True)
 class _ListRead:
     """Every row of one list read, sorted, with its counts, its view and its visibility (#4166)."""
@@ -748,7 +758,7 @@ async def _shared_list_read(filters: _ListFilters, *, continuation: bool = False
 
 async def _list_read_own_session(filters: _ListFilters) -> _ListRead:
     # The session the case page's detail reads open (#1986), defined below; tests swap it.
-    async with detail_session() as db:
+    async with _whole_read_slots, detail_session() as db:
         return await _list_read(db, filters)
 
 
@@ -1325,7 +1335,8 @@ async def ctem_loop_measures(
 
     Read from the case history and the origin signals the caller may read; a
     measure with no sample is ``null`` with a count of 0, never 0 hours. The
-    ``Server-Timing`` header names the time of each read (#3164).
+    ``Server-Timing`` header names the time of each read (#3164). Requests of one viewer that overlap
+    share one build (#7315).
     """
     _require_xtm_one()
     phases = view_of.start_timing()
@@ -1333,9 +1344,44 @@ async def ctem_loop_measures(
     primary = await get_primary(db)
     if primary is None:
         return {"vertical": vertical, "measures": measures.summarize([], {}, {})}
+    # The person's right is read on each request, never shared.
+    reader = await ctem_access.signal_reader(db, user)
+    organization_id, viewer = primary.id, str(user.id)
+    body = await _shared_body(
+        db,
+        ("measures", organization_id, viewer, vertical, reader),
+        lambda own: _measures_body(own, organization_id, viewer, vertical, reader),
+    )
+    response.headers["Server-Timing"] = view_of.server_timing(phases)
+    return body
+
+
+#: #7315: the overview and measures builds in flight on this worker, by route, organization, viewer and vertical.
+_shared_bodies: SharedReads[tuple[Any, ...], dict[str, Any]] = SharedReads()
+
+
+async def _shared_body(
+    db: AsyncSession, key: tuple[Any, ...], build: Callable[[AsyncSession], Awaitable[dict[str, Any]]]
+) -> dict[str, Any]:
+    """The answer of *build*, shared by the requests of *key* that overlap, at most :data:`WHOLE_READS_AT_ONCE` at once."""
+
+    async def own() -> dict[str, Any]:
+        async with _whole_read_slots, detail_session() as session:
+            return await build(session)
+
+    # No pooled connection is held while the build runs or waits for its slot: the builds need them.
+    await release_db_connection_before_loop(db)
+    if _shared_bodies.joins(key):
+        view_of.mark("build", "shared")
+    return await _shared_bodies.read(key, own)
+
+
+async def _measures_body(
+    db: AsyncSession, organization_id: uuid.UUID, viewer: str, vertical: str, reader: str | None
+) -> dict[str, Any]:
     async with view_of.timed("cases"):
-        cases = await store.list_cases(db, organization_id=primary.id, vertical=vertical)
-    view = await list_view(db, str(user.id), vertical)
+        cases = await store.list_cases(db, organization_id=organization_id, vertical=vertical)
+    view = await list_view(db, viewer, vertical)
     # Visibility only (#3164): the list row of each case was built and thrown away here.
     with view_of.timed_sync("visible"):
         seen = [case for case, rows in cases if view_of.visible_members(rows, view)]
@@ -1343,12 +1389,9 @@ async def ctem_loop_measures(
     async with view_of.timed("history"):
         events = await store.measure_events_of(db, ids)
     async with view_of.timed("observed"):
-        reader = await ctem_access.signal_reader(db, user)
-        observed = await signal_store.observed_by_case(db, ids, organization_id=primary.id, recorded_by=reader)
+        observed = await signal_store.observed_by_case(db, ids, organization_id=organization_id, recorded_by=reader)
     with view_of.timed_sync("summarize"):
-        body = {"vertical": vertical, "measures": measures.summarize(seen, events, observed)}
-    response.headers["Server-Timing"] = view_of.server_timing(phases)
-    return body
+        return {"vertical": vertical, "measures": measures.summarize(seen, events, observed)}
 
 
 @router.get("/overview")
@@ -1364,7 +1407,8 @@ async def ctem_cases_overview(
     (the oldest one), and the funnel step (OpenCTI vulnerabilities carried by an open case).
 
     Same visibility as the list, so each count equals the list it links to. One read of the
-    cases, one of the viewer's view and one of the history of every visible case.
+    cases, one of the viewer's view and one of the history of every visible case, shared by the
+    requests of one viewer that overlap (#7315).
     """
     _require_xtm_one()
     phases = view_of.start_timing()
@@ -1372,11 +1416,24 @@ async def ctem_cases_overview(
     primary = await get_primary(db)
     if primary is None:
         return {"vertical": vertical, **overview.empty()}
+    organization_id, viewer = primary.id, str(user.id)
+    body = await _shared_body(
+        db,
+        ("overview", organization_id, viewer, vertical),
+        lambda own: _overview_body(own, organization_id, viewer, vertical, phases),
+    )
+    response.headers["Server-Timing"] = view_of.server_timing(phases)
+    return body
+
+
+async def _overview_body(
+    db: AsyncSession, organization_id: uuid.UUID, viewer: str, vertical: str, phases: dict[str, float]
+) -> dict[str, Any]:
     async with view_of.timed("cases"):
-        cases = await store.list_cases(db, organization_id=primary.id, vertical=vertical)
+        cases = await store.list_cases(db, organization_id=organization_id, vertical=vertical)
     # The list's view (#2232): an older view while the new one builds, a build another pod holds
     # awaited within the short wait, a 503 only when the viewer has no view at all.
-    view = await list_view(db, str(user.id), vertical)
+    view = await list_view(db, viewer, vertical)
     seen = [case.id for case, rows in cases if view_of.visible_members(rows, view)]
     async with view_of.timed("history"):
         # The columns a position is read from (#4152): whole event rows of every visible case,
@@ -1384,9 +1441,8 @@ async def ctem_cases_overview(
         history = await store.position_events_of(db, seen)
     with view_of.timed_sync("build"):
         body = {"vertical": vertical, **overview.build(cases, view, history)}
-    response.headers["Server-Timing"] = view_of.server_timing(phases)
-    # The same phases in the logs (#4152), as the list page: the overview is read from them.
-    logger.info("CTEM cases: overview of %s: %s (%d cases)", user.id, view_of.server_timing(phases), len(seen))
+    # The same phases in the logs (#4152), as the list page: the overview is read from them, one line a build.
+    logger.info("CTEM cases: overview of %s: %s (%d cases)", viewer, view_of.server_timing(phases), len(seen))
     return body
 
 

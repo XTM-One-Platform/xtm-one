@@ -2504,6 +2504,12 @@ they are not drawn rather than estimated from one page of the list.
 
 ### 7.6 Cases in motion on the command center and the stage pages (#1621)
 
+The overview and `GET /ctem-cases/measures` read every case of the organization. The
+requests of one viewer that overlap (a page reloaded before it answered) share one build
+(`services/ctem/core/shared_reads.py`), and at most `WHOLE_READS_AT_ONCE` of these builds
+and of the list's shared reads run at once on a worker (#7315). Nothing is kept once a
+build ends: a request that arrives after it reads again.
+
 `GET /ctem-cases/overview` (`services/ctem/reporting/cases_overview.py`) rolls up the
 cases the caller sees, with the list's visibility rule, so each count equals
 the list it links to: `counts` by status, `open`, per CTEM phase (`phases`,
