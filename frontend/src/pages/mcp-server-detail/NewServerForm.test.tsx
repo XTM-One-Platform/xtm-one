@@ -99,6 +99,17 @@ describe("NewServerForm preset notes", () => {
   });
 });
 
+describe("NewServerForm OAuth client fields (#7230)", () => {
+  // An empty field that says "Registered automatically" is false when registration is off,
+  // and a sentence is cut in the half-width field: the help line and the tooltip explain it.
+  it("leaves the client ID and secret fields empty, with no placeholder", () => {
+    openPreset("QuotaPath");
+    for (const label of [/^Client ID/, /^Client Secret/]) {
+      expect(screen.getByLabelText(label, { selector: "input" }).getAttribute("placeholder")).toBeNull();
+    }
+  });
+});
+
 describe("NewServerForm refused header", () => {
   const REASON = 'Invalid HTTP header name "X...": it contains a space.';
 

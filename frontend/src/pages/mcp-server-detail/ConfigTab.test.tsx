@@ -157,17 +157,17 @@ describe("MCP server OAuth client: how the server got it (#7230)", () => {
     expect(LABELS.filter((text) => readView.queryByText(text))).toEqual([label]);
   });
 
-  it("asks for a client ID before authorizing only when the platform sets no client up by itself", () => {
+  it.each(["disconnected", "error"] as const)("gives one instruction on the OAuth card when the connection is %s", (oauth_status) => {
     const automatic = "No client credentials needed: this platform sets up its OAuth client when you authorize.";
-    const manual = "Enter a client ID before you authorize: automatic OAuth client registration is off on this platform.";
-    const none = server({ auth_mode: "oauth", oauth_status: "disconnected", has_client_id: false });
+    const manual = "Enter a client ID in the configuration above, then authorize. Automatic OAuth client registration is off on this platform.";
+    const press = oauth_status === "error" ? "Re-authorize to restore the connection." : "Click the button below to authorize this MCP server via OAuth.";
+    const none = server({ auth_mode: "oauth", oauth_status, has_client_id: false });
+    const shown = () => [automatic, manual, press].filter((text) => screen.queryByText(text));
     const { unmount } = renderWithProviders(<ConfigTab srv={none} canManage />);
-    expect(screen.getByText(automatic)).toBeTruthy();
-    expect(screen.queryByText(manual)).toBeNull();
+    expect(shown()).toEqual([automatic, press]);
     unmount();
     renderWithProviders(<ConfigTab srv={{ ...none, automatic_client_setup: false }} canManage />);
-    expect(screen.getByText(manual)).toBeTruthy();
-    expect(screen.queryByText(automatic)).toBeNull();
+    expect(shown()).toEqual([manual]);
   });
 });
 

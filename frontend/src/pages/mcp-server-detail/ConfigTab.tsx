@@ -520,7 +520,7 @@ function ConfigurationCard({ srv, canManage }: { srv: MCPServer; canManage: bool
                   id="edit-server-client-secret"
                   label={t_i18n("Client Secret (optional)")}
                   helper={t_i18n("Only for a confidential client.")}
-                  info={t_i18n("The secret paired with the client ID, for a confidential client. Empty: a public client, or the one registered automatically.")}
+                  info={t_i18n("The secret paired with the client ID, for a confidential client. Empty: a public client, or a client this platform sets up.")}
                 >
                   <SecretField
                     id="edit-server-client-secret"
@@ -885,6 +885,10 @@ function SharedOAuthStatusCard({ srv, canManage }: { srv: MCPServer; canManage: 
   const isConnected = srv.oauth_status === "connected";
   const isError = srv.oauth_status === "error";
 
+  // With automatic registration off and no client, the button can only fail:
+  // the card asks for the client ID first.
+  const needsClientId = !srv.has_client_id && srv.automatic_client_setup === false;
+
   // Never point at a button the viewer does not have: a reader who cannot
   // manage this server is told who can act instead of being sent to a
   // "button below" that is not rendered for them.
@@ -895,9 +899,11 @@ function SharedOAuthStatusCard({ srv, canManage }: { srv: MCPServer; canManage: 
     ? t_i18n("The server is authenticated. Tokens are refreshed automatically.")
     : !canManage
       ? whoAuthorizes
-      : isError
-        ? t_i18n("Re-authorize to restore the connection.")
-        : t_i18n("Click the button below to authorize this MCP server via OAuth.");
+      : needsClientId
+        ? t_i18n("Enter a client ID in the configuration above, then authorize. Automatic OAuth client registration is off on this platform.")
+        : isError
+          ? t_i18n("Re-authorize to restore the connection.")
+          : t_i18n("Click the button below to authorize this MCP server via OAuth.");
 
   return (
     <Card>
@@ -951,11 +957,9 @@ function SharedOAuthStatusCard({ srv, canManage }: { srv: MCPServer; canManage: 
           </p>
         )}
 
-        {canManage && !srv.has_client_id && (
+        {canManage && !srv.has_client_id && !needsClientId && (
           <p className="content-compact text-default-secondary text-center">
-            {srv.automatic_client_setup === false
-              ? t_i18n("Enter a client ID before you authorize: automatic OAuth client registration is off on this platform.")
-              : t_i18n("No client credentials needed: this platform sets up its OAuth client when you authorize.")}
+            {t_i18n("No client credentials needed: this platform sets up its OAuth client when you authorize.")}
           </p>
         )}
       </CardContent>

@@ -532,7 +532,6 @@ export function NewServerForm() {
                     type={showSecrets ? "text" : "password"}
                     value={clientId}
                     onChange={(e) => setClientId(e.target.value)}
-                    placeholder={t_i18n("Registered automatically")}
                     className="font-mono-plex"
                   />
                 </SettingsField>
@@ -540,7 +539,7 @@ export function NewServerForm() {
                   id="new-server-client-secret"
                   label={t_i18n("Client Secret (optional)")}
                   helper={t_i18n("Only for a confidential client.")}
-                  info={t_i18n("The secret paired with the client ID, for a confidential client. Empty: a public client, or the one registered automatically.")}
+                  info={t_i18n("The secret paired with the client ID, for a confidential client. Empty: a public client, or a client this platform sets up.")}
                 >
                   <SecretField
                     id="new-server-client-secret"
@@ -548,7 +547,6 @@ export function NewServerForm() {
                     aria-describedby={settingsFieldHintId("new-server-client-secret")}
                     value={clientSecret}
                     onChange={setClientSecret}
-                    placeholder={t_i18n("Not needed for public clients")}
                   />
                 </SettingsField>
               </div>
