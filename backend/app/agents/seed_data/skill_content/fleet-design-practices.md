@@ -70,7 +70,7 @@ A worked minimal example: a triage member and a reporting member. The orchestrat
 ## 7. Decisions to people
 
 - When a decision belongs to a person, block the item with `needs_human` and an `ask`: `question` (one plain sentence), `context`, two to four `options` each with `key`, `label` and `effect`, `recommendation` (the key of one option), and `deadline` and `links` when they exist. No ids, timestamps or message ids in the readable fields: the platform refuses them. `recipient` names the person; by default the acting user, then the agent's owner, then administrators.
-- The person answers from the decision card (the item dialog, the bell, the channel card); the answer is stamped on the item, `needs_human` is cleared and the item reopens to its owner. A separate message asking the same thing, or a re-ask on a timer, only adds noise: the open card stays in the bell until answered.
+- The person answers from the decision card (the item dialog, the bell, the channel card); the answer is stamped on the item, `needs_human` is cleared and the item reopens to its owner. One exception: an option with `keeps_waiting` true records the answer and nothing runs, the item stays blocked. Leave it out when the option's effect promises any later work (a check, a state change, a message). A separate message asking the same thing, or a re-ask on a timer, only adds noise: the open card stays in the bell until answered.
 - Read "waiting on a person" live from the items; a hand-kept list goes stale.
 - The run that closes a loop also resolves the shared state and memory entries about it, in the same run.
 
