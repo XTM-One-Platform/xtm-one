@@ -21,11 +21,3 @@ export function openCaseAssets(c: Counts): number | null {
 export function caseAssetsSort(c: Counts): number | null {
   return openCaseAssets(c) ?? c.asset_count;
 }
-
-type Translate = (key: string, values?: Record<string, string | number>) => string;
-
-/** The cell: "2 of 29" once the case closed some devices, else its one count. */
-export function caseAssetsCell(c: Counts, t_i18n: Translate, format: (n: number | null) => string): string {
-  const open = openCaseAssets(c);
-  return open === null || open === c.asset_count ? format(c.asset_count) : t_i18n("{shown} of {total}", { shown: format(open), total: format(c.asset_count) });
-}
