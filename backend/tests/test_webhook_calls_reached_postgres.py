@@ -32,7 +32,8 @@ from app.models.ctem_signal_source import CtemSignalSource
 from app.models.integration import Integration
 from app.models.user import User
 from app.models.webhook_call import WebhookCall, WebhookCallCount
-from app.services import ctem_signal_inbox, webhook_call_reach, webhook_call_views, webhook_deliveries
+from app.services import webhook_call_reach, webhook_call_views, webhook_deliveries
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 from app.services.webhook_call_views import checked_filter
 from tests.inbound_webhook_world import SECRET, World, _github, _issue, _listener, _oauth_default, _post, _token
 from tests.inbound_webhook_world import _world as webhook_world

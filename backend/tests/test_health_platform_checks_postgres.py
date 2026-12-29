@@ -572,8 +572,8 @@ async def test_a_ticketing_project_the_integration_cannot_use_is_a_finding(monke
     """#2887, #5258: an unreachable project or a missing create permission warns; a valid one or none records nothing."""
     from types import SimpleNamespace
 
-    from app.services import ctem_ticket_behaviors as tb
-    from app.services import ctem_ticketing
+    from app.services.ctem.ticketing import ticket_behaviors as tb
+    from app.services.ctem.ticketing import ticketing as ctem_ticketing
     from app.services.organization import profile as oc
 
     integration = str(uuid.uuid4())

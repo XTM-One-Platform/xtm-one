@@ -1166,7 +1166,7 @@ _NOT_LICENSE_CERTIFICATES: frozenset[str] = frozenset(
         # A user's own mutual TLS client certificate for an OpenAPI integration.
         "app/integrations/client_certificate.py",
         # The key type of an internet host's certificate a surface provider (Censys) returns.
-        "app/services/ctem_surface_crypto.py",
+        "app/services/ctem/surface/surface_crypto.py",
     }
 )
 

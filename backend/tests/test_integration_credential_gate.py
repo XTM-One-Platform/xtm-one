@@ -246,12 +246,12 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # administrator declared as the organization's ticketing target, for its
         # owner (integration.user_id); the token only finds, opens, updates and
         # reads the CTEM case tickets of that target (adapter_for).
-        "services/ctem_ticketing.py",
+        "services/ctem/ticketing/ticketing.py",
         # CTEM attack surface pass (#1110): the one provider integration an administrator
         # declared in the profile (attack_surface.integration), for its owner
         # (integration.user_id); the token only reads the outside view of the owned
         # domains and address ranges (reader_for).
-        "services/ctem_attack_surface.py",
+        "services/ctem/surface/attack_surface.py",
         # The one walk of every scheduled CTEM read (#7208): each connected integration the signal
         # sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the token
         # goes to the provider's own reader, which only reads.
@@ -276,7 +276,7 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the
         # token only reads the open Dependabot and code scanning alerts and the GitLab dependency
         # vulnerabilities (read_code_findings, read-only), apart from every inventory sync.
-        "services/ctem_code_findings_sync.py",
+        "services/ctem/sources/code_findings_sync.py",
         # CTEM case re-test (#6849): to scope and start one test, an integration the acting agent holds
         # with write access, for the person the turn or run acts for (acting_token, after the case's
         # validation gate); to read that run's result, the same integration for its owner.
@@ -285,17 +285,17 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # delivery came through, for its owner (integration.user_id); the token only
         # reads the delivered scenario's assertion flag (stamp_reachability_assertion). The state pass
         # (#6858) lists the open findings and reads one finding as its reader_ids (reader_connection).
-        "services/ctem_openaev_events.py",
+        "services/ctem/cases/openaev_events.py",
         # CTEM evidence health pass (#1161): the one OpenCRQ integration an administrator
         # declared in the profile (evidence_health.integration), for the run-as user an
         # administrator picked (evidence_health.run_as_user_id, checked by
         # module_run_as.integration_refusal, #2739), else its owner (integration.user_id);
         # the token only reads the evidence health of the tenant's risk scenarios (reader_for).
-        "services/ctem_evidence_health.py",
+        "services/ctem/sources/evidence_health.py",
         # CTEM purge resync (#2578): the Aikido and GitHub integrations visible to the
         # administrator who started the purge (integration_visible_filter), with a token
         # minted for that administrator; it only lists open issues and Dependabot alerts.
-        "services/ctem_signal_resync.py",
+        "services/ctem/scheduling/signal_resync.py",
         # CTEM control members (#5584): each connected Defender integration of the platform whose
         # intake is on, for its owner (integration.user_id); the token only reads the devices failing
         # one control (the secure configuration assessment of a scid, the machines of a health state).
@@ -333,7 +333,7 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         "services/inventory/connectors/sentinelone.py",
         # The data context of a post-quantum case (#3879): the Purview integrations visible
         # to the caller (integration_visible_filter), a token minted for that caller, read only.
-        "services/ctem_data_context_loop.py",
+        "services/ctem/cases/data_context_loop.py",
         # The OpenCTI identity link and PIR sync of tracked organizations (#9157
         # M3): the company-managed OpenCTI visible to the administrator who runs
         # it (integration_visible_filter), a token minted for that administrator.
