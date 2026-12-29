@@ -3525,7 +3525,9 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
     gate_changed = gate_changed and row.state in GATED_STATES and not dismissed(row)
     # #5238: a ``version_not_affected`` discard too: the asset may now report a version below the fix.
     if not created and not re_decided_on_sighting(row) and not gate_changed:
-        return pending  # any other re-sighting raises nothing (#1409)
+        # Any other re-sighting raises nothing (#1409), but for a device the check that closed its case left out (#7279).
+        await ctem_case_loop.reopen_on_sighting(db, row, events=pending)
+        return pending
 
     def recorded(verdict: str | None) -> None:
         # ctem_signal.recorded first (#1409), with the gate's first verdict, then the case events.

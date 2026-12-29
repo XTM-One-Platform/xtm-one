@@ -422,19 +422,9 @@ async def _assets_of(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     """
     if case.remediation_kind in VERSION_KINDS and (case.state, case.resolution_kind) != ("resolved", "fixed"):
         return None
-    from app.models.ctem_case import CtemCaseIssue
-    from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_asset_table as table
-    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-    from app.services.ctem_case_signal_devices import signal_names
 
-    signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
-    named = await signal_names(db, case.organization_id, signals)
-    member = select(CtemCaseIssue.external_id).where(
-        CtemCaseIssue.case_id == case.id, CtemCaseIssue.source == SIGNAL_SOURCE, CtemCaseIssue.open.is_(False)
-    )
-    closed = set((await db.execute(member)).scalars().all())
-    issues = [{**issue, "source": SIGNAL_SOURCE} for issue in named.issues(closed)]
+    issues, _signals = await table.signal_issues(db, case)
     return await table.affected_for_case(db, case, {"issues": issues})
 
 

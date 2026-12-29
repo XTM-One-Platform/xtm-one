@@ -32,6 +32,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -915,6 +916,29 @@ def _reported_open(row: Mapping[str, Any]) -> bool:
     return any(s["state"] in ("open", "listed") for s in row.get("sources") or ()) or any(
         _sub_state(o) == "exposed" for o in row.get("other_products") or ()
     )
+
+
+def open_at_source(row: Mapping[str, Any]) -> bool:
+    """Whether a source still reports *row* open for the flaw of the case, on any product (pure, #6338)."""
+    return row["state"] != "accepted" and (
+        (row["state"] == "exposed" and any(s["state"] == "open" for s in row["sources"]))
+        or any(o["state"] == "exposed" for o in row["other_products"])
+    )
+
+
+def still_exposed(row: Mapping[str, Any], *, open_member: bool) -> bool:
+    """Whether a pass that leaves *row* out may not close the case (pure, #7279).
+
+    A source reports it open, or it is a device of the case and its state is ``exposed``. A device no finding and no
+    reading speaks for rests on the member that names it (*open_member*). One a source stopped listing, or whose old
+    reading alone is below the fix, is no proof of a current exposure.
+    """
+    if open_at_source(row):
+        return True
+    if row["state"] in SETTLED_STATES or not on_case(row) or row.get("inferred"):
+        return False
+    unread = row["state"] in {"no_data", "to_check", "fix_unknown"} and not row["sources"] and not row["other_products"]
+    return row["state"] == "exposed" or (open_member and unread)
 
 
 def _dropped(row: Mapping[str, Any]) -> bool:
@@ -2015,17 +2039,9 @@ def fold(
 
     # #6338: one count, from the rows: a row a source still reports open for this CVE, on any product.
     def _open_count(group: list[dict[str, Any]]) -> int:
-        return sum(
-            1
-            for r in group
-            if r["state"] != "accepted"
-            and (
-                (r["state"] == "exposed" and any(s["state"] == "open" for s in r["sources"]))
-                or any(o["state"] == "exposed" for o in r["other_products"])
-            )
-        )
+        return sum(1 for r in group if open_at_source(r))
 
-    open_at_source = _open_count(ordered)
+    open_count = _open_count(ordered)
     fix_label = None
     if fix and len(product_names) <= 1:
         fix_label = f"{product_names[0]} {_fix_text(fix)}" if product_names else _fix_text(fix)
@@ -2055,9 +2071,9 @@ def fold(
             "providers": sorted(p for p in ids_only if p != "inventory"),
         },
         "sources_unread": sorted({str(s) for s in sources_unread if s}),
-        "open_at_source": open_at_source,
+        "open_at_source": open_count,
         # #6307: the page never shows a closed case over an open finding without saying so; #6302 owns the rule.
-        "state_conflict": bool(case_state in _CLOSED_STATES and open_at_source > 0),
+        "state_conflict": bool(case_state in _CLOSED_STATES and open_count > 0),
         "state_counts": {s: sum(1 for r in of_case if r["state"] == s) for s in STATES},
         # #6724: the devices listed beside the case: on none of its issues, not on its ticket, and not covered by a risk
         # accepted on it. ``unread``: the case names more devices than one read holds, so the inventory added none.
@@ -2450,6 +2466,126 @@ async def affected_for_case(
         # #5772: the members still affected, so a header can say "N members, 0 affected".
         affected["affected_count"] = sum(1 for a in affected.get("assets") or [] if a.get("affected"))
     return affected
+
+
+@dataclass(frozen=True)
+class CaseDevice:
+    """One device of a case, as its asset table reads it (#7279)."""
+
+    name: str
+    asset_id: str | None
+    #: Its folded names, its own first.
+    names: frozenset[str]
+    exposed: bool
+    #: When a source last listed it: the newest of its open findings and of the open members that name it.
+    seen: str | None
+    row: Mapping[str, Any]
+
+
+async def signal_issues(
+    db: AsyncSession, case: Any, *, sighted: uuid.UUID | None = None
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The issues the signals of *case* make with no viewer, and the signals by id: the input of :func:`affected_for_case`.
+
+    One a source closed is closed; *sighted* is a signal its source has just listed.
+    """
+    from app.models.ctem_case import CtemCaseIssue
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem.signals.case_link import SIGNAL_SOURCE
+    from app.services.ctem_case_signal_devices import signal_names
+
+    signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
+    named = await signal_names(db, case.organization_id, signals)
+    member = select(CtemCaseIssue.external_id).where(
+        CtemCaseIssue.case_id == case.id, CtemCaseIssue.source == SIGNAL_SOURCE, CtemCaseIssue.open.is_(False)
+    )
+    closed = set((await db.execute(member)).scalars().all()) - {str(sighted)}
+    return [{**issue, "source": SIGNAL_SOURCE} for issue in named.issues(closed)], {str(s.id): s for s in signals}
+
+
+async def device_rows(db: AsyncSession, case: Any, *, sighted: uuid.UUID | None = None) -> list[CaseDevice] | None:
+    """The devices of *case* and which are still exposed (#7279), read off its table with no viewer; ``None``: unread.
+
+    An OpenCTI member names no device: OpenCTI may relate a flaw to a version nobody runs.
+    """
+    from app.services.ctem_case_devices import NAMES_NO_ASSET
+
+    try:
+        async with db.begin_nested():
+            issues, signals = await signal_issues(db, case, sighted=sighted)
+            affected = await affected_for_case(db, case, {"issues": issues})
+        answer = (await read(db, case, affected))["asset_table"]
+    except Exception:  # the caller says the devices were not read, never that none is exposed
+        logger.warning("CTEM case devices unread for case %s", getattr(case, "id", None), exc_info=True)
+        return None
+    if answer["findings_unread"]:
+        return None
+    listed: dict[str, str] = {}
+    aliases: dict[str, set[str]] = {}
+    for issue in issues:
+        signal = signals[issue["external_id"]]
+        for name in issue["assets"]:
+            key = folded_text.fold(name)
+            aliases.setdefault(key, set()).update(map(folded_text.fold, issue["asset_aliases"].get(name) or ()))
+            if issue["open"] and str(signal.source_provider or "").lower() not in NAMES_NO_ASSET:
+                listed[key] = max(listed.get(key, ""), case_findings.stamp(signal.last_seen_at) or "")
+    out: list[CaseDevice] = []
+    for row in answer["rows"]:
+        own = folded_text.fold(row["name"])
+        names = {own, *aliases.get(own, ()), *(folded_text.fold(a) for a in row.get("aliases") or ())}
+        dates = [listed[n] for n in names if n in listed]
+        dates += [str(s["last_seen"]) for s in _every_source(row) if s["state"] == "open" and s.get("last_seen")]
+        out.append(
+            CaseDevice(
+                name=str(row["name"]),
+                asset_id=row["asset_id"],
+                names=frozenset(names),
+                exposed=still_exposed(row, open_member=any(n in listed for n in names)),
+                seen=max(filter(None, dates), default=None),
+                row=row,
+            )
+        )
+    return out
+
+
+async def named_by(
+    db: AsyncSession, organization_id: uuid.UUID, devices: Sequence[CaseDevice], entry: Mapping[str, Any]
+) -> set[str]:
+    """The names of the *devices* that the check *entry* names (#7279), whatever name it gives them.
+
+    The inventory compares them, a hostname and its FQDN included. A name it does not hold is compared as written,
+    and a short name with the one device of the case that carries it as its host.
+    """
+    from app.services import ctem_case_check_evidence as evidence
+    from app.services.ctem.cases import pass_coverage
+    from app.services.ctem_settled_devices import Devices, devices_covered
+
+    ids, names = pass_coverage.names_of(entry)
+    said = {folded_text.fold(n) for n in names}
+    out: set[str] = set()
+    for device in devices:
+        if evidence.of_another(entry, device.row, {evidence.name_key(n) for n in device.names}):
+            continue
+        if device.asset_id in ids or device.asset_id in said or device.names & said:
+            out.add(device.name)
+    rest = {folded_text.fold(d.name): d for d in devices if d.name not in out}
+    if not rest or not said:
+        return out
+    pinned = {key: d.asset_id for key, d in rest.items() if d.asset_id}
+    found = await devices_covered(
+        db, organization_id, Devices(tuple(rest)), [[Devices(tuple(sorted(said)))]], pinned=pinned
+    )
+    out |= {rest[key].name for key, by in (found or {}).items() if by and key in rest}
+    hosts: dict[str, set[str]] = {}
+    for device in devices:
+        for name in device.names:
+            hosts.setdefault(name.partition(".")[0], set()).add(device.name)
+    for key, device in rest.items():
+        short = key.partition(".")[0]
+        alike = any(n.partition(".")[0] == short and ("." not in n or "." not in key) for n in said)
+        if alike and len(hosts[short]) == 1:
+            out.add(device.name)
+    return out
 
 
 #: #6414: the most signals of one case whose gate decision the table reads for its inferred devices.

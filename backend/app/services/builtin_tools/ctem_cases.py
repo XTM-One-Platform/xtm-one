@@ -2575,6 +2575,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_cases as rules
         from app.services import ctem_exposure_rescan as rescan
         from app.services import ctem_reachability_control as reach
+        from app.services.ctem.cases.pass_coverage import LEFT_OPEN
+        from app.services.ctem.cases.pass_coverage import answer as pass_answer
         from app.services.ctem.core.check_results import PASSING_RESULTS
         from app.services.ctem_signals import canonical_provider
 
@@ -2783,6 +2785,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 }
                 newest = recorded or {}
+                if left := newest.get(LEFT_OPEN):
+                    # #7279: the devices still exposed that this pass does not name.
+                    answer[LEFT_OPEN] = pass_answer(left)
                 if untested:
                     answer["not_tested"] = untested
                 if dropped:
@@ -5711,7 +5716,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             effects=Effects.ASKS,
             description=(
                 "Record a validation or retest: passed or not_exposed resolves "
-                "(mitigation_only: mitigated) unless conclusive is false; failed reopens."
+                "(mitigation_only: mitigated) unless conclusive is false or it leaves out an exposed device; "
+                "failed reopens."
             ),
             input_schema={
                 "type": "object",
