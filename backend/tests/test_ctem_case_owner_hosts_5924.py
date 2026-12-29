@@ -18,9 +18,9 @@ import pytest
 
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_owner as owner_of
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_source
 from app.services import ctem_patch_case_title as titles
+from app.services.ctem.assets import identifier_index, signal_assets
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.inventory import asset_owners
 from tests.test_ctem_case_owner import IT, IT_REF, Session, _eff, _no_decider
 
@@ -51,7 +51,7 @@ def _reads(
 
     monkeypatch.setattr(owner_of, "_case_assets", assets)
     monkeypatch.setattr(case_assets, "name_candidates", candidates)
-    monkeypatch.setattr(ctem_cases_source, "held_identifier_index", no_index)
+    monkeypatch.setattr(identifier_index, "held_identifier_index", no_index)
     monkeypatch.setattr(asset_owners, "effective_owners", effective)
     monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
     _no_decider(monkeypatch)
@@ -60,7 +60,7 @@ def _reads(
 async def _hosts(session: Any, names: list[str]) -> list[str]:
     """One name per distinct host of *names*, as the owner ratio counts them."""
     found = await owner_of.host_candidates(cast("Any", session), uuid.uuid4(), names)
-    return [host.names[0] for host in owner_of.affected_hosts(names, found).hosts]
+    return [host.names[0] for host in signal_assets.affected_hosts(names, found).hosts]
 
 
 @pytest.mark.asyncio
@@ -127,7 +127,7 @@ async def test_names_no_inventory_asset_answers_keep_one_device_each(monkeypatch
     names = ["web-01", "web-02"]
     assert await _hosts(Session(), names) == names
     assert titles.patch_case_title([CVE_A], names) == f"Patch {CVE_A} on 2 devices"
-    assert owner_of.affected_hosts(names, {}).count == 2
+    assert signal_assets.affected_hosts(names, {}).count == 2
     # Nobody owns them: the routing falls back as before.
     assert await owner_of.route_case(cast("Any", Session()), uuid.uuid4(), names) == owner_of.Route()
 
@@ -141,20 +141,18 @@ async def test_the_case_asset_count_counts_one_laptop_on_two_unreconciled_assets
     defender, intune = uuid.uuid4(), uuid.uuid4()
     _reads(monkeypatch, {"laptop-01": {defender, intune}, "laptop-01.corp.example": {intune}})
 
-    issue = rules.SourceIssue(
-        source="signal", external_id="s-1", name="x", assets=("laptop-01", "laptop-01.corp.example")
-    )
+    issue = SourceIssue(source="signal", external_id="s-1", name="x", assets=("laptop-01", "laptop-01.corp.example"))
     issues: dict[str, Any] = {"s-1": issue}
     assert await case_assets.fold_issues(cast("Any", Session()), uuid.uuid4(), issues) == 1
     assert len(issues["s-1"].assets) == 1
     # The owner basis names the duplicate.
-    hosts = owner_of.affected_hosts(["laptop-01"], {"laptop-01": {defender, intune}})
+    hosts = signal_assets.affected_hosts(["laptop-01"], {"laptop-01": {defender, intune}})
     assert hosts.count == 1 and hosts.unreconciled == ("laptop-01",)
 
 
 def test_the_hosts_join_names_sharing_an_asset_and_count_a_name_on_two_assets_once() -> None:
     a, b, c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    hosts = owner_of.affected_hosts(["x", "x.corp", "y", "z"], {"x": {a, b}, "x.corp": {b}, "y": {c}})
+    hosts = signal_assets.affected_hosts(["x", "x.corp", "y", "z"], {"x": {a, b}, "x.corp": {b}, "y": {c}})
     assert hosts.count == 3 and hosts.unreconciled == ("x",)
     assert [h.names for h in hosts.hosts] == [("x", "x.corp"), ("y",), ("z",)]
     assert [h.asset for h in hosts.hosts] == [b, c, None] and set(hosts.hosts[0].candidates) == {a, b}

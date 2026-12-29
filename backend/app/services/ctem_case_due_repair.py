@@ -34,6 +34,7 @@ from app.core.utils import format_exception_message
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services import ctem_case_due as case_due
 from app.services import ctem_cases as rules
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +130,7 @@ async def read_history(db: AsyncSession) -> History:
         CtemCaseEvent.to_value,
         CtemCaseEvent.reason,
     )
-    dues = select(*columns).where(CtemCaseEvent.kind == "due", CtemCaseEvent.actor != rules.SYSTEM_ACTOR)
+    dues = select(*columns).where(CtemCaseEvent.kind == "due", CtemCaseEvent.actor != SYSTEM_ACTOR)
     for case_id, at, actor, to_value, _reason in (await db.execute(dues)).all():
         if (date := _date(to_value)) is not None:
             history.chosen.setdefault(case_id, []).append((_utc(at), date, actor))
@@ -171,7 +172,7 @@ def _line(case: Any, values: Mapping[str, Any], now: datetime) -> CtemCaseEvent 
         return None
     return CtemCaseEvent(
         case_id=case.id,
-        actor=rules.SYSTEM_ACTOR,
+        actor=SYSTEM_ACTOR,
         kind=case_due.SLA_KIND,
         at=now,
         from_value=_utc(before).isoformat(),

@@ -19,6 +19,7 @@ import pytest
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
+from app.services.ctem.core.check_results import RESCAN_KIND, RUN_ORDER_MAX
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -458,7 +459,7 @@ async def test_closed_at_source_closes_the_member_and_the_last_one_resolves_on_a
     assert closed == 1 and member.open is False
     assert db.events("issue_closed")[0].issue == f"signal:{signal.id}"
     assert case.state == "resolved" and case.resolution_kind == "fixed"
-    assert case.validations[-1]["kind"] == loop.RESCAN_KIND and case.validations[-1]["provider"] == "aikido"
+    assert case.validations[-1]["kind"] == RESCAN_KIND and case.validations[-1]["provider"] == "aikido"
     assert [name for name, _, _ in events.items] == [loop.CASE_RESOLVED]
 
 
@@ -721,7 +722,7 @@ async def test_a_validation_records_the_run_order_when_given() -> None:
     )
     entry = case.validations[-1]
     assert "safe_mode" not in entry
-    assert entry["run_order"][:2] == ["DMZ web", "Core"] and len(entry["run_order"]) == loop.RUN_ORDER_MAX
+    assert entry["run_order"][:2] == ["DMZ web", "Core"] and len(entry["run_order"]) == RUN_ORDER_MAX
 
 
 @pytest.mark.asyncio

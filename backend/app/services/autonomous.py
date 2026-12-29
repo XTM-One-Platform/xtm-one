@@ -3285,7 +3285,7 @@ async def _run_autonomous_tick_inner() -> int:
         # soft TTL), so a user who never opens the dashboard needs no posture and
         # there is nothing to pre-collect here. This is a product choice, NOT a
         # token-minting limitation: a background job could mint each user's own
-        # Ed25519 JWT via ctem_metrics._user_creds (the same per-user minting
+        # Ed25519 JWT via user_creds (the same per-user minting
         # assignment fan-out uses) if we ever wanted scheduled collection. See
         # services/ctem_metrics_collector.build_posture_for_user. ---
 

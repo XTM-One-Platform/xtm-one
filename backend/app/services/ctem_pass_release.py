@@ -52,7 +52,11 @@ MAX_WAIT_SECONDS = 30 * 60.0
 PASS_MODULES: dict[str, tuple[str, ...]] = {
     "attack_surface": ("app.services.ctem_attack_surface",),
     "evidence_health": ("app.services.ctem_evidence_health",),
-    "inventory_staleness": ("app.services.ctem_inventory_staleness", "app.services.ctem_case_rescope"),
+    "inventory_staleness": (
+        "app.services.ctem_inventory_staleness",
+        "app.services.ctem.assets.live_devices",
+        "app.services.ctem_case_rescope",
+    ),
 }
 #: The passes whose slot is kept when the change cannot be told (it spends provider query credits).
 KEEP_WHEN_UNKNOWN: frozenset[str] = frozenset({"attack_surface"})

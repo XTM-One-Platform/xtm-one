@@ -28,9 +28,9 @@ from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_opening as case_opening
-from app.services import ctem_cases_source
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_settled_recheck as recheck
+from app.services.ctem.assets import identifier_index
 from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -170,7 +170,7 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_World]:
         async def yes(*_a: Any, **_k: Any) -> bool:
             return True
 
-        monkeypatch.setattr(ctem_cases_source, "held_identifier_index", index)
+        monkeypatch.setattr(identifier_index, "held_identifier_index", index)
         monkeypatch.setattr(case_opening, "is_on", yes)
         monkeypatch.setattr(case_opening, "take_opening_token", yes)
         monkeypatch.setattr(recheck, "_rest", [0.0])

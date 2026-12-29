@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 
 from app.services import ctem_cases_source as source
+from app.services.ctem.core import own_session
 
 
 @pytest.mark.asyncio
@@ -22,7 +23,7 @@ async def test_resolved_credentials_serve_the_next_reads_of_the_window(monkeypat
         calls.append((user_id, provider))
         return "https://opencti.example", {"Authorization": "Bearer t"}
 
-    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "user_creds", creds)
     first = await source._viewer_creds(object(), "u1", "opencti")
     second = await source._viewer_creds(object(), "u1", "opencti")
     assert first == second == ("https://opencti.example", {"Authorization": "Bearer t"})
@@ -45,7 +46,7 @@ async def test_expired_or_missing_credentials_are_asked_again(monkeypatch) -> No
         calls += 1
         return answers.pop(0) if answers else ("https://aev.example", {"a": "c"})
 
-    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "user_creds", creds)
     assert await source._viewer_creds(object(), "u1", "openaev") is None
     assert await source._viewer_creds(object(), "u1", "openaev") == ("https://aev.example", {"a": "b"})
     assert calls == 2
@@ -76,8 +77,8 @@ async def test_stale_credentials_answer_while_resolved_again_in_the_background(m
         calls += 1
         return answers.pop(0)
 
-    monkeypatch.setattr(source, "_user_creds", creds)
-    monkeypatch.setattr(source, "_open_session", _Session)
+    monkeypatch.setattr(source, "user_creds", creds)
+    monkeypatch.setattr(own_session, "open_session", _Session)
     assert await source._viewer_creds(object(), "u1", "opencti") == ("https://opencti.example", {"t": "1"})
 
     monkeypatch.setattr(source, "_CREDS_MEMO_SECONDS", 0.0)  # past the fresh window, within the stale one
@@ -97,8 +98,8 @@ async def test_a_viewer_who_lost_access_is_forgotten_by_the_background_resolutio
     async def creds(db, user_id, provider, *, release=True):
         return answers.pop(0)
 
-    monkeypatch.setattr(source, "_user_creds", creds)
-    monkeypatch.setattr(source, "_open_session", _Session)
+    monkeypatch.setattr(source, "user_creds", creds)
+    monkeypatch.setattr(own_session, "open_session", _Session)
     await source._viewer_creds(object(), "u1", "openaev")
     monkeypatch.setattr(source, "_CREDS_MEMO_SECONDS", 0.0)
     await source._viewer_creds(object(), "u1", "openaev")

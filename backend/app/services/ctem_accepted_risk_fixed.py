@@ -80,7 +80,8 @@ async def source_states(db: AsyncSession, signals: Sequence[CtemSignal], case: A
     """
     from app.models.exposure_finding import UNFIXED_STATES
     from app.models.exposure_finding import ExposureFinding as F
-    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE, ended_unfixed
+    from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
+    from app.services.ctem_case_issue_fold import ended_unfixed
     from app.services.ctem_case_versions import flaw_of_case, patch_products
     from app.services.ctem_cases import as_utc
     from app.services.exposure_finding_holds import _stamp
@@ -188,11 +189,13 @@ def is_proof(event: Any, signal: Any = None) -> bool:
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_case_asset_retire import ARCHIVED
-    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE, ended_unfixed
+    from app.services.ctem_case_issue_fold import ended_unfixed
     from app.services.ctem_source_reopen import is_source_close
 
-    if event is None or event.kind != "issue_closed" or event.actor != rules.SYSTEM_ACTOR:
+    if event is None or event.kind != "issue_closed" or event.actor != SYSTEM_ACTOR:
         return False
     if signal is not None and ended_unfixed(signal):
         return False  # #6858: ignored or deleted at its source
@@ -272,13 +275,13 @@ async def resolve(
 ) -> None:
     """Resolve *case* as the system, its accepted risk ended with it. The caller holds the row and has the proof."""
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_cases_store import cancel_on_close
 
     db.add(loop._transition(case, "resolved", now, evidence=evidence[:500]))
     case.resolution_kind = kind
-    await end_entry(db, case, actor=rules.SYSTEM_ACTOR, at=now, evidence=evidence)
-    await cancel_on_close(db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now)
+    await end_entry(db, case, actor=SYSTEM_ACTOR, at=now, evidence=evidence)
+    await cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=now)
     if events is not None:
         events.add(loop.CASE_RESOLVED, loop.case_data(case), loop._event_id(loop.CASE_RESOLVED, case, now.isoformat()))
         events.verticals.add(case.vertical)
@@ -302,6 +305,7 @@ async def close_if_fixed(
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.core.check_results import RESCAN_KIND
 
     if why := await not_proven(db, case, now=now):
         logger.info("CTEM #6841: case %s keeps its state: %s", case.id, why)
@@ -317,7 +321,7 @@ async def close_if_fixed(
             db,
             case,
             provider=provider,
-            kind=loop.RESCAN_KIND,
+            kind=RESCAN_KIND,
             ref=ref,
             result="passed",
             note=note[:300],
@@ -336,7 +340,7 @@ async def close_if_fixed(
 
 def ended_as_fixed(row: CtemAcceptedRisk) -> bool:
     """Whether the system ended *row* on a proof: an entry a person or an agent ended never is (pure)."""
-    from app.services.ctem_cases import SYSTEM_ACTOR
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     last = (row.history or [{}])[-1]
     return (
@@ -363,7 +367,7 @@ def _restorable(row: CtemAcceptedRisk | None, case: CtemCase, now: datetime) -> 
 def _put_back(db: AsyncSession, case: CtemCase, row: CtemAcceptedRisk, *, now: datetime, events: Any = None) -> None:
     from app.services import ctem_accepted_risks as ledger
     from app.services import ctem_case_loop as loop
-    from app.services.ctem_cases import SYSTEM_ACTOR
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     row.ended_at, row.recheck_at = None, row.expires_at
     ledger._log(row, "edited", actor=SYSTEM_ACTOR, at=now, reason=RESTORED)
@@ -536,7 +540,7 @@ def _nothing_open(after: uuid.UUID | None) -> Select[tuple[uuid.UUID]]:
 
 async def _left_alone(db: AsyncSession, case: CtemCase) -> bool:
     """Whether *case*, in ``new``, is there by its expiry with nobody at work on it since."""
-    from app.services.ctem_cases import SYSTEM_ACTOR
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     event = CtemCaseEvent
     moves = select(event).where(event.case_id == case.id, event.kind == "state").order_by(event.at.desc()).limit(1)

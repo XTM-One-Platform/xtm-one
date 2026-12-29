@@ -15,6 +15,7 @@ import asyncio
 import pytest
 
 from app.services import ctem_cases_source as source
+from app.services.ctem.core import own_session
 
 
 class _Session:
@@ -29,7 +30,7 @@ class _Session:
 def _clean(monkeypatch):
     monkeypatch.setattr(source, "_signal_cve_memo", {})
     monkeypatch.setattr(source, "_SIGNAL_CVE_REFRESHES", {})
-    monkeypatch.setattr(source, "_open_session", _Session)
+    monkeypatch.setattr(own_session, "open_session", _Session)
 
     async def creds(db, user_id, provider):
         return "https://opencti.example", {"Authorization": f"Bearer {user_id}"}

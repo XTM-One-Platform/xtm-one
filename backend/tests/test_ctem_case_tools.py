@@ -23,13 +23,14 @@ from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import CTEM_CASE_TOOL_NAMES, build_ctem_case_tools, offers_ctem_case_tools
 from app.services.builtin_tools import ctem_cases as tools_module
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.inventory.asset_store import id_prefix
 from app.tools.base import ToolCall
 
 ORG = uuid.uuid4()
 AGENT = str(uuid.uuid4())
 NOW = datetime.now(UTC)
-ISSUE = rules.SourceIssue(source="opencti", external_id="vuln--1", name="CVE-2026-1", cvss=9.8)
+ISSUE = SourceIssue(source="opencti", external_id="vuln--1", name="CVE-2026-1", cvss=9.8)
 
 
 def _case(**kw) -> CtemCase:

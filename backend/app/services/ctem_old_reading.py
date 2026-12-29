@@ -130,7 +130,7 @@ async def _contacts(
     """The source records of each asset of *ids*, and the assets another live record of the same device keeps (#5625)."""
     from app.models.organization_asset import OrganizationAssetSource as Src
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
-    from app.services import ctem_inventory_staleness as staleness
+    from app.services.ctem.assets import live_devices
 
     found = await db.execute(
         select(Src, Rec.missing_since)
@@ -149,8 +149,8 @@ async def _contacts(
     for record, missing in found.all():
         out.setdefault(str(record.asset_id), []).append(Contact(str(record.source), record.last_seen_at, missing))
         records.append(record)
-    twins = await staleness.live_devices(db, organization_id, records, since=since)
-    return out, {str(r.asset_id) for r in records if staleness.live_twin(r, twins, since) is not None}
+    twins = await live_devices.live_devices(db, organization_id, records, since=since)
+    return out, {str(r.asset_id) for r in records if live_devices.live_twin(r, twins, since) is not None}
 
 
 async def mark(
@@ -165,9 +165,9 @@ async def mark(
 
     Nothing is read when no row is below the fix. What cannot be read leaves the rows as they are: exposed.
     """
+    from app.services.ctem.assets.live_devices import stale_after_days
     from app.services.ctem_case_assets import asset_key, attached_assets
     from app.services.ctem_case_versions import JOINED_FROM_INVENTORY, patch_case_members
-    from app.services.ctem_inventory_staleness import stale_after_days
 
     rows = list(rows)
     organization_id = getattr(case, "organization_id", None)

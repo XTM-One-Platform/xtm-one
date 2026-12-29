@@ -270,10 +270,10 @@ async def opencti_access(db: AsyncSession, reader: uuid.UUID | str, *, release: 
     again: an integration query, the visibility filter and a token mint, up to 15 s of a 50 s prefetch for 18
     reads. Only a resolved access is kept; ``None`` (no integration, no token) and a failure are asked again at
     the next read. *release* hands the pooled connection back before the caller's OpenCTI I/O, on a hit too.
-    Raises what ``_user_creds`` raises.
+    Raises what ``user_creds`` raises.
     """
     from app.core.database import release_db_connection_before_loop
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     key = str(reader)
     now = time.monotonic()
@@ -282,7 +282,7 @@ async def opencti_access(db: AsyncSession, reader: uuid.UUID | str, *, release: 
         if release:
             await release_db_connection_before_loop(db)
         return held[1]
-    cred = await _user_creds(db, key, "opencti", release=release)
+    cred = await user_creds(db, key, "opencti", release=release)
     if cred is None:
         _access_memo.pop(key, None)
         return None

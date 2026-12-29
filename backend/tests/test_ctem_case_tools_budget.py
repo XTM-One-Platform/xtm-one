@@ -16,10 +16,10 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import ctem_cases as tools_module
+from app.services.ctem.assets.source_issue import SourceIssue
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 
 GATE = {"key": "ctem.remediation.decision", "outcome": "passed_automatically", "by": "level low"}
@@ -113,7 +113,7 @@ async def test_get_reads_only_the_cases_members(env: SimpleNamespace, monkeypatc
 
     async def _viewer(_db: Any, user_id: Any, vertical: str, *, fresh: bool = False, members=None, stale_ok=False):
         seen.append(members)
-        issue = rules.SourceIssue(source="opencti", external_id="vuln--1", name="CVE-2026-1", cvss=9.8)
+        issue = SourceIssue(source="opencti", external_id="vuln--1", name="CVE-2026-1", cvss=9.8)
         return view_of.ViewerView(issues={issue.member_id: issue}, open_ids={issue.member_id})
 
     monkeypatch.setattr(view_of, "viewer_view", _viewer)

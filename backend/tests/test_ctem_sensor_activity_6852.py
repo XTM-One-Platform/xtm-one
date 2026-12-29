@@ -22,9 +22,9 @@ from app.integrations.providers.defender import control_members
 from app.services import ctem_accepted_risk_fixed as accepted
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_side_findings as side
-from app.services import ctem_cases as rules
 from app.services import ctem_control_source_members as source
-from app.services import ctem_inventory_staleness as staleness
+from app.services.ctem.assets import live_devices
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 NOW = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
 NO_DATA_KEY = "restore_control:control/sensor-health-nosensordata"
@@ -242,7 +242,7 @@ async def test_two_organizations_apply_their_own_threshold_to_one_read(monkeypat
 
     monkeypatch.setattr(source, "_bearers", bearers)
     monkeypatch.setattr(source, "_read_all", read_all)
-    monkeypatch.setattr(staleness, "stale_after_days", threshold)
+    monkeypatch.setattr(live_devices, "stale_after_days", threshold)
     monkeypatch.setattr(side, "record", record)
     monkeypatch.setattr(loop, "_join_loose_control_signals", join)
     fix = loop.CaseFix(key=NO_DATA_KEY, kind="restore_control", title="t")
@@ -312,9 +312,7 @@ async def test_an_inactive_device_follows_the_threshold() -> None:
 
 @pytest.mark.parametrize("lead", [loop.SENSOR_MEMBER_LEFT, loop.CONTROL_MEMBER_RECOVERED])
 def test_a_control_read_close_never_proves_an_accepted_risk_fixed(lead: str) -> None:
-    event = SimpleNamespace(
-        kind="issue_closed", actor=rules.SYSTEM_ACTOR, reason=f"{lead}: mac-0", evidence=None, at=NOW
-    )
+    event = SimpleNamespace(kind="issue_closed", actor=SYSTEM_ACTOR, reason=f"{lead}: mac-0", evidence=None, at=NOW)
     signal = SimpleNamespace(evidence={"health_status": "nosensordata"}, decision={})
     assert accepted.is_proof(event, signal) is False
 

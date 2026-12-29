@@ -228,7 +228,7 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
     # visible to the administrator who runs it (integration_visible_filter), with
     # a token minted for that administrator.
     "_get_token": {
-        "services/ctem_metrics_collector.py",
+        "services/ctem/core/product_credentials.py",
         # The credential an event poll shares with the provider's tools: read for the
         # assignment's acting user (#8991 S2d), by event_poller._poll_credential.
         "integrations/poll_adapter.py",

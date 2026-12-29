@@ -24,6 +24,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services import ctem_cases as rules
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_signals import SignalInput, default_dedupe_key
 
 #: The trigger path each source reader records.
@@ -32,7 +33,7 @@ SOURCE_PATHS: dict[str, str] = {"opencti": "new_vulnerability", "openaev": "prov
 SUBJECT_KIND = "vulnerability"
 
 
-def signal_of(issue: rules.SourceIssue, fix: rules.Remediation) -> SignalInput | None:
+def signal_of(issue: SourceIssue, fix: rules.Remediation) -> SignalInput | None:
     """The signal of one source issue keyed on *fix*; ``None`` for a source that records none."""
     path = SOURCE_PATHS.get(issue.source)
     if path is None:

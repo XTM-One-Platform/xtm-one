@@ -28,11 +28,11 @@ import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import unquote
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.providers.opencti import vulnerability_reads
+from app.services.ctem.core import package_urls
 
 logger = logging.getLogger(__name__)
 
@@ -62,21 +62,6 @@ class Component:
 # ── Matching (pure) ───────────────────────────────────────────────────
 
 
-def purl_parts(purl: str | None) -> tuple[str, str]:
-    """``(base, version)`` of a PURL: ``pkg:type/namespace/name`` lower-cased, and its version.
-
-    Qualifiers and subpath are left out; a value that is not a PURL answers ``("", "")``.
-    """
-    text = (purl or "").strip()
-    if not text.lower().startswith("pkg:"):
-        return "", ""
-    text = text.split("#", 1)[0].split("?", 1)[0]
-    base, _, version = text.rpartition("@") if "@" in text[4:] else (text, "", "")
-    if not base.lower().startswith("pkg:") or "/" in version or base.endswith("/"):
-        base, version = text, ""  # an unencoded scope (pkg:npm/@babel/core) is not a version
-    return unquote(base).lower().rstrip("/"), unquote(version).strip()
-
-
 def components(
     software: Mapping[str, Iterable[Mapping[str, Any]]], repositories: Mapping[str, Mapping[str, str]]
 ) -> list[Component]:
@@ -85,7 +70,7 @@ def components(
     for repo_id, entries in software.items():
         repo = repositories.get(repo_id) or {}
         for entry in entries:
-            base, purl_version = purl_parts(str(entry.get("purl") or ""))
+            base, purl_version = package_urls.purl_parts(str(entry.get("purl") or ""))
             version = str(entry.get("version") or "").strip() or purl_version
             if not base or not version or version.lower() == "unknown":
                 continue
@@ -107,7 +92,7 @@ def components(
 
 def node_key(node: Mapping[str, Any]) -> tuple[str, str]:
     """``(purl base, version)`` of an OpenCTI Software: the PURL's version, else the observable's."""
-    base, version = purl_parts(str(node.get("x_opencti_purl") or ""))
+    base, version = package_urls.purl_parts(str(node.get("x_opencti_purl") or ""))
     return base, (version or str(node.get("version") or "").strip()).lower()
 
 
@@ -115,7 +100,7 @@ def match_software(found: Iterable[Mapping[str, Any]], wanted: Iterable[Componen
     """OpenCTI Software id -> the components it stands for (same PURL base, same version) (pure)."""
     by_key: dict[tuple[str, str], list[Component]] = {}
     for comp in wanted:
-        base, _ = purl_parts(comp.purl)
+        base, _ = package_urls.purl_parts(comp.purl)
         by_key.setdefault((base, comp.version.lower()), []).append(comp)
     out: dict[str, list[Component]] = {}
     for node in found:
@@ -152,7 +137,7 @@ def signal_fields(comp: Component, vuln: Mapping[str, Any], fixed_version: str |
         evidence["fixed_version"] = fixed_version[:100]
     assets = [comp.repository, comp.repository_id, comp.identity_key]
     evidence["assets"] = list(dict.fromkeys(a for a in assets if a))
-    base, _ = purl_parts(comp.purl)
+    base, _ = package_urls.purl_parts(comp.purl)
     external_id = f"{comp.identity_key or comp.repository_id}|{base}|{vuln_id}"[:300]
     return {"external_id": external_id, "ref": comp.product, "label": comp.product, "evidence": evidence}
 
@@ -167,7 +152,7 @@ def fixes_by_vulnerability(relations: Iterable[Mapping[str, Any]]) -> dict[str, 
     for rel in relations:
         vuln_id = str((rel.get("to") or {}).get("id") or "")
         source = rel.get("from") or {}
-        base, version = purl_parts(str(source.get("x_opencti_purl") or ""))
+        base, version = package_urls.purl_parts(str(source.get("x_opencti_purl") or ""))
         version = version or str(source.get("version") or "").strip()
         name = str(source.get("name") or "").strip().lower()
         key = base or (f"name:{name}" if name else "")
@@ -184,7 +169,7 @@ def fixed_version_for(comp: Component, fixes: Iterable[tuple[str, str]]) -> str 
     """
     from app.services import ctem_fixed_version as fixed_versions
 
-    base, _ = purl_parts(comp.purl)
+    base, _ = package_urls.purl_parts(comp.purl)
     names = {f"name:{base.rsplit('/', 1)[-1]}", f"name:{comp.product.strip().lower()}"}
     versions = [v for key, v in fixes if key == base or key in names]
     return fixed_versions.smallest_fix_above(versions, comp.version)
@@ -197,7 +182,7 @@ async def read_matches(
     client: Any, base_url: str, headers: dict[str, str], wanted: list[Component]
 ) -> list[tuple[Component, dict[str, Any], str | None]] | None:
     """The ``(component, vulnerability, fixed version)`` OpenCTI knows; ``None`` when it could not answer."""
-    purls = sorted({c.purl for c in wanted} | {purl_parts(c.purl)[0] for c in wanted})
+    purls = sorted({c.purl for c in wanted} | {package_urls.purl_parts(c.purl)[0] for c in wanted})
     found: list[dict[str, Any]] = []
     for start in range(0, len(purls), _PAGE):
         chunk = purls[start : start + _PAGE]
@@ -268,10 +253,10 @@ async def record_matches(
         import httpx
 
         from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+        from app.services.ctem.core.product_credentials import user_creds
         from app.services.ctem_code_findings import _publish_after_commit
-        from app.services.ctem_metrics_collector import _user_creds
 
-        creds = await _user_creds(db, user_id, "opencti")
+        creds = await user_creds(db, user_id, "opencti")
         if creds is None:
             return counts
         base_url, headers = creds

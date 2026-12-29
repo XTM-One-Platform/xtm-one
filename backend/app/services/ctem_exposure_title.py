@@ -185,8 +185,8 @@ def reading_of(
     of the active OpenAEV findings on the asset, as ``ctem_exposure_hold.finding_ports`` gives them. The ports on an
     asset OpenAEV listed come from its active scans; the ports on any other surface signal from a passive source.
     """
+    from app.services.ctem.core.check_results import VALIDATION_EVIDENCE
     from app.services.ctem_case_check_evidence import proves_exposure
-    from app.services.ctem_case_loop import VALIDATION_EVIDENCE
 
     listed = _is_listed(signal)
     active: dict[str, Any] = {read.PORTS: read.named_ports(_evidence(signal))} if listed else {read.PORTS: []}
@@ -282,7 +282,7 @@ def _wanted(case: Any, signals: Sequence[Any], ports: Mapping[str, list[dict[str
 async def _replaceable(db: AsyncSession, case: CtemCase, recognised: bool) -> bool:
     """Whether the title *case* carries is the platform's: built from the signal, or written by this module."""
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     if recognised:
         return not await loop._title_set_by_someone(db, case)
@@ -294,7 +294,7 @@ async def _replaceable(db: AsyncSession, case: CtemCase, recognised: bool) -> bo
         .limit(1)
     )
     last = (await db.execute(query)).first()
-    return last is not None and tuple(last) == (rules.SYSTEM_ACTOR, case.title, RETITLED)
+    return last is not None and tuple(last) == (SYSTEM_ACTOR, case.title, RETITLED)
 
 
 async def _signals_of(db: AsyncSession, case_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, list[CtemSignal]]:
@@ -330,7 +330,7 @@ async def _found_ports(db: AsyncSession, signals: Iterable[CtemSignal]) -> dict[
 
 async def retitle_drift_case(db: AsyncSession, case: CtemCase, *, now: datetime | None = None) -> bool:
     """Bring the title of *case* to what its checks read; whether it changed. Never raises. The caller commits."""
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_patch_case_title import set_case_title
 
     if case.remediation_kind != CLOSE_EXPOSURE or getattr(case, "trigger_path", None) != DRIFT_PATH:
@@ -345,7 +345,7 @@ async def retitle_drift_case(db: AsyncSession, case: CtemCase, *, now: datetime 
             if wanted is None or not await _replaceable(db, case, wanted[1]):
                 return False
             return await set_case_title(
-                db, case, wanted[0], actor=rules.SYSTEM_ACTOR, reason=RETITLED, now=now or datetime.now(UTC)
+                db, case, wanted[0], actor=SYSTEM_ACTOR, reason=RETITLED, now=now or datetime.now(UTC)
             )
     except Exception:
         logger.warning("CTEM case %s: its title was not brought to what was read", case.id, exc_info=True)

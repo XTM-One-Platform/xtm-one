@@ -158,7 +158,7 @@ async def retitle_patch_case(
     title = recomputed_title(case, cves, names)
     if title is None:
         return False
-    from app.services.ctem_cases import SYSTEM_ACTOR
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     return await set_case_title(db, case, title, actor=SYSTEM_ACTOR, reason=RETITLED, now=now or datetime.now(UTC))
 

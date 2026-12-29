@@ -1,3 +1,5 @@
+ctem/assets/case_products
+ctem/assets/signal_assets
 ctem/scoping/same_finding
 ctem/sources/connected
 ctem/sources/contract
@@ -27,7 +29,6 @@ ctem_case_asset_retire
 ctem_case_asset_table
 ctem_case_assets
 ctem_case_audit
-ctem_case_check_evidence
 ctem_case_delete
 ctem_case_demo
 ctem_case_devices
@@ -67,7 +68,6 @@ ctem_copy_simulation
 ctem_coverage_watchdog
 ctem_crypto_store
 ctem_crypto_sync
-ctem_cve_software
 ctem_data_context_loop
 ctem_decided_hold
 ctem_decision_devices
@@ -76,7 +76,6 @@ ctem_decision_groups
 ctem_decision_retarget
 ctem_decision_retitle
 ctem_decision_routing
-ctem_dependency_matches
 ctem_detection_platform
 ctem_evidence_health
 ctem_execution_failure_link
@@ -84,7 +83,6 @@ ctem_exposure_hold
 ctem_exposure_read
 ctem_exposure_rescan
 ctem_exposure_title
-ctem_finding_subject
 ctem_fixed_version
 ctem_funnel
 ctem_gate_answer
@@ -105,7 +103,6 @@ ctem_patch_case_title
 ctem_platform_sources
 ctem_pqc_compliance
 ctem_primary_assets
-ctem_product_identity
 ctem_remediation_decision
 ctem_resolved_sighting
 ctem_retest_launches
@@ -130,7 +127,6 @@ ctem_signal_sources
 ctem_signals
 ctem_source_reopen
 ctem_source_signals
-ctem_threat_software
 ctem_ticket_contract
 ctem_ticketing
 ctem_ticketing_targets

@@ -9,7 +9,7 @@ one-after-another, and the two providers sequentially - the dominant cost of the
 * ``build_posture_for_user`` - OpenCTI and OpenAEV collection run CONCURRENTLY,
   with creds resolved up front (DB-bound) and facts merged across providers.
 
-No DB / network: ``_user_creds`` and the per-provider collectors are monkeypatched.
+No DB / network: ``user_creds`` and the per-provider collectors are monkeypatched.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from typing import Any
 from app.integrations.providers.openaev import _common as openaev_common
 from app.integrations.providers.openaev import posture_reads as aev_posture
 from app.services import ctem_metrics_collector as collector
+from app.services.ctem.core import product_credentials
 
 #: Every request is replaced: no client is opened.
 NO_CLIENT: Any = None
@@ -57,7 +58,7 @@ async def test_build_posture_runs_providers_concurrently(monkeypatch):
         creds_calls.append(provider)
         return ("http://fake", {"Authorization": "x"})
 
-    monkeypatch.setattr(collector, "_user_creds", fake_creds)
+    monkeypatch.setattr(product_credentials, "user_creds", fake_creds)
 
     active = 0
     peak = 0
@@ -293,7 +294,7 @@ async def test_build_posture_one_provider_failure_does_not_block_other(monkeypat
         # OpenAEV not registered for this user -> no creds.
         return ("http://fake", {"Authorization": "x"}) if provider == "opencti" else None
 
-    monkeypatch.setattr(collector, "_user_creds", fake_creds)
+    monkeypatch.setattr(product_credentials, "user_creds", fake_creds)
 
     async def fake_octi(base_url, headers, user_id, client):
         return {"scoping": {"octi": 1}}

@@ -216,7 +216,7 @@ async def test_a_baseline_still_showing_the_port_keeps_the_case_open(monkeypatch
 
 @pytest.mark.integration
 async def test_an_old_sighting_is_neither_kept_open_nor_reopened(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     _declared_hosts(monkeypatch, _asset(HOST, owner="ops"), holds=False)
     async with _database() as sessions:
@@ -233,7 +233,7 @@ async def test_an_old_sighting_is_neither_kept_open_nor_reopened(monkeypatch: py
             session.add(
                 loop._event(
                     closed_case.id,
-                    rules.SYSTEM_ACTOR,
+                    SYSTEM_ACTOR,
                     "issue_closed",
                     DRIFT_AT,
                     issue=f"{loop.SIGNAL_SOURCE}:{closed_signal.id}",

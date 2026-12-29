@@ -22,6 +22,7 @@ from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_ticketing as ticketing
+from app.services.ctem.assets.source_issue import SourceIssue
 
 ORG = uuid.uuid4()
 NOW = datetime.now(UTC)
@@ -61,14 +62,14 @@ def _case(**kw) -> CtemCase:
     return CtemCase(**base)
 
 
-def _view(*issues: rules.SourceIssue) -> view_of.ViewerView:
+def _view(*issues: SourceIssue) -> view_of.ViewerView:
     return view_of.ViewerView(issues={i.member_id: i for i in issues}, open_ids={i.member_id for i in issues})
 
 
-VISIBLE = rules.SourceIssue(
+VISIBLE = SourceIssue(
     source="opencti", external_id="vuln--1", name="CVE-2026-1", cve="CVE-2026-1", cvss=9.8, kev=True, assets=("web-1",)
 )
-HIDDEN = rules.SourceIssue(
+HIDDEN = SourceIssue(
     source="opencti", external_id="vuln--2", name="CVE-2026-2", cve="CVE-2026-2", cvss=5.0, assets=("db-secret",)
 )
 

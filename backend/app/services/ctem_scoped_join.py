@@ -201,7 +201,7 @@ async def scoped_case(db: AsyncSession, signal: CtemSignal, open_cases: Sequence
     candidates = sorted((c for c in open_cases if is_scoped_target(c)), key=_oldest_first)[:MAX_CANDIDATES]
     if not candidates:
         return None
-    from app.services.ctem_case_owner import case_signal_asset_names
+    from app.services.ctem.assets.signal_assets import case_signal_asset_names
 
     by_id = {c.id: c for c in candidates}
     members: dict[Any, list[CtemSignal]] = {}

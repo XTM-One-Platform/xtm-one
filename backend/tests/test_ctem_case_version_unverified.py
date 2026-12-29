@@ -12,15 +12,15 @@ import uuid
 from datetime import UTC, datetime
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_version_match as version_match
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime.now(UTC)
 
 
-def _issue(external_id: str, outcomes: tuple[tuple[str, str], ...] = (), *, kev: bool = False) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _issue(external_id: str, outcomes: tuple[tuple[str, str], ...] = (), *, kev: bool = False) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id=external_id,
         name=f"CVE-2016-{external_id}",
@@ -51,7 +51,7 @@ def _case(severity: str | None = None) -> CtemCase:
     )
 
 
-def _summary(issues: list[rules.SourceIssue], severity: str | None = None) -> dict:
+def _summary(issues: list[SourceIssue], severity: str | None = None) -> dict:
     case = _case(severity)
     rows = [CtemCaseIssue(case_id=case.id, source="opencti", external_id=i.external_id, open=True) for i in issues]
     view = view_of.ViewerView(issues={i.member_id: i for i in issues}, open_ids={i.member_id for i in issues})
@@ -80,7 +80,7 @@ def test_no_running_version_reported_marks_the_case() -> None:
 
 
 def test_openaev_findings_never_mark_the_case() -> None:
-    finding = rules.SourceIssue(source="openaev", external_id="f1", name="CVE-2016-1", cve="CVE-2016-1")
+    finding = SourceIssue(source="openaev", external_id="f1", name="CVE-2016-1", cve="CVE-2016-1")
     assert version_match.unverified_reason([finding]) is None
 
 

@@ -15,7 +15,7 @@ reader.
 
 Rules:
 
-- read with the administrator's own token (``_user_creds``), never another;
+- read with the administrator's own token (``user_creds``), never another;
 - a platform not connected or not readable is reported with the reason,
   never guessed, and never assumed installed;
 - rows a person typed (``source`` ``manual``, ``csv`` or ``api`` on an asset,

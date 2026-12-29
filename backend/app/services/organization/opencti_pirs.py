@@ -147,9 +147,9 @@ async def list_pirs(db: AsyncSession, *, user_id: uuid.UUID) -> tuple[list[dict[
     OpenCTI, also when the list itself could not be read (#9615).
     """
     from app.integrations.providers.opencti._common import _client
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
-    creds = await _user_creds(db, str(user_id), "opencti")
+    creds = await user_creds(db, str(user_id), "opencti")
     if creds is None:
         return [], "not_connected", ""
     base_url, headers = creds

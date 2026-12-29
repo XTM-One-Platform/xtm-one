@@ -80,9 +80,9 @@ def _fleet(n: int) -> tuple[list[Any], list[Any]]:
 
 @pytest.fixture(autouse=True)
 def _lane(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_scope_gate_store
+    from app.services.ctem.core import cpu_lanes
 
-    monkeypatch.setattr(ctem_scope_gate_store, "run_in_cpu_lane", _cpu_lane)
+    monkeypatch.setattr(cpu_lanes, "run_in_cpu_lane", _cpu_lane)
 
 
 async def test_2500_assets_are_read_in_batches_without_distinct() -> None:

@@ -17,10 +17,10 @@ from typing import Any
 
 from app.integrations.providers.github import deliveries as github
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_scope_gate import case_cve_ids, signal_cve_ids
 
 NOW = datetime.now(UTC)
@@ -53,8 +53,8 @@ def _evidence(payload: dict[str, Any]) -> dict[str, Any]:
     return found[1]["evidence"]
 
 
-def _member(external_id: str, evidence: dict[str, Any]) -> tuple[rules.SourceIssue, list[str]]:
-    issue = rules.SourceIssue(
+def _member(external_id: str, evidence: dict[str, Any]) -> tuple[SourceIssue, list[str]]:
+    issue = SourceIssue(
         source="signal",
         external_id=external_id,
         name="tar",
@@ -65,7 +65,7 @@ def _member(external_id: str, evidence: dict[str, Any]) -> tuple[rules.SourceIss
     return issue, case_cve_ids("tar", "CVE-X: tar in xtm-one", evidence)
 
 
-def _summary(issues: list[rules.SourceIssue], state: str = "new") -> dict[str, Any]:
+def _summary(issues: list[SourceIssue], state: str = "new") -> dict[str, Any]:
     case = CtemCase(
         id=uuid.uuid4(),
         organization_id=uuid.uuid4(),

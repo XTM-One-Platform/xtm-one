@@ -3699,9 +3699,9 @@ async def _skip_by_module_preflight(
     user_id = str(effective_user_id)
 
     async def _resolve(module: str) -> tuple[str, str, str] | None:
-        from app.services.ctem_metrics_collector import _user_creds
+        from app.services.ctem.core.product_credentials import user_creds
 
-        creds = await _user_creds(db, user_id, module)
+        creds = await user_creds(db, user_id, module)
         if creds is None:
             return None
         base_url, headers = creds

@@ -554,7 +554,7 @@ async def _gate_holds(db: AsyncSession, case: CtemCase) -> bool:
 async def _propose_close(db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, now: datetime) -> bool:
     """Write the proposed close in the case history once (the same text is never written twice)."""
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     text = f"{PROPOSED_CLOSE}: {reason}"
     known = (
@@ -566,7 +566,7 @@ async def _propose_close(db: AsyncSession, case: CtemCase, *, reason: str, evide
     ).first()
     if known is not None:
         return False
-    db.add(loop._event(case.id, rules.SYSTEM_ACTOR, "note", now, reason=text, evidence=evidence))
+    db.add(loop._event(case.id, SYSTEM_ACTOR, "note", now, reason=text, evidence=evidence))
     return True
 
 
@@ -782,6 +782,7 @@ async def apply_proposed_close(
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.work_item_ctem_case import case_id_of
 
     proposed = (item.payload or {}).get(PROPOSED_CLOSE_PAYLOAD)
@@ -799,7 +800,7 @@ async def apply_proposed_close(
     db.add(
         loop._event(
             case.id,
-            rules.SYSTEM_ACTOR,
+            SYSTEM_ACTOR,
             "note",
             now,
             reason=f"close accepted by {who} on {item.correlation_key}"[:300],
@@ -816,7 +817,7 @@ async def apply_proposed_close(
         db.add(
             loop._event(
                 case.id,
-                rules.SYSTEM_ACTOR,
+                SYSTEM_ACTOR,
                 "issue_closed",
                 now,
                 issue=f"{member.source}:{member.external_id}",
@@ -873,14 +874,14 @@ async def _close_members(
     open. A first-measurement roll-up recounts the assets in its title.
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     for member, (retirement, member_subject) in zip(members, found, strict=True):
         member.open = False
         db.add(
             loop._event(
                 case.id,
-                rules.SYSTEM_ACTOR,
+                SYSTEM_ACTOR,
                 "issue_closed",
                 now,
                 issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
@@ -976,7 +977,7 @@ async def _close_batch(
     read, one case is settled whatever the deadline, so a slow read never holds *run* where it is (#6914).
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     by_org: dict[uuid.UUID, list[CtemSignal]] = {}
     for signal in signals:
@@ -1047,7 +1048,7 @@ async def _close_batch(
             db.add(
                 loop._event(
                     case.id,
-                    rules.SYSTEM_ACTOR,
+                    SYSTEM_ACTOR,
                     "issue_closed",
                     now,
                     issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
@@ -1098,7 +1099,7 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_case_status as case_status
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     now = now or datetime.now(UTC)
     ids = [
@@ -1111,7 +1112,7 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
                     CtemCaseEvent.kind == "state",
                     CtemCaseEvent.to_value == "resolved",
                     CtemCaseEvent.evidence == ARCHIVED,
-                    CtemCaseEvent.actor == rules.SYSTEM_ACTOR,
+                    CtemCaseEvent.actor == SYSTEM_ACTOR,
                     CtemCase.state == "resolved",
                     CtemCase.resolution_kind == RESOLUTION,
                     CtemCase.demo.is_(False),
@@ -1181,7 +1182,7 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
             db.add(
                 loop._event(
                     case.id,
-                    rules.SYSTEM_ACTOR,
+                    SYSTEM_ACTOR,
                     "issue_reopened",
                     now,
                     issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",

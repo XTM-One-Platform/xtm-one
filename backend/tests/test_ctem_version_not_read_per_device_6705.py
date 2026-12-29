@@ -20,22 +20,21 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_asset_table as asset_table
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_versions as case_versions
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_version_match as match
 from app.services import ctem_version_missing as missing
+from app.services.ctem.assets import case_findings, signal_facts, source_issue
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime(2026, 12, 26, 9, 0, tzinfo=UTC)
 CVE = "CVE-2026-1000"
 A, B = "laptop-a", "laptop-b"
 
 
-def _signal(ref: str, *assets: str, version: str | None = None, cve: str | None = CVE, **kw: Any) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _signal(ref: str, *assets: str, version: str | None = None, cve: str | None = CVE, **kw: Any) -> SourceIssue:
+    return SourceIssue(
         source="signal",
         external_id=ref,
         name=ref,
@@ -48,15 +47,15 @@ def _signal(ref: str, *assets: str, version: str | None = None, cve: str | None 
     )
 
 
-def _opencti(ref: str, *assets: str, outcomes: tuple[tuple[str, str], ...] = (), cve: str = CVE) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _opencti(ref: str, *assets: str, outcomes: tuple[tuple[str, str], ...] = (), cve: str = CVE) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id=ref,
         name=cve,
         cve=cve,
         assets=assets,
         first_seen_at=NOW,
-        version_outcomes=rules.version_facts(outcomes),
+        version_outcomes=source_issue.version_facts(outcomes),
     )
 
 
@@ -77,7 +76,7 @@ def _case(kind: str = "patch", **kw: Any) -> CtemCase:
 
 
 def _row(
-    case: CtemCase, *issues: rules.SourceIssue, closed: tuple[str, ...] = (), hidden: tuple[str, ...] = ()
+    case: CtemCase, *issues: SourceIssue, closed: tuple[str, ...] = (), hidden: tuple[str, ...] = ()
 ) -> dict[str, Any]:
     rows = [
         CtemCaseIssue(case_id=case.id, source=i.source, external_id=i.external_id, open=i.external_id not in closed)
@@ -195,7 +194,7 @@ def test_a_device_known_elsewhere_never_clears_another_whatever_the_source() -> 
 
 def test_an_opencti_issue_naming_no_device_is_read_on_the_devices_of_its_cve() -> None:
     """Seen on a product case: the chip was there with nothing named, one of the two devices being read."""
-    exposed = rules.SourceIssue(
+    exposed = SourceIssue(
         source="openaev", external_id="f1", name=CVE, cve=CVE, assets=(A, B), first_seen_at=NOW, cves=(CVE,)
     )
     elsewhere = _signal("s2", "laptop-c", version="1.0", cve="CVE-2026-2000")
@@ -290,7 +289,7 @@ def test_a_placeholder_is_not_a_version(text: str | None) -> None:
 
 @pytest.mark.parametrize("version", ["unknown", "N/A"])
 def test_a_signal_reporting_a_placeholder_keeps_the_marker(version: str) -> None:
-    reported = source.signal_running_version({"running_version": version})
+    reported = signal_facts.signal_running_version({"running_version": version})
     assert _devices(_row(_case(), _signal("s1", A, version=reported))) == [A]
 
 
@@ -329,7 +328,7 @@ def test_the_devices_named_are_bounded_and_counted() -> None:
 ASK = "Which version of the connector image runs on this server?"
 
 
-def _asked(case: CtemCase, *events: Any, issues: tuple[rules.SourceIssue, ...]) -> dict[str, Any]:
+def _asked(case: CtemCase, *events: Any, issues: tuple[SourceIssue, ...]) -> dict[str, Any]:
     row = _row(case, *issues)
     missing.with_requests([row], {case.id: events})
     return _reconciled(row)
@@ -527,7 +526,7 @@ async def test_the_findings_of_a_page_are_read_in_one_statement(monkeypatch: pyt
     async def lookup_names(_db: Any, _org: Any, names: list[str]) -> Any:
         return {n: {"asset_id": "asset-a"} for n in names}, set()
 
-    monkeypatch.setattr(asset_table, "findings_by_signal", findings_by_signal)
+    monkeypatch.setattr(case_findings, "findings_by_signal", findings_by_signal)
     monkeypatch.setattr(case_assets, "lookup_names", lookup_names)
     facts = await missing.read_facts(_Signals(), cases, {c: {A} for c in cases})  # type: ignore[arg-type]
     assert reads == [50] and _Signals.calls == 1

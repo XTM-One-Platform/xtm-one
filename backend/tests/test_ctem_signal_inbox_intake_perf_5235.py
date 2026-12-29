@@ -310,7 +310,7 @@ async def test_bulk_builds_never_hold_a_place_of_the_gate_lane() -> None:
     """Review of #5240: seconds-long builds queue on their own lane; a gate step never waits behind them."""
     import threading
 
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.core import cpu_lanes
 
     release = threading.Event()
     running: list[str] = []
@@ -320,18 +320,18 @@ async def test_bulk_builds_never_hold_a_place_of_the_gate_lane() -> None:
         release.wait(5)
         return "built"
 
-    builds = [asyncio.ensure_future(gate_store.run_in_cpu_lane(build, lane="bulk")) for _ in range(3)]
+    builds = [asyncio.ensure_future(cpu_lanes.run_in_cpu_lane(build, lane="bulk")) for _ in range(3)]
     for _ in range(50):
         if running:
             break
         await asyncio.sleep(0.01)
     started = time.monotonic()
-    decisions = await asyncio.gather(*(gate_store.run_in_cpu_lane(lambda: "decided") for _ in range(4)))
+    decisions = await asyncio.gather(*(cpu_lanes.run_in_cpu_lane(lambda: "decided") for _ in range(4)))
     waited = time.monotonic() - started
     assert decisions == ["decided"] * 4
     assert waited < 1.0
     assert running == ["bulk"]
-    assert gate_store.BULK_LANE_SIZE == 1
+    assert cpu_lanes.BULK_LANE_SIZE == 1
     release.set()
     assert await asyncio.gather(*builds) == ["built"] * 3
 

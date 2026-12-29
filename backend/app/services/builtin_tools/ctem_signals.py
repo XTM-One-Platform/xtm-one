@@ -74,7 +74,7 @@ def facts_read(evidence: Any) -> list[str]:
 
     ``fixes`` counts only when one of its entries names a product and a fixed version.
     """
-    from app.services.ctem_case_loop import signal_fixes_of
+    from app.services.ctem.assets.signal_facts import signal_fixes_of
     from app.services.ctem_scope_gate import evidence_read_keys
 
     if not isinstance(evidence, dict):

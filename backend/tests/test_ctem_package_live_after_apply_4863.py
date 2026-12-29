@@ -71,7 +71,7 @@ def _opencti(
         return {"grouping": {"id": variables["id"], "standard_id": found}}, None
 
     monkeypatch.setattr(package_live, "grouping_placement", placed)
-    monkeypatch.setattr(package_live, "_user_creds", creds)
+    monkeypatch.setattr(package_live, "user_creds", creds)
     monkeypatch.setattr(opencti_common, "_graphql", graphql)
     monkeypatch.setattr(package_reads, "attach_probe", lambda headers, base_url: headers)
     return reads
@@ -193,7 +193,7 @@ async def test_no_opencti_access_keeps_the_refusal(monkeypatch: pytest.MonkeyPat
     async def no_creds(db: Any, user_id: str, provider: str, **_: Any) -> Any:
         return None
 
-    monkeypatch.setattr(package_live, "_user_creds", no_creds)
+    monkeypatch.setattr(package_live, "user_creds", no_creds)
     with pytest.raises(rules.CaseRuleError, match="covers only the package it was filed for"):
         await package_live.verify_package(
             cast(Any, None),

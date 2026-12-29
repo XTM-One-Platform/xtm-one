@@ -17,8 +17,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_primary_assets import decision_assets, decision_primary_assets, decision_scope_kinds
 
 NOW = datetime.now(UTC)
@@ -50,10 +50,10 @@ def _hop(asset: str, source: str = "rule", *, verified: bool = True) -> dict[str
     }
 
 
-def _signal(external_id: str, decision: dict[str, Any]) -> rules.SourceIssue:
+def _signal(external_id: str, decision: dict[str, Any]) -> SourceIssue:
     """The member ``ctem_cases_source._signal_members`` builds from a stored decision."""
     reached = decision_primary_assets(decision)
-    return rules.SourceIssue(
+    return SourceIssue(
         source="signal",
         external_id=external_id,
         name="CVE-2026-1",
@@ -64,7 +64,7 @@ def _signal(external_id: str, decision: dict[str, Any]) -> rules.SourceIssue:
     )
 
 
-def _read(*issues: rules.SourceIssue) -> dict[str, Any]:
+def _read(*issues: SourceIssue) -> dict[str, Any]:
     case = _case()
     rows = [CtemCaseIssue(case_id=case.id, source=i.source, external_id=i.external_id, open=True) for i in issues]
     view = view_of.ViewerView(

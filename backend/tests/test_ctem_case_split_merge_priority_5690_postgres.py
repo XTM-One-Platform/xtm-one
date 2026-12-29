@@ -25,6 +25,7 @@ from app.models.organization import Organization
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
+from app.services.ctem.assets.source_issue import SourceIssue
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -50,8 +51,8 @@ def _gate_opens_a_case(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gate_store, "evaluate", evaluate)
 
 
-def _tomcat(ext: str, cve: str, cvss: float) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _tomcat(ext: str, cve: str, cvss: float) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id=ext,
         name=cve,

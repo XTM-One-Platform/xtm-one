@@ -21,9 +21,9 @@ from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_versions as versions
-from app.services import ctem_cases as rules
 from app.services import ctem_version_match as match
 from app.services import ctem_version_missing as missing
+from app.services.ctem.assets.source_issue import SourceIssue
 from tests.test_ctem_unaffected_close_hold_6661_postgres import _asset, _org
 from tests.test_ctem_upgrade_case_one_device_list_6705_postgres import (
     BELOW,
@@ -94,7 +94,7 @@ async def _of_kind(session: Any, org: uuid.UUID, kind: str, linked: str) -> Ctem
 async def _marker(session: Any, case: CtemCase, names: Sequence[str], **member: Any) -> list[str] | None:
     """The devices the marker names, as the list, the REST list and ``get_ctem_case`` settle it (one call)."""
     await session.commit()
-    issue = rules.SourceIssue(
+    issue = SourceIssue(
         source="signal",
         external_id="s1",
         name="s1",

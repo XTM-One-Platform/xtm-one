@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
 from app.services import ctem_data_context as dc
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 if TYPE_CHECKING:
     from app.services.ctem_sweep_round import PassRun
@@ -510,7 +511,7 @@ async def sweep(
             continue
         tried += 1
         try:
-            out = await suggest(db, case, user_id=owner, actor=rules.SYSTEM_ACTOR, providers=sources[owner], now=now)
+            out = await suggest(db, case, user_id=owner, actor=SYSTEM_ACTOR, providers=sources[owner], now=now)
         except Exception:
             log.exception("CTEM data context: the read of case %s failed, the next sweep reads it again", case.id)
             continue

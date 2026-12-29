@@ -17,9 +17,9 @@ from app.models.ctem_signal import CtemSignal
 from app.models.user import User
 from app.services import ctem_accepted_risks as ledger
 from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_scope_gate_store as gate_store
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_accepted_risk_fill import fill_cases
 from tests import test_ctem_decision_devices_6703_postgres as devices
 from tests import test_ctem_settled_devices_6685_postgres as base
@@ -41,8 +41,8 @@ def _gate(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gate_store, "evaluate", evaluate)
 
 
-def _issue(ext: str, cve: str, cvss: float = 5.0) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _issue(ext: str, cve: str, cvss: float = 5.0) -> SourceIssue:
+    return SourceIssue(
         source="opencti", external_id=ext, name=cve, cve=cve, product="Tomcat", vendor="Apache",
         fixed_version="9.0.98", cvss=cvss,
     )  # fmt: skip
@@ -51,7 +51,7 @@ def _issue(ext: str, cve: str, cvss: float = 5.0) -> rules.SourceIssue:
 ONE, TWO = _issue("a", A), _issue("b", B, 9.8)
 
 
-async def _recompute(world: Any, *issues: rules.SourceIssue, days: float = 1, closed: tuple[str, ...] = ()) -> Any:
+async def _recompute(world: Any, *issues: SourceIssue, days: float = 1, closed: tuple[str, ...] = ()) -> Any:
     async with world.sessions() as session:
         counts = await store.apply_recompute(
             session,
@@ -66,7 +66,7 @@ async def _recompute(world: Any, *issues: rules.SourceIssue, days: float = 1, cl
         return counts
 
 
-async def _accept(world: Any, *issues: rules.SourceIssue, recorded: bool = True) -> uuid.UUID:
+async def _accept(world: Any, *issues: SourceIssue, recorded: bool = True) -> uuid.UUID:
     """The case a recompute opened on *issues*, accepted by a person; *recorded* off: before the ledger, for :func:`_fill`."""
     await _recompute(world, *issues, days=-1)
     async with world.sessions() as session:

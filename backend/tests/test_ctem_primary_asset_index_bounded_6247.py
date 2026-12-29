@@ -25,6 +25,7 @@ from sqlalchemy.dialects import postgresql
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_primary_assets as pa
+from app.services.ctem.core import own_session
 
 ORG = uuid.uuid4()
 
@@ -71,9 +72,9 @@ def _fleet(n: int) -> tuple[list[Any], list[Any]]:
 
 
 async def _read(monkeypatch: pytest.MonkeyPatch, n: int) -> _RecordingSession:
-    from app.services import ctem_scope_gate_store
+    from app.services.ctem.core import cpu_lanes
 
-    monkeypatch.setattr(ctem_scope_gate_store, "run_in_cpu_lane", _cpu_lane)
+    monkeypatch.setattr(cpu_lanes, "run_in_cpu_lane", _cpu_lane)
     records, links = _fleet(n)
     session = _RecordingSession(records, links)
     index = await pa.load_index(session, ORG)  # type: ignore[arg-type]
@@ -125,7 +126,7 @@ async def test_a_read_failure_names_why_and_is_never_held(monkeypatch: pytest.Mo
         async def __aexit__(self, *_exc: Any) -> None:
             return None
 
-    monkeypatch.setattr(source, "_open_session", _Failing)
+    monkeypatch.setattr(own_session, "open_session", _Failing)
     index, names = await source._primary_asset_reach_apart(ORG)
     assert names == {}
     assert index.unread and "statement timeout" in index.unread

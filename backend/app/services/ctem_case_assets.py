@@ -836,7 +836,7 @@ def settle_ambiguous(
     ambiguous to the matcher; when exactly one of its candidates is an asset *names* already names
     with certainty, the id is that asset's, so it folds as its alias. Any other ambiguous name stays
     unresolved: never guessed. The one rule of the fold and of the host count
-    (:func:`~app.services.ctem_case_owner.affected_hosts`).
+    (:func:`~app.services.ctem.assets.signal_assets.affected_hosts`).
     """
     listed = [str(n or "").strip() for n in names]
     own = {resolved[n][0]: resolved[n] for n in listed if n in resolved}

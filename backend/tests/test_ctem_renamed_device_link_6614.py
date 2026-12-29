@@ -23,6 +23,7 @@ from sqlalchemy.dialects import postgresql
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.core import cpu_lanes
 from app.services.organization import profile as oc
 
 ORG = uuid.UUID("00000000-0000-4000-8000-000000006614")
@@ -117,7 +118,7 @@ def _lane(monkeypatch: pytest.MonkeyPatch) -> None:
     async def inline(work: Any, *, lane: str = "gate") -> Any:
         return work()
 
-    monkeypatch.setattr(store, "run_in_cpu_lane", inline)
+    monkeypatch.setattr(cpu_lanes, "run_in_cpu_lane", inline)
 
 
 async def _load(*records: _Record, **kwargs: Any) -> pa.PrimaryAssetIndex:

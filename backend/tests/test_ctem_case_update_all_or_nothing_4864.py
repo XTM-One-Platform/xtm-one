@@ -85,7 +85,7 @@ def _opencti(monkeypatch: pytest.MonkeyPatch, world: dict[str, bool]) -> list[bo
             return {"draftWorkspaces": {"edges": []}}, None
         return {"grouping": {"id": variables["id"]} if world["live"] else None}, None
 
-    monkeypatch.setattr(package_live, "_user_creds", creds)
+    monkeypatch.setattr(package_live, "user_creds", creds)
     monkeypatch.setattr(opencti_common, "_graphql", graphql)
     monkeypatch.setattr(package_reads, "attach_probe", lambda headers, base_url: headers)
     return releases

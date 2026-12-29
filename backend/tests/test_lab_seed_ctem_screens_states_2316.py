@@ -83,7 +83,7 @@ def test_the_skipped_run_is_what_the_stage_card_reads():
 
 
 def test_the_sample_carries_a_retest_state_and_primary_asset_links():
-    from app.services.ctem_cases import SourceIssue
+    from app.services.ctem.assets.source_issue import SourceIssue
 
     sample = _load(SAMPLE, "lab_ctem_sample_states")
     retested = [i for i in sample.SCREENS_ISSUES if i.get("retest_status")]

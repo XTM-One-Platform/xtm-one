@@ -25,6 +25,8 @@ import pytest
 from app.services import ctem_cve_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.core import cpu_lanes
+from app.services.ctem.core.cpu_lanes import EVALUATE_TIMINGS
 
 NOW = datetime(2026, 12, 16, 20, 0, tzinfo=UTC)
 
@@ -279,9 +281,9 @@ async def test_a_bound_cut_keeps_its_place_when_the_call_decided_rows(monkeypatc
 
 async def test_a_decision_names_its_wait_for_the_cpu_lane() -> None:
     timings: dict[str, float] = {}
-    token = store._EVALUATE_TIMINGS.set(timings)
+    token = EVALUATE_TIMINGS.set(timings)
     try:
-        await store.run_in_cpu_lane(lambda: None)
+        await cpu_lanes.run_in_cpu_lane(lambda: None)
     finally:
-        store._EVALUATE_TIMINGS.reset(token)
+        EVALUATE_TIMINGS.reset(token)
     assert "lane_wait" in timings

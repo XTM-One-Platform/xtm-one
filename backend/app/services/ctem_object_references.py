@@ -31,7 +31,7 @@ _ASSET_NAME_KEYS: tuple[str, ...] = ("hostnames", "assets", "ips", "urls")
 
 def object_reference(ref: object) -> tuple[str, str] | None:
     """``(kind, id)`` of the OpenAEV object *ref* points at (pure); ``None`` for a real name."""
-    from app.services.ctem_signals import finding_ref_id
+    from app.services.ctem.assets.finding_reference import finding_ref_id
 
     finding = finding_ref_id(ref)
     if finding:

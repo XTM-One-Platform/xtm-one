@@ -49,9 +49,9 @@ def _reads_ai_targets(filters: dict[str, Any], batch_type: str) -> bool:
 async def _read_openaev(
     db: AsyncSession, user_id: str, section: str, filters: dict[str, Any], batch_type: str
 ) -> ReadResult:
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
-    creds = await _user_creds(db, user_id, "openaev")
+    creds = await user_creds(db, user_id, "openaev")
     if creds is None:
         return ReadResult(
             error=failure("OpenAEV: not connected, or no token for this administrator", FailureKind.NO_CREDENTIAL)
@@ -136,7 +136,7 @@ async def _read_openaev(
 
 
 async def _openaev_options(db: AsyncSession, user_id: str, section: str) -> FilterOptions:
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     result = FilterOptions()
     if section == "assets":
@@ -148,7 +148,7 @@ async def _openaev_options(db: AsyncSession, user_id: str, section: str) -> Filt
     wanted = set(source_filters(section, "openaev")) & {"tags", "asset_groups"}
     if not wanted:
         return result
-    creds = await _user_creds(db, user_id, "openaev")
+    creds = await user_creds(db, user_id, "openaev")
     if creds is None:
         result.unavailable = {k: "not_connected" for k in wanted}
         return result

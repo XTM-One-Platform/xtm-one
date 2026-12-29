@@ -1406,8 +1406,8 @@ def merge_product_answers(
 async def patch_case_members(db: AsyncSession, case: Any) -> tuple[list[str], list[str], frozenset[str] | None]:
     """``(names, products, member ids)`` of a patch *case*: what its own signals name (#6325).
 
-    *names* are the asset names the case page reads (:func:`ctem_case_owner.case_signal_asset_names`),
-    *products* the products the signals report (``ctem_case_loop.signal_products``), *member ids* the
+    *names* are the asset names the case page reads (:func:`signal_assets.case_signal_asset_names`),
+    *products* the products the signals report (``signal_facts.signal_products``), *member ids* the
     inventory ids of those names: the assets the running versions count. ``None`` ids when the signals
     name no asset or cannot be read: the read then keeps the product-wide view.
     """
@@ -1416,7 +1416,7 @@ async def patch_case_members(db: AsyncSession, case: Any) -> tuple[list[str], li
         return [], [], None
     try:
         from app.models.ctem_signal import CtemSignal
-        from app.services.ctem_case_loop import signal_products
+        from app.services.ctem.assets.signal_facts import signal_products
         from app.services.ctem_case_signal_devices import signal_names
 
         async with db.begin_nested():
@@ -1722,7 +1722,7 @@ def patch_unverified(
 async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], list[dict[str, Any]]] | None:
     """``(products, rows)`` the member signals of a patch *case* name, resolved by name (#5928), else ``None``.
 
-    The names are the case page's (:func:`ctem_case_owner.case_signal_asset_names`) plus the hosts the
+    The names are the case page's (:func:`signal_assets.case_signal_asset_names`) plus the hosts the
     gate found missing from the inventory; each is looked up as :func:`ctem_case_assets.lookup_names`
     does. ``None`` when the signals or the inventory cannot be read: the caller never closes then.
     #6672: the container image of an Aikido finding whose repository is held is a row too (``image``) until
@@ -1730,8 +1730,7 @@ async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], lis
     """
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_assets
-    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE
-    from app.services.ctem_case_loop import signal_products
+    from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE, signal_products
     from app.services.ctem_case_signal_devices import signal_names
     from app.services.ctem_primary_assets import decision_images_not_read, decision_unmatched_assets
 
@@ -3653,13 +3652,13 @@ def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, s
 def signal_versions_of(signals: Iterable[Any], named: SignalNames | None = None) -> dict[str, str]:
     """#6264: per asset key, the running version the first of *signals* naming that asset reports (pure).
 
-    Read with ``ctem_cases_source.signal_running_version`` off each signal's evidence; a signal
+    Read with ``signal_facts.signal_running_version`` off each signal's evidence; a signal
     that reports none names no asset here. #6688: *named* gives the names of the case, a device its source
     names by id under its own name and under ``id:<asset>``.
     """
+    from app.services.ctem.assets.signal_assets import case_signal_asset_names
+    from app.services.ctem.assets.signal_facts import signal_running_version
     from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_case_owner import case_signal_asset_names
-    from app.services.ctem_cases_source import signal_running_version
 
     out: dict[str, str] = {}
     for signal in signals:
@@ -3718,13 +3717,13 @@ async def signal_member_issues(db: AsyncSession, case: Any, *, matched: bool = F
     One open row per signal naming the assets the signal names (its subject, its scope's asset
     sources), what the case opening routed on. A store that cannot be read answers ``[]``.
     *matched* (#6705) adds the assets its gate decision matched, the list the case page reads
-    (``ctem_case_owner.case_signal_asset_names``); each row then carries ``assets_cut`` when a signal of
-    the case reaches more assets than it lists (``ctem_case_owner.case_signal_assets_cut``), and
+    (``signal_assets.case_signal_asset_names``); each row then carries ``assets_cut`` when a signal of
+    the case reaches more assets than it lists (``signal_assets.case_signal_assets_cut``), and
     ``unknown_devices``, its names of devices whose source id the inventory does not hold (#6688). Without it, a
     computer renamed since is named as the case page names it (#6773); the totals look the names up themselves.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_case_owner import asset_names, case_signal_asset_names, case_signal_assets_cut
+    from app.services.ctem.assets.signal_assets import asset_names, case_signal_asset_names, case_signal_assets_cut
     from app.services.ctem_case_signal_devices import signal_names
 
     case_id = getattr(case, "id", None)
@@ -4345,8 +4344,7 @@ def stated_ranges(signals: Iterable[Any]) -> tuple[tuple[str, str], ...]:
     Those the scope gate decided on, else the evidence's. A version past the ranges of one flaw may still be affected
     by another, so a flaw without a range leaves the case on its fixes alone.
     """
-    from app.services.ctem_case_loop import signal_cve
-    from app.services.ctem_scope_gate import evidence_ranges
+    from app.services.ctem.assets.signal_facts import evidence_ranges, signal_cve
 
     per_cve: dict[str, dict[tuple[str, str], None]] = {}
     for signal in signals:
@@ -4419,7 +4417,7 @@ async def _signal_evidences(db: AsyncSession, case: Any) -> list[Mapping[str, An
 
 def product_label_of(evidences: Iterable[Mapping[str, Any]]) -> str | None:
     """The package the first dependency signal names (``affected_package``, scope kept), else ``None`` (#3485, pure)."""
-    from app.services.ctem_case_loop import affected_package
+    from app.services.ctem.assets.signal_facts import affected_package
 
     for evidence in evidences:
         if label := affected_package(evidence)[:200]:

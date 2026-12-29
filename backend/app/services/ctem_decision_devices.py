@@ -199,7 +199,7 @@ async def note_covered(db: AsyncSession, row: Any, before: Any, *, at: datetime,
     from types import SimpleNamespace
 
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     kind, ref = row.subject_kind, row.subject_ref
     held = named_devices(kind, ref, before, row.decision)
@@ -225,7 +225,7 @@ async def note_covered(db: AsyncSession, row: Any, before: Any, *, at: datetime,
     db.add(
         CtemCaseEvent(
             case_id=case.id,
-            actor=rules.SYSTEM_ACTOR,
+            actor=SYSTEM_ACTOR,
             kind=COVERED_KIND,
             at=at,
             issue=issue,

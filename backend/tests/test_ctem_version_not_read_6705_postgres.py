@@ -13,10 +13,10 @@ from sqlalchemy import update
 
 from app.models.organization_asset import OrganizationAsset
 from app.services import ctem_case_versions as case_versions
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_version_match as match
 from app.services import ctem_version_missing as missing
+from app.services.ctem.assets.source_issue import SourceIssue
 from tests.test_ctem_silent_device_6632_postgres import World, world
 from tests.test_exposure_replaced_records_6688_postgres import _case, _computer
 
@@ -43,7 +43,7 @@ def _reads_on_the_test_session(world: World, monkeypatch: pytest.MonkeyPatch) ->
 
 
 def _marked(case: Any, *assets: str) -> dict[str, Any]:
-    member = rules.SourceIssue(
+    member = SourceIssue(
         source="signal", external_id="s1", name="s1", cve="CVE-2026-1000", assets=assets, products=("macOS",)
     )
     marks = missing.marks_of([member], [member], products=["macOS"])
@@ -76,7 +76,7 @@ async def test_a_windows_build_with_no_recorded_fix_is_a_version_read(world: Wor
     await world.session.commit()
     answer = await case_versions.for_case(world.session, case, with_devices=True)
     assert str(asset_id) not in ((answer or {}).get("devices") or {})
-    member = rules.SourceIssue(
+    member = SourceIssue(
         source="signal",
         external_id="s1",
         name="s1",

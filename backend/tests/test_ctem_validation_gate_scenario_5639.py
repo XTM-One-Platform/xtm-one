@@ -178,10 +178,11 @@ async def test_the_filing_records_the_scenario_of_a_one_scenario_case(monkeypatc
         return _Resp(), None
 
     from app.integrations.providers.openaev import _common
-    from app.services import ctem_cases_store, ctem_metrics_collector
+    from app.services import ctem_cases_store
+    from app.services.ctem.core import product_credentials
 
     monkeypatch.setattr(ctem_cases_store, "events_of", events_of)
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", creds)
+    monkeypatch.setattr(product_credentials, "user_creds", creds)
     monkeypatch.setattr(_common, "_api", api)
     key = f"ctem:validation:{case_id}"
     filed = await scenario_mod.with_filed_activations(None, key, {}, "u1")  # type: ignore[arg-type]

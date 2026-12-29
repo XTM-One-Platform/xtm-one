@@ -19,6 +19,8 @@ from app.services import ctem_case_versions as versions
 from app.services import ctem_cases as rules
 from app.services import ctem_fixed_version as fixed_versions
 from app.services import ctem_version_verdict as verdicts
+from app.services.ctem.assets import case_products
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.inventory import systems
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -83,7 +85,7 @@ def _fold(case: Any, *, findings: Any = (), validations: Any = (), **asset: Any)
     out = table.fold(
         affected={"assets": [member]},
         findings=list(findings),
-        products=table.case_products(case),
+        products=case_products.case_products(case),
         case_fixed_version=case.fixed_version,
         validations=list(validations),
         remediation_kind="patch",
@@ -175,8 +177,8 @@ def test_a_label_naming_a_line_never_takes_another_one() -> None:
     assert not versions.matches_case("macOS 26", "apple", "mac_os")
     for label in ("macOS 26", "macOS 26.5", "Apple macOS 26"):
         assert versions.os_family_of(label) == "macOS"
-        assert table.is_case_product(_finding("26.5.2"), [label])
-        assert not table.is_case_product(_finding("27.1"), [label])
+        assert case_products.is_case_product(_finding("26.5.2"), [label])
+        assert not case_products.is_case_product(_finding("27.1"), [label])
         assets = [
             {"asset_id": "a", "name": "a", "os_version": "26.5.2"},
             {"asset_id": "b", "name": "b", "os_version": "27.1"},
@@ -187,7 +189,7 @@ def test_a_label_naming_a_line_never_takes_another_one() -> None:
 
 def test_a_stored_map_with_two_names_reads_as_one_product() -> None:
     case = _case({"mac_os": "26.7.3", "macOS": "27.2.1"}, label="mac_os, macOS")
-    assert table.case_products(case) == [("mac_os", ("26.7.3", "27.2.1"))]
+    assert case_products.case_products(case) == [("mac_os", ("26.7.3", "27.2.1"))]
     assert versions.patch_products(case) == [("mac_os", TWO_LINES)]
     row, _out = _fold(case, findings=[_finding("27.1")])
     assert (row["version_status"], row["fixed_version"]) == ("below_fixed", "27.2.1")
@@ -259,7 +261,7 @@ def test_the_fix_a_case_keeps_beside_its_label_stays_with_a_new_line() -> None:
     [(["26.7.3"], True), (["27.1"], False), (["26.7.3", "27.1"], False), (["Tahoe 26.7"], False), (["26.5.2"], False)],
 )
 def test_no_issue_settles_on_the_fix_of_another_line(running: list[str], expected: bool) -> None:
-    issue = rules.SourceIssue(
+    issue = SourceIssue(
         source="opencti",
         external_id="1",
         name="CVE-2026-0001",

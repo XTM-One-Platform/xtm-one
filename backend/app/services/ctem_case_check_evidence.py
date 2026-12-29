@@ -102,7 +102,7 @@ def led_by_checks(kind: Any, *, versioned: bool) -> bool:
     version closes always is, whatever product label it carries; any other kind (``manual``) only when it is
     not *versioned*: no fix known, no version read and no finding on any of its assets.
     """
-    from app.services.ctem_case_loop import VERSION_REMEDIATIONS
+    from app.services.ctem.core.check_results import VERSION_REMEDIATIONS
 
     name = str(kind or "").strip()
     if not name or name in VERSION_REMEDIATIONS:
@@ -112,7 +112,7 @@ def led_by_checks(kind: Any, *, versioned: bool) -> bool:
 
 def _is_test(entry: Mapping[str, Any]) -> bool:
     """Whether *entry* is a detection or behaviour test, by the rule ``record_validation`` types one with."""
-    from app.services.ctem_case_loop import RESCAN_KIND, VALIDATION_EVIDENCE
+    from app.services.ctem.core.check_results import RESCAN_KIND, VALIDATION_EVIDENCE
 
     evidence = entry.get("evidence_type")
     if evidence:
@@ -122,7 +122,7 @@ def _is_test(entry: Mapping[str, Any]) -> bool:
 
 def reading_of(entry: Mapping[str, Any], kind: Any) -> str | None:
     """What *entry* says of the assets it covers on a case of *kind*; ``None`` when it proves nothing."""
-    from app.services.ctem_cases import PASSING_RESULTS
+    from app.services.ctem.core.check_results import PASSING_RESULTS
 
     if entry.get("conclusive") is False:
         return None
@@ -143,7 +143,7 @@ def proves_exposure(entry: Mapping[str, Any]) -> bool:
     applies. An entry that states no type proves it when it is a provider's re-scan, a check its writer marked
     conclusive or found a weakness with, or one that ran against the host (``source_mode`` ``active``).
     """
-    from app.services.ctem_case_loop import ACTIVE_SOURCE, RESCAN_KIND, VALIDATION_EVIDENCE
+    from app.services.ctem.core.check_results import ACTIVE_SOURCE, RESCAN_KIND, VALIDATION_EVIDENCE
 
     if entry.get("result") != "failed" or entry.get("conclusive") is False:
         return False
@@ -163,7 +163,7 @@ def open_exposure(validations: Any) -> list[Mapping[str, Any]]:
 
     The evidence's own time orders them, as in :func:`check_of`. A pass of a mitigation leaves the exposure there.
     """
-    from app.services.ctem_cases import passing
+    from app.services.ctem.core.check_results import passing
 
     found: list[Mapping[str, Any]] = []
     newest: Any = None
@@ -218,7 +218,7 @@ def covers(
     *total* is the number of assets of the case and *case_names* the folded names of all of them: names that
     are none of the case's assets are groups, not assets, and leave the scope and the count to say.
     """
-    from app.services.ctem_case_loop import RUN_ORDER_MAX
+    from app.services.ctem.core.check_results import RUN_ORDER_MAX
 
     own = _own_names(row)
     ids, names = _named(entry)

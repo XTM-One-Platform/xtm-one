@@ -172,6 +172,7 @@ async def _repair_case(db: AsyncSession, case: Any, now: datetime) -> str:
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
     from app.services import ctem_cases_store as store
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_case_scoping_origin import MERGED_PREFIX, event_time
 
     history = list(
@@ -228,7 +229,7 @@ async def _repair_case(db: AsyncSession, case: Any, now: datetime) -> str:
     db.add(
         CtemCaseEvent(
             case_id=case.id,
-            actor=rules.SYSTEM_ACTOR,
+            actor=SYSTEM_ACTOR,
             kind="note",
             at=now,
             reason=f"{_PRIORITY_NOTE}{REPAIR_REASON}: {'; '.join(lines)}",

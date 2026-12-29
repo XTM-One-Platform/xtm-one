@@ -28,6 +28,7 @@ from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_threat_package_live as package_live
 from app.services import fleet_autonomy
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 NOW = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
 GROUPING = "8a3e2f10-4c5d-4b6e-9f70-1a2b3c4d5e6f"
@@ -205,7 +206,7 @@ def _fake_opencti(
         found = (gid in drafts.get(draft, set())) if draft else (gid in live)
         return {"grouping": {"id": gid} if found else None}, None
 
-    monkeypatch.setattr(package_live, "_user_creds", creds)
+    monkeypatch.setattr(package_live, "user_creds", creds)
     monkeypatch.setattr(opencti_common, "_graphql", graphql)
     monkeypatch.setattr(package_reads, "attach_probe", lambda headers, base_url: headers)
     return sent
@@ -319,8 +320,8 @@ async def test_repair_corrects_stored_grouping_pages_not_in_the_live_graph(
         assert written == []
         return
     assert {(e.case_id, e.evidence, e.from_value, e.actor) for e in written} == {
-        (in_draft, fixed[str(in_draft)], COVERAGE, rules.SYSTEM_ACTOR),
-        (absent_case, None, COVERAGE, rules.SYSTEM_ACTOR),
+        (in_draft, fixed[str(in_draft)], COVERAGE, SYSTEM_ACTOR),
+        (absent_case, None, COVERAGE, SYSTEM_ACTOR),
     }
     corrected = _shown(rows[:2] + [w for w in written if w.case_id == in_draft], view_of.ViewerView(opencti=True))
     assert (corrected["state"], corrected["coverage_requested"]) == ("drafted", False)

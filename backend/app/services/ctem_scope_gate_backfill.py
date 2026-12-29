@@ -363,6 +363,7 @@ async def apply(
     from app.services import ctem_case_loop as loop
     from app.services import ctem_case_rescope as rescope
     from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_case_delete import cancel_case_work
     from app.services.ctem_cases_store import answer_open_evidence_requests
 
@@ -398,7 +399,7 @@ async def apply(
     proposed: list[str] = []
     errors: list[str] = []
     read = unchanged = gates_cancelled = plans_ended = 0
-    who = actor or rules.SYSTEM_ACTOR
+    who = actor or SYSTEM_ACTOR
     for index, case in enumerate(cases):
         if index and clock() >= deadline:
             break

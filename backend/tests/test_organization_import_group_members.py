@@ -40,7 +40,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, *, failing: str = "") -> None:
             return None, "HTTP 500"
         return SimpleNamespace(json=lambda: DETAILS[group_id]), None
 
-    monkeypatch.setattr("app.services.ctem_metrics_collector._user_creds", fake_creds)
+    monkeypatch.setattr("app.services.ctem.core.product_credentials.user_creds", fake_creds)
     monkeypatch.setattr(inventory_reads, "_openaev_search", fake_search)
     monkeypatch.setattr("app.integrations.providers.openaev._common._api", fake_api)
 

@@ -15,6 +15,7 @@ from typing import Any, cast
 import pytest
 
 from app.services import ctem_case_owner as owner_of
+from app.services.ctem.assets import signal_assets
 from app.services.inventory import asset_owners
 from app.services.inventory.asset_owners import EffectiveOwner, GroupOwner, OwnerRef
 
@@ -56,9 +57,9 @@ def _signal(**kw: Any) -> SimpleNamespace:
 
 
 def test_asset_names_reads_the_subject_then_the_asset_sources() -> None:
-    assert owner_of.asset_names(_signal()) == ["web-01", "db-02"]
-    assert owner_of.asset_names(_signal(subject_kind="software", decision=None)) == []
-    assert owner_of.asset_names(_signal(subject_kind="software", decision={"scope": "bad"})) == []
+    assert signal_assets.asset_names(_signal()) == ["web-01", "db-02"]
+    assert signal_assets.asset_names(_signal(subject_kind="software", decision=None)) == []
+    assert signal_assets.asset_names(_signal(subject_kind="software", decision={"scope": "bad"})) == []
 
 
 def _eff(ref: OwnerRef | None, origin: str | None, via: str = "") -> EffectiveOwner:

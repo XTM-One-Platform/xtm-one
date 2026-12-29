@@ -14,6 +14,7 @@ from app.services import ctem_cases as cc
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_mod
 from app.services import ctem_version_match as version_match
+from app.services.ctem.assets.source_issue import VersionFact
 
 LABEL = "Google Chrome"
 VERSIONS = [f"147.0.{i}.1" for i in range(41)]
@@ -61,7 +62,7 @@ def test_every_inventory_version_gets_a_typed_outcome_none_dropped() -> None:
     assert stack[0]["version"] == "" and len(stack[0]["versions"]) == 41
     (issue,) = source.opencti_issues(SOFTWARE, stack, RELATIONS, [], FIXES)
     facts = issue.version_outcomes
-    assert len(facts) == 41 and all(isinstance(f, cc.VersionFact) for f in facts)
+    assert len(facts) == 41 and all(isinstance(f, VersionFact) for f in facts)
     by_outcome = {o: [f for f in facts if f.outcome == o] for o in cc.VERSION_OUTCOMES}
     assert len(by_outcome["affected"]) == 5
     assert len(by_outcome["not_affected"]) == 5
@@ -98,7 +99,7 @@ def test_one_inventory_version_is_the_installed_version() -> None:
     (issue,) = source.opencti_issues(SOFTWARE, stack, RELATIONS, [], FIXES)
     assert issue.installed_version == VERSIONS[0]
     assert issue.version_outcomes == (
-        cc.VersionFact(
+        VersionFact(
             version=VERSIONS[0],
             outcome=cc.VERSION_AFFECTED,
             source=cc.VERSION_SOURCE_INVENTORY,
@@ -144,8 +145,8 @@ def test_a_view_cached_before_the_typed_facts_still_reads() -> None:
     legacy = dict(stored, version_outcomes=[[VERSIONS[0], "affected"], [VERSIONS[20], "unknown"]])
     read = view_mod._issue_from_json(legacy)
     assert read.version_outcomes == (
-        cc.VersionFact(version=VERSIONS[0], outcome="affected"),
-        cc.VersionFact(version=VERSIONS[20], outcome="unknown"),
+        VersionFact(version=VERSIONS[0], outcome="affected"),
+        VersionFact(version=VERSIONS[20], outcome="unknown"),
     )
     assert version_match.unverified_reason([read]) == f"{version_match.UNVERIFIED_NOT_KNOWN} {VERSIONS[20]}"
 

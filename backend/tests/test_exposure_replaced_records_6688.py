@@ -12,6 +12,7 @@ import pytest
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_unaffected_close as close
 from app.services import exposure_replaced_records as replaced
+from app.services.ctem.assets import case_findings
 from app.services.ctem_case_versions import CaseFlaw
 from app.services.exposure_replaced_records import CurrentRecord, OldFinding, Reading, Ref, judge, read_version
 
@@ -111,7 +112,7 @@ def _row(finding: dict[str, Any], **kw: Any) -> dict[str, Any]:
 def test_an_assessed_computer_reads_fixed_with_no_known_fix(state: str) -> None:
     settled = judge([CurrentRecord("d-2", True, READ)], Reading(("26.7.3",), READ), ASSET)
     held = {"held_at": LISTED.isoformat(), "silent_since": "2026-11-30T00:00:00+00:00"}
-    row = _row(table.as_current(_finding(state=state, **held), settled))
+    row = _row(case_findings.as_current(_finding(state=state, **held), settled))
     assert (row["state"], row["closable"]) == ("fixed", True)
     assert row["running_versions"] == ["macOS 26.7.3"], "today's version, never the old record's"
 
@@ -134,7 +135,7 @@ def test_a_settled_finding_keeps_its_own_last_listing(
 ) -> None:
     """The date of our evidence is never a listing, nor a date the source reported it fixed."""
     settled = judge([current], Reading(("26.7.3",), READ, True), ASSET)
-    row = _row(table.as_current(_finding(state=state, fixed_at=READ.isoformat()), settled))
+    row = _row(case_findings.as_current(_finding(state=state, fixed_at=READ.isoformat()), settled))
     source = row["sources"][0]
     assert (source["last_seen"], source["fixed_at"]) == (LISTED.isoformat(), None)
     assert (source["settled_by"], source["proven_at"]) == (why, READ.isoformat())
@@ -143,7 +144,7 @@ def test_a_settled_finding_keeps_its_own_last_listing(
 
 @pytest.mark.parametrize("settled_first", [True, False])
 def test_a_source_with_one_settled_finding_is_not_said_to_report_it_fixed(settled_first: bool) -> None:
-    settled = table.as_current(_finding(), judge([CurrentRecord("d-2", True, READ)], Reading(), ASSET))
+    settled = case_findings.as_current(_finding(), judge([CurrentRecord("d-2", True, READ)], Reading(), ASSET))
     said = _finding(id="f2", asset_id=str(ASSET), state="fixed", fixed_at=LISTED.isoformat())
     findings = [settled, said] if settled_first else [said, settled]
     (row,) = table.fold(affected={}, findings=findings, products=[("macOS", None)])["rows"]
@@ -163,7 +164,7 @@ def test_a_source_with_one_settled_finding_is_not_said_to_report_it_fixed(settle
 )
 def test_a_new_record_not_assessed_yet_is_exposed_only_below_the_fix(reading: Reading, state: str) -> None:
     waiting = judge([CurrentRecord("d-2")], reading, ASSET)
-    row = _row(table.as_current(_finding(), waiting), fix="26.7.3")
+    row = _row(case_findings.as_current(_finding(), waiting), fix="26.7.3")
     assert (row["state"], row["sources"][0]["not_assessed"]) == (state, True)
     why = "runs a version below the fix" if state == "exposed" else "replaced the record of this device"
     assert why in row["state_reason"]

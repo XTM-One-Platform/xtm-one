@@ -40,6 +40,7 @@ from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services import exposure_findings as ef
 from app.services.builtin_tools.ctem_cases import UNKNOWN_ASSET_ID, build_ctem_case_tools
+from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
 from app.services.ctem_accepted_risk_fill import fill_cases
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -542,7 +543,7 @@ async def test_the_issue_taken_out_of_a_closed_one(world: World, actor: str, is_
 async def test_a_fixed_finding_gets_a_closed_issue(world: World) -> None:
     member, folded = await _stored_fold(world)
     member_id, folded_id = str(member.id), str(folded.id)
-    folded.decision = {**(folded.decision or {}), fold.CLOSED_AT_SOURCE: NOW.isoformat()}
+    folded.decision = {**(folded.decision or {}), CLOSED_AT_SOURCE: NOW.isoformat()}
     await world.session.commit()
     await _split(world)
     assert await world.issues() == {member_id: True, folded_id: False}

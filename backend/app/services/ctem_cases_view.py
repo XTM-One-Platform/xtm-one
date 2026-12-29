@@ -51,6 +51,8 @@ from app.services import ctem_case_due as case_due
 from app.services import ctem_cases as rules
 from app.services import ctem_version_match as version_match
 from app.services import ctem_version_missing as version_missing
+from app.services.ctem.assets import source_issue
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_case_assets import asset_key
 from app.services.ctem_case_scoping_origin import current_scoping, merged_from
 from app.services.ctem_detection_platform import detection_platform
@@ -145,7 +147,7 @@ class ViewerView:
     (recompute then resolves nothing).
     """
 
-    issues: dict[str, rules.SourceIssue] = field(default_factory=dict)
+    issues: dict[str, SourceIssue] = field(default_factory=dict)
     open_ids: set[str] = field(default_factory=set)
     unavailable: set[str] = field(default_factory=set)
     missing: list[str] = field(default_factory=list)
@@ -283,7 +285,7 @@ class ViewerView:
         )
 
 
-def _issue_json(issue: rules.SourceIssue) -> dict[str, Any]:
+def _issue_json(issue: SourceIssue) -> dict[str, Any]:
     out = asdict(issue)
     out["assets"] = list(issue.assets)
     out["primary_assets"] = list(issue.primary_assets)
@@ -296,7 +298,7 @@ def _issue_json(issue: rules.SourceIssue) -> dict[str, Any]:
     return out
 
 
-def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
+def _issue_from_json(data: dict[str, Any]) -> SourceIssue:
     data = dict(data)
     data["assets"] = tuple(data.get("assets") or ())
     data["primary_assets"] = tuple(data.get("primary_assets") or ())
@@ -318,7 +320,7 @@ def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
     seen = data.get("first_seen_at")
     data["first_seen_at"] = datetime.fromisoformat(seen) if seen else None
     # Typed facts (#2038); a view cached before it holds (version, outcome) pairs, read the same way.
-    data["version_outcomes"] = rules.version_facts(data.get("version_outcomes"))
+    data["version_outcomes"] = source_issue.version_facts(data.get("version_outcomes"))
     data["kev_cves"] = tuple(data.get("kev_cves") or ())
     data["unknown_cves"] = tuple(data.get("unknown_cves") or ())
     data["products"] = tuple(data.get("products") or ())
@@ -329,7 +331,7 @@ def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
         for pair in data.get("fixed_versions") or ()
         if isinstance(pair, list | tuple) and len(pair) == 2
     )
-    return rules.SourceIssue(**data)
+    return SourceIssue(**data)
 
 
 def _view_key(user_id: str, vertical: str, generation: str = "0") -> str:
@@ -1383,12 +1385,12 @@ def _member_id(row: CtemCaseIssue) -> str:
     return f"{row.source}:{row.external_id}"
 
 
-def _aliases_json(issue: rules.SourceIssue) -> dict[str, list[str]]:
+def _aliases_json(issue: SourceIssue) -> dict[str, list[str]]:
     """``{asset name: [other names]}`` of an issue (#4295)."""
     return {name: list(aliases) for name, aliases in issue.asset_aliases}
 
 
-def _cvss_origin(issue: rules.SourceIssue) -> dict[str, str]:
+def _cvss_origin(issue: SourceIssue) -> dict[str, str]:
     """#4442: the CVSS version and source of an issue row's score, only those it knows and only with a score."""
     if issue.cvss is None:
         return {}
@@ -1397,7 +1399,7 @@ def _cvss_origin(issue: rules.SourceIssue) -> dict[str, str]:
     }
 
 
-def _epss_origin(issue: rules.SourceIssue) -> dict[str, str]:
+def _epss_origin(issue: SourceIssue) -> dict[str, str]:
     """#5323: the source of an issue row's EPSS (opencti, advisory, opencrq), only when it knows one and has a score."""
     return {"epss_source": issue.epss_source} if issue.epss is not None and issue.epss_source else {}
 
@@ -1414,7 +1416,7 @@ def _closed_case_member(out: dict[str, Any], state: str | None) -> dict[str, Any
 
 
 def _visible_issue(
-    row: CtemCaseIssue, issue: rules.SourceIssue | None, signal: dict[str, Any] | None = None
+    row: CtemCaseIssue, issue: SourceIssue | None, signal: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     if row.source == SIGNAL_SOURCE:  # the signal that opened or joined the case: what it is, by name (#1936)
         out = {"source": row.source, "external_id": row.external_id, "open": row.open, **(signal or {})}
@@ -1492,7 +1494,7 @@ def _visible_issue(
     }
 
 
-def primary_asset_links(issue: rules.SourceIssue) -> list[dict[str, str]]:
+def primary_asset_links(issue: SourceIssue) -> list[dict[str, str]]:
     """``[{name, basis}]`` of the primary assets *issue* reaches, ``proven`` or ``inferred`` (#2396)."""
     inferred = set(issue.inferred_primary_assets)
     return [{"name": j, "basis": "inferred" if j in inferred else "proven"} for j in issue.primary_assets]

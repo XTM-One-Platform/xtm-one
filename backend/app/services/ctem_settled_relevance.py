@@ -528,6 +528,7 @@ async def hold_on_settled(db: AsyncSession, signal: Any, *, vertical: str, keys:
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     reading = await read_hold(db, signal, vertical=vertical, keys=keys)
     if not reading.held:
@@ -544,7 +545,7 @@ async def hold_on_settled(db: AsyncSession, signal: Any, *, vertical: str, keys:
         db.add(
             loop._event(
                 held.case.id,
-                rules.SYSTEM_ACTOR,
+                SYSTEM_ACTOR,
                 "signal",
                 now,
                 issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",

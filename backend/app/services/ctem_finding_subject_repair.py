@@ -78,7 +78,7 @@ def pseudo_case_keys(keys: list[str] | None, finding_id: str, *, finding_axis: b
     With *finding_axis*, also the ``<kind>:finding/<id>`` key the finding opened while it named no
     asset: the signal now has one, so that key moves to the asset's.
     """
-    from app.services.ctem_signals import finding_ref_id
+    from app.services.ctem.assets.finding_reference import finding_ref_id
 
     wanted = finding_id.strip().lower()
     out: list[str] = []
@@ -177,9 +177,9 @@ async def repair_finding_subjects(
 ) -> dict[str, Any]:
     """Give the OpenAEV finding signals of *organization_id* their asset subject (#4418). The caller commits."""
     from app.integrations.providers.openaev.deliveries import finding_subject
+    from app.services.ctem.assets.finding_reference import FINDING_REF_PREFIX, finding_ref_id
     from app.services.ctem_case_loop import fix_of
     from app.services.ctem_openaev_finding_relabel import _integration_of
-    from app.services.ctem_signals import FINDING_REF_PREFIX, finding_ref_id
 
     out: dict[str, Any] = {
         "dry_run": dry_run,

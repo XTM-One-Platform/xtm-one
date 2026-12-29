@@ -82,7 +82,7 @@ class _Nested:
 
 async def test_the_cve_lookup_never_commits_the_gates_session(monkeypatch):
     """The gate decides inside a savepoint: the credential read must not release (commit) the session."""
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     seen: dict = {}
 
@@ -90,7 +90,7 @@ async def test_the_cve_lookup_never_commits_the_gates_session(monkeypatch):
         seen["release"] = release
         return None
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     found = await ctem_cve_software.cve_software(object(), "00000000-0000-0000-0000-000000000001", ["CVE-2015-5123"])
     assert found == ((), ctem_cve_software.LOOKUP_NO_ACCESS)
     assert seen["release"] is False
@@ -98,7 +98,7 @@ async def test_the_cve_lookup_never_commits_the_gates_session(monkeypatch):
 
 async def test_a_slow_opencti_answer_is_a_failed_lookup_never_a_hang(monkeypatch):
     from app.integrations.providers.opencti import capabilities
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     async def _creds(_db, user_id, provider, *, release=True):
         return "https://opencti.example", {}
@@ -107,7 +107,7 @@ async def test_a_slow_opencti_answer_is_a_failed_lookup_never_a_hang(monkeypatch
         await asyncio.sleep(5)
         return ["never"]
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(capabilities, "attach_probe", lambda headers, _url: headers)
     monkeypatch.setattr(cve_reads, "read_cve_software", _slow)
     monkeypatch.setattr(ctem_cve_software, "LOOKUP_TIMEOUT_SECONDS", 0.05)

@@ -21,10 +21,10 @@ from app.models.ctem_signal import CtemSignal
 from app.models.group import Group
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 from app.models.organization_asset_owner import OrganizationAssetOwner
-from app.services import ctem_cases_source
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.assets import identifier_index
 from app.services.inventory import asset_store
 from tests.test_ctem_case_host_join_6596_postgres import NOW, _alone
 from tests.test_ctem_same_name_devices_6688_postgres import HOST, World, world
@@ -402,7 +402,7 @@ async def test_an_unread_inventory_changes_nothing_but_the_status(
         patched.setattr(
             *((asset_store, "identifier_index") if what == "index" else (asset_owners, "effective_owners")), unreadable
         )
-        ctem_cases_source._identifier_memo.clear()
+        identifier_index._identifier_memo.clear()
         with pytest.raises(tt.AssetsUnreadError):
             await desk.facts()
         desk.trackers["x"].issues["X-1"].status = "in_progress"
@@ -414,7 +414,7 @@ async def test_an_unread_inventory_changes_nothing_but_the_status(
             desk.world.session, desk.world.case, desk.behaviors, to="Y", now=LATER, by_person=True
         )
         assert moved.code == "assets_unread" and not desk.trackers["y"].issues
-    ctem_cases_source._identifier_memo.clear()
+    identifier_index._identifier_memo.clear()
     # The steps waited for the pass that reads the devices again.
     await desk.sync(now=LATER + timedelta(hours=1))
     assert "Install build 4.8.1" in desk.body("x")

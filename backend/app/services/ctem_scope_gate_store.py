@@ -36,7 +36,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 from sqlalchemy import (
     JSON,
@@ -71,6 +71,8 @@ from app.models.ctem_signal import (
 from app.services import ctem_finding_subject as finding_subject
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signals as signals
+from app.services.ctem.core import cpu_lanes
+from app.services.ctem.core.cpu_lanes import CPU_LANE_SIZE, EVALUATE_TIMINGS
 from app.services.ctem.scoping.same_finding import FindingMarks
 
 logger = logging.getLogger(__name__)
@@ -117,63 +119,6 @@ _SHAREABLE_READS = (
 _SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = ContextVar(
     "ctem_scope_gate_shared_reads", default=None
 )
-
-
-#: #4671: the CPU-bound gate steps (:func:`gate.resolve`, :func:`gate.decide`) run in threads at most
-#: this many at a time per event loop. Gathered all at once they started about 40 pure-Python threads
-#: that competed for the interpreter lock: the loop got it back once in N switches of 5 ms and stalled
-#: up to 34 s (ctem.one, 10 Dec 2026). Two keep a pass busy and hand the loop the lock in milliseconds.
-CPU_LANE_SIZE = 2
-#: #5235: the bulk builds (primary-asset reacher index, held identifiers) take seconds each: they run in a
-#: lane of their own, one at a time, so they never hold a place of the gate lane the intake recordings wait on.
-BULK_LANE_SIZE = 1
-#: #6628: the readers whose OpenCRQ risk scenarios are read at a time, each in its own task (no CPU work).
-SCENARIO_LANE_SIZE = 3
-_LANE_SIZES: dict[str, int] = {"gate": CPU_LANE_SIZE, "bulk": BULK_LANE_SIZE, "scenarios": SCENARIO_LANE_SIZE}
-_CPU_LANES: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Semaphore] = {}
-
-
-def _cpu_lane(name: str = "gate") -> asyncio.Semaphore:
-    """#4671: the CPU lane *name* of the running event loop (one per loop: a semaphore belongs to its loop)."""
-    loop = asyncio.get_running_loop()
-    lane = _CPU_LANES.get((loop, name))
-    if lane is None:
-        for gone in [held for held in _CPU_LANES if held[0].is_closed()]:
-            del _CPU_LANES[gone]
-        lane = _CPU_LANES[(loop, name)] = asyncio.Semaphore(_LANE_SIZES[name])
-    return lane
-
-
-#: #4671: the thread CPU clock, bound once: a test replacing this module's ``time`` keeps the lane timing.
-_thread_time = time.thread_time
-
-
-def _timed_cpu[T](work: Callable[[], T]) -> tuple[T, float]:
-    """#4671: *work*'s result and the CPU seconds its thread spent on it (run in the lane's thread)."""
-    started = _thread_time()
-    answer = work()
-    return answer, _thread_time() - started
-
-
-async def run_in_cpu_lane[T](work: Callable[[], T], *, lane: Literal["gate", "bulk"] = "gate") -> T:
-    """#4671: *work* (pure, CPU-bound) in a thread once a place of the loop's CPU lane is free.
-
-    The CPU seconds the thread spent go to the signal inbox pass under way, named after the work
-    (``resolve``, ``decide``): the pass log then splits the process CPU between the loop and the lane.
-    ``lane="bulk"`` (#5235) is for builds of seconds: they queue on their own lane, never on the gate one.
-    """
-    from app.services.ctem_signal_inbox import add_lane_cpu
-
-    queued = time.monotonic()
-    async with _cpu_lane(lane):
-        # #5988: the seconds a gate decision waited for a place of the lane, named in its timings: a cut
-        # decision of the lookup retry said nothing of the 5-7 s it spent queued behind prefetch resolves.
-        timings = _EVALUATE_TIMINGS.get()
-        if timings is not None:
-            timings["lane_wait"] = round(timings.get("lane_wait", 0.0) + time.monotonic() - queued, 3)
-        answer, seconds = await asyncio.to_thread(_timed_cpu, work)
-    add_lane_cpu(getattr(getattr(work, "func", work), "__name__", "work"), seconds)
-    return answer
 
 
 #: #4280: set by the signal inbox drain: the record-time gate takes no OpenCTI or OpenCRQ read.
@@ -1663,7 +1608,7 @@ def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) ->
     facts = resolve_facts(facts)
     run = partial(gate.resolve, profile, facts, primary_assets)
     if profile is None:
-        return asyncio.ensure_future(run_in_cpu_lane(run))
+        return asyncio.ensure_future(cpu_lanes.run_in_cpu_lane(run))
     key = (id(profile), id(primary_assets), _facts_digest(facts))
     _note_resolve_generation((key[0], key[1]))
     loop = asyncio.get_running_loop()
@@ -1674,7 +1619,7 @@ def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) ->
         if task.get_loop() is loop and not failed:
             _RESOLVE_MEMO.move_to_end(key)
             return task
-    task = asyncio.ensure_future(run_in_cpu_lane(run))
+    task = asyncio.ensure_future(cpu_lanes.run_in_cpu_lane(run))
     # A resolve no caller waits for any more (cut by a deadline) still has its failure read, never logged as lost.
     task.add_done_callback(lambda done: done.cancelled() or done.exception())
     _RESOLVE_MEMO[key] = (profile, primary_assets, task)
@@ -1710,9 +1655,6 @@ def resolve_facts(facts: gate.SignalFacts) -> gate.SignalFacts:
     return replace(facts, **_RESOLVE_IGNORED_FACTS)
 
 
-#: #4409 third reopen: where :func:`evaluate` adds its step seconds when its caller passes no *timings*
-#: (the decision step of a bulk pass sets it per row, so a test double of ``evaluate`` keeps its signature).
-_EVALUATE_TIMINGS: ContextVar[dict[str, float] | None] = ContextVar("ctem_gate_evaluate_timings", default=None)
 #: #6221: where :func:`_with_remote_software` adds its step seconds inside the prepare loop (:func:`_prepare_each`):
 #: the loop took 0.1 to 1 s a row on a production platform and the pass log did not say which read.
 _PREPARE_TIMINGS: ContextVar[dict[str, float] | None] = ContextVar("ctem_gate_prepare_timings", default=None)
@@ -2654,7 +2596,7 @@ BULK_READ_SHARE = 0.5
 BULK_LANE_LOOKUP = "lookup"
 BULK_LANE_NEW = "new"
 #: #5988: the CPU seconds one row's bulk threat and fix prefetch is taken to cost until a pass of this process
-#: measured it: a cold resolve on a large profile is about 1 s, run :data:`CPU_LANE_SIZE` at a time.
+#: measured it: a cold resolve on a large profile is about 1 s, run :data:`~app.services.ctem.core.cpu_lanes.CPU_LANE_SIZE` at a time.
 PREFETCH_ROW_SECONDS = 1.0
 #: #5988: the CPU seconds per row the bounded bulk prefetches of this process measured (``None``: not yet).
 _prefetch_row_cost: list[float | None] = [None]
@@ -2676,7 +2618,7 @@ def prefetch_row_bound(rows: int, deadline: float | None, *, lane: str = BULK_LA
 
     #6134: the new-signal recheck takes the same bound on its own lane (*lane* :data:`BULK_LANE_NEW`).
 
-    :data:`BULK_READ_SHARE` of the seconds left, times the :data:`CPU_LANE_SIZE` resolves run at once, over
+    :data:`BULK_READ_SHARE` of the seconds left, times the :data:`~app.services.ctem.core.cpu_lanes.CPU_LANE_SIZE` resolves run at once, over
     the measured cost per row (:data:`PREFETCH_ROW_SECONDS` before any measure, and never below it); at least
     one row, so the rows behind the bound are still prepared one by one within their row limit.
 
@@ -2703,7 +2645,7 @@ def _measure_prefetch(
     gets back to the whole chunk.
 
     #6010: the fixed :data:`PREFETCH_ROUND_TRIP_SECONDS` is taken off before the seconds are divided by the rows,
-    and a prefetch of fewer rows than :data:`CPU_LANE_SIZE` is charged the lane places it used, never all of
+    and a prefetch of fewer rows than :data:`~app.services.ctem.core.cpu_lanes.CPU_LANE_SIZE` is charged the lane places it used, never all of
     them: a 1.9 s prefetch of one row set the cost to 3.8 s, the next bound was 1 row again, and the estimate
     ratcheted at 1 row. A cut of a 1-row prefetch says nothing of the cost per row (the bound never goes under
     one row): it keeps the cost known instead of doubling it, so an answered prefetch brings it back down
@@ -3365,7 +3307,7 @@ async def evaluate(
         # #1591 S3: the same OpenCRQ read on every path; a system signal reads with the OpenCRQ sync owner's.
         scenarios = await _scenarios_for(db, row)
     if timings is None:
-        timings = _EVALUATE_TIMINGS.get()
+        timings = EVALUATE_TIMINGS.get()
     mark = time.monotonic()
 
     def _step(name: str) -> None:
@@ -3410,7 +3352,7 @@ async def evaluate(
     _step("accepted")
     # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop,
     # in the CPU lane (#4671): never more than CPU_LANE_SIZE gate threads competing for the interpreter lock.
-    decision = await run_in_cpu_lane(
+    decision = await cpu_lanes.run_in_cpu_lane(
         partial(
             gate.decide,
             profile,
@@ -3426,7 +3368,7 @@ async def evaluate(
     _step("decide")
     if hold_unanswered and scenarios.unanswered and decision.record.get("scope") is not None:
         # #6628: OpenCRQ is connected and did not answer: the decision stands only when no scenario could change it.
-        most = await run_in_cpu_lane(
+        most = await cpu_lanes.run_in_cpu_lane(
             partial(
                 gate.decide,
                 profile,
@@ -3614,11 +3556,11 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
     # resolve", "gate decide", ..., "gate case open"): the step was 11 to 34 s a pass on ctem.one
     # (build 2f586d4), the largest of a recording, and one number said nothing of where it went.
     timings: dict[str, float] = {}
-    token = _EVALUATE_TIMINGS.set(timings)
+    token = EVALUATE_TIMINGS.set(timings)
     try:
         return await _decide_and_open(db, row, remote=remote, pending=pending, timings=timings, recorded=recorded)
     finally:
-        _EVALUATE_TIMINGS.reset(token)
+        EVALUATE_TIMINGS.reset(token)
         from app.services.ctem_signal_inbox import add_record_seconds
 
         add_record_seconds({f"gate {name}": seconds for name, seconds in timings.items()})
@@ -4731,7 +4673,7 @@ async def _decide_rows(
         held = (row.state, _proof(row.decision)) if owed else (None, None)
         since += 1
         started = time.monotonic()
-        token = _EVALUATE_TIMINGS.set(timings)
+        token = EVALUATE_TIMINGS.set(timings)
         try:
             if not isolate:
                 await decide()
@@ -4801,7 +4743,7 @@ async def _decide_rows(
                 continue
             counts[row.state] = counts.get(row.state, 0) + 1
         finally:
-            _EVALUATE_TIMINGS.reset(token)
+            EVALUATE_TIMINGS.reset(token)
             took = round(time.monotonic() - started, 3)
             if sums is not None:
                 for step, seconds in timings.items():
@@ -4881,7 +4823,7 @@ async def _read_kept_scenarios(reader: uuid.UUID | None) -> gate.ScenarioIndex:
     from app.core.database import async_session
 
     try:
-        async with _cpu_lane("scenarios"):
+        async with cpu_lanes.cpu_lane("scenarios"):
             at = time.monotonic()
             async with async_session() as db:
                 index = await read_scenarios(db, user_id=reader, timeout=SCENARIO_READ_SECONDS, release=True)
@@ -5946,7 +5888,7 @@ class VersionRecheckMatcher:
     id of the last candidate read) moves past what a decided round read, so the next round reads on.
     :attr:`unfinished` says the last round stopped (match budget or scan cap) before the candidates ran
     out with fewer than its batch found: the caller runs another round instead of reading it as the end.
-    Used by one recheck at a time, from its CPU lane thread (:func:`run_in_cpu_lane`).
+    Used by one recheck at a time, from its CPU lane thread (:func:`~app.services.ctem.core.cpu_lanes.run_in_cpu_lane`).
     """
 
     def __init__(
@@ -6080,7 +6022,9 @@ async def _version_recheck_ids(
             break
         scanned += len(page)
         left = max(0.0, deadline - time.monotonic())
-        found, last, read_all = await run_in_cpu_lane(partial(matcher.pick, page, batch - len(ids), left), lane="bulk")
+        found, last, read_all = await cpu_lanes.run_in_cpu_lane(
+            partial(matcher.pick, page, batch - len(ids), left), lane="bulk"
+        )
         ids.extend(found)
         after = last or after
         if read_all and len(page) < size:

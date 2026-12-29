@@ -21,13 +21,14 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
 from app.services import ctem_cases as cc
 from app.services import ctem_cases_store as store
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime(2026, 11, 25, 8, 0, tzinfo=UTC)
 LATEST = "upgrade:meta/whatsapp@latest"
 
 
-def _cve(ext: str, fixed: str | None, *, kev: bool = False, cvss: float | None = None) -> cc.SourceIssue:
-    return cc.SourceIssue(
+def _cve(ext: str, fixed: str | None, *, kev: bool = False, cvss: float | None = None) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id=ext,
         name=f"CVE-2019-{ext}",
@@ -109,7 +110,7 @@ def test_a_new_cve_fixed_below_every_running_version_opens_no_second_case() -> N
 
 def test_a_new_cve_of_another_product_still_opens_its_case() -> None:
     case = _case({"opencti:2": True}, ("25.1.0",))
-    other = cc.SourceIssue(
+    other = SourceIssue(
         source="opencti", external_id="9", name="CVE-9", cve="CVE-9", product="nginx", vendor="F5", fixed_version="1.0"
     )
     plans = cc.plan_recompute([case], [other])

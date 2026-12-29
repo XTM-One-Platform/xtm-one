@@ -158,12 +158,12 @@ async def test_opencrq_connection_headers_carry_the_reminter(monkeypatch: pytest
 
 @pytest.mark.asyncio
 async def test_ctem_user_creds_headers_carry_the_reminter(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     minted: list[str] = []
     _platform(monkeypatch, "openaev", "first-token", minted, "fresh-token")
-    monkeypatch.setattr("app.services.ctem_metrics_collector._get_token", integration_tools._get_token)
-    creds = await _user_creds(_Db(_integration()), "svc-user", "openaev", release=False)
+    monkeypatch.setattr("app.services.ctem.core.product_credentials._get_token", integration_tools._get_token)
+    creds = await user_creds(_Db(_integration()), "svc-user", "openaev", release=False)
     assert creds is not None
     base_url, headers = creds
     assert base_url == "https://openaev.example" and headers["Authorization"] == "Bearer first-token"
@@ -173,13 +173,13 @@ async def test_ctem_user_creds_headers_carry_the_reminter(monkeypatch: pytest.Mo
 
 @pytest.mark.asyncio
 async def test_a_static_key_integration_keeps_plain_headers(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
     from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
     minted: list[str] = []
     _platform(monkeypatch, "openaev", "static-key", minted, "never")
-    monkeypatch.setattr("app.services.ctem_metrics_collector._get_token", integration_tools._get_token)
-    creds = await _user_creds(_Db(_integration("api_key")), "svc-user", "openaev", release=False)
+    monkeypatch.setattr("app.services.ctem.core.product_credentials._get_token", integration_tools._get_token)
+    creds = await user_creds(_Db(_integration("api_key")), "svc-user", "openaev", release=False)
     assert creds is not None and getattr(creds[1], "refresh_fn", None) is None
     connection = await _opencrq_connection(_Db(_integration("api_key")), "svc-user")
     assert not isinstance(connection, str) and connection[1].refresh_fn is None

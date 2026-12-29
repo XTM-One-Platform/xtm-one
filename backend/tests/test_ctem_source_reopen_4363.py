@@ -27,6 +27,8 @@ from app.integrations.providers.github import dependabot_gone as gone
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_case_loop as loop
 from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.core.check_results import RESCAN_KIND
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from tests.test_ctem_case_loop import CloseSession, FakeSession, _Rows, _signal
 
 NOW = datetime(2026, 12, 8, 21, 0, tzinfo=UTC)
@@ -107,9 +109,9 @@ async def test_a_reopened_alert_reopens_a_case_its_source_close_resolved() -> No
     await loop.close_signal_members(
         closing, organization_id=ORG, provider="github", external_id="1:775", events=loop.PendingEvents(), now=NOW
     )
-    assert case.state == "resolved" and case.validations[-1]["kind"] == loop.RESCAN_KIND
+    assert case.state == "resolved" and case.validations[-1]["kind"] == RESCAN_KIND
 
-    db = ReopenSession([signal], [member, _state_event(loop.rules.SYSTEM_ACTOR)], case)
+    db = ReopenSession([signal], [member, _state_event(SYSTEM_ACTOR)], case)
     events = loop.PendingEvents()
     assert (
         await loop.reopen_signal_members(
@@ -151,7 +153,7 @@ async def test_a_persons_close_is_never_undone() -> None:
 
 
 async def test_a_resolve_by_a_person_after_the_rescan_is_never_undone() -> None:
-    case = _case(state="resolved", validations=[{"kind": loop.RESCAN_KIND, "result": "passed", "provider": "github"}])
+    case = _case(state="resolved", validations=[{"kind": RESCAN_KIND, "result": "passed", "provider": "github"}])
     signal = _signal(case_id=case.id, trigger_path="code_flaw", state="case_opened")
     member = _member(case, signal, open_=False)
     db = ReopenSession([signal], [member, _state_event("user-1")], case)

@@ -18,6 +18,7 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_case_versions as versions
 from app.services import ctem_version_verdict as verdicts
+from app.services.ctem.assets import case_products, signal_facts
 from app.services.ctem_settled_devices import _at_or_above_fix
 
 NOW = datetime(2027, 1, 12, 9, 0, tzinfo=UTC)
@@ -97,7 +98,7 @@ def _table(
     return table.fold(
         affected={"assets": [{"name": "host-1", "asset_id": "a1", "in_inventory": True, **entry}]},
         findings=list(findings),
-        products=table.case_products(held),
+        products=case_products.case_products(held),
         case_fixed_version=table.known_fix(held),
         remediation_kind="patch",
         now=NOW,
@@ -205,7 +206,7 @@ def test_a_version_stated_beside_the_fix_of_another_line_proves_nothing() -> Non
 
 def test_one_product_name_keeps_the_fix_of_every_build_line() -> None:
     entries = [{"product": "Windows 11", "fixed_version": f} for f in (F25, F26, F24, "10.0.26200.9911")]
-    assert [f["fixed_version"] for f in loop.signal_fixes_of({"fixes": entries})] == [F24, F25, F26]
+    assert [f["fixed_version"] for f in signal_facts.signal_fixes_of({"fixes": entries})] == [F24, F25, F26]
 
 
 @pytest.mark.parametrize("last", [W26, "Windows 10 Version 1607"])
@@ -216,7 +217,7 @@ def test_a_full_windows_advisory_fits_whatever_the_order(last: str) -> None:
 
 
 def test_past_the_limit_the_releases_the_devices_run_are_kept_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(loop, "MAX_FIXED_PLATFORMS", 3)
+    monkeypatch.setattr(signal_facts, "MAX_FIXED_PLATFORMS", 3)
     held = dict(list(ADVISORY.items())[:3])
     merged = loop.merged_product_fixes(held, {W26: F26}, [F26])
     assert len(merged) == 3
@@ -251,7 +252,7 @@ def test_the_family_label_stands_for_the_map_and_adds_no_product() -> None:
     assert loop.products_label(fixes, "Windows, Microsoft Edge") == "Windows, Microsoft Edge"
     case = _case(fixed_versions=fixes, product_label="Windows, Microsoft Edge")
     assert loop._replaces_label(case, W25) is False  # type: ignore[arg-type]
-    assert [p for p, _f in table.case_products(case)] == list(fixes)
+    assert [p for p, _f in case_products.case_products(case)] == list(fixes)
 
 
 def test_a_fix_the_case_does_not_take_is_named_with_why(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -271,7 +272,7 @@ def test_a_fix_the_case_does_not_take_is_named_with_why(monkeypatch: pytest.Monk
     # A lower fix of a line is never stored, and the answer says so; one the case holds is not refused.
     assert record(W25, "10.0.26200.1") == (False, [f"a higher fix of this release line is recorded: {F25}"])
     assert record(W25, F25) == (False, [])
-    monkeypatch.setattr(loop, "MAX_FIXED_PLATFORMS", 1)
+    monkeypatch.setattr(signal_facts, "MAX_FIXED_PLATFORMS", 1)
     assert record("Google Chrome", "150.0.1.1") == (
         False,
         ["the case already holds the fixes of 1 products, its limit"],
@@ -321,7 +322,7 @@ async def test_every_page_of_the_opencti_fixes_is_read(monkeypatch: pytest.Monke
     ],
 )
 def test_a_finding_on_windows_is_the_cases_by_release(product: str, labels: list[str], own: bool) -> None:
-    assert table.is_case_product(_finding(F26, product=product), labels) is own
+    assert case_products.is_case_product(_finding(F26, product=product), labels) is own
 
 
 # ---- the row and the closing line
@@ -386,7 +387,7 @@ def test_with_a_fix_the_build_decides_before_an_older_word_of_the_source(
 
 def test_a_device_only_a_source_reads_is_compared_with_the_fix_of_its_line() -> None:
     def fold(build: str, state: str) -> dict[str, Any]:
-        products = table.case_products(_case(fixed_versions=FIXES))
+        products = case_products.case_products(_case(fixed_versions=FIXES))
         found = [_finding(build, state)]
         return _row(table.fold(affected=None, findings=found, products=products, remediation_kind="patch"))
 
@@ -570,9 +571,9 @@ def test_the_close_pass_keeps_a_case_with_a_device_on_a_line_without_a_fix() -> 
 async def test_the_close_pass_reads_the_build_each_finding_was_closed_on(
     monkeypatch: pytest.MonkeyPatch, closed_on: str, state: str, moved: bool
 ) -> None:
-    from app.services import ctem_case_owner
+    from app.services.ctem.assets import signal_assets
 
-    monkeypatch.setattr(ctem_case_owner, "case_signal_asset_names", lambda _signal: ["host-1"])
+    monkeypatch.setattr(signal_assets, "case_signal_asset_names", lambda _signal: ["host-1"])
 
     async def execute(_query: Any) -> Any:
         row = SimpleNamespace(source_provider="defender", external_id="x1", installed_version=closed_on, state=state)
@@ -589,7 +590,8 @@ async def test_the_close_pass_takes_no_fix_date_from_a_finding_its_source_droppe
     monkeypatch: pytest.MonkeyPatch, state: str, dated: bool
 ) -> None:
     """#6858: only a source that says fixed gives the date a retest below the fix is weighed against (#6749)."""
-    from app.services import ctem_case_owner, exposure_replaced_records
+    from app.services import exposure_replaced_records
+    from app.services.ctem.assets import signal_assets
 
     row = SimpleNamespace(
         source_provider="defender", external_id="x1", state=state, last_seen_at=datetime.fromisoformat(READ)
@@ -601,7 +603,7 @@ async def test_the_close_pass_takes_no_fix_date_from_a_finding_its_source_droppe
     async def current(*_args: Any) -> Any:
         return [SimpleNamespace(row=row, judgement=None, open=False)]
 
-    monkeypatch.setattr(ctem_case_owner, "case_signal_asset_names", lambda _signal: ["host-1"])
+    monkeypatch.setattr(signal_assets, "case_signal_asset_names", lambda _signal: ["host-1"])
     monkeypatch.setattr(exposure_replaced_records, "current_findings", current)
     signal = SimpleNamespace(source_provider="defender", source_external_id="x1")
     db: Any = SimpleNamespace(execute=execute)

@@ -18,6 +18,8 @@ from typing import Any
 import pytest
 
 from app.services import ctem_cases_source as source
+from app.services.ctem.assets import identifier_index
+from app.services.ctem.core import own_session
 
 ORG = uuid.uuid4()
 
@@ -52,7 +54,7 @@ async def test_a_stale_index_answers_while_one_background_read_replaces_it(monke
     clock = _wire(monkeypatch, reads)
 
     first = await source._primary_asset_reach_apart(ORG)
-    clock[0] += source._REACH_MEMO_SECONDS + 10
+    clock[0] += identifier_index.REACH_MEMO_SECONDS + 10
     served = await source._primary_asset_reach_apart(ORG)
     again = await source._primary_asset_reach_apart(ORG)
 
@@ -70,7 +72,7 @@ async def test_an_expired_index_is_read_on_the_request_path(monkeypatch: pytest.
     clock = _wire(monkeypatch, reads)
 
     await source._primary_asset_reach_apart(ORG)
-    clock[0] += source._REACH_MEMO_SECONDS + source._REACH_STALE_SECONDS + 1
+    clock[0] += identifier_index.REACH_MEMO_SECONDS + identifier_index.REACH_STALE_SECONDS + 1
     out = await source._primary_asset_reach_apart(ORG)
 
     assert reads == [1, 2]
@@ -108,7 +110,7 @@ async def test_the_index_is_warmed_at_boot_so_the_first_view_finds_it(monkeypatc
     from app.services import organizations
 
     monkeypatch.setattr(organizations, "get_primary", primary)
-    monkeypatch.setattr(source, "_open_session", _Session)
+    monkeypatch.setattr(own_session, "open_session", _Session)
 
     assert await source.warm_primary_asset_reach() is True
     clock[0] += 5
@@ -126,14 +128,14 @@ async def test_without_a_primary_organization_nothing_is_warmed(monkeypatch: pyt
     from app.services import organizations
 
     monkeypatch.setattr(organizations, "get_primary", no_primary)
-    monkeypatch.setattr(source, "_open_session", _Session)
+    monkeypatch.setattr(own_session, "open_session", _Session)
     assert await source.warm_primary_asset_reach() is False
     assert reads == []
 
 
 def test_the_keep_warm_spacing_is_inside_the_window_an_index_is_served() -> None:
     """#4671: a held index is read again before it expires, so a quiet pod never serves it cold."""
-    assert source.REACH_KEEP_WARM_SECONDS < source._REACH_MEMO_SECONDS + source._REACH_STALE_SECONDS
+    assert source.REACH_KEEP_WARM_SECONDS < identifier_index.REACH_MEMO_SECONDS + identifier_index.REACH_STALE_SECONDS
 
 
 def test_the_held_index_skips_the_fingerprint(monkeypatch: pytest.MonkeyPatch) -> None:

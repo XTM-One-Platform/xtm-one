@@ -12,7 +12,7 @@ import pytest
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_signal_devices as devices
 from app.services import ctem_case_versions as versions
-from app.services.ctem_case_owner import affected_hosts
+from app.services.ctem.assets.signal_assets import affected_hosts
 from app.services.ctem_case_signal_devices import DeviceAsset
 
 A, B = "aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002"

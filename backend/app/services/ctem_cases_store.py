@@ -35,6 +35,9 @@ from app.services import ctem_case_due as case_due
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions
 from app.services import ctem_cases as rules
+from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.core import check_results
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem_case_scoping_origin import mark_merged_scoping, not_affected_cases
 from app.services.ctem_fixed_version import fold_by_platform
 
@@ -66,7 +69,7 @@ def announce(
         return
     from app.services import ctem_case_loop as loop
 
-    db.add(_event(case.id, rules.SYSTEM_ACTOR, ANNOUNCED, to_value=loop.CASE_OPENED, reason=reason, at=at))
+    db.add(_event(case.id, SYSTEM_ACTOR, ANNOUNCED, to_value=loop.CASE_OPENED, reason=reason, at=at))
     events.verticals.add(case.vertical)
     events.frame(case, "created", at)
     # The event is dated at the case's creation, whenever it is raised (the backfill runs hourly).
@@ -85,7 +88,7 @@ def _state_event(case: CtemCase, events: PendingEvents | None, at: datetime) -> 
     events.add(name, loop.case_data(case), loop.case_event_id(name, case, at.isoformat()))
 
 
-def _rank(case: CtemCase, members: list[rules.SourceIssue], now: datetime) -> bool:
+def _rank(case: CtemCase, members: list[SourceIssue], now: datetime) -> bool:
     """Give an open reader case the severity and SLA of its priority; a more urgent read escalates, never relaxes.
 
     *members* are the open issues of the case this read sees. True when the
@@ -107,7 +110,7 @@ def _rank(case: CtemCase, members: list[rules.SourceIssue], now: datetime) -> bo
     return True
 
 
-def _rerank(case: CtemCase, members: list[rules.SourceIssue], now: datetime) -> bool:
+def _rerank(case: CtemCase, members: list[SourceIssue], now: datetime) -> bool:
     """Recompute an open reader case's severity from *members* alone, after issues left it (#2047).
 
     Unlike :func:`_rank`, it may relax: the issues that drove the old severity are fixed below every
@@ -128,8 +131,8 @@ def _rerank(case: CtemCase, members: list[rules.SourceIssue], now: datetime) -> 
 def _reprioritize(
     db: AsyncSession,
     case: CtemCase,
-    rule: Callable[[CtemCase, list[rules.SourceIssue], datetime], bool],
-    members: list[rules.SourceIssue],
+    rule: Callable[[CtemCase, list[SourceIssue], datetime], bool],
+    members: list[SourceIssue],
     now: datetime,
 ) -> None:
     """Apply *rule* (:func:`_rank` or :func:`_rerank`) and record the SLA it moved in the history (#6869)."""
@@ -166,7 +169,7 @@ def _split_due(origins: Iterable[CtemCase], at: datetime) -> CtemCase | None:
 
 
 def _split_priority(
-    origins: list[CtemCase], moved: list[str], issues: Mapping[str, rules.SourceIssue] | None, now: datetime
+    origins: list[CtemCase], moved: list[str], issues: Mapping[str, SourceIssue] | None, now: datetime
 ) -> tuple[str | None, datetime | None, datetime | None]:
     """#5690: the severity, SLA and due date of a case a manual split creates.
 
@@ -330,9 +333,9 @@ async def apply_recompute(
     *,
     organization_id: uuid.UUID,
     vertical: str,
-    issues: Iterable[rules.SourceIssue],
+    issues: Iterable[SourceIssue],
     closed: Iterable[str] = (),
-    actor: str = rules.SYSTEM_ACTOR,
+    actor: str = SYSTEM_ACTOR,
     events: PendingEvents | None = None,
     now: datetime | None = None,
     checkpoint: Callable[[], Awaitable[None]] | None = None,
@@ -547,7 +550,7 @@ async def apply_recompute(
             db.add(
                 _event(
                     case.id,
-                    rules.SYSTEM_ACTOR,
+                    SYSTEM_ACTOR,
                     "state",
                     from_value=case.state,
                     to_value=plan.new_state,
@@ -570,13 +573,11 @@ async def apply_recompute(
                 from app.services.ctem_accepted_risk_fixed import end_entry
 
                 case.accepted_reason = case.accepted_until = None
-                await end_entry(db, case, actor=rules.SYSTEM_ACTOR, at=now, evidence=plan.evidence or "")
+                await end_entry(db, case, actor=SYSTEM_ACTOR, at=now, evidence=plan.evidence or "")
             _state_event(case, events, now)
             if closing:
                 # A system close waits on nobody, as the loop's and a person's (#3560); a reopen cancels nothing.
-                await cancel_on_close(
-                    db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now
-                )
+                await cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=now)
         # The source issues this read sees escalate the case, never relax it; a case of signals alone
         # keeps the severity of its decision record (ctem_case_loop.open_from_signal).
         still_open = [
@@ -626,7 +627,7 @@ async def remap_members(
     vertical: str,
     remap: dict[str, str | None],
     retired_line: str,
-    actor: str = rules.SYSTEM_ACTOR,
+    actor: str = SYSTEM_ACTOR,
     events: PendingEvents | None = None,
     now: datetime | None = None,
 ) -> dict[str, int]:
@@ -693,7 +694,7 @@ async def remap_members(
             db.add(
                 _event(
                     case.id,
-                    rules.SYSTEM_ACTOR,
+                    SYSTEM_ACTOR,
                     "state",
                     from_value=case.state,
                     to_value="resolved",
@@ -707,7 +708,7 @@ async def remap_members(
             case.resolution_kind = rules.RETIRED_KIND
             _state_event(case, events, now)
             # Nothing is left to act on: its open items and timers end with it (#3560).
-            await cancel_on_close(db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now)
+            await cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=now)
             counts["resolved"] += 1
     await db.flush()
     return counts
@@ -716,7 +717,7 @@ async def remap_members(
 async def _source_signal(
     db: AsyncSession,
     organization_id: uuid.UUID,
-    issue: rules.SourceIssue,
+    issue: SourceIssue,
     fix: rules.Remediation,
     now: datetime,
 ) -> tuple[Any, bool]:
@@ -746,7 +747,7 @@ async def _source_signal(
             organization_id=organization_id,
             signal=inp,
             recorded_via="listener",
-            recorded_by=rules.SYSTEM_ACTOR,
+            recorded_by=SYSTEM_ACTOR,
             now=now,
         )
     if created:
@@ -790,7 +791,7 @@ async def _leave_acceptance(
     db: AsyncSession,
     case: CtemCase,
     rows: list[CtemCaseIssue],
-    leaving: dict[str, rules.SourceIssue],
+    leaving: dict[str, SourceIssue],
     *,
     room: int,
     now: datetime,
@@ -831,7 +832,7 @@ async def _leave_acceptance(
             await db.delete(row)
             rows.remove(row)
         name = leaving[member_id].cve or leaving[member_id].name
-        db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", issue=member_id, reason=f"{name}: {LEFT_NOTE}", at=now))
+        db.add(_event(case.id, SYSTEM_ACTOR, "note", issue=member_id, reason=f"{name}: {LEFT_NOTE}", at=now))
         await db.flush()
         for signal in recorded.get(member_id, []):
             await _gate(db, signal, now)
@@ -891,7 +892,7 @@ async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None, e
         db.add(
             _event(
                 case.id,
-                rules.SYSTEM_ACTOR,
+                SYSTEM_ACTOR,
                 "state",
                 from_value="accepted_risk",
                 to_value="new",
@@ -1064,7 +1065,7 @@ async def update_case(
                 or getattr(case, "validation_plan", False)
                 or trigger_path == rules.CONTROL_DECAY_PATH
             )
-            and not rules.passing(rules.latest_validation(getattr(case, "validations", None)))
+            and not check_results.passing(rules.latest_validation(getattr(case, "validations", None)))
         ):
             answered = (
                 bool(decided_in_words_by)
@@ -1511,7 +1512,7 @@ async def answer_open_evidence_requests(
         db.add(
             _event(
                 case.id,
-                rules.SYSTEM_ACTOR,
+                SYSTEM_ACTOR,
                 "evidence_request",
                 to_value="answered",
                 reason=what,
@@ -1591,7 +1592,7 @@ async def cancel_orphaned_close_work(
         if closed_at is None or oldest[case.id] > closed_at:
             continue
         await cancel_on_close(
-            db, case, state=case.state, actor=rules.SYSTEM_ACTOR, actor_kind="system", now=now, closed_at=closed_at
+            db, case, state=case.state, actor=SYSTEM_ACTOR, actor_kind="system", now=now, closed_at=closed_at
         )
         healed += 1
     return healed
@@ -1625,7 +1626,7 @@ async def answer_orphaned_evidence_requests(
             closed.case_id == CtemCase.id,
             closed.kind == "state",
             closed.to_value == CtemCase.state,
-            closed.actor == rules.SYSTEM_ACTOR,
+            closed.actor == SYSTEM_ACTOR,
             ~select(later_state.id)
             .where(later_state.case_id == closed.case_id, later_state.kind == "state", later_state.at > closed.at)
             .exists(),
@@ -1693,7 +1694,7 @@ async def create_manual_case(
     now: datetime | None = None,
     inherit: bool = True,
     report: Inheritance | None = None,
-    issues: Mapping[str, rules.SourceIssue] | None = None,
+    issues: Mapping[str, SourceIssue] | None = None,
 ) -> CtemCase:
     """Split open issues out of their cases into a new manual case (``dev-docs/ctem-cases.md`` section 5).
 
@@ -1949,7 +1950,7 @@ async def _send_back(db: AsyncSession, case: CtemCase, left: list[Any], *, now: 
         signal.case_id, signal.state, signal.updated_at = None, "new", now
         name = signal.subject_label or signal.subject_ref
         ref = f"signal:{signal.id}"
-        db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", issue=ref, reason=f"{name}: {LEFT_NOTE}", at=now))
+        db.add(_event(case.id, SYSTEM_ACTOR, "note", issue=ref, reason=f"{name}: {LEFT_NOTE}", at=now))
     await db.flush()
     for signal in left:
         await _gate(db, signal, now)
@@ -2243,7 +2244,7 @@ async def fold_emptied_split_sources(db: AsyncSession, *, now: datetime | None =
             vertical=source.vertical,
             target_id=target_id,
             source_ids=[source_id],
-            actor=rules.SYSTEM_ACTOR,
+            actor=SYSTEM_ACTOR,
             reason=SPLIT_FOLD_REASON,
             now=now,
             born=target.created_at,
@@ -2345,7 +2346,7 @@ def _signal_severity(signal: Any) -> str | None:
     return PRIORITY_SEVERITY[rules.default_priority([issue])] if issue else None
 
 
-def _own_issue(signal: Any) -> rules.SourceIssue | None:
+def _own_issue(signal: Any) -> SourceIssue | None:
     """A signal as the default priority policy reads it, from its own KEV, CVSS and EPSS; None when it has none."""
     from app.services.ctem_cases_source import signal_own_facts
     from app.services.ctem_scope_gate import _kev
@@ -2355,7 +2356,7 @@ def _own_issue(signal: Any) -> rules.SourceIssue | None:
     kev = _kev(evidence)
     if not kev and facts.get("cvss") is None and facts.get("epss") is None:
         return None
-    return rules.SourceIssue(
+    return SourceIssue(
         source="signal", external_id=str(signal.id), name="", kev=kev, cvss=facts.get("cvss"), epss=facts.get("epss")
     )
 
@@ -2434,7 +2435,7 @@ async def fill_missing_priority(db: AsyncSession, *, now: datetime | None = None
         line = f"priority none -> {severity}; SLA none -> {due.isoformat()}"
         if undated:
             line += "; due date set to the SLA"
-        db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", reason=f"Priority {PRIORITY_FILL_REASON}: {line}", at=now))
+        db.add(_event(case.id, SYSTEM_ACTOR, "note", reason=f"Priority {PRIORITY_FILL_REASON}: {line}", at=now))
         out["cases"] += 1
     return out
 

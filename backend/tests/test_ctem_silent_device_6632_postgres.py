@@ -25,7 +25,6 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
 from app.models.organization import Organization
-from app.services import ctem_case_issue_fold as fold
 from app.services import ctem_case_loop as loop
 from app.services import (
     ctem_code_findings,
@@ -34,6 +33,7 @@ from app.services import (
     ctem_signal_sources,
     exposure_findings,
 )
+from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
 from app.services.exposure_finding_holds import DeviceActivity, activity_of
 from app.services.inventory.connectors.microsoft import defender_machine_row
 from tests import test_ctem_code_findings, test_ctem_identity_risk, test_ctem_scanner_findings
@@ -248,7 +248,7 @@ async def test_a_member_closed_before_the_mark_existed_reopens(world: World) -> 
     await world.open_case()
     await world.read(START + DAY, [], _activity("Active", START + timedelta(hours=20)))
     signal = (await world.session.execute(select(CtemSignal))).scalar_one()
-    signal.decision = {k: v for k, v in (signal.decision or {}).items() if k != fold.CLOSED_AT_SOURCE}
+    signal.decision = {k: v for k, v in (signal.decision or {}).items() if k != CLOSED_AT_SOURCE}
     await world.session.commit()
     await world.read(START + 2 * DAY, [_record()], _activity("Active", START + 2 * DAY))
     assert await world.member()

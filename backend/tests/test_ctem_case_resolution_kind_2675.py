@@ -22,6 +22,7 @@ from app.models.ctem_case import DEFAULT_RESOLUTION_KIND, RESOLUTION_KINDS, Ctem
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime(2026, 11, 27, 18, 0, tzinfo=UTC)
 
@@ -121,7 +122,7 @@ async def test_dismissed_still_needs_a_person() -> None:
 
 
 def _summary(state: str) -> dict[str, Any]:
-    issue = rules.SourceIssue(source="signal", external_id="s1", name="minio", assets=("s3-1",), first_seen_at=NOW)
+    issue = SourceIssue(source="signal", external_id="s1", name="minio", assets=("s3-1",), first_seen_at=NOW)
     case = CtemCase(
         id=uuid.uuid4(),
         organization_id=uuid.uuid4(),

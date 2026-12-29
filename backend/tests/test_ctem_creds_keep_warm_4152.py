@@ -15,6 +15,7 @@ import asyncio
 import pytest
 
 from app.services import ctem_cases_source as source
+from app.services.ctem.core import own_session
 
 
 class _Session:
@@ -30,7 +31,7 @@ def _short_windows(monkeypatch, *, keep_warm: float) -> None:
     monkeypatch.setattr(source, "_CREDS_STALE_SECONDS", 1.0)
     monkeypatch.setattr(source, "_CREDS_WARM_LEAD_SECONDS", 1.0)  # due 1 s after each resolution
     monkeypatch.setattr(source, "_CREDS_KEEP_WARM_SECONDS", keep_warm)
-    monkeypatch.setattr(source, "_open_session", _Session)
+    monkeypatch.setattr(own_session, "open_session", _Session)
 
 
 @pytest.mark.asyncio
@@ -42,7 +43,7 @@ async def test_a_read_viewer_is_resolved_again_before_the_window_ends(monkeypatc
         calls += 1
         return "https://opencti.example", {"t": str(calls)}
 
-    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "user_creds", creds)
     _short_windows(monkeypatch, keep_warm=60.0)
     assert await source._viewer_creds(object(), "u1", "opencti") == ("https://opencti.example", {"t": "1"})
     warmer = source._CREDS_WARMERS[("u1", "opencti")]
@@ -66,7 +67,7 @@ async def test_a_viewer_who_stopped_reading_is_no_longer_kept_warm(monkeypatch) 
         calls += 1
         return "https://aev.example", {"a": "b"}
 
-    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "user_creds", creds)
     _short_windows(monkeypatch, keep_warm=0.5)
     await source._viewer_creds(object(), "u1", "openaev")
     warmer = source._CREDS_WARMERS[("u1", "openaev")]
@@ -82,7 +83,7 @@ async def test_a_viewer_who_lost_access_stops_the_warmer(monkeypatch) -> None:
     async def creds(db, user_id, provider, *, release=True):
         return answers.pop(0)
 
-    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "user_creds", creds)
     _short_windows(monkeypatch, keep_warm=60.0)
     await source._viewer_creds(object(), "u1", "openaev")
     await asyncio.wait_for(source._CREDS_WARMERS[("u1", "openaev")], timeout=3)
@@ -95,6 +96,6 @@ async def test_a_product_the_viewer_cannot_read_starts_no_warmer(monkeypatch) ->
     async def creds(db, user_id, provider, *, release=True):
         return None
 
-    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "user_creds", creds)
     assert await source._viewer_creds(object(), "u1", "opencrq") is None
     assert ("u1", "opencrq") not in source._CREDS_WARMERS

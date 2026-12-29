@@ -65,9 +65,9 @@ def _wire(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _fallback(_db: Any) -> str:
         return "reader"
 
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr("app.integrations.providers.opencti.capabilities.attach_probe", lambda h, _u: h)
     monkeypatch.setattr(store, "facts_of", lambda row: _facts(row.n))
     monkeypatch.setattr(store, "scenario_reader", lambda _row, _fallback: "reader")

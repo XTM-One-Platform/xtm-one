@@ -28,10 +28,10 @@ from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_gate_answer, decision_answer_links, decision_router, work_item_chat_answer
 from app.services.builtin_tools import build_ctem_case_tools
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_waiting_for_person_postgres import _row
@@ -40,7 +40,7 @@ from tests.test_work_item_workspace_scope_postgres import _make_agent, _make_use
 pytestmark = pytest.mark.integration
 
 GATE = ctem_gate_answer.ACCEPT_RISK_GATE
-ISSUE = rules.SourceIssue(source="opencti", external_id="vuln--1", name="CVE-2026-1", cvss=9.8)
+ISSUE = SourceIssue(source="opencti", external_id="vuln--1", name="CVE-2026-1", cvss=9.8)
 AFFECTED = {"score": 72, "bar": 50, "relevant": True}
 ACCEPT = {"key": "accept", "label": "Accept the risk", "effect": "Accepts the risk for 90 days."}
 #: A card filed since #6752 says which option accepts; its words say nothing.

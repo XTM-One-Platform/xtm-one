@@ -2655,7 +2655,7 @@ async def load_index(
             )
         )
     ).all()
-    from app.services.ctem_scope_gate_store import run_in_cpu_lane
+    from app.services.ctem.core.cpu_lanes import run_in_cpu_lane
 
     # #5235: the index is built in the CPU lane, never on the event loop: on ctem.one this build (thousands of
     # records, up to MAX_SOFTWARE_ROWS installed rows) held the worker loop 2.5 to 3 s and the signal
@@ -2780,7 +2780,7 @@ async def _read_asset_names(
     reach another one, and a shared name is read as the whole index reads it.
     """
     from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
-    from app.services.ctem_scope_gate_store import run_in_cpu_lane
+    from app.services.ctem.core.cpu_lanes import run_in_cpu_lane
 
     rows = await _asset_record_rows(db, organization_id, asset_ids)
     names = await run_in_cpu_lane(partial(_add_asset_records, by_asset, rows), lane="bulk")

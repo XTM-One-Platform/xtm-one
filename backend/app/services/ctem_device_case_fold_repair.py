@@ -69,7 +69,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem_cases import SYSTEM_ACTOR
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 logger = logging.getLogger(__name__)
 

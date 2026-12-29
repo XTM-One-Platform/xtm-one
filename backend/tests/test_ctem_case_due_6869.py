@@ -13,9 +13,9 @@ from app.models.ctem_case import CtemCase
 from app.services import ctem_case_due as case_due
 from app.services import ctem_case_due_repair as repair
 from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_list_query as lq
 from app.services import ctem_cases_store as store
+from app.services.ctem.assets.source_issue import SourceIssue
 
 OPENED = datetime(2026, 11, 30, 11, 16, 3, tzinfo=UTC)
 FIRST_SLA = OPENED + timedelta(hours=72)
@@ -38,8 +38,8 @@ def _case(severity: str = "P2", sla: datetime | None = FIRST_SLA, due: datetime 
     return CtemCase(**{**values, **kw})
 
 
-def _issue(cvss: float, *, kev: bool = False) -> rules.SourceIssue:
-    return rules.SourceIssue(source="opencti", external_id="v1", name="CVE-1", cve="CVE-1", cvss=cvss, kev=kev)
+def _issue(cvss: float, *, kev: bool = False) -> SourceIssue:
+    return SourceIssue(source="opencti", external_id="v1", name="CVE-1", cve="CVE-1", cvss=cvss, kev=kev)
 
 
 def _row(case: CtemCase) -> dict[str, Any]:

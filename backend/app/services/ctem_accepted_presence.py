@@ -236,7 +236,7 @@ async def _record(
 ) -> None:
     """Write on *case* the products its devices list that no earlier sweep read there from the same source."""
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     have = {entry.key for entry in known}
     seen = {(entry.asset_id, entry.source, _fold(entry.product), entry.version.casefold()) for entry in known}
@@ -256,7 +256,7 @@ async def _record(
                     new.setdefault(entry.key, entry)
     if new:
         rows = [{**vars(entry), "at": now.isoformat()} for _key, entry in sorted(new.items())]
-        db.add(loop._event(case.id, rules.SYSTEM_ACTOR, KIND, now, evidence=json.dumps(rows)))
+        db.add(loop._event(case.id, SYSTEM_ACTOR, KIND, now, evidence=json.dumps(rows)))
 
 
 def removal(
@@ -322,11 +322,10 @@ def covers(known: Sequence[Listed], reported: Reported, products: Sequence[str],
 
 async def _reported(db: AsyncSession, case: CtemCase, signals: Sequence[Any], verdict: Verdict) -> Reported:
     """What the *signals* that name the device of *verdict* say of it."""
+    from app.services.ctem.assets.signal_facts import signal_products, signal_running_version
     from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_case_loop import signal_products
     from app.services.ctem_case_unaffected_close import _names_of
     from app.services.ctem_cases import as_utc
-    from app.services.ctem_cases_source import signal_running_version
 
     named = await _names_of(db, case, list(signals))
     keys = {asset_key(name) for name in (verdict.name, *verdict.aliases)}

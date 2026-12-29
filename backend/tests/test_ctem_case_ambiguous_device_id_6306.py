@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_assets as case_assets
-from app.services import ctem_cases as rules
+from app.services.ctem.assets.source_issue import SourceIssue
 
 LAPTOP = "5f0a1c2e-0000-4000-8000-000000000001"
 OTHER = "5f0a1c2e-0000-4000-8000-000000000002"
@@ -24,8 +24,8 @@ THIRD = "5f0a1c2e-0000-4000-8000-000000000003"
 DEVICE_ID = "d08d26c6-e8ed-4e75-8669-a944b6b9a806"
 
 
-def _signal(*assets: str, unmatched: tuple[str, ...] = ()) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _signal(*assets: str, unmatched: tuple[str, ...] = ()) -> SourceIssue:
+    return SourceIssue(
         source="signal", external_id="s-1", name="lapt-x", assets=assets, assets_not_in_inventory=unmatched
     )
 

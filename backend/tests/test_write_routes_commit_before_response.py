@@ -84,7 +84,7 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
             }
         ),
         "the PIR picker's OpenCTI read: _drop_dead_draft and count_draft_write "
-        "(#5450) mark the plain headers dict _user_creds builds (setattr on a "
+        "(#5450) mark the plain headers dict user_creds builds (setattr on a "
         "non-ORM object), never a row of the request session",
     ),
     # The rows preview plans on current_profile (#1543): a pydantic copy of the profile, never a row.
@@ -143,7 +143,7 @@ REVIEWED_ESCAPES: dict[str, str] = {
     r"passes the session to reader_of\(source\)\.(status|read|options)\(\) in "
     r"app\.services\.inventory\.platform_import\.(source_statuses|read_source|filter_options)": (
         "#6761: the reader of one inventory source (connectors/*.py). It hands the session to SELECTs and to the "
-        "credential helpers (integration_tools._get_token, _user_creds) this analysis followed when each source was "
+        "credential helpers (integration_tools._get_token, user_creds) this analysis followed when each source was "
         "called by name: the only writers it reported there mark a plain headers dict (#5450), never a row"
     ),
     r"depth limit at member_of_disabled_group in "

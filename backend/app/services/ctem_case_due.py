@@ -21,6 +21,7 @@ from typing import Any
 
 from app.models.ctem_case import CtemCaseEvent
 from app.services import ctem_cases as rules
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 #: The case event of an SLA that moved: ``from`` the old date, ``to`` the new one, the reason the severities.
 SLA_KIND = "sla"
@@ -91,7 +92,7 @@ def moved_event(case: Any, before: tuple[str | None, datetime | None], at: datet
         return None
     return CtemCaseEvent(
         case_id=case.id,
-        actor=rules.SYSTEM_ACTOR,
+        actor=SYSTEM_ACTOR,
         kind=SLA_KIND,
         at=at,
         from_value=held.isoformat(),

@@ -189,10 +189,10 @@ async def executions_at_record(db: Any, user_id: str, simulation_id: str | None)
         return None, False
     try:
         from app.integrations.providers.openaev._common import _api
-        from app.services.ctem_metrics_collector import _user_creds
+        from app.services.ctem.core.product_credentials import user_creds
 
         # release False: the validation write's transaction stays open under this read.
-        cred = await _user_creds(db, str(user_id), "openaev", release=False)
+        cred = await user_creds(db, str(user_id), "openaev", release=False)
         if cred is None:
             return None, True
         base_url, headers = cred
@@ -223,11 +223,11 @@ async def control_measurability(user_id: str, inject_id: str) -> tuple[set[str],
         from app.core.database import async_session
         from app.integrations.providers.openaev import scenario_reads
         from app.integrations.providers.openaev.expectation_coverage import read_registered_types, split_measurable
-        from app.services.ctem_metrics_collector import _user_creds
+        from app.services.ctem.core.product_credentials import user_creds
         from app.services.ctem_validation_healthcheck import _scope_like_the_tools
 
         async with async_session() as db:
-            cred = await _user_creds(db, str(user_id), "openaev")
+            cred = await user_creds(db, str(user_id), "openaev")
             if cred is None:
                 return set(), set()
             base_url, headers = cred
@@ -405,8 +405,8 @@ async def write_history(
 
     from app.core.database import async_session
     from app.models.ctem_case import CtemCase, CtemCaseEvent
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_case_loop import case_data
-    from app.services.ctem_cases import SYSTEM_ACTOR
     from app.services.ctem_openaev_events import PROVIDER, matching_cases
 
     out: list[dict[str, Any]] = []

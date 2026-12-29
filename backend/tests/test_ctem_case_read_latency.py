@@ -18,9 +18,9 @@ import pytest
 
 from app.integrations.providers.openaev import _common as openaev_common
 from app.integrations.providers.opencti import _common as opencti_common
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NO_DB: Any = None
 NO_CLIENT: Any = None
@@ -149,7 +149,7 @@ async def test_the_products_are_read_at_once(monkeypatch: pytest.MonkeyPatch) ->
         return []
 
     monkeypatch.setattr(source, "_organization_software", stack)
-    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti", read_opencti)
     monkeypatch.setattr(source, "_read_openaev", read_openaev)
     monkeypatch.setattr(source, "attach_probe", lambda headers, base_url: headers)
@@ -181,7 +181,7 @@ async def test_the_source_read_logs_its_phases(
         return [] if source_name == "opencti" else ([], [])
 
     monkeypatch.setattr(source, "_organization_software", stack)
-    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti", read_opencti)
     monkeypatch.setattr(source, "_read_openaev", read_openaev)
     monkeypatch.setattr(source, "_lookup_by_id", lookup)
@@ -247,7 +247,7 @@ async def test_an_openaev_outage_during_the_lookups_answers_none(monkeypatch: py
 
 
 def _octi_issue(vid: str) -> Any:
-    return rules.SourceIssue(source="opencti", external_id=vid, name=vid)
+    return SourceIssue(source="opencti", external_id=vid, name=vid)
 
 
 @pytest.fixture
@@ -274,13 +274,13 @@ def case_source(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         if src == "opencti":
             return [_octi_issue(i) for i in ids if i == "v2"]
         # OpenAEV answers (issues read by id, ids gone with a 404): f9 is neither (a 403).
-        return [rules.SourceIssue(source="openaev", external_id=i, name=i) for i in ids if i == "f1"], []
+        return [SourceIssue(source="openaev", external_id=i, name=i) for i in ids if i == "f1"], []
 
     async def no_access(db: Any, user_id: str) -> bool:
         return False
 
     monkeypatch.setattr(source, "_organization_software", stack)
-    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti_scoped", scoped)
     monkeypatch.setattr(source, "_read_opencti", full)
     monkeypatch.setattr(source, "_read_openaev", full)

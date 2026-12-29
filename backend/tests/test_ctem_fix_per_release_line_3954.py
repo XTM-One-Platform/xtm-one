@@ -20,6 +20,7 @@ from app.services import ctem_case_versions as versions
 from app.services import ctem_fixed_version as fixed_versions
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_version_verdict as verdicts
+from app.services.ctem.assets import signal_facts
 
 NODE_FIXES = [
     {"product": "Node.js", "fixed_version": "22.23.4", "running_versions": ["22.20.0"]},
@@ -59,14 +60,14 @@ def test_each_version_takes_the_fix_of_its_own_line() -> None:
 
 
 def test_signal_fixes_keep_one_entry_per_release_line() -> None:
-    fixes = loop.signal_fixes_of({"fixes": [*NODE_FIXES, {"product": "node.js", "fixed_version": "24.22.0"}]})
+    fixes = signal_facts.signal_fixes_of({"fixes": [*NODE_FIXES, {"product": "node.js", "fixed_version": "24.22.0"}]})
     assert [(f["product"], f["fixed_version"]) for f in fixes] == [
         ("Node.js", "22.23.4"),
         ("Node.js", "24.22.1"),
         ("Node.js", "26.12.1"),
     ]
     # Two products of one line each are unchanged (#2883).
-    two = loop.signal_fixes_of(
+    two = signal_facts.signal_fixes_of(
         {
             "fixes": [
                 {"product": "Google Chrome", "fixed_version": "140.0"},

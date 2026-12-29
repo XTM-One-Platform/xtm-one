@@ -17,6 +17,7 @@ from app.integrations.providers.opencti import _common as opencti_common
 from app.services import ctem_cases as cc
 from app.services import ctem_cases_source as source
 from app.services import ctem_fixed_version as fv
+from app.services.ctem.assets.source_issue import VERSION_UNKNOWN, SourceIssue
 from app.services.organization.profile import SoftwareEntry
 
 # ---------------------------------------------------------------------------
@@ -97,8 +98,8 @@ def test_no_range_engine_is_left_in_xtm_one():
 
 def _cti(
     ext: str, fixed: str | None, *, installed: str | None = "1.27.1", not_affected: str | None = None
-) -> cc.SourceIssue:
-    return cc.SourceIssue(
+) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id=ext,
         name=f"CVE-2026-{ext}",
@@ -299,7 +300,7 @@ def test_every_installed_version_gets_its_own_outcome_from_opencti() -> None:
     assert [(f.version, f.outcome) for f in by_id["v1"].version_outcomes] == [
         ("9.0.80", cc.VERSION_NOT_AFFECTED),
         ("9.0.90", cc.VERSION_AFFECTED),
-        ("10.1.0", cc.VERSION_UNKNOWN),
+        ("10.1.0", VERSION_UNKNOWN),
     ]
     assert by_id["v1"].installed_version is None and by_id["v1"].not_affected is None
     assert by_id["v1"].version_note == "version not known to OpenCTI: 10.1.0; fixed version unknown"

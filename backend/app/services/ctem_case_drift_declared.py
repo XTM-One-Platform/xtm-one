@@ -228,7 +228,7 @@ def current_exposure(
     answers ``aged``), then the drift itself (older than *max_age_days*: ``aged``). An unknown
     sighting time is never aged: doubt keeps the case.
     """
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core import check_results
 
     recorded = exposure_of(evidence)
     if not recorded:
@@ -246,7 +246,7 @@ def current_exposure(
     if newest is not None:
         at, item = newest
         ref = str(item.get("ref") or item.get("provider") or "validation")[:120]
-        if rules.passing(item):
+        if check_results.passing(item):
             return Exposure(
                 GONE, (), "validation", at, f"validation {ref} of {at.isoformat()} shows {_shown(recorded)} closed"
             )
@@ -689,7 +689,7 @@ async def _close_declared_batch(
     """
     from app.services import ctem_case_asset_retire as retire
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     declared_signal: dict[str, tuple[dict[str, str], str]] = {}
     by_id = {str(s.id): s for s in signals}
@@ -793,7 +793,7 @@ async def _close_declared_batch(
             db.add(
                 loop._event(
                     case.id,
-                    rules.SYSTEM_ACTOR,
+                    SYSTEM_ACTOR,
                     "issue_closed",
                     now,
                     issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
@@ -868,7 +868,7 @@ async def keep_exposed_case(
     decisions. Idempotent: a second sweep changes nothing.
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     changed = False
     for signal, record, _host, _exposure in exposed:
@@ -886,7 +886,7 @@ async def keep_exposed_case(
         db.add(
             loop._event(
                 case.id,
-                rules.SYSTEM_ACTOR,
+                SYSTEM_ACTOR,
                 "note",
                 now,
                 reason=line[:300],
@@ -951,7 +951,7 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
     from app.models.ctem_case import CtemCaseEvent
     from app.services import ctem_case_loop as loop
     from app.services import ctem_case_status as case_status
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     now = now or datetime.now(UTC)
     # Only the cases with a closed signal member whose evidence carries an exposure key are read: a
@@ -979,7 +979,7 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
                     CtemCaseEvent.kind == "state",
                     CtemCaseEvent.to_value == "resolved",
                     CtemCaseEvent.evidence == DECLARED_SINCE,
-                    CtemCaseEvent.actor == rules.SYSTEM_ACTOR,
+                    CtemCaseEvent.actor == SYSTEM_ACTOR,
                     CtemCase.state == "resolved",
                     CtemCase.resolution_kind == RESOLUTION,
                     CtemCase.demo.is_(False),
@@ -1043,9 +1043,7 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
         if not wanted:
             # Once, so the case leaves the heal batch: the declared close stands on current evidence.
             db.add(
-                loop._event(
-                    case.id, rules.SYSTEM_ACTOR, "note", now, reason=f"{NOT_REOPENED} (#4300)", evidence=NOT_REOPENED
-                )
+                loop._event(case.id, SYSTEM_ACTOR, "note", now, reason=f"{NOT_REOPENED} (#4300)", evidence=NOT_REOPENED)
             )
             await db.flush()
             continue
@@ -1070,7 +1068,7 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
             db.add(
                 loop._event(
                     case.id,
-                    rules.SYSTEM_ACTOR,
+                    SYSTEM_ACTOR,
                     "issue_reopened",
                     now,
                     issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",

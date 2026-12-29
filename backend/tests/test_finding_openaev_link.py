@@ -17,10 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import exposure_findings as api
 from app.integrations.providers.openaev import _common
-from app.services import ctem_metrics_collector
 from app.services import exposure_finding_openaev_link as link
 from app.services import exposure_finding_opencrq_link as crq_link
 from app.services import exposure_findings as findings_service
+from app.services.ctem.core import product_credentials
 
 FINDING_ID = str(uuid.uuid4())
 USER = str(uuid.uuid4())
@@ -63,7 +63,7 @@ def _stub(
         calls.append(("api", method, path, kw.get("json")))
         return (None, err) if err else (_Resp({"content": rows}), None)
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", user_creds)
+    monkeypatch.setattr(product_credentials, "user_creds", user_creds)
     monkeypatch.setattr(_common, "_api", api_call)
     return calls
 

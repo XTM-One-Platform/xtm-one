@@ -2100,7 +2100,7 @@ async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> Iden
     #6303: three reads, then the build in the bulk CPU lane, never on the event loop: every source's
     identifiers are normalised, as :func:`match_assets_by_identifier` does (#5235).
     """
-    from app.services.ctem_scope_gate_store import run_in_cpu_lane
+    from app.services.ctem.core.cpu_lanes import run_in_cpu_lane
 
     held = (
         await db.execute(
@@ -2277,7 +2277,7 @@ async def match_assets_by_identifier(
             ).where(OrganizationAssetSource.organization_id == organization_id)
         )
     ).all()
-    from app.services.ctem_scope_gate_store import run_in_cpu_lane
+    from app.services.ctem.core.cpu_lanes import run_in_cpu_lane
 
     # #5235: every source's identifiers normalised (an ipaddress parse per value) in the CPU lane, never on
     # the event loop: on ctem.one this scan held the worker loop about 3 s per case view read.

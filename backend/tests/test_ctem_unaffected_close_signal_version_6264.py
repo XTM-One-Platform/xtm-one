@@ -38,9 +38,9 @@ def _signal(name: str = "desk-1", evidence: dict[str, Any] | None = None) -> Any
 
 @pytest.fixture(autouse=True)
 def _names(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_owner
+    from app.services.ctem.assets import signal_assets
 
-    monkeypatch.setattr(ctem_case_owner, "case_signal_asset_names", lambda s: [str(s.subject_ref).lower()])
+    monkeypatch.setattr(signal_assets, "case_signal_asset_names", lambda s: [str(s.subject_ref).lower()])
 
 
 def test_a_product_not_seen_member_with_a_signal_version_is_exposed() -> None:

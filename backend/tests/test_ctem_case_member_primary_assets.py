@@ -9,6 +9,7 @@ import pytest
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_primary_assets as pa
+from app.services.ctem.assets.source_issue import SourceIssue
 
 WORKSTATIONS = "Employee workstations (laptops and desktops)"
 NAMES = {pa.primary_asset_key(WORKSTATIONS): WORKSTATIONS}
@@ -24,8 +25,8 @@ def _index(source_kind: str = "manual") -> pa.PrimaryAssetIndex:
     return pa.PrimaryAssetIndex(loaded=True, reachers=[reacher])
 
 
-def _octi(product: str = "Windows", vuln: str = "v1") -> rules.SourceIssue:
-    return rules.SourceIssue(source="opencti", external_id=vuln, name="CVE-2026-1", cve="CVE-2026-1", product=product)
+def _octi(product: str = "Windows", vuln: str = "v1") -> SourceIssue:
+    return SourceIssue(source="opencti", external_id=vuln, name="CVE-2026-1", cve="CVE-2026-1", product=product)
 
 
 def test_an_opencti_member_whose_product_runs_on_a_linked_asset_counts_one_proven_primary_asset() -> None:
@@ -54,13 +55,13 @@ def test_a_product_no_linked_asset_runs_reaches_nothing() -> None:
 
 
 def test_an_openaev_member_reaches_through_the_asset_it_was_found_on() -> None:
-    finding = rules.SourceIssue(source="openaev", external_id="f1", name="CVE-2026-2", assets=("LAPTOP-042",))
+    finding = SourceIssue(source="openaev", external_id="f1", name="CVE-2026-2", assets=("LAPTOP-042",))
     [member] = source.with_primary_assets([finding], _index(), NAMES)
     assert member.primary_assets == (WORKSTATIONS,)
 
 
 def test_a_signal_member_keeps_what_its_gate_decision_recorded() -> None:
-    signal = rules.SourceIssue(source="signal", external_id="s1", name="Windows", product="Windows")
+    signal = SourceIssue(source="signal", external_id="s1", name="Windows", product="Windows")
     [member] = source.with_primary_assets([signal], _index(), NAMES)
     assert member is signal
 

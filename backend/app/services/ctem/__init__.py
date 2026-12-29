@@ -2,6 +2,8 @@
 
 """CTEM modules by subject (#6849): neutral code only, no vendor named and no provider package imported.
 
+- ``core``: the small pieces every layer shares;
+- ``assets``: the products, versions and devices a signal or a case is about;
 - ``scoping``: the rules the scope gate decides a signal on;
 - ``sources``: the scheduled reads of the signal sources;
 - ``ticketing``: what the ticketing sync does on the tickets of the cases;

@@ -28,9 +28,9 @@ ZOOM = "Zoom Workplace"
 
 @pytest.fixture(autouse=True)
 def _no_lane_accounting(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_signal_inbox
+    from app.services.ctem.core import cpu_lanes
 
-    monkeypatch.setattr(ctem_signal_inbox, "add_lane_cpu", lambda *_a, **_k: None)
+    monkeypatch.setattr(cpu_lanes, "add_lane_cpu", lambda *_a, **_k: None)
 
 
 class _Result:

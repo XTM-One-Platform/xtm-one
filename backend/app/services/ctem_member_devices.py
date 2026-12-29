@@ -90,9 +90,9 @@ def _values(raw: Any) -> list[Any]:
 
 
 def _folded(value: Any) -> str:
-    from app.services.ctem_case_loop import _fold
+    from app.services.ctem.core.folded_text import fold
 
-    return _fold(value) if isinstance(value, str) else ""
+    return fold(value) if isinstance(value, str) else ""
 
 
 def _named(evidence: Mapping[str, Any]) -> set[str]:
@@ -203,7 +203,7 @@ async def place(
     closed case (#6416). The caller holds the row lock. Reads nothing when both name the same.
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_accepted_device import signal_sides
     from app.services.ctem_open_devices import place_open
 
@@ -237,7 +237,7 @@ async def place(
         if event is None:
             event = CtemCaseEvent(
                 case_id=case.id,
-                actor=rules.SYSTEM_ACTOR,
+                actor=SYSTEM_ACTOR,
                 kind=COVERED_KIND,
                 at=at,
                 issue=f"signal:{row.id}",

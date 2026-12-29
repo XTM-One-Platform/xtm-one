@@ -62,7 +62,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, db: FakeSession) -> None:
         return None
 
     monkeypatch.setattr(source, "_organization_software", stack)
-    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti", read_opencti)
     monkeypatch.setattr(source, "_read_opencti_scoped", read_scoped)
     monkeypatch.setattr(source, "_read_openaev", read_openaev)
@@ -102,7 +102,7 @@ async def test_the_credentials_keep_the_connection_until_the_one_release(monkeyp
         db.open = True
         return (f"https://{provider}", {})
 
-    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "user_creds", creds)
     await source.read_open_issues(db, "u-1", "cyber")  # type: ignore[arg-type]
     await source._read_case_members(db, "u-1", source.SourceRead(), {"opencti": ["v1"], "openaev": ["f1"]})  # type: ignore[arg-type]
     for check in (source._reads_opencrq, source._reads_opencti, source._reads_openaev):

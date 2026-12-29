@@ -272,10 +272,11 @@ def sighting_event(case: Any, signal: Any, note: str, now: datetime, *, accepted
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     issue = f"{loop.SIGNAL_SOURCE}:{signal.id}"
     held = rules.SIGNAL_HELD_ACCEPTED if accepted else rules.SIGNAL_HELD_CLOSED
-    return loop._event(case.id, rules.SYSTEM_ACTOR, "signal", now, issue=issue, to_value=held, reason=note)
+    return loop._event(case.id, SYSTEM_ACTOR, "signal", now, issue=issue, to_value=held, reason=note)
 
 
 __all__ = [

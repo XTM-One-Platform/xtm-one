@@ -15,9 +15,9 @@ from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_case_assets as case_assets
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_scope_gate as gate
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_primary_assets import (
     decision_assets,
     decision_unmatched_assets,
@@ -107,8 +107,8 @@ def _case() -> CtemCase:
     )
 
 
-def _signal(external_id: str, decision: dict[str, Any]) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _signal(external_id: str, decision: dict[str, Any]) -> SourceIssue:
+    return SourceIssue(
         source="signal",
         external_id=external_id,
         name="CVE-2026-1",
@@ -118,7 +118,7 @@ def _signal(external_id: str, decision: dict[str, Any]) -> rules.SourceIssue:
     )
 
 
-def _read(*issues: rules.SourceIssue) -> dict[str, Any]:
+def _read(*issues: SourceIssue) -> dict[str, Any]:
     case = _case()
     rows = [CtemCaseIssue(case_id=case.id, source=i.source, external_id=i.external_id, open=True) for i in issues]
     view = view_of.ViewerView(

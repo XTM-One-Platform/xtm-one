@@ -192,6 +192,7 @@ async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], class
     from app.services import ctem_case_asset_retire as retire
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_case_delete import cancel_case_work
     from app.services.ctem_cases_store import answer_open_evidence_requests
     from app.services.ctem_scope_gate_backfill import _open_members
@@ -210,7 +211,7 @@ async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], class
     mine = {str(r.id) for r in rows}
     if any(not (m.source == loop.SIGNAL_SOURCE and m.external_id in mine) for m in open_rows):
         return "kept"
-    who = rules.SYSTEM_ACTOR
+    who = SYSTEM_ACTOR
     if rules.ends_validation_plan(bool(locked.validation_plan), "resolved", rules.NOT_RELEVANT):
         locked.validation_plan = False
         db.add(loop._event(locked.id, who, "note", at, reason=f"{rules.VALIDATION_PLAN_ENDED}: {LEAD}, {why}"[:2000]))
@@ -268,7 +269,7 @@ async def _set_aside(
     The case itself stays open with its weakness members. Answers whether anything was set aside.
     """
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_scope_gate_backfill import _open_members
 
     if not rows:
@@ -284,7 +285,7 @@ async def _set_aside(
             db.add(
                 loop._event(
                     locked.id,
-                    rules.SYSTEM_ACTOR,
+                    SYSTEM_ACTOR,
                     "issue_closed",
                     at,
                     issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",

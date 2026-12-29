@@ -26,6 +26,7 @@ from app.models.ctem_case import CtemCaseIssue
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as case_versions
 from app.services import ctem_cases_store, ctem_gate_order
+from app.services.ctem.core.check_results import RESCAN_KIND
 from tests.test_ctem_case_loop import NOW, ORG, CloseSession, _case, _signal
 
 REPO = "FiligranHQ/example"
@@ -219,7 +220,7 @@ async def test_a_source_close_never_resolves_a_case_whose_decision_waits_on_a_pe
     assert closed == 1 and member.open is False
     assert case.state == "waiting_decision"
     entry = case.validations[-1]
-    assert entry["kind"] == loop.RESCAN_KIND and entry["result"] == "inconclusive" and entry["conclusive"] is False
+    assert entry["kind"] == RESCAN_KIND and entry["result"] == "inconclusive" and entry["conclusive"] is False
     [note] = db.events("note")
     assert (note.reason or "").startswith(loop.CLOSE_PROPOSED)
 

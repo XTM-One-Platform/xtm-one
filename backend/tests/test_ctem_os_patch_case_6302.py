@@ -141,7 +141,7 @@ async def test_the_close_pass_keeps_open_a_case_with_three_findings_open_at_defe
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.services import ctem_case_assets as case_assets
-    from app.services import ctem_case_owner
+    from app.services.ctem.assets import signal_assets
 
     names = [*OPEN, *FIXED]
     signals = [_signal(n) for n in names]
@@ -191,7 +191,7 @@ async def test_the_close_pass_keeps_open_a_case_with_three_findings_open_at_defe
         return {}
 
     monkeypatch.setattr(case_assets, "matches_of_names", no_other_name)
-    monkeypatch.setattr(ctem_case_owner, "case_signal_asset_names", lambda s: [str(s.subject_ref).lower()])
+    monkeypatch.setattr(signal_assets, "case_signal_asset_names", lambda s: [str(s.subject_ref).lower()])
     monkeypatch.setattr(versions, "assets_for_case", assets_for_case)
     monkeypatch.setattr(case_assets, "resolve_named_rows", nothing)
     monkeypatch.setattr(case_assets, "mark_inventory_rows", lambda rows: rows)

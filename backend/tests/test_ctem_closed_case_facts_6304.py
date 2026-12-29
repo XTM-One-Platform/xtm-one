@@ -18,9 +18,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools.ctem_cases import _cve_rollups
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
 CVE = "CVE-2026-6304"
@@ -41,8 +41,8 @@ def _case(state: str) -> CtemCase:
     )
 
 
-def _issue(n: int) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _issue(n: int) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id=f"vuln-{n}",
         name=CVE,
@@ -106,10 +106,10 @@ def test_the_same_case_open_reads_the_same_facts() -> None:
 
 def test_an_open_case_still_leaves_out_a_member_closed_at_source() -> None:
     case = _case("analyzing")
-    kept = rules.SourceIssue(
+    kept = SourceIssue(
         source="opencti", external_id="open-1", name="a", cve="CVE-2026-0001", cvss=5.0, epss=0.1, assets=("h-1",)
     )
-    gone = rules.SourceIssue(
+    gone = SourceIssue(
         source="opencti",
         external_id="gone-1",
         name="b",

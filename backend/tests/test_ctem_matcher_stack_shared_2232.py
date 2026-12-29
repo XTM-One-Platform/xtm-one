@@ -16,6 +16,7 @@ from app.integrations.providers.opencti import vulnerability_reads
 from app.services import background_role
 from app.services import ctem_case_versions as cv
 from app.services import ctem_cases_source as source
+from app.services.ctem.core import own_session
 from app.services.organization import profile as org_context
 
 
@@ -215,7 +216,7 @@ async def test_a_stale_stack_answers_at_once_and_is_refreshed_in_the_background(
 
     monkeypatch.setattr(source, "_compute_matcher_stack", compute)
     monkeypatch.setattr(source, "_stack_redis", client)
-    monkeypatch.setattr(source, "_open_session", _Session)
+    monkeypatch.setattr(own_session, "open_session", _Session)
     first, second = await asyncio.gather(source._matcher_stack(None), source._matcher_stack(None))  # type: ignore[arg-type]
     assert first == second == [{"label": "Old"}]  # neither read waited on the computation
     task = source._MATCHER_STACK_REFRESHES[key]

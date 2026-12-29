@@ -2435,10 +2435,10 @@ async def with_filed_activations(
             given = {**given, SCENARIO_ID_KEY: str(scenario_id)}
             payload = given
         from app.integrations.providers.openaev import scenario_reads
-        from app.services.ctem_metrics_collector import _user_creds
+        from app.services.ctem.core.product_credentials import user_creds
 
         # release False: the work item write's transaction stays open under this read.
-        cred = await _user_creds(db, str(user_id), SCENARIO_PROVIDER, release=False)
+        cred = await user_creds(db, str(user_id), SCENARIO_PROVIDER, release=False)
         if cred is None:
             return payload
         base_url, headers = cred

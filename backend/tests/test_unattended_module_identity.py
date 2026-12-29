@@ -42,6 +42,7 @@ from app.integrations.providers.opencti.capabilities import (
 )
 from app.services import ctem_metrics_collector as collector
 from app.services import module_identity
+from app.services.ctem.core import product_credentials
 
 BACKEND = Path(__file__).resolve().parents[1]
 CURRENT = "7.260917.0"
@@ -213,7 +214,7 @@ async def test_the_cyber_posture_of_a_plain_analyst_sends_no_gated_query(monkeyp
     async def no_stack(_db):
         return []
 
-    monkeypatch.setattr(collector, "_user_creds", creds)
+    monkeypatch.setattr(product_credentials, "user_creds", creds)
     monkeypatch.setattr(collector, "_organization_software", no_stack)
     stage_facts, present = await collector.build_posture_for_user(None, str(uuid.uuid4()), "cyber")
     assert "opencti" in present
@@ -234,7 +235,7 @@ async def test_the_posture_of_a_user_with_the_capabilities_reads_them(monkeypatc
     async def no_stack(_db):
         return []
 
-    monkeypatch.setattr(collector, "_user_creds", creds)
+    monkeypatch.setattr(product_credentials, "user_creds", creds)
     monkeypatch.setattr(collector, "_organization_software", no_stack)
     await collector.build_posture_for_user(None, str(uuid.uuid4()), "cyber")
     assert {"CtemPirs", "CtemPirIds", "CtemPlaybooks"} <= set(operations)
@@ -425,9 +426,9 @@ def test_the_shared_resolver_reads_a_stored_token_as_before():
 
 
 def test_the_ctem_posture_prefers_a_registered_platform_and_keeps_a_static_key():
-    source = (BACKEND / "app" / "services" / "ctem_metrics_collector.py").read_text(encoding="utf-8")
-    start = source.index("async def _user_creds(")
-    body = source[start : source.index("\nasync def ", start + 1)]
+    path = BACKEND / "app" / "services" / "ctem" / "core" / "product_credentials.py"
+    source = path.read_text(encoding="utf-8")
+    body = source[source.index("async def user_creds(") :]
     assert 'Integration.auth_type == "platform_managed",\n' not in body, "no filter on the registration"
     assert 'case((Integration.auth_type == "platform_managed", 0), else_=1)' in body
 

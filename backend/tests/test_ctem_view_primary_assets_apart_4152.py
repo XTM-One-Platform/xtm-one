@@ -19,16 +19,17 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
+from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.core import own_session
 
 ORG = uuid.uuid4()
 NO_DB = cast(Any, SimpleNamespace(name="request session"))
 OWN_DB = SimpleNamespace(name="own session")
 
 
-def _issue(external_id: str) -> rules.SourceIssue:
-    return rules.SourceIssue(source="opencti", external_id=external_id, name="CVE-2026-1", product="acme browser")
+def _issue(external_id: str) -> SourceIssue:
+    return SourceIssue(source="opencti", external_id=external_id, name="CVE-2026-1", product="acme browser")
 
 
 def _wire(monkeypatch: pytest.MonkeyPatch, events: list[str], *, products_fail: bool = False) -> None:
@@ -68,21 +69,21 @@ def _wire(monkeypatch: pytest.MonkeyPatch, events: list[str], *, products_fail: 
     async def open_session() -> Any:
         yield OWN_DB
 
-    def with_primary_assets(issues: Any, _index: Any, names: Any) -> list[rules.SourceIssue]:
+    def with_primary_assets(issues: Any, _index: Any, names: Any) -> list[SourceIssue]:
         events.append("reach")
         return [replace(i, primary_assets=tuple(names.values())) for i in issues]
 
     async def no(*_a: Any, **_kw: Any) -> bool:
         return False
 
-    async def no_signals(*_a: Any, **_kw: Any) -> list[rules.SourceIssue]:
+    async def no_signals(*_a: Any, **_kw: Any) -> list[SourceIssue]:
         return []
 
     monkeypatch.setattr("app.services.organizations.get_primary", get_primary)
     monkeypatch.setattr(source.store, "member_ids", member_ids)
     monkeypatch.setattr(source, "read_open_issues", read_open_issues)
     monkeypatch.setattr(source, "_primary_asset_reach", primary_asset_reach)
-    monkeypatch.setattr(source, "_open_session", open_session)
+    monkeypatch.setattr(own_session, "open_session", open_session)
     monkeypatch.setattr(source, "with_primary_assets", with_primary_assets)
     monkeypatch.setattr(source, "_reads_opencrq", no)
     monkeypatch.setattr(source, "_reads_opencti", no)
@@ -126,7 +127,7 @@ async def test_no_product_member_cancels_the_index_read() -> None:
 
     reach = asyncio.ensure_future(slow())
     await asyncio.sleep(0)
-    signal = rules.SourceIssue(source="signal", external_id="s1", name="CVE-2026-2")
+    signal = SourceIssue(source="signal", external_id="s1", name="CVE-2026-2")
 
     out = await source._reach_primary_assets(NO_DB, ORG, [signal], reach=reach)
 
@@ -141,7 +142,7 @@ async def test_an_unopened_session_reaches_nothing(monkeypatch: pytest.MonkeyPat
         raise OSError("pool exhausted")
         yield  # pragma: no cover
 
-    monkeypatch.setattr(source, "_open_session", broken)
+    monkeypatch.setattr(own_session, "open_session", broken)
 
     index, names = await source._primary_asset_reach_apart(ORG)
 

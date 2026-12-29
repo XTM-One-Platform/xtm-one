@@ -18,6 +18,7 @@ import pytest
 
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.core.cpu_lanes import EVALUATE_TIMINGS, PASS_PHASES
 
 NOW = datetime(2026, 12, 11, 9, 0, tzinfo=UTC)
 
@@ -57,7 +58,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, *, opening: bool) -> None:
     from app.services import ctem_case_loop, ctem_case_opening
 
     async def _evaluate(_db: Any, row: Any, **_kw: Any) -> None:
-        timings = store._EVALUATE_TIMINGS.get()
+        timings = EVALUATE_TIMINGS.get()
         assert timings is not None
         timings["reads"] = 0.5
         timings["resolve"] = 1.25
@@ -78,18 +79,18 @@ def _patch(monkeypatch: pytest.MonkeyPatch, *, opening: bool) -> None:
 async def test_the_gate_parts_are_added_to_the_record_steps_of_the_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch(monkeypatch, opening=True)
     phases = inbox._phases()
-    token = inbox._PASS_PHASES.set(phases)
+    token = PASS_PHASES.set(phases)
     try:
         await store.evaluate_after_record(_db(), _row(), created=True)
         await store.evaluate_after_record(_db(), _row(), created=True)
     finally:
-        inbox._PASS_PHASES.reset(token)
+        PASS_PHASES.reset(token)
     assert phases[inbox.RECORD_STEP_PREFIX + "gate reads"] == 1.0
     assert phases[inbox.RECORD_STEP_PREFIX + "gate resolve"] == 2.5
     assert inbox.RECORD_STEP_PREFIX + "gate setup" in phases
     assert inbox.RECORD_STEP_PREFIX + "gate case open" in phases
     # The timings of a recording never leak into the next one, nor outside the gate.
-    assert store._EVALUATE_TIMINGS.get() is None
+    assert EVALUATE_TIMINGS.get() is None
 
 
 async def test_outside_a_pass_the_gate_adds_nothing_and_still_decides(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -98,16 +99,16 @@ async def test_outside_a_pass_the_gate_adds_nothing_and_still_decides(monkeypatc
     pending = await store.evaluate_after_record(_db(), row, created=True)
     assert row.state == "watchlist"
     assert pending is not None
-    assert inbox._PASS_PHASES.get() is None
+    assert PASS_PHASES.get() is None
 
 
 def test_add_record_seconds_is_a_no_op_outside_a_pass() -> None:
     inbox.add_record_seconds({"gate reads": 1.0})
     phases = inbox._phases()
-    token = inbox._PASS_PHASES.set(phases)
+    token = PASS_PHASES.set(phases)
     try:
         inbox.add_record_seconds({"gate reads": 1.0, "gate decide": -0.5})
     finally:
-        inbox._PASS_PHASES.reset(token)
+        PASS_PHASES.reset(token)
     assert phases[inbox.RECORD_STEP_PREFIX + "gate reads"] == 1.0
     assert phases[inbox.RECORD_STEP_PREFIX + "gate decide"] == 0.0

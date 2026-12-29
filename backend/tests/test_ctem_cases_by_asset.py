@@ -12,8 +12,8 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime.now(UTC)
 
@@ -32,16 +32,16 @@ def _case(title: str) -> CtemCase:
     )
 
 
-WEB = rules.SourceIssue(source="openaev", external_id="f-1", name="CVE-2026-1", assets=("Web-01",))
-DB = rules.SourceIssue(source="openaev", external_id="f-2", name="CVE-2026-2", assets=("db-01",))
-HIDDEN = rules.SourceIssue(source="opencti", external_id="v-9", name="CVE-2026-9", assets=("web-01",))
+WEB = SourceIssue(source="openaev", external_id="f-1", name="CVE-2026-1", assets=("Web-01",))
+DB = SourceIssue(source="openaev", external_id="f-2", name="CVE-2026-2", assets=("db-01",))
+HIDDEN = SourceIssue(source="opencti", external_id="v-9", name="CVE-2026-9", assets=("web-01",))
 
 
-def _rows(case: CtemCase, *issues: rules.SourceIssue) -> list[CtemCaseIssue]:
+def _rows(case: CtemCase, *issues: SourceIssue) -> list[CtemCaseIssue]:
     return [CtemCaseIssue(case_id=case.id, source=i.source, external_id=i.external_id, open=True) for i in issues]
 
 
-def _view(*issues: rules.SourceIssue) -> view_of.ViewerView:
+def _view(*issues: SourceIssue) -> view_of.ViewerView:
     return view_of.ViewerView(issues={i.member_id: i for i in issues}, open_ids={i.member_id for i in issues})
 
 

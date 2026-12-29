@@ -167,7 +167,7 @@ async def rescope_signals(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Re-scope the case-less ``stale_asset`` signals; see the module rule. ``ValueError`` on a bad cursor."""
-    from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS
+    from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS
     from app.services.organization import profile as org_context
 
     after = rules._cursor(cursor)
@@ -304,7 +304,7 @@ async def relabel_withdrawn(db: AsyncSession, *, organization_id: uuid.UUID, dry
 
 def threshold_changed(before: dict[str, Any] | None, after: dict[str, Any]) -> tuple[int, int] | None:
     """``(old, new)`` ``attack_surface.stale_after_days`` when a profile save changed it, else ``None`` (pure)."""
-    from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS
+    from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS
 
     def days(profile: dict[str, Any] | None) -> int:
         surface = (profile or {}).get("attack_surface")

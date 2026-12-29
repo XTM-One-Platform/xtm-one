@@ -27,6 +27,8 @@ from app.models.organization import Organization
 from app.models.user import User
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
+from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -41,8 +43,8 @@ async def _database() -> AsyncIterator[async_sessionmaker]:
         yield db.sessions
 
 
-def _issue(ext: str, cve: str) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _issue(ext: str, cve: str) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id=ext,
         name=cve,
@@ -145,7 +147,7 @@ async def test_recompute_keeps_state_owner_and_due_date_and_resolves_when_all_cl
             .scalars()
             .first()
         )
-        assert last.evidence == rules.CLOSED_AT_SOURCE and last.actor == rules.SYSTEM_ACTOR
+        assert last.evidence == rules.CLOSED_AT_SOURCE and last.actor == SYSTEM_ACTOR
         assert await _members(session, case) == {"opencti:v1": False, "opencti:v2": False}
 
 
@@ -230,11 +232,11 @@ async def test_two_users_with_different_visibility_share_cases_and_see_only_thei
     """
     from app.services import ctem_cases_view as view_of
 
-    def _view(*issues: rules.SourceIssue) -> view_of.ViewerView:
+    def _view(*issues: SourceIssue) -> view_of.ViewerView:
         return view_of.ViewerView(issues={i.member_id: i for i in issues}, open_ids={i.member_id for i in issues})
 
     one = _issue("v1", "CVE-1")
-    two = rules.SourceIssue(
+    two = SourceIssue(
         source="opencti",
         external_id="v2",
         name="CVE-2",
@@ -297,8 +299,8 @@ async def test_two_users_with_different_visibility_share_cases_and_see_only_thei
             )
 
 
-def _other(ext: str, cve: str) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _other(ext: str, cve: str) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id=ext,
         name=cve,
@@ -457,8 +459,8 @@ async def test_a_merged_duplicate_never_comes_back_and_the_survivor_keeps_its_sl
 async def test_a_vendor_less_spelling_of_an_open_case_product_opens_no_second_case() -> None:
     """#2037: MinIO under minio/minio and -/minio, same CVEs and assets: one case."""
 
-    def _minio(ext: str, cve: str, vendor: str | None, product: str) -> rules.SourceIssue:
-        return rules.SourceIssue(
+    def _minio(ext: str, cve: str, vendor: str | None, product: str) -> SourceIssue:
+        return SourceIssue(
             source="opencti", external_id=ext, name=cve, cve=cve, product=product, vendor=vendor, cvss=9.8
         )
 
@@ -554,7 +556,7 @@ async def test_a_reader_case_raises_its_events_once_and_takes_the_severity_of_it
 async def test_a_lower_priority_read_never_relaxes_the_severity() -> None:
     async with _database() as sessions, sessions() as session:
         org_id, _ = await _seed(session)
-        low = rules.SourceIssue(
+        low = SourceIssue(
             source="opencti", external_id="v1", name="CVE-1", product="Tomcat", vendor="Apache", fixed_version="9.0.98"
         )
         await store.apply_recompute(session, organization_id=org_id, vertical="cyber", issues=[low], now=NOW)

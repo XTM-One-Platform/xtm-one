@@ -35,9 +35,9 @@ def access(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
         seen["creds"] += 1
         return "https://octi", {}
 
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr("app.integrations.providers.opencti.capabilities.attach_probe", lambda h, _u: h)
     return seen
 
@@ -82,9 +82,9 @@ async def test_no_reader_or_no_access_reads_nothing(monkeypatch: pytest.MonkeyPa
     async def _none(*_a: Any, **_kw: Any) -> None:
         return None
 
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _none)
+    monkeypatch.setattr(product_credentials, "user_creds", _none)
 
     async def _never(*_a: Any) -> Any:
         raise AssertionError("read without access")

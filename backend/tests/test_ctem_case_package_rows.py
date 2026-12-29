@@ -21,6 +21,7 @@ from app.services import ctem_case_versions as versions
 from app.services import ctem_cases as rules
 from app.services import ctem_product_identity as identity
 from app.services import ctem_source_signals as source_signals
+from app.services.ctem.assets.source_issue import SourceIssue
 
 
 def _sql(*conditions: object) -> str:
@@ -62,8 +63,8 @@ def test_the_os_case_rule_is_unchanged() -> None:
     assert len(versions.os_case_rows(purl, platform, "Windows")) == 2
 
 
-def _issue(language_package: bool) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _issue(language_package: bool) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id="vulnerability--1",
         name="CVE-2023-28432",

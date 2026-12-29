@@ -17,6 +17,7 @@ import pytest
 
 from app.services import ctem_background_passes as passes
 from app.services import ctem_cases_source as source
+from app.services.ctem.core import own_session
 
 
 class _FakeRedis:
@@ -52,7 +53,7 @@ def org(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return (row.organization_id, row.version)  # the store generation stands in the version (#6276)
 
     monkeypatch.setattr(source, "_matcher_stack_identity", identity)
-    monkeypatch.setattr(source, "_open_session", _Session)
+    monkeypatch.setattr(own_session, "open_session", _Session)
     return row
 
 

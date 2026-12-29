@@ -198,7 +198,7 @@ async def test_at_full_gates_only_the_quiet_drift_is_proposed(monkeypatch: pytes
 
 async def _close_all_declared(session: Any, made: dict[str, tuple[CtemCase, CtemSignal]]) -> None:
     """The close the sweep made before the guard, on every case."""
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     for case, signal in made.values():
         member = (await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalar_one()
@@ -206,7 +206,7 @@ async def _close_all_declared(session: Any, made: dict[str, tuple[CtemCase, Ctem
         session.add(
             loop._event(
                 case.id,
-                rules.SYSTEM_ACTOR,
+                SYSTEM_ACTOR,
                 "issue_closed",
                 NOW,
                 issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
@@ -246,7 +246,7 @@ async def test_the_reopen_batch_reads_only_cases_whose_closed_members_record_an_
 
 @pytest.mark.integration
 async def test_a_case_closed_declared_over_open_ports_is_reopened_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     _declare_all(monkeypatch, holds=False)
     async with _database() as sessions:
@@ -262,7 +262,7 @@ async def test_a_case_closed_declared_over_open_ports_is_reopened_once(monkeypat
                 session.add(
                     loop._event(
                         case.id,
-                        rules.SYSTEM_ACTOR,
+                        SYSTEM_ACTOR,
                         "issue_closed",
                         NOW,
                         issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",

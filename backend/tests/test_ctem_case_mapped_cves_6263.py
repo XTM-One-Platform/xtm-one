@@ -25,6 +25,7 @@ from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_mapped_cve_repair as repair_of
 from app.services.builtin_tools.ctem_cases import _cve_rollups
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_scope_gate import case_cve_ids
 
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -168,7 +169,7 @@ async def test_an_unreadable_mapping_leaves_the_facts_unknown() -> None:
 
 
 def test_the_mapped_cve_is_enriched_from_opencti_and_rolled_up() -> None:
-    member = rules.SourceIssue(source="signal", external_id="s1", name="pkg", assets=("repo",), first_seen_at=NOW)
+    member = SourceIssue(source="signal", external_id="s1", name="pkg", assets=("repo",), first_seen_at=NOW)
     (enriched,) = source.enrich_signal_issues([member], {member.member_id: [CVE]}, VULNS)
     assert (enriched.cve, enriched.kev, enriched.cvss, enriched.epss) == (CVE, True, 9.8, 0.42)
     case = _case()

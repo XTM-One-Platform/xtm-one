@@ -264,7 +264,7 @@ async def test_the_oldest_rows_take_the_first_places_of_a_backlog_batch(sim: Sim
 async def test_a_25_row_batch_reads_its_missing_cves_together_under_5_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
     """The per-row reads at their measured cost (0.5 s each): one after the other they took 12.5 s."""
     from app.integrations.providers.opencti import capabilities
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     in_flight = [0, 0]
 
@@ -280,7 +280,7 @@ async def test_a_25_row_batch_reads_its_missing_cves_together_under_5_seconds(mo
             in_flight[0] -= 1
         return ["openssl"]
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(capabilities, "attach_probe", lambda headers, _base: headers)
     monkeypatch.setattr(cve_reads, "read_cve_software", _software)
     monkeypatch.setattr(store, "scenario_reader", lambda _row, _fallback: "reader")

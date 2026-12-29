@@ -454,9 +454,9 @@ async def report(case_id: uuid.UUID, ref: str, provider: str, found: RetestResul
     from app.core.database import async_session
     from app.models.ctem_case import CtemCase
     from app.services import ctem_openaev_events as case_events
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_case_loop import _event, case_data
     from app.services.ctem_case_routing import stamp_owners
-    from app.services.ctem_cases import SYSTEM_ACTOR
     from app.services.ctem_loop_stream import publish_case_updates
     from app.services.platform_events import publish
 

@@ -16,6 +16,7 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime.now(UTC)
 CVE = "CVE-2026-5323"
@@ -29,8 +30,8 @@ def _check(rule: str, value: float, src: str) -> dict[str, Any]:
     return {"rule": rule, "value": value, "threshold": 0.01, "passed": True, "source": src}
 
 
-def _member(evidence: dict[str, Any], decision: dict[str, Any] | None, ext: str = "s1") -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _member(evidence: dict[str, Any], decision: dict[str, Any] | None, ext: str = "s1") -> SourceIssue:
+    return SourceIssue(
         source="signal",
         external_id=ext,
         name=CVE,
@@ -40,7 +41,7 @@ def _member(evidence: dict[str, Any], decision: dict[str, Any] | None, ext: str 
     )
 
 
-def _summary(issues: list[rules.SourceIssue]) -> dict[str, Any]:
+def _summary(issues: list[SourceIssue]) -> dict[str, Any]:
     case = CtemCase(
         id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
@@ -59,7 +60,7 @@ def _summary(issues: list[rules.SourceIssue]) -> dict[str, Any]:
     return row
 
 
-def _case(member: rules.SourceIssue, vulns: list[dict[str, Any]]) -> dict[str, Any]:
+def _case(member: SourceIssue, vulns: list[dict[str, Any]]) -> dict[str, Any]:
     return _summary(source.enrich_signal_issues([member], {member.member_id: [CVE]}, vulns))
 
 

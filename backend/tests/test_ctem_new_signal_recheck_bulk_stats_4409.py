@@ -61,9 +61,9 @@ async def test_the_bulk_prefetch_reports_what_it_asked_and_what_answered(monkeyp
     async def _bulk(_client: Any, _url: str, _headers: Any, cves: list[str]) -> dict[str, Any]:
         return {c.upper(): ([], []) for c in cves}
 
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(cve_reads, "read_cves_bulk", _bulk)
     monkeypatch.setattr("app.integrations.providers.opencti.capabilities.attach_probe", lambda h, _u: h)
     monkeypatch.setattr(store, "facts_of", lambda row: _facts(row.n))
@@ -96,9 +96,9 @@ async def test_a_window_spent_by_the_credential_lookup_reads_nothing(monkeypatch
         calls.append(len(cves))
         return {}
 
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(cve_reads, "read_cves_bulk", _bulk)
     stats: dict[str, float] = {}
     with cve.read_deadline(time.monotonic() + 0.05):

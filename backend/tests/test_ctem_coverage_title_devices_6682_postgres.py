@@ -31,10 +31,10 @@ from app.models.work_item import WorkItem
 from app.services import (
     ctem_case_loop,
     ctem_case_rescope,
-    ctem_cases_source,
     ctem_inventory_staleness,
     ctem_sensor_coverage,
 )
+from app.services.ctem.assets import identifier_index
 from app.services.ctem_patch_case_title import set_case_title
 from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -325,13 +325,13 @@ async def test_an_unreadable_inventory_changes_neither_title_nor_cards(
 
         with monkeypatch.context() as patched:
             patched.setattr(asset_store, broken, unreadable)
-            ctem_cases_source._identifier_memo.clear()
+            identifier_index._identifier_memo.clear()
             # Counted by name, the case would say 3.
             assert (await world.daily_pass())["coverage_cases"] == {"replaced": 0}
             assert (await world.stored()).title == f"{EDR} 2 devices"
             assert await _card(world) == f"Remediation decision: {EDR} 2 devices"
             assert await world.open_members() == members
-        ctem_cases_source._identifier_memo.clear()
+        identifier_index._identifier_memo.clear()
         await world.daily_pass()
         assert await world.title() == f"{EDR} 2 devices"
         assert await world.events("title") == []

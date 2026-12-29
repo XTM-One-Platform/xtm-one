@@ -38,7 +38,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from app.services import ctem_fixed_version as fixed_versions
-from app.services.ctem_dependency_matches import purl_parts
+from app.services.ctem.core.package_urls import purl_parts
 
 #: Language package ecosystems (purl type) and the CPE ``target_sw`` words that name them.
 ECOSYSTEM_TARGETS: dict[str, frozenset[str]] = {
@@ -106,7 +106,7 @@ def cpe_fields(cpe: str | None) -> dict[str, str] | None:
 def purl_fields(purl: str | None) -> tuple[str, str] | None:
     """``(type, namespace/name)`` of a Package URL, lower-cased and percent-decoded, without version or qualifiers.
 
-    Read through :func:`ctem_dependency_matches.purl_parts`, so ``pkg:npm/%40babel/core`` and
+    Read through :func:`package_urls.purl_parts`, so ``pkg:npm/%40babel/core`` and
     ``pkg:npm/@babel/core`` (an unencoded scope, with or without a version) give the same path; else ``None``.
     """
     base, _version = purl_parts(purl)

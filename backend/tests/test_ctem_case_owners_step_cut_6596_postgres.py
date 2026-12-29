@@ -31,7 +31,7 @@ from app.models.organization_asset_record import (
 )
 from app.models.user import User
 from app.services import ctem_case_owner as owner_of
-from app.services import ctem_cases_source
+from app.services.ctem.assets import identifier_index
 from app.services.inventory.asset_owners import OwnerReads
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -43,9 +43,9 @@ NOW = datetime(2026, 12, 24, 6, 0, tzinfo=UTC)
 @pytest.fixture(autouse=True)
 def _alone(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
-    ctem_cases_source._identifier_memo.clear()
+    identifier_index._identifier_memo.clear()
     yield
-    ctem_cases_source._identifier_memo.clear()
+    identifier_index._identifier_memo.clear()
 
 
 @asynccontextmanager

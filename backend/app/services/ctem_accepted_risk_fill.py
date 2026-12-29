@@ -134,7 +134,7 @@ async def correct_reason_sources(db: AsyncSession, *, now: datetime | None = Non
     since, or is not the text of its case, is left as it is. The entries read are those of a corrected case alone.
     """
     from app.models.ctem_case import CtemCase, CtemCaseEvent
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_cases_store import ACCEPTED_REASON_KIND
     from app.services.ctem_gate_answer import CORRECTED_HEAD
 
@@ -165,7 +165,7 @@ async def correct_reason_sources(db: AsyncSession, *, now: datetime | None = Non
         events = list((await db.execute(select(event).where(event.case_id == case.id, said))).scalars())
         if _card_reason(case, events):
             changed += ledger.amend(
-                db, entry, actor=rules.SYSTEM_ACTOR, at=now or datetime.now(UTC), reason_source=REASON_CARD
+                db, entry, actor=SYSTEM_ACTOR, at=now or datetime.now(UTC), reason_source=REASON_CARD
             )
     return changed
 
@@ -318,6 +318,7 @@ async def fill_case(db: AsyncSession, case: Any, *, now: datetime) -> CtemAccept
     """The entry of an accepted *case* that has none, read from its history: what it establishes, never more."""
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     since = rules.as_utc(case.state_since) or now
     held = await _held_at(db, case, since)
@@ -327,7 +328,7 @@ async def fill_case(db: AsyncSession, case: Any, *, now: datetime) -> CtemAccept
     entry = await ledger.write_for_case(
         db,
         case,
-        actor=rules.SYSTEM_ACTOR,
+        actor=SYSTEM_ACTOR,
         at=now,
         members=held.members,
         issues=held.issues,
@@ -364,11 +365,12 @@ def _doubts(case: Any, covers: Sequence[dict[str, Any]], names: Sequence[str]) -
 async def _keys_alone(db: AsyncSession, case: Any, *, now: datetime) -> CtemAcceptedRisk:
     """The entry of a *case* whose history cannot be read: the first key it holds, the rest to be confirmed."""
     from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     entry = await ledger.write_for_case(
         db,
         case,
-        actor=rules.SYSTEM_ACTOR,
+        actor=SYSTEM_ACTOR,
         at=now,
         members=[],
         issues=[],
@@ -456,7 +458,7 @@ def _figures_of(entry: CtemAcceptedRisk, held: _Held, recorded: bool) -> tuple[d
 
 async def _repair(db: AsyncSession, entry: CtemAcceptedRisk, case: Any, held: _Held, *, now: datetime) -> bool:
     """Repair *entry* from what its *case* *held* when the risk was accepted; whether what it says changed."""
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_accepted_risk_edit import within
 
     written, edited = _written(entry)
@@ -484,7 +486,7 @@ async def _repair(db: AsyncSession, entry: CtemAcceptedRisk, case: Any, held: _H
     ledger.amend(
         db,
         entry,
-        actor=rules.SYSTEM_ACTOR,
+        actor=SYSTEM_ACTOR,
         at=now,
         why=" ".join(why),
         covers=covers,

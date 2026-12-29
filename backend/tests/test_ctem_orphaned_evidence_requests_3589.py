@@ -16,9 +16,9 @@ from typing import Any
 from sqlalchemy.dialects import postgresql
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_gate_order
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _case
 
 
@@ -52,7 +52,7 @@ async def test_a_closed_case_with_no_open_item_gets_its_request_answered() -> No
     db = _SweepDb([case], [asked])
     assert await store.answer_orphaned_evidence_requests(db, now=NOW) == 1  # type: ignore[arg-type]
     (answer,) = db.added
-    assert (answer.actor, answer.kind, answer.to_value) == (rules.SYSTEM_ACTOR, "evidence_request", "answered")
+    assert (answer.actor, answer.kind, answer.to_value) == (SYSTEM_ACTOR, "evidence_request", "answered")
     assert (answer.reason, answer.evidence) == ("Installed version of openssl", store.OBSOLETE_EVIDENCE_REQUEST)
     assert ctem_gate_order.open_evidence_requests([asked, answer]) == []
 
@@ -98,7 +98,7 @@ def test_only_a_platform_close_selects_the_case() -> None:
     # the case is selected only when its newest state event is the system actor's close to its state.
     sql = _selection_sql()
     assert "kind = 'state'" in sql
-    assert f"actor = '{rules.SYSTEM_ACTOR}'" in sql
+    assert f"actor = '{SYSTEM_ACTOR}'" in sql
     assert "to_value = ctem_cases.state" in sql
 
 

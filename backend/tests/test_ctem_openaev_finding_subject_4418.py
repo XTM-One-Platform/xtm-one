@@ -17,7 +17,7 @@ from app.services import ctem_cases_view as view
 from app.services import ctem_finding_subject_repair as repair
 from app.services import ctem_primary_assets as primary
 from app.services import ctem_signal_listeners as listeners
-from app.services.ctem_signals import finding_ref_id
+from app.services.ctem.assets.finding_reference import finding_ref_id
 
 
 def _fields(raw: dict[str, Any]) -> dict[str, Any]:

@@ -7,7 +7,7 @@ A threat package recorded with the Grouping page reads ``validated``
 Grouping resolves in OpenCTI's live graph. A Grouping still inside an open
 draft has no live page: its package must carry the draft page and read
 ``drafted``. This module reads it with an acting user's own OpenCTI access
-(``ctem_metrics_collector._user_creds``, never a system token):
+(``product_credentials.user_creds``, never a system token):
 
 - :func:`grouping_placement`: ``live``, ``draft`` (with the open draft holding
   it), ``absent`` (not in the live graph nor in an open draft the user reads)
@@ -35,7 +35,8 @@ from app.core.utils import format_exception_message
 from app.integrations.providers.opencti import package_reads
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
-from app.services.ctem_metrics_collector import _user_creds
+from app.services.ctem.core.product_credentials import user_creds
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ async def grouping_placement(
     commit the writes staged before a refusal that answers "Nothing was changed".
     """
     try:
-        cred = await _user_creds(db, user_id, "opencti", release=False)
+        cred = await user_creds(db, user_id, "opencti", release=False)
     except Exception as exc:
         logger.info("CTEM threat package: OpenCTI access unreadable: %s", format_exception_message(exc))
         cred = None
@@ -182,7 +183,7 @@ async def _validated_from_approved_draft(
         return False
     try:
         # Inside the caller's write (#4864): never commit it.
-        cred = await _user_creds(db, user_id, "opencti", release=False)
+        cred = await user_creds(db, user_id, "opencti", release=False)
     except Exception as exc:
         logger.info("CTEM threat package: OpenCTI access unreadable: %s", format_exception_message(exc))
         cred = None
@@ -405,7 +406,7 @@ async def repair_stored_packages(
             db.add(
                 CtemCaseEvent(
                     case_id=row.case_id,
-                    actor=rules.SYSTEM_ACTOR,
+                    actor=SYSTEM_ACTOR,
                     kind="threat_package",
                     at=at,
                     from_value=row.from_value,

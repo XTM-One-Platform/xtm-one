@@ -10,7 +10,7 @@ import pytest
 from app.integrations.providers.opencti import _common as opencti
 from app.integrations.providers.opencti import cve_reads
 from app.services import ctem_case_versions as case_versions
-from app.services import ctem_scope_gate as gate
+from app.services.ctem.assets import signal_facts
 
 
 def _page(*rows: tuple[str, str], after: str | None = None) -> dict[str, Any]:
@@ -65,8 +65,8 @@ async def test_several_flaws_state_ranges_only_when_each_does(monkeypatch: pytes
 
 def test_a_cut_evidence_list_states_nothing() -> None:
     evidence: dict[str, Any] = {"software_versions": ["macOS 0 (<27.2)"]}
-    assert gate.evidence_ranges(evidence) == [("macOS 0", "<27.2")]
-    assert gate.evidence_ranges({**evidence, "software_versions_total": 40}) == []
+    assert signal_facts.evidence_ranges(evidence) == [("macOS 0", "<27.2")]
+    assert signal_facts.evidence_ranges({**evidence, "software_versions_total": 40}) == []
 
 
 def _signal(cve: str, *ranges: tuple[str, str]) -> Any:

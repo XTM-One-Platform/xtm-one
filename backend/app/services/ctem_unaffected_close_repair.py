@@ -74,7 +74,7 @@ async def reopen_wrong_unaffected_closes(
     from app.services import ctem_case_loop as loop
     from app.services import ctem_case_status as case_status
     from app.services import ctem_case_unaffected_close as close
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     now = now or datetime.now(UTC)
     reopened = read = 0
@@ -96,7 +96,7 @@ async def reopen_wrong_unaffected_closes(
         if (
             last is None
             or last.to_value != "resolved"
-            or last.actor != rules.SYSTEM_ACTOR
+            or last.actor != SYSTEM_ACTOR
             or not str(last.reason or "").startswith(close.EVIDENCE)
         ):
             continue
@@ -160,7 +160,7 @@ async def reopen_wrong_unaffected_closes(
             db.add(
                 loop._event(
                     case.id,
-                    rules.SYSTEM_ACTOR,
+                    SYSTEM_ACTOR,
                     "issue_reopened",
                     now,
                     issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
@@ -186,7 +186,7 @@ async def _candidates(db: AsyncSession, after: Any) -> AsyncIterator[Any]:
     """Every resolved ``not_relevant`` non-demo patch case with a system unaffected-close resolve, by id."""
     from app.models.ctem_case import CtemCase, CtemCaseEvent
     from app.services import ctem_case_unaffected_close as close
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
     while True:
         query = (
@@ -195,7 +195,7 @@ async def _candidates(db: AsyncSession, after: Any) -> AsyncIterator[Any]:
             .where(
                 CtemCaseEvent.kind == "state",
                 CtemCaseEvent.to_value == "resolved",
-                CtemCaseEvent.actor == rules.SYSTEM_ACTOR,
+                CtemCaseEvent.actor == SYSTEM_ACTOR,
                 CtemCaseEvent.reason.like(close.EVIDENCE + "%"),
                 CtemCase.state == "resolved",
                 CtemCase.resolution_kind == close.RESOLUTION,

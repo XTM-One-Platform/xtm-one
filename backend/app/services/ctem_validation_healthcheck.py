@@ -1051,11 +1051,11 @@ async def scenario_errors(db: AsyncSession, user_id: object, scenario_id: object
         _unread(scenario_id, NO_READER if not user_id else "no scenario id")
         return None
     from app.integrations.providers.openaev import scenario_reads
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     try:
         # release False: the work item write's transaction stays open under this read.
-        cred = await _user_creds(db, str(user_id), "openaev", release=False)
+        cred = await user_creds(db, str(user_id), "openaev", release=False)
         if cred is None:
             _unread(scenario_id, "no OpenAEV credentials for the item's user")
             return None
@@ -1080,10 +1080,10 @@ async def scenario_injects(db: AsyncSession, user_id: object, scenario_id: objec
     if not user_id or not scenario_id:
         return None
     from app.integrations.providers.openaev import scenario_reads
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     try:
-        cred = await _user_creds(db, str(user_id), "openaev", release=False)
+        cred = await user_creds(db, str(user_id), "openaev", release=False)
         if cred is None:
             return None
         base_url, headers = cred
@@ -1108,10 +1108,10 @@ async def scenario_coverage(db: AsyncSession, user_id: object, rows: list[Any] |
     if not user_id or rows is None:
         return None
     from app.integrations.providers.openaev.expectation_coverage import read_tenant_coverage
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     try:
-        cred = await _user_creds(db, str(user_id), "openaev", release=False)
+        cred = await user_creds(db, str(user_id), "openaev", release=False)
         if cred is None:
             return None
         base_url, headers = cred
@@ -1145,7 +1145,7 @@ async def _scope_like_the_tools(db: AsyncSession, user_id: str, base_url: str, h
 
 
 async def _configured_tenant(db: AsyncSession, user_id: str) -> str:
-    """The Tenant field of the OpenAEV integration :func:`_user_creds` picks for *user_id*, or ``""``."""
+    """The Tenant field of the OpenAEV integration :func:`user_creds` picks for *user_id*, or ``""``."""
     from sqlalchemy import case, select
 
     from app.api.v1.helpers import integration_visible_filter

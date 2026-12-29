@@ -427,6 +427,7 @@ async def accepted_names(
     """
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_loop as loop
+    from app.services.ctem.core import folded_text
 
     cves = {cve for key in case.keys or [] if isinstance(key, str) and (cve := loop.cve_of_key(key))}
     if not cves:
@@ -438,8 +439,8 @@ async def accepted_names(
         return []
     signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars())
     entries = [e for e in entries if all(weighs(e, signal) for signal in signals)]
-    listed = {folded: name for name in names if (folded := loop._fold(name))}
-    pinned = {folded: asset_id for name, asset_id in (assets or {}).items() if (folded := loop._fold(name))}
+    listed = {folded: name for name in names if (folded := folded_text.fold(name))}
+    pinned = {folded: asset_id for name, asset_id in (assets or {}).items() if (folded := folded_text.fold(name))}
     left = set(listed)
     for cve in cves:
         held = [i.devices for e in entries for i in e.items if cve in i.cves and i.where in (DEVICES, PLACE)]
@@ -863,7 +864,7 @@ async def complete_facts(db: AsyncSession, *, now: datetime | None = None) -> in
     """
     from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CtemSignal
     from app.services import ctem_accepted_risk_facts as figures
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem_decision_devices import member_of
 
     risk = CtemAcceptedRisk
@@ -896,7 +897,7 @@ async def complete_facts(db: AsyncSession, *, now: datetime | None = None) -> in
             amend(
                 db,
                 row,
-                actor=rules.SYSTEM_ACTOR,
+                actor=SYSTEM_ACTOR,
                 at=now or datetime.now(UTC),
                 why=figures.doubt_text(doubt),
                 facts=facts,

@@ -1302,13 +1302,13 @@ async def remove_module_artifacts(sessions: Any, actor_id: uuid.UUID, found: lis
     found, kept = split_demo_held(found, held)
     if not found:
         return artifacts.tally(kept)
-    from app.services.ctem_metrics_collector import _user_creds
+    from app.services.ctem.core.product_credentials import user_creds
 
     creds: dict[str, tuple[str, dict[str, str]] | None] = {}
     for module in sorted({a["module"] for a in found}):
         try:
             async with sessions() as db:
-                creds[module] = await _user_creds(db, str(actor_id), module)
+                creds[module] = await user_creds(db, str(actor_id), module)
         except Exception:
             logger.info("CTEM signal purge: %s access unreadable", module, exc_info=True)
             creds[module] = None

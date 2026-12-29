@@ -17,7 +17,6 @@ error, replayable by an administrator, never deleted unrecorded.
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import logging
 import time
 from collections.abc import Mapping
@@ -29,6 +28,8 @@ from prometheus_client import Gauge
 from sqlalchemy import delete, func, or_, select, update
 
 from app.core.utils import format_exception_message
+from app.services.ctem.core import cpu_lanes
+from app.services.ctem.core.cpu_lanes import LANE_CPU_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -467,13 +468,6 @@ def coalesce(batch: list[tuple[Any, ...]]) -> tuple[list[tuple[Any, ...]], list[
 PASS_PHASES = ("gate", "claim", "fold", "noop", "record", "settle")
 
 
-#: #4671: the phases of the pass under way: set by :func:`drain_within`, shared by its workers (the tasks
-#: copy the context, the dict is the same), read by :func:`drain`; unset outside a pass.
-_PASS_PHASES: contextvars.ContextVar[dict[str, float] | None] = contextvars.ContextVar(
-    "ctem_signal_inbox_pass_phases", default=None
-)
-
-
 def _phases() -> dict[str, float]:
     return dict.fromkeys(PASS_PHASES, 0.0)
 
@@ -496,7 +490,7 @@ def record_step(step: str, started: float) -> float:
     The record phase is nearly all of a pass on ctem.one (61 of 63 s summed over 4 workers, build
     9dc94cf): its steps say which part of a recording costs. Outside a pass it only reads the clock.
     """
-    return _lap(_PASS_PHASES.get(), RECORD_STEP_PREFIX + step, started)
+    return _lap(cpu_lanes.PASS_PHASES.get(), RECORD_STEP_PREFIX + step, started)
 
 
 def add_record_seconds(steps: Mapping[str, float]) -> None:
@@ -505,30 +499,12 @@ def add_record_seconds(steps: Mapping[str, float]) -> None:
     For the parts of a step a callee timed itself (the scope gate's reads, resolve, decide, case
     opening): they are named apart in the pass log and are already counted in their parent step.
     """
-    phases = _PASS_PHASES.get()
+    phases = cpu_lanes.PASS_PHASES.get()
     if phases is None:
         return
     for step, seconds in steps.items():
         key = RECORD_STEP_PREFIX + step
         phases[key] = phases.get(key, 0.0) + max(0.0, float(seconds))
-
-
-#: #4671: the prefix of the CPU seconds a pass spent in the threads of the CPU lane, per work (:func:`add_lane_cpu`).
-LANE_CPU_PREFIX = "lane cpu."
-
-
-def add_lane_cpu(work: str, seconds: float) -> None:
-    """#4671: add the CPU seconds a CPU-lane thread spent on *work* to the pass under way; no-op outside one.
-
-    The record steps are wall time summed over the workers: on a worker whose CPU is saturated every
-    step inflates with whatever else runs (``gate resolve`` did not move on ctem.one after #5003 while
-    the process spent 13 to 14.5 s of CPU a 16 s pass). The CPU a thread itself spent is exact.
-    """
-    phases = _PASS_PHASES.get()
-    if phases is None:
-        return
-    key = LANE_CPU_PREFIX + work
-    phases[key] = phases.get(key, 0.0) + max(0.0, float(seconds))
 
 
 def cpu_split(cpu: float, loop_cpu: float, phases: Mapping[str, float]) -> str:
@@ -617,7 +593,7 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
     from app.core.database import async_session
 
     counts = _counts()
-    phases = _PASS_PHASES.get()
+    phases = cpu_lanes.PASS_PHASES.get()
     if deadline is not None:
         left = deadline - time.monotonic()
         if left < RECORD_TIMEOUT_SECONDS:
@@ -788,7 +764,7 @@ async def absorb_waiting(
         return batch, 0
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox as Row
-    from app.services.ctem_scope_gate_store import run_in_cpu_lane
+    from app.services.ctem.core.cpu_lanes import run_in_cpu_lane
 
     at = now or datetime.now(UTC)
     own = [row[0] for row in batch]
@@ -1127,11 +1103,11 @@ async def drain_within(
         _SHARED_GATE_READS.clear()
     # #4671: where the pass spends its time, logged once per pass that settled or deferred anything.
     phases = _phases()
-    token = _PASS_PHASES.set(phases)
+    token = cpu_lanes.PASS_PHASES.set(phases)
     try:
         return await _drain_pass(limit, stop, started, totals, phases, (time.process_time(), time.thread_time()))
     finally:
-        _PASS_PHASES.reset(token)
+        cpu_lanes.PASS_PHASES.reset(token)
 
 
 async def _drain_pass(

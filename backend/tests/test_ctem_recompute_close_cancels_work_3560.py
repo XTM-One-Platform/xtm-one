@@ -23,6 +23,7 @@ from app.services import ctem_case_delete, ctem_case_versions, ctem_gate_order, 
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _assert_cancelled, _case, _item
 
 
@@ -302,7 +303,7 @@ async def test_a_system_close_keeps_an_item_a_flow_holds(work: dict[str, Any]) -
     flow_item = _item(f"ctem:remediation:{case.id}", status="claimed")
     work["items"].append(flow_item)
     db = _FlowDb([str(flow_item.id)])
-    await store.cancel_on_close(db, case, state="resolved", actor=rules.SYSTEM_ACTOR, actor_kind="system", now=NOW)  # type: ignore[arg-type]
+    await store.cancel_on_close(db, case, state="resolved", actor=SYSTEM_ACTOR, actor_kind="system", now=NOW)  # type: ignore[arg-type]
     assert flow_item.status == "claimed"
     assert {i.status for i in work["items"] if i is not flow_item} == {"cancelled"}
 

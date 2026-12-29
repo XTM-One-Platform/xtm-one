@@ -8,9 +8,9 @@ import uuid
 
 import pytest
 
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_primary_assets as pa
+from app.services.ctem.assets.source_issue import SourceIssue
 
 WORKSTATIONS = "Employee workstations (laptops and desktops)"
 NAMES = {pa.primary_asset_key(WORKSTATIONS): WORKSTATIONS}
@@ -26,8 +26,8 @@ def _index(source_kind: str = "manual", os_family: str = "Windows") -> pa.Primar
     return pa.PrimaryAssetIndex(loaded=True, reachers=[reacher])
 
 
-def _octi(vuln: str = "v1") -> rules.SourceIssue:
-    return rules.SourceIssue(source="opencti", external_id=vuln, name="CVE-2026-1", cve="CVE-2026-1", product="Windows")
+def _octi(vuln: str = "v1") -> SourceIssue:
+    return SourceIssue(source="opencti", external_id=vuln, name="CVE-2026-1", cve="CVE-2026-1", product="Windows")
 
 
 @pytest.fixture(autouse=True)

@@ -442,9 +442,9 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "runs whoever created it; it decides what runs, never what a caller sees"
     ),
     ("services/builtin_tools/flow_builder.py", "_get_flow_examples"): "seeded examples",
-    ("services/ctem_metrics_collector.py", "_user_creds"): "system credential lookup",
+    ("services/ctem/core/product_credentials.py", "user_creds"): "system credential lookup",
     ("services/ctem_validation_healthcheck.py", "_configured_tenant"): (
-        "the Tenant field of the company-managed OpenAEV row _user_creds picks (#5552), ANDed with "
+        "the Tenant field of the company-managed OpenAEV row user_creds picks (#5552), ANDed with "
         "integration_visible_filter for the item's user; a system credential lookup, lists nothing to a caller"
     ),
     ("services/evaluation_engine.py", "_load_default_judge_prompt_from_skill"): ("seeded built-in skill"),

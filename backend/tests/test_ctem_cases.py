@@ -12,19 +12,20 @@ import pytest
 
 from app.models.ctem_case import CASE_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_cases as cc
+from app.services.ctem.assets.source_issue import SourceIssue
 
 NOW = datetime(2026, 11, 13, 12, 0, tzinfo=UTC)
 OWNER = "6f1c2c3e-0000-4000-8000-000000000001"
 
 
-def _cti(ext: str, cve: str, *, product="Tomcat", vendor="Apache", fixed="9.0.98", **kw) -> cc.SourceIssue:
-    return cc.SourceIssue(
+def _cti(ext: str, cve: str, *, product="Tomcat", vendor="Apache", fixed="9.0.98", **kw) -> SourceIssue:
+    return SourceIssue(
         source="opencti", external_id=ext, name=cve, cve=cve, product=product, vendor=vendor, fixed_version=fixed, **kw
     )
 
 
-def _aev(ext: str, cve: str, **kw) -> cc.SourceIssue:
-    return cc.SourceIssue(source="openaev", external_id=ext, name=cve, cve=cve, **kw)
+def _aev(ext: str, cve: str, **kw) -> SourceIssue:
+    return SourceIssue(source="openaev", external_id=ext, name=cve, cve=cve, **kw)
 
 
 # ---------------------------------------------------------------------------
@@ -70,7 +71,7 @@ def test_a_product_without_a_fixed_version_is_an_upgrade_to_a_fixed_version():
 
 
 def test_no_known_fix_is_counted_never_forced_into_a_case():
-    lonely = cc.SourceIssue(source="opencti", external_id="v9", name="CVE-9", cve="CVE-9")
+    lonely = SourceIssue(source="opencti", external_id="v9", name="CVE-9", cve="CVE-9")
     grouping = cc.group_issues([lonely, _cti("v1", "CVE-1")])
     assert grouping.no_known_fix == [lonely]
     assert all(lonely not in members for members in grouping.groups.values())

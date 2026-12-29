@@ -25,6 +25,8 @@ from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_owner as owner_of
 from app.services import ctem_cases as rules
 from app.services import ctem_patch_case_title as titles
+from app.services.ctem.assets import identifier_index, signal_assets
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.inventory import asset_owners, asset_store
 from tests.test_ctem_case_owner import CLOUD, CLOUD_REF, IT, IT_REF, Session, _eff, _no_decider, _sweep
 
@@ -66,7 +68,7 @@ def _inventory(
     async def effective(_db: Any, _org: Any, ids: Any, *, exclude: Any = None, reads: Any = None) -> Any:
         return {a: (owners or {}).get(a, GROUP) for a in ids}
 
-    monkeypatch.setattr(ctem_cases_source, "held_identifier_index", held)
+    monkeypatch.setattr(identifier_index, "held_identifier_index", held)
     monkeypatch.setattr(case_assets, "_record_candidates", by_record)
     monkeypatch.setattr(owner_of, "_case_assets", assets)
     monkeypatch.setattr(asset_owners, "effective_owners", effective)
@@ -78,11 +80,11 @@ def _db() -> Any:
     return cast("Any", Session())
 
 
-def _signal(member: str, *assets: str) -> rules.SourceIssue:
-    return rules.SourceIssue(source="signal", external_id=member, name=member, assets=assets)
+def _signal(member: str, *assets: str) -> SourceIssue:
+    return SourceIssue(source="signal", external_id=member, name=member, assets=assets)
 
 
-def _table_total(issues: dict[str, rules.SourceIssue]) -> int:
+def _table_total(issues: dict[str, SourceIssue]) -> int:
     rendered = [
         {"assets": list(i.assets), "open": True, "asset_aliases": dict(i.asset_aliases)} for i in issues.values()
     ]
@@ -92,10 +94,10 @@ def _table_total(issues: dict[str, rules.SourceIssue]) -> int:
 async def _hosts(session: Any, names: list[str]) -> list[str]:
     """One name per distinct host of *names*, as the owner ratio counts them."""
     found = await owner_of.host_candidates(cast("Any", session), ORG, names)
-    return [host.names[0] for host in owner_of.affected_hosts(names, found).hosts]
+    return [host.names[0] for host in signal_assets.affected_hosts(names, found).hosts]
 
 
-async def _counts(index: Any, *signals: tuple[str, ...]) -> tuple[int, str, dict[str, rules.SourceIssue]]:
+async def _counts(index: Any, *signals: tuple[str, ...]) -> tuple[int, str, dict[str, SourceIssue]]:
     """The device count of a case whose signals name *signals*, checked equal on every surface."""
     names = list(dict.fromkeys(n for assets in signals for n in assets))
     hosts = await _hosts(_db(), names)

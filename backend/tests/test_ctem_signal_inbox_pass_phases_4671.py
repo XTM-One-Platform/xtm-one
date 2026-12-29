@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.core.cpu_lanes import PASS_PHASES
 
 
 def test_phase_line_names_every_phase_and_the_cost_of_a_recording() -> None:
@@ -45,7 +46,7 @@ async def test_a_pass_logs_its_phases_and_every_worker_adds_to_the_same_ones(
     seen: list[Any] = []
 
     async def drain(limit: int, *, deadline: float | None = None) -> dict[str, int]:
-        phases = inbox._PASS_PHASES.get()
+        phases = PASS_PHASES.get()
         seen.append(phases)
         assert phases is not None
         inbox._lap(phases, "record", time.monotonic() - 0.5)
@@ -69,7 +70,7 @@ async def test_a_pass_logs_its_phases_and_every_worker_adds_to_the_same_ones(
     lines = [r.getMessage() for r in caplog.records if "pass phases" in r.getMessage()]
     assert len(lines) == 1 and "2 worker(s)" in lines[0] and "per recording" in lines[0]
     # Outside a pass nothing is bound.
-    assert inbox._PASS_PHASES.get() is None
+    assert PASS_PHASES.get() is None
 
 
 async def test_a_pass_that_settled_nothing_logs_no_phases(
@@ -104,12 +105,12 @@ def test_phase_line_lists_the_record_steps_largest_first_then_the_process_cpu() 
 
 def test_a_record_step_adds_to_the_pass_under_way_and_nothing_outside_one() -> None:
     phases = inbox._phases()
-    token = inbox._PASS_PHASES.set(phases)
+    token = PASS_PHASES.set(phases)
     try:
         lap = inbox.record_step("signal", time.monotonic() - 0.25)
         inbox.record_step("signal", lap - 0.25)
     finally:
-        inbox._PASS_PHASES.reset(token)
+        PASS_PHASES.reset(token)
     assert phases[inbox.RECORD_STEP_PREFIX + "signal"] == pytest.approx(0.5, abs=0.1)
     started = time.monotonic()
     assert inbox.record_step("signal", started) >= started
@@ -122,11 +123,11 @@ async def test_a_recording_names_its_listener_steps(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda self: False), raising=False)
     monkeypatch.setattr(listeners, "match", lambda *args: None)
     phases = inbox._phases()
-    token = inbox._PASS_PHASES.set(phases)
+    token = PASS_PHASES.set(phases)
     try:
         assert await listeners.note_event("opencti", "create", {}, verified=True) is False
     finally:
-        inbox._PASS_PHASES.reset(token)
+        PASS_PHASES.reset(token)
     assert inbox.RECORD_STEP_PREFIX + "match" in phases
 
 

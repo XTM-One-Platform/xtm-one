@@ -28,8 +28,8 @@ from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as cases
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signals as signals
+from app.services.ctem.assets.signal_assets import case_signal_asset_names
 from app.services.ctem_case_devices import listed_assets
-from app.services.ctem_case_owner import case_signal_asset_names
 from app.services.ctem_settled_devices import named_devices
 from tests.scratch_database import ALL_TABLES, scratch_database
 

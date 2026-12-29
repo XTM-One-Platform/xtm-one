@@ -204,12 +204,13 @@ async def test_a_multi_product_case_keeps_both_fixes_read_on_its_own_assets(monk
 async def test_a_case_device_read_below_the_fix_is_never_set_apart(
     scoped_reads: list[tuple[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_case_assets, ctem_case_owner
+    from app.services import ctem_case_assets
+    from app.services.ctem.assets import signal_assets
 
     async def _resolve(_db: Any, _org: Any, names: list[str]) -> dict[str, dict[str, Any]]:
         return {n: {"asset_id": DEVICE, "name": n} for n in names}
 
-    monkeypatch.setattr(ctem_case_owner, "asset_names", lambda _s: [DEVICE])
+    monkeypatch.setattr(signal_assets, "asset_names", lambda _s: [DEVICE])
     monkeypatch.setattr(ctem_case_assets, "resolve_names", _resolve)
     answer = await versions.patch_versions(SimpleNamespace(), _case(), with_devices=True)  # type: ignore[arg-type]
     assert answer is not None and DEVICE in answer["devices"]

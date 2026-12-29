@@ -137,7 +137,9 @@ def test_the_posture_surface_reaches_no_model_and_starts_no_run():
 
 def test_the_collector_reaches_no_model():
     """The posture build lives in the collector; it must stay model-free."""
-    source = (BACKEND / "app" / "services" / "ctem_metrics_collector.py").read_text(encoding="utf-8")
+    services = BACKEND / "app" / "services"
+    paths = (services / "ctem_metrics_collector.py", services / "ctem" / "core" / "product_credentials.py")
+    source = "\n".join(path.read_text(encoding="utf-8") for path in paths)
     hits = [h for h in _AI_CALL_HINTS if h in source]
     assert not hits, f"ctem_metrics_collector must stay deterministic: {hits}"
 
