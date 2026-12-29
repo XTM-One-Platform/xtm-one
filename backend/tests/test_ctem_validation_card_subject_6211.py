@@ -16,6 +16,7 @@ from typing import Any, cast
 
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.core import card_leads
 from app.services.decision_ask import MAX_CONTEXT_CHARS, fit_sentences, lead_then_fit
 
 _QUESTION = "Run the FortiOS SSL VPN emulation on the edge firewalls to prove the exposure is closed?"
@@ -123,7 +124,7 @@ def test_the_lab_card_keeps_its_exact_text() -> None:
 
 
 def test_every_platform_line_stands_alone() -> None:
-    leads = healthcheck._platform_leads()
+    leads = card_leads.PLATFORM_LEADS
     for line in _lines(_card()):
         if line.startswith(leads):
             # A platform line holds no sentence of the agent's text.

@@ -37,6 +37,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.services.ctem.core.card_leads import PREVIOUS_ANSWER_LEAD
 from app.services.ctem_decision_retarget import (
     DECISION_PREFIX,
     JOINED_AT_KEY,
@@ -51,8 +52,6 @@ logger = logging.getLogger(__name__)
 APPLIED_AFTER_RECHECK_KEY = "applied_after_recheck"
 #: The payload key of the held answer a new card replaces, with what changed since.
 PREVIOUS_ANSWER_KEY = "previous_answer"
-#: How the platform's line about that answer begins on the card.
-PREVIOUS_ANSWER_LEAD = "Previous answer:"
 #: Changes a card line names; the rest are counted.
 _CHANGES_SHOWN = 3
 _CHANGE_MAX = 80
@@ -466,7 +465,6 @@ async def with_previous_answer(db: Any, key: object, ask: Any, payload: Any) -> 
 __all__ = [
     "APPLIED_AFTER_RECHECK_KEY",
     "PREVIOUS_ANSWER_KEY",
-    "PREVIOUS_ANSWER_LEAD",
     "Assessment",
     "applied_words",
     "apply_held_answers",

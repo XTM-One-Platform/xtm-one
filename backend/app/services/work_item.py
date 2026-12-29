@@ -2676,7 +2676,7 @@ async def create_work_item(
             # A task id no delegation of this user answered would never release it (#2265).
             await refuse_unknown_a2a_tasks(db, user_uuid, refs, agent_ids=delegating_agents(creator_uuid, owner_uuid))
         from app.services.ctem_execution_failure_link import resolve_failed_injects_at_create
-        from app.services.decision_ask import keep_composed_ask_readable
+        from app.services.decision_ask import hidden_context_warning, keep_composed_ask_readable
 
         reader = _case_reader(user_uuid, writer)
         # Its failed injects are read on the simulation: resolved to the case scenario's ids first (#5670),
@@ -2763,6 +2763,8 @@ async def create_work_item(
 
             # A card replacing one that held a person's close shows that answer and what changed (#6580).
             structured_ask, payload = await with_previous_answer(db, key, structured_ask, payload)
+        # The agent is told when the platform's lines left none of its own text on the card (#6185).
+        ask_warnings += hidden_context_warning(written_ask, structured_ask)
         if red_key and not in_partner:
             await _lock_main_red(db, red_key)
             carriers = await _main_red_carriers(db, user_id, red_key)
@@ -3853,7 +3855,7 @@ async def update_work_item(
         if ask is not None:
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
             from app.services.ctem_validation_healthcheck import take_warnings
-            from app.services.decision_ask import keep_composed_ask_readable
+            from app.services.decision_ask import hidden_context_warning, keep_composed_ask_readable
             from app.services.work_item_ask import with_source_links
 
             take_warnings()
@@ -3883,6 +3885,8 @@ async def update_work_item(
 
             # A launch approval re-tests joined keeps saying what it covers, whoever rewrites it (#7131).
             completed = rewritten_card(asked_before, completed, item.payload, item.description)
+            # The agent is told when the platform's lines left none of its own text on the card (#6185).
+            ask_warnings += hidden_context_warning(new_ask, completed)
             item.ask = with_source_links(completed, item.description, item.payload)
             if human and item.ask != asked_before:
                 # A new ask is a new question: the answer recorded on the previous one

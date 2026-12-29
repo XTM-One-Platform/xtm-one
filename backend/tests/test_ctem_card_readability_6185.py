@@ -13,6 +13,7 @@ import pytest
 
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.core import card_leads
 from app.services.decision_ask import MAX_EFFECT_CHARS
 
 _COLLECTOR = ["security_system_collector"]
@@ -50,7 +51,7 @@ def _context(ask: dict[str, Any]) -> str:
 
 
 def _platform_lines(ask: dict[str, Any]) -> list[str]:
-    leads = healthcheck._platform_leads()
+    leads = card_leads.PLATFORM_LEADS
     full = str(ask.get("context_full") or ask.get("context") or "")
     return [line for line in full.splitlines() if line.strip().startswith(leads)]
 
@@ -67,7 +68,7 @@ def test_the_reference_card_leads_with_the_agent_subject_and_one_plain_line() ->
     assert context.count(healthcheck.HEALTHCHECK_LEAD) == 1
     assert "an OpenAEV administrator repairs it" in context
     # The agent-addressed lint never reaches the card; it is a write warning.
-    assert healthcheck.UNDECLARED_LEAD not in str(out.get("context_full") or context)
+    assert card_leads.UNDECLARED_LEAD not in str(out.get("context_full") or context)
     assert healthcheck.take_warnings() == [healthcheck.UNDECLARED_WARNING]
 
 

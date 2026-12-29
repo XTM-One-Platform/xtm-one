@@ -524,7 +524,7 @@ def _card_text(ask: Mapping[str, Any], whole: str) -> str:
     card, never starts from a text already cut. Else the visible text: what a writer put under Full
     context alone (a moved recommendation, #6185) stays there.
     """
-    from app.services.decision_ask import CUT_MARK, lead_then_fit
+    from app.services.decision_ask import CUT_MARK, compose_context
 
     def flat(text_: str) -> str:
         return " ".join(text_.split())
@@ -538,19 +538,19 @@ def _card_text(ask: Mapping[str, Any], whole: str) -> str:
         shown.endswith(CUT_MARK)
         # A context sliced at the cap before #6517, mid-word and unmarked.
         or len(context) >= _ASK_CONTEXT_CHARS
-        or flat(lead_then_fit(line, whole, _ASK_CONTEXT_CHARS)) == flat(context)
+        or flat(compose_context(line, whole, _ASK_CONTEXT_CHARS)[0]) == flat(context)
     )
     return whole if cut else shown
 
 
 def _with_folded_line(ask: object, artefacts: Sequence[Mapping[str, Any]]) -> object:
-    """*ask* with its folded-drafts line first in the context and the drafts under Full context. Pure.
+    """*ask* with its folded-drafts line in the context and the drafts under Full context. Pure.
 
     The card's context keeps its cap in whole sentences (#6517); ``context_full`` (#2800) carries the
     line, the decision's own whole context, then each folded draft, so the person reads the texts
     they approve.
     """
-    from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_FULL_CONTEXT_CHARS, lead_then_fit
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_FULL_CONTEXT_CHARS, compose_context
 
     line = folded_context_line(artefacts)
     if not isinstance(ask, Mapping) or line is None:
@@ -564,7 +564,7 @@ def _with_folded_line(ask: object, artefacts: Sequence[Mapping[str, Any]]) -> ob
         full = full[: MAX_FULL_CONTEXT_CHARS - len(FULL_CONTEXT_CUT_MARKER)] + FULL_CONTEXT_CUT_MARKER
     return {
         **ask,
-        "context": lead_then_fit(line, _card_text(ask, whole), _ASK_CONTEXT_CHARS),
+        "context": compose_context(line, _card_text(ask, whole), _ASK_CONTEXT_CHARS)[0],
         FULL_CONTEXT_FIELD: full,
     }
 

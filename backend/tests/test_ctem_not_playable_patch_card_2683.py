@@ -10,6 +10,7 @@ from typing import Any
 from app.services import ctem_case_assets as assets
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.core import card_leads
 from app.services.decision_ask import CUT_MARK, MAX_CONTEXT_CHARS, lead_then_fit
 from app.services.work_item_ask_backfill import card_unreadable
 
@@ -145,7 +146,7 @@ def test_lead_then_fit_keeps_the_head_whole_and_drops_a_sentence_it_cannot_end()
 def test_other_completers_keep_their_line_whole_before_a_long_context() -> None:
     long_context = "Agent sentence with enough words to fill the card. " * 30
     measured = measurement.complete_ask({"question": "Q?", "context": long_context}, 30)
-    assert measured["context"].startswith(measurement.LINE_LEAD) and CUT_MARK not in measured["context"]
+    assert measured["context"].startswith(card_leads.MEASUREMENT_LEAD) and CUT_MARK not in measured["context"]
     assert measured["context"].rstrip().endswith(".") and len(measured["context"]) <= MAX_CONTEXT_CHARS
     line = assets.card_line([{"name": "web-01", "provenance": "agent"}])
     assert line is not None

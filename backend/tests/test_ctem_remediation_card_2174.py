@@ -18,6 +18,7 @@ import pytest
 from app.services import ctem_remediation_decision as rd
 from app.services import ctem_version_match as matching
 from app.services import work_item
+from app.services.ctem.core import card_leads
 from app.services.ctem.signals import version_card
 from app.services.decision_ask import CUT_MARK, MAX_EFFECT_CHARS
 
@@ -143,14 +144,14 @@ def test_the_context_names_the_severity_and_the_sla_is_the_deadline() -> None:
 
 
 def test_the_blind_action_never_prescribes_an_upgrade_and_is_not_repeated() -> None:
-    assert "upgrade" not in matching.BLIND_ACTION.casefold()
+    assert "upgrade" not in card_leads.BLIND_ACTION.casefold()
     match = matching.version_match(None, product_label="Example BI", fixed_version=None)
     ask = {
         "question": "Accept as not affected?",
-        "context": f"{matching.BLIND_ACTION}\nThe case is P1.",
+        "context": f"{card_leads.BLIND_ACTION}\nThe case is P1.",
     }
     context = version_card.complete_ask(ask, match)["context"]
-    assert context.count(matching.BLIND_ACTION) == 1
+    assert context.count(card_leads.BLIND_ACTION) == 1
 
 
 def test_the_needs_human_event_names_its_recipient() -> None:

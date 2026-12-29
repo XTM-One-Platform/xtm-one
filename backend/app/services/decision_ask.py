@@ -73,11 +73,13 @@ import functools
 import json
 import re
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
 from app.integrations.page_links import PageLink, PageLinkReader, page_link_readers, reference_addresses
+from app.services.ctem.core.card_leads import DETAIL_LEAD, PLATFORM_LEADS, UNANSWERED_LINE
 
 MAX_QUESTION_CHARS = 500
 MAX_CONTEXT_CHARS = 800
@@ -341,7 +343,7 @@ def fit(text: str, limit: int) -> str:
     return head.rstrip(" \n,;:.") + CUT_MARK
 
 
-#: The end of a sentence or a line: where a context given the room left after a platform line is cut (#2683).
+#: The end of a sentence or a line: where a context given the room left on a card is cut (#2683).
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
 
 
@@ -404,9 +406,9 @@ def fit_sentences(text: str, limit: int, keep: Callable[[str], bool]) -> str:
 def lead_then_fit(head: str, rest: str, limit: int, *, keep: Callable[[str], bool] | None = None) -> str:
     """*head* whole, then as much of *rest* as fits in *limit*, cut at a sentence end or dropped (#2683).
 
-    A platform-written line that leads a card is never cut by the text it
-    leads; the agent's text after it keeps its whole sentences and lines in the
-    room left, so the reader never gets a sentence that stops mid-way. A head
+    What leads is never cut by the text it leads; the text after it keeps its
+    whole sentences and lines in the room left, so the reader never gets a
+    sentence that stops mid-way. A head
     longer than *limit* alone is cut by :func:`fit`. With *keep*, the sentences
     it accepts are kept before the opening ones (:func:`fit_sentences`, #2749).
     """
@@ -540,17 +542,142 @@ def full_context(ask: Any) -> str:
     return str(ask.get(FULL_CONTEXT_FIELD) or ask.get("context") or "").strip()
 
 
-def lead_full_context(ask: dict[str, Any], head: str, rest: str, limit: int, **kwargs: Any) -> dict[str, Any]:
-    """*ask* with *head* leading its card context (:func:`lead_then_fit`) and the whole text kept (#2800). Pure.
+#: The agent's first sentence on a line, its subject (#6185).
+_SUBJECT_SENTENCE = re.compile(r"^.*?[.!?](?=\s|$)")
+
+
+@dataclass(frozen=True)
+class _CardLines:
+    """A card context by author: the agent's text, the platform's lines, their details, the closing line."""
+
+    agent: str
+    platform: list[str]
+    details: list[str]
+    closing: str
+
+
+def _card_lines(text: str) -> _CardLines:
+    """*text* sorted by who wrote each line, read from how the line begins (pure, #6185)."""
+    agent: list[str] = []
+    platform: list[str] = []
+    details: list[str] = []
+    closing = ""
+    for line in str(text or "").splitlines():
+        words = line.strip()
+        if words == UNANSWERED_LINE:
+            closing = words
+        elif words.startswith(DETAIL_LEAD):
+            details.append(words)
+        elif words.startswith(PLATFORM_LEADS):
+            platform.append(words)
+        else:
+            agent.append(line)
+    return _CardLines("\n".join(agent).strip(), platform, details, closing)
+
+
+def shown_text(text: str) -> str:
+    """*text* without the details the platform keeps under Full context only (pure, #6185)."""
+    return "\n".join(line for line in str(text or "").splitlines() if not line.strip().startswith(DETAIL_LEAD)).strip()
+
+
+def split_subject(text: str) -> tuple[str, str]:
+    """``(subject, remainder)``: the first sentence of the agent's *text*, and the text without it (pure, #6185).
+
+    When that sentence is a question (the agent's own question, moved into the context when the platform asks
+    its stock one, #5507), the first sentence of the next line (why the decision is needed now) is part of the
+    subject too, on its own line (#6211), so the cut of the card never drops it.
+    """
+    lines = str(text or "").strip().splitlines()
+    subject: list[str] = []
+    while lines and len(subject) < 2:
+        line = lines.pop(0).strip()
+        if not line:
+            continue
+        found = _SUBJECT_SENTENCE.match(line)
+        sentence = found.group(0).strip() if found else line
+        remainder = line[len(sentence) :].strip()
+        subject.append(sentence)
+        if remainder:
+            lines.insert(0, remainder)
+        if remainder or not sentence.endswith("?"):
+            break
+    return "\n".join(subject), "\n".join(lines).strip()
+
+
+def _whole_sentences(text: str, limit: int) -> str:
+    """The opening sentences of *text* that fit *limit*, or its first one cut and marked."""
+    return fit_sentences(text, limit, lambda _sentence: False) or fit(text, limit)
+
+
+def compose_context(
+    line: str, rest: str, limit: int, *, keep: Callable[[str], bool] | None = None, detail: str = ""
+) -> tuple[str, str]:
+    """``(card context, whole context)`` of *rest* with the platform *line* added: the one order of a card (#6185). Pure.
+
+    The agent's subject opens the card, then the platform's lines, the new one first, then the rest of the
+    agent's text in the room left, in whole sentences (those *keep* accepts before the opening ones). What
+    happens without an answer closes it. No platform line can push the subject off: a line too long for the
+    room left is cut, never the subject for a line. *detail* is what the line leaves out: it is read under Full
+    context only, as are the details already in *rest*.
+    """
+    given = _card_lines(rest)
+    lines = [part.strip() for part in str(line or "").splitlines() if part.strip()]
+    block = "\n".join([*lines, *(old for old in given.platform if old not in lines)])
+    added = [f"{DETAIL_LEAD} {part.strip()}" for part in detail.splitlines() if part.strip()]
+    details = [*added, *(old for old in given.details if old not in added)]
+    subject, remainder = split_subject(given.agent) if block else (given.agent, "")
+    whole = "\n".join(part for part in (subject, block, remainder, *details, given.closing) if part)
+    room = limit - (len(given.closing) + 1 if given.closing else 0)
+    if not block:
+        shown = _whole_sentences(subject, room)
+    elif not subject:
+        shown = _whole_sentences(block, room)
+    else:
+        # A third of the card at least for the subject, whatever the platform's lines take.
+        subject = fit(subject, max(room // 3, room - 1 - len(block)))
+        shown = f"{subject}\n{_whole_sentences(block, room - 1 - len(subject))}"
+        shown = lead_then_fit(shown, remainder, room, keep=keep)
+    return "\n".join(part for part in (shown, given.closing) if part), whole
+
+
+def lead_full_context(
+    ask: dict[str, Any],
+    line: str,
+    rest: str,
+    limit: int,
+    *,
+    keep: Callable[[str], bool] | None = None,
+    detail: str = "",
+) -> dict[str, Any]:
+    """*ask* whose card context is :func:`compose_context`, the whole text kept (#2800). Pure.
 
     *rest* is the agent's whole context (its ``context_full`` when the card
     already cut it): the platform line never costs the agent its evidence.
     """
-    out = dict(ask)
-    out["context"] = lead_then_fit(head, rest, limit, **kwargs)
-    head_text = str(head or "").strip()
-    rest_text = str(rest or "").strip()
-    return with_full_context(out, f"{head_text}\n{rest_text}" if rest_text else head_text)
+    shown, whole = compose_context(line, rest, limit, keep=keep, detail=detail)
+    return with_full_context({**ask, "context": shown}, whole)
+
+
+def hidden_context_warning(written: object, composed: object) -> list[str]:
+    """A write warning when the composed card shows no sentence of the context the agent wrote (#6185). Pure.
+
+    Never a refusal: the text is kept under Full context, and the agent rewrites it shorter if it matters.
+    """
+    if not isinstance(written, dict) or not isinstance(composed, dict):
+        return []
+
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    own = _card_lines(full_context(written)).agent
+    shown = flat(str(composed.get("context") or ""))
+    # The first words of each sentence: a long one is cut on the card and still read.
+    if not own or any(flat(sentence)[:60].rstrip() in shown for sentence, _ in _sentences(own)):
+        return []
+    return [
+        "The card shows none of the context you wrote: the person sees the platform's lines only and finds your "
+        "text under Full context. Rewrite ask.context shorter, with what the decision is about first."
+    ]
 
 
 def _cut_warning(field: str, text: str, limit: int) -> str | None:

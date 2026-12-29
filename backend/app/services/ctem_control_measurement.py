@@ -46,6 +46,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.core.card_leads import MEASUREMENT_LEAD
+
 logger = logging.getLogger(__name__)
 
 #: The keys of the validation gate of a case, each followed by the case id
@@ -55,8 +57,6 @@ GATE_KEY_PREFIXES: tuple[str, ...] = ("ctem:validation:", "ctem:f2:validate:")
 CONTROL_DECAY = "control_decay"
 #: The only OpenAEV expectation types OpenCRQ maps to a control function (detect, prevent).
 MEASURING_EXPECTATIONS: tuple[str, ...] = ("DETECTION", "PREVENTION")
-#: The line every completed card carries, first in its context.
-LINE_LEAD = "OpenCRQ measurement:"
 #: The re-test delay when the profile states none (``EvidenceHealthSettings.max_age_days``).
 DEFAULT_MAX_AGE_DAYS = 30
 _MAX_CONTEXT_CHARS = 800
@@ -113,7 +113,7 @@ def card_line(max_age_days: int) -> str:
     days = max(int(max_age_days or DEFAULT_MAX_AGE_DAYS), 1)
     period = recurrence(days)["words"]
     return (
-        f"{LINE_LEAD} a permanent control (an integration's continuous scanning or policy, or a recurring "
+        f"{MEASUREMENT_LEAD} a permanent control (an integration's continuous scanning or policy, or a recurring "
         f"OpenAEV scenario repeating {period}) keeps the control measured; a one-off test counts once and its "
         f"evidence expires after {days} days. OpenCRQ updates the control's technique test result "
         f"(injects with {' or '.join(MEASURING_EXPECTATIONS)} expectations on a covered technique) or the "
@@ -140,7 +140,7 @@ def never_measured_line(max_age_days: int, sources: list[str] | tuple[str, ...] 
     """
     days = max(int(max_age_days or DEFAULT_MAX_AGE_DAYS), 1)
     line = (
-        f"{LINE_LEAD} {NEVER_MEASURED_CLOSES} Each option says whether its pass {CLOSES_WORDS}; a one-off "
+        f"{MEASUREMENT_LEAD} {NEVER_MEASURED_CLOSES} Each option says whether its pass {CLOSES_WORDS}; a one-off "
         f"test counts once and its evidence expires after {days} days."
     )
     scanners = scanners_line(sources)
@@ -218,7 +218,7 @@ def not_closing_warning(ask: Mapping[str, Any]) -> str | None:
 
 def has_line(ask: Mapping[str, Any] | None) -> bool:
     """Whether an ask already states the measurement line (its context names it)."""
-    return LINE_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
+    return MEASUREMENT_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
 
 
 def complete_ask(
@@ -228,7 +228,7 @@ def complete_ask(
     never_measured: bool = False,
     sources: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
-    """*ask* with the measurement line first in its context (pure; an ask that has it keeps its context).
+    """*ask* with the measurement line after the agent's subject (pure; an ask that has it keeps its context).
 
     A never_measured case gets the line of what closes it. The options and the recommendation stay the agent's.
     """
@@ -238,7 +238,6 @@ def complete_ask(
     from app.services.decision_ask import full_context, lead_full_context
 
     head = never_measured_line(max_age_days, sources) if never_measured else card_line(max_age_days)
-    # The agent's whole context follows the line, kept reachable when the card cuts it (#2800).
     return lead_full_context(out, head, full_context(out), _MAX_CONTEXT_CHARS)
 
 

@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services.ctem.core import card_leads
 
 _COLLECTOR = ["security_system_collector"]
 
@@ -74,7 +75,7 @@ def test_a_per_option_edr_source_is_declared_and_keeps_that_option_scored() -> N
     payload = {"verdict_source_by_option": {"b": "edr_direct"}}
     out = healthcheck.apply_errors(_ASK, _COLLECTOR, payload=payload)
     context = _context(out)
-    assert healthcheck.UNDECLARED_LEAD not in context
+    assert card_leads.UNDECLARED_LEAD not in context
     assert healthcheck.option_verdict_line("b", "edr_direct") in context
     assert healthcheck.UNSCORED_LEAD not in _effect(out, "b")
     assert "Defender alert read" in _effect(out, "b")
@@ -87,7 +88,7 @@ def test_a_per_option_edr_source_is_declared_and_keeps_that_option_scored() -> N
 
 def test_option_keys_are_matched_case_insensitively() -> None:
     out = healthcheck.apply_errors(_ASK, _COLLECTOR, payload={"verdict_source_by_option": {"B": "manual_check"}})
-    assert healthcheck.UNDECLARED_LEAD not in _context(out)
+    assert card_leads.UNDECLARED_LEAD not in _context(out)
     assert healthcheck.UNSCORED_LEAD not in _effect(out, "b")
 
 
@@ -97,7 +98,7 @@ def test_an_unknown_or_default_per_option_source_declares_nothing(value: object)
     out = healthcheck.apply_errors(_ASK, _COLLECTOR, payload={"verdict_source_by_option": {"b": value}})
     # #6185: the undeclared claim is a write warning to the filing agent, never a card line.
     assert healthcheck.take_warnings() == [healthcheck.UNDECLARED_WARNING]
-    assert healthcheck.UNDECLARED_LEAD not in _context(out)
+    assert card_leads.UNDECLARED_LEAD not in _context(out)
     assert healthcheck.VERDICT_LEAD not in _context(out)
 
 
@@ -106,7 +107,7 @@ def test_a_claim_on_an_undeclared_option_still_gets_the_undeclared_warning() -> 
     healthcheck.take_warnings()
     out = healthcheck.apply_errors(_ASK, _COLLECTOR, payload=payload)
     assert healthcheck.take_warnings() == [healthcheck.UNDECLARED_WARNING]
-    assert healthcheck.UNDECLARED_LEAD not in _context(out)
+    assert card_leads.UNDECLARED_LEAD not in _context(out)
     assert healthcheck.UNSCORED_LEAD not in _effect(out, "a")
 
 

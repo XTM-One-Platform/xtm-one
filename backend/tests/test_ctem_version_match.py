@@ -14,6 +14,7 @@ import pytest
 
 from app.services import ctem_version_match as matching
 from app.services import work_item
+from app.services.ctem.core import card_leads
 from app.services.ctem.signals import version_card
 
 _KNOWN = {
@@ -75,7 +76,7 @@ def test_no_asset_reports_the_product_and_no_affected_range_is_blind() -> None:
     }
     lines = version_card.card_lines(match)
     assert lines[1] == "Proposed without version matching: running version unknown, affected range unknown."
-    assert lines[2] == matching.BLIND_ACTION
+    assert lines[2] == card_leads.BLIND_ACTION
     assert "upgrade" not in lines[2]  # the recommended option may be another treatment (#2174)
 
 
@@ -149,7 +150,7 @@ async def test_the_platform_completes_a_mobilize_card_of_a_blind_upgrade_case(mo
         "Version match: running unknown: no asset reports Example BI; "
         "affected unknown: OpenCTI holds no affected versions; fixed unknown.",
         "Proposed without version matching: running version unknown, affected range unknown.",
-        matching.BLIND_ACTION,
+        card_leads.BLIND_ACTION,
     ]
 
 

@@ -15,6 +15,7 @@ from app.agents import builtin_agents as ba
 from app.services import ctem_case_loop, work_item
 from app.services import ctem_control_measurement as measurement
 from app.services import ctem_validation_healthcheck as healthcheck
+from app.services.ctem.core import card_leads
 from app.services.organization import profile as org_context
 
 _PERSONA = Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"
@@ -81,7 +82,7 @@ def test_the_rule_asks_each_option_for_its_closing_outcome() -> None:
 
 def test_the_card_line_says_what_closes_a_never_measured_case() -> None:
     line = measurement.never_measured_line(10)
-    assert line.startswith(measurement.LINE_LEAD)
+    assert line.startswith(card_leads.MEASUREMENT_LEAD)
     assert "DETECTION or PREVENTION" in line and "CVE findings from a scan that reads versions" in line
     assert f"its pass {measurement.NOT_CLOSING_WORDS}" in line
     assert "expires after 10 days" in line

@@ -364,7 +364,7 @@ def cases_line(count: int) -> str:
 
 
 def with_cases_line(ask: Any, count: int) -> Any:
-    """*ask* whose context opens with :func:`cases_line` for *count* cases, replacing a former one. Pure.
+    """*ask* whose context carries :func:`cases_line` for *count* cases, replacing a former one. Pure.
 
     A fault of one case keeps its ask as written.
     """
@@ -397,19 +397,18 @@ def _prepend(item: Any, line: str) -> None:
 
 
 def _with_context_line(ask: object, line: str) -> object:
-    """*ask* with *line* first in its context (the card shows it), capped as an ask context is.
+    """*ask* with the platform's *line* after the agent's subject, capped as an ask context is.
 
-    The line stays whole and the context after it keeps whole sentences in the room left, never a
-    raw slice (#6099); the context as it was stays under the full context when the card cuts it.
+    The card keeps whole sentences, never a raw slice (#6099); the context as it was stays under the full
+    context when the card cuts it.
     """
     if not isinstance(ask, Mapping):
         return ask
-    from app.services.decision_ask import FULL_CONTEXT_FIELD, lead_then_fit, with_full_context
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, compose_context, with_full_context
 
-    context = str(ask.get("context") or "").strip()
-    shown = lead_then_fit(line, context, _CONTEXT_CHARS)
-    before = str(ask.get(FULL_CONTEXT_FIELD) or context).strip()
-    whole = f"{line}\n{before}" if before else line
+    context = str(ask.get("context") or "")
+    shown, _ = compose_context(line, context, _CONTEXT_CHARS)
+    _, whole = compose_context(line, str(ask.get(FULL_CONTEXT_FIELD) or context), _CONTEXT_CHARS)
     return with_full_context({**ask, "context": shown}, whole)
 
 
@@ -548,7 +547,7 @@ def fault_card_at_create(correlation_key: object, ask: Any, payload: object) -> 
 
     The payload gains ``fault_kind``. A ``payload`` fault carrying its drafted change
     is repaired by the loop: the card offers ``repair_payload`` (added when the desk
-    left it out) and recommends it, its context opens with the change word for word,
+    left it out) and recommends it, its context carries the change word for word,
     and ``route`` (a repair with no owner) is dropped. Any other fault keeps ``route``
     only when it names a target in words: the injector as OpenAEV shows it is added to
     its effect when neither its label nor its effect names it, and with no readable
@@ -1343,7 +1342,7 @@ def _is_repair_line(line: str) -> bool:
 
 
 def _with_repair_context(ask: object, line: str) -> object:
-    """*ask* with *line* first in its context, every former repair line of the card dropped (#5487)."""
+    """*ask* with *line* in its context, every former repair line of the card dropped (#5487)."""
     if not isinstance(ask, Mapping):
         return ask
     kept = [x for x in str(ask.get("context") or "").split("\n") if not _is_repair_line(x.strip())]
