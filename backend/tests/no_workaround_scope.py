@@ -351,6 +351,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/ctem/cases/gate_answers.py",
         "services/ctem/cases/inbox_drain.py",
         "services/ctem/cases/member_close.py",
+        "services/ctem/cases/member_ends.py",
         "services/ctem/cases/openaev_deliveries.py",
         "services/ctem/cases/openaev_events.py",
         "services/ctem/cases/patch_case_title.py",

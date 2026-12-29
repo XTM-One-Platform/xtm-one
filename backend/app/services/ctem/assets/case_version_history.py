@@ -288,14 +288,22 @@ NO_COUNT_RESTRICTED = (
 )
 
 
+def counted_from_issues(row: Mapping[str, Any]) -> bool:
+    """Whether the issues of *row*, a list row as the view built it, count its assets (pure).
+
+    They name at least one and no open member is read without its details. The list sorts by this before
+    :func:`with_asset_count` writes ``asset_count_source`` on the rows of the page (#7240).
+    """
+    return not row.get("aggregates_restricted") and int(row.get("asset_count") or 0) > 0
+
+
 def reads_inventory(row: Mapping[str, Any]) -> bool:
     """Whether :func:`with_asset_count` reads the case's ``versions`` record for *row* (pure, #4152).
 
     True when the issues do not count the assets (they name none, or an open member is read
     without its details) and the fix is an upgrade: the rows whose count is the inventory's.
     """
-    counted = not row.get("aggregates_restricted") and int(row.get("asset_count") or 0) > 0
-    return not counted and row.get("remediation_kind") == "upgrade"
+    return not counted_from_issues(row) and row.get("remediation_kind") == "upgrade"
 
 
 def with_asset_count(row: dict[str, Any], events: Iterable[Any]) -> dict[str, Any]:
@@ -311,7 +319,7 @@ def with_asset_count(row: dict[str, Any], events: Iterable[Any]) -> dict[str, An
     from the issues: the inventory count when there is one, else ``unknown``.
     """
     restricted = bool(row.get("aggregates_restricted"))
-    if not restricted and int(row.get("asset_count") or 0) > 0:
+    if counted_from_issues(row):
         row["asset_count_source"] = "issues"
         return row
     found = inventory_asset_count(events) if reads_inventory(row) else None

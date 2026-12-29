@@ -17,12 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets import live_devices
-from app.services.ctem.cases import case_open, decision_titles, side_finding_record, source_control_reads
+from app.services.ctem.cases import case_open, decision_titles, member_ends, side_finding_record, source_control_reads
 from app.services.ctem.cases import case_side_findings as side
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
-from app.services.ctem.scoping import case_fix, control_signals, fix_resolution, pending_events
+from app.services.ctem.scoping import case_fix, control_signals, pending_events
 from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
@@ -421,27 +421,10 @@ async def _closed_by_control_reconcile(db: AsyncSession, case: CtemCase, issues:
     return {i for i, reason in latest.items() if reason.startswith((CONTROL_MEMBER_RECOVERED, SENSOR_MEMBER_LEFT))}
 
 
-def control_read_measures(signal: Any, case: Any, key: str) -> bool:
-    """Whether a read of the control *key* says anything about *signal*, a member of *case* (#6544, pure).
-
-    The scoped join (#6400) puts coverage gaps, and before #6828 signals of other controls, on a control case: the
-    read never measured those. It speaks for a ``control_decay`` signal whose evidence names its control
-    (:func:`control_fix_of`), and for one naming no control that the case was keyed on before it was
-    re-keyed on its control (its per-device key is kept in the case's keys).
-    """
-    if getattr(signal, "trigger_path", None) != "control_decay":
-        return False
-    named = control_signals.control_fix_of(signal)
-    if named is not None:
-        return named.key == key
-    own = fix_resolution.fix_of(signal).key
-    return own.startswith(control_signals.PER_ASSET_CONTROL_PREFIX) and own in (getattr(case, "keys", None) or [])
-
-
 async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> int:
     """Close the members *answer* (a control read) shows healthy, reopen those it lists again; how many (#5987).
 
-    A member is an asset signal of *case* the read measures (:func:`control_read_measures`, #6544): a
+    A member is an asset signal of *case* the read measures (``member_ends.control_read_measures``, #6544): a
     coverage gap or a signal of another control that joined by scope is left to its own source or a
     person, and never counts as a member. One the read no longer lists closes its member issue with the
     read as evidence (source, time, status), and so does one whose sensor sent activity within the silence
@@ -476,7 +459,7 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
             .all()
         }
         held = [(s, issues[str(s.id)]) for s in signals if str(s.id) in issues]
-        rows = [(s, m) for s, m in held if control_read_measures(s, case, key)]
+        rows = [(s, m) for s, m in held if member_ends.control_read_measures(s, case, key)]
         gaps = [(s, m) for s, m in held if s.trigger_path == "blind_spot" and not m.open]
         recovered = [(s, m) for s, m in rows if m.open and str(s.subject_ref or "").strip().lower() not in failing]
         open_count = sum(1 for _s, m in rows if m.open)

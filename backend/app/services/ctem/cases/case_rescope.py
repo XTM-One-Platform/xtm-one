@@ -86,6 +86,7 @@ from app.services.ctem.cases import (
     agent_decisions,
     case_drift_declared,
     device_lifecycle,
+    member_ends,
     observed_hosts,
     openaev_events,
     sensor_coverage,
@@ -97,8 +98,6 @@ from app.services.ctem.signals import signal_sources
 
 logger = logging.getLogger(__name__)
 
-#: The trigger paths a rule decides again today.
-RESCOPED_PATHS: tuple[str, ...] = ("stale_asset", "surface_drift", "blind_spot")
 #: Open cases one call reads at most, oldest id first; ``next_cursor`` continues.
 PAGE = 200
 #: The seconds one call spends before it answers what it counted and the next cursor.
@@ -136,11 +135,6 @@ NOT_SURFACE = "not_surface_drift"
 #: The evidence flag the repair writes on such a signal (``ctem_openaev_asset_redecide``).
 NOT_SURFACE_FLAG = "not_surface_drift"
 
-_INVENTORY = "stale_asset:xtm_one:"
-_SURFACE = "stale_asset:attack_surface:"
-_DRIFT_HOST = "surface_drift:attack_surface:"
-_NEW_HOST = ":new_host"
-_DRIFT_ASSET = "surface_drift:openaev:"
 
 #: What a ``blind_spot`` member's verdict says (#4216).
 SENSOR_REPORTING = "sensor_reporting"
@@ -150,12 +144,6 @@ STILL_UNCOVERED = "still_uncovered"
 SENSOR_ON_POSSIBLE_MATCH = "sensor_on_possible_match"
 #: #4815: a ``blind_spot`` naming a signal source as a missing inventory source: never a coverage gap.
 SIGNAL_SOURCE_NOT_INVENTORY = "signal_source_not_inventory"
-_SENSOR_GAP = "blind_spot:xtm_one:"
-_AGENT_GAP = "blind_spot:openaev-agent:"
-#: #5622: an agent-recorded gap that names its device by host (subject kind ``asset``, the default key shape).
-_ASSET_GAP = "blind_spot:asset:"
-#: Evidence fields an OpenAEV agent gap names its asset by.
-_AGENT_ID_FIELDS: tuple[str, ...] = ("openaev_asset_id", "asset_id")
 #: #4391: an agent gap of an organisation OpenAEV serves through another executor (an EDR executor):
 #: the executor reaches the device (its EDR record reported within the threshold), so the gap is not one.
 EXECUTOR_REACHES = "executor_reaches"
@@ -437,23 +425,6 @@ def _record_keys(record: Any, host: str = "") -> list[str]:
     return keys
 
 
-def _sensor_device(key: str) -> tuple[str, str]:
-    """``(detail, device key)`` of an EDR pass ``blind_spot`` key, else ``("", "")``."""
-    if not key.startswith(_SENSOR_GAP):
-        return "", ""
-    detail, _, device = key[len(_SENSOR_GAP) :].partition(":")
-    if detail not in ("no_sensor", "sensor_silent", "merge_candidate") or not device.startswith(("asset:", "record:")):
-        return "", ""
-    return detail, device
-
-
-def _asset_host(key: str) -> str:
-    """#5622: the host a ``blind_spot:asset:<host>`` gap names (a CVE tail left out), else ``""``."""
-    if not key.startswith(_ASSET_GAP):
-        return ""
-    return key[len(_ASSET_GAP) :].split(":cve-")[0].strip()
-
-
 def _device_reported(dated: dict[str, datetime]) -> dict[str, datetime]:
     """#5622: the sources whose sighting is the device itself: an identity provider's sign-in (a server-side
     token refresh) is not the device reporting, so its date never counts as a sighting."""
@@ -543,16 +514,6 @@ def _edr_only_stale(
     )
 
 
-def _agent_refs(key: str, evidence: dict[str, Any]) -> tuple[list[str], str]:
-    """The OpenAEV asset ids and the host an OpenAEV agent gap names; ``([], "")`` for another gap."""
-    ids = [str(evidence.get(f) or "").strip() for f in _AGENT_ID_FIELDS]
-    ids = [i for i in dict.fromkeys(ids) if i]
-    host = key[len(_AGENT_GAP) :].strip() if key.startswith(_AGENT_GAP) else ""
-    if not key.startswith(_AGENT_GAP) and not (ids and str(evidence.get("source") or "").lower() == "openaev"):
-        return [], ""
-    return ids, host
-
-
 def _instant(value: Any) -> datetime | None:
     if isinstance(value, datetime):
         return _utc(value)
@@ -628,7 +589,7 @@ def _decide_unmatched_pair(signal: Any, device: str, coverage: CoverageContext) 
 def _decide_blind_spot(
     signal: Any, key: str, evidence: dict[str, Any], coverage: CoverageContext, limit: datetime, stale_days: int
 ) -> Verdict:
-    detail, device = _sensor_device(key)
+    detail, device = member_ends.sensor_device(key)
     if detail:
         own = _utc(coverage.sensor_seen.get(device))
         silent = device in coverage.silent_devices or (own is not None and own < limit)
@@ -670,10 +631,10 @@ def _decide_blind_spot(
             SEEN_AGAIN if before is None or seen > before else UNDER_THRESHOLD,
             f"device {device}: its EDR sensor sent activity {seen.isoformat()}, within the {stale_days}-day threshold",
         )
-    asset_host = _asset_host(key)
+    asset_host = member_ends.asset_host(key)
     if asset_host:
         return _decide_asset_gap(signal, asset_host, coverage, limit, stale_days)
-    ids, host = _agent_refs(key, evidence)
+    ids, host = member_ends.agent_refs(key, evidence)
     if not ids and not host:
         return Verdict(True, NO_RULE)
     if not coverage.mode.agent_in_use:
@@ -851,7 +812,7 @@ def _decide_drift_host(
     validations: Any = None,
     now: datetime | None = None,
 ) -> Verdict:
-    host = key[len(_DRIFT_HOST) : -len(_NEW_HOST)]
+    host = key[len(member_ends.DRIFT_HOST) : -len(member_ends.NEW_HOST)]
     ips = evidence.get("ips") or []
     row = hosts.get(host)
     ip = str(ips[0]) if ips else str(getattr(row, "ip", "") or "")
@@ -891,7 +852,7 @@ def _decide_drift_asset(
     validations: Any = None,
     now: datetime | None = None,
 ) -> Verdict:
-    asset_id = key[len(_DRIFT_ASSET) :]
+    asset_id = key[len(member_ends.DRIFT_ASSET) :]
     if evidence.get(NOT_SURFACE_FLAG) is True:
         # #4307: the asset_created repair read the asset and found no exposure: a new record.
         category = str(evidence.get("asset_category") or "unknown category")
@@ -951,9 +912,9 @@ def decide_member(
     member holds (``no_rescope_rule``), so the case stays open.
     """
     key = str(signal.dedupe_key or "")
-    if signal.trigger_path not in RESCOPED_PATHS:
+    if not member_ends.has_rule(signal):
         return Verdict(True, NO_RULE)
-    if record_sources and not key.startswith(_INVENTORY):
+    if record_sources and not key.startswith(member_ends.INVENTORY):
         return Verdict(True, NO_RULE)
     if signal.trigger_path == "blind_spot":
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
@@ -970,25 +931,19 @@ def decide_member(
                 f"{named} is bound as a signal source, not an inventory source: what it sees and the "
                 "inventory lacks is no coverage gap (#4815)",
             )
-        if not _sensor_device(key)[0] and not _asset_host(key) and _agent_refs(key, evidence) == ([], ""):
-            # OpenCRQ evidence health and every other coverage gap keep their own path.
-            return Verdict(True, NO_RULE)
         if coverage is None:
             return Verdict(True, NOT_READABLE)
         return _decide_blind_spot(signal, key, evidence, coverage, now - timedelta(days=stale_days), stale_days)
     if signal.trigger_path == "surface_drift":
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
-        is_host = key.startswith(_DRIFT_HOST) and key.endswith(_NEW_HOST)
-        if not (is_host or key.startswith(_DRIFT_ASSET)):
-            return Verdict(True, NO_RULE)
         if drift is None:
             return Verdict(True, NOT_READABLE)
-        if is_host:
+        if key.startswith(member_ends.DRIFT_HOST):
             return _decide_drift_host(key, evidence, hosts, drift, signal=signal, validations=validations, now=now)
         return _decide_drift_asset(key, evidence, drift, signal=signal, validations=validations, now=now)
     limit = now - timedelta(days=stale_days)
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
-    if key.startswith(_INVENTORY):
+    if key.startswith(member_ends.INVENTORY):
         record = records.get(str(evidence.get("record_id") or ""))
         if record is None:
             return Verdict(True, NOT_READABLE)
@@ -1017,8 +972,8 @@ def decide_member(
             _seen_reason(signal, seen),
             f"{where} last seen {seen.isoformat()}, within the {stale_days}-day threshold",
         )
-    if key.startswith(_SURFACE) and key.endswith(":unseen"):
-        host = key[len(_SURFACE) : -len(":unseen")]
+    if key.startswith(member_ends.SURFACE) and key.endswith(":unseen"):
+        host = key[len(member_ends.SURFACE) : -len(":unseen")]
         row = hosts.get(host)
         seen = _utc(getattr(row, "last_seen_at", None)) if row is not None else None
         if seen is None:
@@ -1174,10 +1129,10 @@ def close_resolution(why: str) -> str:
 
 def _surface_host(key: str) -> str:
     """The attack-surface host a ``stale_asset`` unseen or ``surface_drift`` new-host key names, else ``""``."""
-    if key.startswith(_SURFACE) and key.endswith(":unseen"):
-        return key[len(_SURFACE) : -len(":unseen")]
-    if key.startswith(_DRIFT_HOST) and key.endswith(_NEW_HOST):
-        return key[len(_DRIFT_HOST) : -len(_NEW_HOST)]
+    if key.startswith(member_ends.SURFACE) and key.endswith(":unseen"):
+        return key[len(member_ends.SURFACE) : -len(":unseen")]
+    if key.startswith(member_ends.DRIFT_HOST) and key.endswith(member_ends.NEW_HOST):
+        return key[len(member_ends.DRIFT_HOST) : -len(member_ends.NEW_HOST)]
     return ""
 
 
@@ -1265,7 +1220,7 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
         if getattr(s, "trigger_path", "") != "blind_spot":
             continue
         key = str(s.dedupe_key or "")
-        detail, device = _sensor_device(key)
+        detail, device = member_ends.sensor_device(key)
         if detail:
             devices.add(device)
             if device.startswith("asset:") and (on := _record_id(s.evidence)) is not None:
@@ -1275,10 +1230,10 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
             if detail == "merge_candidate" and device.startswith("asset:"):
                 paired.add(device)
             continue
-        if _asset_host(key):
-            asset_hosts.add(name_key(_asset_host(key)))
+        if member_ends.asset_host(key):
+            asset_hosts.add(name_key(member_ends.asset_host(key)))
             continue
-        ids, host = _agent_refs(key, s.evidence if isinstance(s.evidence, dict) else {})
+        ids, host = member_ends.agent_refs(key, s.evidence if isinstance(s.evidence, dict) else {})
         agent_ids.update(i.lower() for i in ids)
         if host:
             hosts.add(name_key(host))
@@ -1523,9 +1478,9 @@ async def refused_premises(
     signals = [
         s
         for s in signals
-        if _sensor_device(s.dedupe_key)[0]
-        or _asset_host(s.dedupe_key)
-        or _agent_refs(s.dedupe_key, s.evidence) != ([], "")
+        if member_ends.sensor_device(s.dedupe_key)[0]
+        or member_ends.asset_host(s.dedupe_key)
+        or member_ends.agent_refs(s.dedupe_key, s.evidence) != ([], "")
     ]
     if not signals:
         return {}
@@ -1683,7 +1638,11 @@ def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days:
     Since #4210 the label carries no day count and no threshold (they are in the evidence).
     """
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
-    if record is None or evidence.get("detail") != "unseen" or not str(signal.dedupe_key).startswith(_INVENTORY):
+    if (
+        record is None
+        or evidence.get("detail") != "unseen"
+        or not str(signal.dedupe_key).startswith(member_ends.INVENTORY)
+    ):
         return None
     seen = _utc(record.last_seen_at)
     if seen is None:

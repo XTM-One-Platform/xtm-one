@@ -1657,7 +1657,9 @@ then the existing AI assessment and facts grid unchanged.
 - **One device count (#5924, #6596, #6724)**: the devices of a case are those its members name, open or closed at
   source. A patch title (`on N devices`), the owner ratio (`owner_basis.affected`), `asset_count` (source `issues`),
   `asset_table.total` and `member_count` count them; `open_asset_count` is the devices an open member still names (0 on
-  a closed case, null when `aggregates_restricted`), and a coverage title counts open devices (#6682). `to_act_on` is
+  a closed case, null when `aggregates_restricted`), and a coverage title counts open devices (#6682). The Assets column of the
+  list shows and sorts by the open ones of an open case no version closes, "2 of 29" (#7240, `case-open-assets.ts` and
+  `cases_list_query.assets_shown`, one rule); its export gives both numbers. `to_act_on` is
   how many of them nothing settles yet, the ones past the read's cap included unless the risk of the case is accepted:
   the acceptance covers them, and `closing.text` says so. The rows no member names carry `on_case` false and are counted in
   `asset_table.added` (`total`, `to_act_on`, `affected_count`, `open_at_source`, `state_counts`, and `unread` when the
@@ -2382,11 +2384,26 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   from it, and no proven-exposed device is offered to be set apart. The page
   leaves out the version, severity, CVSS, EPSS and KEV columns no row fills.
   The table never moves a case.
+- A device the case closed (#7240, `closed_on_case`): on an open case no version
+  closes, a device whose issues are all closed is `closed`, a settled state. It is
+  never said fixed: a device leaves a coverage case when it is offline everywhere
+  too. The row carries `issue_count`, `open_issue_count` and `closed_on_case` (`at`
+  and `reason` of its last `issue_closed` event). A source that reports it open or
+  no longer lists it, and a check not older than the close, win. A reader who
+  cannot see every issue (`issues_hidden`) is told no device is closed. Past the
+  read's cap only the devices with an open issue wait (`more_open_assets`).
+- What ends the open issues (#7240, `case_rescope.member_end`, `ends_by` on the
+  row): `validation` on a case with a validation plan, `control_read` on a
+  `control_decay` member its control's read measures (never the last open one: a
+  validation confirms), `evaluation` on a coverage gap the daily inventory
+  evaluation decides. It reads the predicates the closes use, so the line follows
+  them. `closing.checks` counts the devices no check speaks for under it, else under
+  `to_check`; only a case the evaluation alone ends says it closes by itself.
 - What the page opens on (#6693, `case-asset-rows.ts` `assetRowsView`): every
-  row whose state is not settled (`SETTLED_STATES`: `fixed`, `not_exposed`,
+  row whose state is not settled (`SETTLED_STATES`: `fixed`, `closed`, `not_exposed`,
   `not_affected`, `accepted`), so `to_check` and `mitigated` are in view and a
   state added later is too until it is listed as settled. One switch, "Show
-  settled (N)", its tooltip naming the four states, adds the settled rows; it
+  settled (N)", its tooltip naming the five states, adds the settled rows; it
   keeps the URL key `at_apart` of the switch it replaces, and N is read from
   `state_counts`, so rows past the cap count. Every row is given when none is left to act on, when
   a search or a State filter is on, and when the Source filter names a source
@@ -2411,7 +2428,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   after the reading it rests on), `counted_affected_when_not`,
   `not_read_beside_version`, `fix_not_a_version`, and `contradicts_check`
   (#6581: a row that contradicts the newest check of the case, read again from
-  its `validations`); per case
+  its `validations`), `closed_over_open_issue` and `to_check_over_closed` (#7240: a
+  closed row with an issue or a source open, a row that asks for a check while the
+  open case closed its every issue); per case
   `open_count_mismatch`, `state_counts_mismatch`,
   `closing_says_fixed_over_open`, `resolved_over_open` (a resolved case a
   source still reports open) and `fixed_over_exposed` (#6839: a patch or upgrade

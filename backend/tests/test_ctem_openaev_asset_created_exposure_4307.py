@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import member_ends
 from app.services.ctem.cases import openaev_events as events
 from app.services.ctem.repairs import openaev_asset_redecide as repair
 from app.services.ctem.scoping import openaev_injects
@@ -126,7 +127,7 @@ def test_the_asset_read_keeps_its_kind() -> None:
 
 
 def test_the_rescope_withdraws_a_flagged_member_and_keeps_an_exposed_one() -> None:
-    key = f"{rescope._DRIFT_ASSET}{ASSET_ID}"
+    key = f"{member_ends.DRIFT_ASSET}{ASSET_ID}"
     drift = rescope.DriftContext(declared=None)
     flagged = rescope._decide_drift_asset(key, {rescope.NOT_SURFACE_FLAG: True, "asset_category": "SOURCE_CODE"}, drift)
     assert (flagged.holds, flagged.reason) == (False, rescope.NOT_SURFACE)

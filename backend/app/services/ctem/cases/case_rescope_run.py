@@ -25,6 +25,7 @@ from app.services.ctem.cases import (
     close_cancel,
     coverage_case,
     coverage_cases,
+    member_ends,
     side_finding_record,
 )
 from app.services.ctem.cases import case_rescope as ctem_case_rescope
@@ -60,11 +61,11 @@ async def rescope(
     """
     from app.services.organization import profile as org_context
 
-    paths = list(dict.fromkeys(trigger_paths or ctem_case_rescope.RESCOPED_PATHS))
-    unknown = [p for p in paths if p not in ctem_case_rescope.RESCOPED_PATHS]
+    paths = list(dict.fromkeys(trigger_paths or member_ends.RESCOPED_PATHS))
+    unknown = [p for p in paths if p not in member_ends.RESCOPED_PATHS]
     if unknown:
         raise ValueError(
-            f"trigger_path {unknown[0]!r} has no re-scope rule yet: one of {', '.join(ctem_case_rescope.RESCOPED_PATHS)}"
+            f"trigger_path {unknown[0]!r} has no re-scope rule yet: one of {', '.join(member_ends.RESCOPED_PATHS)}"
         )
     wanted = list(dict.fromkeys(states or OPEN_STATES))
     closed_states = [s for s in wanted if s not in OPEN_STATES]
@@ -371,7 +372,7 @@ async def daily_blind_spot_pass(
             out = await rescope(
                 db,
                 organization_id=organization_id,
-                trigger_paths=["blind_spot"],
+                trigger_paths=[member_ends.DAILY_PATH],
                 dry_run=False,
                 cursor=cursor,
                 seconds=seconds,
