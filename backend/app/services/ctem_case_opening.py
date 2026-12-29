@@ -47,6 +47,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
+from app.services.ctem.signals.rollback import waits_for_case
 
 logger = logging.getLogger(__name__)
 
@@ -235,11 +236,11 @@ async def may_open_waiting(db: AsyncSession, vertical: str) -> bool:
 
 
 async def waiting_count(db: AsyncSession) -> int:
-    """The confirmed signals that wait for their case (``case_id`` null)."""
+    """The confirmed signals that wait for their case."""
     value = await db.scalar(
         select(func.count())
         .select_from(CtemSignal)
-        .where(CtemSignal.state == "confirmed", CtemSignal.case_id.is_(None))
+        .where(waits_for_case())
     )
     return int(value or 0)
 
