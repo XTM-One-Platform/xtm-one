@@ -39,10 +39,26 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.exposure_finding import UNFIXED_STATES
-from app.services.ctem.assets import case_findings, old_reading
+from app.services.ctem.assets import (
+    case_assets,
+    case_check_evidence,
+    case_findings,
+    case_flaw,
+    case_versions,
+    inventory_rows,
+    listed_names,
+    object_references,
+    old_reading,
+    opaque_ids,
+    validated_versions,
+)
 from app.services.ctem.assets import case_products as ctem_case_products
+from app.services.ctem.assets import fixed_version as fixed_versions
+from app.services.ctem.assets import version_verdict as verdicts
 from app.services.ctem.assets.case_products import Fix
-from app.services.ctem.core import folded_text
+from app.services.ctem.core import check_results, folded_text, program_names
+from app.services.ctem.risks import accepted_risks
+from app.services.ctem.scoping import exposure_hold as ctem_exposure_hold
 from app.services.inventory import systems
 
 logger = logging.getLogger(__name__)
@@ -205,14 +221,10 @@ def _merge_score(
 
 
 def _is_version(value: Any) -> bool:
-    from app.services.ctem.assets import fixed_version as fixed_versions
-
     return fixed_versions.parse_version(str(value or "")) is not None
 
 
 def _fixes(fix: Any) -> list[str]:
-    from app.services.ctem.assets import fixed_version as fixed_versions
-
     return fixed_versions.fixes_of_product(fix) if fix else []
 
 
@@ -287,8 +299,6 @@ def _source_entry(finding: Mapping[str, Any], product: str | None) -> dict[str, 
 
 def _device_build(version: Any, product: str | None) -> str | None:
     """The build a *version* of the device's system reads, ``None`` for a version of another product (pure, #6721)."""
-    from app.services.ctem.assets import version_verdict as verdicts
-
     return verdicts.build_of(version) if not product or ctem_case_products.is_system(product) else None
 
 
@@ -326,12 +336,10 @@ def _has_label(labels: Iterable[str], label: str) -> bool:
 
 def _reads_already(shown: str, version: str, finding: Mapping[str, Any]) -> bool:
     """Whether a running version *shown* is *version* of the finding's own product, whatever its spelling (pure)."""
-    from app.services.ctem.assets.inventory_rows import matches_case
-
     if not shown.endswith(f" {version}"):
         return False
     # #6688: a version the inventory read is on the row already, under the inventory's product name.
-    return bool(finding.get("inventory_version")) or matches_case(
+    return bool(finding.get("inventory_version")) or inventory_rows.matches_case(
         shown[: -len(version) - 1],
         finding.get("software_vendor"),
         finding.get("software_product"),
@@ -505,12 +513,10 @@ TEST_FAILED_REASON = "ran a test that failed, which does not say whether the ass
 
 def _cleared_state(check: Mapping[str, Any]) -> tuple[str, str, Any]:
     """``(state, reason, at)`` of a row a *check* cleared (pure, #6581, #6839)."""
-    from app.services.ctem.assets import case_check_evidence as evidence
-
     by, at = check["provider"] or "a check", check["at"]
-    if check["result"] == evidence.MITIGATED:
+    if check["result"] == case_check_evidence.MITIGATED:
         return "mitigated", f"{by} proved a mitigation, not the permanent fix", at
-    if check["result"] == evidence.NOT_EXPOSED:
+    if check["result"] == case_check_evidence.NOT_EXPOSED:
         return "not_exposed", f"{by} checked it: not exposed", at
     return "fixed", f"{by} checked it: the exposure is gone", at
 
@@ -522,20 +528,18 @@ def check_state(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
     is not older than a check that cleared the asset, another product still open, or a version read after the
     check keep their own rule.
     """
-    from app.services.ctem.assets import case_check_evidence as evidence
-
     check = row.get("check") or None
     if row.get("accepted") or not check:
         return None
     validated = row.get("validated") or {}
-    if validated.get("status") and not evidence.is_before(validated.get("at"), check["recorded_at"]):
+    if validated.get("status") and not case_check_evidence.is_before(validated.get("at"), check["recorded_at"]):
         return None
     result, at = check["result"], check["at"]
     by = check["provider"] or "a check"
     # #6632: a source that stopped listing the finding with no proof of a fix keeps its last word. #6698: one that
     # only lists the asset says nothing against a check.
     open_sources = [s for s in row.get("sources") or () if s["state"] in {"open", "not_proven"}]
-    if result == evidence.FAILED:
+    if result == case_check_evidence.FAILED:
         if any(s["state"] == "open" for s in open_sources) and not validated.get("status"):
             return None
         if check["test"]:
@@ -544,14 +548,14 @@ def check_state(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
         return "exposed", f"{by} {active}proved the exposure", at
     if any(_sub_state(o) in {"exposed", "not_proven"} for o in row.get("other_products") or ()):
         return None
-    if result in evidence.CLEARED:
+    if result in case_check_evidence.CLEARED:
         newest_open = _newest(open_sources)
-        if open_sources and not evidence.is_before(newest_open, at):
+        if open_sources and not case_check_evidence.is_before(newest_open, at):
             return None
         return _cleared_state(check)
     if open_sources or row.get("version_status") == "below_fixed":
         return None
-    return "to_check", f"{by} {UNNAMED_REASON if result == evidence.UNNAMED else TEST_FAILED_REASON}", at
+    return "to_check", f"{by} {UNNAMED_REASON if result == case_check_evidence.UNNAMED else TEST_FAILED_REASON}", at
 
 
 #: #6720: how the reason of a row an older copy decides starts (:func:`_other_copy`).
@@ -1261,10 +1265,8 @@ def own_lines(product: str | None, fixes: Iterable[str] | str | None) -> str | N
     Its versions say their own release line, whatever release a name gives it. Fixes on builds are kept for the release
     each names, and a version takes the one of its build line.
     """
-    from app.services.ctem.assets.version_verdict import on_a_build
-
     known = [fixes] if isinstance(fixes, str) else list(fixes or ())
-    return None if any(on_a_build(f) for f in known) else systems.family_of(product)
+    return None if any(verdicts.on_a_build(f) for f in known) else systems.family_of(product)
 
 
 def product_fix_keys(products: Iterable[tuple[str, Fix | None]]) -> dict[str, Fix]:
@@ -1273,13 +1275,11 @@ def product_fix_keys(products: Iterable[tuple[str, Fix | None]]) -> dict[str, Fi
     A map product is written under its own name and its plain name (``Microsoft Edge (Chromium-based)`` is
     ``Microsoft Edge``). #6694: an operating system is written under every name of it.
     """
-    from app.services.ctem.assets.case_versions import plain_name
-
     out: dict[str, Fix] = {}
     for product, fix in products:
         if not fix or not str(product or "").strip():
             continue
-        names = [str(product), plain_name(str(product))]
+        names = [str(product), case_versions.plain_name(str(product))]
         if family := systems.bare(product) or own_lines(product, _fixes(fix)):
             names += systems.names_of(family)
         for name in names:
@@ -1289,10 +1289,7 @@ def product_fix_keys(products: Iterable[tuple[str, Fix | None]]) -> dict[str, Fi
 
 def _build_line_fix(reading: str, fix_keys: Mapping[str, Fix]) -> Fix | None:
     """The highest fix *fix_keys* hold for the build line of a system's *reading*, else ``None`` (pure, #6721)."""
-    from app.services.ctem.assets import version_verdict as verdicts
-    from app.services.ctem.assets.case_versions import system_reading
-
-    of_system, build = system_reading(reading)
+    of_system, build = case_versions.system_reading(reading)
     if not of_system or build is None:
         return None
     name = reading.replace(build, " ")
@@ -1303,10 +1300,8 @@ def _build_line_fix(reading: str, fix_keys: Mapping[str, Fix]) -> Fix | None:
 
 def _build_gap(row: Mapping[str, Any], builds: Iterable[str]) -> bool:
     """Whether no closed finding proves *row* patched on its *builds*, no fix being known there (pure, #6721)."""
-    from app.services.ctem.assets.version_verdict import moved_past
-
     known = list(builds)
-    return not known or not all(moved_past(b, row["_closed_on"]) for b in known)
+    return not known or not all(verdicts.moved_past(b, row["_closed_on"]) for b in known)
 
 
 def fix_of_reading(reading: Any, fix_keys: Mapping[str, Fix]) -> Fix | None:
@@ -1332,15 +1327,18 @@ def _product_named(reading: str, fix_keys: Mapping[str, Fix]) -> str:
 
 def _name_of_reading(reading: str, names: Iterable[str]) -> str | None:
     """The longest of *names* a folded *reading* starts with, else the one it spells otherwise (pure, #6720)."""
-    from app.services.ctem.core.program_names import program_key, program_words
-
     held = list(names)
     if best := max((n for n in held if reading == n or reading.startswith(n + " ")), key=len, default=None):
         return best
-    by_program = {program_key(n): n for n in reversed(held)}
-    words = program_words(reading).split(" ")
+    by_program = {program_names.program_key(n): n for n in reversed(held)}
+    words = program_names.program_words(reading).split(" ")
     return next(
-        (n for cut in range(len(words), 0, -1) if (n := by_program.get(program_key(" ".join(words[:cut]))))), None
+        (
+            n
+            for cut in range(len(words), 0, -1)
+            if (n := by_program.get(program_names.program_key(" ".join(words[:cut]))))
+        ),
+        None,
     )
 
 
@@ -1366,10 +1364,6 @@ def _status_of(
     compared keeps the device from reading fixed, and *reason* says why. The fix is the one of the version that
     decided. ``None`` status: nothing was compared. *flaw*: ``case_flaw.CaseFlaw``.
     """
-    from app.services.ctem.assets import version_verdict as verdicts
-    from app.services.ctem.assets.case_flaw import NO_FLAW
-    from app.services.ctem.assets.case_versions import status_on_own_line
-
     fixes = _fixes(fix)
     system = own_lines(product, fixes) is not None
     lined = system or len(fixes) > 1 or any(verdicts.on_a_build(f) for f in fixes)
@@ -1377,7 +1371,7 @@ def _status_of(
     for given in versions:
         version = _version_of(given, system)
         if fixes and (verdicts.read_version(version)[0] if system else _is_version(version)):
-            read.append(status_on_own_line(product, version, fixes, flaw or NO_FLAW))
+            read.append(case_versions.status_on_own_line(product, version, fixes, flaw or case_flaw.NO_FLAW))
     for wanted in ("below_fixed", "not_comparable", "fixed"):
         hit = next((r for r in read if r[0] == wanted), None)
         if hit is not None and (wanted != "not_comparable" or lined or hit[1]):
@@ -1406,10 +1400,6 @@ def _validated_by_asset(
     *fix*, the one of *fix_product*. #6694: a version no fix can be compared with has no ``status``;
     ``status_reason`` says why.
     """
-    from app.services.ctem.assets import validated_versions
-    from app.services.ctem.assets import version_verdict as verdicts
-    from app.services.ctem.assets.inventory_rows import FIX_NOT_KNOWN_FOR_LINE
-
     out: dict[str, dict[str, Any]] = {}
     for read in validated_versions.validated_versions(validations):
         name = folded_text.fold(read.get("asset"))
@@ -1428,7 +1418,7 @@ def _validated_by_asset(
         own = fix_of_reading(named, fix_keys) if fix_keys and named else None
         status, reason, _line = _status_of(product if own else fix_product, [read["version"]], own or fix, flaw)
         if status is None and build and fix_keys and any(verdicts.on_a_build(f) for f in _every(fix_keys)):
-            reason = FIX_NOT_KNOWN_FOR_LINE
+            reason = inventory_rows.FIX_NOT_KNOWN_FOR_LINE
         placed = status in {"below_fixed", "fixed"}
         out[name] = {**read, "status": status if placed else None, "status_reason": None if placed else reason}
     return out
@@ -1474,8 +1464,6 @@ def _current_retest(
     (``_read_since``, the date the close pass reads), or when its system's build is above the retest's: a device never
     goes back to a lower one, so a lower build needs the date.
     """
-    from app.services.ctem.assets import fixed_version as fixed_versions
-
     retest: dict[str, Any] | None = row.get("validated")
     if not retest or retest.get("status") not in _PLACED:
         return retest
@@ -1570,12 +1558,6 @@ def fold(
     ``total`` is the case's one device count; the others are counted in ``added``. ``open_at_source`` (what contradicts
     a closed case) and ``findings_unread`` alone cover both.
     """
-    from app.services.ctem.assets import case_check_evidence as evidence
-    from app.services.ctem.assets import case_versions, inventory_rows
-    from app.services.ctem.assets import version_verdict as verdicts
-    from app.services.ctem.assets.case_assets import PROVENANCE_ISSUE
-    from app.services.ctem.core.check_results import VERSION_REMEDIATIONS
-
     given = [(p, _fixes(f)) for p, f in products]
     # #6694: every fix of an operating system numbered by its releases, whatever name or release line it was recorded
     # under: a version takes its own line's.
@@ -1636,7 +1618,9 @@ def fold(
         row = rows.setdefault(key, _new_row(name, asset_id))
         joined_here = asset.get("joined_from") == "inventory"
         # #6596: every row but a joined one and an attached host is a device a member of the case names.
-        attached_here = not joined_here and asset.get("provenance", PROVENANCE_ISSUE) != PROVENANCE_ISSUE
+        attached_here = (
+            not joined_here and asset.get("provenance", case_assets.PROVENANCE_ISSUE) != case_assets.PROVENANCE_ISSUE
+        )
         if not joined_here and not attached_here:
             row["joined"], row["added_by"] = False, None
         elif first and attached_here:
@@ -1755,7 +1739,7 @@ def fold(
     joined_listed = sum(1 for a in (affected or {}).get("assets") or [] if a.get("joined_from") == "inventory")
     joined_more = min(past_cap, max(0, int((affected or {}).get("joined_count") or 0) - joined_listed))
     not_listed = past_cap - joined_more
-    led_by_checks = evidence.led_by_checks(
+    led_by_checks = case_check_evidence.led_by_checks(
         remediation_kind,
         versioned=bool(fix or fix_keys or validated)
         or any(
@@ -1763,7 +1747,7 @@ def fold(
             for r in rows.values()
         ),
     )
-    version_case = str(remediation_kind or "") in VERSION_REMEDIATIONS
+    version_case = str(remediation_kind or "") in check_results.VERSION_REMEDIATIONS
     if not led_by_checks:
         # #6698: only a check settles an asset nothing was read open on; any other case keeps its source's word.
         for row in rows.values():
@@ -1880,22 +1864,22 @@ def fold(
         checked = None
         if led_by_checks:
             row["aliases"] = other_names
-            row["check"] = evidence.check_of(
+            row["check"] = case_check_evidence.check_of(
                 validations, row, kind=remediation_kind, total=case_total, case_names=by_name
             )
             checked = check_state(row)
             row["by_check"] = checked is not None
             seen = (row["check"] or {}).get("at")
             # The check read the asset itself: its date is a sighting, unless it names no asset.
-            sighted = bool(row["check"]) and row["check"]["result"] != evidence.UNNAMED
-            if sighted and (not row["last_seen"] or evidence.is_before(row["last_seen"], seen)):
+            sighted = bool(row["check"]) and row["check"]["result"] != case_check_evidence.UNNAMED
+            if sighted and (not row["last_seen"] or case_check_evidence.is_before(row["last_seen"], seen)):
                 row["last_seen"], row["last_listed"] = seen, None
         row["state"], row["state_reason"], row["state_at"] = checked or row_state(
             {**row, "_unproven": unproven}, now=now, led_by_checks=led_by_checks
         )
         if version_case and row["state"] not in SETTLED_STATES:
             # #6839: a check that proves the software was removed has no version to give.
-            cleared = evidence.clearing_check(
+            cleared = case_check_evidence.clearing_check(
                 validations, {**row, "aliases": other_names}, total=case_total, case_names=by_name
             )
             if cleared:
@@ -1903,7 +1887,7 @@ def fold(
                 answer = row_state({**row, "validated": proof, "_unproven": unproven}, now=now)
                 decides = answer == _cleared_state(cleared)
                 # A mitigation that does not decide says nothing against an older reading of the version.
-                if decides or cleared["result"] != evidence.MITIGATED:
+                if decides or cleared["result"] != case_check_evidence.MITIGATED:
                     row["state"], row["state_reason"], row["state_at"] = answer
                     undated = proof if proof and proof.get("unsettled_by") else {}
                     row["validated"] = {k: v for k, v in undated.items() if k != "cleared"} or None
@@ -2128,9 +2112,7 @@ async def _accepted_assets_of(
     A per-device acceptance names its device in its keys; a case accepted on the CVE holds the devices its signals
     named. *names* are the devices the table lists, *assets* the inventory asset of those the case settled.
     """
-    from app.services.ctem.risks.accepted_risks import accepted_names
-
-    return await accepted_names(db, case, names, now=datetime.now(UTC), assets=assets)
+    return await accepted_risks.accepted_names(db, case, names, now=datetime.now(UTC), assets=assets)
 
 
 #: One reference signal of a case (#6699): ``(object kind, id, the asset names it gives the case)``.
@@ -2139,9 +2121,7 @@ ReferenceSubject = tuple[str, str, tuple[str, ...]]
 
 def _names_a_reference(findings: Iterable[Mapping[str, Any]], accepted: Iterable[str]) -> bool:
     """Whether a finding or an accepted device may name an OpenAEV object by another name than the case (pure)."""
-    from app.services.ctem.assets.object_references import object_reference
-
-    return any(object_reference(name) for name in accepted) or any(
+    return any(object_references.object_reference(name) for name in accepted) or any(
         not f.get("asset_id") and str(f.get("source_provider") or "").strip().lower() == "openaev" for f in findings
     )
 
@@ -2151,8 +2131,6 @@ async def _reference_subjects(
 ) -> list[ReferenceSubject]:
     """The signals of the case whose subject is an OpenAEV reference (#6699): one statement."""
     from app.models.ctem_signal import CtemSignal as S
-    from app.services.ctem.assets.listed_names import listed_assets
-    from app.services.ctem.assets.object_references import FINDING, object_reference
 
     found = await db.execute(
         select(S.subject_kind, S.subject_ref, S.decision, S.evidence).where(
@@ -2160,9 +2138,9 @@ async def _reference_subjects(
         )
     )
     return [
-        (*reference, listed_assets(kind, ref, decision, evidence))
+        (*reference, listed_names.listed_assets(kind, ref, decision, evidence))
         for kind, ref, decision, evidence in found.all()
-        if (reference := object_reference(ref)) and reference[0] != FINDING
+        if (reference := object_references.object_reference(ref)) and reference[0] != object_references.FINDING
     ]
 
 
@@ -2176,8 +2154,6 @@ def with_subject_names(
     simulation that is none of the hosts listed names no device, and makes no row. A finding on an inventory
     asset, or of another signal, is left as it is.
     """
-    from app.services.ctem.assets.object_references import ASSET, object_reference
-
     by_id = {folded_text.fold(external_id): (kind, names) for kind, external_id, names in subjects}
     out: list[dict[str, Any]] = []
     for finding in findings:
@@ -2190,11 +2166,11 @@ def with_subject_names(
             folded_text.fold(n) for n in names
         }:
             out.append(finding)
-        elif names and (kind == ASSET or len(names) == 1):
+        elif names and (kind == object_references.ASSET or len(names) == 1):
             out.append({**finding, "asset_name": names[0]})
     devices: list[str] = []
     for name in accepted:
-        reference = object_reference(name)
+        reference = object_references.object_reference(name)
         devices += by_id.get(folded_text.fold(reference[1]), ("", (name,)))[1] if reference else (name,)
     return out, devices
 
@@ -2207,19 +2183,16 @@ async def read(
     A findings store that cannot be read answers the inventory rows with ``findings_unread`` true, never
     rows silently stripped of their sources.
     """
-    from app.services.ctem.assets.case_versions import flaw_of_case, patch_products
-    from app.services.ctem.scoping import exposure_hold as ctem_exposure_hold
-
     unread = list(sources_unread)
     signals: list[tuple[str, str]] = []
     findings: list[dict[str, Any]] = []
     accepted: list[str] = []
     findings_unread = False
-    flaw = await flaw_of_case(db, case)
+    flaw = await case_versions.flaw_of_case(db, case)
     try:
         async with db.begin_nested():
             signals = await _signals_of(db, case.organization_id, case.id)
-            findings = await _findings_of(db, case.organization_id, signals, patch_products(case), flaw)
+            findings = await _findings_of(db, case.organization_id, signals, case_versions.patch_products(case), flaw)
             await ctem_exposure_hold.flag_listed(db, case.organization_id, findings)
     except Exception:  # the case read answers what it holds and says what it could not read
         logger.warning("CTEM case asset table: findings unread for case %s", getattr(case, "id", None), exc_info=True)
@@ -2279,8 +2252,6 @@ async def affected_for_case(
     read. *also* (the page's issue-named asset rows) are enriched in the same lookups as the affected
     rows, never in a second pass.
     """
-    from app.services.ctem.assets import case_assets, case_versions
-
     # The assets its visible issues name, with the version each runs from the inventory (#1176 slice 3b).
     # The hosts a validation ran on, with their provenance, after the issues' own (#2395).
     affected = case_assets.with_attached(
@@ -2335,9 +2306,6 @@ def gate_assets(decision: Any) -> list[str]:
     reached a primary asset (``reconcile.primary_assets`` and each scope source's ``chain``). A name match is
     kept: the table flags it inferred and its state stays ``no_data`` until a source reads the device.
     """
-    from app.services.ctem.assets.object_references import object_reference
-    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
-
     if not isinstance(decision, Mapping):
         return []
     raw_reconcile, raw_scope = decision.get("reconcile"), decision.get("scope")
@@ -2356,7 +2324,10 @@ def gate_assets(decision: Any) -> list[str]:
         dict.fromkeys(
             str(n).strip()
             for n in names
-            if isinstance(n, str) and n.strip() and not object_reference(n) and not is_opaque_identifier(n)
+            if isinstance(n, str)
+            and n.strip()
+            and not object_references.object_reference(n)
+            and not opaque_ids.is_opaque_identifier(n)
         )
     )
 
@@ -2440,8 +2411,6 @@ async def agent_read(db: AsyncSession, case: Any, rendered: Mapping[str, Any]) -
 
     #6724: the table is built from the issues as the page fills them; the issues this read serves stay as they are.
     """
-    from app.services.ctem.assets import case_versions
-
     try:
         async with db.begin_nested():
             issues = await case_versions.with_running_assets(db, case, rendered.get("issues") or [])
