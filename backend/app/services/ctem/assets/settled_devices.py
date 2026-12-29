@@ -236,11 +236,25 @@ async def devices_covered(
     }
 
 
+async def distinct_names(db: AsyncSession, organization_id: uuid.UUID, groups: Iterable[Devices]) -> list[str]:
+    """One name per device of *groups*, the first each is given; as written when the inventory cannot be read."""
+    named = [devices for devices in groups if devices.names]
+    every = list(dict.fromkeys(v for d in named for v in (*d.names, *d.addresses, *d.ids)))
+    candidates = (await _candidates(db, organization_id, every) if every else None) or {}
+    seen: dict[frozenset[Identity], str] = {}
+    for devices in named:
+        stands_for = _identities(devices, candidates)
+        for name in devices.names:
+            seen.setdefault(stands_for.get(name) or frozenset({("name", name)}), name)
+    return list(seen.values())
+
+
 __all__ = [
     "Devices",
     "affected_names",
     "devices_covered",
     "devices_outside",
+    "distinct_names",
     "named_devices",
     "states_affected_version",
 ]

@@ -5,14 +5,15 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.assets.settled_devices import named_devices
+from app.services.ctem.assets.settled_devices import Devices, devices_covered, named_devices
 from app.services.ctem.risks import accepted_risks as ctem_accepted_risks
 from app.services.ctem.risks import case_keys, decision_subject
 from app.services.ctem.scoping import case_relevance, decision_devices, fix_resolution
@@ -88,18 +89,180 @@ async def covering(
     return ctem_accepted_risks.Reading(new_device=any(groups and all(groups) for groups in asked))
 
 
-async def accept_case(
-    db: AsyncSession, case: Any, *, actor: str, at: datetime, accepted: ctem_accepted_risks.Acceptance
-) -> None:
-    """The entry of *case*, just accepted as a risk by a person, with the flaws and devices it holds now.
+@dataclass(frozen=True)
+class Held:
+    """What a case holds: its signals, each with its member and source issue, and what an entry of all of it covers.
 
-    An entry still open on it, from an acceptance that ended without this module, is ended first.
+    *by_subject* are the signals decided on their subject alone (a threat, a silent device), whatever device they name.
+    *closed* are those whose source closed them.
     """
+
+    signals: tuple[tuple[Any, decision_subject.Member, str], ...]
+    issues: tuple[str, ...]
+    cves: tuple[str, ...]
+    keys: tuple[str, ...]
+    fix_keys: frozenset[str]
+    items: tuple[ctem_accepted_risks.Item, ...]
+    by_subject: frozenset[uuid.UUID]
+    closed: frozenset[uuid.UUID]
+
+    @property
+    def on_any_device(self) -> frozenset[tuple[str, str]]:
+        """The subjects that hold their later signals on whatever device: a silent device is its own subject."""
+        return frozenset(m.about for s, m, _ in self.signals if s.id in self.by_subject and m.about[0] != "asset")
+
+
+async def held_by(db: AsyncSession, case: Any) -> Held:
+    """What *case* holds now."""
     from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
 
+    signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars())
+    rows = await db.execute(
+        select(CtemCaseIssue.source, CtemCaseIssue.external_id, CtemCaseIssue.open).where(
+            CtemCaseIssue.case_id == case.id
+        )
+    )
+    linked = [(str(source), str(ref), bool(is_open)) for source, ref, is_open in rows.all()]
+    recorded = await db.execute(
+        select(CtemCaseEvent).where(
+            CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == case_relevance.CVE_RECORD_KIND
+        )
+    )
+    read = tuple((s, decision_subject.member_of(s), ctem_accepted_risks.source_issue_of(s)) for s in signals)
+    issues = tuple(f"{source}:{ref}" for source, ref, _ in linked if source != case_link.SIGNAL_SOURCE)
+    cves = tuple(case_relevance.recorded_cves(list(recorded.scalars()))["cve_ids"])
+    keys = tuple(k for k in case.keys or [] if isinstance(k, str))
+    shut = {ref for source, ref, is_open in linked if source == case_link.SIGNAL_SOURCE and not is_open}
+    return Held(
+        signals=read,
+        issues=issues,
+        cves=cves,
+        keys=keys,
+        fix_keys=frozenset(fix.key for s in signals if (fix := fix_resolution.device_fix_of(s))),
+        items=tuple(ctem_accepted_risks.all_items(keys, [(m, issue) for _, m, issue in read], cves, issues)),
+        by_subject=frozenset(
+            s.id for s in signals if not decision_devices.compares_devices(s, fix_resolution.fix_of(s).key)
+        ),
+        closed=frozenset(s.id for s in signals if str(s.id) in shut),
+    )
+
+
+async def offer_of(db: AsyncSession, case: Any) -> tuple[dict[str, Any], Held]:
+    """What accepting *case* now would cover, as its decision card stores it, and what the case holds (#7282).
+
+    On a case accepted already an accept corrects the reason, the date and the owner of its entry, never what it
+    covers (:func:`~app.services.ctem.risks.accepted_risks.follow_case`): the offer is then the entry itself.
+    """
+    held = await held_by(db, case)
+    row = await ctem_accepted_risks.entry_of_case(db, case.id) if case.state == "accepted_risk" else None
+    items = held.items if row is None else ctem_accepted_risks.entry_of(row).items
+    keys = {*held.keys, *held.fix_keys} if row is None else set(row.keys or [])
+    named = {subject for item in items for subject in item.subjects}
+    offer: dict[str, Any] = {
+        "items": [ctem_accepted_risks.stored_item(item) for item in items],
+        "keys": sorted(keys),
+        "on_any_device": sorted(list(s) for s in held.on_any_device & named),
+    }
+    return {**offer, **({"accepted_already": True} if row is not None else {})}, held
+
+
+class _Offered:
+    """The part of what a case holds that its decision card listed."""
+
+    def __init__(self, db: AsyncSession, organization_id: uuid.UUID, offer: Mapping[str, Any]) -> None:
+        self._db, self._organization_id = db, organization_id
+        self.items = tuple(ctem_accepted_risks.item_of(raw) for raw in offer.get("items") or [])
+        self.keys = {str(k) for k in offer.get("keys") or []}
+        self.cves = {cve for item in self.items for cve in item.cves}
+        self.subjects = {subject for item in self.items for subject in item.subjects}
+        self.issues = {issue for item in self.items for issue in item.issues}
+        self._wide = {(str(s[0]), str(s[1])) for s in offer.get("on_any_device") or [] if len(s) == 2}
+        self._done: dict[tuple[Devices, tuple[Devices, ...]], tuple[str, ...]] = {}
+
+    async def part(self, devices: Devices, about: str | tuple[str, str]) -> Devices | None:
+        """The *devices* the card listed for *about*, a CVE or a subject; ``None`` when it did not list it there."""
+        group = [i for i in self.items if (about in i.cves if isinstance(about, str) else about in i.subjects)]
+        if not group:
+            return None
+        if any(item.where == ctem_accepted_risks.EVERYWHERE for item in group):
+            return devices
+        wide = about in self._wide
+        if not devices.names:
+            return devices if wide or any(item.where == ctem_accepted_risks.NO_DEVICE for item in group) else None
+        names = await self._names(devices, tuple(item.devices for item in group if item.devices.names))
+        if len(names) == len(devices.names):
+            return devices
+        return Devices(names) if names or wide else None
+
+    async def _names(self, devices: Devices, listed: tuple[Devices, ...]) -> tuple[str, ...]:
+        """The names of *devices* that are a device of *listed*, as written or by the inventory asset they stand for.
+
+        An inventory that cannot be read covers only what is written the same.
+        """
+        if (devices, listed) not in self._done:
+            written = {ctem_accepted_risks.fold(name) for one in listed for name in one.names}
+            same = {name for name in devices.names if ctem_accepted_risks.fold(name) in written}
+            if same and devices.one:
+                same = set(devices.names)
+            if listed and len(same) < len(devices.names):
+                covered = await devices_covered(self._db, self._organization_id, devices, [listed])
+                same |= {name for name, by in (covered or {}).items() if by}
+            self._done[devices, listed] = tuple(name for name in devices.names if name in same)
+        return self._done[devices, listed]
+
+    def keeps(self, key: str) -> bool:
+        """Whether the case *key* names nothing the card did not list (pure)."""
+        if (cve := case_keys.cve_of_key(key)) is not None:
+            return cve.upper() in self.cves
+        if key.startswith(case_keys.DEVICE_KEY_PREFIX):
+            return ("asset", key.removeprefix(case_keys.DEVICE_KEY_PREFIX)) in self.subjects
+        return key in self.keys or not key.startswith(fix_resolution.FIX_KEY_PREFIX)
+
+    async def of(self, item: ctem_accepted_risks.Item, issues: set[str]) -> list[ctem_accepted_risks.Item]:
+        """The part of *item* the card listed, with those of its source issues that are in *issues*."""
+        parts: dict[Devices, tuple[set[str], set[tuple[str, str]]]] = {}
+        for cve in sorted(item.cves):
+            if (there := await self.part(item.devices, cve)) is not None:
+                parts.setdefault(there, (set(), set()))[0].add(cve)
+        for subject in sorted(item.subjects):
+            if (there := await self.part(item.devices, subject)) is not None:
+                parts.setdefault(there, (set(), set()))[1].add(subject)
+        kept = item.issues & issues
+        if not item.cves and not item.subjects:
+            return [replace(item, issues=kept)] if kept else []
+        return [
+            ctem_accepted_risks.Item(
+                frozenset(cves),
+                frozenset(subjects),
+                kept,
+                ctem_accepted_risks.DEVICES if there.names else ctem_accepted_risks.NO_DEVICE,
+                there,
+            )
+            for there, (cves, subjects) in parts.items()
+        ]
+
+
+@dataclass(frozen=True)
+class NotListed:
+    """A signal of an accepted case the decision card did not list whole, and the *devices* it did not list."""
+
+    signal: Any
+    devices: tuple[str, ...] = ()
+
+
+async def accept_case(
+    db: AsyncSession, case: Any, *, actor: str, at: datetime, accepted: ctem_accepted_risks.Acceptance
+) -> list[NotListed]:
+    """The entry of *case*, just accepted as a risk by a person, with the flaws and devices it holds now.
+
+    Accepted on a decision card that said what it covers (*accepted*.offer, #7282), the entry covers what the card
+    listed and the case still holds. The open signals that bring anything else are answered: the caller sends them
+    back to the scope gate. An entry still open on the case, from an acceptance that ended without this module, is
+    ended first.
+    """
     if getattr(case, "demo", False):
-        return
+        return []
     earlier = await ctem_accepted_risks.entry_of_case(db, case.id)
     if earlier is not None:
         if ctem_accepted_risks.status_of(earlier, at) == "expired":
@@ -107,27 +270,48 @@ async def accept_case(
         else:
             ctem_accepted_risks.end(db, earlier, actor=actor, at=at, reason="the case was accepted again")
         await db.flush()
-    signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars())
-    held = await db.execute(
-        select(CtemCaseIssue.source, CtemCaseIssue.external_id).where(CtemCaseIssue.case_id == case.id)
-    )
-    recorded = await db.execute(
-        select(CtemCaseEvent).where(
-            CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == case_relevance.CVE_RECORD_KIND
-        )
-    )
+    held = await held_by(db, case)
+    items, keys, fix_keys = list(held.items), list(held.keys), set(held.fix_keys)
+    kept, left = [m for _, m, _ in held.signals], []
+    if accepted.offer is not None:
+        offered = _Offered(db, case.organization_id, accepted.offer)
+        kept, partly, issues = [], [], set(offered.issues)
+        for signal, member, issue in held.signals:
+            if signal.id in held.by_subject:
+                whole, some = member.about in offered.subjects, False
+                outside: tuple[str, ...] = ()
+            else:
+                asked: list[str | tuple[str, str]] = [*sorted(member.cves)] or [member.about]
+                parts = [await offered.part(member.devices, about) for about in asked]
+                whole = all(part == member.devices for part in parts)
+                listed = [set(part.names) if part is not None else set() for part in parts]
+                outside = tuple(n for n in member.devices.names if not all(n in names for names in listed))
+                some = any(part is not None for part in parts)
+            if whole:
+                kept.append(member)
+                continue
+            issues.discard(issue)
+            partly += [member] if some else []
+            if signal.id not in held.closed:
+                left.append(NotListed(signal, outside))
+        kept = kept or partly
+        items = [part for item in items for part in await offered.of(item, issues)]
+        keys = [key for key in keys if offered.keeps(key)]
+        fix_keys &= offered.keys
     await ctem_accepted_risks.write_for_case(
         db,
         case,
         actor=actor,
         at=at,
-        members=[(decision_subject.member_of(s), ctem_accepted_risks.source_issue_of(s)) for s in signals],
-        issues=[f"{source}:{ref}" for source, ref in held.all() if source != case_link.SIGNAL_SOURCE],
-        cves=case_relevance.recorded_cves(list(recorded.scalars()))["cve_ids"],
-        keys=case.keys or [],
-        fix_keys={fix.key for s in signals if (fix := fix_resolution.device_fix_of(s))},
+        members=[(member, "") for member in kept],
+        issues=(),
+        cves=(),
+        keys=keys,
+        fix_keys=fix_keys,
         accepted=accepted,
+        items=items,
     )
+    return left
 
 
 async def takes(db: AsyncSession, case: Any, signal: Any, *, now: datetime) -> bool:

@@ -66,6 +66,7 @@ from app.services.ctem.cases import (
 )
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core import clock, system_actor
+from app.services.ctem.core.card_leads import ACCEPT_COVERS_LEAD
 from app.services.ctem.decisions import gate_order
 from app.services.ctem.risks import accepted_risks as ledger
 from app.services.ctem.scoping import accept_answers
@@ -442,7 +443,9 @@ def proposed_reason(gate: str, ask: dict[str, Any] | None, option: dict[str, Any
         return own
     if gate != ACCEPT_RISK_GATE:
         return None
-    return " ".join(str((ask or {}).get("context") or "").split()) or None
+    # What accepting covers is a fact of the entry, never why the risk is accepted (#7282).
+    lines = str((ask or {}).get("context") or "").splitlines()
+    return " ".join(" ".join(x for x in lines if not x.strip().startswith(ACCEPT_COVERS_LEAD)).split()) or None
 
 
 #: The ``accepted_until`` of an accept option that ends on no date: chosen by a person, as any option.
@@ -552,7 +555,8 @@ async def _accept_risk(
     horizon or not in the future); the caller then writes nothing. The case events the write
     queues (an owner set, the side findings' outcomes) go on *events*, which the caller publishes
     after its commit, as the case PATCH route does. No *accepted_until*: the person said there is no end date.
-    *own_words*: *reason* is what the person typed, not the text the card proposed.
+    *own_words*: *reason* is what the person typed, not the text the card proposed. What the card said
+    accepting covers is in the payload of *item* (#7282).
     """
     from app.models.ctem_accepted_risk import VIA_CARD
 
@@ -584,6 +588,7 @@ async def _accept_risk(
             item=getattr(item, "id", None),
             reason_source=_reason_source(reason, own_words),
             no_end_date=accepted_until is None,
+            offer=ledger.offered_in(getattr(item, "payload", None)),
         ),
     )
     if item is None:
@@ -689,6 +694,7 @@ async def answered_acceptance(
         item=item_id,
         reason_source=_reason_source(text_, bool((words or "").strip())),
         no_end_date=no_end_date,
+        offer=ledger.offered_in(item.payload),
     )
     return text_[:2000], until, accepted
 

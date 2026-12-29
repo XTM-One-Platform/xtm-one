@@ -56,6 +56,7 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services.ctem.cases import case_status, gate_keys, intake_pause
 from app.services.ctem.cases.decision_notes import FILED_FOR_KEY, RETARGETED_TO_KEY
 from app.services.ctem.cases.decision_recheck import STALE_KEY
+from app.services.ctem.risks.accepted_risks import OFFER_KEY
 
 #: The read clause every loop pass adds: a demo case is never worked.
 NOT_DEMO = CtemCase.demo.is_(False)
@@ -406,7 +407,7 @@ async def _reset(
     payload = dict((card.payload if card is not None else None) or {})
     # The copy's card starts clean: no answer, no dispatch count, and no retarget
     # flag of the source (#3496), which would keep the copy's answer from applying.
-    for stale_key in ("answer", "_dispatch_attempts", STALE_KEY, RETARGETED_TO_KEY, FILED_FOR_KEY):
+    for stale_key in ("answer", "_dispatch_attempts", STALE_KEY, RETARGETED_TO_KEY, FILED_FOR_KEY, OFFER_KEY):
         payload.pop(stale_key, None)
     # The card is inserted here, past the creation hook: stamp the copy's version as it would (#3484).
     if clone.fixed_version:

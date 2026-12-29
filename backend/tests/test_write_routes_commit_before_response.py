@@ -322,7 +322,7 @@ REVIEWED_ESCAPES: dict[str, str] = {
     r"session captured by _Comparison\(\) in app\.services\.ctem\.scoping\.acceptance_cover\.covering": (
         "compares the devices of a signal with those of accepted risks: it only reads the inventory (devices_covered)"
     ),
-    r"session captured by _Offered\(\) in app\.services\.ctem_accepted_risks\.accept_case": (
+    r"session captured by _Offered\(\) in app\.services\.ctem\.scoping\.acceptance_cover\.accept_case": (
         "compares what a case holds with what its decision card listed: it only reads the inventory (devices_covered)"
     ),
     r"passes the session to opener\.open_data_context\(\) in app\.services\.ctem\.cases\.data_context_loop\.providers_for": (

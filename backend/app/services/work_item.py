@@ -3778,7 +3778,7 @@ async def update_work_item(
             # So is the partner-task scope: kept whoever writes, taken when a
             # partner's task writes the payload (``a2a.partner_scope``).
             # So is what accepting on its card covers (#7282).
-            from app.services.ctem_accepted_risks import carry_offer
+            from app.services.ctem.risks.accepted_risks import carry_offer
 
             payload = carry_offer(payload, item.payload)
             item.payload = carry_partner_scope(

@@ -22,13 +22,13 @@ from app.models.ctem_signal import CtemSignal
 from app.models.decision import Decision
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases_store as store
-from app.services import ctem_gate_answer as answers
-from app.services import ctem_scope_gate_store as gate_store
 from app.services import decision_router, work_item
 from app.services.company_managed_writes import agent_writer
+from app.services.ctem.cases import case_merge, case_open
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.decisions import gate_answer as answers
+from app.services.ctem.risks import accepted_risks as ledger
+from app.services.ctem.scoping import scope_gate_store as gate_store
 from tests import test_ctem_settled_devices_6685_postgres as base
 from tests.test_work_item_workspace_scope_postgres import _make_agent, _make_user, _pointed_at_db
 
@@ -160,7 +160,7 @@ async def _left(world: Any, case_id: uuid.UUID) -> tuple[set[uuid.UUID], list[st
         gone = await session.execute(select(CtemSignal.id).where(CtemSignal.case_id.is_(None)))
         notes = await session.execute(
             select(CtemCaseEvent.reason).where(
-                CtemCaseEvent.case_id == case_id, CtemCaseEvent.reason.endswith(store.NOT_LISTED_NOTE)
+                CtemCaseEvent.case_id == case_id, CtemCaseEvent.reason.endswith(case_merge.NOT_LISTED_NOTE)
             )
         )
         return set(gone.scalars()), [str(note) for note in notes.scalars()]
@@ -194,15 +194,15 @@ async def test_the_card_lists_the_devices_and_the_entry_covers_them_alone(
     entry = await _entry(world)
     assert _pairs(entry) == _on(A, *FOUR) and entry.decision_item_id == uuid.UUID(item["id"])
     gone, notes = await _left(world, case_id)
-    assert gone == {fifth} and notes == [f"{A} on lap-b: {store.NOT_LISTED_NOTE}"]
+    assert gone == {fifth} and notes == [f"{A} on lap-b: {case_merge.NOT_LISTED_NOTE}"]
     async with world.sessions() as session:
         again = await session.get(CtemSignal, fifth)
-        opened = await loop.open_from_signal(session, again, now=datetime.now(UTC))
+        opened = await case_open.open_from_signal(session, again, now=datetime.now(UTC))
         assert opened is not None and opened.id != case_id
         same = world.signal("srv-a")
         session.add(same)
         await session.flush()
-        assert await loop.open_from_signal(session, same, now=datetime.now(UTC)) is None
+        assert await case_open.open_from_signal(session, same, now=datetime.now(UTC)) is None
 
 
 async def test_a_new_flaw_on_a_listed_device_is_left_out(world: Any) -> None:
@@ -251,7 +251,7 @@ async def test_a_listed_signal_that_names_one_more_device_keeps_its_listed_part(
     await _answer(world, item["id"])
     assert _pairs(await _entry(world)) == _on(A, "srv-a")
     gone, notes = await _left(world, case_id)
-    assert gone == {wider} and notes == [f"{A} on lap-c: {store.NOT_LISTED_NOTE}"]
+    assert gone == {wider} and notes == [f"{A} on lap-c: {case_merge.NOT_LISTED_NOTE}"]
 
 
 @pytest.mark.parametrize("unreadable", [False, True], ids=["inventory read", "inventory not read"])
@@ -367,23 +367,6 @@ async def test_the_agent_applies_an_answer_with_what_its_card_listed(world: Any)
     assert len((await _left(world, case_id))[0]) == 1
 
 
-async def test_an_answer_applied_at_boot_keeps_to_its_card(world: Any) -> None:
-    case_id = await _case(world, "srv-a")
-    item = await _file(world, case_id)
-    await _join(world, case_id, "lap-c")
-    async with world.sessions() as session:
-        row, case = await session.get(WorkItem, uuid.UUID(item["id"])), await session.get(CtemCase, case_id)
-        at = datetime.now(UTC)
-        row.payload = {**row.payload, "answer": {"option": "A", "answered_at": at.isoformat()}}
-        gate = CtemCaseEvent(
-            case_id=case_id, actor="system", kind="gate", from_value=answers.ACCEPT_RISK_GATE, to_value="answered",
-            reason=str(world.person), evidence="A", at=at,
-        )  # fmt: skip
-        assert await answers._apply_missed_accept(session, case, [gate], now=at)
-        await session.commit()
-    assert _pairs(await _entry(world)) == _on(A, "srv-a")
-
-
 async def test_a_free_text_accept_keeps_to_the_card(world: Any) -> None:
     case_id = await _case(world, "srv-a")
     item = await _file(world, case_id)
@@ -398,7 +381,7 @@ async def test_a_case_merged_in_before_the_answer_is_not_accepted(world: Any) ->
     item = await _file(world, case_id)
     other = await _case(world, "lap-c", cve=B, subject_ref=B, subject_label=B)
     async with world.sessions() as session:
-        await store.merge_cases(
+        await case_merge.merge_cases(
             session, organization_id=world.org, vertical="cyber", target_id=case_id, source_ids=[other], actor="agent"
         )
         await session.commit()

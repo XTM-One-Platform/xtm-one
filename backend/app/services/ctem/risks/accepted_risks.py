@@ -98,6 +98,9 @@ class Acceptance:
     reason_source: str | None = None
     #: The person said it has no end date.
     no_end_date: bool = False
+    #: What the decision card said accepting covers (:func:`~app.services.ctem.scoping.acceptance_cover.offer_of`);
+    #: ``None``: everything the case holds.
+    offer: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -505,6 +508,17 @@ def case_items(keys: Iterable[str], members: Iterable[tuple[Member, str]], cves:
     return items
 
 
+def all_items(
+    keys: Iterable[str], members: Iterable[tuple[Member, str]], cves: Iterable[str], issues: Iterable[str]
+) -> list[Item]:
+    """:func:`case_items`, and the source *issues* no signal names (pure)."""
+    items = case_items(keys, members, cves)
+    named = {issue for item in items for issue in item.issues}
+    if left := sorted(set(issues) - named):
+        items.append(Item(issues=frozenset(left), where=NO_DEVICE))
+    return items
+
+
 def known_facts(members: Iterable[Member]) -> dict[str, Any]:
     """The highest scores, by source too, and the flags *members* carried; no flag without a member (pure)."""
     return figures.baseline([figures.Said(m.facts, m.facts) for m in members])[0]
@@ -537,16 +551,16 @@ async def write_for_case(
     fix_keys: Iterable[str] = (),
     accepted: Acceptance,
     facts: dict[str, Any] | None = None,
+    items: Sequence[Item] | None = None,
 ) -> CtemAcceptedRisk:
     """Write the entry of *case*, accepted as a risk: what it held when it was accepted (:func:`~app.services.ctem.scoping.acceptance_cover.accept_case`).
 
-    *facts*: what was known then, when it is not what the *members* carry.
+    *facts*: what was known then, when it is not what the *members* carry. *items*: what is accepted, when it is not
+    all of it.
     """
     keys = [k for k in keys if isinstance(k, str)]
-    items = case_items(keys, members, cves)
-    named = {issue for item in items for issue in item.issues}
-    if left := sorted(set(issues) - named):
-        items.append(Item(issues=frozenset(left), where=NO_DEVICE))
+    if items is None:
+        items = all_items(keys, members, cves, issues)
     row = CtemAcceptedRisk(
         organization_id=case.organization_id,
         vertical=case.vertical,
@@ -575,6 +589,35 @@ async def write_for_case(
     _forget(db)
     await db.flush()
     return row
+
+
+#: The payload key of a decision that says, as data, what accepting on its card covers (#7282). The platform's own.
+OFFER_KEY = "accept_covers"
+
+
+def offered_in(payload: Any) -> Mapping[str, Any] | None:
+    """What the card of a decision with *payload* said accepting covers; ``None`` for one that did not say (pure)."""
+    offer = payload.get(OFFER_KEY) if isinstance(payload, Mapping) else None
+    return offer if isinstance(offer, Mapping) else None
+
+
+def carry_offer(payload: Any, previous: Any) -> Any:
+    """*payload*, rewritten by anyone, with the offer *previous* stored and no other (pure)."""
+    if not isinstance(payload, Mapping):
+        return payload
+    kept = {k: v for k, v in payload.items() if k != OFFER_KEY}
+    offer = offered_in(previous)
+    return {**kept, OFFER_KEY: offer} if offer is not None else kept
+
+
+def offers_more(offer: Mapping[str, Any], earlier: Mapping[str, Any]) -> bool:
+    """Whether *offer* covers a flaw, a subject or a device that *earlier* does not name (pure)."""
+
+    def pairs(given: Mapping[str, Any]) -> set[tuple[Any, str]]:
+        items = [item_of(raw) for raw in given.get("items") or []]
+        return {(about, fold(n)) for i in items for about in (*i.cves, *i.subjects) for n in i.devices.names or ("",)}
+
+    return bool(pairs(offer) - pairs(earlier))
 
 
 def named_item(subject: str, places: Sequence[str]) -> Item:

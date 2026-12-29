@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -121,7 +121,11 @@ async def gate(db: AsyncSession, row: Any, now: datetime) -> None:
         )
 
 
-#: The note the accepted case's history gets for each of them.
+#: The note an accepted case's history gets for what the answered decision card did not list (#7282).
+NOT_LISTED_NOTE = "not on the decision card the person accepted. It is decided on its own."
+#: The devices that note names at most.
+NOTED_DEVICES = 10
+#: The note the accepted case's history gets for each flaw sent back.
 LEFT_NOTE = "not among the flaws accepted on this case. It is decided on its own; the acceptance is unchanged."
 
 
@@ -150,10 +154,26 @@ async def _open_signals(db: AsyncSession, case_ids: list[uuid.UUID]) -> list[Any
     return list((await db.execute(query)).scalars())
 
 
-async def _send_back(db: AsyncSession, case: CtemCase, left: list[Any], *, now: datetime) -> list[dict[str, Any]]:
+def not_listed_note(signal: Any, devices: Sequence[str]) -> str:
+    """The history note of a signal sent back because the answered decision card did not list it (#7282). Pure."""
+    name = signal.subject_label or signal.subject_ref
+    shown = ", ".join(devices[:NOTED_DEVICES])
+    more = f" and {len(devices) - NOTED_DEVICES} more" if len(devices) > NOTED_DEVICES else ""
+    where = f" on {shown}{more}" if devices and list(devices) != [name] else ""
+    return f"{name}{where}: {NOT_LISTED_NOTE}"
+
+
+async def send_back(
+    db: AsyncSession,
+    case: CtemCase,
+    left: list[Any],
+    *,
+    now: datetime,
+    notes: Mapping[uuid.UUID, str] | None = None,
+) -> list[dict[str, Any]]:
     """Take from an accepted *case* the signals *left* outside its entry, each back through the scope gate.
 
-    Answers what each is about: its name and its devices.
+    Answers what each is about: its name and its devices. *notes*: what the history says of a signal, by its id.
     """
     if not left:
         return []
@@ -172,11 +192,8 @@ async def _send_back(db: AsyncSession, case: CtemCase, left: list[Any], *, now: 
         signal.case_id, signal.state, signal.updated_at = None, "new", now
         name = signal.subject_label or signal.subject_ref
         ref = f"signal:{signal.id}"
-        db.add(
-            case_event_rows.stamped_event(
-                case.id, SYSTEM_ACTOR, "note", issue=ref, reason=f"{name}: {LEFT_NOTE}", at=now
-            )
-        )
+        said = (notes or {}).get(signal.id) or f"{name}: {LEFT_NOTE}"
+        db.add(case_event_rows.stamped_event(case.id, SYSTEM_ACTOR, "note", issue=ref, reason=said[:2000], at=now))
     await db.flush()
     for signal in left:
         await gate(db, signal, now)
@@ -342,7 +359,7 @@ async def merge_cases(
     merges[-1].evidence = unlisted_text(gone)
     await db.flush()
     # #6744: an accepted case takes no flaw or device its entry does not cover: the gate decides it on its own.
-    left = await _send_back(db, target, leaving, now=now)
+    left = await send_back(db, target, leaving, now=now)
     if not_covered is not None:
         not_covered.extend(left)
     # #5460: the moved owner events keep their time, so the newest one may be a merged case's: the survivor

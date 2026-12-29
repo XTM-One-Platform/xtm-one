@@ -1234,7 +1234,12 @@ async def _write_accepted_risk(
         accepted = ledger.Acceptance(person, now, *(("case", None, "person") if person else ()))
     if was_accepted and await ledger.follow_case(db, case, actor=actor, at=now, accepted=accepted):
         return
-    await acceptance_cover.accept_case(db, case, actor=actor, at=now, accepted=accepted)
+    left = await acceptance_cover.accept_case(db, case, actor=actor, at=now, accepted=accepted)
+    if left:
+        # #7282: what the decision card did not list is not accepted: the gate decides it on its own.
+        notes = {one.signal.id: case_merge.not_listed_note(one.signal, one.devices) for one in left}
+        await case_merge.send_back(db, case, [one.signal for one in left], now=now, notes=notes)
+        await case_title_count.follow_devices(db, case, now=now)
 
 
 def edit_accepted_reason(

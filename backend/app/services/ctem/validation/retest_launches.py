@@ -249,11 +249,13 @@ def rewritten_card(
 ) -> Any:
     """A card its agent rewrote after a join: still says what the run covers, its revision kept (#7131). Pure.
 
-    A card no re-test joined (revision 0) is the agent's own, unchanged.
+    A card no re-test joined (revision 0) is the agent's own, unchanged. One widened otherwise keeps its revision alone.
     """
     revision = card_revision(before)
     if not revision or not isinstance(ask, Mapping):
         return ask
+    if not any(covered(payload).values()):
+        return {**ask, REVISION_FIELD: revision}
     return {**(covering_card(ask, payload, description) or {}), REVISION_FIELD: revision}
 
 
