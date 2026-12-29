@@ -11,11 +11,15 @@ from typing import Any
 
 import pytest
 
+from app.models.ctem_case import CtemCaseIssue
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_consistency as consistency
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_case_versions as versions
 from app.services import ctem_cases_list_query as list_query
+from app.services import ctem_cases_store as store
+from app.services.ctem.assets.source_issue import SourceIssue
+from tests.test_ctem_cases_api import _case, _view, api  # noqa: F401  (the shared fixture)
 
 CLOSED_AT = "2026-12-20T09:30:00+00:00"
 OFFLINE = "silent_everywhere: no source has seen the device"
@@ -220,7 +224,6 @@ def test_the_list_sorts_by_the_open_devices_of_an_open_case() -> None:
     row = {
         "state": "remediating",
         "remediation_kind": "restore_coverage",
-        "asset_count_source": "issues",
         "asset_count": 29,
         "open_asset_count": 2,
     }
@@ -229,10 +232,47 @@ def test_the_list_sorts_by_the_open_devices_of_an_open_case() -> None:
     for other in (
         {"state": "resolved"},
         {"remediation_kind": "patch"},
-        {"asset_count_source": "inventory"},
+        {"aggregates_restricted": True},
         {"open_asset_count": None},
     ):
         assert list_query.sort_value("assets", {**row, **other}, now, {}) == 29
+
+
+@pytest.mark.parametrize("order", ["desc", "asc"])
+async def test_the_list_endpoint_orders_the_cases_by_their_open_devices(
+    api: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    order: str,
+) -> None:
+    """The rows are sorted before the page gets its ``asset_count_source``: the order still follows the open devices."""
+    # (devices still open, devices of the case, kind): a patch case keeps its total.
+    wanted = [(2, 29, "restore_coverage"), (3, 5, "restore_coverage"), (0, 3, "restore_coverage"), (1, 1, "patch")]
+    pairs, issues = [], []
+    for n, (still_open, total, kind) in enumerate(wanted):
+        case = _case(title=f"{still_open} of {total}", state="remediating", remediation_kind=kind)
+        members = [
+            CtemCaseIssue(case_id=case.id, source="opencti", external_id=f"vuln--{n}-{i}", open=i < still_open)
+            for i in range(total)
+        ]
+        issues += [
+            SourceIssue(source="opencti", external_id=m.external_id, name=m.external_id, assets=(f"host-{n}-{i}",))
+            for i, m in enumerate(members)
+        ]
+        pairs.append((case, members))
+
+    async def _list(_db: Any, **_options: Any) -> list[Any]:
+        return list(pairs)
+
+    monkeypatch.setattr(store, "list_cases", _list)
+    api.views[str(api.user.id)] = _view(*issues)
+    async with api.client as client:
+        response = await client.get(
+            "/api/v1/ctem-cases", params={"scope": "open", "list_sort": "assets", "list_order": order}
+        )
+    assert response.status_code == 200
+    shown = [(c["open_asset_count"], c["asset_count"], c["asset_count_source"]) for c in response.json()["cases"]]
+    largest_first = [(3, 5, "issues"), (2, 29, "issues"), (1, 1, "issues"), (0, 3, "issues")]
+    assert shown == (largest_first if order == "desc" else largest_first[::-1])
 
 
 class _Result:

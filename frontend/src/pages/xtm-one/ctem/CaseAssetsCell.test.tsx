@@ -19,6 +19,14 @@ describe("CaseAssetsCell (#7240)", () => {
     expect((await screen.findAllByText(/2 devices still open on this case, of 29/)).length).toBeGreaterThan(0);
   });
 
+  it("rounds the cell of a large case and gives the exact numbers in its tooltip", async () => {
+    draw({ open_asset_count: 1240, asset_count: 3240 });
+    const cell = screen.getByTestId("ctem-case-open-assets");
+    expect(cell.textContent).toBe("1.2K of 3.2K");
+    fireEvent.focus(cell);
+    expect((await screen.findAllByText("1,240 devices still open on this case, of 3,240")).length).toBeGreaterThan(0);
+  });
+
   it.each([
     ["every device is open", { open_asset_count: 29 }],
     ["the case is closed", { state: "resolved" as const, open_asset_count: 0 }],
