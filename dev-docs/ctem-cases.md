@@ -1342,7 +1342,8 @@ cases first and reads them under the lock (`ctem_cases_store.locked_cases`:
 The other writes of `keys` follow the same rule: a signal joining a case
 (`ctem_case_loop._add_keys`), a sweep re-keying a case with nothing folded into it
 (`_held_for_rekey`) and a split, which locks its source cases. A signal whose case
-was merged away while it waited joins the survivor.
+was merged away while it waited joins the survivor; one whose case was closed
+meanwhile is looked up again and never linked to the closed case.
 
 The downgrade drops the three tables; nothing else changes.
 

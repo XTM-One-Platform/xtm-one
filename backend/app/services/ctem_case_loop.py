@@ -2193,11 +2193,17 @@ async def open_from_signal(
 
     if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
         return None
-    case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
-    if case is not None and await upgrade_join_refused(db, signal, case):
-        # #6328: an upgrade case is joined only by a signal whose assets run its product.
-        park_not_running(signal, case)
-        return None
+    while True:
+        case = await _open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
+        if case is not None and await upgrade_join_refused(db, signal, case):
+            # #6328: an upgrade case is joined only by a signal whose assets run its product.
+            park_not_running(signal, case)
+            return None
+        # #5572: the fix a single-CVE device signal names stays on its case, so the next CVE of that fix joins it.
+        # #7243: added before the join writes anything, so a case merged away or closed meanwhile is looked up again.
+        extra = [k for k in fix.extra_keys if case is not None and k not in (case.keys or [])]
+        if case is None or not extra or await _add_keys(db, case, *extra):
+            break
     if case is None and fix.family:
         case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
     if case is None and hold_unjoined_hits(signal):
@@ -2250,7 +2256,7 @@ async def open_from_signal(
             vertical=vertical,
             title=fix.title,
             remediation_kind=fix.kind if fix.kind in REMEDIATION_KINDS else "manual",
-            keys=[fix.key],
+            keys=list(dict.fromkeys((fix.key, *fix.extra_keys))),
             pinned_issues=[],
             state="new",
             state_since=now,
@@ -2317,12 +2323,6 @@ async def open_from_signal(
                 if not shares_one_fix(merged):
                     case.fixed_version = None
                 case.product_label = products_label(merged, case.product_label)
-    # #5572: the fix a single-CVE device signal names stays on its case, so the next CVE of that fix joins it.
-    if extra := [k for k in fix.extra_keys if k not in (case.keys or [])]:
-        if created:  # no other transaction reads or writes it before the commit
-            case.keys = [*(case.keys or []), *extra]
-        else:
-            await _add_keys(db, case, *extra)
     folded = await _link(db, signal, case, vertical=vertical, events=events, now=now, created=created)
     if not created and not folded:
         await flag_decisions_on_join(db, signal, case, events=events, now=now)

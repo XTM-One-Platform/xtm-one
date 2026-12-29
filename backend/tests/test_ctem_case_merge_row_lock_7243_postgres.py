@@ -458,6 +458,87 @@ async def test_a_pass_holding_its_open_cases_adds_a_key_to_what_the_case_holds_n
         assert state is not None and state.keys == [BASE, KEY_A, KEY_NEW]
 
 
+@pytest.mark.parametrize("gone", ["merged", "closed"])
+async def test_a_signal_whose_case_goes_before_its_fix_key_is_added_never_links_to_it(
+    gone: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The matched case is merged away or closed after the lookup: the signal joins the survivor, or opens its own."""
+    signal = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=None,
+        case_id=None,
+        state="confirmed",
+        decision={"outcome": "case"},
+        evidence={},
+        trigger_path="new_vulnerability",
+        subject_kind="asset",
+        subject_ref="host-1",
+        subject_label="host-1",
+    )
+    fix = loop.CaseFix(key=KEY_A, kind="patch", title="Patch a", extra_keys=(KEY_NEW,))
+    looked_up: list[uuid.UUID] = []
+    linked: list[uuid.UUID] = []
+
+    async def yes(*_a: object, **_kw: object) -> bool:
+        return True
+
+    async def no(*_a: object, **_kw: object) -> None:
+        return None
+
+    async def link(_db: object, _signal: object, case: CtemCase, **_kw: object) -> bool:
+        linked.append(case.id)
+        return True
+
+    for target in (
+        "ctem_accepted_device.hold_on_accepted",
+        "ctem_case_drift_declared.drop_if_declared",
+        "ctem_resolved_sighting.hold_on_resolved",
+        "ctem_settled_relevance.hold_on_settled",
+        "ctem_decided_hold.hold_on_decided",
+        "ctem_case_title_count.follow_devices",
+    ):
+        monkeypatch.setattr(f"app.services.{target}", no)
+    monkeypatch.setattr("app.services.ctem_case_opening.is_on", yes)
+    monkeypatch.setattr("app.services.ctem_case_opening.take_opening_token", yes)
+    monkeypatch.setattr(loop, "fix_of", lambda _signal: fix)
+    monkeypatch.setattr(loop, "_link", link)
+    monkeypatch.setattr(loop, "_resolved_on_inventory", no)
+    async with _database() as sessions:
+        world = await _seed(sessions, "a")
+        signal.organization_id = world.org
+
+        async def goes_meanwhile(_db: object, _signal: object, case: CtemCase) -> bool:
+            looked_up.append(case.id)
+            if len(looked_up) > 1:
+                return False
+            if gone == "merged":
+                await _merged_alone(sessions, world, world.base, world.a)
+            else:
+                async with sessions() as other:
+                    closed = await other.get(CtemCase, world.a)
+                    assert closed is not None
+                    closed.state = "resolved"
+                    await other.commit()
+            return False
+
+        monkeypatch.setattr(loop, "upgrade_join_refused", goes_meanwhile)
+        async with sessions() as session:
+            async with asyncio.timeout(20):
+                joined = await loop.open_from_signal(session, signal)  # type: ignore[arg-type]
+            await session.commit()
+            assert joined is not None
+            joined_id = joined.id
+        assert looked_up[0] == world.a and linked == [joined_id] and joined_id != world.a
+        state = await _state(sessions, joined_id)
+        assert state is not None
+        if gone == "merged":
+            assert joined_id == world.base and state.keys == [BASE, KEY_A, KEY_NEW]
+        else:
+            assert joined_id != world.base and state.keys == [KEY_A, KEY_NEW]
+            closed_state = await _state(sessions, world.a)
+            assert closed_state is not None and closed_state.keys == [KEY_A]
+
+
 async def test_a_split_during_a_merge_into_its_source_leaves_the_merged_keys_there() -> None:
     async with _database() as sessions:
         world = await _seed(sessions, "a")
