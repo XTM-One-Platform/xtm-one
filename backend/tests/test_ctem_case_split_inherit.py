@@ -16,11 +16,11 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_case_split_inherit as split_inherit
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_threat_package_live as package_live
-from app.services import ctem_ticketing
 from app.services.ctem.cases import case_facts, review_gate
+from app.services.ctem.cases import case_split_inherit as split_inherit
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.ticketing import ticketing as ctem_ticketing
+from app.services.ctem.validation import threat_package_live as package_live
 
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 GROUPING = "grouping--0b5b2c2e-6a0f-4a3c-9d36-2f1d0a1c5e11"
@@ -94,7 +94,7 @@ def test_one_source_case_passes_its_whole_loop_context() -> None:
     assert [e.kind for e in events][:2] == ["gate", "threat_package"]
     assert (view_of.treatment_plan_of(events) or {})["id"] == "plan-1"
     assert (view_of.risk_of(events) or {})["expected_loss_before"] == 1000
-    from app.services.ctem_validation_scenario import scenario_of
+    from app.services.ctem.validation.validation_scenario import scenario_of
 
     assert (scenario_of(events) or {})["scenario_id"] == "scn-1"
     assert new.tickets == [TICKET] and new.tickets[0] is not TICKET

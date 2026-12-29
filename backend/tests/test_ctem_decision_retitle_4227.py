@@ -87,7 +87,7 @@ async def _database() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 @pytest.fixture
 def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
     """No owner lookup, no inventory read, no opening budget: the retitle is under test."""
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
     from app.services.ctem.cases import opening_budget
     from app.services.ctem.scoping import opening_pause
 

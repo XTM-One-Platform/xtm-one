@@ -20,9 +20,9 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from app.models.organization_asset import OrganizationAssetSoftware
-from app.services import ctem_case_versions as versions
-from app.services import ctem_version_match as match
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import inventory_rows, product_keys
+from app.services.ctem.assets import version_match as match
 from app.services.inventory import software_store
 
 STORED = ("google chrome", "google llc google chrome", "chrome", "chrome remote desktop", "firefox", "chromeos")

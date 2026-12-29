@@ -15,11 +15,11 @@ from app.api import deps
 from app.api.v1 import ctem_cases as api_module
 from app.core.database import get_db
 from app.models.ctem_case import CASE_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_case_audit as audit
-from app.services import ctem_cases_overview as overview
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_overview as overview
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import case_history
 
 ORG = uuid.uuid4()

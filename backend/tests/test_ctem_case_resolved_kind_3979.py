@@ -19,11 +19,12 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import RESOLUTION_KINDS, CtemCase, CtemCaseIssue
-from app.services import ctem_case_delete, roi_records
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
 from app.services import platform_events as pe
+from app.services import roi_records
+from app.services.ctem.cases import case_delete as ctem_case_delete
 from app.services.ctem.cases import case_topics
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.risks import close_reasons
 from app.services.ctem.scoping import pending_events
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _case

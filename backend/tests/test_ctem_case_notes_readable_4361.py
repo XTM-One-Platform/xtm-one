@@ -13,9 +13,9 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 
-from app.services import ctem_case_audit as audit
-from app.services import ctem_remediation_decision as rd
+from app.services.ctem.cases import case_audit as audit
 from app.services.ctem.cases import decision_notes
+from app.services.ctem.decisions import remediation_decision as rd
 
 NOW = datetime(2026, 12, 8, 21, 0, tzinfo=UTC)
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

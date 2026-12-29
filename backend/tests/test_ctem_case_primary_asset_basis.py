@@ -14,12 +14,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_scope_gate as gate
+from app.services.ctem.assets.primary_assets import decision_primary_assets, link_basis
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_facts
-from app.services.ctem_primary_assets import decision_primary_assets, link_basis
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.scoping import scope_gate as gate
 
 NOW = datetime.now(UTC)
 

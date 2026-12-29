@@ -25,8 +25,8 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import ctem_device_case_fold_repair as repair
 from app.services.ctem.cases import case_fold
+from app.services.ctem.repairs import device_case_fold_repair as repair
 from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import pending_events
 

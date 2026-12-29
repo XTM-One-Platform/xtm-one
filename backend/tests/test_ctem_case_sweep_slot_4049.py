@@ -18,9 +18,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_background_passes as passes
 from app.services import fleet_health_signals as signals
 from app.services.ctem.cases import case_publish
+from app.services.ctem.scheduling import background_passes as passes
 from app.services.ctem.scheduling import case_sweep, pass_budget
 
 
@@ -102,14 +102,12 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> FakeRedis:
 def sweep_world(monkeypatch: pytest.MonkeyPatch, redis: FakeRedis) -> dict[str, Any]:
     """The case sweep's collaborators, recorded; ``world['sweep_sleep']`` makes the sweep run long."""
     import app.core.database as database
-    from app.services import (
-        coordination_retention,
-        ctem_case_routing,
-        ctem_cases_store,
-        ctem_decision_groups,
-        ctem_retest_launches,
-    )
+    from app.services import coordination_retention
+    from app.services.ctem.cases import case_routing as ctem_case_routing
+    from app.services.ctem.cases import cases_store as ctem_cases_store
+    from app.services.ctem.decisions import decision_groups as ctem_decision_groups
     from app.services.ctem.scoping import parked_recheck
+    from app.services.ctem.validation import retest_launches as ctem_retest_launches
 
     world: dict[str, Any] = {"calls": [], "sweep_sleep": 0.0}
 

@@ -25,11 +25,10 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.integrations.providers.opencti import deliveries as opencti
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_family_key_repair as repair
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
-from app.services.ctem.signals import listener
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.repairs import family_key_repair as repair
+from app.services.ctem.signals import listener, signals
+from app.services.ctem.signals import signal_listeners as listeners
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 CVE = "CVE-2026-443801"

@@ -21,10 +21,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store
-from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as ctem_cases_store
 from app.services.ctem.cases import open_gates
+from app.services.ctem.decisions import gate_answer as answer
 from app.services.work_item import accepts_risk_option
 
 NOW = datetime(2026, 12, 13, 14, 0, tzinfo=UTC)

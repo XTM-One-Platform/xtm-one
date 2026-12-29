@@ -25,7 +25,7 @@ from app.agents import builtin_agents as ba
 from app.api.v1.ctem_cases import CaseValidation
 from app.core.config import Settings
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import validation_record
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)

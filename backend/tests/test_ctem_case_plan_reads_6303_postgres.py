@@ -25,10 +25,10 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware, OrganizationAssetSource
-from app.services import ctem_case_asset_table as asset_table
-from app.services import ctem_case_plan_reads as plan_reads
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_plan_reads as plan_reads
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import inventory_rows, running_reads
+from app.services.ctem.cases import case_asset_table as asset_table
 from app.services.inventory import software_store
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 

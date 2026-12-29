@@ -12,9 +12,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases as rules
-from app.services import ctem_data_context as dc
-from app.services import ctem_data_context_loop as loop
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import data_context_loop as loop
+from app.services.ctem.scoping import data_context as dc
 from tests.opencrq_stub import stub_trpc
 
 NOW = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
@@ -260,7 +260,7 @@ def test_no_fresh_run_leaves_the_case_unpriced_but_confirmed(
 
 
 def test_post_quantum_cases_are_ordered_by_expected_loss_within_a_priority():
-    from app.services.ctem_cases_view import list_sort_key
+    from app.services.ctem.reporting.cases_view import list_sort_key
 
     def row(i, loss, kind="migrate_cryptography", priority="high", issues=1):
         return {

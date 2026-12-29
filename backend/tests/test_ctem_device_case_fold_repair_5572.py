@@ -16,8 +16,8 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
-from app.services import ctem_device_case_fold_repair as repair
 from app.services.ctem.cases import case_fold, device_patch_folds, duplicate_merge
+from app.services.ctem.repairs import device_case_fold_repair as repair
 from app.services.ctem.scoping import loop_requests
 from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY, is_platform_cancel
 
@@ -155,7 +155,7 @@ async def test_an_answered_or_held_card_is_never_touched(monkeypatch: pytest.Mon
 
 @pytest.mark.asyncio
 async def test_a_merged_cases_cancelled_cards_carry_the_platform_cancel_marker(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_delete
+    from app.services.ctem.cases import case_delete as ctem_case_delete
     from app.services.ctem.cases import case_merge
 
     card = _item("ctem:remediation:x")

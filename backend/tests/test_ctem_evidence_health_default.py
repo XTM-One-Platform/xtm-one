@@ -15,10 +15,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_evidence_health as health
-from app.services import ctem_signal_sources as sources
 from app.services.ctem.scheduling import evidence_health_pass
 from app.services.ctem.signals import evidence_pass
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.sources import evidence_health as health
 from app.services.organization import profile as oc
 
 ONE = str(uuid.uuid4())

@@ -15,13 +15,13 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import ctem_case_versions as versions
-from app.services import ctem_fixed_version as fixed_versions
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_version_verdict as verdicts
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import fixed_version as fixed_versions
 from app.services.ctem.assets import inventory_rows, signal_facts
+from app.services.ctem.assets import version_verdict as verdicts
 from app.services.ctem.cases import case_fixes
 from app.services.ctem.scoping import case_fix, fix_resolution
+from app.services.ctem.scoping import scope_gate as gate
 
 NODE_FIXES = [
     {"product": "Node.js", "fixed_version": "22.23.4", "running_versions": ["22.20.0"]},

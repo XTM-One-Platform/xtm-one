@@ -58,7 +58,7 @@ def test_the_case_assignment_is_a_valid_platform_event_trigger() -> None:
 def test_every_trigger_path_starts_exactly_one_fleet_run() -> None:
     from datetime import UTC, datetime
 
-    from app.services.ctem_case_routing import CaseFleet, owner_of
+    from app.services.ctem.cases.case_routing import CaseFleet, owner_of
 
     def declared(on: set[str]) -> list[CaseFleet]:
         t0 = datetime(2026, 1, 1, tzinfo=UTC)

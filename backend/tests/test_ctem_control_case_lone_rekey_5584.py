@@ -26,7 +26,14 @@ from typing import Any
 
 import pytest
 
-from app.services.ctem.cases import case_fold, control_cases, control_members, duplicate_merge, source_control_reads
+from app.services.ctem.cases import (
+    case_fold,
+    case_locks,
+    control_cases,
+    control_members,
+    duplicate_merge,
+    source_control_reads,
+)
 from app.services.ctem.scheduling import case_sweep
 from app.services.ctem.scoping import control_signals, pending_events
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
@@ -164,6 +171,10 @@ async def test_a_lone_case_is_re_keyed_retitled_and_its_card_refiled(monkeypatch
         joined.append(fix.key)
         return 3
 
+    async def held(_db: Any, _case: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(case_locks, "held_for_rekey", held)
     monkeypatch.setattr(decision_titles, "refresh_open_decisions", retitle)
     monkeypatch.setattr(case_fold, "supersede_after_fold", supersede)
     monkeypatch.setattr(control_members, "join_loose_control_signals", join)

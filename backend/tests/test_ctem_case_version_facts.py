@@ -9,13 +9,12 @@ profile-only product reads as before and a view cached before the change still r
 
 from __future__ import annotations
 
-from app.services import ctem_case_versions as case_versions
-from app.services import ctem_cases as cc
-from app.services import ctem_cases_source as source
-from app.services import ctem_cases_view as view_mod
-from app.services import ctem_version_match as version_match
+from app.services.ctem.assets import case_versions, version_match
 from app.services.ctem.assets.source_issue import VersionFact
 from app.services.ctem.cases import case_facts
+from app.services.ctem.cases import cases as cc
+from app.services.ctem.cases import cases_source as source
+from app.services.ctem.reporting import cases_view as view_mod
 
 LABEL = "Google Chrome"
 VERSIONS = [f"147.0.{i}.1" for i in range(41)]

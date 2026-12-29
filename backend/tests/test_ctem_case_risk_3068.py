@@ -19,12 +19,12 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_remediation_decision as rd
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import change_record
-from app.services.ctem_scoring import STAGE_REMEDIATION
+from app.services.ctem.core.scoring import STAGE_REMEDIATION
+from app.services.ctem.decisions import remediation_decision as rd
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime(2026, 11, 29, 16, 0, tzinfo=UTC)
 SCENARIO = "scenario-workstations-ransomware"

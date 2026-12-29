@@ -24,9 +24,9 @@ import pytest
 
 from app.agents import openaev_detection_desk as desk
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_copy_simulation as copy_sim
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.validation import copy_simulation as copy_sim
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 ORIGINAL = "exercise-A"

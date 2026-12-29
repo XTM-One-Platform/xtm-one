@@ -19,10 +19,10 @@ from typing import Any
 import pytest
 
 from app.agents.builtin_agents import CTEM_RELEVANCE_WEIGHTS
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools.ctem_relevance import weighted_score
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import relevance_record
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import case_relevance
 
 _T0 = datetime(2026, 12, 13, 9, 0, tzinfo=UTC)

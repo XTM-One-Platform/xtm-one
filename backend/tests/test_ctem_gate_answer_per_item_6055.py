@@ -18,9 +18,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_gate_answer as answer
 from app.services.builtin_tools import ctem_cases as tools_module
 from app.services.ctem.cases import gate_answers, open_gates, threat_package
+from app.services.ctem.decisions import gate_answer as answer
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 from tests.test_ctem_case_tools_budget import history  # noqa: F401 - fixture
 

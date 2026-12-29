@@ -16,10 +16,10 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_validation_targets as targets
 from app.services.ctem.reporting import validation_target_checks
 from app.services.ctem.risks.signal_facts import signal_own_facts
 from app.services.ctem.scoping import admission, case_join, opening_pause
+from app.services.ctem.validation import validation_targets as targets
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession

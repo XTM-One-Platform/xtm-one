@@ -16,9 +16,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import relevance_record, scoping_verdicts
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.scoping import case_relevance
 
 _T0 = datetime(2026, 12, 11, 9, 0, tzinfo=UTC)

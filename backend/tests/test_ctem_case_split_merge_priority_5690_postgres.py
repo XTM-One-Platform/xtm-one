@@ -22,9 +22,9 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_cases_store as store
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_merge, case_severity
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.core import clock
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -42,7 +42,7 @@ async def _database() -> AsyncIterator[async_sessionmaker[Any]]:
 @pytest.fixture(autouse=True)
 def _gate_opens_a_case(monkeypatch: pytest.MonkeyPatch) -> None:
     """The scope gate decides ``case`` on every source signal: these tests are about the case store."""
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     async def evaluate(db: Any, row: CtemSignal, **_: Any) -> None:
         row.state = "confirmed"
@@ -215,7 +215,7 @@ async def test_the_boot_repair_gives_a_kev_member_case_p1_once() -> None:
 
 
 def test_the_repair_runs_with_the_upgrade_repairs() -> None:
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 
     names = [name for name, _ in ctem_upgrade_repairs._repairs()]
     assert names.index("ctem-priority-fill-repair") == names.index("ctem-split-fold-repair") + 1

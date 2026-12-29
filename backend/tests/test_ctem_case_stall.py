@@ -1,6 +1,6 @@
 """An open CTEM case never waits on nobody (#1736).
 
-Rules of ``services/ctem_case_stall.py`` with a fake session: a case waiting on
+Rules of ``services/ctem/cases/case_stall.py`` with a fake session: a case waiting on
 a gate item or an armed reminder is left alone; a case idle past the window
 that waits on neither gets one ``stalled`` event and one ``ctem_case.stalled``
 platform event; the event is registered and heard by both case listeners.
@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_stall as stall
+from app.services.ctem.cases import case_stall as stall
 from app.services.ctem.cases import case_topics, gate_keys
 from app.services.ctem.scoping import pending_events
 

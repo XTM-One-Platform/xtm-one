@@ -11,11 +11,11 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
+from app.services.ctem.assets.case_signal_devices import device_id_of, record_ref
 from app.services.ctem.cases import case_publish, case_rescope_run
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.risks.accepted_risk_fixed import is_proof
 from app.services.ctem.scoping import open_cases
-from app.services.ctem_accepted_risk_fixed import is_proof
-from app.services.ctem_case_signal_devices import device_id_of, record_ref
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, _inventory_signal, _record, world
 from tests.test_ctem_case_rescope_blind_spot_4216 import (
     _agent_record,

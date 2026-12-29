@@ -17,9 +17,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_versions as versions
-from app.services import ctem_version_match as version_match
-from app.services.ctem.assets import inventory_rows
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.assets import inventory_rows, version_match
 from app.services.ctem.cases import product_labels
 from app.services.ctem.scoping import fix_resolution
 
@@ -213,8 +212,10 @@ async def test_the_case_assets_of_an_unlabelled_case_read_the_signal_package(mon
 async def test_the_agent_case_read_serves_the_signal_version_with_no_inventory_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services import ctem_case_routing, ctem_gate_order, ctem_validation_scopes
     from app.services.builtin_tools import ctem_cases
+    from app.services.ctem.cases import case_routing as ctem_case_routing
+    from app.services.ctem.decisions import gate_order as ctem_gate_order
+    from app.services.ctem.validation import validation_scopes as ctem_validation_scopes
 
     async def _places(_db: object, _ids: object) -> dict[str, Any]:
         return {}

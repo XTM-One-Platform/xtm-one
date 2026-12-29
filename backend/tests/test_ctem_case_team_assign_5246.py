@@ -18,10 +18,10 @@ from typing import Any, cast
 import pytest
 
 from app.api.v1 import ctem_cases as api_module
-from app.services import ctem_case_owner as owner_of
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import case_owner as owner_of
 from app.services.ctem.cases import case_topics
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.risks import team_members
 from app.services.ctem.scoping import pending_events
 from tests.test_ctem_case_owner import Session

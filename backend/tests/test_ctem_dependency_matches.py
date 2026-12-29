@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.integrations.providers.opencti import vulnerability_reads
-from app.services import ctem_dependency_matches as dm
+from app.services.ctem.cases import dependency_matches as dm
 from app.services.ctem.cases import signal_admission, signal_record
 from app.services.ctem.core import package_urls
 from app.services.ctem.scoping import fix_resolution, pending_events

@@ -17,11 +17,12 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.services import ctem_code_findings, ctem_signals
-from app.services import ctem_signal_sources as sources
 from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals import source_paths
+from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.inventory.connectors import microsoft
 
 ORG = uuid.uuid4()

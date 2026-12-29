@@ -18,12 +18,12 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_cases_source as cases_source
-from app.services import ctem_remediation_decision as remediation
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signal_sources as sources
-from app.services import ctem_signals as signals
+from app.services.ctem.cases import case_rescope as rescope
+from app.services.ctem.cases import cases_source
+from app.services.ctem.decisions import remediation_decision as remediation
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import signal_sources as sources
+from app.services.ctem.signals import signals
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 11)

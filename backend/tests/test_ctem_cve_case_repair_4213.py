@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.cases import cve_case_repair
 
 NOW = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)

@@ -21,9 +21,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_cases as rules
-from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import gate_answers, relevance_record
+from app.services.ctem.decisions import gate_answer as answer
 from app.services.ctem.scoping import case_relevance
 from tests.test_ctem_case_tools import _Db, env  # noqa: F401
 from tests.test_ctem_gate_answer_by_meaning_6279 import _case, _decision, _Session

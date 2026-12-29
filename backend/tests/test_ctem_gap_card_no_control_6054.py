@@ -23,9 +23,9 @@ from typing import Any
 import pytest
 
 from app.agents import openaev_detection_desk as desk
-from app.services import ctem_cases_store as store
 from app.services import work_item_case_decision_fold as fold
-from app.services.ctem_detection_gap_merge import (
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases.detection_gap_merge import (
     UNDRAFTED_DONE_EFFECT,
     corrected_gap_ask,
     drafted_control,

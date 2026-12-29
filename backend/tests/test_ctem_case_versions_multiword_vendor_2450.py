@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_versions as versions
 from app.services.builtin_tools.ctem_read import empty_sections
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import inventory_rows, product_keys
 
 _SPLITS = [

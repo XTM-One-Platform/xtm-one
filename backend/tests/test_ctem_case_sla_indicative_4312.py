@@ -20,8 +20,8 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_stall as stall
 from app.services.ctem.cases import case_severity, risk_facts, scoping_verdicts
+from app.services.ctem.cases import case_stall as stall
 from app.services.ctem.scheduling import case_sweep
 from app.services.ctem.scoping import pending_events
 

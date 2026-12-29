@@ -19,9 +19,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_version_history as history
-from app.services import ctem_case_versions as versions
 from app.services.ctem.assets import case_flaw, inventory_rows
+from app.services.ctem.assets import case_version_history as history
+from app.services.ctem.assets import case_versions as versions
 
 T0 = datetime(2026, 12, 5, 19, 0, tzinfo=UTC)
 

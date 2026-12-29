@@ -18,8 +18,8 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services.ctem.cases import drift_titles, validation_record
-from app.services.ctem_exposure_hold import flag_listed
-from app.services.ctem_patch_case_title import set_case_title
+from app.services.ctem.cases.patch_case_title import set_case_title
+from app.services.ctem.scoping.exposure_hold import flag_listed
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration

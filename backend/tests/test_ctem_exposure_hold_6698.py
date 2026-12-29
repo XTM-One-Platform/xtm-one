@@ -10,13 +10,12 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import deliveries as openaev
-from app.services import ctem_exposure_hold as hold
-from app.services import ctem_exposure_read as read
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signals as signals
 from app.services.ctem.scoping import exposure_codes
-from app.services.ctem.signals import listed_assets
+from app.services.ctem.scoping import exposure_hold as hold
+from app.services.ctem.scoping import exposure_read as read
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.signals import listed_assets, signals
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.ctem.signals.listed_assets import OPEN_PORT_UNNAMED
 from app.services.organization import profile as oc
 from tests.ctem_related import echo

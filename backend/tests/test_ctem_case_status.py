@@ -19,8 +19,8 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CASE_STATES, CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
-from app.services import ctem_case_status as status
-from app.services import ctem_cases as rules
+from app.services.ctem.cases import case_status as status
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import exposure_paths, threat_package, ticket_record
 
 AGENT = str(uuid.uuid4())

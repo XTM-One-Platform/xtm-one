@@ -19,11 +19,10 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_case_gate_records as gate_records
-from app.services import ctem_case_status as case_status
-from app.services import ctem_gate_answer as answer
-from app.services.ctem.cases import gate_answers, open_gates, threat_package
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import case_status, gate_answers, open_gates, threat_package
+from app.services.ctem.decisions import case_gate_records as gate_records
+from app.services.ctem.decisions import gate_answer as answer
 
 NOW = datetime(2026, 12, 11, 6, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"

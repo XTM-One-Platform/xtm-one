@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
+from app.services.ctem.cases import case_rescope as rescope
 from app.services.ctem.cases import case_rescope_run
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _case, _Db, _inventory_signal, _record, world
 from tests.test_ctem_case_rescope_blind_spot_4216 import _agent_record, _agent_signal, _ctx, _gap_case
@@ -94,7 +94,7 @@ def held_world(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Simpl
         world.results[case.id] = item_result
         return [object()], []
 
-    from app.services import ctem_case_delete
+    from app.services.ctem.cases import case_delete as ctem_case_delete
     from app.services.ctem.scoping import pending_events
 
     monkeypatch.setattr(rescope, "_hosts", _hosts)

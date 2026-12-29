@@ -20,11 +20,11 @@ import pytest
 
 from app.agents import builtin_agents as ba
 from app.models.ctem_case import CtemCase
-from app.services import ctem_cases as rules
-from app.services import ctem_cases_store as store
-from app.services import ctem_reachability_control as reach
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases import close_cancel, validation_record
 from app.services.ctem.scoping import same_upgrade
+from app.services.ctem.validation import reachability_control as reach
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 SCAN = "openaev one-off nmap -Pn -sT sim-42: 22/tcp filtered, 3389/tcp filtered"

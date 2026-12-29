@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.github import dependabot_gone as gone
-from app.services import ctem_background_passes as passes
+from app.services.ctem.scheduling import background_passes as passes
 
 ORG = uuid.uuid4()
 REPO = "OpenCTI-Platform/opencti"

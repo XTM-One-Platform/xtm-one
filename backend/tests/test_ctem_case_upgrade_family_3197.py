@@ -73,6 +73,9 @@ class _Session:
     async def flush(self) -> None:
         return None
 
+    async def get(self, _model: object, case_id: object, **_options: object) -> CtemCase | None:
+        return next((c for c in self.cases if c.id == case_id), None)
+
     def begin_nested(self) -> contextlib.AbstractAsyncContextManager[None]:
         """A savepoint that keeps nothing apart: the fake has no transaction."""
         return contextlib.nullcontext()
@@ -100,14 +103,14 @@ def _opening_on(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         locks.append(key)
 
     async def route(*_a: object, **_k: object) -> object:
-        from app.services.ctem_case_owner import Route
+        from app.services.ctem.cases.case_owner import Route
 
         return Route()  # nobody to route to (#5271: a real empty route)
 
     async def not_resolved(*_a: object, **_k: object) -> bool:
         return False
 
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
 
     monkeypatch.setattr(opening_pause, "is_on", is_on)
     monkeypatch.setattr(opening_budget, "take_opening_token", take)

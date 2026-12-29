@@ -17,8 +17,8 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_stall as stall
 from app.services.ctem.cases import case_open, case_topics, decision_recheck
+from app.services.ctem.cases import case_stall as stall
 from app.services.ctem.scoping import pending_events, stale_decisions
 from tests.test_ctem_case_retarget_decisions_3484 import NOW, PAIRS, _apply_add_keys, _decision
 from tests.test_ctem_case_upgrade_family_3197 import _db, _Session, _signal
@@ -115,7 +115,7 @@ async def test_the_recompute_add_keys_path_queues_the_event_too(
     old: str,
     new: str,
 ) -> None:
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import cases_store as store
 
     family = f"upgrade:{repository or '-'}/{package}@"
     case = CtemCase(

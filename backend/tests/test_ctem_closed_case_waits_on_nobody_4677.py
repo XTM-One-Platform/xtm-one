@@ -16,10 +16,10 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_gate_answer as answer
+from app.services.ctem.cases import case_audit as audit
 from app.services.ctem.cases import close_cancel, gate_answers
-from app.services.ctem_cases_view import ViewerView, case_position
+from app.services.ctem.decisions import gate_answer as answer
+from app.services.ctem.reporting.cases_view import ViewerView, case_position
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 PERSON = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
@@ -144,7 +144,7 @@ async def test_the_close_answers_every_gate_still_waiting() -> None:
 
 @pytest.mark.asyncio
 async def test_cancel_on_close_pairs_the_waits(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_delete
+    from app.services.ctem.cases import case_delete as ctem_case_delete
 
     async def _cancel(*_a: Any, **_k: Any) -> tuple[list[Any], list[Any]]:
         return [], []
@@ -159,8 +159,8 @@ async def test_cancel_on_close_pairs_the_waits(monkeypatch: pytest.MonkeyPatch) 
 @pytest.mark.asyncio
 async def test_a_retired_asset_close_pairs_the_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     # Review of #4690: the retired-asset sweep and the drift close go through _cancel_decisions.
-    from app.services import ctem_case_asset_retire as retire
-    from app.services import ctem_case_delete
+    from app.services.ctem.cases import case_asset_retire as retire
+    from app.services.ctem.cases import case_delete as ctem_case_delete
 
     async def _cancel(*_a: Any, **_k: Any) -> tuple[list[Any], list[Any]]:
         return [], []

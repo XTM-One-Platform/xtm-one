@@ -18,10 +18,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_audit as audit
-from app.services import ctem_case_status as case_status
-from app.services import ctem_cases_view as view_of
-from app.services.ctem.cases import gate_answers, threat_package
+from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases import case_status, gate_answers, threat_package
+from app.services.ctem.reporting import cases_view as view_of
 
 GATE = "ctem.remediation.decision"
 OWNER = str(uuid.UUID(int=7))

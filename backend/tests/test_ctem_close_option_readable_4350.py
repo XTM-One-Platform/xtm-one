@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 
 from app.models.work_item import WorkItem
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_drift_declared as drift
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_drift_declared as drift
 from app.services.ctem.risks import close_reasons
 from app.services.decision_ask import unreadable_reasons
 from app.services.work_item_ask_backfill import card_unreadable

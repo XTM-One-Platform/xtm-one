@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_cases_refresh as refresh
+from app.services.ctem.cases import cases_refresh as refresh
 
 
 class FakeRedis:
@@ -135,7 +135,7 @@ async def test_scheduled_pass_recomputes_as_each_identity_once_per_interval(redi
         calls.append((organization_id, user_id, vertical))
         return {"applied": user_id == "a", "missing": [] if user_id == "a" else ["openaev"]}
 
-    import app.services.ctem_cases_source as source
+    import app.services.ctem.cases.cases_source as source
 
     monkeypatch.setattr(refresh, "pass_identities", identities)
     monkeypatch.setattr(refresh, "interval_minutes", minutes)
@@ -166,7 +166,7 @@ async def test_a_purge_without_resync_holds_the_scheduled_and_page_open_recomput
         calls.append(user_id)
         return {"applied": True, "missing": []}
 
-    import app.services.ctem_cases_source as source
+    import app.services.ctem.cases.cases_source as source
 
     monkeypatch.setattr(refresh, "pass_identities", identities)
     monkeypatch.setattr(refresh, "interval_minutes", minutes)
@@ -194,7 +194,7 @@ async def test_scheduled_pass_goes_on_when_one_identity_fails(redis, monkeypatch
             raise RuntimeError("source down")
         return {"applied": True}
 
-    import app.services.ctem_cases_source as source
+    import app.services.ctem.cases.cases_source as source
 
     monkeypatch.setattr(refresh, "pass_identities", identities)
     monkeypatch.setattr(refresh, "interval_minutes", minutes)
@@ -212,7 +212,7 @@ async def test_two_concurrent_recomputes_of_one_organization_never_both_write(
     import asyncio
     from typing import Any, cast
 
-    import app.services.ctem_cases_source as source
+    import app.services.ctem.cases.cases_source as source
 
     no_db = cast(Any, None)
     org = uuid.uuid4()

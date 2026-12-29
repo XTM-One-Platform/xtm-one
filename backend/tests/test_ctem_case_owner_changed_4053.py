@@ -20,10 +20,10 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_routing as routing
-from app.services import ctem_cases_store as store
 from app.services import platform_events as pe
 from app.services.ctem.cases import case_publish, case_topics, fleet_switches
+from app.services.ctem.cases import case_routing as routing
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.scoping import pending_events
 from tests.test_ctem_loop_close_cancels_work_3337 import NOW, _case
 from tests.test_ctem_recompute_close_cancels_work_3560 import _Db

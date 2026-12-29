@@ -23,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_background_passes as passes
+from app.services.ctem.scheduling import background_passes as passes
 from app.services.ctem.scheduling import case_sweep, pass_budget
 from app.services.ctem.scoping import pending_events
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
@@ -54,7 +54,8 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
 def world(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     """``_case_sweep`` with a catch-up that ignores its deadline and spends the whole pass budget."""
     from app.core import database
-    from app.services import coordination_retention, ctem_case_routing
+    from app.services import coordination_retention
+    from app.services.ctem.cases import case_routing as ctem_case_routing
     from app.services.ctem.scoping import parked_recheck
 
     state: dict[str, Any] = {"ran": [], "rechecks": 0, "released": 0, "catch_up_seconds": 0.06}
@@ -128,7 +129,7 @@ async def test_a_sweep_given_min_steps_runs_them_past_its_deadline(
 
 async def test_catch_up_with_a_past_deadline_returns_without_work(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core import database
-    from app.services import ctem_case_routing as routing
+    from app.services.ctem.cases import case_routing as routing
 
     def no_session() -> Any:
         raise AssertionError("a catch-up past its deadline opens no session")
@@ -142,7 +143,7 @@ async def test_catch_up_with_a_past_deadline_returns_without_work(monkeypatch: p
 async def test_a_forced_step_reads_a_short_floor_past_the_deadline_and_an_unforced_one_the_deadline(
     monkeypatch: pytest.MonkeyPatch, redis: _Redis
 ) -> None:
-    from app.services import ctem_case_drift_declared as drift
+    from app.services.ctem.cases import case_drift_declared as drift
 
     seen: list[float | None] = []
 
@@ -180,7 +181,9 @@ async def test_a_complete_sweep_counts_every_step(monkeypatch: pytest.MonkeyPatc
 async def test_a_complete_sweep_with_nothing_to_do_is_still_logged(
     monkeypatch: pytest.MonkeyPatch, world: dict[str, Any], caplog: Any
 ) -> None:
-    from app.services import ctem_cases_store, ctem_decision_groups, ctem_retest_launches
+    from app.services.ctem.cases import cases_store as ctem_cases_store
+    from app.services.ctem.decisions import decision_groups as ctem_decision_groups
+    from app.services.ctem.validation import retest_launches as ctem_retest_launches
 
     async def idle(*_a: Any, **_k: Any) -> dict[str, int]:
         return {"opened": 0, "steps_done": len(case_sweep.SWEEP_STEPS)}

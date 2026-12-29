@@ -25,7 +25,7 @@ import pytest
 from sqlalchemy import Table
 from sqlalchemy.dialects import postgresql
 
-from app.services import ctem_cases_source as source
+from app.services.ctem.cases import cases_source as source
 
 ORG = uuid.uuid4()
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
@@ -133,7 +133,7 @@ async def test_no_id_reads_nothing() -> None:
 
 
 async def test_without_a_right_only_the_viewers_own_signals_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     async def group_right(_db: Any, _user_id: object) -> str | None:
         return None

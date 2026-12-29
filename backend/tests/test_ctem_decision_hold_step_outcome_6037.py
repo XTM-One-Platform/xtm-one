@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_stall as stall
+from app.services.ctem.cases import case_stall as stall
 from app.services.ctem.cases import change_record, risk_facts
 
 if TYPE_CHECKING:
