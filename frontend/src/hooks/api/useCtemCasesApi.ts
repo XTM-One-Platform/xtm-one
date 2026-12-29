@@ -28,7 +28,7 @@ export const CTEM_CASE_STATES = [
   "accepted_risk",
 ] as const;
 export type CtemCaseState = (typeof CTEM_CASE_STATES)[number];
-/** How a case came to be (`ctem_case_delete.origin`, #1723): a signal, a split, or a source read before signals. */
+/** How a case came to be (`case_delete.origin`, #1723): a signal, a split, or a source read before signals. */
 export type CtemCaseOpenedBy = "signal" | "split" | "legacy";
 /** The statuses a case is still worked in (an SLA runs, a new signal joins it): backend OPEN_STATES. */
 export const CTEM_OPEN_CASE_STATES = ["new", "analyzing", "waiting_decision", "remediating", "validating"] as const;
@@ -74,7 +74,7 @@ export type CtemCasePriority = "critical" | "high" | "medium" | "low";
 /** The severity words an advisory gives (#4362), lowest first. */
 export type CtemAdvisorySeverity = "low" | "medium" | "high" | "critical";
 
-/** A case as one list row (`summary` in backend/app/services/ctem_cases_view.py). */
+/** A case as one list row (`summary` in backend/app/services/ctem/reporting/cases_view.py). */
 export interface CtemCaseSummary {
   id: string;
   title: string;
@@ -228,7 +228,7 @@ export interface CtemCaseTitleVersionGap {
   fixes: string[];
 }
 
-/** A case's place in the catch-up backlog (`ctem_case_routing.catch_up_places`, #2345). */
+/** A case's place in the catch-up backlog (`case_routing.catch_up_places`, #2345). */
 export interface CtemCaseCatchUp {
   /** 1: asked by the next pass. */
   position: number;
@@ -244,10 +244,10 @@ export interface CtemCaseCatchUp {
   asked_before: number;
 }
 
-/** Where a synced ticket stands against its case (backend ctem_case_loop.TICKET_SYNC_STATES, #917). */
+/** Where a synced ticket stands against its case (backend ticket_record.TICKET_SYNC_STATES, #917). */
 export type CtemTicketSyncState = "linked" | "in_sync" | "out_of_date" | "error";
 
-/** A ticket reference on a case (`case.tickets`, backend ctem_case_loop.record_ticket). */
+/** A ticket reference on a case (`case.tickets`, backend ticket_record.record_ticket). */
 export interface CtemCaseTicket {
   integration: string;
   key: string;
@@ -267,7 +267,7 @@ export interface CtemCaseTicket {
     priority?: string;
     error?: string;
     fix?: string;
-    /** The stable code of the fix (backend ctem_ticketing.FIX_CODES): the UI words it in the reader's language. */
+    /** The stable code of the fix (backend ticketing.FIX_CODES): the UI words it in the reader's language. */
     fix_code?: string;
     /** A creation that failed after the Mobilize decision (#2888): no key yet, retried by the scheduled pass. */
     pending_create?: boolean;
@@ -505,7 +505,7 @@ export interface CtemCaseRisk {
   repriced_at?: string | null;
 }
 
-/** One labelled data store behind an asset group, and why it maps there (#3879, `ctem_data_context.suggest_for_groups`). */
+/** One labelled data store behind an asset group, and why it maps there (#3879, `data_context.suggest_for_groups`). */
 interface CtemDataContextEvidence {
   store: string;
   store_id?: string;
@@ -536,7 +536,7 @@ interface CtemDataContextNotMapped {
   labels: string[];
 }
 
-/** The newest suggestion recorded on the case (`ctem_data_context_loop.suggest`, read by the case sweep, #5473). */
+/** The newest suggestion recorded on the case (`data_context_loop.suggest`, read by the case sweep, #5473). */
 export interface CtemDataContextSuggestion {
   provider: string;
   groups: Record<string, CtemDataContextGroupSuggestion>;
@@ -555,7 +555,7 @@ export interface CtemDataContextConfirmedGroup {
   classification: string | null;
 }
 
-/** The owner's confirmation, written to the OpenCRQ scenario (`ctem_data_context_loop.confirm`). */
+/** The owner's confirmation, written to the OpenCRQ scenario (`data_context_loop.confirm`). */
 interface CtemDataContextConfirmation {
   scenario_id: string;
   groups: CtemDataContextConfirmedGroup[];
@@ -616,7 +616,7 @@ export interface CtemCaseThreatPackage {
   at: string | null;
 }
 
-/** One version of an upgrade case's product on the assets (backend ctem_case_versions.running_versions, #1252). */
+/** One version of an upgrade case's product on the assets (backend case_versions.running_versions, #1252). */
 export interface CtemCaseRunningVersion {
   /** The version string, or "unknown" when a source reports the product without one. */
   version: string;
@@ -758,7 +758,7 @@ export interface CtemRelevanceFactor {
 export type CtemRelevanceRule = "score_bar" | "pir_bar" | "exploited_exposed";
 
 /**
- * What the relevance panel shows (#5355, backend ctem_case_loop.relevance_explained): the structured
+ * What the relevance panel shows (#5355, backend relevance_record.relevance_explained): the structured
  * record written with the scoping verdict, never a note's words. `factors` null on a record written
  * before they were.
  */
@@ -807,7 +807,7 @@ interface CtemCaseExposureSource {
 
 /**
  * What the agent read for the newest exposure verdict (#5355, `exposure_read_of` in
- * backend/app/services/ctem_cases_view.py): `recorded` false for a verdict written without it.
+ * backend/app/services/ctem/reporting/cases_view.py): `recorded` false for a verdict written without it.
  */
 export interface CtemCaseExposureRead {
   recorded: boolean;
@@ -816,7 +816,7 @@ export interface CtemCaseExposureRead {
   at: string;
 }
 
-/** A detection rule the detection desk drafted on a case (backend ctem_cases_view.detection_rules_of, #5194). */
+/** A detection rule the detection desk drafted on a case (backend cases_view.detection_rules_of, #5194). */
 export interface CtemCaseDetectionRule {
   /** The detection gap it was drafted for. */
   key: string | null;
@@ -864,7 +864,7 @@ export interface CtemCaseAssetSource {
   proven_at?: string | null;
 }
 
-/** #6338: the one state of a case asset row (`ctem_case_asset_table.row_state`), worst first. */
+/** #6338: the one state of a case asset row (`case_asset_table.row_state`), worst first. */
 export type CtemCaseAssetRowState =
   | "exposed"
   /** #6632: a source stopped listing the finding while the device sent it no newer data. */
@@ -932,7 +932,7 @@ interface CtemCaseAssetValidated {
   unsettled_by?: string[];
 }
 
-/** #6723: a reading below the fix that is no longer current (`ctem_old_reading.judge`). */
+/** #6723: a reading below the fix that is no longer current (`old_reading.judge`). */
 interface CtemCaseAssetOldReading {
   at: string;
   sources: string[];
@@ -986,9 +986,6 @@ interface CtemCaseAssetClosing {
   case_dropped?: number;
   /** #6385: the devices of the case past the read's cap: no row lists them and nothing read them. */
   not_listed?: number;
-  /** #7276: the devices the case's pending evidence requests ask about, and those of them with no data. Absent on an older API. */
-  asked?: number;
-  asked_no_data?: number;
 }
 
 /** #6307: one asset of a case, the one row of the case page's asset table. */
@@ -1083,8 +1080,6 @@ export interface CtemCaseAssetTable {
   joined_count?: number;
   finding_only_count?: number;
   validation_only_count?: number;
-  /** #7276: at least how many devices the scope gate matched by software name, when the rows are a sample of them; else null. */
-  matched_at_least?: number | null;
 }
 
 export interface CtemCaseProvenance {
@@ -1134,7 +1129,7 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   /** Null before scoping wrote a verdict; absent on an older API. */
   scoping?: CtemCaseScoping | null;
   /**
-   * #6024: the PIR match the case's signals were opened on (backend ctem_cases_view.with_opening_pir): the PIR,
+   * #6024: the PIR match the case's signals were opened on (backend cases_view.with_opening_pir): the PIR,
    * its name when stored, the score at delivery, the PIR's bar and the matched entity. Null when no signal
    * carries a PIR read; absent on an older API.
    */
@@ -1196,7 +1191,7 @@ export interface CtemCaseOwnerTeam {
 }
 
 /**
- * How a case's owner was found (backend ctem_case_owner.owner_details, #2571). `asset`: the owner
+ * How a case's owner was found (backend case_owner.owner_details, #2571). `asset`: the owner
  * set on the assets themselves (#5148); `primary_asset` is only read from cases routed before #5148.
  */
 export type CtemCaseOwnerBasis =
@@ -1217,10 +1212,10 @@ export interface CtemCaseOwnerContributor {
   group?: string | null;
 }
 
-/** The status of a gate record (`ctem_case_gate_records.STATUSES`). */
+/** The status of a gate record (`case_gate_records.STATUSES`). */
 export type CtemCaseGateStatus = "waiting" | "answered" | "passed_automatically" | "expired" | "cancelled";
 
-/** Why a gate ran without a person (`ctem_case_gate_records.REASON_KINDS`). */
+/** Why a gate ran without a person (`case_gate_records.REASON_KINDS`). */
 type CtemCaseGateReasonKind =
   | "runbook"
   | "within_threshold"
@@ -1237,7 +1232,7 @@ export interface CtemCaseGateRecipient {
 }
 
 /**
- * The decision record of one gate (#1518, `ctem_case_gate_records.resolve`):
+ * The decision record of one gate (#1518, `case_gate_records.resolve`):
  * the decision row joined with the case's `gate` events, so an answered
  * decision reads as answered even before the case recorded it.
  */
@@ -1283,7 +1278,7 @@ export interface CtemCaseGateRecord {
   } | null;
 }
 
-/** One open decision card of a case keyed outside the gate catalog (#5740, `ctem_gate_order.case_decisions`). */
+/** One open decision card of a case keyed outside the gate catalog (#5740, `gate_order.case_decisions`). */
 export interface CtemCaseDecisionCard {
   work_item_id: string;
   key: string;
@@ -1389,7 +1384,7 @@ export function cachedCaseSummary(list: CtemCaseList | undefined, id: string | u
   return id ? list?.cases?.find((c) => c.id === id) : undefined;
 }
 
-/** Most cases one `GET /ctem-cases` page returns (`MAX_PAGE` in backend/app/services/ctem_cases_store.py). */
+/** Most cases one `GET /ctem-cases` page returns (`MAX_PAGE` in backend/app/services/ctem/cases/cases_store.py). */
 export const CTEM_CASES_PAGE = 200;
 
 /**
@@ -1834,7 +1829,7 @@ export function useCtemCaseRuns(id: string | undefined, enabled: boolean) {
   });
 }
 
-/** Why no chat about a case can open (backend `ctem_case_chat.REASONS`, #4629). */
+/** Why no chat about a case can open (backend `case_chat.REASONS`, #4629). */
 export type CtemCaseChatReason = "no_owner" | "no_orchestrator" | "agent_unavailable" | "chat_disabled";
 
 /** Who a chat about a case opens with: the owning fleet's orchestrator, or why none can (#4629). */
@@ -1949,7 +1944,7 @@ export function useBulkUpdateCtemCases() {
   });
 }
 
-/** What one case delete removes (`CaseDeletion.summary` in backend/app/services/ctem_case_delete.py, #1723). */
+/** What one case delete removes (`CaseDeletion.summary` in backend/app/services/ctem/cases/case_delete.py, #1723). */
 interface CtemCaseDeletion {
   id: string;
   title: string;

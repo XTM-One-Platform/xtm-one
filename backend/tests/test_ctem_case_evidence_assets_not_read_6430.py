@@ -15,16 +15,16 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_gate_order as gate_order
+from app.services.ctem.assets import case_assets
+from app.services.ctem.decisions import gate_order
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 
 T0 = datetime(2026, 12, 21, 8, 0, tzinfo=UTC)
 
 
-def _request(assets: str, status: str = "open", minutes: int = 0, what: str = "Confirm") -> Any:
+def _request(assets: str, status: str = "open", minutes: int = 0) -> Any:
     return SimpleNamespace(
-        kind="evidence_request", to_value=status, reason=what, evidence=assets, at=T0 + timedelta(minutes=minutes)
+        kind="evidence_request", to_value=status, reason="Confirm", evidence=assets, at=T0 + timedelta(minutes=minutes)
     )
 
 
@@ -51,9 +51,7 @@ def test_the_case_read_names_the_open_requests_parts_once_and_not_the_answered_o
     events = [
         _request("all developer laptops, host-1"),
         _request("All  developer laptops", minutes=1),
-        # Another request, answered: an answer clears the request that names the same thing (#7276).
-        _request("the old server", minutes=1, what="Confirm the owner"),
-        _request("the old server", status="answered", minutes=2, what="Confirm the owner"),
+        _request("the old server", status="answered", minutes=2),
     ]
     assert case_assets.decision_parts_not_read(events) == ["all developer laptops"]
     assert case_assets.decision_hosts(events) == ["host-1"]
