@@ -2337,6 +2337,7 @@ def _archive_clause() -> Any:
     rolled_into = exists(
         select(source.id).where(
             source.status == SHARED_STATE_ACTIVE_STATUS,
+            source.retention.is_not(None),
             source.retention["archive_key"].as_string() == SharedState.key,
             beside,
         )
