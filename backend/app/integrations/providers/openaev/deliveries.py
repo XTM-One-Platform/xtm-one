@@ -19,7 +19,7 @@ from app.services.ctem_exposure_read import PORT_FINDING_TYPES, host_key, parse_
 from ._common import aev_ui_url
 
 if TYPE_CHECKING:
-    from app.services.ctem_signal_listeners import Listener
+    from app.services.ctem.signals.listener import Listener
 
 
 def _text(value: object) -> str:

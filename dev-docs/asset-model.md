@@ -741,7 +741,7 @@ at the end of every rebuild, and of every row write that replaces or writes an a
   ecosystems are two software, each with its own versions and asset counts. A record stored before the ecosystem
   was a key is split by the next rebuild (`ensure_built` probes for one). `get_software` takes `npm:tar` or a purl;
   an ambiguous bare name answers its candidates. The vendor key is the folded publisher (#4119,
-  `ctem_case_versions.publisher_key`): `Google LLC`, `Google, LLC` and `Google` are one software, and an empty
+  `inventory_rows.publisher_key`): `Google LLC`, `Google, LLC` and `Google` are one software, and an empty
   vendor joins the single record of the same product and ecosystem whose vendor is known (two publishers sharing
   a product name stay two). Twins synced before the fold are merged by the next rebuild (`ensure_built` probes
   with `has_unfolded_publisher_record`): a hand-typed record is kept first, else the one already keyed by the

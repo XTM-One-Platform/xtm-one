@@ -24,7 +24,7 @@ Every reader writes first, then routes:
   `exposure_findings.rows_of_read` builds the rows from the same
   `FindingSpec.fields` the signal uses, `exposure_findings.record` upserts them
   before the routing check.
-- Webhook deliveries through `ctem_signal_listeners.note_event`: the intake is
+- Webhook deliveries through `source_events.note_event`: the intake is
   checked first, the routing next; the finding the delivery carries is written
   either way (`_keep_finding`), a resync replay writes nothing: what a source still
   lists is read by its own pass (#6867, below). The asset is the

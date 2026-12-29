@@ -33,7 +33,7 @@ This read follows names. It does not see a module loaded from a string, or a fun
 
 The `assets` cut moved 94 definitions, not the 140 simulated. `ctem_case_asset_table.py` reads cases, so it belongs to `cases` whole: only its 16 definitions about products and findings came down, and the case code it reads stays where it is.
 
-The `signals` cut moved 80 definitions. The records of a pass and the Redis client went to `core`, the versions a signal states to `assets`: they read nothing higher, so the layers below `cases` can use them too. One constant is left for `signals`, `ctem_analyst_mark.MARKED_TYPE`: `ctem_signal_inbox.record` reads that module too, so the import stays until `record` moves to `cases`.
+The `signals` cut moved 80 definitions. The records of a pass and the Redis client went to `core`, the versions a signal states to `assets`: they read nothing higher, so the layers below `cases` can use them too. One constant is left for `signals`, `analyst_mark.MARKED_TYPE`: `inbox_drain.record` reads that module too, so the import stays until `record` moves to `cases`.
 
 ## Layers, lowest first
 

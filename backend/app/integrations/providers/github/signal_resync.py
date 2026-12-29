@@ -11,8 +11,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core import egress
-from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
+from app.services.ctem.cases import source_events
 
 from . import _common as github
 
@@ -195,7 +195,7 @@ async def resync_signals(
     ``scope``; every replayed delivery is marked a replay (``replay=True``) so its signal does
     not read as a live delivery, the listener's source key kept for the exclusions.
     """
-    notify = note or listeners.note_event
+    notify = note or source_events.note_event
     windows = windows or resync.default_spans()
     out = resync.route_counts(_KEY, windows)
     since = resync.window_start(now or datetime.now(UTC), windows.get(_KEY))

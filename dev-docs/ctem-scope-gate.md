@@ -141,7 +141,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   stored decision's list is read without one, so older cases need no backfill.
   At the case read, an identifier the inventory matcher answers ambiguous (two
   unreconciled records of one device hold it) folds as the alias of the one
-  candidate the same issue already names (`ctem_case_assets.settle_ambiguous`);
+  candidate the same issue already names (`ambiguous_names.settle_ambiguous`);
   with none, or several, it stays unresolved, never guessed.
 - Findings that carry their source's own ids (#6672, `ctem_finding_subject`): the
   provider declares the module that reads them (`finding_subject`, #6760). Aikido's
@@ -751,7 +751,7 @@ one has none; products and links stay those of the linked record. `load_index` r
 at most, one array parameter each (a fourth when it is narrowed to one primary asset).
 
 A name several merged assets hold is ambiguous and lends no link by itself (`PrimaryAssetIndex.named`, the rule of the
-host join, `ctem_case_assets.settle_ambiguous`): it names the asset another key of the signal names with certainty (an
+host join, `ambiguous_names.settle_ambiguous`): it names the asset another key of the signal names with certainty (an
 external id, device id, serial, MAC address or a name of its own), or all of its holders when each of them reaches a
 primary asset. Otherwise, when the primary asset left out would have passed the policy, the decision is `to_validate`
 with `reason_code` `asset_name_shared` (`reason_params`: `name`, `assets`) and `reconcile.shared_asset_names` lists
@@ -859,7 +859,7 @@ capped at the finding's own (critical P1, high P2, else P3; none stated: P3),
 `severity_capped_by` `finding_severity_inferred_link`.
 
 A weakness opens one case per remediation, never one per host
-(`ctem_case_loop.finding_family_fix`): a `vulnerability` / `weakness` finding
+(`finding_families.finding_family_fix`): a `vulnerability` / `weakness` finding
 keys on its weakness, never its host, port or certificate
 (`finding_family_of_value`: a TLS-PQC id anywhere in the value, else the
 trailing bracketed tag such as `[key below transition floor]`, else the value),

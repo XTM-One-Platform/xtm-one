@@ -323,11 +323,11 @@ BACKOFF_SECONDS = 3600
 async def sync_securityscorecard(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, int]:
     """Read every connected SecurityScorecard integration not taken off the source and record its ratings."""
     from app.services import ctem_code_findings
-    from app.services.ctem.sources import connected
+    from app.services.ctem.surface import connected as ctem_connected
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     tracked: dict[str, TrackedOrganization] | None = None
-    async for source in connected.walk(db, PROVIDER, organization_id):
+    async for source in ctem_connected.walk(db, PROVIDER, organization_id):
         integration_id = source.integration_id
         if not source.token:
             counts["failed"] += 1

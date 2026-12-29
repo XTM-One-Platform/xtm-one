@@ -14,8 +14,8 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
+from app.services.ctem.cases import source_events
 
 from ._common import _api, _headers, _search_body, finding_with_source, inject_source, parse_finding
 from .deliveries import finding_label, finding_meta
@@ -179,7 +179,7 @@ async def resync_signals(
     with its reason when that source is off on path 5; a refused read is one error line
     for its integration, the other integrations and routes go on.
     """
-    notify = note or listeners.note_event
+    notify = note or source_events.note_event
     open_connection = connect or functools.partial(openaev_connection, sessions, actor_id=actor_id)
     request = api or _api
     windows = windows or resync.default_spans()

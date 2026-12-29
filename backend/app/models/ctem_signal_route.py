@@ -9,7 +9,7 @@ only when a person routed it there.
 
 - One row per ``(organization_id, trigger_path, source_key, integration_id)``.
 - ``source_key`` is ``provider:kind`` or ``provider:kind:name``
-  (``services/ctem_signal_sources.source_key``).
+  (``services/source_paths.source_key``).
 - ``integration_id`` is one integration id, ``oauth_default`` for the provider's
   OAuth default app, or ``""``: every integration of the source.
 - ``origin`` says who wrote it: ``person`` (the configuration pages), or

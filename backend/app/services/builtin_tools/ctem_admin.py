@@ -170,9 +170,10 @@ def _uuid(value: object) -> uuid.UUID | None:
 async def purge_running() -> bool:
     """Whether a purge job runs now: its status reads ``running`` or signal intake is paused."""
     from app.services import ctem_signal_purge as purge
+    from app.services.ctem.cases import intake_pause
 
     status = await purge.read_status()
-    return bool((status or {}).get("state") == "running" or await purge.intake_paused())
+    return bool((status or {}).get("state") == "running" or await intake_pause.intake_paused())
 
 
 async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
@@ -241,6 +242,7 @@ async def cancellable_passes(only: str | None = None) -> dict[str, dict[str, Any
     of the rolling hour (``None`` when none); *only* keeps one id."""
     from app.services import ctem_background_passes as passes
     from app.services import ctem_pass_runs
+    from app.services.ctem.scheduling import pass_budget
 
     ids = {k: v for k, v in passes.pass_ids().items() if only is None or k == only}
     cancelled = await passes.cancelled_passes(tuple(ids.values()))
@@ -249,7 +251,7 @@ async def cancellable_passes(only: str | None = None) -> dict[str, dict[str, Any
             "display_name": display,
             "tracked": pass_id in ctem_pass_runs.PASS_NAMES,
             "budget_seconds": passes.pass_budget(display),
-            "grace_seconds": passes.PASS_GRACE_SECONDS,
+            "grace_seconds": pass_budget.PASS_GRACE_SECONDS,
             "cancelled_last_hour": cancelled.get(display),
         }
         for pass_id, display in ids.items()
@@ -558,7 +560,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         """``POST /ctem-signals/attack-surface/reraise-baseline`` for an agent (#3079)."""
         from app.core.database import async_session
         from app.services import ctem_attack_surface
-        from app.services import ctem_case_loop as case_loop
+        from app.services.ctem.cases import case_publish
 
         if not dry_run and await purge_running():
             return PURGE_RUNNING
@@ -578,7 +580,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the re-raise could not run right now. Say so; do not guess its outcome."
         pending = result.pop("pending", None)
         if pending is not None:
-            await case_loop.publish_pending(pending)
+            await case_publish.publish_pending(pending)
         return _dump({"pass": RERAISE, **result})
 
     async def _findings_reader(integration_id: str = "") -> str:
@@ -663,9 +665,10 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
 
     async def _evaluate(signal_id: str = "", state: str = "", limit: int = 0, cursor: str = "") -> str:
         from app.core.database import async_session
-        from app.services import ctem_case_loop as case_loop
         from app.services import ctem_scope_gate_store as scope_gate
         from app.services import ctem_signals as signals
+        from app.services.ctem.cases import case_publish
+        from app.services.ctem.scoping import pending_events
 
         sid = _uuid(signal_id)
         if signal_id and sid is None:
@@ -675,7 +678,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 user, org_id, fact = await _admin(db)
                 if fact or org_id is None:
                     return fact
-                pending = case_loop.PendingEvents()
+                pending = pending_events.PendingEvents()
                 if sid is None:
                     try:
                         # #2882: one page under a deadline; the caller loops on next_cursor.
@@ -691,7 +694,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     except ValueError as exc:
                         return f"Refused: {exc}. Nothing was evaluated."
                     await db.commit()
-                    await case_loop.publish_pending(pending)
+                    await case_publish.publish_pending(pending)
                     return _dump(page)
                 row = await signals.get_signal(db, sid, organization_id=org_id, recorded_by=None)
                 if row is None:
@@ -704,7 +707,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 if decision is None:
                     return "Refused: this signal opened a case; the case step owns it now. Nothing was evaluated."
                 await db.commit()
-                await case_loop.publish_pending(pending)
+                await case_publish.publish_pending(pending)
                 return _dump({"evaluated": 1, "signal": signals.to_dict(row)})
         except Exception:
             logger.warning("CTEM signal evaluation failed", exc_info=True)
@@ -775,14 +778,15 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     async def _repair(kind: str = "", dry_run: Any = True) -> str:
         """The attack-surface repair routes for an agent (#4249): same functions, dry run unless told."""
         from app.core.database import async_session
-        from app.services import ctem_attack_surface, ctem_case_assets, ctem_family_key_repair
+        from app.services import ctem_attack_surface, ctem_family_key_repair
+        from app.services.ctem.cases import asset_alias_repair
 
         repairs = {
             "rolled_back_case_opened": ctem_attack_surface.repair_rolled_back_case_opened,
             "new_hosts": ctem_attack_surface.repair_partial_read_new_hosts,
             # #4295, #4351: open cases folding one inventory asset named twice at read; nothing is stored,
             # apply refreshes their cached views and answers a post_check.
-            "case_asset_aliases": ctem_case_assets.repair_case_asset_aliases,
+            "case_asset_aliases": asset_alias_repair.repair_case_asset_aliases,
             "split_family_keys": ctem_family_key_repair.repair_split_family_keys,
         }
         wanted = str(kind or "").strip()

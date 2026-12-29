@@ -214,11 +214,11 @@ No polling page and no new channel: the loop rides the activity stream
   `["ctem-cases", "list"]`, `["ctem-cases", "case", id]` and
   `["ctem-signals", "case", id]` (the "Opened by" card) and nothing else, so
   a busy pipeline does not refresh every query of the page.
-- **Writers**: `services/ctem_signals.record_signal` (and the decision and
+- **Writers**: `services/signal_record.record_signal` (and the decision and
   case writers after it) publish after the commit, best effort with a 2 s
   timeout like `scheduled_work_items`; a publish failure never fails the
   write. Target: a recorded signal shows in Live activity within 2 s. The case
-  writers of `services/ctem_case_loop.py` collect one frame per case open,
+  writers of `services/ctem/cases/` collect one frame per case open,
   signal join, validation and SLA breach on their `PendingEvents` and
   `publish_pending` sends them after the caller's commit (a rolled-back
   signal drops its frames with its events).

@@ -795,8 +795,9 @@ async def apply_delivery(integration_id: str, payload: Any) -> SyncOutcome | Non
     Never raises: a failure is logged and the next ``sync_cases`` pull applies the status.
     """
     from app.core.database import async_session
-    from app.services import ctem_case_loop as case_loop
     from app.services import ctem_ticketing
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
     issue = payload.get("issue") if isinstance(payload, dict) else None
     if not isinstance(issue, dict):
@@ -811,7 +812,7 @@ async def apply_delivery(integration_id: str, payload: Any) -> SyncOutcome | Non
     category = str((status.get("statusCategory") or {}).get("key") or "")
     raw_resolution = fields.get("resolution")
     resolution = str(raw_resolution.get("name") or "") if isinstance(raw_resolution, dict) else ""
-    pending = case_loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     try:
         async with async_session() as db:
             outcome = await ctem_ticketing.apply_inbound_status(
@@ -827,7 +828,7 @@ async def apply_delivery(integration_id: str, payload: Any) -> SyncOutcome | Non
             if outcome is None:
                 return None
             await db.commit()
-        await case_loop.publish_pending(pending)
+        await case_publish.publish_pending(pending)
         return outcome
     except Exception:
         logger.warning("CTEM ticket status from a Jira delivery left to the sync pull", exc_info=True)

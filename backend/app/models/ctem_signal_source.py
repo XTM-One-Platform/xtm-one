@@ -2,7 +2,7 @@
 
 """Platform signal sources: the objects a source platform calls XTM One through (#2434).
 
-A source of a trigger path (``services/ctem_signal_sources.PATH_SOURCES``) that
+A source of a trigger path (``services/source_paths.PATH_SOURCES``) that
 XTM One provisions in the source platform (the OpenAEV listener, the OpenCTI
 PIR playbook, the OpenCTI live listener) is one row per ``(provider, kind,
 integration_id)``. It is a platform object, never held by a fleet assignment:

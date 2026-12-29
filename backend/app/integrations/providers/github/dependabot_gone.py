@@ -30,7 +30,7 @@ This pass reads, once a day, each open case member a Dependabot signal holds:
 - each CLOSED member of an open case, or of a case resolved by a source close,
   whose alert number is in that open listing reopens (#4363): GitHub reopened
   the alert and the delivery was missed or predates the reopen path
-  (``ctem_case_loop.reopen_signal_members``), so no operator acts;
+  (``member_reopen.reopen_signal_members``), so no operator acts;
 - except an archived repository (#4330): GitHub answers its listing 403 "Dependabot
   alerts are not available for archived repositories". When the inventory record
   of the repository carries the lifecycle tag ``archived`` (#4186), each member
@@ -38,7 +38,7 @@ This pass reads, once a day, each open case member a Dependabot signal holds:
   time) and no error is counted; without that tag nothing closes, as before.
 
 Reads only (the Dependabot alerts REST API); nothing is written to GitHub. The
-close goes through ``ctem_case_loop.close_signal_members``, so a case whose last
+close goes through ``member_close.close_signal_members``, so a case whose last
 open member closes is resolved on a provider re-scan, as for any close at source.
 """
 
@@ -135,7 +135,7 @@ class Close:
     evidence: str = ""
 
 
-#: The evidence of a member closed because its repository is archived (``ctem_case_asset_retire.ARCHIVED``).
+#: The evidence of a member closed because its repository is archived (``close_reasons.ARCHIVED``).
 ARCHIVED_EVIDENCE = "asset archived"
 
 
@@ -408,12 +408,13 @@ async def archived_reason(db: AsyncSession, organization_id: uuid.UUID, reposito
     record of the repository carries a lifecycle tag; an activity status alone never counts.
     """
     from app.services import ctem_case_asset_retire as retire
+    from app.services.ctem.risks import close_reasons
 
     key = retire.subject_key(repository)
     hit = (await retire._retired(db, organization_id, [key])).get(key)
-    if hit is None or hit.evidence != retire.ARCHIVED:
+    if hit is None or hit.evidence != close_reasons.ARCHIVED:
         return ""
-    return f"{retire.ARCHIVED}: {repository} ({hit.detail()}, archived, read {now:%Y-%m-%dT%H:%M:%SZ})"
+    return f"{close_reasons.ARCHIVED}: {repository} ({hit.detail()}, archived, read {now:%Y-%m-%dT%H:%M:%SZ})"
 
 
 #: The reason a member the daily pass reopens carries, as the case history shows it (#4363).
@@ -461,14 +462,15 @@ async def run_pass(
     guard's note, ``contradiction`` records a ``source_contradiction`` (*contradict*) and keeps the
     member open, ``unread`` closes nothing and counts an error. A person's ``dismissed`` closes as before.
     """
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish, member_close, member_reopen, source_contradiction
+    from app.services.ctem.scoping import pending_events
 
     from . import dependabot_close_guard as close_guard
 
-    close = close or ctem_case_loop.close_signal_members
-    reopen = reopen or ctem_case_loop.reopen_signal_members
+    close = close or member_close.close_signal_members
+    reopen = reopen or member_reopen.reopen_signal_members
     guard = guard or _default_guard
-    contradict = contradict or ctem_case_loop.record_source_contradiction
+    contradict = contradict or source_contradiction.record_source_contradiction
     now = datetime.now(UTC)
 
     async def _archived(repository: str) -> str:
@@ -489,7 +491,7 @@ async def run_pass(
         "scores_refreshed": 0,
         "errors": 0,
     }
-    pending = ctem_case_loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     stopped_at = ""
     names = [r for r in sorted({*by_repository, *closed_by_repository}) if r >= after]
     for index, repository in enumerate(names):
@@ -572,7 +574,7 @@ async def run_pass(
                 note=item.reason,
             )
         await db.commit()
-    await ctem_case_loop.publish_pending(pending)
+    await case_publish.publish_pending(pending)
     counts["stopped_at"] = stopped_at
     return counts
 

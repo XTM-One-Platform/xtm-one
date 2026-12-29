@@ -83,7 +83,7 @@ PARKED_WHERE = (
 PARKED_PROOF = "(coalesce(decision ->> 'profile_read_at', decision ->> 'decided_at', '') COLLATE \"C\")"
 
 
-#: #6685: the decision key naming the rule a settled hold was decided on (``ctem_settled_relevance.HOLD_RULE``).
+#: #6685: the decision key naming the rule a settled hold was decided on (``new_facts.HOLD_RULE``).
 HOLD_RULE_KEY = "hold_rule"
 #: #6685, #6703: the rows of ``ix_ctem_signals_case_hold``: the signals held on a closed or accepted case before the
 #: devices were compared. An acceptance of the policy names no case. Every hold written since names its rule, so the

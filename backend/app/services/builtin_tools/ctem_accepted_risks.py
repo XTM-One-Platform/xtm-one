@@ -331,7 +331,8 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
             from app.models.work_item import WorkItem
             from app.services import ctem_accepted_risk_edit as edits
             from app.services import ctem_accepted_risks as ledger
-            from app.services.ctem_gate_answer import answered_acceptance, case_decision_key
+            from app.services.ctem.cases.gate_answers import case_decision_key
+            from app.services.ctem_gate_answer import answered_acceptance
 
             context = await _context(db)
             if isinstance(context, str):
@@ -408,7 +409,8 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
             from app.models.user import User
             from app.services import ctem_accepted_risk_edit as edits
             from app.services import ctem_accepted_risks as ledger
-            from app.services import ctem_case_loop
+            from app.services.ctem.cases import acceptance_edit, case_publish
+            from app.services.ctem.scoping import acceptance_reach, pending_events
 
             entry = await _found(db, accepted_risk_id, lock=True)
             if isinstance(entry, str):
@@ -440,7 +442,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
             accepted = ledger.Acceptance()
             if edits.widens(entry, change) and not (dry_run and not decision_item_id):
                 accepted = await _answer(db, entry, decision_item_id, change, now=now)
-            read = await edits.impact(db, entry, change, now=now)
+            read = await acceptance_reach.impact(db, entry, change, now=now)
             impact = {
                 "signals_held": read.held,
                 "signals_judged_again": read.judged_again,
@@ -451,8 +453,8 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
             }
             if dry_run:
                 return {"dry_run": True, "impact": impact, "needs_a_persons_answer": read.widens}
-            pending = ctem_case_loop.PendingEvents()
-            await edits.apply(
+            pending = pending_events.PendingEvents()
+            await acceptance_edit.apply(
                 db,
                 entry,
                 change,
@@ -467,7 +469,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
             action = "end" if end else "update"
             await edits.audit(db, await db.get(User, scope), action, entry, reason.strip(), **_trace(accepted))
             await db.commit()
-            await ctem_case_loop.publish_pending(pending)
+            await case_publish.publish_pending(pending)
             await db.refresh(entry)
             whole = await _whole(db, entry)
             kept = ("id", "title", "status", "expires_at", "ended_at", "owner", "covers", "cves", "subjects", "note")
@@ -484,7 +486,8 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
         """
         from app.models.work_item import WorkItem
         from app.services import ctem_accepted_risk_edit as edits
-        from app.services.ctem_gate_answer import answered_acceptance, case_decision_key
+        from app.services.ctem.cases.gate_answers import case_decision_key
+        from app.services.ctem_gate_answer import answered_acceptance
 
         if not item.strip():
             live = await edits.live_case(db, entry)

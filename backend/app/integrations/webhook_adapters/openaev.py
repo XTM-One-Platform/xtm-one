@@ -121,9 +121,9 @@ async def _before_signal(delivery: AssignmentDelivery) -> None:
 
 async def _after_signal(delivery: AssignmentDelivery) -> None:
     """A result a CTEM case waits on moves it."""
-    from app.services import ctem_openaev_events
+    from app.services.ctem.cases import openaev_deliveries
 
-    await ctem_openaev_events.note_event(
+    await openaev_deliveries.note_event(
         delivery.event_key,
         delivery.payload,
         verified=delivery.verified,

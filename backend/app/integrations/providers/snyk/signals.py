@@ -279,10 +279,10 @@ Reader = Callable[[str], Awaitable[SnykRead]]
 async def sync(db: AsyncSession, organization_id: uuid.UUID, *, reader: Reader = read_issues) -> dict[str, int]:
     """Read every connected Snyk integration the source keeps and record its open issues. Commits."""
     from app.services import ctem_code_findings
-    from app.services.ctem.sources import connected
+    from app.services.ctem.surface import connected as ctem_connected
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
-    async for source in connected.walk(db, PROVIDER, organization_id):
+    async for source in ctem_connected.walk(db, PROVIDER, organization_id):
         if not source.token:
             counts["failed"] += 1
             continue

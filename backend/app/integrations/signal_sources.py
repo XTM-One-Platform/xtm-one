@@ -20,7 +20,7 @@ from dataclasses import dataclass
 class SignalSource:
     """One way a provider fires one trigger path."""
 
-    #: The trigger path (a key of ``ctem_signal_sources.PATH_DESCRIPTIONS``).
+    #: The trigger path (a key of ``source_paths.PATH_DESCRIPTIONS``).
     path: str
     #: How the signal arrives (``ctem_signal_sources.SOURCE_KINDS``). A ``pass`` declared here is the
     #: attack-surface pass, which reads the provider.
@@ -75,7 +75,7 @@ class ProviderSignals:
     #: ``services.inventory.connectors.code.CodeHost``. Imported at the first read.
     code_host: str = ""
     #: The module reading the devices that fail a control (#7208): its ``CONTROL`` is a
-    #: ``services.ctem_control_source_members.ControlReading``. Imported at the first control case that asks.
+    #: ``services.source_control_reads.ControlReading``. Imported at the first control case that asks.
     control_members: str = ""
 
 

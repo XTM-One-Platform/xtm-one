@@ -26,9 +26,12 @@ from app.models.user import User
 from app.services import ctem_accepted_risk_edit as edits
 from app.services import ctem_accepted_risk_view as views
 from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_access, ctem_case_loop
+from app.services import ctem_access
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.cases import acceptance_edit, case_publish
+from app.services.ctem.core import clock
+from app.services.ctem.scoping import acceptance_reach, pending_events
 from app.services.ctem_verticals import normalize_vertical
 
 router = APIRouter(dependencies=[Depends(cases_api._require_ctem_right)])
@@ -188,7 +191,7 @@ def _change(entry: CtemAcceptedRisk, body: RiskChange) -> edits.Change:
     return edits.Change(
         reason=body.reason,
         owner=(body.owner_user_id, None if body.owner_user_id else body.owner_group_id, "") if owned else None,
-        expires_at=rules.as_utc(body.expires_at),
+        expires_at=clock.as_utc(body.expires_at),
         no_end_date=body.no_end_date,
         items=_changed_items(entry, body),
         end=body.end,
@@ -337,7 +340,7 @@ async def read_impact_of_new(
     """What a risk to add would reach now; nothing is written."""
     organization_id, vertical = await _scope(db, user)
     items = _items(body.covers) or ()
-    return _impact(await edits.impact_of_new(db, organization_id, vertical, items, now=datetime.now(UTC)))
+    return _impact(await acceptance_reach.impact_of_new(db, organization_id, vertical, items, now=datetime.now(UTC)))
 
 
 async def _refused(db: AsyncSession, user: User, entry: CtemAcceptedRisk, change: edits.Change) -> str | None:
@@ -351,7 +354,7 @@ async def _refused(db: AsyncSession, user: User, entry: CtemAcceptedRisk, change
 
 
 def _bulk_change(body: BulkChange) -> edits.Change:
-    return edits.Change(expires_at=rules.as_utc(body.expires_at), no_end_date=body.no_end_date, end=body.end)
+    return edits.Change(expires_at=clock.as_utc(body.expires_at), no_end_date=body.no_end_date, end=body.end)
 
 
 @router.post("/bulk/impact", response_model=BulkImpactResponse)
@@ -370,7 +373,7 @@ async def read_bulk_impact(
             refused.append(BulkRefusal(id=str(risk_id), title=entry.title, reason=reason))
         else:
             kept.append(entry)
-    read, cases = await edits.impact_together(db, kept, change, now=datetime.now(UTC))
+    read, cases = await acceptance_reach.impact_together(db, kept, change, now=datetime.now(UTC))
     return BulkImpactResponse(
         changes=len(kept),
         refused=refused,
@@ -442,7 +445,7 @@ async def read_impact(
         edits.check(entry, change, revision=None, now=datetime.now(UTC))
     except edits.RiskChangeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    return _impact(await edits.impact(db, entry, change, now=datetime.now(UTC)))
+    return _impact(await acceptance_reach.impact(db, entry, change, now=datetime.now(UTC)))
 
 
 def _impact(read: edits.Impact) -> ImpactResponse:
@@ -465,11 +468,11 @@ async def _change_entry(
     now = datetime.now(UTC)
     if (refused := await edits.refusal(db, user, entry, change.items)) is not None:
         raise HTTPException(status_code=403, detail=refused)
-    pending = ctem_case_loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     try:
         edits.check(entry, change, revision=revision, now=now)
-        read = await edits.impact(db, entry, change, now=now)
-        await edits.apply(
+        read = await acceptance_reach.impact(db, entry, change, now=now)
+        await acceptance_edit.apply(
             db,
             entry,
             change,
@@ -486,7 +489,7 @@ async def _change_entry(
         raise HTTPException(status_code=422, detail=str(exc)) from None
     await edits.audit(db, user, "end" if change.end else "update", entry, why)
     await db.commit()
-    await ctem_case_loop.publish_pending(pending)
+    await case_publish.publish_pending(pending)
     return read
 
 
@@ -512,7 +515,7 @@ async def add_accepted_risk(
     organization_id, vertical = await _scope(db, user)
     if (refused := await edits.refusal(db, user, None)) is not None:
         raise HTTPException(status_code=403, detail=refused)
-    now, until = datetime.now(UTC), rules.as_utc(body.expires_at)
+    now, until = datetime.now(UTC), clock.as_utc(body.expires_at)
     if (until is None) is not body.no_end_date:
         raise HTTPException(status_code=422, detail="Give an end date, or say that it has none.")
     if until is not None and until <= now:

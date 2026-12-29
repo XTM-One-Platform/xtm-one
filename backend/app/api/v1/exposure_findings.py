@@ -172,7 +172,7 @@ async def list_exposure_intake(
     finding and the trigger paths its provider feeds, its open findings seen in 30 days and its last sighting (#4640)."""
     _require_xtm_one()
     from app.models.integration import Integration
-    from app.services.ctem_signal_sources import PATH_SOURCES
+    from app.services.ctem.signals.source_paths import PATH_SOURCES
 
     kinds: dict[str, set[str]] = {}
     paths: dict[str, set[str]] = {}

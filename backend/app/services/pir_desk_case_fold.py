@@ -102,7 +102,7 @@ _OPENCTI_ID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 #: Most ids one card is resolved through, and most objects one OpenCTI read lists.
 ENTITY_CAP = 20
 ENTITY_READ_CAP = 500
-#: The OpenCTI entity types whose case a PIR desk hunt opens (``ctem_case_loop.OPENCTI_THREAT_TYPES``).
+#: The OpenCTI entity types whose case a PIR desk hunt opens (``threat_keys.OPENCTI_THREAT_TYPES``).
 _THREAT_TYPE_PREFIXES: tuple[str, ...] = ("intrusion-set", "threat-actor", "campaign", "malware")
 
 _DRAFT_STATUS = "query PirDeskFoldDraft($id: String!) { draftWorkspace(id: $id) { id draft_status } }"
@@ -122,7 +122,7 @@ _ENTITY = (
     " ... on Container { objects(first: $first) { edges { node {"
     " ... on BasicObject { id entity_type } ... on StixObject { representative { main } } } } } } } }"
 )
-#: #5088: the CTEM case title of a desk hunt (``ctem_case_loop._TITLES['manual']``).
+#: #5088: the CTEM case title of a desk hunt (``fix_resolution._TITLES['manual']``).
 HUNT_TITLE = "Respond to {subject}"
 
 #: The counts of a pass, in report order.
@@ -224,8 +224,8 @@ async def open_parked_hunt_case(db: Any, organization_id: uuid.UUID | None, card
     through ``open_from_signal``, the single way in. Case opening paused: ``None``, the card waits.
     """
     from app.models.ctem_signal import CtemSignal
-    from app.services import ctem_case_loop as loop
     from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.cases import case_open
     from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX
 
     subject = card.subject
@@ -251,7 +251,7 @@ async def open_parked_hunt_case(db: Any, organization_id: uuid.UUID | None, card
             continue
         async with db.begin_nested():
             await gate_store.evaluate(db, signal, now=now, remote_reads=False)
-            case = await loop.open_from_signal(db, signal, now=now)
+            case = await case_open.open_from_signal(db, signal, now=now)
         if case is not None:
             return case
     return None
@@ -599,10 +599,11 @@ def threats_of(nodes: Iterable[Any]) -> tuple[tuple[str, str], ...]:
 
 def name_key_tail(name: object) -> str:
     """#5122: the tail ``threat/<name>`` of a threat case keyed on the threat's name (the form before #4953), ``''``."""
-    from app.services.ctem_case_loop import _bounded_key, _norm
+    from app.services.ctem.risks.case_keys import norm as _norm
+    from app.services.ctem.scoping.pending_events import bounded_key
 
     norm = _norm(str(name or ""))
-    return _bounded_key(f"x:threat/{norm}")[2:] if norm else ""
+    return bounded_key(f"x:threat/{norm}")[2:] if norm else ""
 
 
 @dataclass(frozen=True)
@@ -859,9 +860,9 @@ async def open_hunt_case(
     retried at a next boot.
     """
     from app.models.ctem_case import CtemCase
-    from app.services import ctem_case_loop as loop
     from app.services import ctem_scope_gate_store as gate_store
     from app.services import ctem_signals as signals
+    from app.services.ctem.cases import case_open, signal_record
     from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX
 
     if organization_id is None:
@@ -881,7 +882,7 @@ async def open_hunt_case(
         evidence["label_unread"] = (label_error or "name not read")[:300]
     try:
         async with db.begin_nested():
-            row, _ = await signals.record_signal(
+            row, _ = await signal_record.record_signal(
                 db,
                 organization_id=organization_id,
                 signal=signals.SignalInput(
@@ -902,7 +903,7 @@ async def open_hunt_case(
             case = None
             if row.case_id is None and not gate_store.dismissed(row):
                 await gate_store.evaluate(db, row, now=now, remote_reads=False)
-                case = await loop.open_from_signal(db, row, now=now)
+                case = await case_open.open_from_signal(db, row, now=now)
             if case is None and row.case_id is not None:
                 case = await db.get(CtemCase, row.case_id)
     except Exception as exc:
@@ -1156,7 +1157,7 @@ async def normalize_threat_keys(db: Any, organization_id: uuid.UUID | None) -> i
     merged by the loop's duplicate sweep (one case per fix), never here.
     """
     from app.models.ctem_case import CtemCase
-    from app.services.ctem_case_loop import normalized_threat_key
+    from app.services.ctem.scoping.threat_keys import normalized_threat_key
 
     query = select(CtemCase).where(cast(CtemCase.keys, Text).contains(":threat/"))
     if organization_id is not None:

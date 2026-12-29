@@ -46,7 +46,7 @@ attack surface pass, at most once per cadence window (Redis slot
    scenarios is recorded once. A `version_unknown` gap whose merged XTM One
    inventory asset (matched by the OpenCRQ record id, then by name) holds `os_version` from any source is
    not recorded, and the open member of that device closes
-   (`ctem_case_loop.close_covered`), as does the member of a device OpenCRQ
+   (`member_close.close_covered`), as does the member of a device OpenCRQ
    now reads `current`, so with a version. A pass gates at most
    `MAX_CASES_PER_PASS` (5) case openings; the new signals past it stay `new`
    for the paced recheck. The `blind_spot` asset gaps of one cause
@@ -62,7 +62,7 @@ attack surface pass, at most once per cadence window (Redis slot
    recorded gaps, created or refreshed (#4056), raises their case events at
    once, and hands the event loop back between signals.
 5. Deadline and cursor (#4056): the background passes give each pass a budget
-   (`ctem_background_passes.PASS_BUDGET_SECONDS`, then a grace before a
+   (`pass_budget.PASS_BUDGET_SECONDS`, then a grace before a
    cancel). The evidence health pass stops between two scenarios or two gaps at
    that deadline and keeps a cursor in Redis (`ctem:evidence-health:cursor`:
    scenario index, gap offset, the gaps handled, the counts so far), moved at
@@ -76,7 +76,7 @@ attack surface pass, at most once per cadence window (Redis slot
    first-measurement case instead of opening one per asset (dev-docs/ctem-signals.md,
    path 9). The pass collects, by supporting asset id only, the assets it read in
    a state other than `never_measured` (`measured_assets`) and closes their
-   members (`ctem_case_loop.close_first_measured`); the last member closed
+   members (`member_close.close_first_measured`); the last member closed
    resolves the group's case. Counted as `first_measured` in the pass result.
 
 The dedupe key holds the asset, its state and the date of its last evidence

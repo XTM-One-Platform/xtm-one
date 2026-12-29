@@ -138,11 +138,11 @@ async def _note_analyst_mark(delivery: AssignmentDelivery) -> None:
 async def _note_tracked_organizations(delivery: AssignmentDelivery, trigger_config: dict[str, Any]) -> None:
     """The run learns which tracked organizations of its trigger the event concerns; a report or
     incident naming one is a third-party event, recorded once per organization."""
-    from app.services import ctem_signal_listeners
+    from app.services.ctem.cases import source_events
     from app.services.organization.events import annotate_payload, named_in_payload
 
     annotate_payload(delivery.payload, trigger_config)
-    await ctem_signal_listeners.note_tracked_organizations(
+    await source_events.note_tracked_organizations(
         delivery.payload, named_in_payload(delivery.payload, trigger_config), verified=delivery.verified
     )
 

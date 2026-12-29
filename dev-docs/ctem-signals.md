@@ -75,7 +75,7 @@ agent's, and the write answers a warning when it sits on a non-closing option
 with "for the first time (no test evidence yet)" (`ctem_control_measurement.is_never_measured`).
 
 First measurements are rolled up (#3202): a `never_measured` signal does not
-open a case of its own. It keys on its group (`ctem_case_loop.first_measurement_fix`,
+open a case of its own. It keys on its group (`control_signals.first_measurement_fix`,
 key `restore_control:first_measurement/<group>`), the group being the OpenCRQ
 risk scenario its evidence names, else its scope's first risk scenario, else the
 first primary asset its scope reaches that is not the asset itself, else
@@ -103,7 +103,7 @@ inside lens of path 1). `GET /api/v1/ctem-signals/paths` answers this table.
 An OpenCTI `has` signal keeps the inside lens only when its software resolves to
 something of the organization (#6334): a vulnerability feed imports Software has
 Vulnerability edges for the whole market, so the gate store sets the lens after
-each decision (`ctem_has_lens_repair.settled_lens`): `subject_unresolved` is
+each decision (`lens_verdict.settled_lens`): `subject_unresolved` is
 `world` (never a second lens beside the CVE's world signal), any other reason is
 `inside`. The upgrade repair `ctem-has-lens-repair` settles the rows decided
 before it once. The Platform Health check `xtm_one.ctem_source_unresolved`
@@ -140,7 +140,7 @@ A dependency issue that names its fixed version opens an upgrade case keyed
 and titled on that version (`upgrade:-/<package>@<version>`). An
 `issue.closed` records no signal: it closes the case member of the signals the
 issue recorded, and the last member closed resolves the case on a passing
-validation of kind `rescan` (`ctem_case_loop.close_signal_members`).
+validation of kind `rescan` (`member_close.close_signal_members`).
 
 An asset the inventory retires closes its cases too
 (ctem-autoresolve-archived-asset, `ctem_case_asset_retire.close_retired_asset_cases`,
@@ -265,7 +265,7 @@ member closing never resolves a case whose `ctem:remediation:<case>` decision is
 open, nor a patch or upgrade case whose running versions still read an asset below
 the fixed version: the rescan is stored inconclusive with a `note` event ("close
 proposed" or "close held") and the case keeps its state and its work
-(`ctem_case_loop.source_close_hold`). A 403, an error, a listing that did not
+(`close_hold.source_close_hold`). A 403, an error, a listing that did not
 answer or no credential closes nothing and counts an error. A run stops at its
 deadline and the next cycle goes on from the repository it stopped before.
 
@@ -279,7 +279,7 @@ of each dependency when the token may read the security dashboard
 installed version, PURL, manifest, severity and link, and the repository's
 path, id and identity key (`<host>:repository:<id>`) in `evidence.assets`. The
 dependency list names no fixed version, so the case keys on the path and the
-package (`ctem_case_loop.fix_of`), never a guessed version. A vulnerability
+package (`fix_resolution.fix_of`), never a guessed version. A vulnerability
 a project read whole no longer lists closes its members (a cut, refused or
 off-tier list closes nothing). Read-only: nothing is written to GitLab.
 
@@ -394,7 +394,7 @@ as a coverage gap. A device with no dated source keeps the gap (never a refusal
 on a doubt).
 
 The sensor causes roll up per cause (#6393), as `version_unknown` and
-`no_source` do (#5587): `ctem_case_loop.coverage_cause` reads the cause of a
+`no_source` do (#5587): `coverage_causes.coverage_cause` reads the cause of a
 `sensor_coverage_gap` finding from `evidence.detail`, so every `no_sensor`
 device joins one case keyed `restore_coverage:cause/xtm_one/no_sensor`
 ("Restore EDR coverage: no sensor reports on N devices") and every
@@ -859,7 +859,7 @@ its provider still reads connected), so the path status and the connected count
 follow, and it keeps feeding its other paths. The recording points read the
 exclusions before they record (`ctem_signal_sources.excluded_sources`,
 `is_excluded`): the listener and PIR playbook delivery
-(`ctem_signal_listeners.note_event`), the OpenCTI third party listener
+(`source_events.note_event`), the OpenCTI third party listener
 (`note_tracked_organizations`), the evidence health pass, and the attack
 surface pass, which skips a finding only excluded providers saw
 (`ctem_attack_surface._kept_for_path`). Every write is a profile save, so the
@@ -983,7 +983,7 @@ devices on different versions are one side finding each.
   are part of its key, so the agent can record the same signal again. A signal the gate has not decided is `new` with a
   `gate_note`, and so is said a re-sighting the gate did not decide again. `ignored_fields` names the fields not kept.
 
-Idempotence: `services/ctem_signals.record_signal` is one `INSERT ... ON
+Idempotence: `services/signal_record.record_signal` is one `INSERT ... ON
 CONFLICT (organization_id, recorded_by, dedupe_key) DO UPDATE`. The recorder
 is part of the key: a caller never reads back, nor overwrites, a row another
 user or a listener recorded under the same (guessable) key; it gets its own
@@ -1503,11 +1503,11 @@ Two platform events (`services/platform_events.PLATFORM_EVENTS`, listed by
 
 | Event | Raised when | Raised by |
 |---|---|---|
-| `ctem_signal.recorded` | the first sighting of a signal, after the scope gate gave its first verdict (or none when the gate did not run) | `ctem_scope_gate_store.evaluate_after_record` |
+| `ctem_signal.recorded` | the first sighting of a signal, after the scope gate gave its first verdict (or none when the gate did not run) | `signal_admission.evaluate_after_record` |
 | `ctem_signal.triaged` | a later evaluation changes a verdict the signal already had (`confirmed`, `to_validate`, `watchlist`, `discarded`) | `ctem_scope_gate_store.evaluate` with `events`, from `POST /ctem-signals/{id}/evaluate` and `POST /ctem-signals/evaluate` |
 
 A re-sighting raises nothing; the first verdict of a new signal is carried by
-`recorded`, never a `triaged`. Both are queued in `ctem_case_loop.PendingEvents`
+`recorded`, never a `triaged`. Both are queued in `pending_events.PendingEvents`
 and published after the commit, `recorded` ahead of the case events of the
 same sighting. Event ids are stable (one per signal for `recorded`, one per
 verdict change for `triaged`).
@@ -1555,7 +1555,7 @@ order:
    pod never leaves intake off; the running job refreshes it and the job lock
    every third of the TTL, #2652, so a resync of any length keeps intake paused
    on every pod, the status `running` and a second purge out, while a job whose
-   process died loses both within one TTL and reads interrupted) is read by `ctem_signals.record_signal`, which
+   process died loses both within one TTL and reads interrupted) is read by `signal_record.record_signal`, which
    every source goes through: while it is set each one is refused with
    `SignalIntakePausedError` (a `SignalError`) and records nothing. The refusal is
    neutral and retryable (#2820): `Signal intake is busy; nothing was recorded.
@@ -1590,7 +1590,7 @@ order:
    holds no `pending` or `running` step: one it never reached reads `skipped`.
    The scheduled recheck and case sweep, the paced opening, the attack surface,
    evidence health and inventory passes and the retention pass skip their tick for
-   the whole job (`ctem_signal_purge.job_running`: a job of this process, the
+   the whole job (`intake_pause.job_running`: a job of this process, the
    pause or the job lock), their cadence slot left for after the purge.
 2. **Purge.** The cases a signal opened or joined (a signal names it, a
    `signal` member, or a `created ... signal` or `signal` event) go 200 at a time
@@ -1939,7 +1939,7 @@ retentions):
   #2726):** the sweep never deletes a `to_validate` signal
   (`ctem_signal_retention.NEVER_DELETED`; `expired_rules` refuses the state), and
   every profile change decides all of them again
-  (`ctem_scope_gate_store.recheck_parked`, `seen_within_days=0`).
+  (`parked_recheck.recheck_parked`, `seen_within_days=0`).
   `GET /api/v1/ctem-signals/{id}` answers `unmatched_retention_days: 0` on a
   parked signal, so the loop trace reads its inventory sentence.
 - **Batches:** `SIGNAL_RETENTION_BATCH` (1,000) per transaction, oldest

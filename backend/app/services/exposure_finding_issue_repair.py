@@ -48,7 +48,7 @@ UPGRADE_PROGRESS_KEY = f"{UPGRADE_MARKER_KEY}:progress"
 _UPGRADE_LOCK_KEY = "ctem-finding-issue-rebuild"
 #: Signals read, and their findings written, per transaction.
 BATCH = 500
-#: The source kinds of a finding a delivery wrote (``ctem_signal_listeners.note_event``).
+#: The source kinds of a finding a delivery wrote (``source_events.note_event``).
 DELIVERED_KINDS: tuple[str, ...] = ("listener", "pir_playbook")
 
 

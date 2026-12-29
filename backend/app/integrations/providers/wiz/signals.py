@@ -15,7 +15,7 @@ administrator's connected Wiz integration, read-only.
   The fixed version keys the upgrade case; the vulnerable asset's graph id (the Wiz
   inventory row's external id) and name go to ``evidence.assets``.
 - A resolved finding closes the case members its signal opened
-  (``ctem_case_loop.close_signal_members``), as a ``resolved`` delivery does.
+  (``member_close.close_signal_members``), as a ``resolved`` delivery does.
 
 It shares the listener's source ``wiz:listener:vulnerability`` on path 1 (UX round 1 on
 #3969: one source, one switch, for both sides of the same findings), off by default (new
@@ -182,15 +182,17 @@ async def record_findings(
     Each finding is written in its own savepoint (``db.begin_nested()``): one that fails is rolled back alone,
     counted ``failed`` and logged, and the rest of the batch is kept.
     """
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals, exposure_findings
+    from app.services import ctem_signals, exposure_findings
+    from app.services.ctem.cases import member_close, signal_admission, signal_record
+    from app.services.ctem.scoping import pending_events
 
     at = now or datetime.now(UTC)
-    pending = ctem_case_loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     for fields in opened:
         try:
             async with db.begin_nested():
-                signal, created = await ctem_signals.record_signal(
+                signal, created = await signal_record.record_signal(
                     db,
                     organization_id=organization_id,
                     signal=ctem_signals.SignalInput(
@@ -209,7 +211,7 @@ async def record_findings(
                     recorded_by=ctem_signals.SYSTEM_ACTOR,
                     now=at,
                 )
-                events = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+                events = await signal_admission.evaluate_after_record(db, signal, created=created)
         except Exception:
             logger.warning("CTEM Wiz finding %s not recorded", fields["external_id"], exc_info=True)
             counts["failed"] += 1
@@ -222,7 +224,7 @@ async def record_findings(
     for external_id in resolved:
         try:
             async with db.begin_nested():
-                closed = await ctem_case_loop.close_signal_members(
+                closed = await member_close.close_signal_members(
                     db, organization_id=organization_id, provider=WIZ, external_id=external_id, events=pending, now=at
                 )
         except Exception:
@@ -310,7 +312,7 @@ async def read_and_record(
     the next cycle resumes there. The :data:`CADENCE_HOURS` slot is set only once a read reached its end (or
     :data:`MAX_FINDINGS`); a read Wiz refused holds it :data:`ERROR_RETRY_SECONDS` and keeps the cursor.
     """
-    from app.services import ctem_case_loop
+    from app.services.ctem.cases import case_publish
 
     out: dict[str, Any] = {"recorded": 0, "closed": 0, "failed": 0, "read": 0, "complete": False}
     graph = _Graph(token, client)
@@ -337,7 +339,7 @@ async def read_and_record(
                     resolved=[r for kind, r in batch if kind == "resolved"],
                 )
                 await db.commit()
-                await ctem_case_loop.publish_pending(pending)
+                await case_publish.publish_pending(pending)
                 for key, value in counts.items():
                     out[key] += value
                 done += len(batch)

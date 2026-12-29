@@ -150,7 +150,8 @@ def build_retest_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinit
             return await _ask(platform, wanted, str(case.id), title, name, beyond)
 
         launched = await retest.launch(token, platform, read)
-        from app.services.ctem_case_loop import PendingEvents, publish_pending
+        from app.services.ctem.cases.case_publish import publish_pending
+        from app.services.ctem.scoping.pending_events import PendingEvents
 
         events = PendingEvents()
         async with async_session() as db:
@@ -186,8 +187,8 @@ def build_retest_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinit
     ) -> str:
         """File the decision of this launch, its card and its payload written from the scope read."""
         from app.services.company_managed_writes import agent_writer
+        from app.services.ctem.decisions.validation_leads import LAUNCH_KEY
         from app.services.ctem.validation import retest
-        from app.services.ctem_copy_simulation import LAUNCH_KEY
         from app.services.work_item import create_work_item
 
         ask = retest.card(platform, wanted, name, beyond)

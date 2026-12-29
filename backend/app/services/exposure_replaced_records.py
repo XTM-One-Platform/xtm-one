@@ -9,7 +9,7 @@ activity says nothing of the computer: a finding on it is judged on the CURRENT 
 
 - the EDR assessed that record: it has listed at least one finding on it, whatever the CVE; or
 - the computer runs a version at or above the fix of its own release line (the comparison of the case's table,
-  ``ctem_case_versions.patch_product_states``), read since the old record's last contact; a line no fix names proves
+  ``inventory_rows.patch_product_states``), read since the old record's last contact; a line no fix names proves
   nothing.
 
 Otherwise it is not settled: the new record is not assessed yet, or lists the finding itself.
@@ -125,7 +125,7 @@ def judge(
 
 def _family(finding: OldFinding) -> str | None:
     """The OS family the finding is about, ``None`` for any other product or when it names none (pure)."""
-    from app.services.ctem_case_versions import os_family_of
+    from app.services.ctem.assets.product_keys import os_family_of
 
     vendor, product = finding.software_vendor, finding.software_product
     return os_family_of(product) or os_family_of(f"{vendor} {product}".strip())
@@ -143,12 +143,13 @@ def read_version(
 
     *os_row* is ``{os_family, os_version, last_seen}`` of the asset, *software* its rows (vendor, product, version,
     last_seen). Only the products the finding is about are compared, all of them when it names none. #6750: *flaw* is
-    what the sources state on the case (``ctem_case_versions.CaseFlaw``).
+    what the sources state on the case (``case_flaw.CaseFlaw``).
     """
     from app.services import ctem_case_versions as versions
+    from app.services.ctem.assets import case_flaw, inventory_rows, product_keys
     from app.services.ctem.assets.case_products import is_case_product
 
-    flaw = flaw or versions.NO_FLAW
+    flaw = flaw or case_flaw.NO_FLAW
     named = {"software_vendor": finding.software_vendor, "software_product": finding.software_product}
     family = _family(finding)
     asset_family = str((os_row or {}).get("os_family") or "")
@@ -157,7 +158,7 @@ def read_version(
         (p, f)
         for p, f in products
         if not finding.software_product
-        or (family is not None and versions.os_family_of(p) == family)
+        or (family is not None and product_keys.os_family_of(p) == family)
         or (family is None and is_case_product(named, [p]))
     ]
     states: list[str] = []
@@ -170,7 +171,7 @@ def read_version(
         states += ["not_comparable"] * len(unplaced)
         for product, fixed in ((p, f) for p, f in about if placed.get(p)):
             rows = versions.os_rows(placed[product], product_label=product)
-            found = versions.patch_product_states(product, fixed, rows, flaw)
+            found = inventory_rows.patch_product_states(product, fixed, rows, flaw)
             states += [str(s["seen"].get("status") or "") for s in found.values()]
     if os_version and (os_products or (family is not None and family == asset_family)):
         shown.append(os_version)
@@ -178,13 +179,13 @@ def read_version(
     if family is None:
         label = " ".join(part for part in (finding.software_vendor, finding.software_product) if part)
         rows = [{**r, "asset_id": "asset", "name": "asset"} for r in software]
-        for product, fixed in ((p, f) for p, f in about if versions.os_family_of(p) is None):
-            found = versions.patch_product_states(product, fixed, rows, flaw)
+        for product, fixed in ((p, f) for p, f in about if product_keys.os_family_of(p) is None):
+            found = inventory_rows.patch_product_states(product, fixed, rows, flaw)
             states += [str(s["seen"].get("status") or "") for s in found.values()]
-        wanted = [label] if finding.software_product else [p for p, _f in about if versions.os_family_of(p) is None]
-        mine = [r for r in rows if any(versions.row_matches(w, r) for w in wanted)]
-        for row in versions.newest_readings(mine):
-            if (version := str(row.get("version") or "")) and version != versions.UNKNOWN:
+        wanted = [label] if finding.software_product else [p for p, _f in about if product_keys.os_family_of(p) is None]
+        mine = [r for r in rows if any(inventory_rows.row_matches(w, r) for w in wanted)]
+        for row in case_flaw.newest_readings(mine):
+            if (version := str(row.get("version") or "")) and version != inventory_rows.UNKNOWN:
                 shown.append(version)
                 dates.append(row.get("last_seen"))
     on_fix = bool(states) and all(s == "fixed" for s in states)
@@ -281,7 +282,7 @@ async def _inventory(
     from app.models.organization_asset import OrganizationAsset as A
     from app.models.organization_asset import OrganizationAssetSoftware as Soft
     from app.models.organization_asset import OrganizationAssetSource as Src
-    from app.services.ctem_case_versions import carried_by_package
+    from app.services.ctem.assets.inventory_rows import carried_by_package
 
     systems: dict[uuid.UUID, dict[str, Any]] = {}
     installed: dict[uuid.UUID, list[dict[str, Any]]] = {}

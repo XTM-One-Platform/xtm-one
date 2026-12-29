@@ -17,7 +17,7 @@ from app.services.ctem.signals.deliveries import SourceDeliveries
 from .cvss import opencti_cvss
 
 if TYPE_CHECKING:
-    from app.services.ctem_signal_listeners import Listener
+    from app.services.ctem.signals.listener import Listener
 
 
 def _text(value: object) -> str:

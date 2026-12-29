@@ -14,6 +14,7 @@ from typing import Any
 
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
+from app.services.ctem.cases import source_events
 
 from .deliveries import OPENCTI_EXTENSION
 from .pir import _build_pir_context_filters
@@ -183,7 +184,8 @@ async def _excluded_listener_paths(sessions: Any) -> set[str]:
     ``note_event`` drops such a delivery without a word, so a route read on one would
     say N read, 0 recorded with no reason; the resync skips it and says why instead.
     """
-    from app.services.ctem_signal_sources import PATH_SOURCES, excluded_sources, is_excluded
+    from app.services.ctem.signals.source_paths import PATH_SOURCES
+    from app.services.ctem_signal_sources import excluded_sources, is_excluded
     from app.services.organizations import get_primary
 
     try:
@@ -213,7 +215,7 @@ async def resync_world(
     later routes: each says :data:`AUTH_REFUSED` once. *on_route* is awaited with each
     route's key and counts the moment that route ends, skipped ones included (#2996).
     """
-    notify = note or listeners.note_event
+    notify = note or source_events.note_event
     windows = windows or resync.default_spans()
     at = now or datetime.now(UTC)
     off_paths = await _excluded_listener_paths(sessions)
@@ -300,7 +302,7 @@ async def resync_pir(
     """
     from app.services.ctem_signal_sources import PIR_PATHS
 
-    notify = note or listeners.note_event
+    notify = note or source_events.note_event
     windows = windows or resync.default_spans()
     out = resync.route_counts("pir", windows)
     out["below_minimum"] = 0
@@ -353,7 +355,7 @@ async def resync_third_party(
     """Path 11: the reports naming a tracked organization's OpenCTI identity, one signal per organization."""
     from app.services.organizations import list_organizations
 
-    notify = note or listeners.note_tracked_organizations
+    notify = note or source_events.note_tracked_organizations
     windows = windows or resync.default_spans()
     out = resync.route_counts("third_party", windows)
     since = resync.window_start(now or datetime.now(UTC), windows.get("third_party"))

@@ -9,8 +9,8 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
+from app.services.ctem.cases import source_events
 
 from ._client import AikidoClient, parse_aikido_token
 
@@ -27,7 +27,7 @@ async def resync_signals(
     note: Callable[..., Awaitable[bool]] | None = None,
 ) -> dict[str, Any]:
     """Paths 3 and 10: the open issues of every Aikido integration, as their ``issue.open.created`` delivery."""
-    notify = note or listeners.note_event
+    notify = note or source_events.note_event
     windows = windows or resync.default_spans()
     out = resync.route_counts(_KEY, windows)
     since = resync.window_start(now or datetime.now(UTC), windows.get(_KEY))

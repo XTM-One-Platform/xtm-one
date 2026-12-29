@@ -196,7 +196,7 @@ def _text(entry: dict[str, Any], fields: tuple[str, ...]) -> str:
 
 def _canonical(key: str) -> str:
     """A gap key with its technique normalised (``t1059.001`` reads ``T1059.001``). Pure."""
-    from app.services.ctem_cases_view import detection_gap_key
+    from app.services.ctem.cases.case_facts import detection_gap_key
 
     if key.startswith(CONFIGURATION_PREFIX):
         return key
@@ -240,7 +240,7 @@ def gap_entry_key(entry: dict[str, Any], item_keys: dict[str, str] | None = None
     A field holding a gap key wins; else the asset, technique and root cause it names; else the
     correlation key of the remediation item it names (*item_keys*: item id to correlation key).
     """
-    from app.services.ctem_cases_view import detection_gap_key
+    from app.services.ctem.cases.case_facts import detection_gap_key
 
     if not isinstance(entry, dict):
         return ""

@@ -18,11 +18,11 @@ On a second case when ``lab.py`` passes one (#4133), :data:`SECOND_GATES`: the r
 waiting with remediation options (effect lines as ``ctem_remediation_decision.option_effect`` writes
 them, :data:`REMEDIATION_OPTIONS`) and the analyst review answered in free text (no option).
 
-Plus one drafted threat package (``ctem_case_loop.record_threat_package``, :data:`PACKAGE`), recorded
+Plus one drafted threat package (``threat_package.record_threat_package``, :data:`PACKAGE`), recorded
 after the review answer so the package card reads ``drafted`` with its coverage drafted (gap
 lab-ctem-screens-no-threat-package: a UX round no longer overrides ``window.fetch`` for it).
 
-The ``gate`` events go through ``ctem_case_loop.record_gate``, the loop's own writer. A restart
+The ``gate`` events go through ``threat_package.record_gate``, the loop's own writer. A restart
 finds the gate work items by their correlation keys and writes only the rows it has not written. Arguments: the
 administrator's id, the case id, the JSON file the answer is written to (gate key -> status) and,
 optionally, a second case id (its gates are answered under ``<case id>:<gate key>``).
@@ -141,7 +141,8 @@ async def seed(admin_id: str, case_id: str, second_case_id: str | None = None) -
     from app.models.ctem_case import CtemCase
     from app.models.decision import Decision, DecisionEvent
     from app.models.work_item import WorkItem
-    from app.services.ctem_case_loop import record_gate, record_threat_package
+    from app.services.ctem.cases.threat_package import record_gate
+    from app.services.ctem.cases.threat_package import record_threat_package
 
     admin = uuid.UUID(admin_id)
     now = datetime.now(UTC)

@@ -235,7 +235,8 @@ def signal_sources_report(
     ``reader_failing`` is true on a path when a ``last_run`` there ended on an error or a source used there has a
     gap. ``status`` is the page's and says neither.
     """
-    from app.services.ctem_signal_sources import PATH_SOURCES, path_sources, path_status
+    from app.services.ctem.signals.source_paths import PATH_SOURCES
+    from app.services.ctem_signal_sources import path_sources, path_status
     from app.services.ctem_signals import silent_reason, source_activity
     from app.services.exposure_finding_inventory import reader_covers
 
@@ -455,8 +456,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         A repeated dedupe key (in the batch or already stored) only moves last_seen_at.
         """
         from app.core.database import async_session
-        from app.services import ctem_case_loop, ctem_scope_gate_store
         from app.services import ctem_signals as store
+        from app.services.ctem.cases import case_publish, signal_admission, signal_record
         from app.services.ctem_loop_stream import publish_signal_update
         from app.services.organizations import get_primary
 
@@ -482,7 +483,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                         continue
                     try:
                         async with db.begin_nested():
-                            row, created = await store.record_signal(
+                            row, created = await signal_record.record_signal(
                                 db,
                                 organization_id=primary.id,
                                 signal=_input(**raw),
@@ -492,7 +493,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                                 recorded_by_run_id=run_id,
                             )
                             joined = await joined_fields(db, row, created=created)
-                            pendings.append(await ctem_scope_gate_store.evaluate_after_record(db, row, created=created))
+                            pendings.append(await signal_admission.evaluate_after_record(db, row, created=created))
                     except store.SignalIntakePausedError as exc:
                         # #2821: kept for the replay at resume (no retry), or refused when it could not be kept.
                         results.append(
@@ -522,7 +523,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     results.append(result)
                 await db.commit()
                 for pending in pendings:
-                    await ctem_case_loop.publish_pending(pending)
+                    await case_publish.publish_pending(pending)
                 for row in written:
                     await publish_signal_update(db, row)
         except Exception:
@@ -556,6 +557,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_signals as signals
+        from app.services.ctem.cases import signal_record
         from app.services.ctem_loop_stream import publish_signal_update
         from app.services.organizations import get_primary
 
@@ -571,7 +573,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                 primary = await get_primary(db)
                 if primary is None:
                     return "No organization is set up yet: no signal can be recorded."
-                row, created = await signals.record_signal(
+                row, created = await signal_record.record_signal(
                     db,
                     organization_id=primary.id,
                     signal=signals.agent_signal(
@@ -593,12 +595,12 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     recorded_by_agent_id=agent_id,
                     recorded_by_run_id=run_id,
                 )
-                from app.services import ctem_case_loop, ctem_scope_gate_store
+                from app.services.ctem.cases import case_publish, signal_admission
 
                 joined = await joined_fields(db, row, created=created)
-                pending = await ctem_scope_gate_store.evaluate_after_record(db, row, created=created)
+                pending = await signal_admission.evaluate_after_record(db, row, created=created)
                 await db.commit()
-                await ctem_case_loop.publish_pending(pending)
+                await case_publish.publish_pending(pending)
                 await publish_signal_update(db, row)
                 answer: dict[str, Any] = {
                     "created": created,
@@ -786,7 +788,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
 
     async def _list_sources(trigger_path: str = "") -> str:
         from app.core.database import async_session
-        from app.services.ctem_signal_sources import PATH_SOURCES, bound_sources, provider_integrations
+        from app.services.ctem.signals.source_paths import PATH_SOURCES
+        from app.services.ctem_signal_sources import bound_sources, provider_integrations
 
         if scope is None:
             return "No user: there are no signal sources to read."

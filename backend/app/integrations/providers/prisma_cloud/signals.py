@@ -346,12 +346,12 @@ async def sync(
 ) -> dict[str, int]:
     """Read every connected Prisma Cloud integration the sources keep and record its open alerts. Commits."""
     from app.services import ctem_code_findings
-    from app.services.ctem.sources import connected
+    from app.services.ctem.surface import connected as ctem_connected
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     if not paths:
         return counts
-    async for source in connected.walk(db, PROVIDER, organization_id):
+    async for source in ctem_connected.walk(db, PROVIDER, organization_id):
         integration_id = source.integration_id
         if not source.token:
             counts["failed"] += 1

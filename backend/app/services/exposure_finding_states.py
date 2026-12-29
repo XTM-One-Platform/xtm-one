@@ -144,7 +144,7 @@ async def apply(
     session_factory: Any = None,
 ) -> Counter[str]:
     """Write the states *read* that differ from what is held; how many findings, by what they became."""
-    from app.services import ctem_signal_listeners as listeners
+    from app.services.ctem.cases import source_events
 
     done: Counter[str] = Counter()
     for finding in held:
@@ -154,11 +154,11 @@ async def apply(
         if state == PUSHED:
             wrote = await _drop(provider, finding.id, integration_id, organization_id, session_factory=session_factory)
         elif state != OPEN:
-            wrote = await listeners.end_at_source(
+            wrote = await source_events.end_at_source(
                 provider, finding.id, state=state, integration_id=integration_id, session_factory=session_factory
             )
         elif done["reopened"] < MAX_REOPENED:
-            wrote = await listeners.reopen_at_source(
+            wrote = await source_events.reopen_at_source(
                 provider, finding.id, integration_id=integration_id, session_factory=session_factory
             )
         else:
