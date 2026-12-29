@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 import app.services.shared_state as shared_state_service
+import app.services.shared_state_hygiene_items as hygiene_items
 from app.services.builtin_tools import build_shared_state_tools
 from app.services.shared_state import (
     ARCHIVE_STAMP,
@@ -468,8 +469,18 @@ def _scope_as_given(monkeypatch, readers=None):
     async def keys(_db, scope, **_kw):
         return {"stale_keys": [f"stale:{scope}"], "oversize_keys": []}
 
+    async def no_open_item(_reports: object, *, now: object) -> set[uuid.UUID]:
+        return set()
+
+    async def read(_report: object, *, now: object) -> bool:
+        return True
+
     monkeypatch.setattr(shared_state_service, "_readable_scope", readable)
     monkeypatch.setattr(shared_state_service, "shared_state_hygiene_keys", keys)
+    # The items already open and their readers are judged on real rows in
+    # test_shared_state_hygiene_item_7287_postgres.py.
+    monkeypatch.setattr(hygiene_items, "settle_open_items", no_open_item)
+    monkeypatch.setattr(hygiene_items, "has_reader", read)
 
 
 def _sql(clause) -> str:
