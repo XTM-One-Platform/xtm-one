@@ -2575,6 +2575,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_cases as rules
         from app.services import ctem_exposure_rescan as rescan
         from app.services import ctem_reachability_control as reach
+        from app.services.ctem.cases.pass_coverage import LEFT_OPEN
+        from app.services.ctem.cases.pass_coverage import answer as pass_answer
         from app.services.ctem.core.check_results import PASSING_RESULTS
         from app.services.ctem_signals import canonical_provider
 
@@ -2783,6 +2785,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 }
                 newest = recorded or {}
+                if left := newest.get(LEFT_OPEN):
+                    # #7279: the devices still exposed that this pass does not name.
+                    answer[LEFT_OPEN] = pass_answer(left)
                 if untested:
                     answer["not_tested"] = untested
                 if dropped:
@@ -3026,6 +3031,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     threshold_rate=money.rate,
                 )
                 item_id = ""
+                notes: list[str] = []
                 if decision.waits:
                     from app.services import ctem_cases_store as store
 
@@ -3051,7 +3057,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "holds. Write a note on the case instead; file it again only once its facts change. "
                             "Nothing was changed."
                         )
-                    item_id = await _park(
+                    item_id, notes = await _park(
                         case,
                         parsed,
                         recommendation,
@@ -3088,6 +3094,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "reason": decision.reason,
                         "decision_item_id": item_id or None,
                         "figures_shown": decision.figures_shown,
+                        **({"notes": notes} if notes else {}),
                     }
                 )
         except (rules.CaseRuleError, decision_rules.DecisionInputError) as exc:
@@ -3248,8 +3255,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         recipient: str | None = None,
         rate_line: str = "",
         summary: str = "",
-    ) -> str:
-        """One work item for a person with the unified decision ask; the existing one when it is still open.
+    ) -> tuple[str, list[str]]:
+        """One work item for a person with the unified decision ask, and what its write says; the existing one when open.
 
         *recipient* addresses it to the CTEM decide groups (#1748); ``None`` keeps today's routing.
         *summary* is the case facts (#4793): they lead the card and the item description, the gate's
@@ -3291,7 +3298,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             dedupe_by="key",
             writer=agent_writer(is_company_managed=False, agent_id=agent_id),
         )
-        return str(item.get("id") or "")
+        return str(item.get("id") or ""), list(item.get("warnings") or [])
 
     def _relink_args(relink_key: object, recreate: object) -> dict[str, Any]:
         """The relink arguments of sync_one (#3174), only when asked: a plain sync passes none.
@@ -5710,8 +5717,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="record_ctem_case_validation",
             effects=Effects.ASKS,
             description=(
-                "Record a validation or retest: passed or not_exposed resolves "
-                "(mitigation_only: mitigated) unless conclusive is false; failed reopens."
+                "Record a check: passed or not_exposed resolves (mitigation_only: mitigated) "
+                "unless inconclusive or it omits an exposed device; failed reopens."
             ),
             input_schema={
                 "type": "object",
@@ -5745,7 +5752,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "running_versions": {
                         "type": "array",
                         "items": {"type": "object"},
-                        "description": "[{asset, product, version}]",
+                        "description": "[{asset,product,version}]",
                     },
                     "scope": {
                         "type": "object",

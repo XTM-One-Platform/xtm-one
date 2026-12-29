@@ -8069,32 +8069,11 @@ async def run_agent_chat(
                 else effective_max_iterations
             )
             # Resolve reasoning effort: evaluation override (snapshot replay)
-            # → agent override → platform default (PlatformSettings).
-            # The evaluation-override branch mirrors the pattern used for
-            # ``temperature`` and ``max_iterations`` below so a replayed
-            # run honours the snapshotted ``reasoning_effort`` from
-            # ``agent_config_versions`` instead of silently drifting back
-            # to the agent's current value.
-            _has_reasoning_effort_override = _overrides.has("reasoning_effort")
-            _override_reasoning_effort = _overrides.get("reasoning_effort")
-            if _has_reasoning_effort_override:
-                if isinstance(_override_reasoning_effort, str) and _override_reasoning_effort.strip():
-                    effective_reasoning_effort = _override_reasoning_effort
-                else:
-                    from app.api.v1.platform_settings_helpers import get_platform_settings
+            # → a flow node's pin → agent override → platform default, the
+            # resolution the evaluation run state reads too.
+            from app.services.evaluation.overrides import turn_reasoning_effort
 
-                    _ps = await get_platform_settings(db)
-                    effective_reasoning_effort = _ps.default_reasoning_effort
-            elif reasoning_effort_override and reasoning_effort_override.strip():
-                # Direct per-call pin (a flow's agent node), no eval snapshot.
-                effective_reasoning_effort = reasoning_effort_override
-            else:
-                effective_reasoning_effort = agent.reasoning_effort
-                if not effective_reasoning_effort:
-                    from app.api.v1.platform_settings_helpers import get_platform_settings
-
-                    _ps = await get_platform_settings(db)
-                    effective_reasoning_effort = _ps.default_reasoning_effort
+            effective_reasoning_effort = await turn_reasoning_effort(db, agent, _overrides, reasoning_effort_override)
 
             # No-tools contract: when every tool was denied (or none exist),
             # normalize ``tools`` to None AND drop the executor.  The deny

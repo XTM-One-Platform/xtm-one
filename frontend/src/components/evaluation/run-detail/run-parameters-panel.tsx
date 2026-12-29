@@ -27,7 +27,6 @@ import { PARAM_SOURCE_COLORS, PARAM_SOURCE_LABELS } from "@/lib/constants";
 import { RUN_PAGE_NOTES } from "./notes";
 
 // Run Parameters panel: grouped by source
-// ---------------------------------------------------------------------------
 
 /** Where a run parameter came from (`services/evaluation/params.py`), read by `t_i18n`.
  * @i18n-keys */
