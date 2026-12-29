@@ -73,19 +73,46 @@ async def read_open_cases(db: AsyncSession, organization_id: uuid.UUID, vertical
     rows = list(
         (
             await db.execute(
-                select(CtemCase).where(
+                select(CtemCase)
+                .where(
                     CtemCase.organization_id == organization_id,
                     CtemCase.vertical == vertical,
                     CtemCase.state.in_(OPEN_STATES),
                     # A demo case (#3475) takes no signal and no loop step.
                     CtemCase.demo.is_(False),
                 )
+                # #7243: a case this session loaded earlier shows the keys it holds now, not the ones it had then.
+                .execution_options(populate_existing=True)
             )
         ).scalars()
     )
     if held is not None:
         held[(organization_id, vertical)] = rows
     return list(rows)
+
+
+def forget_open_cases(organization_id: uuid.UUID, vertical: str) -> None:
+    """#6221: drop the pass's read of one organization's open cases; its next :func:`read_open_cases` reads them fresh."""
+    held = PASS_OPEN_CASES.get()
+    if held is not None:
+        held.pop((organization_id, vertical), None)
+
+
+async def add_keys(db: AsyncSession, case: CtemCase, *keys: str) -> bool:
+    """Add *keys* to an open *case*, to the keys its row holds now, read again under its lock (#7243).
+
+    ``keys`` is written back whole, so a copy read before another transaction committed (a merge, a pass that
+    holds its open cases) would erase what that one added. False when the case was merged away or closed
+    meanwhile: nothing was written, and the pass reads its open cases again.
+    """
+    held = await locked_case(db, case.id)
+    if held is None or held.state not in OPEN_STATES:
+        forget_open_cases(case.organization_id, case.vertical)
+        return False
+    missing = [k for k in dict.fromkeys(keys) if k not in (held.keys or [])]
+    if missing:
+        held.keys = [*(held.keys or []), *missing]
+    return True
 
 
 async def open_case_for_key(
@@ -99,13 +126,15 @@ async def open_case_for_key(
     wanted = {case_keys.canonical_key(key), *aliases}
     for case in rows:
         if any(k in wanted or case_keys.canonical_key(k) in wanted for k in ctem_join_keys.join_keys(case)):
-            case.keys = [*(case.keys or []), key]
+            if not await add_keys(db, case, key):  # its keys are on another case now, or on none
+                return await open_case_for_key(db, organization_id, vertical, key, aliases)
             return case
     # The same fix of the same product under another spelling (vendor present or absent, label case)
     # joins the open case and adds its key there, so one fix never holds two SLAs (#2037).
     for case in rows:
         if any(same_upgrade.same_product_key(key, k) for k in ctem_join_keys.join_keys(case)):
-            case.keys = [*(case.keys or []), key]
+            if not await add_keys(db, case, key):
+                return await open_case_for_key(db, organization_id, vertical, key, aliases)
             return case
     return None
 

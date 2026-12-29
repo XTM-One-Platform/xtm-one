@@ -14,7 +14,7 @@ from sqlalchemy import String, cast, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services.ctem.cases import case_due, case_event_rows
+from app.services.ctem.cases import case_due, case_event_rows, case_locks
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases.case_scoping_origin import mark_merged_scoping, not_affected_cases
 from app.services.ctem.core import clock
@@ -221,6 +221,11 @@ async def merge_cases(
     the sources, a case is unknown in this organization and vertical, or
     nothing is left to merge.
 
+    #7243: the survivor and the merged cases are locked, then read (``case_locks.locked_cases``), so two merges that
+    share a case run one after the other and the second adds to what the first committed. A merged case another
+    merge took meanwhile is unknown. A wait past ``case_locks.CASE_LOCK_TIMEOUT`` raises a lock wait
+    (``case_locks.is_lock_wait``) with nothing changed: the tool and the API answer busy, a sweep retries its fold.
+
     #6726, #6744: a target accepted as a risk takes the merged cases, and what its ledger entry does not cover goes
     back through the scope gate (:func:`_send_back`); *not_covered* receives the name and devices of each. A merged
     case the entry does not cover whole gives it no priority. The entry of a merged case that was accepted stays in
@@ -232,7 +237,7 @@ async def merge_cases(
         raise rules.CaseRuleError("the surviving case cannot also be merged into itself")
     if not wanted:
         raise rules.CaseRuleError("a merge needs at least one other case")
-    cases = {c.id: c for c in await scope_cases(db, organization_id, vertical)}
+    cases = await case_locks.locked_cases(db, [target_id, *wanted], organization_id=organization_id, vertical=vertical)
     unknown = [str(c) for c in [target_id, *wanted] if c not in cases]
     if unknown:
         raise rules.CaseRuleError(f"not a case of this organization: {', '.join(unknown[:5])}")

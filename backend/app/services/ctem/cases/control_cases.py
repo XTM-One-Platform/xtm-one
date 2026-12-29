@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.cases import case_fold, control_members, first_measurement
+from app.services.ctem.cases import case_fold, case_locks, control_members, first_measurement
 from app.services.ctem.core import clock
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
@@ -72,6 +72,8 @@ async def fold_device_controls(
         if rekey:
             # No open case of the control: the oldest per-device case becomes it, its device keys kept.
             await ctem_open_cases.hold_key_lock(db, organization_id, vertical, fix.key)
+            if not others and not await case_locks.held_for_rekey(db, survivor):
+                continue
             survivor.keys = [fix.key, *(k for k in survivor.keys or [] if k != fix.key)]
             old = survivor.title or ""
             survivor.title = fix.title

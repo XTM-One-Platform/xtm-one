@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.cases import coverage_case, coverage_titles, first_measurement, text_cut
+from app.services.ctem.cases import case_locks, coverage_case, coverage_titles, first_measurement, text_cut
 from app.services.ctem.core import clock
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
@@ -350,6 +350,8 @@ async def merge_coverage_cases(
                         reason=COVERAGE_MERGE_REASON,
                         now=now,
                     )
+                elif not await case_locks.held_for_rekey(db, survivor):
+                    continue
                 # The per-device keys leave the roll-up: a device's own later gap joins by the cause key.
                 keys = [
                     k

@@ -89,13 +89,6 @@ def nothing_to_upgrade(signal: CtemSignal, fix: case_fix.CaseFix) -> bool:
     return not any(evidence.get(k) for k in _UPGRADE_FACTS)
 
 
-def _forget_open_cases(organization_id: uuid.UUID, vertical: str) -> None:
-    """#6221: drop the pass's read of one organization's open cases; its next :func:`_open_cases` reads them fresh."""
-    held = ctem_open_cases.PASS_OPEN_CASES.get()
-    if held is not None:
-        held.pop((organization_id, vertical), None)
-
-
 def _remember_open_case(case: CtemCase) -> None:
     """#6221: a case opened inside a pass joins the open cases the pass holds for its organization."""
     held = ctem_open_cases.PASS_OPEN_CASES.get()
@@ -136,8 +129,8 @@ async def _open_case_for_family(
     for case in candidates:
         if case.remediation_kind != "upgrade" or not any(k.startswith(fix.family) for k in case.keys or []):
             continue
-        if fix.key not in (case.keys or []):
-            case.keys = [*(case.keys or []), fix.key]
+        if fix.key not in (case.keys or []) and not await ctem_open_cases.add_keys(db, case, fix.key):
+            return await _open_case_for_family(db, organization_id, vertical, fix, now=now, events=events)
         held, offered = case.fixed_version or "", fix.fixed_version or ""
         higher = compare_versions(offered, held)
         if higher is None:
@@ -291,7 +284,7 @@ async def open_from_signal(
     await ctem_open_cases.hold_key_lock(db, signal.organization_id, vertical, fix.key)
     # #6221: the lookup that decides between joining and opening reads the open cases fresh, under the key lock,
     # never the per-pass read of :func:`open_cases_per_pass`: a case another worker opened since must be joined.
-    _forget_open_cases(signal.organization_id, vertical)
+    ctem_open_cases.forget_open_cases(signal.organization_id, vertical)
     # #5935: a device a person accepted as a risk for this CVE or fix joins no case while the acceptance
     # holds: the sighting goes on the accepted case, so no open case counts it and no card names it again. A signal
     # that names a device no acceptance covers goes on (#6703).
@@ -299,11 +292,17 @@ async def open_from_signal(
 
     if await hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
         return None
-    case = await ctem_open_cases.open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
-    if case is not None and await case_join.upgrade_join_refused(db, signal, case):
-        # #6328: an upgrade case is joined only by a signal whose assets run its product.
-        park_not_running(signal, case)
-        return None
+    while True:
+        case = await ctem_open_cases.open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
+        if case is not None and await case_join.upgrade_join_refused(db, signal, case):
+            # #6328: an upgrade case is joined only by a signal whose assets run its product.
+            park_not_running(signal, case)
+            return None
+        # #5572: the fix a single-CVE device signal names stays on its case, so the next CVE of that fix joins it.
+        # #7243: added before the join writes anything, so a case merged away or closed meanwhile is looked up again.
+        extra = [k for k in fix.extra_keys if case is not None and k not in (case.keys or [])]
+        if case is None or not extra or await ctem_open_cases.add_keys(db, case, *extra):
+            break
     if case is None and fix.family:
         case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
     if case is None and hold_unjoined_hits(signal):
@@ -312,8 +311,12 @@ async def open_from_signal(
     if case is None and fix.kind == "manual":
         # #2700: an exposure an open patch or upgrade case already holds joins that case, its key added there.
         case = await _exposure_case(db, signal, vertical)
-        if case is not None and fix.key not in (case.keys or []):
-            case.keys = [*(case.keys or []), fix.key]
+        while (
+            case is not None
+            and fix.key not in (case.keys or [])
+            and not await ctem_open_cases.add_keys(db, case, fix.key)
+        ):
+            case = await _exposure_case(db, signal, vertical)
     if case is None:
         # #6400: a blind spot or control decay keyed on its device alone, whose primary asset or asset group an open
         # restore_control or restore_coverage case already works, joins that case (no case opens, no Loop run). A key
@@ -356,7 +359,7 @@ async def open_from_signal(
             vertical=vertical,
             title=fix.title,
             remediation_kind=fix.kind if fix.kind in REMEDIATION_KINDS else "manual",
-            keys=[fix.key],
+            keys=list(dict.fromkeys((fix.key, *fix.extra_keys))),
             pinned_issues=[],
             state="new",
             state_since=now,
@@ -423,10 +426,6 @@ async def open_from_signal(
                 if not ctem_case_fixes.shares_one_fix(merged):
                     case.fixed_version = None
                 case.product_label = product_labels.products_label(merged, case.product_label)
-    for extra in fix.extra_keys:
-        # #5572: the fix a single-CVE device signal names stays on its case, so the next CVE of that fix joins it.
-        if extra not in (case.keys or []):
-            case.keys = [*(case.keys or []), extra]
     folded = await case_join.link_signal(db, signal, case, vertical=vertical, events=events, now=now, created=created)
     if not created and not folded:
         await case_join.flag_decisions_on_join(db, signal, case, events=events, now=now)

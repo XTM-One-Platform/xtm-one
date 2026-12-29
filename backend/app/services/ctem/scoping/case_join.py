@@ -209,8 +209,8 @@ async def join_held_signal(
         return None
     cve_join = case.remediation_kind == "patch"
     # A CVE case keeps its own keys (#5760): a device's patch key would title nothing on it.
-    if not cve_join and fix.key not in (case.keys or []):
-        case.keys = [*(case.keys or []), fix.key]
+    if not cve_join and fix.key not in (case.keys or []) and not await ctem_open_cases.add_keys(db, case, fix.key):
+        return None  # merged away or closed meanwhile: the signal stays held, the next pass joins it
     held_key = (case.keys or [fix.key])[0]
     extra: dict[str, Any] = {}
     if cve_join and (scores := await case_relevance.case_scores(db, case)):

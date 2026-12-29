@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.cases import first_measurement, text_cut
+from app.services.ctem.cases import case_locks, first_measurement, text_cut
 from app.services.ctem.core import clock
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
@@ -137,6 +137,8 @@ async def merge_first_measurement_cases(
                         reason=FIRST_MEASUREMENT_MERGE_REASON,
                         now=now,
                     )
+                elif not await case_locks.held_for_rekey(db, survivor):
+                    continue
                 # The per-asset keys and the keys of the groups folded away leave the roll-up.
                 keys = [
                     k

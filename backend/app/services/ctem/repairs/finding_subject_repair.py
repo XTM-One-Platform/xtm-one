@@ -181,6 +181,7 @@ async def repair_finding_subjects(
     from app.services.ctem.assets.finding_reference import FINDING_REF_PREFIX, finding_ref_id
     from app.services.ctem.repairs.openaev_finding_relabel import _integration_of
     from app.services.ctem.scoping.fix_resolution import fix_of
+    from app.services.ctem.scoping.open_cases import locked_case
 
     out: dict[str, Any] = {
         "dry_run": dry_run,
@@ -259,8 +260,9 @@ async def repair_finding_subjects(
             if subject:
                 row.subject_ref = subject
                 row.updated_at = at
-            if case is not None and stale:
-                case.keys = replaced_keys(case.keys, stale, fix_of(row).key)
+            # #7243: replaced in the keys the case holds now, read again under its lock.
+            if case is not None and stale and (held := await locked_case(db, case.id)) is not None:
+                held.keys = replaced_keys(held.keys, stale, fix_of(row).key)
         if not dry_run:
             await db.flush()
         if len(rows) < size:

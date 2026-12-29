@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, and_, cast, func, or_, select, text
+from sqlalchemy import String, and_, cast, func, or_, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -39,6 +39,7 @@ from app.services.ctem.cases import (
     case_announce,
     case_due,
     case_event_rows,
+    case_locks,
     case_merge,
     close_cancel,
     relevance_record,
@@ -1523,6 +1524,9 @@ async def create_manual_case(
     severity of the origin cases with its earliest SLA. A source that keeps open members is re-ranked from
     the ones that read holds (:func:`_rerank`); a source that folds hands its own to the merge
     (:func:`~app.services.ctem.cases.case_merge.merge_cases`), which never relaxes the new case's.
+
+    #7243: the source cases are locked before they are read (:func:`_lock_sources`): a merge into one of them
+    that commits meanwhile keeps its keys, pinned issues and members there.
     """
     now = now or datetime.now(UTC)
     title = (title or "").strip()
@@ -1531,6 +1535,7 @@ async def create_manual_case(
     wanted = list(dict.fromkeys(m.strip() for m in member_ids if m and m.strip()))
     if not wanted:
         raise rules.CaseRuleError("a case needs at least one issue")
+    await _lock_sources(db, [m for m in wanted if m in visible], organization_id=organization_id, vertical=vertical)
     cases = {c.id: c for c in await case_merge.scope_cases(db, organization_id, vertical)}
     members = await case_merge.members_by_case(db, list(cases))
     rows = [r for held in members.values() for r in held if r.open]
@@ -1627,6 +1632,26 @@ async def create_manual_case(
         if source_id not in emptied:
             await follow_devices(db, cases[source_id], now=now)
     return case
+
+
+async def _lock_sources(db: AsyncSession, wanted: list[str], *, organization_id: uuid.UUID, vertical: str) -> None:
+    """Lock the cases that hold the open issues *wanted* (:func:`~app.services.ctem.cases.case_locks.locked_cases`, #7243).
+
+    An issue may move to another case while the lock is awaited (its case was merged away), so the holders are
+    read again until every one of them is locked.
+    """
+    issues = [_split_member(m) for m in wanted]
+    query = select(CtemCaseIssue.case_id).where(
+        tuple_(CtemCaseIssue.source, CtemCaseIssue.external_id).in_(issues), CtemCaseIssue.open.is_(True)
+    )
+    asked: set[uuid.UUID] = set()
+    while owed := set((await db.execute(query)).scalars()) - asked:
+        await case_locks.locked_cases(db, owed, organization_id=organization_id, vertical=vertical)
+        asked |= owed
+
+
+#: What a busy split names (:func:`busy_answer`): it is given issues, not the cases it waits for.
+SPLIT_SOURCE = "holding one of these issues"
 
 
 #: #5672: the reason of the ``merge`` event that folds a case a manual split left with no open member.
@@ -2413,36 +2438,12 @@ async def merged_with_prefix(
     return list(out.values())
 
 
-#: How long a write of one case waits for its row while another transaction holds it (#2517).
-#: Without it a ``FOR UPDATE`` waits the connection's whole ``statement_timeout`` (30 s).
-CASE_LOCK_TIMEOUT = "5s"
-
-
-def is_lock_wait(exc: BaseException) -> bool:
-    """A PostgreSQL lock or statement timeout (``55P03`` lock_not_available, ``57014`` query_canceled).
-
-    Reads the SQLAlchemy wrapper, the driver error it carries and that error's cause,
-    so an asyncpg ``LockNotAvailableError`` or ``QueryCanceledError`` is found whichever
-    layer raised it.
-    """
-    seen: list[BaseException] = []
-    current: BaseException | None = exc
-    while current is not None and current not in seen and len(seen) < 5:
-        seen.append(current)
-        code = getattr(current, "sqlstate", None) or getattr(current, "pgcode", None)
-        name = type(current).__name__
-        if code in {"55P03", "57014"} or "LockNotAvailable" in name or "QueryCanceled" in name:
-            return True
-        current = getattr(current, "orig", None) or current.__cause__
-    return False
-
-
 #: The retry delay a Busy answer gives when the source recompute is running (#4592).
 RECOMPUTE_RETRY_SECONDS = 30
 
 
 def busy_answer(case_id: object, *, recompute: bool = False) -> str:
-    """What a write of a case answers when another transaction held its row past :data:`CASE_LOCK_TIMEOUT`.
+    """What a write of a case answers when another transaction held its row past :data:`~app.services.ctem.cases.case_locks.CASE_LOCK_TIMEOUT`.
 
     *recompute*: the source recompute of the cases is running (#4592), so the answer names it and
     gives a delay it can keep; otherwise the holder is unknown and the answer stays generic.
@@ -2460,13 +2461,6 @@ def busy_answer(case_id: object, *, recompute: bool = False) -> str:
 
 
 
-async def _bound_case_lock_wait(db: AsyncSession) -> None:
-    """Fail a case row lock after :data:`CASE_LOCK_TIMEOUT` (SQLSTATE 55P03) instead of the 30 s statement timeout."""
-    bind = getattr(db, "bind", None)
-    if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
-        await db.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": CASE_LOCK_TIMEOUT})
-
-
 async def get_case(
     db: AsyncSession, case_id: uuid.UUID, *, organization_id: uuid.UUID, for_update: bool = False
 ) -> tuple[CtemCase, list[CtemCaseIssue], list[CtemCaseEvent]] | None:
@@ -2477,13 +2471,13 @@ async def get_case(
     case run one after the other and the second reads the state and the history
     the first committed (a gate decision recorded once, a state event from the
     state it really left). The history is read after the lock, so it is the
-    committed one. The wait for the lock is bounded by :data:`CASE_LOCK_TIMEOUT`
-    (#2517): a holder past it raises a lock wait (:func:`is_lock_wait`), which
+    committed one. The wait for the lock is bounded by :data:`~app.services.ctem.cases.case_locks.CASE_LOCK_TIMEOUT`
+    (#2517): a holder past it raises a lock wait (``case_locks.is_lock_wait``), which
     the write paths answer with :func:`busy_answer`.
     """
     query = select(CtemCase).where(CtemCase.id == case_id, CtemCase.organization_id == organization_id)
     if for_update:
-        await _bound_case_lock_wait(db)
+        await case_locks.bound_case_lock_wait(db)
         query = query.with_for_update().execution_options(populate_existing=True)
     case = (await db.execute(query)).scalar_one_or_none()
     if case is None:
