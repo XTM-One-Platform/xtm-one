@@ -28,6 +28,7 @@ from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.signals import listed_assets
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -232,7 +233,7 @@ async def test_a_clean_scan_settles_the_asset_and_a_later_port_wakes_it(monkeypa
         assert await hold.settle_held(now=NOW, reader=openaev) == {"settled": 1}
         settled = await _signal(sessions)
         assert (settled.state, _code(settled)) == ("discarded", gate.NO_OPEN_PORT_CODE)
-        (result,) = settled.evidence[read.SCAN_READS]
+        (result,) = settled.evidence[listed_assets.SCAN_READS]
         assert (result["protocols"], result["ports"], result["wide"]) == (["tcp"], "top 1000", True)
 
         # Listed again: nothing new was read, so it stays out and keeps its result.
@@ -263,7 +264,7 @@ async def test_a_scan_that_proves_nothing_leaves_the_asset_waiting(
         await _finish(openaev)
         assert await hold.settle_held(now=NOW, reader=openaev) == {"waiting": 1}
         row = await _signal(sessions)
-        assert row.state == "to_validate" and len(row.evidence[read.SCAN_READS]) == 1
+        assert row.state == "to_validate" and len(row.evidence[listed_assets.SCAN_READS]) == 1
         # Read once: the next pass leaves it alone until a new scan ends or its rest is over.
         assert await hold.settle_held(now=NOW + timedelta(minutes=30), reader=openaev) == {}
 
@@ -294,7 +295,7 @@ async def test_an_open_port_with_no_name_yet_is_said_until_the_scan_is_read_agai
         await _list_asset(sessions, org)
         if settled_first:
             clean = {"inject_id": "clean", "result": read.NONE_OPEN, "wide": True, "count": 1000, "protocols": ["tcp"]}
-            await _list_asset(sessions, org, **{read.SCAN_READS: [clean]})
+            await _list_asset(sessions, org, **{listed_assets.SCAN_READS: [clean]})
             assert (await _signal(sessions)).state == "discarded"
         openaev = _OpenAev(f"{IP}: host up, 1 open port")
         await _finish(openaev)

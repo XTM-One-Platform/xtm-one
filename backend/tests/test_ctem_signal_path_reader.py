@@ -22,7 +22,8 @@ from app.services import ctem_signal_route_store as store
 from app.services import ctem_signal_sources as sources
 from app.services import exposure_findings
 from app.services.builtin_tools.ctem_signals import signal_sources_report
-from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS, Route
+from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
+from app.services.ctem.signals.stored_routes import Route, SourceRef
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 TARGET = "secret-organization"
@@ -75,7 +76,7 @@ async def test_a_reader_reads_the_status_of_the_integrations_the_organization_ad
         before = await _read(session, reader.id, path, key)
         assert not before["bound"] and before["integrations"] == []
 
-        await added.add_sources(session, org.id, [added.SourceRef(provider, str(routed.id))])
+        await added.add_sources(session, org.id, [SourceRef(provider, str(routed.id))])
         await store.add_routes(session, org.id, [Route(path, key, str(routed.id))])
         await session.commit()
 
@@ -120,7 +121,7 @@ async def test_the_tool_names_an_unread_repository_only_to_who_can_open_its_inte
         session.add(
             ExposureIntake(integration_id=integration.id, provider="github", enabled=True, state={"last_run": run})
         )
-        await added.add_sources(session, org.id, [added.SourceRef("github", str(integration.id))])
+        await added.add_sources(session, org.id, [SourceRef("github", str(integration.id))])
         key = f"github:listener:{name}"
         await store.add_routes(session, org.id, [Route(path, key, str(integration.id))])
         await session.commit()

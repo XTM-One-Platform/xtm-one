@@ -18,6 +18,7 @@ from typing import Any
 
 from app.services import ctem_case_loop as loop
 from app.services import ctem_control_source_members as source
+from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 NOW = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
 KEY = "restore_control:control/scid-2010"
@@ -64,7 +65,7 @@ def _member(
         evidence={"check_id": "scid-2010"} if evidence is None else evidence,
         decision={},
     )
-    return signal, SimpleNamespace(external_id=str(signal.id), source=loop.SIGNAL_SOURCE, open=is_open)
+    return signal, SimpleNamespace(external_id=str(signal.id), source=SIGNAL_SOURCE, open=is_open)
 
 
 def _gap(device: str, *, is_open: bool = True) -> tuple[Any, Any]:
@@ -72,7 +73,7 @@ def _gap(device: str, *, is_open: bool = True) -> tuple[Any, Any]:
 
 
 def _issue(member: tuple[Any, Any]) -> str:
-    return f"{loop.SIGNAL_SOURCE}:{member[0].id}"
+    return f"{SIGNAL_SOURCE}:{member[0].id}"
 
 
 async def _reconcile(db: _Session, devices: list[str], *, keys: list[str] | None = None) -> int:

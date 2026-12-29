@@ -24,9 +24,11 @@ from app.models.integration import Integration
 from app.models.organization import Organization
 from app.services import ctem_added_sources as added
 from app.services import ctem_signal_route_store as store
-from app.services import ctem_signal_routes as routes_mod
 from app.services import ctem_signal_routes_upgrade as upgrade
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.signals import route_maps
+from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
+from app.services.ctem.signals.stored_routes import Route, SourceRef
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -37,14 +39,14 @@ _B = "22222222-2222-4222-8222-222222222222"
 def _provider_path_key() -> tuple[str, str, str]:
     for path, row in sources.PATH_SOURCES.items():
         for s in row:
-            if s.default_on and s.provider not in routes_mod.NO_INTEGRATION_PROVIDERS:
+            if s.default_on and s.provider not in NO_INTEGRATION_PROVIDERS:
                 return s.provider, path, s.key
     raise AssertionError("no default-on source needs an integration")
 
 
 def _connected() -> dict[str, set[str]]:
     providers = {s.provider for row in sources.PATH_SOURCES.values() for s in row}
-    return {p: {_A, _B} for p in providers if p not in routes_mod.NO_INTEGRATION_PROVIDERS}
+    return {p: {_A, _B} for p in providers if p not in NO_INTEGRATION_PROVIDERS}
 
 
 def _flags(plan: upgrade.UpgradePlan) -> dict[tuple[str, str], bool]:
@@ -53,12 +55,12 @@ def _flags(plan: upgrade.UpgradePlan) -> dict[tuple[str, str], bool]:
 
 def _parity(profile: object, connected: dict[str, set[str]]) -> None:
     plan = upgrade.plan(profile, connected)
-    excluded, taken_off = routes_mod.maps_from_routes(plan.routes, _flags(plan), connected)
+    excluded, taken_off = route_maps.maps_from_routes(plan.routes, _flags(plan), connected)
     want_excluded = sources.parse_excluded(profile)
     want_off = sources.parse_excluded_integrations(profile)
     for path, row in sources.PATH_SOURCES.items():
         for s in row:
-            if s.provider not in routes_mod.NO_INTEGRATION_PROVIDERS and not connected.get(s.provider):
+            if s.provider not in NO_INTEGRATION_PROVIDERS and not connected.get(s.provider):
                 continue  # no integration: nothing records today, whatever the maps say
             ids = connected.get(s.provider) or {""}
             for iid in ids:
@@ -95,13 +97,13 @@ def test_parity_with_exclusions_inclusions_and_integrations_taken_off() -> None:
 def test_a_paused_or_unrouted_integration_feeds_nothing() -> None:
     provider, path, key = _provider_path_key()
     connected = {provider: {_A, _B}}
-    one = [routes_mod.Route(path, key, _A)]
-    _, taken_off = routes_mod.maps_from_routes(one, {(provider, _A): False, (provider, _B): False}, connected)
+    one = [Route(path, key, _A)]
+    _, taken_off = route_maps.maps_from_routes(one, {(provider, _A): False, (provider, _B): False}, connected)
     assert taken_off[key] == {_B}
-    every = [routes_mod.Route(path, key)]
-    _, taken_off = routes_mod.maps_from_routes(every, {(provider, _A): True, (provider, _B): False}, connected)
+    every = [Route(path, key)]
+    _, taken_off = route_maps.maps_from_routes(every, {(provider, _A): True, (provider, _B): False}, connected)
     assert taken_off[key] == {_A}
-    excluded, _ = routes_mod.maps_from_routes([], {(provider, _A): False}, connected)
+    excluded, _ = route_maps.maps_from_routes([], {(provider, _A): False}, connected)
     kind = key.split(":")[1]
     assert sources.is_excluded(excluded, path, provider, kind, key.split(":", 2)[2] if key.count(":") > 1 else "")
 
@@ -135,10 +137,10 @@ async def test_the_recording_maps_follow_the_rows_once_written() -> None:
         assert not (await sources.excluded_integrations(session, org.id)).get(key)
 
         # Pausing one integration takes it off; removing the route takes the source off the path.
-        await added.set_paused(session, org.id, [added.SourceRef(provider, str(first.id))], True)
+        await added.set_paused(session, org.id, [SourceRef(provider, str(first.id))], True)
         await session.commit()
         assert str(first.id) in (await sources.excluded_integrations(session, org.id))[key]
-        await store.remove_routes(session, org.id, [routes_mod.Route(path, key)])
+        await store.remove_routes(session, org.id, [Route(path, key)])
         await session.commit()
         assert sources.is_excluded(await sources.excluded_sources(session, org.id), path, provider, kind, name)
         assert sources.cached_exclusions() is None  # the writes dropped the recorders' cache

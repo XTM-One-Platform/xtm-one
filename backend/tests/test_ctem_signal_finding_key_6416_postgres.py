@@ -23,7 +23,7 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_signals as signals
-from app.services.ctem_decision_devices import COVERED_KIND
+from app.services.ctem.signals.case_link import COVERED_KIND
 from tests.scratch_database import scratch_database, with_referenced_tables
 
 pytestmark = pytest.mark.integration

@@ -25,13 +25,15 @@ This read follows names. It does not see a module loaded from a string, or a fun
 
 ## Where it stands
 
-| Figure | Start | After the `assets` cut |
-|---|---|---|
-| Definitions in the wrong layer | 822 (10,206 lines) | 709 (9,123 lines) |
-| Pairs of modules where a lower layer imports a higher one | 195 | 156 |
-| Modules in an import cycle | 144 | 140 |
+| Figure | Start | After the `assets` cut | After the `signals` cut |
+|---|---|---|---|
+| Definitions in the wrong layer | 822 (10,206 lines) | 709 (9,123 lines) | 638 (8,521 lines) |
+| Pairs of modules where a lower layer imports a higher one | 195 | 156 | 142 |
+| Modules in an import cycle | 144 | 140 | 136 |
 
-That cut moved 94 definitions, not the 140 simulated. `ctem_case_asset_table.py` reads cases, so it belongs to `cases` whole: only its 16 definitions about products and findings came down, and the case code it reads stays where it is.
+The `assets` cut moved 94 definitions, not the 140 simulated. `ctem_case_asset_table.py` reads cases, so it belongs to `cases` whole: only its 16 definitions about products and findings came down, and the case code it reads stays where it is.
+
+The `signals` cut moved 80 definitions. The records of a pass and the Redis client went to `core`, the versions a signal states to `assets`: they read nothing higher, so the layers below `cases` can use them too. One constant is left for `signals`, `ctem_analyst_mark.MARKED_TYPE`: `ctem_signal_inbox.record` reads that module too, so the import stays until `record` moves to `cases`.
 
 ## Layers, lowest first
 
@@ -67,7 +69,7 @@ Each row is one pull request, or a few when it is too large to review. New files
 | Definitions moved into | Definitions | Lines | Code in a cycle after | Modules in a cycle after | Upward pairs after |
 |---|---|---|---|---|---|
 | `assets` (done) | 140 | 1,316 | 85% | 139 | 154 |
-| `signals` | 69 | 602 | 83% | 136 | 140 |
+| `signals` (done) | 69 | 602 | 83% | 136 | 140 |
 | `scheduling` | 5 | 469 | 83% | 140 | 136 |
 | `cases` | 319 | 4,369 | 69% | 111 | 70 |
 | `scoping` | 230 | 2,875 | 62% | 105 | 47 |

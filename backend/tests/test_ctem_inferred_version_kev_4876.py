@@ -21,6 +21,7 @@ from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_backfill as backfill
 from app.services.builtin_tools import ctem_signals as tools
+from app.services.ctem.assets import stated_versions
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 11)
@@ -126,10 +127,10 @@ def test_a_read_version_is_not_held_by_the_new_rule() -> None:
 
 
 def test_free_text_is_never_read_as_an_inference() -> None:
-    assert not gate.version_inferred({"summary": "version inferred, unverified"})
-    assert gate.version_inferred({"version_basis": " Inferred "})
-    assert not gate.version_inferred({"version_verified": None})
-    assert not gate.version_inferred(None)
+    assert not stated_versions.version_inferred({"summary": "version inferred, unverified"})
+    assert stated_versions.version_inferred({"version_basis": " Inferred "})
+    assert not stated_versions.version_inferred({"version_verified": None})
+    assert not stated_versions.version_inferred(None)
 
 
 def test_the_signal_tool_documents_the_version_basis() -> None:

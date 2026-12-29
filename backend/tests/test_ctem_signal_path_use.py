@@ -20,7 +20,9 @@ from app.services import ctem_signal_path_use as path_use
 from app.services import ctem_signal_route_store as store
 from app.services import ctem_signal_routes_upgrade as upgrade
 from app.services import ctem_signal_sources as sources
-from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS, Route
+from app.services.ctem.signals import stored_routes
+from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
+from app.services.ctem.signals.stored_routes import Route, SourceRef
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -87,7 +89,7 @@ async def test_the_switch_changes_the_routes_in_force(default_on: bool) -> None:
     provider, path, key = _source(default_on=default_on)
     async with _database() as sessions, sessions() as session:
         org, user, ids = await _organization(session, provider)
-        await added.add_sources(session, org, [added.SourceRef(provider, i) for i in ids])
+        await added.add_sources(session, org, [SourceRef(provider, i) for i in ids])
         await session.commit()
         assert not await _used(session, org, path, key)
 
@@ -127,7 +129,7 @@ async def test_an_integration_not_used_by_the_source_elsewhere_stays_unused() ->
     provider, first, second, key = _source_of_two_paths()
     async with _database() as sessions, sessions() as session:
         org, user, ids = await _organization(session, provider)
-        await added.add_sources(session, org, [added.SourceRef(provider, i) for i in ids])
+        await added.add_sources(session, org, [SourceRef(provider, i) for i in ids])
         await store.add_routes(session, org, [Route(first, key, ids[0])])
         await session.commit()
 
@@ -147,7 +149,7 @@ async def test_a_source_with_no_integration_added_gets_its_connected_ones() -> N
     async with _database() as sessions, sessions() as session:
         org, user, ids = await _organization(session, provider)
         # The routes are in force through another provider.
-        await added.add_sources(session, org, [added.SourceRef(next(iter(NO_INTEGRATION_PROVIDERS)))])
+        await added.add_sources(session, org, [SourceRef(next(iter(NO_INTEGRATION_PROVIDERS)))])
         await session.commit()
         on = await path_use.set_source_use(session, org, path, key, True, author_user_id=user)
         await session.commit()
@@ -176,7 +178,7 @@ async def test_the_profile_lists_are_written_until_routes_exist(default_on: bool
             await session.commit()
             assert result.used is use
             assert await _used(session, org, path, key) is use
-        assert await store.load_routes(session, org) == set()
+        assert await stored_routes.load_routes(session, org) == set()
 
 
 async def test_a_source_that_cannot_feed_the_path_is_refused() -> None:

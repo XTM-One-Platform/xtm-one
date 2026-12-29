@@ -20,6 +20,7 @@ import pytest
 from app.services import ctem_case_side_findings as side
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store, ctem_signals
+from app.services.ctem.assets import stated_versions
 
 CVE = "CVE-2025-49457"
 
@@ -41,7 +42,7 @@ def _parsed(**item: Any) -> side.SideFinding:
 def test_a_version_beside_the_evidence_is_kept(field: str, raw: Any, kept: Any) -> None:
     finding = _parsed(**{field: raw}, evidence="Zoom below the fix")
     assert finding.evidence[field] == kept and finding.ignored == ()
-    assert gate.has_version_fact(finding.evidence)
+    assert stated_versions.has_version_fact(finding.evidence)
 
 
 def test_the_fixes_and_the_basis_beside_the_evidence_are_kept() -> None:
@@ -74,23 +75,25 @@ def test_the_fields_not_kept_are_named_never_refused() -> None:
 )
 @pytest.mark.parametrize("key", ["running_version", "installed_version"])
 def test_a_placeholder_is_no_running_version(key: str, placeholder: Any) -> None:
-    assert not gate.has_version_fact({key: placeholder})
-    assert not gate.has_version_fact({"fixes": [{"product": "Zoom", "running_versions": [placeholder]}]})
+    assert not stated_versions.has_version_fact({key: placeholder})
+    assert not stated_versions.has_version_fact({"fixes": [{"product": "Zoom", "running_versions": [placeholder]}]})
 
 
 @pytest.mark.parametrize("basis", ["unknown", "not read", "not_read", "Not-Read", "n/a", "inferred", "agent opinion"])
 def test_an_unrecognised_basis_counts_as_not_read(basis: str) -> None:
-    assert not gate.has_version_fact({"version_basis": basis})
+    assert not stated_versions.has_version_fact({"version_basis": basis})
 
 
 @pytest.mark.parametrize("basis", ["read", " Read ", "exact", "range", "below_fix", "release_named"])
 def test_a_basis_the_platform_writes_or_documents_is_read(basis: str) -> None:
-    assert gate.has_version_fact({"version_basis": basis})
+    assert stated_versions.has_version_fact({"version_basis": basis})
 
 
 def test_a_basis_saying_not_read_is_believed_over_the_version_beside_it() -> None:
-    assert not gate.has_version_fact({"running_version": "5.17.1", "version_basis": "not read"})
-    assert gate.has_version_fact({"running_version": "5.17.1", "version_basis": "Defender software inventory"})
+    assert not stated_versions.has_version_fact({"running_version": "5.17.1", "version_basis": "not read"})
+    assert stated_versions.has_version_fact(
+        {"running_version": "5.17.1", "version_basis": "Defender software inventory"}
+    )
 
 
 # --- What a later sighting keeps -------------------------------------------------------------
@@ -114,7 +117,7 @@ def _seen_again(before: dict[str, Any], incoming: dict[str, Any]) -> dict[str, A
 def test_a_sighting_with_no_version_keeps_the_version_read(later: dict[str, Any]) -> None:
     merged = _seen_again(READ, later)
     assert {k: merged.get(k) for k in READ} == READ
-    assert gate.has_version_fact(merged) and not gate.version_inferred(merged)
+    assert stated_versions.has_version_fact(merged) and not stated_versions.version_inferred(merged)
 
 
 def test_a_new_running_version_alone_replaces_the_old_with_its_basis_and_keeps_the_fix() -> None:
@@ -126,7 +129,7 @@ def test_a_new_running_version_alone_replaces_the_old_with_its_basis_and_keeps_t
 def test_a_version_read_never_keeps_an_old_inferred() -> None:
     before = {"running_version": "5", "version_basis": "inferred", "version_verified": False, "fixed_version": "7.1.0"}
     merged = _seen_again(before, {"running_version": "5.17.1"})
-    assert gate.has_version_fact(merged) and not gate.version_inferred(merged)
+    assert stated_versions.has_version_fact(merged) and not stated_versions.version_inferred(merged)
     assert merged["running_version"] == "5.17.1" and merged["fixed_version"] == "7.1.0"
 
 
@@ -138,9 +141,14 @@ def test_a_replaced_fix_leaves_no_older_fix_behind() -> None:
 def test_a_version_held_in_the_fixes_is_kept_or_replaced_like_the_field() -> None:
     fixes = [{"product": "Zoom", "fixed_version": "7.1.0", "running_versions": ["5.17.1"]}]
     kept = _seen_again({"fixes": fixes}, {"fixes": [{"product": "Zoom", "fixed_version": "7.1.1"}]})
-    assert gate.evidence_running_versions(kept) == ["5.17.1"] and kept["fixes"][0]["fixed_version"] == "7.1.1"
+    assert (
+        stated_versions.evidence_running_versions(kept) == ["5.17.1"] and kept["fixes"][0]["fixed_version"] == "7.1.1"
+    )
     replaced = _seen_again({"fixes": fixes}, {"running_version": "7.0.9"})
-    assert gate.evidence_running_versions(replaced) == ["7.0.9"] and replaced["fixes"][0]["fixed_version"] == "7.1.0"
+    assert (
+        stated_versions.evidence_running_versions(replaced) == ["7.0.9"]
+        and replaced["fixes"][0]["fixed_version"] == "7.1.0"
+    )
 
 
 def test_a_sensor_signal_keeps_only_its_latest_sighting() -> None:

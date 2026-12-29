@@ -14,6 +14,8 @@ import sqlalchemy as sa
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, CtemSignalRoute
 from app.services import ctem_signal_routes as routes_mod
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
+from app.services.ctem.signals.stored_routes import Route
 from app.services.organization import profile as oc
 
 _A = "11111111-1111-4111-8111-111111111111"
@@ -22,7 +24,7 @@ _B = "22222222-2222-4222-8222-222222222222"
 
 def _connected() -> dict[str, set[str]]:
     providers = {s.provider for row in sources.PATH_SOURCES.values() for s in row}
-    return {p: {_A, _B} for p in providers if p not in routes_mod.NO_INTEGRATION_PROVIDERS}
+    return {p: {_A, _B} for p in providers if p not in NO_INTEGRATION_PROVIDERS}
 
 
 def _first(predicate: Callable[[sources.Source], bool]) -> tuple[str, sources.Source]:
@@ -34,7 +36,7 @@ def _first(predicate: Callable[[sources.Source], bool]) -> tuple[str, sources.So
 
 
 def _profiles() -> list[oc.OrganizationProfile]:
-    on_path, on_source = _first(lambda s: s.default_on and s.provider not in routes_mod.NO_INTEGRATION_PROVIDERS)
+    on_path, on_source = _first(lambda s: s.default_on and s.provider not in NO_INTEGRATION_PROVIDERS)
     off_path, off_source = _first(lambda s: not s.default_on)
     return [
         oc.parse_profile({}),
@@ -63,7 +65,7 @@ def test_the_routes_of_a_profile_record_what_the_exclusions_record(index: int) -
     taken_off = sources.parse_excluded_integrations(profile)
     for path, row in sources.PATH_SOURCES.items():
         for s in row:
-            ids = [None] if s.provider in routes_mod.NO_INTEGRATION_PROVIDERS else sorted(connected[s.provider])
+            ids = [None] if s.provider in NO_INTEGRATION_PROVIDERS else sorted(connected[s.provider])
             for iid in ids:
                 before = not sources.is_excluded(excluded, path, s.provider, s.kind, s.name) and not (
                     sources.integration_excluded(taken_off, s.provider, s.kind, s.name, iid)
@@ -73,26 +75,26 @@ def test_the_routes_of_a_profile_record_what_the_exclusions_record(index: int) -
 
 
 def test_a_source_with_no_integration_taken_off_keeps_one_route_for_every_integration() -> None:
-    path, source = _first(lambda s: s.default_on and s.provider not in routes_mod.NO_INTEGRATION_PROVIDERS)
+    path, source = _first(lambda s: s.default_on and s.provider not in NO_INTEGRATION_PROVIDERS)
     routes = routes_mod.routes_from_profile(oc.parse_profile({}), _connected())
-    assert routes_mod.Route(path, source.key, ALL_INTEGRATIONS) in routes
+    assert Route(path, source.key, ALL_INTEGRATIONS) in routes
     # An integration connected after the upgrade keeps feeding, as it did before.
     later = "33333333-3333-4333-8333-333333333333"
     assert routes_mod.is_routed(routes, path, source.provider, source.kind, source.name, later)
 
 
 def test_an_integration_taken_off_a_source_leaves_one_route_per_integration_still_used() -> None:
-    path, source = _first(lambda s: s.default_on and s.provider not in routes_mod.NO_INTEGRATION_PROVIDERS)
+    path, source = _first(lambda s: s.default_on and s.provider not in NO_INTEGRATION_PROVIDERS)
     profile = oc.parse_profile({"signal_sources": {"excluded_integrations": {source.key: [_A]}}})
     routes = routes_mod.routes_from_profile(profile, _connected())
     mine = {r for r in routes if r.trigger_path == path and r.source_key == source.key}
-    assert mine == {routes_mod.Route(path, source.key, _B)}
+    assert mine == {Route(path, source.key, _B)}
 
 
 def test_a_provider_with_no_connected_integration_gets_no_route() -> None:
     routes = routes_mod.routes_from_profile(oc.parse_profile({}), {})
     providers = {r.source_key.split(":", 1)[0] for r in routes}
-    assert providers <= routes_mod.NO_INTEGRATION_PROVIDERS
+    assert providers <= NO_INTEGRATION_PROVIDERS
     # XTM One's own inventory evaluation needs no integration and keeps recording.
     key = sources.source_key(*sources.INVENTORY_PASS)
     assert any(r.source_key == key for r in routes)

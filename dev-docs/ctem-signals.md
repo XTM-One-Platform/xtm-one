@@ -781,7 +781,7 @@ declared read `off` until one is picked. A declared integration is read as
 declared, never swapped for another; an administrator who turned the pass off
 keeps it off (the card's save of an off on the default setting names the single
 connected integration, so the off holds: `evidenceHealthSavedIntegration`).
-`ctem_evidence_health.resolve_pass` is the one rule of the badge
+`evidence_pass.resolve_pass` is the one rule of the badge
 and the tick, so the badge never reads Connected when the pass would skip. The
 attack surface pass stays opt-in (it needs owned domains or ranges and spends
 provider credits): a connected Shodan or GTI with the pass off reads `off`.
@@ -1300,7 +1300,7 @@ Added sources (slice 2a', refinement of 10 Dec 2026): connecting an integration 
 
 Written at upgrade (slice 2b): `services/ctem_signal_routes_upgrade` writes once, for the primary organization, the rows that say what records today, origin `migration`, from the worker's upgrade repairs (`ctem-signal-routes-upgrade` in `ctem_upgrade_repairs`, before the vulnerability backfill). `plan` is pure: the routes are `routes_from_profile` of the current profile over the platform's connected integrations (a provider's OAuth default app counted as `oauth_default`), plus one route per custom webhook source to its path; the added sources are exactly the integrations those routes name (a route of every integration adds each connected integration of its provider, a provider that needs no integration is added once); an integration whose `exposure_intake` is off, or a webhook source switched off, is added paused. `write_upgrade` skips an organization that already holds an added source or a route (the rows are the marker: a rerun writes nothing, a person's choice is never overwritten). Still no recording point reads the rows. Tests: `tests/test_ctem_signal_routes_upgrade.py`.
 
-Read by the recording points (slice 2b-ii): once the organization holds a route or an added source, `excluded_sources` and `excluded_integrations` answer from them (`ctem_signal_sources.routed_maps`, pure part `ctem_signal_routes.maps_from_routes`), so every recording point follows the routes with no change of its own; the passes handed a profile (attack surface, inventory staleness, sensor coverage) read the same maps through `excluded_for`. A source with no route on a path is off there; an integration not added, paused, or named by no route of its source (when no route of that source covers every integration) feeds nothing for it; a provider needing no integration feeds only while added and not paused. Before the upgrade writes a row the profile's lists apply as before; after it, what the old Paths panel still switches off in the profile (`excluded`, `excluded_integrations`) stays off too (union) until slice 3 deletes the panel, so no switch records more than before. Every route or source write drops the recorders' 30-second exclusion cache of the pod. Parity tests: `tests/test_ctem_signal_routes_recording.py` (the maps of the routes the upgrade writes equal the profile's maps for every source a connected provider can feed).
+Read by the recording points (slice 2b-ii): once the organization holds a route or an added source, `excluded_sources` and `excluded_integrations` answer from them (`ctem_signal_sources.routed_maps`, pure part `route_maps.maps_from_routes`), so every recording point follows the routes with no change of its own; the passes handed a profile (attack surface, inventory staleness, sensor coverage) read the same maps through `excluded_for`. A source with no route on a path is off there; an integration not added, paused, or named by no route of its source (when no route of that source covers every integration) feeds nothing for it; a provider needing no integration feeds only while added and not paused. Before the upgrade writes a row the profile's lists apply as before; after it, what the old Paths panel still switches off in the profile (`excluded`, `excluded_integrations`) stays off too (union) until slice 3 deletes the panel, so no switch records more than before. Every route or source write drops the recorders' 30-second exclusion cache of the pod. Parity tests: `tests/test_ctem_signal_routes_recording.py` (the maps of the routes the upgrade writes equal the profile's maps for every source a connected provider can feed).
 
 ## 4octies. Side findings of a case become signals before any close (#4994)
 
@@ -1379,7 +1379,7 @@ carrying its reason, last attempt and fix: the status and text of the Signal
 sources page, so a monitoring agent reads why a source is in error. A source
 switched off after a refused enable for a missing setting (no run-as, run-as
 without the integration, no webhook secret, organization context missing;
-`ctem_platform_sources.CONFIGURATION_CODES`) is `not_configured`, never
+`source_status.CONFIGURATION_CODES`) is `not_configured`, never
 `error`, and counts in no path's errors.
 
 Any other agent reaches the signals through the `signals` built-in tile
@@ -1410,7 +1410,7 @@ anyone else is answered `Refused: ...` and nothing is read or changed.
 | `ctem_ticket_priorities` | `ctem_admin.ticket_priority_view`; a save as `PATCH /organization-context` with `ticketing` | read (#3079): `priority_map`, the provider's `defaults` (its `TicketingProvider.default_priorities`, empty for a system whose tickets carry no priority), and for Jira `allowed`, the priority names the project offers for `record_type` (`null`: the scheme could not be read); `priority_map` `{P1, P2, P3: name}` replaces the map, checked by `ctem_ticketing.target_problem` as the settings save is (a name the project lacks is refused with the allowed ones), and saves the next profile version (`saved_version`); refused with no ticketing target |
 | `repair_ctem_signals` | `ctem_attack_surface.repair_rolled_back_case_opened` (`POST /ctem-signals/attack-surface/repair-rolled-back-case-opened`), `ctem_attack_surface.repair_partial_read_new_hosts` (`POST /ctem-signals/attack-surface/repair-new-hosts`) | #4249: `kind` `rolled_back_case_opened` or `new_hosts`; `dry_run` true unless the call passes `false` (a missing or unreadable value stays a dry run); answers the route's body with `kind`: `discarded`, `cases` or `hosts`, the capped `signals`; commits as the route |
 
-A pass run (#3059, `services/ctem_pass_runs.py`) is written `running` at its
+A pass run (#3059, `services/ctem_pass_runs.py`, its records in `services/ctem/core/pass_records.py`) is written `running` at its
 start with its settings and a heartbeat key (60 s, refreshed while it runs),
 then rewritten at its end with the timing, the state and the counts. A
 `running` record whose heartbeat expired is read `interrupted`: its process

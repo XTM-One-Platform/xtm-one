@@ -21,6 +21,7 @@ import pytest
 
 from app.services import ctem_version_match as matching
 from app.services import work_item
+from app.services.ctem.signals import version_card
 from app.services.decision_ask import keep_composed_ask_readable, normalize_ask
 from app.services.work_item_ask_backfill import card_unreadable
 
@@ -63,7 +64,7 @@ def test_the_exposure_proof_line_names_no_reference_and_no_timestamp() -> None:
     match = matching.version_match(
         _BELOW, product_label="Example NAS", fixed_version="24.09", validations=[_HEX_EXPOSURE]
     )
-    proof = next(line for line in matching.card_lines(match) if line.startswith(matching.EXPOSURE_LEAD))
+    proof = next(line for line in version_card.card_lines(match) if line.startswith(matching.EXPOSURE_LEAD))
     assert proof == "Exposure proven: conclusive exposure validation by OpenAEV on 30 Nov 2026."
     assert "9f3c2a71b8e4d605" not in proof and "T20:00" not in proof
 
@@ -71,7 +72,7 @@ def test_the_exposure_proof_line_names_no_reference_and_no_timestamp() -> None:
 def test_a_proof_without_provider_or_date_is_counted_not_named() -> None:
     bare = {**_HEX_EXPOSURE, "provider": "", "at": "not a date"}
     match = matching.version_match(_BELOW, product_label="Example NAS", fixed_version="24.09", validations=[bare, bare])
-    proof = next(line for line in matching.card_lines(match) if line.startswith(matching.EXPOSURE_LEAD))
+    proof = next(line for line in version_card.card_lines(match) if line.startswith(matching.EXPOSURE_LEAD))
     assert proof == "Exposure proven: conclusive exposure validations (2)."
 
 

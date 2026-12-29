@@ -17,6 +17,7 @@ import app.services.coordination_retention as cr
 from app.core.config import Settings
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_retention as retention
+from app.services.ctem.core import redis_connection
 
 
 def test_the_defaults_are_30_and_90_days():
@@ -97,7 +98,7 @@ async def test_a_running_purge_is_seen_through_the_pause_the_lock_or_a_local_job
     async def _redis() -> Any:
         return _Redis(store)
 
-    monkeypatch.setattr(purge, "_redis", _redis)
+    monkeypatch.setattr(redis_connection, "connect", _redis)
     assert await retention.purge_running() is False
     store.add(purge.JOB_LOCK_KEY)
     assert await retention.purge_running() is True
@@ -119,7 +120,7 @@ async def test_a_redis_outage_never_stops_retention(monkeypatch):
     async def _down() -> Any:
         raise ConnectionError("no redis")
 
-    monkeypatch.setattr(purge, "_redis", _down)
+    monkeypatch.setattr(redis_connection, "connect", _down)
     assert await retention.purge_running() is False
 
 

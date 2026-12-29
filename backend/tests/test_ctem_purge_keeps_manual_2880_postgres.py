@@ -27,6 +27,7 @@ from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_refused as kept_store
 from app.services import ctem_signals
 from app.services.builtin_tools.ctem_cases import resolve_case_id
+from app.services.ctem.core import redis_connection
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -83,7 +84,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
     async def _nothing(*_a: Any, **_k: Any) -> Any:
         return []
 
-    monkeypatch.setattr(purge, "_redis", _client)
+    monkeypatch.setattr(redis_connection, "connect", _client)
     monkeypatch.setitem(purge._LOCAL, "paused", False)
     monkeypatch.setitem(purge._LOCAL, "status", None)
     monkeypatch.setattr("app.services.ctem_case_loop.publish_pending", _nothing)
@@ -234,7 +235,7 @@ async def test_a_snapshot_that_cannot_keep_stops_before_any_delete(monkeypatch: 
     async def _down() -> Any:
         raise ConnectionError("no redis in this test")
 
-    monkeypatch.setattr(purge, "_redis", _down)
+    monkeypatch.setattr(redis_connection, "connect", _down)
     monkeypatch.setitem(purge._LOCAL, "paused", False)
     async with _database() as sessions, sessions() as session:
         world = await _world(session)

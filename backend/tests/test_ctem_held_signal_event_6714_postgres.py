@@ -18,8 +18,8 @@ from sqlalchemy import select
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
-from app.services import ctem_cases as rules
 from app.services import ctem_decided_hold as decided
+from app.services.ctem.signals.case_link import SIGNAL_HELD_ACCEPTED, SIGNAL_HELD_CLOSED
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -31,15 +31,15 @@ NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
 
 #: Every reason a hold stored its event with, and the value the event gets.
 HELD = {
-    "passive sighting, no new fact: case kept resolved (#5618)": rules.SIGNAL_HELD_CLOSED,
-    "settled below the relevance bar, no new fact: case kept resolved (#5902)": rules.SIGNAL_HELD_CLOSED,
-    "closed as not relevant on the same devices, no new fact: case kept resolved (#5902)": rules.SIGNAL_HELD_CLOSED,
-    decided.SIGHTING_NOTE: rules.SIGNAL_HELD_CLOSED,
+    "passive sighting, no new fact: case kept resolved (#5618)": SIGNAL_HELD_CLOSED,
+    "settled below the relevance bar, no new fact: case kept resolved (#5902)": SIGNAL_HELD_CLOSED,
+    "closed as not relevant on the same devices, no new fact: case kept resolved (#5902)": SIGNAL_HELD_CLOSED,
+    decided.SIGHTING_NOTE: SIGNAL_HELD_CLOSED,
     "device accepted as a risk until its end date: case kept accepted, no other case opened (#5935)": (
-        rules.SIGNAL_HELD_ACCEPTED
+        SIGNAL_HELD_ACCEPTED
     ),
     "member of a case accepted as a risk, no new fact: case kept accepted, no case opened (#5971)": (
-        rules.SIGNAL_HELD_ACCEPTED
+        SIGNAL_HELD_ACCEPTED
     ),
 }
 

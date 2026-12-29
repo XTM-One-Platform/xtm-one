@@ -16,6 +16,7 @@ import pytest
 
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
+from app.services.ctem.assets import stated_versions
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 23)
@@ -199,8 +200,8 @@ def test_the_versions_a_signal_states_are_read_from_each_field_once() -> None:
         "installed_version": 2,
         "fixes": [{"product": "x", "running_versions": ["3.0", "1.0"]}, "no entry", {"product": "y"}],
     }
-    assert gate.evidence_running_versions(evidence) == ["1.0", "2", "3.0"]
-    assert gate.evidence_running_versions(None) == []
+    assert stated_versions.evidence_running_versions(evidence) == ["1.0", "2", "3.0"]
+    assert stated_versions.evidence_running_versions(None) == []
 
 
 def test_the_rule_is_bumped_so_the_held_backlog_is_decided_again() -> None:

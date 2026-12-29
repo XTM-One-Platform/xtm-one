@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_signal_purge as purge
+from app.services.ctem.core import redis_connection
 
 ADMIN = uuid.UUID("00000000-0000-4000-8000-000000000001")
 #: One test second in real seconds: a 180 s resync runs 1.8 s, a 60 s TTL 0.6 s.
@@ -69,7 +70,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _ExpiringRedis:
     async def _scaled_sleep(seconds: float) -> None:
         await asyncio.sleep(seconds * SCALE)
 
-    monkeypatch.setattr(purge, "_redis", _client)
+    monkeypatch.setattr(redis_connection, "connect", _client)
     monkeypatch.setattr(purge, "_sleep", _scaled_sleep)
     monkeypatch.setattr(purge, "PAUSE_TTL_SECONDS", 60)
     monkeypatch.setitem(purge._LOCAL, "paused", False)

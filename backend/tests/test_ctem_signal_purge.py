@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signals
+from app.services.ctem.core import redis_connection
 
 ADMIN = "00000000-0000-4000-8000-000000000001"
 OPERATOR = "00000000-0000-4000-8000-000000000002"
@@ -52,7 +53,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> _Redis:
     async def _client() -> _Redis:
         return fake
 
-    monkeypatch.setattr(purge, "_redis", _client)
+    monkeypatch.setattr(redis_connection, "connect", _client)
     monkeypatch.setitem(purge._LOCAL, "paused", False)
     monkeypatch.setitem(purge._LOCAL, "status", None)
     return fake
@@ -93,7 +94,7 @@ async def test_the_pause_fails_open_when_redis_is_unreachable(monkeypatch: pytes
     async def _down() -> Any:
         raise ConnectionError("no redis")
 
-    monkeypatch.setattr(purge, "_redis", _down)
+    monkeypatch.setattr(redis_connection, "connect", _down)
     monkeypatch.setitem(purge._LOCAL, "paused", False)
     assert not await purge.intake_paused()
 

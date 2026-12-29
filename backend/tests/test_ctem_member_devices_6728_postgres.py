@@ -27,8 +27,9 @@ from app.services import ctem_scope_gate_store as store
 from app.services import ctem_settled_devices as devices
 from app.services import ctem_settled_recheck as recheck
 from app.services import ctem_signals as signals
+from app.services.ctem.signals.case_link import COVERED_KIND
 from app.services.ctem_accepted_risk_fill import fill_cases
-from app.services.ctem_decision_devices import COMPARED, COVERED_KIND
+from app.services.ctem_decision_devices import COMPARED
 from tests import test_ctem_decision_devices_6703_postgres as decisions
 from tests import test_ctem_settled_devices_6685_postgres as base
 from tests.scratch_database import ALL_TABLES, scratch_database

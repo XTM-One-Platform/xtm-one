@@ -24,6 +24,7 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_backfill as backfill
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 ORG = uuid.uuid4()
 
@@ -97,8 +98,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
     async def _open(_db: Any, case_id: uuid.UUID) -> Any:
         rows = [
-            SimpleNamespace(source=loop.SIGNAL_SOURCE, external_id=str(s.id), open=True)
-            for s in w.members.get(case_id, [])
+            SimpleNamespace(source=SIGNAL_SOURCE, external_id=str(s.id), open=True) for s in w.members.get(case_id, [])
         ]
         return rows + [SimpleNamespace(source="openaev", external_id="x", open=True)] * w.others.get(case_id, 0)
 

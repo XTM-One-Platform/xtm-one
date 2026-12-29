@@ -331,6 +331,7 @@ async def test_the_pass_stops_itself_within_the_grace_and_keeps_a_partial_outcom
 ) -> None:
     import app.core.database as database
     from app.services import ctem_pass_runs, ctem_signal_inbox
+    from app.services.ctem.core import pass_records
 
     kept: list[Any] = []
     cancelled: list[str] = []
@@ -371,7 +372,7 @@ async def test_the_pass_stops_itself_within_the_grace_and_keeps_a_partial_outcom
     # that stalls the loop delays both alike and no wall-clock bound is asserted (#4543).
     assert cancelled == []
     ((state, outcome),) = kept
-    assert state == ctem_pass_runs.PARTIAL
+    assert state == pass_records.PARTIAL
     # #4349: the outcome carries the seconds of each step it reached.
     # #6010: and the session set-up, so no part of the run is left outside the phases.
     assert set(outcome.pop("phases")) == {"gate_reads", "session"}

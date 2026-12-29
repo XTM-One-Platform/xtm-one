@@ -18,6 +18,7 @@ import pytest
 from app.services import ctem_background_passes as passes
 from app.services import ctem_pass_runs
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.core import pass_records
 
 
 @pytest.fixture
@@ -93,10 +94,10 @@ async def test_track_records_a_shutdown_cancel_as_early(monkeypatch: Any) -> Non
         return None
 
     async def _write(_name: str, record: dict[str, Any]) -> None:
-        if record.get("state") != ctem_pass_runs.RUNNING:
+        if record.get("state") != pass_records.RUNNING:
             ends.append(dict(record))
 
-    monkeypatch.setattr(ctem_pass_runs, "read", _read)
+    monkeypatch.setattr(pass_records, "read", _read)
     monkeypatch.setattr(ctem_pass_runs, "_write", _write)
     monkeypatch.setattr(ctem_pass_runs, "_beat", _noop)
     monkeypatch.setattr(ctem_pass_runs, "_heartbeat", _noop)

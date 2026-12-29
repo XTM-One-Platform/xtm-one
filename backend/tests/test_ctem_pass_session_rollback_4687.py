@@ -32,6 +32,7 @@ from app.services import ctem_background_passes as passes
 from app.services import ctem_pass_runs, ctem_signal_inbox
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.core import pass_records
 
 NOW = datetime(2026, 12, 10, 14, 0, tzinfo=UTC)
 
@@ -132,7 +133,7 @@ def pass_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
     monkeypatch.setattr(ctem_pass_runs, "_append_history", _nothing)
     monkeypatch.setattr(ctem_pass_runs, "_beat", _nothing)
     monkeypatch.setattr(ctem_pass_runs, "_stop_beat", _nothing)
-    monkeypatch.setattr(ctem_pass_runs, "read", _read)
+    monkeypatch.setattr(pass_records, "read", _read)
     monkeypatch.setattr(ctem_pass_runs, "lookup_retry_settings", dict)
     monkeypatch.setattr(passes, "_record_cancel", _record_cancel)
     monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.1)
@@ -163,13 +164,13 @@ async def test_a_pass_cancelled_mid_batch_rolls_back_and_the_next_run_completes(
     assert pass_env["cancelled"] == ["lookup retry"]
     assert _Session.rollbacks == 1 and not _Session.connection.dirty
     (cut,) = pass_env["ends"]
-    assert cut["state"] == ctem_pass_runs.INTERRUPTED
+    assert cut["state"] == pass_records.INTERRUPTED
     assert cut["error"] in (ctem_pass_runs.CANCELLED_PAST_BUDGET, ctem_pass_runs.CANCELLED_EARLY)
 
     monkeypatch.setattr(store, "recheck_lookup_failed", _clean_retry)
     await passes.run_pass("lookup retry", passes._lookup_retry)
     nxt = pass_env["ends"][-1]
-    assert nxt["state"] == ctem_pass_runs.COMPLETED, nxt
+    assert nxt["state"] == pass_records.COMPLETED, nxt
     assert nxt["outcome"]["to_validate"] == 2 and "error" not in nxt
 
 
@@ -189,7 +190,7 @@ async def test_a_lost_connection_ends_the_run_partial_and_the_next_run_completes
     assert pass_env["cancelled"] == []
     assert _Session.rollbacks == 1 and not _Session.connection.dirty
     (cut,) = pass_env["ends"]
-    assert cut["state"] == ctem_pass_runs.PARTIAL, cut
+    assert cut["state"] == pass_records.PARTIAL, cut
     outcome = dict(cut["outcome"])
     outcome.pop("phases", None)
     assert outcome == {"to_validate": 25, "deferred": 25, "stopped": 1, "connection_lost": 1}
@@ -197,7 +198,7 @@ async def test_a_lost_connection_ends_the_run_partial_and_the_next_run_completes
 
     monkeypatch.setattr(store, "recheck_lookup_failed", _clean_retry)
     await passes.run_pass("lookup retry", passes._lookup_retry)
-    assert pass_env["ends"][-1]["state"] == ctem_pass_runs.COMPLETED
+    assert pass_env["ends"][-1]["state"] == pass_records.COMPLETED
 
 
 async def test_a_rollback_that_cannot_run_discards_the_connection() -> None:

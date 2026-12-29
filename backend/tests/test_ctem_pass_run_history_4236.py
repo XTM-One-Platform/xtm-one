@@ -18,6 +18,7 @@ from app.core import database
 from app.services import ctem_pass_runs, ctem_signal_inbox, ctem_signal_inbox_metrics, organizations
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, build_ctem_admin_tools
+from app.services.ctem.core import pass_records
 
 ORG = uuid.uuid4()
 
@@ -175,7 +176,7 @@ async def test_three_runs_are_answered_newest_first_the_failed_one_with_its_erro
     answer = json.loads(await _handler(admin)(name="signal_inbox", since=before))
     runs = answer["history"]["signal_inbox"]
     assert [r["started_at"] for r in runs] == [s.isoformat() for s in reversed(starts)]
-    assert [r["state"] for r in runs] == [ctem_pass_runs.COMPLETED, ctem_pass_runs.FAILED, ctem_pass_runs.COMPLETED]
+    assert [r["state"] for r in runs] == [pass_records.COMPLETED, pass_records.FAILED, pass_records.COMPLETED]
     assert "inbox store down" in runs[1]["error"]
     assert runs[0]["outcome"] == {"drained": 3} and "settings" not in runs[0]
     assert answer["truncated"] == [] and set(answer["history"]) == {"signal_inbox"}
@@ -245,8 +246,8 @@ async def test_the_limit_truncates_and_every_pass_is_answered_without_a_name(
 async def test_the_history_is_trimmed_to_its_cap_and_to_thirty_days(
     redis: _Redis, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(ctem_pass_runs, "HISTORY_MAX", 3)
-    old = datetime.now(UTC) - timedelta(seconds=ctem_pass_runs.KEEP_SECONDS + 3600)
+    monkeypatch.setattr(pass_records, "HISTORY_MAX", 3)
+    old = datetime.now(UTC) - timedelta(seconds=pass_records.KEEP_SECONDS + 3600)
     await ctem_pass_runs._append_history("lookup_retry", {"started_at": old.isoformat(), "state": "completed"})
     clock = _Clock(monkeypatch)
     for _ in range(5):
@@ -254,8 +255,8 @@ async def test_the_history_is_trimmed_to_its_cap_and_to_thirty_days(
         await ctem_pass_runs.track("lookup_retry", {}, _ok())
     kept = redis.zsets["ctem:pass-run:lookup_retry:history"]
     assert len(kept) == 3
-    assert min(kept.values()) > time.time() - ctem_pass_runs.KEEP_SECONDS
-    runs, more = await ctem_pass_runs.history("lookup_retry")
+    assert min(kept.values()) > time.time() - pass_records.KEEP_SECONDS
+    runs, more = await pass_records.history("lookup_retry")
     assert len(runs) == 3 and not more
 
 
@@ -269,8 +270,8 @@ async def test_a_run_cut_by_a_restart_enters_the_history_at_the_next_start(
     )
     clock.tick()
     await ctem_pass_runs.track("signal_inbox", {}, _ok())
-    runs, _more = await ctem_pass_runs.history("signal_inbox")
-    assert [r["state"] for r in runs] == [ctem_pass_runs.COMPLETED, ctem_pass_runs.INTERRUPTED]
+    runs, _more = await pass_records.history("signal_inbox")
+    assert [r["state"] for r in runs] == [pass_records.COMPLETED, pass_records.INTERRUPTED]
     assert runs[1]["started_at"] == cut_at.isoformat()
 
 
@@ -282,5 +283,5 @@ async def test_without_redis_the_history_is_empty(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(redis_module, "redis_client", _down)
     assert await ctem_pass_runs.track("attack_surface", {}, _ok()) == {"drained": 3}
-    assert await ctem_pass_runs.history("attack_surface") == ([], False)
+    assert await pass_records.history("attack_surface") == ([], False)
     await asyncio.sleep(0)

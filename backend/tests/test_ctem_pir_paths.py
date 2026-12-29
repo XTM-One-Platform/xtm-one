@@ -11,6 +11,7 @@ import pytest
 
 from app.services import ctem_platform_sources as sources
 from app.services import opencti_trigger_provisioning as prov
+from app.services.ctem.signals import source_status
 from app.services.ctem_signal_sources import PIR_PATHS, pir_selection
 from app.services.organization import pirs as organization_pirs
 from app.services.organization import profile as org_context
@@ -130,7 +131,7 @@ async def test_each_path_gets_its_own_playbook(monkeypatch: pytest.MonkeyPatch, 
         state={"status": "provisioned", "playbook_id": "old", "notifier_id": "old-n"},
     )
     state = await sources._reconcile_pir_paths(None, row, (object(), "integ", "s"), NOW)
-    assert state["status"] == "provisioned" and sources.is_connected(state)
+    assert state["status"] == "provisioned" and source_status.is_connected(state)
     assert module.provisioned == {
         # #2583.1: the path label the Sources view shows, never the internal key.
         "OpenCTI PIR playbook - New vulnerability on a running version": ["v1", "v2"],

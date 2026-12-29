@@ -14,6 +14,7 @@ import pytest
 
 from app.services import ctem_version_match as matching
 from app.services import work_item
+from app.services.ctem.signals import version_card
 
 _KNOWN = {
     "versions": [
@@ -39,7 +40,7 @@ def test_versions_known_from_the_inventory_and_an_affected_range_is_not_blind() 
     assert match["running"] == "0.49.1 on 2 asset(s), 0.50.3 on 1 asset(s)"
     assert (match["affected"], match["fixed"]) == ("< 0.50.3", "0.50.3")
     assert match["assets_below_fixed"] == 2
-    lines = matching.card_lines(match)
+    lines = version_card.card_lines(match)
     assert lines == [
         "Version match: running 0.49.1 on 2 asset(s), 0.50.3 on 1 asset(s); affected < 0.50.3; fixed 0.50.3."
     ]
@@ -72,7 +73,7 @@ def test_no_asset_reports_the_product_and_no_affected_range_is_blind() -> None:
         "fixed": "unknown",
         "blind": True,
     }
-    lines = matching.card_lines(match)
+    lines = version_card.card_lines(match)
     assert lines[1] == "Proposed without version matching: running version unknown, affected range unknown."
     assert lines[2] == matching.BLIND_ACTION
     assert "upgrade" not in lines[2]  # the recommended option may be another treatment (#2174)
@@ -100,10 +101,10 @@ def test_assets_with_no_version_reported_count_as_unknown() -> None:
 
 def test_the_line_goes_first_in_the_context_and_is_never_added_twice() -> None:
     match = matching.version_match(None, product_label="Example BI", fixed_version=None)
-    completed = matching.complete_ask(_ASK, match)
+    completed = version_card.complete_ask(_ASK, match)
     assert completed["context"].startswith("Version match: running unknown")
     assert completed["context"].endswith("The case is P1.")
-    assert matching.complete_ask(completed, match) == completed
+    assert version_card.complete_ask(completed, match) == completed
     assert _ASK["context"] == "The case is P1."  # the given ask is not changed
 
 
@@ -169,7 +170,7 @@ async def test_an_unreadable_inventory_leaves_the_card_as_given(monkeypatch: pyt
 
     monkeypatch.setattr(ctem_case_versions, "for_case", _fails)
     case = _case()
-    assert await matching.complete_gate_ask(cast(Any, _Db(case)), f"ctem:remediation:{case.id}", _ASK) == _ASK
+    assert await version_card.complete_gate_ask(cast(Any, _Db(case)), f"ctem:remediation:{case.id}", _ASK) == _ASK
 
 
 def test_the_coordinator_schema_carries_the_version_match() -> None:

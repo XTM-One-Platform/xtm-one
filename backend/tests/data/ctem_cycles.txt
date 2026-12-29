@@ -1,9 +1,10 @@
 ctem/assets/case_products
 ctem/assets/signal_assets
 ctem/scoping/same_finding
+ctem/signals/deliveries
+ctem/signals/route_maps
 ctem/sources/connected
 ctem/sources/contract
-ctem/sources/deliveries
 ctem/sources/reads
 ctem/sources/scanner_findings
 ctem/sources/schedule
@@ -18,7 +19,6 @@ ctem_accepted_risk_fixed
 ctem_accepted_risk_notice
 ctem_accepted_risk_view
 ctem_accepted_risks
-ctem_added_sources
 ctem_analyst_mark
 ctem_atomic_test_watch
 ctem_attack_surface
@@ -100,7 +100,6 @@ ctem_open_devices
 ctem_openaev_events
 ctem_pass_runs
 ctem_patch_case_title
-ctem_platform_sources
 ctem_pqc_compliance
 ctem_primary_assets
 ctem_remediation_decision
@@ -121,8 +120,6 @@ ctem_signal_listeners
 ctem_signal_purge
 ctem_signal_refused
 ctem_signal_resync
-ctem_signal_route_store
-ctem_signal_routes
 ctem_signal_sources
 ctem_signals
 ctem_source_reopen
@@ -137,4 +134,3 @@ ctem_validation_window
 ctem_version_match
 ctem_version_missing
 ctem_version_verdict
-ctem_webhook_sources

@@ -15,6 +15,7 @@ import pytest
 from app.integrations.providers.opencti import package_reads
 from app.services import ctem_case_artifacts as artifacts
 from app.services import ctem_signal_purge as purge
+from app.services.ctem.core import redis_connection
 
 ADMIN = uuid.UUID("00000000-0000-4000-8000-000000000001")
 T0 = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
@@ -260,7 +261,7 @@ def job(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def _nothing(*_a: Any, **_k: Any) -> Any:
         return {}
 
-    monkeypatch.setattr(purge, "_redis", _client)
+    monkeypatch.setattr(redis_connection, "connect", _client)
     monkeypatch.setitem(purge._LOCAL, "paused", False)
     monkeypatch.setitem(purge._LOCAL, "status", None)
     monkeypatch.setattr(purge, "purge_cases", _cases)

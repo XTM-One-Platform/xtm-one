@@ -18,6 +18,7 @@ from app.models.ctem_surface_observation import CtemSurfaceObservation
 from app.services import ctem_case_drift_declared as drift
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_rescope as rescope
+from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 from app.services.organization.profile import AttackSurfacePass
 from tests.test_ctem_case_drift_declared_4026 import NOW, _asset, _database, _declared_hosts, _drift_case, _org
 from tests.test_ctem_case_rescope_surface_drift_4201 import _drift, _host_signal
@@ -236,7 +237,7 @@ async def test_an_old_sighting_is_neither_kept_open_nor_reopened(monkeypatch: py
                     SYSTEM_ACTOR,
                     "issue_closed",
                     DRIFT_AT,
-                    issue=f"{loop.SIGNAL_SOURCE}:{closed_signal.id}",
+                    issue=f"{SIGNAL_SOURCE}:{closed_signal.id}",
                     evidence=drift.DECLARED_SINCE,
                 )
             )

@@ -28,6 +28,7 @@ from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_backfill as backfill
 from app.services.builtin_tools import ctem_signals as tools
+from app.services.ctem.assets import stated_versions
 from app.services.organization import profile as oc
 from tests.ctem_related import echo
 
@@ -130,13 +131,15 @@ def test_a_listener_or_api_row_keeps_today_s_path() -> None:
 
 
 def test_version_facts() -> None:
-    assert not gate.has_version_fact({"fixed_version": "1.2"})
-    assert gate.has_version_fact({"running_version": "1.1"})
-    assert gate.has_version_fact({"installed_version": "1.1"})
-    assert gate.has_version_fact({"fixes": [{"product": "x", "fixed_version": "2", "running_versions": ["1"]}]})
-    assert gate.has_version_fact({"version_basis": "read"})
-    assert not gate.has_version_fact({"version_basis": "inferred"})
-    assert not gate.has_version_fact(None)
+    assert not stated_versions.has_version_fact({"fixed_version": "1.2"})
+    assert stated_versions.has_version_fact({"running_version": "1.1"})
+    assert stated_versions.has_version_fact({"installed_version": "1.1"})
+    assert stated_versions.has_version_fact(
+        {"fixes": [{"product": "x", "fixed_version": "2", "running_versions": ["1"]}]}
+    )
+    assert stated_versions.has_version_fact({"version_basis": "read"})
+    assert not stated_versions.has_version_fact({"version_basis": "inferred"})
+    assert not stated_versions.has_version_fact(None)
 
 
 def test_the_signal_tool_says_a_hostname_needs_a_version() -> None:

@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_evidence_health as health
+from app.services.ctem.signals import evidence_pass
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 11, 22, 11, 0, tzinfo=UTC)
@@ -459,7 +460,7 @@ async def test_unset_run_as_reads_as_the_integration_owner(monkeypatch: pytest.M
     async def _never(*_a, **_kw):
         raise AssertionError("no run-as check without a run-as")
 
-    monkeypatch.setattr(health, "run_as_refusal", _never)
+    monkeypatch.setattr(evidence_pass, "run_as_refusal", _never)
     reason = await health.reader_for(_IntegrationDb(integration_id, owner), _run_as_profile(integration_id, None))
     assert reason == "no OpenCRQ credential could be resolved for the evidence health integration"
     assert seen["user_id"] == str(owner)
@@ -508,7 +509,7 @@ def test_the_run_as_is_an_optional_profile_field() -> None:
 
 
 def test_a_refused_run_as_reads_as_a_configuration_reason() -> None:
-    from app.services.ctem_platform_sources import reason_code
+    from app.services.ctem.signals.source_status import reason_code
 
     assert reason_code("The run-as user has no connected OpenCRQ integration: x")[0] == "run_as_no_integration"
     assert reason_code("the run-as user is deactivated or no longer exists")[0] == "run_as_inactive"

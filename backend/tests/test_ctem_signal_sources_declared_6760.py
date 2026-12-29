@@ -19,6 +19,7 @@ from app.integrations.signal_sources import SignalSource, attack_surface_sources
 from app.services import ctem_added_sources as added
 from app.services import ctem_signal_routes as routes
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.signals.stored_routes import Route
 from app.services.organization.profile import SignalSourcesSettings
 
 #: ``~`` marks a source off by default.
@@ -133,8 +134,8 @@ def test_an_invented_source_is_bound_switched_and_routed_like_the_others(invente
         "code_flaw"
     ]
     assert routes.routes_from_profile(nothing_set, connected) >= {
-        routes.Route("new_vulnerability", "zeta_scan:sync"),
-        routes.Route("credential_leak", "zeta_scan:sync"),
+        Route("new_vulnerability", "zeta_scan:sync"),
+        Route("credential_leak", "zeta_scan:sync"),
     }
 
 
