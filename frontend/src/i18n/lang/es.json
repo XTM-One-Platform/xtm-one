@@ -25289,6 +25289,7 @@
   "{source} reports it fixed": "{source} lo indica corregido",
   "The inventory reads the device and the product is not on it": "El inventario lee el dispositivo y el producto no está en él",
   "Version read, no fixed version known for this product or platform": "Versión leída, ninguna versión corregida conocida para este producto o plataforma",
+  "{count, plural, one {{systems}: build not read, so its fix is not confirmed} other {{systems}: builds not read, so their fixes are not confirmed}}": "{count, plural, one {{systems}: compilación no leída, por lo que su corrección no está confirmada} other {{systems}: compilaciones no leídas, por lo que sus correcciones no están confirmadas}}",
   "{count, plural, one {No fix recorded for Windows build line {lines}} other {No fix recorded for Windows build lines {lines}}}": "{count, plural, one {Ninguna corrección registrada para la rama de compilación de Windows {lines}} other {Ninguna corrección registrada para las ramas de compilación de Windows {lines}}}",
   "{count, plural, one {No fix recorded for Windows build line {lines}, nor for {versions}, also affected} other {No fix recorded for Windows build lines {lines}, nor for {versions}, also affected}}": "{count, plural, one {Ninguna corrección registrada para la rama de compilación de Windows {lines}, ni para {versions}, también en versión afectada} other {Ninguna corrección registrada para las ramas de compilación de Windows {lines}, ni para {versions}, también en versión afectada}}",
   "Not in the inventory, and no source reports it": "No está en el inventario y ninguna fuente lo indica",
@@ -25321,6 +25322,7 @@
   "No device is left to fix, but {blockers}: a person decides.": "No queda ningún dispositivo por corregir, pero {blockers}: decide una persona.",
   "No device listed here is left to fix, but {blockers}: the case stays open.": "No queda por corregir ningún dispositivo de los que aparecen aquí, pero {blockers}: el caso sigue abierto.",
   "Set the fixed version of the product, or accept the risk on those devices.": "Indique la versión corregida del producto, o acepte el riesgo en esos dispositivos.",
+  "Have a source state the affected range, or accept the risk on those devices.": "Haga que una fuente indique el rango afectado, o acepte el riesgo en esos dispositivos.",
   "{count, plural, one {Record the fix of Windows build line {lines}, or accept the risk on those devices.} other {Record the fixes of Windows build lines {lines}, or accept the risk on those devices.}}": "{count, plural, one {Registre la corrección de la rama de compilación de Windows {lines}, o acepte el riesgo en esos dispositivos.} other {Registre las correcciones de las ramas de compilación de Windows {lines}, o acepte el riesgo en esos dispositivos.}}",
   "Read those devices (an inventory sync or a retest), or set them apart.": "Lea esos dispositivos (una sincronización del inventario o una nueva prueba), o apártelos.",
   "Have those devices report again or retest them, else set them apart or accept the risk.": "Haga que esos dispositivos vuelvan a comunicarse o vuelva a probarlos; si no, apártelos o acepte el riesgo.",
@@ -25901,5 +25903,11 @@
   "No device of the case is left to act on.": "No queda ningún dispositivo del caso por tratar.",
   "Assets with nothing left to do: fixed, closed on the case, not exposed, not affected or accepted.": "Activos sin acciones pendientes: corregidos, cerrados en el caso, no expuestos, no afectados o aceptados.",
   "{count, plural, one {{shown} device still open on this case, of {total}} other {{shown} devices still open on this case, of {total}}}": "{count, plural, one {{shown} dispositivo aún abierto en este caso, de {total}} other {{shown} dispositivos aún abiertos en este caso, de {total}}}",
-  "Assets still open": "Activos aún abiertos"
+  "Assets still open": "Activos aún abiertos",
+  "{version} is later than the fix {fix}, but no affected range is stated, so it is not confirmed": "{version} es posterior a la corrección {fix}, pero no se indica ningún rango afectado, por lo que no está confirmado",
+  "No current version read on the device, so the fix its source reports is not confirmed": "Ninguna versión actual leída en el dispositivo, por lo que la corrección que notifica su fuente no está confirmada",
+  "{count, plural, one {the fix is not confirmed on {shown} device} other {the fix is not confirmed on {shown} devices}}": "{count, plural, one {la corrección no está confirmada en {shown} dispositivo} other {la corrección no está confirmada en {shown} dispositivos}}",
+  "Read the current version of those devices (an inventory sync or a retest), or accept the risk on those devices.": "Lea la versión actual de esos dispositivos (una sincronización del inventario o una nueva prueba), o acepte el riesgo en esos dispositivos.",
+  "Give what the state of each device says is missing, or accept the risk on those devices.": "Aporte lo que falta según el estado de cada dispositivo, o acepte el riesgo en esos dispositivos.",
+  "Give what the state of each device that is not on this case says is missing.": "Aporte lo que falta según el estado de cada dispositivo fuera de este caso."
 }
