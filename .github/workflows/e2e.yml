@@ -97,10 +97,9 @@ env:
   # Pinned so the images built below carry the names compose runs:
   # `<project>-<service>` for a service with a `build:` and no `image:`.
   COMPOSE_PROJECT_NAME: xtm-one
-  # A git fetch that receives nothing for a minute fails, and the checkout tries
-  # it again (dev-docs/ci-test-selection.md, "A stalled git fetch").
-  GIT_HTTP_LOW_SPEED_LIMIT: "1"
-  GIT_HTTP_LOW_SPEED_TIME: "60"
+  # A git fetch still running after this many seconds is cut, and the checkout
+  # tries it again (dev-docs/ci-test-selection.md, "A stalled git fetch").
+  GIT_FETCH_SECONDS: "60"
 
 jobs:
   # The projects the merge group's change reaches, as the shard job's matrix.
@@ -120,6 +119,23 @@ jobs:
       run: ${{ steps.select.outputs.run }}
       left-out: ${{ steps.select.outputs.left-out }}
     steps:
+      # Before the checkout, so no local action can hold it: each workflow of the
+      # merge queue defines it once, with the same script.
+      - &limit-git-fetch
+        name: Limit the time of a git fetch
+        working-directory: /
+        run: |
+          mkdir -p "$RUNNER_TEMP/limited-git"
+          cat > "$RUNNER_TEMP/limited-git/git" <<EOF
+          #!/bin/bash
+          case " \$* " in *" fetch "*) ;; *) exec "$(command -v git)" "\$@" ;; esac
+          timeout --kill-after=10 $GIT_FETCH_SECONDS "$(command -v git)" "\$@"
+          code=\$?
+          case \$code in 124 | 137) echo "::warning::git fetch was cut after $GIT_FETCH_SECONDS s (#7210)" >&2 ;; esac
+          exit \$code
+          EOF
+          chmod +x "$RUNNER_TEMP/limited-git/git"
+          echo "$RUNNER_TEMP/limited-git" >> "$GITHUB_PATH"
       # Given a base, the selection measures the commit the shards test (its
       # tooling included); otherwise the run's own commit, so a full run of an
       # older ref needs nothing this job's tooling added since.
@@ -223,6 +239,7 @@ jobs:
       matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
 
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref || github.sha }}
@@ -663,6 +680,7 @@ jobs:
       contents: read
       actions: read
     steps:
+      - *limit-git-fetch
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
