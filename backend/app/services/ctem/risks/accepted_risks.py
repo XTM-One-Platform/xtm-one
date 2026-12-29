@@ -436,7 +436,7 @@ def amend(
     if "covers" in changed:
         row.recheck_at = at
     elif "expires_at" in changed and (row.recheck_at is None or row.recheck_at > at):
-        # A re-read already due stays due; the end date follows it (``ctem_settled_recheck.accepted_due``).
+        # A re-read already due stays due; the end date follows it (``settled_recheck.accepted_due``).
         row.recheck_at = row.expires_at
     after = {name: _plain(value) for name, value in changed.items()}
     _log(row, "edited", actor=actor, at=at, reason=why, before=before, after=after, **(trace or {}))

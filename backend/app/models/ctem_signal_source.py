@@ -9,13 +9,13 @@ integration_id)``. It is a platform object, never held by a fleet assignment:
 
 - ``enabled`` starts false: a fresh platform starts with every source off;
 - ``run_as_user_id`` is the identity whose connection provisions it, chosen
-  when it is switched on (``services/ctem_platform_sources.enable``);
+  when it is switched on (``services/ctem/sources/platform_sources.enable``);
 - ``state`` is the provisioning state the provider module writes (object ids,
   fingerprint, ``status`` provisioned / error, ``error``, ``checked_at``): the
   Sources page reads Connected only from a provisioned state whose last check
   passed;
 - deliveries reach ``/api/hooks/integrations/{integration_id}/signal-sources/{id}``,
-  which records the signal; fleets subscribe through ``ctem_signal.recorded``.
+  which records the signal; fleets subscribe through ``accepted_presence.recorded``.
 """
 
 import uuid
@@ -41,7 +41,7 @@ class CtemSignalSource(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     provider: Mapped[str] = mapped_column(String(40), nullable=False)
-    #: ``listener`` or ``pir_playbook`` (``ctem_signal_sources.SOURCE_KINDS``).
+    #: ``listener`` or ``pir_playbook`` (``signal_sources.SOURCE_KINDS``).
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     integration_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("integrations.id", ondelete="CASCADE"), nullable=False

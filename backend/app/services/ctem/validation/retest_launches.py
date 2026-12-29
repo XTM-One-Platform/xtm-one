@@ -19,7 +19,7 @@ scenario on one asset, so that is the approval's identity:
 - the card a join changed carries a higher ``ask.revision`` (#7131): an answer given on
   the card as it was before the join is refused, so nobody approves a test they were not shown;
 - :func:`fold_open_launches`: the background twin, idempotent like
-  ``ctem_decision_groups.consolidate``: open approvals of one owner sharing a key
+  ``decision_groups.consolidate``: open approvals of one owner sharing a key
   (written before this fix) fold into the oldest, the others cancelled with a
   result naming it.
 """

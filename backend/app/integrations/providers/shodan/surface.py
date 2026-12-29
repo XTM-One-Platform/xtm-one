@@ -2,7 +2,7 @@
 
 """The attack surface Shodan sees: the DNS records and the banners of the owned domains and ranges (#7208).
 
-Read by the attack surface pass (``services/ctem_attack_surface``).
+Read by the attack surface pass (``services/ctem/surface/attack_surface``).
 """
 
 from __future__ import annotations

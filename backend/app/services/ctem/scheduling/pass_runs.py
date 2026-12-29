@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The run state of each CTEM pass (#3059): a start marker, a heartbeat and the end outcome.
 
-Until #3059 a pass kept, at best, its end counts (``ctem_evidence_health.last_outcome``,
-``ctem_inventory_staleness.last_outcome``): no start time, no duration, no settings, and
+Until #3059 a pass kept, at best, its end counts (``evidence_health.last_outcome``,
+``inventory_staleness.last_outcome``): no start time, no duration, no settings, and
 nothing at all when a restart cut it or for the lookup retry and new-signal recheck passes.
 
 Each pass named in :data:`PASS_NAMES` now goes through :func:`track`:
@@ -276,7 +276,7 @@ DECIDE_PASSES: tuple[str, ...] = (
 #: #4349: how many newest runs in a row must decide nothing while rows wait for the pass to read stalled.
 STALL_RUNS = 5
 #: #4349: outcome keys that are not decided rows.
-#: #6628: nor the rows of the parked recheck that kept the decision they had (``ctem_scope_gate_store.KEPT_DECISION``,
+#: #6628: nor the rows of the parked recheck that kept the decision they had (``scope_gate_store.KEPT_DECISION``,
 #: ``SCENARIOS_UNANSWERED``): they are left for its next run, like the deferred ones.
 _ROWS_LEFT = ("deferred", "kept_decision", "scenarios_unanswered")
 _NOT_DECIDED = frozenset(

@@ -12,7 +12,7 @@ when the route is checked or read. It holds two coroutines:
 
 - ``resync_signals(sessions, *, actor_id, windows, now=None, note=None)``: replay the open
   findings through the live recording point; the route's counts
-  (``ctem_signal_resync.route_counts``).
+  (``signal_resync.route_counts``).
 - ``check_signals(sessions, actor_id)``: one ``"ok"`` or problem per integration the
   administrator may read, ``[]`` without one.
 """

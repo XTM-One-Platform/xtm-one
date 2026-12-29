@@ -59,7 +59,7 @@ class CtemAcceptedRisk(Base):
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     #: The fix keys the case held when the risk was accepted.
     keys: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
-    #: What is accepted and where, one row per group of devices (``ctem_accepted_risks.Item``).
+    #: What is accepted and where, one row per group of devices (``accepted_risks.Item``).
     covers: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )

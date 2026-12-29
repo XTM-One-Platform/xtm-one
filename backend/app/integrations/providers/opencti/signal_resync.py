@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 PAGE = 200
 #: The OpenCTI entity types the live listener reads as entities.
 WORLD_TYPES: tuple[str, ...] = tuple(w.entity_type for w in resync.ENTITY_WINDOWS)
-#: The listener object type of each OpenCTI entity type (``ctem_signal_listeners.LISTENERS``).
+#: The listener object type of each OpenCTI entity type (``signal_listeners.LISTENERS``).
 _STIX_TYPE: dict[str, str] = {
     "Threat-Actor-Individual": "threat-actor",
 }
@@ -146,7 +146,7 @@ def _route_error(err: str) -> str:
 
 
 async def _pages(gql: Any, query: str, variables: dict[str, Any], root: str, out: dict[str, Any]) -> Any:
-    """Yield the nodes of *root*, page by page, up to ``ctem_signal_resync.MAX_PER_ROUTE``; an error lands in *out*."""
+    """Yield the nodes of *root*, page by page, up to ``signal_resync.MAX_PER_ROUTE``; an error lands in *out*."""
     after: str | None = None
     taken = 0
     while taken < resync.MAX_PER_ROUTE:

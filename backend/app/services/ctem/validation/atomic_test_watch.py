@@ -16,7 +16,7 @@ end date, the same delivery the trigger would have made goes through
 ``openaev_deliveries.note_event``: one ``source_event`` history entry, one
 ``ctem_case.validation_finished``, keyed by the run's end date (``occurrence``), so
 the webhook arriving late, or this pass running twice, raises nothing more
-(``ctem_openaev_events.first_move``). A ref that is not an atomic test (a
+(``openaev_events.first_move``). A ref that is not an atomic test (a
 simulation, a scenario) answers not found and is left to its own event.
 
 dev-docs/ctem-cases.md section 9bis.3 lists it with the other passes.

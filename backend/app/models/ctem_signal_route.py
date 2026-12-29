@@ -15,7 +15,7 @@ only when a person routed it there.
 - ``origin`` says who wrote it: ``person`` (the configuration pages), or
   ``migration`` (the routes effective before #4686, written once at upgrade).
 
-``services/ctem_signal_routes`` reads and writes them.
+``services/ctem/sources/signal_routes`` reads and writes them.
 """
 
 import uuid

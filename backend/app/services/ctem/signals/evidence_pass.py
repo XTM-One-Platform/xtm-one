@@ -18,7 +18,7 @@ PASS_ON, PASS_OFF, PASS_NONE = "on", "off", "none"
 def resolve_pass(settings: Any, connected: Any) -> tuple[str, str]:
     """``(state, integration id)`` of the pass for the connected OpenCRQ integration ids *connected*.
 
-    One rule for the signal sources badge (``ctem_signal_sources.bound_sources``)
+    One rule for the signal sources badge (``signal_sources.bound_sources``)
     and the tick (:func:`scheduled_pass`), so the badge never reads Connected
     when the pass would skip:
 

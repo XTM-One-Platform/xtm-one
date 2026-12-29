@@ -18,7 +18,7 @@ back to ``new`` with nothing open.
 
 The same flaw may come back before the end date the person gave (a source that lists nothing for a day). The entry is
 then restored as it was, with no card (:func:`~app.services.ctem.scoping.acceptance_restore.restore`, :func:`~app.services.ctem.scoping.acceptance_restore.restore_for`), unless the signal brings a fact the
-person did not know (``ctem_accepted_risks.weighs``), someone else ended it, or the case moved since.
+person did not know (``accepted_risks.weighs``), someone else ended it, or the case moved since.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 ACCEPTED = "accepted_risk"
 #: How the reason of an entry the system ended on a proof starts.
 FIXED = "fixed"
-#: The reason of the state event ``ctem_cases_store.expire_acceptances`` writes.
+#: The reason of the state event ``cases_store.expire_acceptances`` writes.
 EXPIRED = "accepted risk expired"
 #: The history line of a case put back under its accepted risk.
 RESTORED = "accepted again: the flaw came back before the end date, with nothing new"
@@ -220,7 +220,7 @@ async def wake_returned(db: AsyncSession, *, now: datetime) -> int:
     """Have the signals an entry ended as fixed held read again once their source lists them again; how many entries.
 
     Such a signal stays aside while it is fixed (:func:`still_fixed`). The re-read is that of any ended entry
-    (``ctem_settled_recheck.accepted_due``).
+    (``settled_recheck.accepted_due``).
     """
     risk = CtemAcceptedRisk
     settled = {

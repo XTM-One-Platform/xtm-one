@@ -32,7 +32,7 @@ _HOST_FINDING_TYPES = frozenset({"text", "ipv4", "ipv6", "port", "portscan", "co
 _SECRET_FINDING_TYPES = frozenset({"credentials"})
 #: #4557: the finding types whose value the evidence keeps: a host type, or a weakness described in words.
 _VALUE_FINDING_TYPES = _HOST_FINDING_TYPES | frozenset({"vulnerability", "weakness"})
-#: #4557: the facts of a finding's class the gate reads (``ctem_scope_gate.finding_class``).
+#: #4557: the facts of a finding's class the gate reads (``scope_gate.finding_class``).
 FINDING_CLASS_KEYS: tuple[str, ...] = (
     "finding_observation",
     "finding_tags",

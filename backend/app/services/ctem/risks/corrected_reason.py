@@ -11,7 +11,7 @@ def corrected_reason(note: object) -> str:
     return text.removeprefix(CORRECTED_HEAD) if text.startswith(CORRECTED_HEAD) else ""
 
 
-#: The note the boot repair writes when it gives an accepted case back the reason its card proposed (#5939).
+#: The note release 1.261228.1 wrote when it gave an accepted case back the reason its card proposed (#5939).
 REASON_CORRECTED_NOTE = (
     "Accepted reason corrected: the card's proposed reason replaces the option text recorded at the accept. {reason}"
 )

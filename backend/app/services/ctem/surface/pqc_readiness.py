@@ -3,7 +3,7 @@
 """Post-quantum readiness roll-up of the outside lens (#3939, no I/O).
 
 The attack surface pass (``ctem_attack_surface``) stores each TLS port's posture
-(``ctem_surface_crypto.TlsPosture``) and raises a signal only on a regression. This module
+(``surface_crypto.TlsPosture``) and raises a signal only on a regression. This module
 turns the whole reading of a pass into one readiness finding per asset group (the declared
 asset's ``group``, else the owned domain the host sits under), so a newly connected
 organization sees its post-quantum work from the first reading instead of waiting for
@@ -46,7 +46,7 @@ MEASURED_EVIDENCE = "tls_pqc"
 UNGROUPED = "ungrouped"
 #: Endpoints a finding names at most (the counts stay whole).
 ENDPOINT_CAP = 100
-#: The serialized size a finding's evidence keeps under: ``ctem_signals.MAX_EVIDENCE_CHARS`` (8000)
+#: The serialized size a finding's evidence keeps under: ``signals.MAX_EVIDENCE_CHARS`` (8000)
 #: refuses a larger one, and the signal merge adds its provenance keys on top.
 EVIDENCE_BUDGET = 6000
 #: The smallest RSA leaf key that carries no certificate debt.

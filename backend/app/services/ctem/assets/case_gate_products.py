@@ -8,7 +8,7 @@ scope gate had opened the case on that very row. This module reads the members u
 
 - The names are the ``software`` of the hops with ``version_verified`` true in the decisions of the case's
   signals (:func:`verified_products`), never a name match alone. A decision keeps ten hops at most
-  (``ctem_scope_gate.PRIMARY_ASSET_HOPS_KEPT``), so every name is read on every member, not only on the
+  (``scope_gate.PRIMARY_ASSET_HOPS_KEPT``), so every name is read on every member, not only on the
   asset its hop cites.
 - They are read on the members only: a gate name never brings another asset into the case.
 - A row a fix-map name already read on the member keeps that result. Any other row is compared with the fix

@@ -9,7 +9,7 @@ priorities, its ticket keys and its adapter. The ticketing sync reads the declar
 and names no provider.
 
 Light on purpose (no service import): the module is named, and only imported by
-``ctem_ticket_contract.ticketing_providers`` when a ticket is read or written.
+``ticket_contract.ticketing_providers`` when a ticket is read or written.
 """
 
 from __future__ import annotations

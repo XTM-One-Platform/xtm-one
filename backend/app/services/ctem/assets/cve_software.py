@@ -3,7 +3,7 @@
 """The software OpenCTI relates to the CVEs a CTEM signal names (#2171).
 
 A signal recorded from a report or an advisory often names a CVE and nothing
-else structured: the scope gate (``ctem_scope_gate.resolve``) then has no
+else structured: the scope gate (``scope_gate.resolve``) then has no
 software reference to match against the organization's software, and the
 signal falls to ``subject_unresolved``. This module reads, with the
 recorder's own OpenCTI access (the segregation rule of #933), the Software

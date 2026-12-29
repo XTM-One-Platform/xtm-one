@@ -41,7 +41,7 @@ from app.services.ctem.signals.signal_sources import OAUTH_DEFAULT_INTEGRATION
 from app.services.ctem.signals.source_paths import INVENTORY_PASS, PATH_SOURCES
 from app.services.ctem.signals.stored_routes import SourceRef
 
-#: The provider of a custom webhook source (``ctem_webhook_sources.PROVIDER``).
+#: The provider of a custom webhook source (``webhook_sources.PROVIDER``).
 WEBHOOK_PROVIDER = "webhook"
 #: Sources one call may add, pause, resume or remove.
 MAX_SOURCES_PER_CALL = 200
@@ -334,7 +334,7 @@ def pass_runs_on(
     profile: Any, platform: Mapping[str, AbstractSet[str]], evidence_connected: Iterable[str]
 ) -> dict[str, set[str]]:
     """Per scheduled pass provider, the connected integration ids its pass runs on, by the rule of
-    ``ctem_signal_sources.bound_sources`` (the attack surface pass on its declared integrations when on, the
+    ``signal_sources.bound_sources`` (the attack surface pass on its declared integrations when on, the
     evidence health pass on the one ``resolve_pass`` picks). Pure.
     """
     out: dict[str, set[str]] = {}
@@ -369,7 +369,7 @@ def used_paths(
     """The paths of *routes* (``trigger_path, source_key, integration_id``) the recorders read as fed. Pure.
 
     A route records nothing on its path when the path map takes its source key off the path, or the integration
-    map takes this source's integration off the key (the maps of ``ctem_signal_sources.routed_maps``).
+    map takes this source's integration off the key (the maps of ``signal_sources.routed_maps``).
     """
     iid = (integration_id or "").lower()
     out: set[str] = set()

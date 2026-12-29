@@ -275,7 +275,7 @@ async def capabilities_of(db: AsyncSession, user: Any) -> frozenset[str]:
 async def ctem_capabilities_of(db: AsyncSession, person: uuid.UUID) -> frozenset[str]:
     """The CTEM capabilities the roles of *person*'s groups carry (#5157); never cached, never widened.
 
-    An administrator is answered by the caller (``ctem_access.level``), never here.
+    An administrator is answered by the caller (``access.level``), never here.
     """
     _restricted, default_caps = await _platform_state(db)
     return _resolve(await _role_capabilities_of(db, person), default_caps, ALL_CTEM)

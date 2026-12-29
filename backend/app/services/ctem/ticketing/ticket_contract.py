@@ -82,7 +82,7 @@ def is_refusal(status: int | None) -> bool:
 
 @dataclass(frozen=True)
 class TicketDraft:
-    """What a ticket carries, built from the case and the settings (``ctem_ticketing.draft_of``)."""
+    """What a ticket carries, built from the case and the settings (``ticketing.draft_of``)."""
 
     title: str
     description: str

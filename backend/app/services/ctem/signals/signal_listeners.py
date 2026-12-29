@@ -233,7 +233,7 @@ ASSET_REACHABLE: dict[str, str] = {
     "IOT_OT_DEVICE": "device",
 }
 #: Evidence flag of a signal whose label is composed from its evidence; the scope gate reads no
-#: identifier out of such a label (``ctem_scope_gate.DISPLAY_LABEL``, the same key; #3530).
+#: identifier out of such a label (``scope_gate.DISPLAY_LABEL``, the same key; #3530).
 DISPLAY_LABEL = "display_label"
 
 

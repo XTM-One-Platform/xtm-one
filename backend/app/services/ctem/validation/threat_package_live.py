@@ -3,7 +3,7 @@
 """Where the Grouping of a CTEM threat package really is in OpenCTI (#1547).
 
 A threat package recorded with the Grouping page reads ``validated``
-(``ctem_cases_view.threat_package_state``), so that page is only true once the
+(``cases_view.threat_package_state``), so that page is only true once the
 Grouping resolves in OpenCTI's live graph. A Grouping still inside an open
 draft has no live page: its package must carry the draft page and read
 ``drafted``. This module reads it with an acting user's own OpenCTI access
@@ -227,7 +227,7 @@ async def verify_package(
     with a draft page or no page is read too: its Grouping found in the live
     graph and in no open draft was written live before any approval, and is
     refused (create a draft first). *approved* is the package reference the
-    approved review is bound to (``ctem_cases_view.approved_package``, #4177):
+    approved review is bound to (``cases_view.approved_package``, #4177):
     a live Grouping page is kept only for that Grouping, validated from that
     draft when the approval named one (*previous*, the package recorded before,
     names the draft it was validated from); an approval written before the

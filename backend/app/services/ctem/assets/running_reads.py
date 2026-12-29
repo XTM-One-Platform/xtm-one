@@ -70,7 +70,7 @@ async def _systems(
 async def running(
     db: AsyncSession, organization_id: uuid.UUID, labels: Iterable[str], *, case_id: uuid.UUID | None
 ) -> ctem_case_plan_reads.PlanReads:
-    """The rows ``ctem_case_versions.read_running_versions`` compares for each of *labels*, per family group.
+    """The rows ``case_versions.read_running_versions`` compares for each of *labels*, per family group.
 
     Never raises: a label whose group could not be read is left out.
     """

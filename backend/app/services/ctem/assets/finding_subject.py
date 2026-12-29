@@ -33,7 +33,7 @@ from app.services.ctem.core.declared_signals import SUBJECT_READERS
 
 
 def fold(value: object) -> str:
-    """A name or id folded as the scope gate folds it (``ctem_scope_gate.stable_key``, no URL here)."""
+    """A name or id folded as the scope gate folds it (``scope_gate.stable_key``, no URL here)."""
     return str(value or "").strip().lower().rstrip(".")
 
 

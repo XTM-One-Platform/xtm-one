@@ -223,7 +223,7 @@ def signal_sources_report(
     """Every trigger path with its status and its sources' state, each error with its reason, last
     attempt and fix (#2637): the same status and text the Signal sources page reads. Pure.
 
-    With *activity* (``ctem_signals.activity_by_path``), each path also carries ``count_30d``,
+    With *activity* (``signals.activity_by_path``), each path also carries ``count_30d``,
     ``last_signal_at``, ``quiet_reason`` (from *quiet*) and ``silent_reason`` (with *evaluations*),
     and with *by_source* each source its own ``count_30d`` and ``last_signal_at``: the page's reads.
 
@@ -296,7 +296,7 @@ async def reader_scope(db: Any, user_id: uuid.UUID, *, agent_reach: bool = True)
     ``agent_reach`` reads the administrator reach of an agent tool
     (``agent_tool_admin_bypass``: strict admin access for agent tools and the
     Platform Health reach keep an administrator to their own); without it the
-    admin flag alone decides, as the case view does (``ctem_cases_view.signal_members``).
+    admin flag alone decides, as the case view does (``cases_view.signal_members``).
     Who may read what is unchanged: the block only says which rule applied, so
     an empty answer is never read as an empty organization.
     """

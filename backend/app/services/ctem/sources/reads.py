@@ -7,7 +7,7 @@ The module a provider declares (``register_signal_sources(scheduled_read=...)``)
 provider (:func:`start`). A ``READING`` is a ``SourceReading`` (``contract``): its provider, its trigger paths, how
 each kind of finding becomes a signal (:class:`~app.services.ctem.sources.code_findings.FindingSpec`) and the read itself.
 Everything else about it is here: the 6-hour cadence, the integrations taken off a path, the credential of each
-connected integration, and the recording through ``ctem_code_findings.record_findings``.
+connected integration, and the recording through ``code_findings.record_findings``.
 
 What a read says of a finding it no longer sees open is explicit, never deduced from its absence:
 

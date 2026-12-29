@@ -21,7 +21,7 @@ EPSS_STEP = 0.1
 HOLD_RULE = "devices"
 
 
-#: The evidence keys a signal flags CISA KEV under (``ctem_scope_gate.KEV_EVIDENCE_KEYS``).
+#: The evidence keys a signal flags CISA KEV under (``scope_gate.KEV_EVIDENCE_KEYS``).
 _KEV_KEYS: tuple[str, ...] = ("kev", "cisa_kev")
 
 

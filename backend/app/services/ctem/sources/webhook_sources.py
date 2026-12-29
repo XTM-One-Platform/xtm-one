@@ -218,7 +218,7 @@ def to_dict(row: CtemWebhookSource) -> dict[str, Any]:
 
 
 def path_sources_of(rows: list[CtemWebhookSource]) -> dict[str, list[dict[str, Any]]]:
-    """Per trigger path, its webhook sources in the shape of ``ctem_signal_sources.path_sources``."""
+    """Per trigger path, its webhook sources in the shape of ``signal_sources.path_sources``."""
     out: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         out.setdefault(row.trigger_path, []).append(

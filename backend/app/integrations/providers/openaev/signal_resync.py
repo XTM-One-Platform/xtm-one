@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 async def openaev_connection(sessions: Any, integration_id: str, actor_id: Any) -> tuple[str, Any] | None:
     """The base URL and headers of one OpenAEV integration with the purge starter's credential (#3196).
 
-    The same holder and token agents use for the purge's administrator (``ctem_signal_resync.starter_credential``):
+    The same holder and token agents use for the purge's administrator (``signal_resync.starter_credential``):
     on a platform-managed integration a JWT minted for them, never for the row's owner.
     ``None`` when there is no starter, the integration is not visible to them or no token resolves.
     """
@@ -173,7 +173,7 @@ async def resync_signals(
 ) -> dict[str, Any]:
     """Path 5 (#2641, #2643): the open findings of every enabled OpenAEV listener source.
 
-    Read through ``POST /api/findings/search`` page by page up to ``ctem_signal_resync.MAX_PER_ROUTE``,
+    Read through ``POST /api/findings/search`` page by page up to ``signal_resync.MAX_PER_ROUTE``,
     with the purge starter's credential (:func:`openaev_connection`, as the declared sources'
     routes, #3196), each delivered to ``note_event`` as the provisioned ``finding_created`` trigger. Skipped
     with its reason when that source is off on path 5; a refused read is one error line

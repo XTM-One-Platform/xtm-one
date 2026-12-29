@@ -9,7 +9,7 @@ def asset_key(value: object) -> str:
     """A name folded as ``organization_assets.name_key`` stores it (pure).
 
     The one identity of an asset name: the case's ``assets`` list and its counts
-    (``ctem_cases.aggregates``) both fold with it, so they never disagree (#2860).
+    (``cases.aggregates``) both fold with it, so they never disagree (#2860).
     """
     return " ".join(str(value or "").split()).casefold()
 

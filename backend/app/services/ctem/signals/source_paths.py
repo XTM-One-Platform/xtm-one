@@ -173,7 +173,7 @@ def _path_table(declared: Mapping[str, ProviderSignals]) -> dict[str, tuple[Sour
     }
 
 
-#: The sources of each path. Keep in step with ``ctem_signal_listeners.LISTENERS``
+#: The sources of each path. Keep in step with ``signal_listeners.LISTENERS``
 #: (``test_ctem_signal_sources.py`` fails on a listener with no source row).
 PATH_SOURCES: Mapping[str, tuple[Source, ...]] = DeclaredView(_path_table)
 

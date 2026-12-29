@@ -20,7 +20,7 @@ administrator's connected Wiz integration, read-only.
 It shares the listener's source ``wiz:listener:vulnerability`` on path 1 (UX round 1 on
 #3969: one source, one switch, for both sides of the same findings), off by default (new
 after #2436, it mirrors no default-on source): it reads nothing until an administrator
-switches that source on (``ctem_signal_sources.is_excluded``). The mapping is pure and
+switches that source on (``signal_sources.is_excluded``). The mapping is pure and
 tested on recorded GraphQL fixtures; no live tenant.
 """
 

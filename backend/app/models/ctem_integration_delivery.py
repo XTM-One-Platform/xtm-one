@@ -4,11 +4,11 @@
 
 The signal sources drawer names each integration a source reads with its last
 delivery: "On, no delivery yet" and "On" say different things to a person.
-``services/ctem_signal_sources.note_delivery`` writes one row per ``(provider,
+``services/ctem/signals/signal_sources.note_delivery`` writes one row per ``(provider,
 integration_id)`` from every verified delivery ``source_events.note_event``
 sees, at most once a minute per integration; ``provider_integrations`` reads it.
 ``integration_id`` is the integration's id, or ``oauth_default`` for the
-provider-level route (``ctem_signal_sources.OAUTH_DEFAULT_INTEGRATION``).
+provider-level route (``signal_sources.OAUTH_DEFAULT_INTEGRATION``).
 """
 
 from datetime import datetime

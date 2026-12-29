@@ -2,7 +2,7 @@
 
 """The qualitative CTEM scores: the posture read against the organization context.
 
-The quantitative score of a stage (``ctem_scoring.score_stage``) reads the
+The quantitative score of a stage (``scoring.score_stage``) reads the
 connected modules' metrics alone. The qualitative score says how far that
 score holds for THIS organization, from the organization context
 (``services/organization/profile.py``: the profile of Settings, the inventory
@@ -15,7 +15,7 @@ Formula (documented in the PR and pinned by ``tests/test_ctem_context_scoring.py
    ones an analyst needs to judge that stage for the organization. The stage's
    context coverage ``C`` is the share of them that is filled (0 to 1). An
    optional setting is never one of them (#6843): no escalation threshold
-   means "decided by policy" (``ctem_remediation_decision.decide``).
+   means "decided by policy" (``remediation_decision.decide``).
 2. The stage's evidence score ``E`` is its quantitative score ``Q``, except
    for Prioritization when the software narrowed the known-exploited count
    (``kev_tailored_count``): ``E = (Q + T) / 2`` with

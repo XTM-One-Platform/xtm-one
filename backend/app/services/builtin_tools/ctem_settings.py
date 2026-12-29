@@ -19,7 +19,7 @@ settings pages group them; ``get_inventory_summary`` counts the inventory (asset
 by category, criticality and exposure, groups, software) and lists its syncs.
 They replace the CTEM and inventory categories of ``get_organization``. Each call
 acts for the person the turn or run acts for, with the read rights of the CTEM
-pages (``ctem_access.refusal(write=False)``), in XTM One mode. Nothing is written.
+pages (``access.refusal(write=False)``), in XTM One mode. Nothing is written.
 """
 
 from __future__ import annotations

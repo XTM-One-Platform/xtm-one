@@ -55,7 +55,7 @@ STAGE_KEYS: list[str] = [
 ]
 
 # Generic (cyber) stage labels - kept for backward-compatible imports. Per-vertical
-# display labels live in ``ctem_verticals.STAGE_LABELS_BY_VERTICAL``.
+# display labels live in ``verticals.STAGE_LABELS_BY_VERTICAL``.
 STAGE_LABELS: dict[str, str] = STAGE_LABELS_BY_VERTICAL[DEFAULT_VERTICAL]
 
 

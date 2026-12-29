@@ -131,7 +131,7 @@ def openaev_asset(asset: dict[str, Any], batch_type: str = "") -> AssetEntry | N
 
 
 #: The lifecycle values (lower-cased) a collector's ``<prefix>_state`` metadata or ``<prefix>-state:`` tag
-#: states, as the inventory lifecycle tag (``ctem_case_asset_retire.LIFECYCLE_TAGS``).
+#: states, as the inventory lifecycle tag (``case_asset_retire.LIFECYCLE_TAGS``).
 _OPENAEV_LIFECYCLE_STATES: dict[str, str] = {
     "archived": "archived",
     "deleted": "retired",

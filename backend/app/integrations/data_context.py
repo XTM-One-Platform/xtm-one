@@ -8,7 +8,7 @@ and names none.
 
 Light on purpose (no service import): the module is named, and only imported when a case
 asks for its data context. It holds one coroutine,
-``open_data_context(db, integration, token)``: a ``ctem_data_context.DataContextProvider``
+``open_data_context(db, integration, token)``: a ``data_context.DataContextProvider``
 over *integration*, with the *token* already minted for the caller.
 """
 

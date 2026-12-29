@@ -21,7 +21,7 @@ async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> 
 
     A declared integration is read as declared (:func:`~app.services.ctem.sources.evidence_health.reader_for` checks it);
     with none declared, the connected OpenCRQ integrations decide. The run's start, end,
-    duration, settings and state are kept by ``ctem_pass_runs.track`` (#3059).
+    duration, settings and state are kept by ``pass_runs.track`` (#3059).
     """
     from app.services.organization import profile as org_context
     from app.services.organizations import get_primary

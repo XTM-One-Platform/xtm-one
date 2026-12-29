@@ -2,7 +2,7 @@
 
 """The stored signal routes of an organization (#4686, distribution S1c, slice 2).
 
-``services/ctem_signal_routes`` is the pure model (``stored_routes.Route``,
+``services/ctem/sources/signal_routes`` is the pure model (``stored_routes.Route``,
 ``is_routed``); this module reads and writes the ``ctem_signal_routes`` rows:
 
 - ``stored_routes.load_routes`` answers the routes of one organization as :class:`Route` values;
@@ -32,7 +32,7 @@ from app.services.ctem.signals.stored_routes import Route
 from app.services.ctem.sources import webhook_sources
 from app.services.ctem.sources.signal_routes import compatible
 
-#: The source key prefix of a custom webhook source (``ctem_webhook_sources.source_key``).
+#: The source key prefix of a custom webhook source (``webhook_sources.source_key``).
 WEBHOOK_KEY_PREFIX = "webhook:webhook:"
 #: Routes one call may add or remove.
 MAX_ROUTES_PER_CALL = 200

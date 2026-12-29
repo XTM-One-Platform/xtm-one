@@ -2,7 +2,7 @@
 
 """Step 3 of the purge of every signal (#2528, #2578): resync the signals from their sources.
 
-Run by ``ctem_signal_purge.run_job`` only when the administrator ticked the box,
+Run by ``signal_purge.run_job`` only when the administrator ticked the box,
 after the delete step, beside live intake (#2820: the intake pause covers the delete
 step only; ``RESYNC_BYPASS`` still lets the resync record should a pause come back).
 The scheduled passes wait for the whole job. Each signal

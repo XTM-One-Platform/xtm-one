@@ -351,7 +351,7 @@ def with_asset_count(row: dict[str, Any], events: Iterable[Any]) -> dict[str, An
 def with_live_asset_count(row: dict[str, Any], running: Mapping[str, Any] | None, *, at: datetime) -> dict[str, Any]:
     """*row* (a case read) counted from the live *running* versions the same read answers (#2225).
 
-    The case read reads ``ctem_case_versions.for_case`` live and serves it as ``running_versions``;
+    The case read reads ``case_versions.for_case`` live and serves it as ``running_versions``;
     its ``asset_count`` (the distinct assets running the product) wins over a recorded snapshot or an
     ``unknown`` count, so the aggregate and ``running_versions`` never disagree. A count from the
     issues stays; an unread or empty inventory changes nothing. ``asset_count_as_of`` is *at*.
@@ -371,7 +371,7 @@ def with_live_asset_count(row: dict[str, Any], running: Mapping[str, Any] | None
 async def record(db: Any, case: Any, answer: Mapping[str, Any] | None, events: Iterable[Any], *, at: datetime) -> bool:
     """Write the ``versions`` event of *case* when its devices moved since the last record.
 
-    *answer* is ``ctem_case_versions.for_case(..., with_devices=True)``; ``None`` (not an
+    *answer* is ``case_versions.for_case(..., with_devices=True)``; ``None`` (not an
     upgrade, no product, inventory unreadable) writes nothing: an unread inventory is
     never recorded as every device gone. Answers whether an event was added.
     """

@@ -9,38 +9,25 @@ same for one key of the evidence and held the database for the reads beside it. 
 
 - ``reason_code``: ``decision ->> 'reason_code'``; ``NULL`` before a decision, or when PostgreSQL cannot parse it.
 - ``named_cves``: every CVE id written anywhere in ``subject_ref``, ``subject_label`` or the evidence text, upper case.
-  The search reads it. It is wider than ``ctem_signals.signal_cve_ids``, which the gate decides on and which leaves
+  The search reads it. It is wider than ``scope_gate.signal_cve_ids``, which the gate decides on and which leaves
   some of them out on purpose (an advisory's CVE, #4125; a display label, #3530).
 - ``source_keys`` (#6303): the sources that saw the signal: ``xtm_sources`` of the evidence, else its
-  ``xtm_source_key``, else ``source_provider``. ``ctem_signals.activity_by_source`` counts by it.
+  ``xtm_source_key``, else ``source_provider``. ``signals.activity_by_source`` counts by it.
 
 One ``BEFORE INSERT OR UPDATE OF`` row trigger derives them all, so they follow the evidence and the decision whoever
 writes them, SQL included. An update that sets none of these columns (a re-sighting's clock) does not run it.
 
 ``named_cves`` and ``source_keys`` are ``NULL`` only on a row written before the trigger derived them: that row is not
-filled, and the reads (``ctem_signals.reason_code_condition``, ``cve_condition``, ``activity_by_source``) use its
-decision and evidence as they always did, so an answer is right before, during and after the fill.
-:func:`run_upgrade_repair` fills those rows in the background, in small transactions, without moving ``updated_at``.
-The fill walks ``source_keys``, the latest key: a row that has it has them all. There is no marker to keep.
+filled, and the reads (``signals.reason_code_condition``, ``cve_condition``, ``activity_by_source``) use its
+decision and evidence as they always did, so the answer is the same for that row.
 """
 
 from __future__ import annotations
 
-import logging
-import uuid
-
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.utils import format_exception_message
-
-logger = logging.getLogger(__name__)
 
 TRIGGER_FUNCTION = "ctem_signals_filter_keys"
 TRIGGER = "trg_ctem_signals_filter_keys"
-#: Rows one transaction of the fill writes: a writer of one of them waits no longer than that.
-FILL_BATCH = 200
-_LOCK_KEY = "ctem-signal-filter-keys"
 
 #: An id holds at most 19 digits after the year (the CVE record format), which also bounds an index entry; a longer
 #: run of digits is no CVE id and is not kept. The match is greedy, so a longer id is never kept as a shorter one.
@@ -94,15 +81,6 @@ _TRIGGER_PRESENT_SQL = (
 #: lacks refuses every write, and an older revision of the chain installs this one before the newer column exists.
 COLUMNS: dict[str, str] = {"reason_code": "TEXT", "named_cves": "TEXT[]", "source_keys": "TEXT[]"}
 
-#: Setting the column runs the trigger, which computes them all. A row another session writes is skipped: the trigger
-#: fills it there, or the next pass does.
-_FILL_SQL = (
-    "UPDATE ctem_signals SET source_keys = source_keys WHERE id IN ("
-    "SELECT id FROM ctem_signals WHERE source_keys IS NULL AND id > :after"
-    " ORDER BY id LIMIT :batch FOR UPDATE SKIP LOCKED) RETURNING id"
-)
-_BEFORE_ANY_ID = uuid.UUID(int=0)
-
 
 def trigger_present(conn: sa.Connection) -> bool:
     """Whether the trigger exists on ``ctem_signals`` (a catalog read, no table lock)."""
@@ -122,45 +100,3 @@ def drop(conn: sa.Connection) -> None:
     """The trigger and its function dropped (the downgrade)."""
     conn.execute(sa.text(TRIGGER_SQL[0]))
     conn.execute(sa.text(f"DROP FUNCTION IF EXISTS {TRIGGER_FUNCTION}()"))
-
-
-async def fill(db: AsyncSession, *, batch: int = FILL_BATCH) -> int:
-    """Fill every row written before the trigger, *batch* a commit, until a whole pass finds none; how many."""
-    filled = 0
-    # Without the trigger the update would compute nothing and never end.
-    while await db.run_sync(lambda session: trigger_present(session.connection())):
-        moved = 0
-        after = _BEFORE_ANY_ID
-        while True:
-            statement = sa.text(_FILL_SQL).bindparams(sa.bindparam("after", type_=sa.UUID(as_uuid=True)))
-            ids = list((await db.execute(statement, {"after": after, "batch": batch})).scalars())
-            await db.commit()
-            if not ids:
-                break
-            moved += len(ids)
-            after = max(ids)
-        filled += moved
-        if not moved:
-            break
-    return filled
-
-
-async def run_upgrade_repair() -> int:
-    """:func:`fill` on one replica at a time; how many rows it filled. Never raises."""
-    from app.core.database import async_session
-
-    filled = 0
-    try:
-        async with async_session() as lock_db:
-            if not await lock_db.scalar(sa.text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _LOCK_KEY}):
-                return filled
-            try:
-                async with async_session() as db:
-                    filled = await fill(db)
-            finally:
-                await lock_db.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _LOCK_KEY})
-        logger.info("CTEM #6880 signal filter keys filled: %s", filled)
-    except Exception as exc:
-        # The rows left keep the slower read; the next start goes on from them.
-        logger.error("CTEM signal filter keys not all filled: %s", format_exception_message(exc))
-    return filled

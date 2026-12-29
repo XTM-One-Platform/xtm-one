@@ -39,9 +39,9 @@ BATCH = 1000
 BY_VERSION = "version"
 BY_ASSESSMENT = "assessment"
 
-#: ``(product, its fix or its fix per release line)`` pairs, ``ctem_case_versions.patch_products``.
+#: ``(product, its fix or its fix per release line)`` pairs, ``case_versions.patch_products``.
 Products = Sequence[tuple[str, "str | list[str]"]]
-#: How a source's finding becomes a signal's fields, ``ctem_code_findings.FindingSpec.fields``.
+#: How a source's finding becomes a signal's fields, ``code_findings.FindingSpec.fields``.
 FieldsOf = Callable[[Mapping[str, Any]], "dict[str, Any] | None"]
 
 

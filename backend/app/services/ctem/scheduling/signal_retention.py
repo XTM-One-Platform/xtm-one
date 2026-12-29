@@ -54,7 +54,7 @@ SIGNAL_RETENTION_BATCH = 1000
 MAX_BATCHES_PER_PASS = 5
 #: The ``system:<actor>`` the audit row of a pass names.
 SIGNAL_RETENTION_AUDIT_ACTOR = "ctem_signal_retention"
-#: The ``decision.reason_code`` of a signal a person dismissed (``ctem_scope_gate_store.DISMISSED_CODE``).
+#: The ``decision.reason_code`` of a signal a person dismissed (``scope_gate_store.DISMISSED_CODE``).
 DISMISSED_CODE = "dismissed_by_user"
 #: The states the sweep deletes, and the window key of each.
 #: #4282: never ``to_validate``: a parked signal is kept until the gate places it (no event lost).

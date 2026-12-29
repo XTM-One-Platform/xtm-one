@@ -111,7 +111,7 @@ def version_match(
 ) -> dict[str, Any]:
     """The version match of an upgrade case (pure).
 
-    *running* is ``ctem_case_versions.for_case``'s answer (``None`` when no
+    *running* is ``case_versions.for_case``'s answer (``None`` when no
     asset runs the product); *affected* the range of affected versions a source
     gave, else unknown; *validations* the case's validation entries, whose
     conclusive exposure checks are served as ``exposure_proofs`` (#3245).
@@ -204,7 +204,7 @@ def _without_removed(
 ) -> list[dict[str, str]]:
     """*read* without the versions of a device a newer check proved clean with no version to give (pure, #6839).
 
-    The rule is the one of the case's asset *table* (``ctem_case_check_evidence.clearing_check``). With no table the
+    The rule is the one of the case's asset *table* (``case_check_evidence.clearing_check``). With no table the
     size of the case is not known, and only a check that names the device counts. A mitigation removes no version.
     """
     rows = list((table or {}).get("rows") or [])
@@ -230,12 +230,12 @@ def with_validated_versions(
     remediation_kind: str | None = None,
     table: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """*running* (``ctem_case_versions.for_case``) completed with what conclusive validations read (pure, #2980).
+    """*running* (``case_versions.for_case``) completed with what conclusive validations read (pure, #2980).
 
     The inventory's answer is kept as is; the validated rows are served under ``validated``
     and, when the inventory knows no version, become ``versions`` (one per version, its asset
     count, ``sources`` ``["validation"]``), so :func:`version_match` is no longer blind on the
-    running side. Those rows and the totals keep the shape ``ctem_case_versions.for_case``
+    running side. Those rows and the totals keep the shape ``case_versions.for_case``
     serves (``sources`` a list, ``version_count``, ``more_versions``): the case page reads
     every row's ``sources`` (#3316). ``None`` stays ``None`` when no validation read a version.
 
@@ -267,7 +267,7 @@ def with_validated_versions(
 
 
 def verdict(state: Mapping[str, Any] | None) -> dict[str, Any]:
-    """The marker fields of a case row from its marks (``ctem_version_missing.marks_of``; pure, #2004, #6705).
+    """The marker fields of a case row from its marks (``version_missing.marks_of``; pure, #2004, #6705).
 
     ``version_unverified`` and ``version_unverified_reason`` are the agents' reading; the screens read
     ``version_unverified_code`` (``not_reported`` or ``not_known``) and ``version_missing``, what is missing.
@@ -307,7 +307,7 @@ def unverified_reason(issues: Any, validations: Any = None) -> str | None:
 #: The key carries the case's ``updated_at``, so a case change is read again at once; an inventory sync
 #: reaches the list within this window, as the matcher stack's fresh window (``MATCHER_STACK_TTL_SECONDS``).
 READ_MEMO_SECONDS = 300.0
-#: #6247: the answers kept at most on this worker (a page holds at most ``ctem_cases_store.MAX_PAGE`` rows).
+#: #6247: the answers kept at most on this worker (a page holds at most ``cases_store.MAX_PAGE`` rows).
 _READ_MEMO_MAX = 5000
 #: #6247: the inventory reads of the list running at once on this worker, across every request: each runs in
 #: a database session of its own, so a page never holds more than this many connections for them.
@@ -347,7 +347,7 @@ def _open_session() -> Any:
 
 
 def _case_snapshot(case: Any) -> SimpleNamespace:
-    """The columns ``ctem_case_versions.for_case`` reads, detached from the request session (#6247)."""
+    """The columns ``case_versions.for_case`` reads, detached from the request session (#6247)."""
     return SimpleNamespace(**{name: getattr(case, name, None) for name in _CASE_COLUMNS})
 
 
@@ -434,7 +434,7 @@ def _without_fix_later(key: tuple[str, str], case: SimpleNamespace) -> asyncio.T
 
 
 async def shared_for_case(case: Any) -> dict[str, Any] | None:
-    """``ctem_case_versions.for_case`` of *case* for the case read, shared with the list reads (#6303).
+    """``case_versions.for_case`` of *case* for the case read, shared with the list reads (#6303).
 
     The answer kept per case version (``updated_at``) for :data:`READ_MEMO_SECONDS` serves it at once;
     else the one read in flight for that version on this worker is joined, or started in a session of
@@ -462,11 +462,11 @@ async def reconcile_rows_unverified(
 ) -> list[str]:
     """Clear on the rows the devices whose running version the inventory or a finding gives (in place, #5903, #6705).
 
-    A row computes its marks from its members and validations alone (``ctem_cases_view.summary``, under
-    ``ctem_version_missing.MARKS``, taken off here). Both list reads (``list_ctem_cases`` and the REST list) call
+    A row computes its marks from its members and validations alone (``cases_view.summary``, under
+    ``version_missing.MARKS``, taken off here). Both list reads (``list_ctem_cases`` and the REST list) call
     this on the page they return, and both case reads on their one case, so a case reads the same everywhere.
     Only the marked rows are read: their cases in one query on *db*, then the facts of the whole page
-    (``ctem_version_missing.read_facts``: their findings in one statement) and the inventory of each case.
+    (``version_missing.read_facts``: their findings in one statement) and the inventory of each case.
 
     #6247: those reads never run on *db* nor once per request: each answer is kept per case version
     (``updated_at``) for :data:`READ_MEMO_SECONDS` and shared by every concurrent read (one read in flight per

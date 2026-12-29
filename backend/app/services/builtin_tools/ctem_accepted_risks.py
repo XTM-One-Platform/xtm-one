@@ -17,7 +17,7 @@ The entries, the impact of a change and the rights are those of ``/api/v1/ctem-a
 the person the turn or run acts for. One rule is the agents' own: a change that accepts less (end, remove, an earlier
 date) or accepts nothing (the owner) is made on the agent's reason alone; one that accepts more (record, add, a later
 date, no end date) applies a person's answered decision, once, in that person's name
-(``ctem_gate_answer.answered_acceptance``). A person's words are never rewritten: no argument takes them.
+(``gate_answer.answered_acceptance``). A person's words are never rewritten: no argument takes them.
 """
 
 from __future__ import annotations

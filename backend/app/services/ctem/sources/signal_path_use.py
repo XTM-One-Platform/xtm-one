@@ -3,7 +3,7 @@
 """Use a source on one trigger path, or take it off: the one write behind "Use on this path" (#6987).
 
 What feeds a path is answered by the organization's routes and added sources once it holds any
-(``ctem_signal_sources.routed_maps``, #4686), and by the profile's lists (``signal_sources.excluded``,
+(``signal_sources.routed_maps``, #4686), and by the profile's lists (``signal_sources.excluded``,
 ``included``) until then. :func:`set_source_use` writes the one in force, so the switch always changes
 what the recording points read:
 

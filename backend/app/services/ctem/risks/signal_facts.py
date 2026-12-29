@@ -28,7 +28,7 @@ def decision_opencrq_scores(decision: Any) -> dict[str, Any]:
     """#5323: the CVSS and EPSS the scope gate read from OpenCRQ for a signal, as case member fields (pure).
 
     Read from the ``cvss_min`` / ``epss_min`` checks of the recorded decision whose ``source`` is
-    ``opencrq`` (``ctem_scope_gate_store.with_opencrq_scores``, #2966): the gate already took them in
+    ``opencrq`` (``scope_gate_store.with_opencrq_scores``, #2966): the gate already took them in
     its order (evidence, then OpenCTI, then OpenCRQ), so the case never reads OpenCRQ a second time.
     A check of another source is left out (the case reads the evidence and OpenCTI itself); a field
     no check holds is left out (#2225: unknown, never 0).

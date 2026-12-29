@@ -10,7 +10,7 @@ a member of an open case the device named before left the case, and the case cou
   one. A device it no longer names leaves the case, with a note in the case history. A device listed under another name
   has not left;
 - otherwise the sighting speaks for the devices it names and no other. The signal keeps its devices, and one it does
-  not hold gets a signal of its own (the chain of ``ctem_member_devices.own_key``), which the gate decides and which
+  not hold gets a signal of its own (the chain of ``member_devices.own_key``), which the gate decides and which
   joins the case. One signal per device matters: the version and the date of a signal are read for every device it
   names, so a device seen fixed would close the case for one that is not.
 

@@ -5,7 +5,7 @@
 A coverage title counted the signals of its case while the page counted devices, so one case said
 730 devices in its title and 529 in its list. The count is the page's own: the asset names each signal
 gives (:func:`~app.services.ctem.assets.listed_names.listed_assets`), folded by inventory identity over the names of the whole case
-(``ctem_case_assets.fold_found``), counted over the open members (``open_asset_count``) or over all of them
+(``case_assets.fold_found``), counted over the open members (``open_asset_count``) or over all of them
 (``asset_count``, #6683). It reads every member of the case, never what one viewer may see.
 
 Two things the page does not need, and a stored number does:
@@ -48,8 +48,8 @@ logger = logging.getLogger(__name__)
 #: The member source of a signal attached to a case.
 SIGNAL_SOURCE = "signal"
 #: The evidence a case's signals are read with: what names a coverage cause and the source's own asset ids, then
-#: what tells a source's own ids from the hosts of a finding (``ctem_finding_subject.subject_of``, #6672), then the
-#: record an inventory pass raised it on (``ctem_case_signal_devices.record_ref``, #6854), last the repository of a
+#: what tells a source's own ids from the hosts of a finding (``finding_subject.subject_of``, #6672), then the
+#: record an inventory pass raised it on (``case_signal_devices.record_ref``, #6854), last the repository of a
 #: code finding, where its ticket may be filed (#6983).
 _EVIDENCE_KEYS: tuple[str, ...] = (
     "event",
@@ -356,7 +356,7 @@ async def _inventory(
 ) -> tuple[dict[str, list[tuple[str, str]]], frozenset[str], Mapping[str, tuple[str, str]]] | None:
     """What each name matches, which raised assets are still held and the asset of each device id; ``None`` unread.
 
-    The lookup of the case page (``ctem_case_assets.name_candidates``) in its strict form: a read that fails
+    The lookup of the case page (``case_assets.name_candidates``) in its strict form: a read that fails
     is told apart from a name that matches nothing. The raised assets are read from the table, never from the
     held index, which may be minutes old: they decide whether a member closes.
     """

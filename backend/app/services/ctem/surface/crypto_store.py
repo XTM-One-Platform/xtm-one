@@ -10,7 +10,7 @@ longer emitted, an integration taken off the source), so a component that is
 gone never stays in the readiness roll-up. An asset ref the source read for the first
 time is a baseline and raises nothing. On an asset ref it read before, a
 quantum-vulnerable component that was not there is a drift
-(``ctem_crypto_inventory.new_vulnerable``), recorded as one ``new_exposure``
+(``crypto_inventory.new_vulnerable``), recorded as one ``new_exposure``
 signal when the asset is business-critical (``ctem_crypto_inventory.
 business_critical`` on the declared asset the ref matches). A failed or cut
 read never reaches this module, so it never erases an inventory.

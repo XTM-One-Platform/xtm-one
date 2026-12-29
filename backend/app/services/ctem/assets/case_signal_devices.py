@@ -16,7 +16,7 @@ names the record it was raised on, and is about the asset that record is on toda
 
 The rest of a case works on names (its list, its title, its owner ratio, the pass that closes it). So the device
 travels as a name of its own (:func:`label_assets`): the inventory's name, followed by the start of the asset id when
-two devices of the case share it. The page folds its issues with it (``ctem_case_assets.fold_found``); whoever reads
+two devices of the case share it. The page folds its issues with it (``case_assets.fold_found``); whoever reads
 the signals themselves asks :func:`~app.services.ctem.assets.signal_names.signal_names`.
 """
 
@@ -241,12 +241,12 @@ class SignalNames:
         return next((self.asset_ids[n] for n in self.of(signal) if n in self.asset_ids), None)
 
     def routing(self) -> dict[str, Any]:
-        """What ``ctem_case_owner.route_case`` takes beside the names: nothing when no signal carries a device id."""
+        """What ``case_owner.route_case`` takes beside the names: nothing when no signal carries a device id."""
         known = {"pinned": self.asset_ids} if self.asset_ids else {}
         return {**known, "unknown": self.unknown} if self.unknown else known
 
     def issues(self, closed: Container[str] = ()) -> list[dict[str, Any]]:
-        """One issue row per signal that names an asset, as ``ctem_case_versions.affected_assets`` reads them.
+        """One issue row per signal that names an asset, as ``case_versions.affected_assets`` reads them.
 
         Open, but for the signals whose member of the case is closed: *closed* holds their ids (#7240).
         """

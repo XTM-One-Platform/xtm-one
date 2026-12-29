@@ -55,7 +55,7 @@ def _target_value(kind: str, data: Mapping[str, Any]) -> str:
     """#2524: the name OpenCTI gives the target of a relationship or sighting, ``""`` when absent.
 
     The OpenCTI extension names it (``target_value``, ``sighting_of_value`` for a
-    sighting), symmetric to the ``source_value`` ``ctem_trigger_rules.source_name`` reads.
+    sighting), symmetric to the ``source_value`` ``trigger_rules.source_name`` reads.
     """
     field = "sighting_of_value" if kind == "sighting" else "target_value"
     extensions = data.get("extensions")

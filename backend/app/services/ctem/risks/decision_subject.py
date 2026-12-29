@@ -43,7 +43,7 @@ class Member:
 
 @dataclass(frozen=True)
 class Decision:
-    """One case a person decided, with its members (``ctem_decided_hold.decided_members``)."""
+    """One case a person decided, with its members (``decided_hold.decided_members``)."""
 
     case: Any
     members: Mapping[str, Any]

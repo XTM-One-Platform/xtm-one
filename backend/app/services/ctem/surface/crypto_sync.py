@@ -9,7 +9,7 @@ scanner's export states ride on the scanner sync instead (``ctem_scanner_finding
 
 Each source is one daily pass (a Redis slot per provider, a backoff after a read that did not
 complete), every connected integration of the provider read together and stored once through
-``ctem_crypto_store.store_inventory``: complete when every integration was read, so the refs a
+``crypto_store.store_inventory``: complete when every integration was read, so the refs a
 source no longer reports are cleared; a failed or cut read stores only what it read and erases
 nothing. An integration taken off the ``<provider>:sync`` source in the signal sources drawer
 is never read. Rules only, no model call; nothing is written to a source.

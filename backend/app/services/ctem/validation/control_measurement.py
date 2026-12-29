@@ -137,7 +137,7 @@ def scanners_line(sources: list[str] | tuple[str, ...] | None) -> str:
 def never_measured_line(max_age_days: int, sources: list[str] | tuple[str, ...] | None = None) -> str:
     """The card line of a never_measured case: what closes it, then the one-off expiry (pure, #2461).
 
-    #5173: *sources*, the connected scanner sources (``ctem_signal_sources.measuring_sources``), are named
+    #5173: *sources*, the connected scanner sources (``signal_sources.measuring_sources``), are named
     after it, so a connected Dependabot or Defender source is never read as no measuring source.
     """
     days = max(int(max_age_days or DEFAULT_MAX_AGE_DAYS), 1)

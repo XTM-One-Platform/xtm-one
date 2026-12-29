@@ -33,7 +33,7 @@ _LANE_SIZES: dict[str, int] = {"gate": CPU_LANE_SIZE, "bulk": BULK_LANE_SIZE, "s
 _CPU_LANES: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Semaphore] = {}
 
 
-#: #4409 third reopen: where ``ctem_scope_gate_store.evaluate`` adds its step seconds when its caller passes no
+#: #4409 third reopen: where ``scope_gate_store.evaluate`` adds its step seconds when its caller passes no
 #: *timings* (the decision step of a bulk pass sets it per row, so a test double of ``evaluate`` keeps its signature).
 EVALUATE_TIMINGS: ContextVar[dict[str, float] | None] = ContextVar("ctem_gate_evaluate_timings", default=None)
 

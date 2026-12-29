@@ -218,7 +218,7 @@ def listed(assets: Iterable[AssetFacts]) -> list[AssetFacts]:
 async def case_asset_facts(db: Any, case: Any) -> list[AssetFacts]:
     """What routing reads of *case*'s devices (#5153, #6983): one entry per device the case page counts.
 
-    The devices are the ones of its title (``ctem_case_devices.case_devices``): the former names of a computer are
+    The devices are the ones of its title (``case_devices.case_devices``): the former names of a computer are
     one entry under the name the page shows, two devices of one name are two. The owner, groups, type and link are
     read by the inventory asset, never by the name; a name nothing settles keeps no owner and no link.
     Every device is routed, and the ticket lists the ones the title counts (``listed``): the open ones on a coverage

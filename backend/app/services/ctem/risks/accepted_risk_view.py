@@ -91,7 +91,7 @@ def products_of(items: Sequence[ledger.Item], case: Any) -> list[str]:
 def exploited_flags(issues: Iterable[Any], cves: Collection[str]) -> dict[str, bool]:
     """Which of *cves* are known exploited, from the facts the case page counts; one not read is left out (#6840, pure).
 
-    *issues* are those the reader's view holds (``ctem_cases_view.kev_count``, ``facts_unread``). A source issue that
+    *issues* are those the reader's view holds (``cases_view.kev_count``, ``facts_unread``). A source issue that
     carries no score of its flaw did not read its facts: its flag is not a "no".
     """
     read: dict[str, bool] = {}
@@ -432,7 +432,7 @@ def lines_of(covers: Sequence[Mapping[str, Any]]) -> list[list[int]]:
     """The lines *covers* is shown as, each the indexes of its rows, the one that says all first (#6840, pure).
 
     A row whose flaws and devices are all in another row is not shown apart. It stays stored: what is accepted, and
-    what a change removes (``ctem_accepted_risk_edit.without``), are read on every row.
+    what a change removes (``accepted_risk_edit.without``), are read on every row.
     """
     items = [ledger.item_of(raw) for raw in covers]
     named = [{ledger.fold(name) for name in item.devices.names} or {""} for item in items]

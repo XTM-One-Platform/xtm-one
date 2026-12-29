@@ -11,7 +11,7 @@ One Default per organization (seeded empty, never deleted) and one behaviour per
 - ``DELETE /{id}``: a team behaviour (409 ``default_undeletable`` on the Default);
 - ``POST /sync-options``: the Jira fields and assignable users the dialog offers for the behaviour it edits.
 
-Every write checks the target with its credential (``ctem_ticketing.target_problem``),
+Every write checks the target with its credential (``ticketing.target_problem``),
 rebinds the fleets' Ticketing capability and writes one audit entry.
 """
 

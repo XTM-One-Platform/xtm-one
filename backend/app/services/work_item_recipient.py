@@ -33,7 +33,7 @@ The recipient is resolved at the write, in this order:
 3. the owner of the writing agent, for a personal agent; for a company-managed
    agent (#2367) its owner is the seed account that stands for the platform,
    never a decider, so the item goes instead to the CTEM ``decide`` groups
-   (``ctem_access.gate_recipient``) when the agent holds CTEM tools or its
+   (``access.gate_recipient``) when the agent holds CTEM tools or its
    home fleet is a CTEM fleet, else to the person its assignment run acts for
    (the triggering user, else the run-as user, #2422; the seed account only
    when it is that chosen person, never as the assignment owner standing in),

@@ -16,8 +16,8 @@ VERSION_UNKNOWN = "unknown"
 class VersionFact:
     """One installed version of an issue's product and what OpenCTI says of it (#1783, typed by #2038).
 
-    ``outcome`` is one of ``ctem_cases.VERSION_OUTCOMES`` (``unknown``: no Software of that version in
-    OpenCTI, kept and to validate, never dropped); ``source`` one of ``ctem_cases.VERSION_SOURCES``;
+    ``outcome`` is one of ``cases.VERSION_OUTCOMES`` (``unknown``: no Software of that version in
+    OpenCTI, kept and to validate, never dropped); ``source`` one of ``cases.VERSION_SOURCES``;
     ``asset_count`` the assets the inventory reports on it (``None`` when not read from the
     inventory); ``fixed_version`` the smallest fix above it OpenCTI holds, with ``fixed_source``
     and the remediating Software ``fixed_by`` when one gave it.

@@ -74,7 +74,7 @@ def is_reported(version: Any) -> bool:
     """Whether *version* is a running version, never a placeholder (pure).
 
     A list (``unknown, 1.2``) is reported when one of its parts is. A real version
-    ``ctem_fixed_version.parse_version`` cannot order (``Tahoe 26.7``, ``Windows 11 23H2``) holds a number
+    ``fixed_version.parse_version`` cannot order (``Tahoe 26.7``, ``Windows 11 23H2``) holds a number
     and no placeholder word.
     """
     for part in str(version or "").split(","):
@@ -413,7 +413,7 @@ def asks_version(text: Any) -> bool | None:
 def request_text(text: Any) -> str | None:
     """A request as a person reads it, at most :data:`REQUEST_TEXT_MAX` characters, else ``None`` (pure).
 
-    ``ctem_case_header_text.header_text`` cleans it (no id, no tool name); it is cut at the end of a sentence,
+    ``case_header_text.header_text`` cleans it (no id, no tool name); it is cut at the end of a sentence,
     else of a word.
     """
     shown = case_header_text.header_text(text)
@@ -428,7 +428,7 @@ def request_text(text: Any) -> str | None:
 def version_requests(events: Iterable[Any]) -> list[dict[str, Any]]:
     """The case's evidence requests about a running version, oldest first (pure).
 
-    ``{open, hosts, text, at}`` each: *hosts* the machines it names (``ctem_case_assets.evidence_host_parts``),
+    ``{open, hosts, text, at}`` each: *hosts* the machines it names (``case_assets.evidence_host_parts``),
     *text* ``None`` when it is not sure to ask for a version. An answered one is kept: the version read since on
     its machine still answers what it was asked for. *events* are the case events in any order, ``evidence``
     read as such or, on the list's slim rows, as ``asked_on``.
@@ -552,7 +552,7 @@ def inventory_versions(answer: Mapping[str, Any] | None) -> dict[str, list[tuple
     """Per asset id, the ``(product, version)`` pairs of an inventory answer read ``with_devices`` (pure).
 
     A patch case's answer names the product before each version (``Microsoft Edge 149.0``,
-    ``ctem_case_versions.merge_product_answers``); an upgrade case's is about its one product, ``None`` here.
+    ``case_versions.merge_product_answers``); an upgrade case's is about its one product, ``None`` here.
     A placeholder is no version, and what a validation or a signal reports is not the inventory's.
     """
     answer = answer or {}

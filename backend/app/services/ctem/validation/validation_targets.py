@@ -9,9 +9,9 @@ refused with what to do instead (bring the asset into the case first, or open or
 case of that asset).
 
 The case's assets are the rows ``get_ctem_case`` serves as ``assets`` and ``validation_scopes``
-counts (#6172): the case read as the gate's reader sees it (``ctem_cases_view.hydrate``: the
+counts (#6172): the case read as the gate's reader sees it (``cases_view.hydrate``: the
 issue rows' assets, then the hosts its validations attached), resolved with
-``ctem_case_assets.resolve_case_rows`` (a name two inventory assets carry resolves by the device id
+``case_assets.resolve_case_rows`` (a name two inventory assets carry resolves by the device id
 its member signal carries, #5987). A target matches a row by its name or aliases (folded), its
 inventory ``asset_id``, or any ``source_ids[].external_id`` (an OpenAEV or OpenCTI id). A row the
 inventory could not resolve never makes an id refused: an unmatched id is let through while one is

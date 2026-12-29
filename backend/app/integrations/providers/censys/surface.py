@@ -2,7 +2,7 @@
 
 """The attack surface Censys sees: the hosts of the owned domains and ranges, their services and chains (#7208).
 
-Read by the attack surface pass (``services/ctem_attack_surface``).
+Read by the attack surface pass (``services/ctem/surface/attack_surface``).
 """
 
 from __future__ import annotations

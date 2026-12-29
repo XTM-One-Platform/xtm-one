@@ -5,7 +5,7 @@
 The OpenCTI listener records a threat (an intrusion set, a threat actor, a
 campaign, a malware) from the event payload alone: its evidence never holds
 the threat's ``targets`` / ``uses`` relationships, so the scope gate
-(``ctem_scope_gate.resolve``) has no software to match and the signal falls
+(``scope_gate.resolve``) has no software to match and the signal falls
 to ``subject_unresolved``. This module reads, with the recorder's own OpenCTI
 access (the segregation rule of #933, as :mod:`ctem_cve_software`), the
 Software the threat reaches through ``targets`` and ``uses`` (the threat as

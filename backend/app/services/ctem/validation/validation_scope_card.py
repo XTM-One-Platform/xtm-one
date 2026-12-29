@@ -6,7 +6,7 @@ A bounded case (at most 50 assets) used to reach its validation gate
 organization's validation sample group (``validation_sample_groups``) was never offered,
 and the only way to refuse the proposed scope was "reject and close", which closes a
 relevant case ``not_relevant`` and cleans up its threat package. This module completes
-the card from ``ctem_validation_scopes.for_assets``:
+the card from ``validation_scopes.for_assets``:
 
 - :func:`~app.services.ctem.reporting.scope_card_ask.complete_gate_ask` adds "Run on the sample (<group>, N devices)" when the case
   serves a sample scope and no option already runs on a sample, and a "Run on another

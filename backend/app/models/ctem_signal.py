@@ -187,7 +187,7 @@ class CtemSignal(Base):
     #: The reconcile and scope gate decision: its inputs, outcome and reason.
     decision: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     #: #6880: the decision's reason code and every CVE id the subject, the label or the evidence names, for the SQL
-    #: filters. A trigger derives both (``services/ctem_signal_filter_keys``): never set them, and read them in SQL,
+    #: filters. A trigger derives both (``services/ctem/signals/signal_filter_keys``): never set them, and read them in SQL,
     #: since a flushed object does not see the values. ``named_cves`` NULL: a row written before the trigger.
     reason_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     named_cves: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)

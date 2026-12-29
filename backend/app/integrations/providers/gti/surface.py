@@ -2,7 +2,7 @@
 
 """The attack surface Google Threat Intelligence ASM sees: the IP entities of the account's projects (#7208).
 
-Read by the attack surface pass (``services/ctem_attack_surface``).
+Read by the attack surface pass (``services/ctem/surface/attack_surface``).
 """
 
 from __future__ import annotations

@@ -2,7 +2,7 @@
 
 """CTEM Cases: the inventory rows of every product of a patch case, read together (#6303).
 
-A patch case reads the inventory under each label of its plan (``ctem_case_versions.patch_read_plan``) and
+A patch case reads the inventory under each label of its plan (``case_versions.patch_read_plan``) and
 under each name its scope gate verified. One read per label made the case page wait for as many round trips
 in a row as the case has products, twice. Here the labels that share the same row conditions are one
 statement over the union of their stored product keys, and its rows are given back to each label by the keys

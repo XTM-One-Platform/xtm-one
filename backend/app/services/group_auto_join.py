@@ -21,7 +21,7 @@ This module is the one writer of the memberships it grants
   one granted here; an administrator can, and the next single sign-on grants it
   again while the toggle stays on;
 * a seeded group whose auto join is served at account creation
-  (``ctem_groups.JOINED_AT_CREATION_KEYS``, "CTEM Viewers") is skipped here, so
+  (``groups.JOINED_AT_CREATION_KEYS``, "CTEM Viewers") is skipped here, so
   an administrator's removal from it holds at the next sign-in (#2478).
 """
 

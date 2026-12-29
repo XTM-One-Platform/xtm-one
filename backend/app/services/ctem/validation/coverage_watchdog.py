@@ -4,7 +4,7 @@
 
 A threat case records its threat package with the OpenCTI security coverage requested on it
 (``threat_package.record_threat_package``); OpenAEV builds the scenario from that coverage, and the
-case records it (``ctem_validation_scenario.record_scenario``). When OpenAEV built none, the loop
+case records it (``validation_scenario.record_scenario``). When OpenAEV built none, the loop
 used to file the validation decision anyway: a launch card on a test nobody can open.
 
 - :func:`missing_scenario`: the case's package when it carries a coverage and no scenario is recorded.

@@ -17,7 +17,7 @@ records every kept signal through ``signal_record.record_signal`` and the scope 
 a live delivery. The purge job replays right after the delete step lifts the pause;
 the CTEM background passes replay too (``ctem_background_passes``), so a pause a
 lost pod left to its TTL is drained as well. A kept signal a replay refuses for a
-reason other than the pause (a ``ctem_signals.SignalError``: a source switched off
+reason other than the pause (a ``signals.SignalError``: a source switched off
 meanwhile, a field now invalid) or a malformed kept entry is dropped and logged; any
 other failure (a database or lock error, a failure of the scope gate or the publish,
 #2849) keeps it, counted ``left``, for the next replay, the TTL still bounding it; a

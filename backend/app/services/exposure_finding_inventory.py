@@ -306,8 +306,8 @@ async def reconcile(
 def reader_providers() -> frozenset[str]:
     """The providers whose findings reader reconciles here, so their "Assets from findings" option applies.
 
-    The scanner and EDR readers (``ctem_scanner_findings.READERS``) and the code readers
-    (``ctem_code_findings_sync.PROVIDERS``); the Sources page offers the option on those sources alone.
+    The scanner and EDR readers (``scanner_findings_sync.READERS``) and the code readers
+    (``code_findings_sync.PROVIDERS``); the Sources page offers the option on those sources alone.
     """
     from app.services.ctem.sources.code_findings_sync import PROVIDERS
     from app.services.ctem.sources.scanner_findings_sync import READERS

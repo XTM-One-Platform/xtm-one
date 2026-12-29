@@ -64,7 +64,7 @@ async def _renamed(
 ) -> dict[str, ctem_case_signal_devices.DeviceAsset]:
     """Per folded name that leads to a computer renamed since, its asset, by the rules of the case page (#6773).
 
-    The names of ``ctem_case_assets.matches_of_names``; one that is ambiguous is settled as the page settles it
+    The names of ``case_assets.matches_of_names``; one that is ambiguous is settled as the page settles it
     (``ambiguous_names.settle_ambiguous``), never when a device the inventory does not hold gives it.
     """
     named = {asset_keys.asset_key(n) for names, device in given.values() if device not in devices for n in names}

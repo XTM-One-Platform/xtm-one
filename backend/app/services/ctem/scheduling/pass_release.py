@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 CLAIM_KEY = "ctem:pass-release:{version}:{git_sha}"
 #: How long a build claim is kept (a build older than this is long replaced).
 CLAIM_SECONDS = 30 * 24 * 3600
-#: The passes whose slot is given back, as ``ctem_pass_runs.PASS_NAMES`` names them.
+#: The passes whose slot is given back, as ``pass_runs.PASS_NAMES`` names them.
 PASSES: tuple[str, ...] = ("attack_surface", "evidence_health", "inventory_staleness")
 #: How often a running pass is read again, and how long the release waits for it at most.
 POLL_SECONDS = 30.0
