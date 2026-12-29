@@ -40,7 +40,7 @@ describe("what an open case waits on (#7226)", () => {
   it("warns only when nobody will move the case", () => {
     for (const [kind, warns] of [["none", true], ["stalled", true], ["loop", false], ["ticket", false], ["unknown", false]] as const) {
       const { unmount } = renderWithProviders(<CaseWaitsOnCell c={kase(wait(kind, { at: AT }))} ownerName={nobody} />);
-      expect(screen.getByTestId("ctem-case-waits-on").classList.contains("text-feedback-warning-primary")).toBe(warns);
+      expect(screen.getByTestId("ctem-case-waits-on")).toHaveAttribute("data-warning", String(warns));
       unmount();
     }
   });

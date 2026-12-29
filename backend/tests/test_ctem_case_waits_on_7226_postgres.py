@@ -148,6 +148,29 @@ async def test_a_card_keyed_on_something_else_is_a_decision_of_its_case(world: _
     assert theirs is not None and theirs["kind"] == "none"
 
 
+@pytest.mark.parametrize(
+    ("key", "kind"),
+    [
+        ("ctem:stale-ticket:CASE", "none"),
+        ("openaev:detection-desk:gap:CASE:host-1:T1059:no-rule", "none"),
+        # The sweep holds a case on its hunt card until the card is closed (#5875).
+        ("opencti:pir-desk:followup:rule-1", "decision"),
+    ],
+)
+async def test_a_card_answered_keep_waiting_is_a_wait_only_where_the_sweep_says_so(
+    world: _World, key: str, kind: str
+) -> None:
+    """#7227: the answer started no run, so the person owes nothing more; the list agrees with the sweep."""
+    row = await world.case()
+    payload = {"ctem_case_id": row["id"], "draft_scope": "hunt", "answer": {"option": "wait"}}
+    ask = {"question": "Wait?", "options": [{"key": "wait", "label": "Wait", "keeps_waiting": True}]}
+    await world.card(key.replace("CASE", row["id"]), payload, ask=ask)
+    # The case page counts the open card in `decisions`: it must not disagree with the list.
+    page = {**row, "waiting_on": {"gate": None, "by": None, "since": None, "decisions": 1}}
+    for wait in await world.read(row, page):
+        assert wait is not None and wait["kind"] == kind
+
+
 async def test_a_filing_card_and_a_finished_card_are_no_wait(world: _World) -> None:
     row = await world.case()
     await world.card("opencti:pir-desk:followup:rule-1", {"ctem_case_id": row["id"], "draft_scope": "filing"})

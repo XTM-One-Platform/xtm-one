@@ -346,6 +346,21 @@ def _pir_hunt_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     )
 
 
+def person_is_asked() -> ColumnElement[bool]:
+    """SQL: the work item waits for a person's answer, not one answered with "keep waiting" (#7227).
+
+    Such an answer started no run, so the person owes nothing more; an item blocked on another one still waits:
+    the end of that item gives the card back (#5447).
+    """
+    from app.models.work_item import WorkItem
+    from app.services.work_item import answered_keeps_waiting_clause
+
+    return and_(
+        WorkItem.needs_human.is_(True),
+        or_(WorkItem.blocked_on.is_not(None), ~answered_keeps_waiting_clause()),
+    )
+
+
 def _case_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: the work item is an open ``ctem:...<case id>`` decision card the case waits on.
 
@@ -356,7 +371,6 @@ def _case_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
     from app.services.ctem_decision_retarget import STALE_EVIDENCE_KEY, STALE_KEY
     from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
-    from app.services.work_item import answered_keeps_waiting_clause
 
     stale = WorkItem.payload[STALE_KEY].as_string()
     outdated = WorkItem.payload[STALE_EVIDENCE_KEY].as_string()
@@ -364,11 +378,7 @@ def _case_card(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
         # A decision of its own, one grouped with others of the same kind (#2451), or a re-run
         # parked behind the injector fault the person answers first (#4334).
         or_(
-            and_(
-                WorkItem.needs_human.is_(True),
-                # Its person answered and no run started (#7227); one blocked on an item is given back with it.
-                or_(WorkItem.blocked_on.is_not(None), ~answered_keeps_waiting_clause()),
-            ),
+            person_is_asked(),
             WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
             WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
         ),

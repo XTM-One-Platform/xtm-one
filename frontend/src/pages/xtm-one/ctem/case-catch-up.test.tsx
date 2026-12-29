@@ -171,7 +171,7 @@ describe("the cases list's Waits on cell", () => {
     expect(screen.getByTestId("ctem-case-waits-on-spent")).toHaveTextContent("Not queued: asks spent");
     const plain = screen.getByText("Plain case").closest("tr")!;
     expect(within(plain).getByTestId("ctem-case-waits-on")).toHaveTextContent("No next check");
-    expect(within(plain).getByTestId("ctem-case-waits-on")).toHaveClass("text-feedback-warning-primary");
+    expect(within(plain).getByTestId("ctem-case-waits-on")).toHaveAttribute("data-warning", "true");
     const decision = screen.getByText("Decision case").closest("tr")!;
     expect(within(decision).getByText("A decision")).toBeInTheDocument();
   });

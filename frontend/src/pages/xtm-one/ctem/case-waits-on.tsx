@@ -82,6 +82,7 @@ export function CaseWaitsOnCell({ c, ownerName }: { c: WaitingCase; ownerName: O
       className={cn("block max-w-[14rem]", LOST.has(wait.kind) && "text-feedback-warning-primary")}
       data-testid="ctem-case-waits-on"
       data-kind={wait.kind}
+      data-warning={LOST.has(wait.kind) ? "true" : "false"}
     >
       <TruncatedText text={label} tip={waitsOnTip(wait, date, t_i18n) ?? undefined} />
     </span>

@@ -113,6 +113,7 @@ async def _linked_cards(db: AsyncSession, wanted: set[str]) -> dict[str, datetim
     from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX, REMEDIATION_PREFIX
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services import ctem_gate_order as order
+    from app.services.ctem_case_stall import person_is_asked
     from app.services.ctem_execution_failure_link import failure_cases
     from app.services.work_item_ctem_case import DerivedBatch, derived_cases, payload_case_ids
 
@@ -122,11 +123,13 @@ async def _linked_cards(db: AsyncSession, wanted: set[str]) -> dict[str, datetim
     rows = await db.execute(
         select(*(getattr(WorkItem, name) for name in columns)).where(
             WorkItem.needs_human.is_(True),
+            # The sweep holds a case on its hunt card until the card is closed (#5875), whatever its answer.
+            or_(WorkItem.correlation_key.like(f"{order.PIR_DESK_PREFIX}%"), person_is_asked()),
             WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
             or_(*(WorkItem.correlation_key.like(f"{prefix}%") for prefix in prefixes)),
         )
     )
-    items = [dict(zip(columns, row, strict=True)) for row in rows.all()]
+    items: list[dict[str, Any]] = [dict(zip(columns, row, strict=True)) for row in rows.all()]
     hunts = [
         item
         for item in items
@@ -192,8 +195,10 @@ async def read(
 def _decision(row: Mapping[str, Any], reads: WaitReads) -> dict[str, Any] | None:
     wait = row.get("waiting_on") or {}
     case_id = str(row.get("id"))
-    # The status itself, a gate of the history, or the cards the case read already counted.
-    recorded = row.get("state") == "waiting_decision" or bool(wait.get("gate") or wait.get("decisions"))
+    # The status itself or a gate of the history. The cards the case page counted (`decisions`) answer only when
+    # the store's own read failed: they hold one its person already answered with "keep waiting" (#7227).
+    counted = reads.unread and bool(wait.get("decisions"))
+    recorded = row.get("state") == "waiting_decision" or bool(wait.get("gate")) or counted
     # Every open evidence request is an agent's (#4849): no decision is owed for it.
     agent_reads = bool(row.get("evidence_read")) and row.get("state") != "waiting_decision"
     if case_id not in reads.cards and (not recorded or agent_reads):
