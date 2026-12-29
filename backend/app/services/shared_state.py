@@ -2014,8 +2014,12 @@ def value_changed_at(state: SharedState) -> datetime | None:
     )
 
 
-def is_shared_state_stale(state: SharedState, now: datetime | None = None) -> bool:
+def is_shared_state_stale(state: SharedState, now: datetime | None = None, *, archive: bool = False) -> bool:
     """True when an ACTIVE entry's value has not changed for the staleness window.
+
+    A quiet archive is not stale (#7287): it holds what was rolled out of
+    another entry and waits for the next roll. *archive* says the entry is one
+    whatever its value holds (:func:`_quiet_archives`); stamped items say it too.
 
     Also true past its ``expires_at`` (#11696). Resolved entries are never stale
     (they are on their way out via the retention sweep). Mirrors WorkItem's
@@ -2031,9 +2035,9 @@ def is_shared_state_stale(state: SharedState, now: datetime | None = None) -> bo
     if window is None:
         return False
     last = value_changed_at(state)
-    if last is None:
+    if last is None or now - last <= window:
         return False
-    return now - last > window
+    return not (archive or f'"{ARCHIVE_STAMP}"' in json.dumps(getattr(state, "value", None) or {}, default=str))
 
 
 def _str_or_none(value) -> str | None:
@@ -2131,8 +2135,10 @@ def _hold_note(action: str, run_id, previous, holder, now: datetime) -> str:
     return f"hold taken over at {at} by run {run_id}: previous holder run {previous} ended ({_holder_label(holder)})"
 
 
-def serialize_state(state: SharedState, *, now: datetime | None = None) -> dict:
+def serialize_state(state: SharedState, *, now: datetime | None = None, archive: bool = False) -> dict[str, Any]:
     """Serialize a shared-state entry to a JSON-safe dict (with derived ``is_stale``).
+
+    *archive*: another entry rolls into this one (:func:`_quiet_archives`).
 
     ``size_chars`` is the value's JSON length, ``largest_list`` the item count
     of its longest top-level list, ``over_soft_limit`` whether the size passes
@@ -2161,7 +2167,7 @@ def serialize_state(state: SharedState, *, now: datetime | None = None) -> dict:
         "revision": value_revision(value),
         "value_age_days": _age_days(value_changed_at(state), now),
         "status": state.status,
-        "is_stale": is_shared_state_stale(state, now),
+        "is_stale": is_shared_state_stale(state, now, archive=archive),
         "value": value,
         "size_chars": size,
         "largest_list": max(lists, default=0),
@@ -2303,9 +2309,55 @@ def _status_clause(status: str | None):
     return None
 
 
+def _archive_clause() -> Any:
+    """Whether an entry is an archive (#4338, #7287): THE rule of the size and staleness flags.
+
+    It holds items an ``archive_key`` write stamped, or the retention of
+    another active entry rolls into its key. That entry is one beside it: in
+    its workspace, of its owner agent, or unfiled and of the same person or
+    company-managed too. A key two tenants both use never makes one's entry
+    the other's archive.
+    """
+    from sqlalchemy import String, cast, exists
+    from sqlalchemy.orm import aliased
+
+    source = aliased(SharedState)
+    beside = or_(
+        source.workspace_id == SharedState.workspace_id,
+        source.owner_agent_id == SharedState.owner_agent_id,
+        and_(
+            source.workspace_id.is_(None),
+            SharedState.workspace_id.is_(None),
+            or_(
+                source.user_id == SharedState.user_id,
+                and_(source.is_company_managed.is_(True), SharedState.is_company_managed.is_(True)),
+            ),
+        ),
+    )
+    rolled_into = exists(
+        select(source.id).where(
+            source.status == SHARED_STATE_ACTIVE_STATUS,
+            source.retention["archive_key"].as_string() == SharedState.key,
+            beside,
+        )
+    )
+    stamped = func.coalesce(cast(SharedState.value, String), "").contains(f'"{ARCHIVE_STAMP}"', autoescape=True)
+    return or_(stamped, rolled_into)
+
+
+async def _quiet_archives(db: AsyncSession, states: Sequence[SharedState], now: datetime) -> set[uuid.UUID]:
+    """The ids of *states* that only :func:`_archive_clause` keeps from reading as stale."""
+    quiet = [state.id for state in states if is_shared_state_stale(state, now)]
+    if not quiet:
+        return set()
+    rows = await db.execute(select(SharedState.id).where(SharedState.id.in_(quiet), _archive_clause()))
+    return set(rows.scalars().all())
+
+
 def _stale_clause(now: datetime):
     """SQL mirror of :func:`is_shared_state_stale` - active + no update for the
-    staleness window. ``None`` when staleness is disabled (no rows are stale)."""
+    staleness window, archives aside, or past its ``expires_at``. ``None`` when
+    staleness is disabled (no rows are stale)."""
     window = _stale_after()
     if window is None:
         return None
@@ -2313,7 +2365,7 @@ def _stale_clause(now: datetime):
     return and_(
         SharedState.status == SHARED_STATE_ACTIVE_STATUS,
         or_(
-            changed < now - window,
+            and_(changed < now - window, not_(_archive_clause())),
             and_(SharedState.expires_at.is_not(None), SharedState.expires_at <= now),
         ),
     )
@@ -2422,11 +2474,20 @@ async def get_state(
                 return None
             newest = select(SharedState).where(SharedState.key == key, fleet_states_clause())
             overseen = (await db.execute(newest.order_by(SharedState.updated_at.desc()).limit(1))).scalars().first()
-            return {**serialize_state(overseen), "read_only": True, "oversight_read": True} if overseen else None
+            if overseen is None:
+                return None
+            return {**await _serialized(db, overseen), "read_only": True, "oversight_read": True}
+        out = await _serialized(db, state)
         if reader is None:
-            return serialize_state(state)
+            return out
         access = await _governor_access(db, reader, state)
-    return {**serialize_state(state), "read_only": _read_only(reader, state, access)}
+    return {**out, "read_only": _read_only(reader, state, access)}
+
+
+async def _serialized(db: AsyncSession, state: SharedState) -> dict[str, Any]:
+    """:func:`serialize_state` of one entry read back, an archive told apart from a stale entry."""
+    now = datetime.now(UTC)
+    return serialize_state(state, now=now, archive=bool(await _quiet_archives(db, [state], now)))
 
 
 async def get_state_by_id(*, user_id: str | None, state_id: str, oversight: bool = False) -> dict[str, Any] | None:
@@ -2444,7 +2505,7 @@ async def get_state_by_id(*, user_id: str | None, state_id: str, oversight: bool
         readable, _writable = await _workspace_tiers(db, user_id)
         visible = _visible_clause(uid, readable, oversight=oversight)
         state = (await db.execute(select(SharedState).where(SharedState.id == sid, visible))).scalar_one_or_none()
-    return serialize_state(state) if state else None
+        return await _serialized(db, state) if state else None
 
 
 LIST_SORTS = ("key", "owner", "updated", "size")
@@ -2557,8 +2618,9 @@ async def list_states(
             query = query.order_by(SharedState.updated_at.desc(), SharedState.id.desc())
         query = query.offset(max(offset, 0)).limit(min(max(limit, 1), 500))
         states = (await db.execute(query)).scalars().all()
+        archives = await _quiet_archives(db, states, now)
         if reader is None:
-            return [serialize_state(s, now=now) for s in states]
+            return [serialize_state(s, now=now, archive=s.id in archives) for s in states]
         policies = (
             await load_coordination_access(
                 db,
@@ -2574,7 +2636,7 @@ async def list_states(
             own_ids = set((await db.execute(own_tiers)).scalars().all())
     return [
         {
-            **serialize_state(s, now=now),
+            **serialize_state(s, now=now, archive=s.id in archives),
             "read_only": s.id not in own_ids or _read_only(reader, s, access_of(policies, s.owner_agent_id)),
         }
         for s in states
@@ -4203,15 +4265,24 @@ SHARED_STATE_HYGIENE_KEYS_LIMIT = 20
 
 
 def _hygiene_clauses(now: datetime) -> dict[str, Any]:
-    """The SQL clause of each field of :data:`SHARED_STATE_HYGIENE_FIELDS`."""
+    """The SQL clause of each field of :data:`SHARED_STATE_HYGIENE_FIELDS`.
+
+    THE definition (#7287) of the counts, of the key names, of the sweep's item
+    and of the ``oversize_state`` and ``stale_state`` fleet health findings.
+    """
     from sqlalchemy import String, cast, exists
 
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.work_item import _holder_alive_clause
 
     soft = settings.shared_state_value_soft_limit_chars
+    hard = settings.shared_state_value_hard_limit_chars
     active = SharedState.status == SHARED_STATE_ACTIVE_STATUS
-    oversize = and_(active, func.length(cast(SharedState.value, String)) > soft) if soft and soft > 0 else false()
+    size = func.length(cast(SharedState.value, String))
+    # The platform bounds an archive at the hard limit and by its purge (#4338):
+    # between the two limits it works as designed. No hard limit: never counted.
+    beyond = or_(not_(_archive_clause()), size > hard if hard and hard > 0 else false())
+    oversize = and_(active, size > soft, beyond) if soft and soft > 0 else false()
     stale = _stale_clause(now)
     orphaned = and_(SharedState.held_by_run_id.is_not(None), not_(_holder_alive_clause(SharedState.held_by_run_id)))
     live_item = exists(
@@ -4239,7 +4310,7 @@ async def shared_state_hygiene_counts(db: AsyncSession, scope, *, now: datetime 
     One aggregate query. *scope* is a SQL clause on :class:`SharedState` (a
     fleet's population, ``coordination_scope.fleet_shared_states_clause``,
     optionally narrowed to what a caller sees); ``oversize`` is over the soft
-    limit, the size flag the listing shows.
+    limit, an archive over the hard one.
     """
     row = (await db.execute(select(*_hygiene_count_columns(now or datetime.now(UTC))).where(scope))).first()
     values = tuple(row) if row is not None else ()
@@ -4263,10 +4334,18 @@ async def visible_shared_state_hygiene_counts(db: AsyncSession, *, user_id: str 
     return await shared_state_hygiene_counts(db, await _readable_scope(db, user_id=user_id, scope=scope))
 
 
-async def shared_state_hygiene_keys(
-    db: AsyncSession, scope: Any, *, now: datetime | None = None, limit: int = SHARED_STATE_HYGIENE_KEYS_LIMIT
+async def visible_shared_state_hygiene_keys(
+    db: AsyncSession, *, user_id: str | None, scope: Any, now: datetime | None = None
 ) -> dict[str, list[str]]:
-    """``{stale_keys, oversize_keys}``: the first *limit* keys of each reported field in *scope*.
+    """Every key :func:`visible_shared_state_hygiene_counts` counts as oversize or stale (the findings)."""
+    readable = await _readable_scope(db, user_id=user_id, scope=scope)
+    return await shared_state_hygiene_keys(db, readable, now=now, limit=None)
+
+
+async def shared_state_hygiene_keys(
+    db: AsyncSession, scope: Any, *, now: datetime | None = None, limit: int | None = SHARED_STATE_HYGIENE_KEYS_LIMIT
+) -> dict[str, list[str]]:
+    """``{stale_keys, oversize_keys}``: the first *limit* keys (``None``: all) of each reported field in *scope*.
 
     Stale keys come most-neglected first (the ``list_shared_state(stale_only=true)``
     order), oversize keys longest first; the item the sweep files names them so
@@ -4283,11 +4362,20 @@ async def shared_state_hygiene_keys(
     for name in SHARED_STATE_HYGIENE_REPORTED:
         rows = (
             await db.execute(
-                select(SharedState.key).where(scope, clauses[name]).order_by(*orders[name]).limit(max(limit, 1))
+                select(SharedState.key)
+                .where(scope, clauses[name])
+                .order_by(*orders[name])
+                .limit(None if limit is None else max(limit, 1))
             )
         ).all()
         out[f"{name}_keys"] = [row[0] for row in rows]
     return out
+
+
+#: How the platform's text in the item's description starts and ends: what the sweep
+#: rewrites when the counts change, the notes around it kept (#7287).
+HYGIENE_REPORT_START = "Shared-state hygiene of the fleet '"
+HYGIENE_REPORT_END = "This item is refreshed, never duplicated, while it stays open."
 
 
 def hygiene_report_description(
@@ -4295,35 +4383,42 @@ def hygiene_report_description(
 ) -> str:
     """The body of the item the sweep files on a fleet's orchestrator."""
     soft = settings.shared_state_value_soft_limit_chars
+    hard = settings.shared_state_value_hard_limit_chars
     window = settings.shared_state_stale_after_days
+    archive = f"an archive counts only over {hard}" if hard and hard > 0 else "an archive never counts"
     named = "".join(
         f"{label} keys (first {SHARED_STATE_HYGIENE_KEYS_LIMIT}): {', '.join(keys[field])}\n"
         for label, field in (("Oversize", "oversize_keys"), ("Stale", "stale_keys"))
         if keys and keys.get(field)
     )
     return (
-        f"Shared-state hygiene of the fleet '{fleet_name}', counted by the platform's hourly sweep.\n"
-        f"- Oversize (value over {soft} characters): {counts.get('oversize', 0)}. Bound the longest list "
+        f"{HYGIENE_REPORT_START}{fleet_name}', counted by the platform's hourly sweep.\n"
+        f"- Oversize (value over {soft} characters): {counts.get('oversize', 0)}; {archive}. Bound the longest list "
         "(keep_last_json with archive_key, or remove_json the terminal items) or split the entry.\n"
-        f"- Stale (value unchanged for {window} days, or past its expires_at): {counts.get('stale', 0)}. "
+        f"- Stale (value unchanged for {window} days, archives aside, or past its expires_at): "
+        f"{counts.get('stale', 0)}. "
         "Resolve what has concluded, or link it to its work item (work_item_id) or a date (expires_at).\n"
         f"{named}"
         "Orphaned leases and entries whose linked work item ended are resolved by the platform itself.\n"
         "Counted with the orchestrator's visibility: list_shared_state(stale_only=true) lists the same "
         "stale entries; the size flag shows on each entry. "
-        "This item is refreshed, never duplicated, while it stays open."
+        f"{HYGIENE_REPORT_END}"
     )
 
 
 async def report_shared_state_hygiene(*, now: datetime | None = None) -> int:
-    """File ONE work item per fleet on its orchestrator for what the sweep cannot fix (#11696).
+    """Keep ONE work item per fleet on its orchestrator for what the sweep cannot fix (#11696).
 
     Every fleet (seeded or custom, not archived) with an enabled orchestrator
     and at least one oversize or stale entry gets an item keyed
-    ``shared-state-hygiene:<fleet id>``, deduplicated on that key: while one is
-    open the sweep files nothing new. A refusal for one fleet (its workspace
-    no longer writable) is logged and the others still run. Answers how many
-    items were filed.
+    ``shared-state-hygiene:<fleet id>``. The items already open are settled
+    first (:func:`.shared_state_hygiene_items.settle_open_items`, #7287):
+    brought up to date, or closed when nothing is left or nobody reads them.
+    A fleet whose item stays open files nothing new. Neither does one whose
+    orchestrator has no inbox and no listener for the item: its entries are in
+    the fleet's health (``oversize_state``, ``stale_state``). A refusal for one
+    fleet (its workspace no longer writable) is logged and the others still
+    run. Answers how many items were filed.
 
     The entries are counted with the orchestrator's visibility (#4562): what
     ``list_shared_state`` returns to it, acting for the fleet's owner (else the
@@ -4338,6 +4433,7 @@ async def report_shared_state_hygiene(*, now: datetime | None = None) -> int:
     from app.models.fleet import Fleet
     from app.services.company_managed_writes import PLATFORM_WRITER, agent_writer
     from app.services.coordination_scope import fleet_shared_states_clause
+    from app.services.shared_state_hygiene_items import FleetHygiene, has_reader, settle_open_items
     from app.services.work_item import create_work_item
 
     now = now or datetime.now(UTC)
@@ -4357,30 +4453,37 @@ async def report_shared_state_hygiene(*, now: datetime | None = None) -> int:
                 .where(Fleet.is_archived.is_(False), Agent.enabled.is_(True))
             )
         ).all()
-        counted = []
+        reports: dict[uuid.UUID, FleetHygiene] = {}
         for fleet_id, name, owner, workspace_id, orchestrator, agent_owner, agent_company in fleets:
+            if orchestrator is None:  # never: the join is on it
+                continue
             scope = fleet_shared_states_clause(fleet_id)
             acting_user = owner or agent_owner
             if acting_user is not None:
                 reader = agent_writer(is_company_managed=bool(agent_company), agent_id=orchestrator)
                 scope = await _readable_scope(db, user_id=str(acting_user), scope=scope, reader=reader)
             counts = await shared_state_hygiene_counts(db, scope, now=now)
-            if any(counts.get(f, 0) for f in SHARED_STATE_HYGIENE_REPORTED):
-                keys = await shared_state_hygiene_keys(db, scope, now=now)
-                counted.append((fleet_id, name, owner, workspace_id, orchestrator, counts, keys))
+            left = any(counts.get(f, 0) for f in SHARED_STATE_HYGIENE_REPORTED)
+            keys = await shared_state_hygiene_keys(db, scope, now=now) if left else {}
+            reports[fleet_id] = FleetHygiene(fleet_id, name, owner, workspace_id, orchestrator, counts, keys)
+    kept = await settle_open_items(reports, now=now)
     filed = 0
-    for fleet_id, name, owner, workspace_id, orchestrator, counts, keys in counted:
+    for fleet_id, report in reports.items():
+        if fleet_id in kept or not report.left:
+            continue
         try:
+            if not await has_reader(report, now=now):
+                continue
             item = await create_work_item(
-                user_id=str(owner) if owner else None,
-                is_company_managed=owner is None,
-                title=f"Shared-state hygiene: {counts['oversize']} oversize, {counts['stale']} stale",
-                description=hygiene_report_description(name, counts, keys),
-                owner_agent_id=str(orchestrator),
-                priority="low",
-                correlation_key=f"{SHARED_STATE_HYGIENE_KEY_PREFIX}{fleet_id}",
-                workspace_id=workspace_id,
-                payload={"shared_state_hygiene": {"fleet_id": str(fleet_id), **counts, **keys}},
+                user_id=str(report.owner) if report.owner else None,
+                is_company_managed=report.owner is None,
+                title=report.title,
+                description=report.description,
+                owner_agent_id=str(report.orchestrator),
+                priority=report.priority,
+                correlation_key=report.correlation_key,
+                workspace_id=report.workspace_id,
+                payload=report.payload,
                 dedupe=True,
                 dedupe_by="key",
                 writer=PLATFORM_WRITER,

@@ -231,6 +231,7 @@ _NOT_WRITER_GATED = {
         "visible_shared_state_hygiene_counts",
         # The keys the sweep's item names (#4562): a read of the same scope.
         "shared_state_hygiene_keys",
+        "visible_shared_state_hygiene_keys",
         "report_shared_state_hygiene",
     },
     wi_service: {
@@ -270,6 +271,8 @@ _NOT_WRITER_GATED = {
         # the dispatch's own clauses, read on the caller's session.
         "load_assignment_inboxes",
         "accepted_by_inbox",
+        # The same for an item built and not stored (#7287): one SELECT over its values.
+        "accepts_new_item",
         "existing_correlation_keys",
         "bulk_delete_work_items",
         "reap_work_items",
@@ -542,6 +545,10 @@ async def test_a_personal_agent_reads_a_company_managed_entry_as_read_only(monke
     row = _state()  # quiet for 60 days: stale
     _use_session(monkeypatch, row)
 
+    async def no_archive(_db: object, _states: object, _now: object) -> set[uuid.UUID]:
+        return set()
+
+    monkeypatch.setattr(shared_state_service, "_quiet_archives", no_archive)
     _, personal = build_shared_state_tools(None, str(row.user_id), str(uuid.uuid4()))
     read = await _call(personal, "get_shared_state", key="fleet-incident")
     assert "read-only for this agent" in read.content

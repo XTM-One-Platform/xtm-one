@@ -38,29 +38,9 @@ def _history(start: int, count: int, width: int = 600) -> list[dict]:
 
 
 # ── the finding ───────────────────────────────────────────────────────────
-
-
-def test_an_archive_between_the_soft_and_the_hard_limit_is_no_finding():
-    rows = [("desk:state:history-archive", 40_000, False), ("desk:other-archive", 50_000, True)]
-    assert signals.oversize_state_keys(rows, {"desk:state:history-archive"}, hard=HARD) == []
-
-
-def test_an_archive_over_the_hard_limit_is_still_a_finding():
-    rows = [("desk:state:history-archive", HARD + 1, False), ("stamped", HARD + 10, True)]
-    assert signals.oversize_state_keys(rows, {"desk:state:history-archive"}, hard=HARD) == [
-        "desk:state:history-archive",
-        "stamped",
-    ]
-
-
-def test_a_plain_entry_over_the_soft_limit_is_still_a_finding():
-    rows = [("desk:state", 40_000, False)]
-    assert signals.oversize_state_keys(rows, {"desk:state:history-archive"}, hard=HARD) == ["desk:state"]
-
-
-def test_the_archive_keys_are_read_from_the_retention_policies():
-    policies = [{"keep_last": 50, "archive_key": "a"}, {"max_chars": 10}, None, {"archive_key": 3}]
-    assert signals.archive_keys(policies) == {"a"}
+# The rule itself (an archive under and over the hard limit, a plain entry over
+# the soft one, an archive known by a retention policy) is SQL since #7287, shared
+# with the hygiene counts: test_shared_state_hygiene_item_7287_postgres.py.
 
 
 def test_the_hint_no_longer_sends_an_archive_to_keep_last_json():

@@ -53,7 +53,24 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from sqlalchemy import String, and_, case, cast, delete, false, func, literal, not_, or_, select, true, tuple_, update
+from sqlalchemy import (
+    String,
+    and_,
+    case,
+    cast,
+    delete,
+    false,
+    func,
+    literal,
+    not_,
+    null,
+    or_,
+    select,
+    true,
+    tuple_,
+    update,
+)
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -9088,9 +9105,40 @@ async def accepted_by_inbox(db, inbox: WorkItemInbox, work_item_ids: Sequence[uu
     writable tier, without its "open and due now" half: a view says what will
     pick an item up, and when.
     """
-    owner_uuid = safe_uuid(inbox.owner_agent_id)
-    if owner_uuid is None or not work_item_ids:
+    if not work_item_ids:
         return set()
+    clauses = await _acceptance_clauses(db, inbox)
+    if clauses is None:
+        return set()
+    rows = await db.execute(select(WorkItem.id).where(WorkItem.id.in_(list(work_item_ids)), *clauses))
+    return set(rows.scalars().all())
+
+
+async def accepts_new_item(db: Any, inbox: WorkItemInbox, item: WorkItem) -> bool:
+    """Whether *inbox* would take *item*, built and not stored, once it is filed (#7287).
+
+    The clauses of :func:`accepted_by_inbox` over the item's own values: they
+    read a CTE of one row named like the table, which stands for it in the
+    whole statement. Nothing is written, so no event is raised.
+    """
+    clauses = await _acceptance_clauses(db, inbox)
+    if clauses is None:
+        return False
+    values = [
+        cast(null() if value is None else literal(value, column.type), column.type).label(column.name)
+        for attribute in sa_inspect(WorkItem).column_attrs
+        for column, value in [(attribute.columns[0], getattr(item, attribute.key))]
+    ]
+    row = select(*values).cte(WorkItem.__tablename__)
+    found = await db.execute(select(WorkItem.id).where(*clauses).add_cte(row))
+    return found.scalars().first() is not None
+
+
+async def _acceptance_clauses(db: Any, inbox: WorkItemInbox) -> list[Any] | None:
+    """What an item must match for *inbox* to take it once open and due; ``None``: it takes nothing."""
+    owner_uuid = safe_uuid(inbox.owner_agent_id)
+    if owner_uuid is None:
+        return None
     _, writable = await _workspace_tiers(db, inbox.user_id)
     uid = safe_uuid(inbox.user_id) if inbox.user_id else None
     run_tools = await _run_tools_clause(
@@ -9100,20 +9148,16 @@ async def accepted_by_inbox(db, inbox: WorkItemInbox, work_item_ids: Sequence[uu
         run_reads_items=bool(getattr(inbox, "run_reads_items", False)),
         writer=inbox.writer,
     )
-    rows = await db.execute(
-        select(WorkItem.id).where(
-            WorkItem.id.in_(list(work_item_ids)),
-            _writable_clause(uid, writable, inbox.writer),
-            *([run_tools] if run_tools is not None else []),
-            *_inbox_clauses(
-                owner_uuid,
-                writer=inbox.writer,
-                correlation_prefix=inbox.correlation_prefix,
-                priority_min=inbox.priority_min,
-            ),
-        )
-    )
-    return set(rows.scalars().all())
+    return [
+        _writable_clause(uid, writable, inbox.writer),
+        *([run_tools] if run_tools is not None else []),
+        *_inbox_clauses(
+            owner_uuid,
+            writer=inbox.writer,
+            correlation_prefix=inbox.correlation_prefix,
+            priority_min=inbox.priority_min,
+        ),
+    ]
 
 
 async def list_dispatchable_work_items(

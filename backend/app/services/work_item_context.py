@@ -49,7 +49,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.user import User
-from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES
+from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
 from app.services.work_item import WorkItemInbox
 from app.services.work_item_blocked_refs import open_refs
 from app.services.work_item_fleet_impact import effective_fleet_impact, impacted_agent_ids
@@ -112,8 +112,7 @@ async def pickup_inboxes(db, items: Sequence[dict]) -> dict[uuid.UUID, list[tupl
     ``flow_triggers.load_flow_work_item_inboxes``), filtered to the owners
     present, then one ``accepted_by_inbox`` query per inbox.
     """
-    from app.services.flow_triggers import load_flow_work_item_inboxes
-    from app.services.work_item import accepted_by_inbox, load_assignment_inboxes
+    from app.services.work_item import accepted_by_inbox
 
     candidates = [
         item
@@ -124,12 +123,7 @@ async def pickup_inboxes(db, items: Sequence[dict]) -> dict[uuid.UUID, list[tupl
     ]
     if not candidates:
         return {}
-    owners = {_uuid(item["owner_agent_id"]) for item in candidates}
-    inboxes = [
-        inbox
-        for inbox in [*await load_assignment_inboxes(db), *await load_flow_work_item_inboxes(db)]
-        if _uuid(inbox.owner_agent_id) in owners
-    ]
+    inboxes = await _inboxes_draining(db, {_uuid(item["owner_agent_id"]) for item in candidates})
     out: dict[uuid.UUID, list[tuple[WorkItemInbox, bool]]] = {}
     for inbox in inboxes:
         owner = _uuid(inbox.owner_agent_id)
@@ -140,6 +134,26 @@ async def pickup_inboxes(db, items: Sequence[dict]) -> dict[uuid.UUID, list[tupl
         for item_id in ids:
             out.setdefault(item_id, []).append((inbox, item_id in accepted))
     return out
+
+
+async def new_item_inboxes(db: Any, item: WorkItem) -> list[tuple[WorkItemInbox, bool]]:
+    """:func:`pickup_inboxes` for one *item* built and not stored: what would take it once filed (#7287)."""
+    from app.services.work_item import accepts_new_item
+
+    inboxes = await _inboxes_draining(db, {item.owner_agent_id})
+    return [(inbox, await accepts_new_item(db, inbox, item)) for inbox in inboxes]
+
+
+async def _inboxes_draining(db: Any, owners: set[uuid.UUID | None]) -> list[WorkItemInbox]:
+    """The inboxes of both kinds that drain the queue of one of *owners*."""
+    from app.services.flow_triggers import load_flow_work_item_inboxes
+    from app.services.work_item import load_assignment_inboxes
+
+    return [
+        inbox
+        for inbox in [*await load_assignment_inboxes(db), *await load_flow_work_item_inboxes(db)]
+        if _uuid(inbox.owner_agent_id) in owners
+    ]
 
 
 async def with_requester(item: dict[str, Any] | None, *, acts_for: object) -> dict[str, Any] | None:
